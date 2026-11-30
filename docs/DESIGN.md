@@ -1,0 +1,130 @@
+# sfort design
+
+## Pipeline
+
+```text
+source ─► lexer ─► parser ─► syntax tree ─► compiler ─► bytecode ─► VM
+          sf_lexer  sf_parser  sf_ast        sf_compiler  sf_bytecode  sf_vm
+                                                           output: sf_listfmt
+```
+
+| Module | Role |
+|---|---|
+| `sf_base` | Kinds, `file:line:col` diagnostics, process exit |
+| `sf_lexer` | Free-form tokens: continuation, comments, strings, dotted operators, kind suffixes |
+| `sf_ast` | Syntax tree: one node array, children by index |
+| `sf_parser` | Recursive descent over statements and expressions |
+| `sf_compiler` | Symbols and scopes, type checking, constant evaluation, code generation |
+| `sf_bytecode` | Instruction and slot layout |
+| `sf_vm` | Dispatch loop and runtime checks |
+| `sf_listfmt` | List-directed output fields matching gfortran |
+| `sf_driver` | Command line and source reading |
+
+The lexer and the expression parser cover the full free-form syntax and all
+operators, even though milestone 1 executes only part of the language. They
+are cheap to do completely and expensive to redo.
+
+## Storage: typed banks, not value records
+
+All values live in three plain arrays:
+
+| Bank | Holds | Element type |
+|---|---|---|
+| integer | INTEGER(4) and INTEGER(8) | `integer(int64)` |
+| real | REAL(4) and REAL(8) | `real(real64)` |
+| logical | LOGICAL | `logical` |
+
+Each variable, constant and temporary is a slot index in one bank, and
+instructions name slots directly. The type and kind of every slot are known at
+compile time, so nothing is tagged at run time. REAL(4) values are stored
+exactly (rounded to REAL(4) after every operation), so comparisons and
+conversions work on the REAL(8) bank unchanged.
+
+This replaces ffort's design, where every value was a derived-type record with
+allocatable components, which made each evaluation allocate and copy.
+
+Each slot also has a "defined" flag. Reading an undefined slot is an error,
+which is how use of uninitialized variables is caught.
+
+Arrays (a later milestone) will be descriptors over contiguous storage in the
+same banks.
+
+## Bytecode
+
+Instructions have an opcode, a destination slot `d`, up to three operands
+`a`, `b`, `c`, and a kind `k` (4 or 8) where the operation's precision
+matters. Arithmetic is typed: `OP_IADD` adds integers with an overflow check
+for kind `k`; `OP_RADD` adds reals and rounds to REAL(4) when `k` is 4.
+
+Counted DO loops use three instructions: `OP_DO_TRIP` computes the iteration
+count once, as the standard requires; `OP_DO_TEST` skips a zero-trip loop; and
+`OP_DO_NEXT` decrements the count, increments the variable and jumps back.
+
+`.and.` and `.or.` are compiled with short-circuit jumps, which the standard
+permits.
+
+## Constant expressions run on the VM
+
+PARAMETER values, initializers, kind selectors and constant intrinsic arguments
+are compiled like any expression, run immediately on the VM, and then the code
+is discarded, keeping only the resulting constant slot. Compile-time and
+run-time arithmetic therefore cannot disagree. In constant mode, names must be
+named constants, and runtime errors such as overflow become source errors.
+
+## Checks
+
+| Situation | Result |
+|---|---|
+| INTEGER overflow, division by zero, `mod`/`modulo` by zero, `0 ** negative` | runtime error |
+| REAL to INTEGER conversion out of range or NaN | runtime error |
+| DO step of zero | runtime error |
+| Reading a variable with no value | runtime error |
+| Assigning a DO variable inside its loop, or a PARAMETER | source error |
+| REAL division by zero, `sqrt` of a negative | IEEE Infinity / NaN, as compiled code |
+
+REAL(4) transcendental functions call the REAL(4) library routines (`expf` and
+so on), as compiled code does, so results match gfortran bit for bit.
+
+## List-directed output rules (measured from gfortran)
+
+Every item after the first is preceded by one blank, except that two adjacent
+character items are written with no blank between them. A record starts with a
+blank. An empty `print *` writes an empty line.
+
+| Type | Layout |
+|---|---|
+| INTEGER(4) | right-justified in 11 columns |
+| INTEGER(8) | right-justified in 20 columns |
+| LOGICAL | `T` or `F` |
+| CHARACTER | the characters, no padding |
+| REAL(4) | 9 significant digits |
+| REAL(8) | 17 significant digits |
+
+For REAL values, the value is first rounded to d significant digits (9 or 17):
+
+- **Fixed form** when 0.1 ≤ |rounded value| < 10^d: right-justified in 12
+  (REAL(4)) or 20 (REAL(8)) columns, then 4 or 5 trailing blanks.
+  Examples: `0.100000001`, `80.0000000`, `100000000.`.
+- **Exponent form** otherwise: one digit before the point, with a 2-digit
+  (REAL(4)) or 3-digit (REAL(8)) exponent, right-justified in 16 or 25 columns.
+  Examples: `1.00000001E-10`, `1.0000000000000001E-005`.
+- **Zero** prints as `0.` followed by d−1 zeros; a negative zero keeps its sign.
+- **Infinity and NaN** are right-justified in 16 or 25 columns, with no
+  trailing blanks.
+
+The digits come from one correctly rounded internal `ES` write of the host
+compiler, which is then laid out in fixed or exponent form.
+
+## STOP and exit status
+
+| Statement | Standard error | Exit status |
+|---|---|---|
+| `stop` | nothing | 0 |
+| `stop n` | `STOP n` | n |
+| `stop 'msg'` | `STOP msg` | 0 |
+| `error stop` | `ERROR STOP` | 1 |
+| `error stop n` | `ERROR STOP n` | n |
+| `error stop 'msg'` | `ERROR STOP msg` | 1 |
+
+These match gfortran, except that sfort does not print gfortran's backtrace
+after ERROR STOP. sfort's own errors exit with 1 (source) or 2 (runtime).

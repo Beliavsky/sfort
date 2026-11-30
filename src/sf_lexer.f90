@@ -1,0 +1,326 @@
+! SPDX-License-Identifier: MIT
+! Free-form Fortran tokenizer. It handles the full free-form token syntax
+! (continuation, comments, strings, dotted operators, kind suffixes), not just
+! the constructs the current milestone executes.
+module sf_lexer
+    use sf_base, only: lower, die, EXIT_SOURCE_ERROR
+    implicit none
+    private
+    public :: token_list_t, tokenize, T_EOF, T_EOS, T_NAME, T_INT, T_REAL, T_STR, T_OP, T_LOGIC
+
+    integer, parameter :: T_EOF = 0, T_EOS = 1, T_NAME = 2, T_INT = 3, T_REAL = 4, &
+                          T_STR = 5, T_OP = 6, T_LOGIC = 7
+
+    ! Token texts live in one buffer; token i is text(first(i):last(i)).
+    type :: token_list_t
+        integer :: n = 0
+        integer, allocatable :: kind(:), line(:), col(:), first(:), last(:)
+        character(:), allocatable :: text
+        integer :: ntext = 0
+    contains
+        procedure :: str => token_str
+    end type token_list_t
+
+    character(*), parameter :: LF = achar(10), TAB = achar(9)
+
+contains
+
+    function token_str(self, i) result(s)
+        class(token_list_t), intent(in) :: self
+        integer, intent(in) :: i
+        character(:), allocatable :: s
+        s = self%text(self%first(i):self%last(i))
+    end function token_str
+
+    subroutine push(tl, kind, text, line, col)
+        type(token_list_t), intent(inout) :: tl
+        integer, intent(in) :: kind, line, col
+        character(*), intent(in) :: text
+        integer, allocatable :: tmp(:)
+        character(:), allocatable :: tbuf
+        integer :: cap
+        if (.not. allocated(tl%kind)) then
+            allocate (tl%kind(1024), tl%line(1024), tl%col(1024), tl%first(1024), tl%last(1024))
+            allocate (character(4096) :: tl%text)
+        end if
+        cap = size(tl%kind)
+        if (tl%n == cap) then
+            call grow(tl%kind); call grow(tl%line); call grow(tl%col)
+            call grow(tl%first); call grow(tl%last)
+        end if
+        do while (tl%ntext + len(text) > len(tl%text))
+            allocate (character(2*len(tl%text)) :: tbuf)
+            tbuf(1:tl%ntext) = tl%text(1:tl%ntext)
+            call move_alloc(tbuf, tl%text)
+        end do
+        tl%n = tl%n + 1
+        tl%kind(tl%n) = kind
+        tl%line(tl%n) = line
+        tl%col(tl%n) = col
+        tl%first(tl%n) = tl%ntext + 1
+        tl%text(tl%ntext + 1:tl%ntext + len(text)) = text
+        tl%ntext = tl%ntext + len(text)
+        tl%last(tl%n) = tl%ntext
+    contains
+        subroutine grow(a)
+            integer, allocatable, intent(inout) :: a(:)
+            allocate (tmp(2*size(a)))
+            tmp(1:size(a)) = a
+            call move_alloc(tmp, a)
+        end subroutine grow
+    end subroutine push
+
+    logical function is_letter(c)
+        character, intent(in) :: c
+        is_letter = (c >= 'a' .and. c <= 'z') .or. (c >= 'A' .and. c <= 'Z')
+    end function is_letter
+
+    logical function is_digit(c)
+        character, intent(in) :: c
+        is_digit = c >= '0' .and. c <= '9'
+    end function is_digit
+
+    logical function is_name_char(c)
+        character, intent(in) :: c
+        is_name_char = is_letter(c) .or. is_digit(c) .or. c == '_'
+    end function is_name_char
+
+    logical function is_dot_word(w)
+        character(*), intent(in) :: w
+        select case (w)
+        case ('eq', 'ne', 'lt', 'le', 'gt', 'ge', 'and', 'or', 'not', 'eqv', 'neqv', 'true', 'false')
+            is_dot_word = .true.
+        case default
+            is_dot_word = .false.
+        end select
+    end function is_dot_word
+
+    ! If src(i) is '.' starting a dotted operator or logical literal, return the
+    ! lower-case word between the dots and the index just past the closing dot.
+    subroutine dot_word(src, i, word, next)
+        character(*), intent(in) :: src
+        integer, intent(in) :: i
+        character(:), allocatable, intent(out) :: word
+        integer, intent(out) :: next
+        integer :: j
+        word = ''
+        next = 0
+        j = i + 1
+        do while (j <= len(src))
+            if (.not. is_letter(src(j:j))) exit
+            j = j + 1
+        end do
+        if (j > i + 1 .and. j <= len(src)) then
+            if (src(j:j) == '.') then
+                if (is_dot_word(lower(src(i + 1:j - 1)))) then
+                    word = lower(src(i + 1:j - 1))
+                    next = j + 1
+                end if
+            end if
+        end if
+    end subroutine dot_word
+
+    ! True when only blanks or a comment follow position i on its line.
+    logical function rest_blank(src, i)
+        character(*), intent(in) :: src
+        integer, intent(in) :: i
+        integer :: j
+        rest_blank = .true.
+        do j = i, len(src)
+            if (src(j:j) == LF .or. src(j:j) == '!') return
+            if (src(j:j) /= ' ' .and. src(j:j) /= TAB) then
+                rest_blank = .false.
+                return
+            end if
+        end do
+    end function rest_blank
+
+    ! After a continuation '&' at index i, move to the first significant
+    ! character of the next noncomment line, skipping an optional leading '&'.
+    ! With in_string, blanks before the continued text belong to the string
+    ! unless a leading '&' is present.
+    subroutine continue_line(src, i, line, line_start, in_string)
+        character(*), intent(in) :: src
+        integer, intent(inout) :: i, line, line_start
+        logical, intent(in) :: in_string
+        integer :: j
+        do
+            do while (i <= len(src))
+                if (src(i:i) == LF) exit
+                i = i + 1
+            end do
+            if (i > len(src)) call die(line, 1, 'continuation line expected after "&"', EXIT_SOURCE_ERROR)
+            i = i + 1
+            line = line + 1
+            line_start = i
+            j = i
+            do while (j <= len(src))
+                if (src(j:j) /= ' ' .and. src(j:j) /= TAB) exit
+                j = j + 1
+            end do
+            if (j > len(src)) call die(line, 1, 'continuation line expected after "&"', EXIT_SOURCE_ERROR)
+            if (src(j:j) == LF .or. src(j:j) == '!') cycle
+            if (src(j:j) == '&') then
+                i = j + 1
+            else if (.not. in_string) then
+                i = j
+            end if
+            return
+        end do
+    end subroutine continue_line
+
+    subroutine tokenize(src, tl)
+        character(*), intent(in) :: src
+        type(token_list_t), intent(out) :: tl
+        integer :: i, n, line, line_start, start, col, next
+        character :: c, q
+        character(:), allocatable :: word, buf
+        logical :: is_real
+
+        n = len(src)
+        i = 1
+        line = 1
+        line_start = 1
+        do while (i <= n)
+            c = src(i:i)
+            col = i - line_start + 1
+            if (c == ' ' .or. c == TAB) then
+                i = i + 1
+            else if (c == LF) then
+                call push(tl, T_EOS, '', line, col)
+                i = i + 1
+                line = line + 1
+                line_start = i
+            else if (c == '!') then
+                do while (i <= n)
+                    if (src(i:i) == LF) exit
+                    i = i + 1
+                end do
+            else if (c == ';') then
+                call push(tl, T_EOS, '', line, col)
+                i = i + 1
+            else if (c == '&') then
+                if (.not. rest_blank(src, i + 1)) &
+                    call die(line, col, '"&" is only valid at the end or start of a line', EXIT_SOURCE_ERROR)
+                call continue_line(src, i, line, line_start, .false.)
+            else if (is_letter(c)) then
+                start = i
+                do while (i <= n)
+                    if (.not. is_name_char(src(i:i))) exit
+                    i = i + 1
+                end do
+                call push(tl, T_NAME, lower(src(start:i - 1)), line, col)
+            else if (is_digit(c) .or. (c == '.' .and. i < n .and. is_digit(src(min(i + 1, n):min(i + 1, n))))) then
+                start = i
+                is_real = .false.
+                do while (i <= n)
+                    if (.not. is_digit(src(i:i))) exit
+                    i = i + 1
+                end do
+                if (i <= n) then
+                    if (src(i:i) == '.') then
+                        call dot_word(src, i, word, next)
+                        if (next == 0) then
+                            is_real = .true.
+                            i = i + 1
+                            do while (i <= n)
+                                if (.not. is_digit(src(i:i))) exit
+                                i = i + 1
+                            end do
+                        end if
+                    end if
+                end if
+                if (i < n) then
+                    if (index('eEdD', src(i:i)) > 0) then
+                        if (is_digit(src(i + 1:i + 1))) then
+                            is_real = .true.
+                            i = i + 1
+                        else if (i + 1 < n .and. index('+-', src(i + 1:i + 1)) > 0) then
+                            if (is_digit(src(i + 2:i + 2))) then
+                                is_real = .true.
+                                i = i + 2
+                            end if
+                        end if
+                        if (is_real) then
+                            do while (i <= n)
+                                if (.not. is_digit(src(i:i))) exit
+                                i = i + 1
+                            end do
+                        end if
+                    end if
+                end if
+                if (i < n) then
+                    if (src(i:i) == '_' .and. is_name_char(src(i + 1:i + 1))) then
+                        i = i + 1
+                        do while (i <= n)
+                            if (.not. is_name_char(src(i:i))) exit
+                            i = i + 1
+                        end do
+                    end if
+                end if
+                if (is_real) then
+                    call push(tl, T_REAL, lower(src(start:i - 1)), line, col)
+                else
+                    call push(tl, T_INT, lower(src(start:i - 1)), line, col)
+                end if
+            else if (c == '"' .or. c == "'") then
+                q = c
+                buf = ''
+                i = i + 1
+                do
+                    if (i > n) call die(line, col, 'unterminated character literal', EXIT_SOURCE_ERROR)
+                    if (src(i:i) == LF) call die(line, col, 'unterminated character literal', EXIT_SOURCE_ERROR)
+                    if (src(i:i) == q) then
+                        if (i < n) then
+                            if (src(i + 1:i + 1) == q) then
+                                buf = buf//q
+                                i = i + 2
+                                cycle
+                            end if
+                        end if
+                        i = i + 1
+                        exit
+                    else if (src(i:i) == '&' .and. rest_blank(src, i + 1)) then
+                        call continue_line(src, i, line, line_start, .true.)
+                    else
+                        buf = buf//src(i:i)
+                        i = i + 1
+                    end if
+                end do
+                call push(tl, T_STR, buf, line, col)
+            else if (c == '.') then
+                call dot_word(src, i, word, next)
+                if (next == 0) call die(line, col, 'unrecognized "." operator', EXIT_SOURCE_ERROR)
+                select case (word)
+                case ('true', 'false')
+                    call push(tl, T_LOGIC, word, line, col)
+                case ('eq'); call push(tl, T_OP, '==', line, col)
+                case ('ne'); call push(tl, T_OP, '/=', line, col)
+                case ('lt'); call push(tl, T_OP, '<', line, col)
+                case ('le'); call push(tl, T_OP, '<=', line, col)
+                case ('gt'); call push(tl, T_OP, '>', line, col)
+                case ('ge'); call push(tl, T_OP, '>=', line, col)
+                case default
+                    call push(tl, T_OP, '.'//word//'.', line, col)
+                end select
+                i = next
+            else
+                if (i < n) then
+                    select case (src(i:i + 1))
+                    case ('**', '//', '==', '/=', '<=', '>=', '=>', '::')
+                        call push(tl, T_OP, src(i:i + 1), line, col)
+                        i = i + 2
+                        cycle
+                    end select
+                end if
+                if (index('+-*/()=,<>:%[]', c) == 0) &
+                    call die(line, col, 'unexpected character "'//c//'"', EXIT_SOURCE_ERROR)
+                call push(tl, T_OP, c, line, col)
+                i = i + 1
+            end if
+        end do
+        call push(tl, T_EOS, '', line, i - line_start + 1)
+        call push(tl, T_EOF, '', line, i - line_start + 1)
+    end subroutine tokenize
+
+end module sf_lexer

@@ -1,0 +1,213 @@
+! SPDX-License-Identifier: MIT
+! Register bytecode and typed storage layout.
+!
+! Values live in three banks of plain arrays: INTEGER values of every kind in
+! an int64 bank, REAL values of every kind in a real64 bank (REAL(4) values are
+! kept exactly representable as REAL(4)), and LOGICAL values in a logical bank.
+! Variables, constants and temporaries are slots in those banks; instructions
+! name slots directly. Each slot has a "defined" flag so that reads of undefined
+! variables are diagnosed.
+module sf_bytecode
+    use sf_base, only: i8, dp
+    implicit none
+    private
+    public :: program_t, string_t, emit, patch_target, new_slot, new_string, prog, &
+              BANK_INT, BANK_REAL, BANK_LOGICAL
+
+    integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3
+
+    ! Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
+    ! k = kind of the operation's type (4 or 8) where it matters.
+    integer, parameter, public :: &
+        OP_HALT = 0, OP_JMP = 1, OP_JMPF = 2, OP_JMPT = 3, &
+        OP_MOVI = 10, OP_MOVR = 11, OP_MOVL = 12, &
+        OP_IADD = 20, OP_ISUB = 21, OP_IMUL = 22, OP_IDIV = 23, OP_IPOW = 24, OP_INEG = 25, &
+        OP_IABS = 26, OP_IMOD = 27, OP_IMODULO = 28, OP_IMIN = 29, OP_IMAX = 30, OP_ISIGN = 31, &
+        OP_ILT = 40, OP_ILE = 41, OP_IGT = 42, OP_IGE = 43, OP_IEQ = 44, OP_INE = 45, &
+        OP_RLT = 46, OP_RLE = 47, OP_RGT = 48, OP_RGE = 49, OP_REQ = 50, OP_RNE = 51, &
+        OP_RADD = 60, OP_RSUB = 61, OP_RMUL = 62, OP_RDIV = 63, OP_RPOW = 64, OP_RPOWI = 65, &
+        OP_RNEG = 66, OP_RABS = 67, OP_RMOD = 68, OP_RMODULO = 69, OP_RMIN = 70, OP_RMAX = 71, &
+        OP_RSIGN = 72, OP_RATAN2 = 73, &
+        OP_RFUNC = 80, &
+        OP_CVT_I_I = 90, OP_CVT_I_R = 91, OP_CVT_R_R = 92, OP_CVT_R_I = 93, &
+        OP_NINT = 94, OP_FLOOR = 95, OP_CEILING = 96, &
+        OP_LNOT = 100, OP_LEQV = 101, OP_LNEQV = 102, &
+        OP_DO_TRIP = 110, OP_DO_TEST = 111, OP_DO_NEXT = 112, &
+        OP_PRINT_BEGIN = 120, OP_PRINT_INT = 121, OP_PRINT_REAL = 122, OP_PRINT_LOGICAL = 123, &
+        OP_PRINT_STR = 124, OP_PRINT_END = 125, &
+        OP_STOP = 130
+
+    ! OP_RFUNC selects an elemental REAL function with field c.
+    integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
+                                  F_COS = 6, F_TAN = 7, F_ASIN = 8, F_ACOS = 9, F_ATAN = 10, &
+                                  F_SINH = 11, F_COSH = 12, F_TANH = 13, F_AINT = 14, F_ANINT = 15
+
+    type :: string_t
+        character(:), allocatable :: s
+    end type string_t
+
+    type :: program_t
+        integer :: nc = 0
+        integer, allocatable :: op(:), d(:), a(:), b(:), c(:), k(:), line(:), col(:)
+        ! Slot counts and initial state of each bank.
+        integer :: ni = 0, nr = 0, nl = 0
+        integer(i8), allocatable :: iinit(:)
+        real(dp), allocatable :: rinit(:)
+        logical, allocatable :: linit(:)
+        logical, allocatable :: idef(:), rdef(:), ldef(:)
+        ! Variable name of each slot, '' for constants and temporaries.
+        type(string_t), allocatable :: iname(:), rname(:), lname(:)
+        type(string_t), allocatable :: strings(:)
+        integer :: ns = 0
+    end type program_t
+
+    type(program_t), target :: prog
+
+contains
+
+    integer function emit(op, d, a, b, c, k, line, col) result(pc)
+        integer, intent(in) :: op, d, a, b, c, k, line, col
+        if (.not. allocated(prog%op)) then
+            allocate (prog%op(256), prog%d(256), prog%a(256), prog%b(256), prog%c(256), &
+                      prog%k(256), prog%line(256), prog%col(256))
+        end if
+        if (prog%nc == size(prog%op)) then
+            call grow_int(prog%op); call grow_int(prog%d); call grow_int(prog%a)
+            call grow_int(prog%b); call grow_int(prog%c); call grow_int(prog%k)
+            call grow_int(prog%line); call grow_int(prog%col)
+        end if
+        prog%nc = prog%nc + 1
+        pc = prog%nc
+        prog%op(pc) = op
+        prog%d(pc) = d
+        prog%a(pc) = a
+        prog%b(pc) = b
+        prog%c(pc) = c
+        prog%k(pc) = k
+        prog%line(pc) = line
+        prog%col(pc) = col
+    end function emit
+
+    ! Set the jump target of instruction pc to target.
+    subroutine patch_target(pc, target)
+        integer, intent(in) :: pc, target
+        select case (prog%op(pc))
+        case (OP_JMP)
+            prog%a(pc) = target
+        case (OP_JMPF, OP_JMPT, OP_DO_TEST)
+            prog%b(pc) = target
+        case (OP_DO_NEXT)
+            prog%d(pc) = target
+        end select
+    end subroutine patch_target
+
+    ! Allocate a slot in a bank. Constants pass defined = .true. with a value.
+    integer function new_slot(bank, name, defined, ival, rval, lval) result(slot)
+        integer, intent(in) :: bank
+        character(*), intent(in) :: name
+        logical, intent(in) :: defined
+        integer(i8), intent(in), optional :: ival
+        real(dp), intent(in), optional :: rval
+        logical, intent(in), optional :: lval
+        select case (bank)
+        case (BANK_INT)
+            call reserve(prog%ni, prog%iinit, prog%idef, prog%iname)
+            prog%ni = prog%ni + 1
+            slot = prog%ni
+            prog%iinit(slot) = 0
+            if (present(ival)) prog%iinit(slot) = ival
+            prog%idef(slot) = defined
+            prog%iname(slot)%s = name
+        case (BANK_REAL)
+            if (.not. allocated(prog%rinit)) allocate (prog%rinit(64))
+            if (prog%nr == size(prog%rinit)) call grow_real(prog%rinit)
+            call reserve_meta(prog%nr, prog%rdef, prog%rname)
+            prog%nr = prog%nr + 1
+            slot = prog%nr
+            prog%rinit(slot) = 0
+            if (present(rval)) prog%rinit(slot) = rval
+            prog%rdef(slot) = defined
+            prog%rname(slot)%s = name
+        case default
+            if (.not. allocated(prog%linit)) allocate (prog%linit(64))
+            if (prog%nl == size(prog%linit)) call grow_logical(prog%linit)
+            call reserve_meta(prog%nl, prog%ldef, prog%lname)
+            prog%nl = prog%nl + 1
+            slot = prog%nl
+            prog%linit(slot) = .false.
+            if (present(lval)) prog%linit(slot) = lval
+            prog%ldef(slot) = defined
+            prog%lname(slot)%s = name
+        end select
+    end function new_slot
+
+    integer function new_string(s) result(id)
+        character(*), intent(in) :: s
+        type(string_t), allocatable :: tmp(:)
+        if (.not. allocated(prog%strings)) allocate (prog%strings(16))
+        if (prog%ns == size(prog%strings)) then
+            allocate (tmp(2*size(prog%strings)))
+            tmp(1:prog%ns) = prog%strings(1:prog%ns)
+            call move_alloc(tmp, prog%strings)
+        end if
+        prog%ns = prog%ns + 1
+        id = prog%ns
+        prog%strings(id)%s = s
+    end function new_string
+
+    subroutine reserve(n, init, def, names)
+        integer, intent(in) :: n
+        integer(i8), allocatable, intent(inout) :: init(:)
+        logical, allocatable, intent(inout) :: def(:)
+        type(string_t), allocatable, intent(inout) :: names(:)
+        integer(i8), allocatable :: tmp(:)
+        if (.not. allocated(init)) allocate (init(64))
+        if (n == size(init)) then
+            allocate (tmp(2*size(init)))
+            tmp(1:n) = init(1:n)
+            call move_alloc(tmp, init)
+        end if
+        call reserve_meta(n, def, names)
+    end subroutine reserve
+
+    subroutine reserve_meta(n, def, names)
+        integer, intent(in) :: n
+        logical, allocatable, intent(inout) :: def(:)
+        type(string_t), allocatable, intent(inout) :: names(:)
+        logical, allocatable :: ltmp(:)
+        type(string_t), allocatable :: stmp(:)
+        if (.not. allocated(def)) allocate (def(64), names(64))
+        if (n == size(def)) then
+            allocate (ltmp(2*size(def)), stmp(2*size(def)))
+            ltmp(1:n) = def(1:n)
+            stmp(1:n) = names(1:n)
+            call move_alloc(ltmp, def)
+            call move_alloc(stmp, names)
+        end if
+    end subroutine reserve_meta
+
+    subroutine grow_int(a)
+        integer, allocatable, intent(inout) :: a(:)
+        integer, allocatable :: tmp(:)
+        allocate (tmp(2*size(a)))
+        tmp(1:size(a)) = a
+        call move_alloc(tmp, a)
+    end subroutine grow_int
+
+    subroutine grow_real(a)
+        real(dp), allocatable, intent(inout) :: a(:)
+        real(dp), allocatable :: tmp(:)
+        allocate (tmp(2*size(a)))
+        tmp(1:size(a)) = a
+        call move_alloc(tmp, a)
+    end subroutine grow_real
+
+    subroutine grow_logical(a)
+        logical, allocatable, intent(inout) :: a(:)
+        logical, allocatable :: tmp(:)
+        allocate (tmp(2*size(a)))
+        tmp(1:size(a)) = a
+        call move_alloc(tmp, a)
+    end subroutine grow_logical
+
+end module sf_bytecode

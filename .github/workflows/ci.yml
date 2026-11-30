@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: '14'
+      - uses: fortran-lang/setup-fpm@v10
+        with:
+          fpm-version: v0.13.0
+      # The macOS fpm binary from setup-fpm is linked against Homebrew GCC 12's
+      # runtime libraries, but setup-fortran installs GCC 14. libgfortran.5 and
+      # the other runtime libraries keep the same ABI version, so link GCC 14's
+      # copies into the path fpm expects instead of installing a second GCC.
+      - name: Point fpm at GCC 14 runtime libraries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          src="$(brew --prefix gcc@14)/lib/gcc/14"
+          dst=/opt/homebrew/opt/gcc@12/lib/gcc/12
+          test -f "$src/libgfortran.5.dylib"
+          mkdir -p "$dst"
+          ln -sf "$src"/*.dylib "$dst"/
+          fpm --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build
+        run: fpm build --profile release
+      - name: Test against gfortran
+        run: python tests/run_tests.py

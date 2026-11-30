@@ -1,0 +1,108 @@
+# sfort
+
+sfort ("self-hosted Fortran") is a Fortran interpreter written in Fortran. It
+compiles source to a typed register bytecode and runs it on a small virtual
+machine. The plan is to grow the language subset in general steps, and later
+to add a code generator so the same frontend, intermediate representation,
+runtime library and tests also serve a compiler.
+
+It is a fresh start that reuses lessons, and selectively code, from
+[ffort](https://github.com/Beliavsky/ffort); see ffort's
+`docs/REWRITE-ROADMAP.md` for the reasoning.
+
+**Status: milestone 1, an early prototype.** Only main programs with scalar
+INTEGER, REAL and LOGICAL variables are supported so far.
+
+## Build and run
+
+Requirements: GNU Fortran and fpm. Python 3 runs the tests.
+
+```sh
+fpm build --profile release
+fpm run --profile release -- program.f90
+```
+
+or run the built executable directly:
+
+```sh
+sfort program.f90          # compile to bytecode and run
+sfort --check program.f90  # compile only, reporting errors
+```
+
+Exit status: 0 on success or the program's STOP code, 1 for a source error and
+2 for a runtime error. Errors are reported as `file:line:col: error: message`.
+
+## What milestone 1 supports
+
+- A main program, with or without a `program` statement, and `implicit none`.
+  Without it, the classic implicit typing rule applies (I–N integer, otherwise
+  REAL).
+- Scalar `integer`, `integer(8)`, `real`, `real(8)`, `double precision` and
+  `logical` variables, with kind selectors given by constant expressions
+  (`kind(1.0d0)`, `selected_real_kind(15)`, named constants), PARAMETER
+  constants and initializers.
+- Expressions with full Fortran precedence and mixed-kind rules: arithmetic,
+  `**` (integer, real-to-integer and real powers), relational operators in both
+  spellings, `.not.`, `.and.`, `.or.`, `.eqv.`, `.neqv.`. Literals with
+  `d` exponents and kind suffixes such as `1.0_dp` and `7_8`.
+- Assignment, block IF / ELSE IF / ELSE, logical IF, counted DO (with any step,
+  including zero-trip and negative), DO WHILE, bare DO, named DO constructs,
+  EXIT, CYCLE, CONTINUE, STOP and ERROR STOP with codes or messages.
+- `print *` and `write (*,*)`, laid out exactly as gfortran's list-directed
+  output.
+- Intrinsics: `abs`, `mod`, `modulo`, `sign`, `min`, `max`, `sqrt`, `exp`,
+  `log`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (one or two
+  arguments), `atan2`, `sinh`, `cosh`, `tanh`, `aint`, `anint`, `int`, `nint`,
+  `floor`, `ceiling`, `real`, `dble`, `huge`, `tiny`, `epsilon`, `digits`,
+  `precision`, `range`, `radix`, `bit_size`, `kind`, `selected_int_kind` and
+  `selected_real_kind`.
+
+Everything else is rejected with a message such as `arrays are not supported
+yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
+`selected_real_kind` never return gfortran's 1, 2, 10 or 16.
+
+## Checked behaviour
+
+- INTEGER overflow, division by zero, `mod(x, 0)`, a zero DO step and
+  REAL-to-INTEGER conversions out of range are runtime errors, where compiled
+  code would silently give wrong answers.
+- Reading a variable before it has a value is a runtime error.
+- REAL arithmetic follows IEEE rules, as compiled code does: `1.0/0.0` is
+  Infinity and `sqrt(-1.0)` is NaN.
+- A DO variable cannot be assigned inside its loop.
+
+## Tests
+
+```sh
+python tests/run_tests.py            # uses the newest build under build/
+python tests/run_tests.py -k loops   # only tests whose name contains "loops"
+```
+
+- `tests/programs/` holds valid programs. Each is compiled with gfortran, and
+  sfort's standard output and exit status must match it byte for byte.
+- `tests/errors/` holds programs sfort must reject or stop with an error. Each
+  file ends with `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments giving the
+  expected exit status and first line of the error.
+
+CI runs the suite on Linux, Windows and macOS.
+
+## Speed
+
+On the author's Windows machine, release build:
+
+| Benchmark | sfort | ffort v0.49 release build |
+|---|---|---|
+| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.20 s | 7.5 s |
+| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.49 s | not run |
+
+Times include startup.
+
+## Documents
+
+- [docs/DESIGN.md](docs/DESIGN.md): architecture, storage layout, checks and
+  the measured gfortran output rules.
+- [docs/ROADMAP.md](docs/ROADMAP.md): milestones.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

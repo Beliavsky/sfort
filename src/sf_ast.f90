@@ -1,0 +1,95 @@
+! SPDX-License-Identifier: MIT
+! Syntax tree: one node array; nodes refer to children by index.
+module sf_ast
+    use sf_base, only: i8, dp
+    implicit none
+    private
+    public :: node_t, nodes, new_node, add_kid, nkids, kid
+
+    ! Expression node kinds
+    integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
+                                  N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9
+    ! Statement node kinds
+    integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
+                                  N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
+                                  N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
+                                  N_STOP = 33, N_CONTINUE = 34
+    ! Operators (node%op for N_UNARY and N_BINARY)
+    integer, parameter, public :: OP_ADD = 1, OP_SUB = 2, OP_MUL = 3, OP_DIV = 4, OP_POW = 5, &
+                                  OP_EQ = 6, OP_NE = 7, OP_LT = 8, OP_LE = 9, OP_GT = 10, OP_GE = 11, &
+                                  OP_AND = 12, OP_OR = 13, OP_EQV = 14, OP_NEQV = 15, OP_NOT = 16, &
+                                  OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
+    ! Declared base types (N_DECL op)
+    integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4
+
+    ! Field use by kind:
+    !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
+    !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments.
+    !   N_KWARG: name = keyword, a = value.
+    !   N_PROGRAM: name, kids = statements.
+    !   N_DECL: op = base type, a = kind expression (0 = default), ival = 1 for PARAMETER,
+    !           kids = N_ENTITY (name, a = initializer or 0).
+    !   N_ASSIGN: a = N_NAME target, b = value.
+    !   N_IF: kids = N_ARM (a = condition, 0 for ELSE; kids = statements).
+    !   N_DO: name = construct name, a = N_NAME variable, b = start, c = end, d = step (0 = 1).
+    !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.
+    !   Loop bodies are kids.  N_EXIT/N_CYCLE: name = construct name or ''.
+    !   N_PRINT: kids = items.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    type :: node_t
+        integer :: kind = 0, op = 0, line = 0, col = 0
+        integer :: a = 0, b = 0, c = 0, d = 0
+        integer(i8) :: ival = 0
+        real(dp) :: rval = 0
+        character(:), allocatable :: name
+        integer, allocatable :: kids(:)
+        integer :: nk = 0
+    end type node_t
+
+    type(node_t), allocatable :: nodes(:)
+    integer :: count = 0
+
+contains
+
+    integer function new_node(kind, line, col) result(id)
+        integer, intent(in) :: kind, line, col
+        type(node_t), allocatable :: tmp(:)
+        if (.not. allocated(nodes)) allocate (nodes(1024))
+        if (count == size(nodes)) then
+            allocate (tmp(2*size(nodes)))
+            tmp(1:count) = nodes(1:count)
+            call move_alloc(tmp, nodes)
+        end if
+        count = count + 1
+        id = count
+        nodes(id)%kind = kind
+        nodes(id)%line = line
+        nodes(id)%col = col
+        nodes(id)%name = ''
+    end function new_node
+
+    subroutine add_kid(parent, child)
+        integer, intent(in) :: parent, child
+        integer, allocatable :: tmp(:)
+        associate (p => nodes(parent))
+            if (.not. allocated(p%kids)) allocate (p%kids(4))
+            if (p%nk == size(p%kids)) then
+                allocate (tmp(2*size(p%kids)))
+                tmp(1:p%nk) = p%kids(1:p%nk)
+                call move_alloc(tmp, p%kids)
+            end if
+            p%nk = p%nk + 1
+            p%kids(p%nk) = child
+        end associate
+    end subroutine add_kid
+
+    pure integer function nkids(id)
+        integer, intent(in) :: id
+        nkids = nodes(id)%nk
+    end function nkids
+
+    pure integer function kid(id, i)
+        integer, intent(in) :: id, i
+        kid = nodes(id)%kids(i)
+    end function kid
+
+end module sf_ast

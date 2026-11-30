@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Run sfort's test suite.
+
+tests/programs/*.f90  Valid programs. gfortran is the oracle: sfort's standard
+                      output and exit status must match the gfortran-compiled
+                      program exactly (line endings are normalized to LF).
+tests/errors/*.f90    Programs sfort must reject or stop with an error. Each file
+                      states its expectations in comments:
+                          ! EXPECT-EXIT: 2
+                          ! EXPECT-STDERR: name.f90:5:9: error: INTEGER overflow
+                      EXPECT-STDERR is compared with the first line sfort writes
+                      to standard error. sfort runs with the test's directory as
+                      its working directory, so messages name the bare file.
+
+Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-v]
+"""
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+TIMEOUT = 60
+
+
+def find_sfort():
+    names = ["sfort.exe", "sfort"]
+    found = []
+    for name in names:
+        found += glob.glob(os.path.join(ROOT, "build", "*", "app", name))
+    if not found:
+        sys.exit("sfort executable not found under build/; run 'fpm build' or pass --sfort")
+    return max(found, key=os.path.getmtime)
+
+
+def run(cmd, cwd):
+    try:
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, b"", b"timeout"
+    return p.returncode, p.stdout, p.stderr
+
+
+def normalize(data):
+    return data.replace(b"\r\n", b"\n")
+
+
+def program_tests(args, sfort, workdir):
+    failures = []
+    files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
+    for path in files:
+        name = os.path.basename(path)
+        if args.k and args.k not in name:
+            continue
+        exe = os.path.join(workdir, name[:-4] + ".exe")
+        rc, out, err = run([args.gfortran, "-o", exe, path], workdir)
+        if rc != 0:
+            failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
+            continue
+        g_rc, g_out, _ = run([exe], workdir)
+        s_rc, s_out, s_err = run([sfort, name], os.path.dirname(path))
+        if s_rc != g_rc or normalize(s_out) != normalize(g_out):
+            detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
+            if normalize(s_out) != normalize(g_out):
+                detail += first_difference(normalize(s_out), normalize(g_out))
+            if s_err:
+                detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
+            failures.append((name, detail))
+        elif args.v:
+            print("PASS", name)
+    return len(files) if not args.k else sum(args.k in os.path.basename(f) for f in files), failures
+
+
+def first_difference(got, want):
+    g = got.split(b"\n")
+    w = want.split(b"\n")
+    for i in range(max(len(g), len(w))):
+        a = g[i] if i < len(g) else b"<missing>"
+        b = w[i] if i < len(w) else b"<missing>"
+        if a != b:
+            return "line {}:\n  sfort:    {!r}\n  gfortran: {!r}\n".format(i + 1, a, b)
+    return ""
+
+
+def error_tests(args, sfort):
+    failures = []
+    files = sorted(glob.glob(os.path.join(HERE, "errors", "*.f90")))
+    count = 0
+    for path in files:
+        name = os.path.basename(path)
+        if args.k and args.k not in name:
+            continue
+        count += 1
+        text = open(path, encoding="utf-8").read()
+        m_exit = re.search(r"^! EXPECT-EXIT: (\d+)\s*$", text, re.M)
+        m_err = re.search(r"^! EXPECT-STDERR: (.*?)\s*$", text, re.M)
+        if not m_exit or not m_err:
+            failures.append((name, "missing EXPECT-EXIT or EXPECT-STDERR comment"))
+            continue
+        rc, out, err = run([sfort, name], os.path.dirname(path))
+        first = normalize(err).decode(errors="replace").split("\n")[0]
+        if rc != int(m_exit.group(1)) or first != m_err.group(1):
+            failures.append((name, "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
+                m_exit.group(1), m_err.group(1), rc, first)))
+        elif args.v:
+            print("PASS", name)
+    return count, failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sfort", help="sfort executable (default: newest under build/)")
+    parser.add_argument("--gfortran", default="gfortran", help="gfortran command (default: gfortran)")
+    parser.add_argument("-k", help="only run tests whose file name contains this text")
+    parser.add_argument("-v", action="store_true", help="list passing tests too")
+    args = parser.parse_args()
+    sfort = os.path.abspath(args.sfort) if args.sfort else find_sfort()
+    with tempfile.TemporaryDirectory() as workdir:
+        n1, f1 = program_tests(args, sfort, workdir)
+    n2, f2 = error_tests(args, sfort)
+    for name, detail in f1 + f2:
+        print("FAIL", name)
+        print("  " + detail.replace("\n", "\n  ").rstrip())
+    total = n1 + n2
+    failed = len(f1) + len(f2)
+    print("{} passed, {} failed ({} program tests, {} error tests)".format(total - failed, failed, n1, n2))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

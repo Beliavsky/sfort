@@ -1,0 +1,805 @@
+! SPDX-License-Identifier: MIT
+! Recursive-descent parser producing the sf_ast tree.
+! Note: helpers that create nodes may reallocate the node array, so results are
+! always stored in a local before being written into another node.
+module sf_parser
+    use sf_base, only: die, EXIT_SOURCE_ERROR
+    use sf_lexer
+    use sf_ast
+    implicit none
+    private
+    public :: parse_source
+
+    type(token_list_t) :: tl
+    integer :: p
+
+    ! Statement heads that end a block.
+    integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
+                          S_ELSE = 4, S_ELSE_IF = 5
+
+contains
+
+    integer function parse_source(src) result(root)
+        character(*), intent(in) :: src
+        call tokenize(src, tl)
+        p = 1
+        root = parse_program()
+    end function parse_source
+
+    ! ---------------------------------------------------------------- tokens
+    integer function tk(offset)
+        integer, intent(in) :: offset
+        tk = tl%kind(min(p + offset, tl%n))
+    end function tk
+
+    function tx(offset) result(s)
+        integer, intent(in) :: offset
+        character(:), allocatable :: s
+        s = tl%str(min(p + offset, tl%n))
+    end function tx
+
+    logical function is_op(offset, text)
+        integer, intent(in) :: offset
+        character(*), intent(in) :: text
+        is_op = tk(offset) == T_OP
+        if (is_op) is_op = tx(offset) == text
+    end function is_op
+
+    logical function is_word(offset, text)
+        integer, intent(in) :: offset
+        character(*), intent(in) :: text
+        is_word = tk(offset) == T_NAME
+        if (is_word) is_word = tx(offset) == text
+    end function is_word
+
+    integer function cur_line()
+        cur_line = tl%line(min(p, tl%n))
+    end function cur_line
+
+    integer function cur_col()
+        cur_col = tl%col(min(p, tl%n))
+    end function cur_col
+
+    subroutine error_here(msg)
+        character(*), intent(in) :: msg
+        call die(cur_line(), cur_col(), msg, EXIT_SOURCE_ERROR)
+    end subroutine error_here
+
+    subroutine expect_op(text)
+        character(*), intent(in) :: text
+        if (.not. is_op(0, text)) call error_here('expected "'//text//'"'//found())
+        p = p + 1
+    end subroutine expect_op
+
+    function expect_name(what) result(s)
+        character(*), intent(in) :: what
+        character(:), allocatable :: s
+        if (tk(0) /= T_NAME) call error_here('expected '//what//found())
+        s = tx(0)
+        p = p + 1
+    end function expect_name
+
+    subroutine expect_eos()
+        if (tk(0) /= T_EOS) call error_here('unexpected text at end of statement'//found())
+        p = p + 1
+    end subroutine expect_eos
+
+    function found() result(s)
+        character(:), allocatable :: s
+        select case (tk(0))
+        case (T_EOS); s = ', found end of statement'
+        case (T_EOF); s = ', found end of file'
+        case (T_STR); s = ', found a character literal'
+        case default; s = ', found "'//tx(0)//'"'
+        end select
+    end function found
+
+    subroutine skip_eos()
+        do while (tk(0) == T_EOS)
+            p = p + 1
+        end do
+    end subroutine skip_eos
+
+    ! ---------------------------------------------------------------- program
+    integer function parse_program() result(root)
+        character(:), allocatable :: pname, ename
+        integer :: stop_at
+        call skip_eos()
+        root = new_node(N_PROGRAM, cur_line(), cur_col())
+        pname = ''
+        if (is_word(0, 'program') .and. tk(1) == T_NAME) then
+            p = p + 1
+            pname = expect_name('a program name')
+            call expect_eos()
+        end if
+        nodes(root)%name = pname
+        call parse_block(root, stop_at)
+        if (stop_at /= S_END_PROGRAM) call stray_end(stop_at)
+        ! END [PROGRAM [name]]
+        if (is_word(0, 'endprogram')) then
+            p = p + 1
+        else
+            p = p + 1
+            if (is_word(0, 'program')) p = p + 1
+        end if
+        if (tk(0) == T_NAME) then
+            ename = tx(0)
+            if (ename /= pname) call error_here('END PROGRAM name "'//ename//'" does not match "'//pname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+        call skip_eos()
+        if (tk(0) /= T_EOF) call error_here('only one main program is supported; text follows END PROGRAM')
+    end function parse_program
+
+    integer function block_end()
+        block_end = S_NONE
+        if (tk(0) /= T_NAME .or. is_op(1, '=')) return
+        select case (tx(0))
+        case ('end')
+            if (is_word(1, 'do')) then
+                block_end = S_END_DO
+            else if (is_word(1, 'if')) then
+                block_end = S_END_IF
+            else if (is_word(1, 'program') .or. tk(1) == T_EOS) then
+                block_end = S_END_PROGRAM
+            else
+                call error_here('END '//tx(1)//' is not supported yet')
+            end if
+        case ('endprogram'); block_end = S_END_PROGRAM
+        case ('enddo'); block_end = S_END_DO
+        case ('endif'); block_end = S_END_IF
+        case ('elseif'); block_end = S_ELSE_IF
+        case ('else')
+            if (is_word(1, 'if')) then
+                block_end = S_ELSE_IF
+            else
+                block_end = S_ELSE
+            end if
+        end select
+    end function block_end
+
+    ! A block ended with a statement that closes something other than the
+    ! construct being parsed. Report a stray END/ELSE as such; otherwise report
+    ! the construct (at line, col) that is missing its END.
+    subroutine stray_end(stop_at, construct, line, col)
+        integer, intent(in) :: stop_at
+        character(*), intent(in), optional :: construct
+        integer, intent(in), optional :: line, col
+        select case (stop_at)
+        case (S_END_DO); call error_here('END DO without a matching DO')
+        case (S_END_IF); call error_here('END IF without a matching IF')
+        case (S_ELSE); call error_here('ELSE without a matching IF')
+        case (S_ELSE_IF); call error_here('ELSE IF without a matching IF')
+        end select
+        if (present(construct)) then
+            call die(line, col, 'this '//construct//' has no matching END '//construct, EXIT_SOURCE_ERROR)
+        end if
+        call error_here('unexpected END PROGRAM')
+    end subroutine stray_end
+
+    ! Parse statements into parent until a block-ending statement; report which.
+    subroutine parse_block(parent, stop_at)
+        integer, intent(in) :: parent
+        integer, intent(out) :: stop_at
+        integer :: s
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file')
+            stop_at = block_end()
+            if (stop_at /= S_NONE) return
+            s = parse_statement()
+            if (s /= 0) call add_kid(parent, s)
+        end do
+    end subroutine parse_block
+
+    ! ---------------------------------------------------------------- statements
+    integer function parse_statement() result(s)
+        character(:), allocatable :: cname, kw
+        integer :: line, col
+        line = cur_line()
+        col = cur_col()
+        if (tk(0) == T_INT) call error_here('statement labels are not supported yet')
+        cname = ''
+        if (tk(0) == T_NAME .and. is_op(1, ':') .and. tk(2) == T_NAME) then
+            cname = tx(0)
+            p = p + 2
+            if (.not. is_word(0, 'do')) call error_here('construct names are only supported on DO constructs')
+        end if
+        if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
+        if (is_op(1, '=')) then
+            s = parse_assignment()
+            return
+        end if
+        kw = tx(0)
+        select case (kw)
+        case ('implicit')
+            p = p + 1
+            if (.not. is_word(0, 'none')) call error_here('only IMPLICIT NONE is supported')
+            p = p + 1
+            call expect_eos()
+            s = new_node(N_IMPLICIT_NONE, line, col)
+        case ('integer', 'real', 'logical', 'double', 'doubleprecision')
+            s = parse_declaration()
+        case ('character', 'complex', 'type', 'class')
+            call error_here(upper_kw(kw)//' declarations are not supported yet')
+        case ('if')
+            s = parse_if()
+        case ('do')
+            s = parse_do(cname)
+        case ('exit', 'cycle')
+            p = p + 1
+            if (kw == 'exit') then
+                s = new_node(N_EXIT, line, col)
+            else
+                s = new_node(N_CYCLE, line, col)
+            end if
+            if (tk(0) == T_NAME) then
+                nodes(s)%name = tx(0)
+                p = p + 1
+            end if
+            call expect_eos()
+        case ('print')
+            s = parse_print()
+        case ('write')
+            s = parse_write()
+        case ('stop')
+            p = p + 1
+            s = parse_stop(line, col, .false.)
+        case ('error')
+            p = p + 1
+            if (.not. is_word(0, 'stop')) call error_here('expected STOP after ERROR')
+            p = p + 1
+            s = parse_stop(line, col, .true.)
+        case ('errorstop')
+            p = p + 1
+            s = parse_stop(line, col, .true.)
+        case ('continue')
+            p = p + 1
+            call expect_eos()
+            s = new_node(N_CONTINUE, line, col)
+        case ('call', 'function', 'subroutine', 'module', 'use', 'contains', 'interface', 'read', 'open', &
+              'close', 'goto', 'go', 'allocate', 'deallocate', 'dimension', 'parameter', 'data', 'save', &
+              'select', 'selectcase', 'where', 'forall', 'block', 'associate', 'format', 'return', &
+              'common', 'equivalence', 'external', 'intrinsic', 'pure', 'elemental', 'recursive', &
+              'impure', 'nullify', 'inquire', 'rewind', 'backspace', 'namelist', 'entry')
+            call error_here(upper_kw(kw)//' statements are not supported yet')
+        case default
+            if (is_op(1, '(')) then
+                call error_here('array element and substring assignment are not supported yet')
+            end if
+            call error_here('unrecognized statement "'//kw//'"')
+        end select
+    end function parse_statement
+
+    function upper_kw(s) result(r)
+        character(*), intent(in) :: s
+        character(len(s)) :: r
+        integer :: i, c
+        r = s
+        do i = 1, len(s)
+            c = iachar(s(i:i))
+            if (c >= iachar('a') .and. c <= iachar('z')) r(i:i) = achar(c - 32)
+        end do
+    end function upper_kw
+
+    integer function parse_assignment() result(s)
+        integer :: target, value, line, col
+        line = cur_line()
+        col = cur_col()
+        target = new_node(N_NAME, line, col)
+        nodes(target)%name = tx(0)
+        p = p + 2
+        value = parse_expr()
+        call expect_eos()
+        s = new_node(N_ASSIGN, line, col)
+        nodes(s)%a = target
+        nodes(s)%b = value
+    end function parse_assignment
+
+    integer function parse_declaration() result(s)
+        integer :: base, kind_expr, e, init, line, col
+        logical :: is_param, has_colons
+        character(:), allocatable :: attr
+        line = cur_line()
+        col = cur_col()
+        kind_expr = 0
+        select case (tx(0))
+        case ('integer'); base = BASE_INTEGER
+        case ('real'); base = BASE_REAL
+        case ('logical'); base = BASE_LOGICAL
+        case default; base = BASE_DOUBLE
+        end select
+        if (is_word(0, 'double')) then
+            p = p + 1
+            if (.not. is_word(0, 'precision')) call error_here('expected PRECISION after DOUBLE')
+        end if
+        p = p + 1
+        if (base /= BASE_DOUBLE) then
+            if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
+            if (is_op(0, '(')) then
+                p = p + 1
+                if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                if (is_word(0, 'len') .and. is_op(1, '=')) call error_here('LEN is only valid for CHARACTER')
+                kind_expr = parse_expr()
+                call expect_op(')')
+            end if
+        end if
+        is_param = .false.
+        do while (is_op(0, ','))
+            p = p + 1
+            attr = expect_name('an attribute')
+            select case (attr)
+            case ('parameter')
+                is_param = .true.
+            case ('dimension', 'allocatable', 'pointer', 'target')
+                call error_here('arrays and pointers are not supported yet')
+            case default
+                call error_here('the '//upper_kw(attr)//' attribute is not supported yet')
+            end select
+        end do
+        has_colons = is_op(0, '::')
+        if (has_colons) p = p + 1
+        s = new_node(N_DECL, line, col)
+        nodes(s)%op = base
+        nodes(s)%a = kind_expr
+        if (is_param) nodes(s)%ival = 1
+        do
+            if (tk(0) /= T_NAME) call error_here('expected a variable name'//found())
+            e = new_node(N_ENTITY, cur_line(), cur_col())
+            nodes(e)%name = tx(0)
+            p = p + 1
+            if (is_op(0, '(')) call error_here('arrays are not supported yet')
+            if (is_op(0, '*')) call error_here('the nonstandard "*n" length form is not supported')
+            if (is_op(0, '=')) then
+                if (.not. has_colons) call error_here('an initializer requires "::" in the declaration')
+                p = p + 1
+                init = parse_expr()
+                nodes(e)%a = init
+            else if (is_param) then
+                call error_here('PARAMETER "'//nodes(e)%name//'" requires an initializer')
+            end if
+            call add_kid(s, e)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_eos()
+    end function parse_declaration
+
+    integer function parse_if() result(s)
+        integer :: cond, arm, line, col, stop_at, action
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        call expect_op('(')
+        cond = parse_expr()
+        call expect_op(')')
+        s = new_node(N_IF, line, col)
+        arm = new_node(N_ARM, line, col)
+        nodes(arm)%a = cond
+        call add_kid(s, arm)
+        if (.not. is_word(0, 'then') .or. tk(1) /= T_EOS) then
+            ! Logical IF: one action statement.
+            if (tk(0) /= T_NAME) call error_here('expected a statement after IF (...)'//found())
+            if (.not. is_op(1, '=')) then
+                select case (tx(0))
+                case ('if', 'do', 'end', 'enddo', 'endif', 'else', 'elseif', 'program', 'endprogram', &
+                      'integer', 'real', 'logical', 'double', 'doubleprecision', 'implicit')
+                    call error_here('this statement cannot follow a logical IF')
+                end select
+            end if
+            action = parse_statement()
+            call add_kid(arm, action)
+            return
+        end if
+        p = p + 1
+        call expect_eos()
+        do
+            call parse_block(arm, stop_at)
+            select case (stop_at)
+            case (S_END_IF)
+                if (is_word(0, 'endif')) then
+                    p = p + 1
+                else
+                    p = p + 2
+                end if
+                call expect_eos()
+                exit
+            case (S_ELSE_IF)
+                if (nodes(arm)%a == 0) call error_here('ELSE IF after ELSE')
+                if (is_word(0, 'elseif')) then
+                    p = p + 1
+                else
+                    p = p + 2
+                end if
+                arm = new_node(N_ARM, cur_line(), cur_col())
+                call expect_op('(')
+                cond = parse_expr()
+                nodes(arm)%a = cond
+                call expect_op(')')
+                if (.not. is_word(0, 'then')) call error_here('expected THEN'//found())
+                p = p + 1
+                call expect_eos()
+                call add_kid(s, arm)
+            case (S_ELSE)
+                if (nodes(arm)%a == 0) call error_here('a second ELSE in one IF construct')
+                p = p + 1
+                call expect_eos()
+                arm = new_node(N_ARM, cur_line(), cur_col())
+                call add_kid(s, arm)
+            case (S_END_PROGRAM)
+                call stray_end(stop_at, 'IF', line, col)
+            case default
+                call stray_end(stop_at)
+            end select
+        end do
+    end function parse_if
+
+    integer function parse_do(cname) result(s)
+        character(*), intent(in) :: cname
+        integer :: line, col, var, e, stop_at
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        if (tk(0) == T_INT) call error_here('labeled DO loops are not supported yet')
+        if (is_op(0, ',')) p = p + 1
+        if (tk(0) == T_EOS) then
+            s = new_node(N_DO_FOREVER, line, col)
+        else if (is_word(0, 'while') .and. is_op(1, '(')) then
+            p = p + 2
+            s = new_node(N_DO_WHILE, line, col)
+            e = parse_expr()
+            nodes(s)%a = e
+            call expect_op(')')
+        else if (is_word(0, 'concurrent')) then
+            call error_here('DO CONCURRENT is not supported yet')
+        else
+            s = new_node(N_DO, line, col)
+            var = new_node(N_NAME, cur_line(), cur_col())
+            nodes(var)%name = expect_name('a DO variable')
+            nodes(s)%a = var
+            call expect_op('=')
+            e = parse_expr()
+            nodes(s)%b = e
+            call expect_op(',')
+            e = parse_expr()
+            nodes(s)%c = e
+            if (is_op(0, ',')) then
+                p = p + 1
+                e = parse_expr()
+                nodes(s)%d = e
+            end if
+        end if
+        nodes(s)%name = cname
+        call expect_eos()
+        call parse_block(s, stop_at)
+        if (stop_at == S_END_PROGRAM) call stray_end(stop_at, 'DO', line, col)
+        if (stop_at /= S_END_DO) call stray_end(stop_at)
+        if (is_word(0, 'enddo')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= cname) call error_here('END DO name "'//tx(0)//'" does not match the DO construct')
+            p = p + 1
+        else if (cname /= '') then
+            call error_here('END DO for construct "'//cname//'" requires its name')
+        end if
+        call expect_eos()
+    end function parse_do
+
+    integer function parse_print() result(s)
+        integer :: line, col
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        if (.not. is_op(0, '*')) call error_here('only list-directed PRINT * is supported yet')
+        p = p + 1
+        s = new_node(N_PRINT, line, col)
+        if (tk(0) == T_EOS) then
+            p = p + 1
+            return
+        end if
+        call expect_op(',')
+        call parse_items(s)
+    end function parse_print
+
+    ! WRITE (*,*) or WRITE (UNIT=*, FMT=*), treated as PRINT *.
+    integer function parse_write() result(s)
+        integer :: line, col
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        call expect_op('(')
+        if (is_word(0, 'unit') .and. is_op(1, '=')) p = p + 2
+        if (.not. is_op(0, '*')) call error_here('only WRITE (*,*) to standard output is supported yet')
+        p = p + 1
+        call expect_op(',')
+        if (is_word(0, 'fmt') .and. is_op(1, '=')) p = p + 2
+        if (.not. is_op(0, '*')) call error_here('only list-directed WRITE (*,*) is supported yet')
+        p = p + 1
+        if (.not. is_op(0, ')')) call error_here('WRITE control items other than UNIT and FMT are not supported yet')
+        p = p + 1
+        s = new_node(N_PRINT, line, col)
+        if (tk(0) == T_EOS) then
+            p = p + 1
+            return
+        end if
+        call parse_items(s)
+    end function parse_write
+
+    subroutine parse_items(s)
+        integer, intent(in) :: s
+        integer :: e
+        do
+            e = parse_expr()
+            call add_kid(s, e)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_eos()
+    end subroutine parse_items
+
+    integer function parse_stop(line, col, is_error) result(s)
+        integer, intent(in) :: line, col
+        logical, intent(in) :: is_error
+        integer :: e
+        s = new_node(N_STOP, line, col)
+        if (is_error) nodes(s)%ival = 1
+        if (tk(0) /= T_EOS) then
+            e = parse_expr()
+            nodes(s)%a = e
+        end if
+        call expect_eos()
+    end function parse_stop
+
+    ! ---------------------------------------------------------------- expressions
+    ! Precedence, lowest first: .eqv./.neqv., .or., .and., .not., relational,
+    ! //, binary + -, * /, **.  Unary +/- applies to a whole term at the start
+    ! of an expression and, as a GNU extension, after another operator.
+    recursive integer function parse_expr() result(e)
+        integer :: rhs, l, c, op
+        e = parse_or()
+        do
+            if (is_op(0, '.eqv.')) then
+                op = OP_EQV
+            else if (is_op(0, '.neqv.')) then
+                op = OP_NEQV
+            else
+                exit
+            end if
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_or()
+            e = binary(op, e, rhs, l, c)
+        end do
+    end function parse_expr
+
+    recursive integer function parse_or() result(e)
+        integer :: rhs, l, c
+        e = parse_and()
+        do while (is_op(0, '.or.'))
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_and()
+            e = binary(OP_OR, e, rhs, l, c)
+        end do
+    end function parse_or
+
+    recursive integer function parse_and() result(e)
+        integer :: rhs, l, c
+        e = parse_not()
+        do while (is_op(0, '.and.'))
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_not()
+            e = binary(OP_AND, e, rhs, l, c)
+        end do
+    end function parse_and
+
+    recursive integer function parse_not() result(e)
+        integer :: operand, l, c
+        if (is_op(0, '.not.')) then
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            operand = parse_not()
+            e = unary(OP_NOT, operand, l, c)
+        else
+            e = parse_rel()
+        end if
+    end function parse_not
+
+    recursive integer function parse_rel() result(e)
+        integer :: rhs, op, l, c
+        e = parse_concat()
+        op = 0
+        if (tk(0) == T_OP) then
+            select case (tx(0))
+            case ('=='); op = OP_EQ
+            case ('/='); op = OP_NE
+            case ('<'); op = OP_LT
+            case ('<='); op = OP_LE
+            case ('>'); op = OP_GT
+            case ('>='); op = OP_GE
+            end select
+        end if
+        if (op == 0) return
+        l = cur_line(); c = cur_col()
+        p = p + 1
+        rhs = parse_concat()
+        e = binary(op, e, rhs, l, c)
+        if (tk(0) == T_OP) then
+            select case (tx(0))
+            case ('==', '/=', '<', '<=', '>', '>=')
+                call error_here('relational operators cannot be chained; use parentheses')
+            end select
+        end if
+    end function parse_rel
+
+    recursive integer function parse_concat() result(e)
+        integer :: rhs, l, c
+        e = parse_add()
+        do while (is_op(0, '//'))
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_add()
+            e = binary(OP_CONCAT, e, rhs, l, c)
+        end do
+    end function parse_concat
+
+    recursive integer function parse_add() result(e)
+        integer :: rhs, op, l, c
+        if (is_op(0, '-') .or. is_op(0, '+')) then
+            l = cur_line(); c = cur_col()
+            if (is_op(0, '-')) then
+                op = OP_NEG
+            else
+                op = OP_PLUS
+            end if
+            p = p + 1
+            rhs = parse_mul()
+            e = unary(op, rhs, l, c)
+        else
+            e = parse_mul()
+        end if
+        do
+            if (is_op(0, '+')) then
+                op = OP_ADD
+            else if (is_op(0, '-')) then
+                op = OP_SUB
+            else
+                exit
+            end if
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_mul()
+            e = binary(op, e, rhs, l, c)
+        end do
+    end function parse_add
+
+    recursive integer function parse_mul() result(e)
+        integer :: rhs, op, l, c
+        e = parse_power()
+        do
+            if (is_op(0, '*')) then
+                op = OP_MUL
+            else if (is_op(0, '/')) then
+                op = OP_DIV
+            else
+                exit
+            end if
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_power()
+            e = binary(op, e, rhs, l, c)
+        end do
+    end function parse_mul
+
+    recursive integer function parse_power() result(e)
+        integer :: rhs, l, c
+        e = parse_operand()
+        if (is_op(0, '**')) then
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_power()
+            e = binary(OP_POW, e, rhs, l, c)
+        end if
+    end function parse_power
+
+    recursive integer function parse_operand() result(e)
+        integer :: operand, op, l, c
+        if (is_op(0, '-') .or. is_op(0, '+')) then
+            l = cur_line(); c = cur_col()
+            if (is_op(0, '-')) then
+                op = OP_NEG
+            else
+                op = OP_PLUS
+            end if
+            p = p + 1
+            operand = parse_power()
+            e = unary(op, operand, l, c)
+        else
+            e = parse_primary()
+        end if
+    end function parse_operand
+
+    recursive integer function parse_primary() result(e)
+        integer :: l, c, arg, val
+        l = cur_line(); c = cur_col()
+        select case (tk(0))
+        case (T_INT)
+            e = new_node(N_INT, l, c)
+            nodes(e)%name = tx(0)
+            p = p + 1
+        case (T_REAL)
+            e = new_node(N_REAL, l, c)
+            nodes(e)%name = tx(0)
+            p = p + 1
+        case (T_LOGIC)
+            e = new_node(N_LOGIC, l, c)
+            if (tx(0) == 'true') nodes(e)%ival = 1
+            p = p + 1
+        case (T_STR)
+            e = new_node(N_STR, l, c)
+            nodes(e)%name = tx(0)
+            p = p + 1
+            if (tk(0) == T_OP .and. is_op(0, '(')) call error_here('substrings are not supported yet')
+        case (T_NAME)
+            if (is_op(1, '(')) then
+                e = new_node(N_CALL, l, c)
+                nodes(e)%name = tx(0)
+                p = p + 2
+                if (.not. is_op(0, ')')) then
+                    do
+                        if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                            arg = new_node(N_KWARG, cur_line(), cur_col())
+                            nodes(arg)%name = tx(0)
+                            p = p + 2
+                            val = parse_expr()
+                            nodes(arg)%a = val
+                        else
+                            arg = parse_expr()
+                        end if
+                        call add_kid(e, arg)
+                        if (.not. is_op(0, ',')) exit
+                        p = p + 1
+                    end do
+                end if
+                call expect_op(')')
+            else
+                e = new_node(N_NAME, l, c)
+                nodes(e)%name = tx(0)
+                p = p + 1
+            end if
+        case default
+            if (is_op(0, '(')) then
+                p = p + 1
+                e = parse_expr()
+                if (is_op(0, ',')) call error_here('complex literals are not supported yet')
+                if (is_op(0, '=')) call error_here('implied-DO lists are not supported yet')
+                call expect_op(')')
+            else if (is_op(0, '[')) then
+                call error_here('array constructors are not supported yet')
+            else
+                call error_here('expected an expression'//found())
+            end if
+        end select
+    end function parse_primary
+
+    integer function unary(op, a, l, c) result(e)
+        integer, intent(in) :: op, a, l, c
+        e = new_node(N_UNARY, l, c)
+        nodes(e)%op = op
+        nodes(e)%a = a
+    end function unary
+
+    integer function binary(op, a, b, l, c) result(e)
+        integer, intent(in) :: op, a, b, l, c
+        e = new_node(N_BINARY, l, c)
+        nodes(e)%op = op
+        nodes(e)%a = a
+        nodes(e)%b = b
+    end function binary
+
+end module sf_parser
