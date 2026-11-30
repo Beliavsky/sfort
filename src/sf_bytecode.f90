@@ -7,19 +7,24 @@
 ! Variables, constants and temporaries are slots in those banks; instructions
 ! name slots directly. Each slot has a "defined" flag so that reads of undefined
 ! variables are diagnosed.
+!
+! Arrays are numbered separately. The program records each array's bank, kind
+! and rank, and for an explicit-shape array its bounds and any initial values;
+! the VM holds the storage. Instructions name arrays by number.
 module sf_bytecode
     use sf_base, only: i8, dp
     implicit none
     private
-    public :: program_t, string_t, emit, patch_target, new_slot, new_string, prog, &
-              BANK_INT, BANK_REAL, BANK_LOGICAL
+    public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
+              new_array, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, MAX_RANK
 
     integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3
+    integer, parameter :: MAX_RANK = 15
 
     ! Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
     ! k = kind of the operation's type (4 or 8) where it matters.
     integer, parameter, public :: &
-        OP_HALT = 0, OP_JMP = 1, OP_JMPF = 2, OP_JMPT = 3, &
+        OP_HALT = 0, OP_JMP = 1, OP_JMPF = 2, OP_JMPT = 3, OP_NOP = 4, &
         OP_MOVI = 10, OP_MOVR = 11, OP_MOVL = 12, &
         OP_IADD = 20, OP_ISUB = 21, OP_IMUL = 22, OP_IDIV = 23, OP_IPOW = 24, OP_INEG = 25, &
         OP_IABS = 26, OP_IMOD = 27, OP_IMODULO = 28, OP_IMIN = 29, OP_IMAX = 30, OP_ISIGN = 31, &
@@ -34,8 +39,24 @@ module sf_bytecode
         OP_LNOT = 100, OP_LEQV = 101, OP_LNEQV = 102, &
         OP_DO_TRIP = 110, OP_DO_TEST = 111, OP_DO_NEXT = 112, &
         OP_PRINT_BEGIN = 120, OP_PRINT_INT = 121, OP_PRINT_REAL = 122, OP_PRINT_LOGICAL = 123, &
-        OP_PRINT_STR = 124, OP_PRINT_END = 125, &
-        OP_STOP = 130, OP_CALL_INTRINSIC = 140
+        OP_PRINT_STR = 124, OP_PRINT_END = 125, OP_PRINT_ARRAY = 126, &
+        OP_STOP = 130, OP_CALL_INTRINSIC = 140, &
+        ! arrays: allocation and shape
+        OP_ADIM = 150, OP_ALLOC = 151, OP_DEALLOC = 152, OP_ALLOCATED = 153, &
+        OP_SHAPE_LIKE = 154, OP_REALLOC_LIKE = 155, OP_CONFORM = 156, OP_AFILL = 157, &
+        OP_ACOPY = 158, &
+        ! arrays: element loops and access by linear (0-based) index
+        OP_ALOOP_INIT = 160, OP_ALOOP_NEXT = 161, OP_ALOAD = 162, OP_ASTORE = 163, &
+        OP_SUBSCRIPT = 164, &
+        ! arrays: sections
+        OP_SEC_BEGIN = 170, OP_SEC_SCALAR = 171, OP_SEC_RANGE = 172, OP_SEC_VECTOR = 173, &
+        OP_SEC_GET = 174, OP_SEC_SET = 175, OP_SEC_SHAPE = 176, &
+        ! arrays: intrinsics done natively
+        OP_SIZE = 180, OP_LBOUND = 181, OP_UBOUND = 182, OP_BOUNDS_ARRAY = 183, &
+        OP_REDUCE_DIM = 184, OP_LIN_TO_SUB = 185, OP_MATMUL = 186, OP_TRANSPOSE = 187, &
+        OP_RESHAPE = 188, &
+        ! arrays: constructors
+        OP_ACON_BEGIN = 190, OP_ACON_PUSH = 191, OP_ACON_APPEND = 192, OP_ACON_END = 193
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
@@ -44,6 +65,26 @@ module sf_bytecode
     ! OP_CALL_INTRINSIC selects an intrinsic subroutine with field c; d is the slot it sets.
     integer, parameter, public :: S_RANDOM_NUMBER = 1, S_RANDOM_SEED = 2, S_CPU_TIME = 3, &
                                   S_CLOCK_COUNT = 4, S_CLOCK_RATE = 5, S_CLOCK_MAX = 6
+    ! OP_REDUCE_DIM selects a reduction with field c.
+    integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
+                                  R_COUNT = 5, R_ANY = 6, R_ALL = 7
+    ! OP_BOUNDS_ARRAY selects LBOUND, UBOUND or SHAPE with field c.
+    integer, parameter, public :: B_LBOUND = 1, B_UBOUND = 2, B_SHAPE = 3
+
+    ! An array known to the compiler. Storage is created by the VM: at startup
+    ! for a static (explicit-shape) array, by ALLOCATE for an allocatable one,
+    ! and on demand for a temporary.
+    type :: array_meta_t
+        character(:), allocatable :: name          ! '' for temporaries
+        integer :: bank = 0, kind = 0, rank = 0
+        logical :: is_allocatable = .false., is_static = .false., is_temp = .false.
+        logical :: has_init = .false.
+        integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
+        ! Initial values of an initialized or PARAMETER array, in array element order.
+        integer(i8), allocatable :: iv(:)
+        real(dp), allocatable :: rv(:)
+        logical, allocatable :: lv(:)
+    end type array_meta_t
 
     type :: string_t
         character(:), allocatable :: s
@@ -62,6 +103,8 @@ module sf_bytecode
         type(string_t), allocatable :: iname(:), rname(:), lname(:)
         type(string_t), allocatable :: strings(:)
         integer :: ns = 0
+        type(array_meta_t), allocatable :: arrays(:)
+        integer :: narr = 0
     end type program_t
 
     type(program_t), target :: prog
@@ -91,6 +134,17 @@ contains
         prog%col(pc) = col
     end function emit
 
+    ! Replace instruction pc (emitted earlier as a placeholder).
+    subroutine set_instr(pc, op, d, a, b, c, k)
+        integer, intent(in) :: pc, op, d, a, b, c, k
+        prog%op(pc) = op
+        prog%d(pc) = d
+        prog%a(pc) = a
+        prog%b(pc) = b
+        prog%c(pc) = c
+        prog%k(pc) = k
+    end subroutine set_instr
+
     ! Set the jump target of instruction pc to target.
     subroutine patch_target(pc, target)
         integer, intent(in) :: pc, target
@@ -99,10 +153,30 @@ contains
             prog%a(pc) = target
         case (OP_JMPF, OP_JMPT, OP_DO_TEST)
             prog%b(pc) = target
-        case (OP_DO_NEXT)
+        case (OP_DO_NEXT, OP_ALOOP_NEXT)
             prog%d(pc) = target
+        case (OP_ALOOP_INIT)
+            prog%c(pc) = target
         end select
     end subroutine patch_target
+
+    ! Register an array; the caller fills in the rest of its description.
+    integer function new_array(name, rank) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: rank
+        type(array_meta_t), allocatable :: tmp(:)
+        if (.not. allocated(prog%arrays)) allocate (prog%arrays(16))
+        if (prog%narr == size(prog%arrays)) then
+            allocate (tmp(2*size(prog%arrays)))
+            tmp(1:prog%narr) = prog%arrays(1:prog%narr)
+            call move_alloc(tmp, prog%arrays)
+        end if
+        prog%narr = prog%narr + 1
+        id = prog%narr
+        prog%arrays(id)%name = name
+        prog%arrays(id)%rank = rank
+        prog%arrays(id)%is_temp = len(name) == 0
+    end function new_array
 
     ! Allocate a slot in a bank. Constants pass defined = .true. with a value.
     integer function new_slot(bank, name, defined, ival, rval, lval) result(slot)

@@ -16,15 +16,26 @@ suite passing.
 - Elemental and inquiry intrinsics for scalars.
 - Test harness with gfortran as the oracle; CI on Linux, Windows and macOS.
 
-## Milestone 2: arrays
+## Milestone 2: arrays (mostly done)
 
-- One descriptor (bounds, strides, contiguous storage in the banks) for every
-  rank at once, up to the standard's 15.
-- Explicit-shape and allocatable arrays, sections, whole-array expressions and
-  assignment, array constructors and implied DO.
+Done:
+
+- One mechanism for every rank up to 15: contiguous storage, linear element
+  index, scalarized element loops.
+- Explicit-shape and allocatable arrays, sections and vector subscripts,
+  whole-array expressions and assignment, reallocation on assignment, array
+  constructors and implied-DO, PARAMETER and initialized arrays.
 - Array intrinsics: `size`, `shape`, `lbound`, `ubound`, `sum`, `product`,
-  `maxval`, `minval`, `count`, `any`, `all`, `dot_product`, `matmul`,
-  `reshape`, `pack`.
+  `maxval`, `minval`, `count`, `any`, `all`, `maxloc`, `minloc`,
+  `dot_product`, `matmul`, `transpose`, `reshape`.
+
+To do:
+
+- `where` and `forall`.
+- `merge`, `pack`, `unpack`, `spread`, `cshift`, `eoshift`, `findloc`.
+- `dim` with `mask`; `pad` and `order` for `reshape`; `back` for `maxloc`
+  and `minloc`; `kind` arguments.
+- Fused instructions for common element loops, to speed up array code.
 
 ## Milestone 3: procedures
 

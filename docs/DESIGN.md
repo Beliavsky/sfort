@@ -46,8 +46,38 @@ allocatable components, which made each evaluation allocate and copy.
 Each slot also has a "defined" flag. Reading an undefined slot is an error,
 which is how use of uninitialized variables is caught.
 
-Arrays (a later milestone) will be descriptors over contiguous storage in the
-same banks.
+Arrays are separate from the banks; see below.
+
+## Arrays
+
+Each array has a number. The program records its bank, kind and rank, and for
+an explicit-shape array its bounds and any initial values. The VM holds the
+storage: one contiguous vector per array, in array element (column-major)
+order, plus a "defined" flag per element while some element is still
+undefined. Instructions address an element by a 0-based linear index held in
+an INTEGER slot; `OP_SUBSCRIPT` computes it from subscripts, checking the
+bounds of each dimension.
+
+Array expressions are scalarized. For `y = 2*x + sqrt(z)` the compiler emits
+one loop over the linear index whose body is the ordinary scalar code for one
+element, with an element load for each array operand and a store into `y`.
+Before the loop it evaluates the "leaves" that are not elemental, such as
+sections, constructors and transformational intrinsics, into temporary
+arrays, and evaluates scalar subexpressions once. Every leaf then has the
+shape of the result and contiguous storage, so the one loop index addresses
+all of them, and their shapes are checked against each other once. Since each
+leaf is complete before the loop starts, an assignment such as
+`x(2:n) = x(1:n-1)` needs no special case for overlap.
+
+Reductions (`sum`, `maxval`, `count`, `maxloc`, `dot_product` and so on) use
+the same loop with an accumulator, so they reuse the scalar instructions and
+their checks, including INTEGER overflow and REAL(4) rounding. `matmul`,
+`transpose`, `reshape`, reductions along a dimension and section copies are
+done natively in the VM.
+
+Initializers of arrays, including PARAMETER arrays, are compiled as an
+assignment and run on the VM at compile time, like scalar constant
+expressions; the resulting values are stored in the program.
 
 ## Bytecode
 
@@ -78,7 +108,10 @@ named constants, and runtime errors such as overflow become source errors.
 | INTEGER overflow, division by zero, `mod`/`modulo` by zero, `0 ** negative` | runtime error |
 | REAL to INTEGER conversion out of range or NaN | runtime error |
 | DO step of zero | runtime error |
-| Reading a variable with no value | runtime error |
+| Reading a variable or array element with no value | runtime error |
+| Array index or section out of bounds, a zero section stride | runtime error |
+| Arrays of different shapes in one expression or assignment | runtime error |
+| Using an unallocated array, allocating an allocated one | runtime error |
 | Assigning a DO variable inside its loop, or a PARAMETER | source error |
 | REAL division by zero, `sqrt` of a negative | IEEE Infinity / NaN, as compiled code |
 

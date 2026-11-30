@@ -10,8 +10,8 @@ It is a fresh start that reuses lessons, and selectively code, from
 [ffort](https://github.com/Beliavsky/ffort); see ffort's
 `docs/REWRITE-ROADMAP.md` for the reasoning.
 
-**Status: milestone 1, an early prototype.** Only main programs with scalar
-INTEGER, REAL and LOGICAL variables are supported so far.
+**Status: an early prototype, in milestone 2.** Only main programs are
+supported so far, with INTEGER, REAL and LOGICAL scalars and arrays.
 
 ## Build and run
 
@@ -32,7 +32,7 @@ sfort --check program.f90  # compile only, reporting errors
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
 2 for a runtime error. Errors are reported as `file:line:col: error: message`.
 
-## What milestone 1 supports
+## What is supported
 
 - A main program, with or without a `program` statement, and `implicit none`.
   Without it, the classic implicit typing rule applies (I–N integer, otherwise
@@ -62,8 +62,34 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   seeds its random number generator differently on each run, so random values
   are not reproducible, under sfort or under gfortran.
 
-Everything else is rejected with a message such as `arrays are not supported
-yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
+### Arrays
+
+- Arrays of any rank up to 15: explicit shape with constant bounds
+  (`x(n)`, `a(0:n, 3)`, the `dimension` attribute) and `allocatable`
+  arrays with `allocate`, `deallocate` (both with `stat=`) and `allocated`.
+- Elements, sections with triplets (`x(2:n:2)`, `a(:, j)`) and vector
+  subscripts (`x([1, 5, 3])`), in expressions and as assignment targets.
+- Whole-array expressions with scalars broadcast, and the elemental
+  intrinsics above applied to arrays. Assignment to an allocatable array
+  allocates or reallocates it to the shape of the value.
+- Array constructors `[...]` and `(/ ... /)`, with implied-DO and type
+  specifications such as `[real(8) :: 1, 2]` and `[integer ::]`.
+- PARAMETER arrays, including implied shape (`p(*) = [...]`), and initialized
+  arrays. Their values are computed at compile time, so they can be used in
+  constant expressions, as in `size(p)` or `p(2)`.
+- `print` of arrays and of implied-DO lists such as `(x(i), i = 1, n)`.
+- Array intrinsics: `size`, `lbound`, `ubound`, `shape`, `sum`, `product`,
+  `maxval`, `minval` (with `dim` or `mask`), `count`, `any`, `all` (with
+  `dim`), `maxloc`, `minloc` (with `mask`, and `dim` for rank 1),
+  `dot_product`, `matmul`, `transpose` and `reshape`.
+- `random_number` fills an array, an element or a section.
+
+Not yet: `where`, `forall`, `merge`, `pack`, `spread`, `cshift` and the other
+array intrinsics; `dim` and `mask` together; `pad` and `order` for `reshape`;
+`back` for `maxloc` and `minloc`.
+
+Everything else is rejected with a message such as `CHARACTER declarations
+are not supported yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
 `selected_real_kind` never return gfortran's 1, 2, 10 or 16.
 
 ## Checked behaviour
@@ -71,7 +97,11 @@ yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
 - INTEGER overflow, division by zero, `mod(x, 0)`, a zero DO step and
   REAL-to-INTEGER conversions out of range are runtime errors, where compiled
   code would silently give wrong answers.
-- Reading a variable before it has a value is a runtime error.
+- Reading a variable or array element before it has a value is a runtime
+  error.
+- Array subscripts and sections out of bounds, arrays of different shapes in
+  one expression or assignment, and use of an unallocated array are runtime
+  errors that name the array, the index and the bounds.
 - REAL arithmetic follows IEEE rules, as compiled code does: `1.0/0.0` is
   Infinity and `sqrt(-1.0)` is NaN.
 - A DO variable cannot be assigned inside its loop.
@@ -93,12 +123,14 @@ CI runs the suite on Linux, Windows and macOS.
 
 ## Speed
 
-On the author's Windows machine, release build:
+On the author's Windows machine, release builds, best of several runs (run
+to run variation on this machine is large):
 
-| Benchmark | sfort | ffort v0.49 release build |
+| Benchmark | sfort | ffort v0.49 |
 |---|---|---|
-| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.20 s | 7.5 s |
-| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.49 s | not run |
+| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.27 s | 2.8 s |
+| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.69 s | not run |
+| `bench/array_ops.f90`: ten passes of array arithmetic on 10^6 elements, and a 120 x 120 MATMUL | 1.9 s | not run |
 
 Times include startup.
 

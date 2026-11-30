@@ -6,6 +6,11 @@
 ! code does. REAL(4) results are rounded to REAL(4) after each operation; for
 ! + - * / and sqrt, rounding the REAL(8) result gives the correctly rounded
 ! REAL(4) result. Reading a variable that has not been defined is an error.
+!
+! Arrays live in a table indexed by array number. Elements are addressed by
+! a 0-based linear index in array element order (column major). Every
+! variable array tracks which elements are defined; temporaries are always
+! completely written before they are read, so they do not.
 module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
@@ -14,7 +19,21 @@ module sf_vm
     use sf_listfmt
     implicit none
     private
-    public :: vm_run, ib, rb, lb
+    public :: vm_run, ib, rb, lb, arrs, arr_t
+
+    type :: arr_t
+        integer :: bank = 0, kind = 0, rank = 0
+        logical :: alloc = .false., tracked = .false.
+        integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0, mult(MAX_RANK) = 0
+        integer(i8) :: n = 0, ndef = 0
+        integer(i8), allocatable :: iv(:)
+        real(dp), allocatable :: rv(:)
+        logical, allocatable :: lv(:)
+        ! def(i) for element i while some element is undefined (ndef < n).
+        logical, allocatable :: def(:)
+    end type arr_t
+
+    type(arr_t), allocatable, target :: arrs(:)
 
     integer(i8), allocatable :: ib(:)
     real(dp), allocatable :: rb(:)
@@ -28,6 +47,20 @@ module sf_vm
     logical :: constant_mode = .false.
     integer :: pc
 
+    ! Output record being built.
+    character(:), allocatable :: rec
+    integer :: rlen = 0
+    logical :: first_item, prev_string
+
+    ! Bounds given by OP_ADIM for the next OP_ALLOC.
+    integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
+
+    ! Section being described by OP_SEC_BEGIN and the per-dimension ops.
+    ! sec_kind: 1 = scalar subscript, 2 = triplet, 3 = vector subscript.
+    integer :: sec_arr = 0
+    integer :: sec_kind(MAX_RANK), sec_vec(MAX_RANK)
+    integer(i8) :: sec_first(MAX_RANK), sec_step(MAX_RANK), sec_cnt(MAX_RANK)
+
 contains
 
     subroutine vm_run(start, const_eval)
@@ -36,8 +69,6 @@ contains
         integer(i8) :: x, y, r
         real(dp) :: u, w
         integer :: op, d, a, b, c, k
-        character(:), allocatable :: record
-        logical :: first_item, prev_string
 
         constant_mode = const_eval
         if (allocated(ib)) deallocate (ib, idf)
@@ -59,7 +90,9 @@ contains
             allocate (lb(0), ldf(0))
         end if
 
-        record = ''
+        call init_arrays(const_eval)
+        rlen = 0
+        if (.not. allocated(rec)) allocate (character(256) :: rec)
         first_item = .true.
         prev_string = .false.
         pc = start - 1
@@ -70,6 +103,8 @@ contains
             select case (op)
             case (OP_HALT)
                 return
+            case (OP_NOP)
+                continue
             case (OP_JMP)
                 pc = a - 1
             case (OP_JMPF)
@@ -261,33 +296,20 @@ contains
                 end if
                 if (ib(a) > 0) pc = d - 1
 
-            ! ---------------------------------------------------- output
-            case (OP_PRINT_BEGIN)
-                record = ''
-                first_item = .true.
-                prev_string = .false.
-            case (OP_PRINT_INT)
-                record = record//' '//ld_integer(geti(a), k)
-                first_item = .false.; prev_string = .false.
-            case (OP_PRINT_REAL)
-                record = record//' '//ld_real(getr(a), k)
-                first_item = .false.; prev_string = .false.
-            case (OP_PRINT_LOGICAL)
-                record = record//' '//ld_logical(getl(a))
-                first_item = .false.; prev_string = .false.
-            case (OP_PRINT_STR)
-                if (first_item .or. .not. prev_string) record = record//' '
-                record = record//prog%strings(a)%s
-                first_item = .false.; prev_string = .true.
+            case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY)
+                call print_op(op, a, k)
             case (OP_PRINT_END)
-                write (output_unit, '(a)') record
-
-            ! ---------------------------------------------------- STOP
+                write (output_unit, '(a)') rec(1:rlen)
             case (OP_STOP)
                 ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
                 call do_stop(d == 1, k, a)
             case (OP_CALL_INTRINSIC)
                 call call_intrinsic(c, d, k)
+            case (OP_ADIM:199)
+                ! Array instructions are in their own routine, which keeps this
+                ! dispatch loop small enough for the compiler to inline the slot
+                ! accessors into it.
+                call array_op(op, d, a, b, c, k)
             case default
                 call fail('internal error: unknown opcode '//int_str(int(op, i8)))
             end select
@@ -299,6 +321,7 @@ contains
     ! program's kinds, so results (and the random number sequence) are the same
     ! as in a program compiled by that compiler.
     subroutine call_intrinsic(which, s, k)
+        !GCC$ ATTRIBUTES NOINLINE :: call_intrinsic
         integer, intent(in) :: which, s, k
         real(sp) :: x4
         real(dp) :: x8
@@ -346,22 +369,1008 @@ contains
         end select
     end subroutine call_intrinsic
 
+    ! Output instructions other than PRINT_END, kept out of the dispatch loop.
+    subroutine print_op(op, a, k)
+        !GCC$ ATTRIBUTES NOINLINE :: print_op
+        integer, intent(in) :: op, a, k
+        select case (op)
+        case (OP_PRINT_BEGIN)
+            rlen = 0
+            first_item = .true.
+            prev_string = .false.
+        case (OP_PRINT_INT)
+            call put(' '//ld_integer(geti(a), k))
+            first_item = .false.; prev_string = .false.
+        case (OP_PRINT_REAL)
+            call put(' '//ld_real(getr(a), k))
+            first_item = .false.; prev_string = .false.
+        case (OP_PRINT_LOGICAL)
+            call put(' '//ld_logical(getl(a)))
+            first_item = .false.; prev_string = .false.
+        case (OP_PRINT_STR)
+            if (first_item .or. .not. prev_string) call put(' ')
+            call put(prog%strings(a)%s)
+            first_item = .false.; prev_string = .true.
+        case default
+            call print_array(a)
+        end select
+    end subroutine print_op
+
+    subroutine array_op(op, d, a, b, c, k)
+        !GCC$ ATTRIBUTES NOINLINE :: array_op
+        integer, intent(in) :: op, d, a, b, c, k
+        integer(i8) :: x, y, i
+        select case (op)
+        ! ---------------------------------------------------- array elements
+        case (OP_ALOOP_INIT)
+            ! d = index slot, a = array giving the count, b = count slot, c = exit target
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            ib(d) = 0; idf(d) = .true.
+            ib(b) = arrs(a)%n; idf(b) = .true.
+            if (arrs(a)%n == 0) pc = c - 1
+        case (OP_ALOOP_NEXT)
+            ! d = body target, a = index slot, b = count slot
+            ib(a) = ib(a) + 1
+            if (ib(a) < ib(b)) pc = d - 1
+        case (OP_ALOAD)
+            ! d = destination slot, a = array, b = index slot
+            i = ib(b) + 1
+            if (arrs(a)%tracked) then
+                if (arrs(a)%ndef < arrs(a)%n) then
+                    if (.not. arrs(a)%def(i)) call undefined_element(a, i - 1)
+                end if
+            end if
+            select case (arrs(a)%bank)
+            case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = .true.
+            case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = .true.
+            case default; lb(d) = arrs(a)%lv(i); ldf(d) = .true.
+            end select
+        case (OP_ASTORE)
+            ! a = array, b = index slot, c = value slot
+            i = ib(b) + 1
+            select case (arrs(a)%bank)
+            case (BANK_INT); arrs(a)%iv(i) = geti(c)
+            case (BANK_REAL); arrs(a)%rv(i) = getr(c)
+            case default; arrs(a)%lv(i) = getl(c)
+            end select
+            if (arrs(a)%tracked) call mark_defined(a, i)
+        case (OP_SUBSCRIPT)
+            ! d = index slot, a = array, b = subscript slot, c = dimension
+            if (c == 1) then
+                if (.not. arrs(a)%alloc) call not_allocated(a)
+            end if
+            x = geti(b)
+            y = x - arrs(a)%lo(c)
+            if (y < 0 .or. y >= arrs(a)%ext(c)) call out_of_bounds(a, c, x)
+            if (c == 1) then
+                ib(d) = y
+            else
+                ib(d) = ib(d) + y*arrs(a)%mult(c)
+            end if
+            idf(d) = .true.
+
+        ! ---------------------------------------------------- array storage
+        case (OP_ADIM)
+            ! a = dimension, b = lower bound slot, c = upper bound slot
+            pend_lo(a) = geti(b)
+            pend_hi(a) = geti(c)
+        case (OP_ALLOC)
+            ! a = array, b = STAT= slot or 0
+            if (arrs(a)%alloc) then
+                if (b == 0) call fail('array "'//aname(a)//'" is already allocated')
+                call seti(b, 1_i8)
+            else
+                call arr_allocate(a, pend_lo, max(pend_hi - pend_lo + 1, 0_i8), .true., b)
+            end if
+        case (OP_DEALLOC)
+            ! a = array, b = STAT= slot or 0
+            if (.not. arrs(a)%alloc) then
+                if (b == 0) call not_allocated(a)
+                call seti(b, 1_i8)
+            else
+                call arr_free(a)
+                if (b /= 0) call seti(b, 0_i8)
+            end if
+        case (OP_ALLOCATED)
+            call setl(d, arrs(a)%alloc)
+        case (OP_SHAPE_LIKE)
+            ! d = temporary, a = array whose shape it takes (lower bounds 1)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, .false.)
+        case (OP_REALLOC_LIKE)
+            ! d = allocatable variable, a = value; k = 1 to take the value's lower bounds
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            if (d /= a) then
+                if (.not. arrs(d)%alloc) then
+                    call realloc_like(d, a, k == 1)
+                else if (any(arrs(d)%ext(1:arrs(d)%rank) /= arrs(a)%ext(1:arrs(a)%rank))) then
+                    call realloc_like(d, a, k == 1)
+                end if
+            end if
+        case (OP_CONFORM)
+            call conform(a, b)
+        case (OP_AFILL)
+            call fill(a, b)
+        case (OP_ACOPY)
+            ! d = temporary, a = array
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call require_defined(a)
+            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, .false.)
+            call copy_elements(a, d)
+
+        ! ---------------------------------------------------- sections
+        case (OP_SEC_BEGIN)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            sec_arr = a
+        case (OP_SEC_SCALAR)
+            ! a = dimension, b = subscript slot
+            x = geti(b)
+            if (x < arrs(sec_arr)%lo(a) .or. x >= arrs(sec_arr)%lo(a) + arrs(sec_arr)%ext(a)) &
+                call out_of_bounds(sec_arr, a, x)
+            sec_kind(a) = 1; sec_first(a) = x; sec_step(a) = 0; sec_cnt(a) = 1
+        case (OP_SEC_RANGE)
+            ! a = dimension, b/c/d = lower, upper, stride slots (0 = default)
+            call sec_range(a, b, c, d)
+        case (OP_SEC_VECTOR)
+            ! a = dimension, b = INTEGER array of subscripts
+            call sec_vector(a, b)
+        case (OP_SEC_GET)
+            call sec_get(d)
+        case (OP_SEC_SET)
+            call sec_set(a, b)
+        case (OP_SEC_SHAPE)
+            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+
+        ! ---------------------------------------------------- array intrinsics
+        case (OP_SIZE)
+            ! d = result, a = array, b = DIM slot or 0
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            if (b == 0) then
+                x = arrs(a)%n
+            else
+                x = arrs(a)%ext(dim_arg(a, b))
+            end if
+            if (x > MAX4) call fail('the SIZE of the array does not fit in INTEGER(4)')
+            call seti(d, x)
+        case (OP_LBOUND, OP_UBOUND)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call seti(d, bound(a, dim_arg(a, b), op == OP_UBOUND))
+        case (OP_BOUNDS_ARRAY)
+            call bounds_array(d, a, c)
+        case (OP_LIN_TO_SUB)
+            call lin_to_sub(d, a, b)
+        case (OP_REDUCE_DIM)
+            call reduce_dim(d, a, b, c)
+        case (OP_MATMUL)
+            call matmul_op(d, a, b)
+        case (OP_TRANSPOSE)
+            call transpose_op(d, a)
+        case (OP_RESHAPE)
+            call reshape_op(d, a, b)
+        case (OP_ACON_BEGIN)
+            call acon_begin(d)
+        case (OP_ACON_PUSH)
+            call acon_push(d, a)
+        case (OP_ACON_APPEND)
+            call acon_append(d, a)
+        case (OP_ACON_END)
+            arrs(d)%ext(1) = arrs(d)%n
+        case default
+            call fail('internal error: unknown array opcode '//int_str(int(op, i8)))
+        end select
+    end subroutine array_op
+
+    ! ------------------------------------------------------------ output record
+    subroutine put(s)
+        character(*), intent(in) :: s
+        character(:), allocatable :: tmp
+        integer :: need
+        need = rlen + len(s)
+        if (need > len(rec)) then
+            allocate (character(max(2*len(rec), need)) :: tmp)
+            tmp(1:rlen) = rec(1:rlen)
+            call move_alloc(tmp, rec)
+        end if
+        rec(rlen + 1:need) = s
+        rlen = need
+    end subroutine put
+
+    subroutine print_array(a)
+        integer, intent(in) :: a
+        integer(i8) :: i
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        do i = 1, arrs(a)%n
+            select case (arrs(a)%bank)
+            case (BANK_INT); call put(' '//ld_integer(arrs(a)%iv(i), arrs(a)%kind))
+            case (BANK_REAL); call put(' '//ld_real(arrs(a)%rv(i), arrs(a)%kind))
+            case default; call put(' '//ld_logical(arrs(a)%lv(i)))
+            end select
+        end do
+        if (arrs(a)%n > 0) then
+            first_item = .false.
+            prev_string = .false.
+        end if
+    end subroutine print_array
+
+    ! ------------------------------------------------------------ array storage
+    ! Create the array table. Static arrays get storage and initial values; in
+    ! constant mode only those with initial values (or being initialized) do.
+    subroutine init_arrays(const_eval)
+        !GCC$ ATTRIBUTES NOINLINE :: init_arrays
+        logical, intent(in) :: const_eval
+        integer :: id
+        if (allocated(arrs)) deallocate (arrs)
+        allocate (arrs(prog%narr))
+        do id = 1, prog%narr
+            arrs(id)%bank = prog%arrays(id)%bank
+            arrs(id)%kind = prog%arrays(id)%kind
+            arrs(id)%rank = prog%arrays(id)%rank
+            if (.not. prog%arrays(id)%is_static) cycle
+            if (const_eval .and. .not. prog%arrays(id)%has_init) cycle
+            call arr_allocate(id, prog%arrays(id)%lo, prog%arrays(id)%ext, .true.)
+            select case (arrs(id)%bank)
+            case (BANK_INT)
+                if (allocated(prog%arrays(id)%iv)) then
+                    arrs(id)%iv(1:arrs(id)%n) = prog%arrays(id)%iv
+                    call mark_all_defined(id)
+                end if
+            case (BANK_REAL)
+                if (allocated(prog%arrays(id)%rv)) then
+                    arrs(id)%rv(1:arrs(id)%n) = prog%arrays(id)%rv
+                    call mark_all_defined(id)
+                end if
+            case default
+                if (allocated(prog%arrays(id)%lv)) then
+                    arrs(id)%lv(1:arrs(id)%n) = prog%arrays(id)%lv
+                    call mark_all_defined(id)
+                end if
+            end select
+        end do
+    end subroutine init_arrays
+
+    ! Give array id the bounds lo and extents ext (its rank is fixed). Storage
+    ! is reused when large enough. stat_slot /= 0 receives the status instead
+    ! of an allocation failure stopping the program.
+    subroutine arr_allocate(id, lo, ext, tracked, stat_slot)
+        integer, intent(in) :: id
+        integer(i8), intent(in) :: lo(:), ext(:)
+        logical, intent(in) :: tracked
+        integer, intent(in), optional :: stat_slot
+        integer(i8) :: n
+        integer :: r, dm, ios
+        r = arrs(id)%rank
+        n = 1
+        do dm = 1, r
+            if (ext(dm) > 0) then
+                if (n > huge(n)/ext(dm)) call fail('array "'//aname(id)//'" is too large')
+            end if
+            arrs(id)%mult(dm) = n
+            n = n*ext(dm)
+        end do
+        arrs(id)%lo(1:r) = lo(1:r)
+        arrs(id)%ext(1:r) = ext(1:r)
+        arrs(id)%n = n
+        ios = 0
+        select case (arrs(id)%bank)
+        case (BANK_INT)
+            if (allocated(arrs(id)%iv)) then
+                if (size(arrs(id)%iv, kind=i8) < n) deallocate (arrs(id)%iv)
+            end if
+            if (.not. allocated(arrs(id)%iv)) allocate (arrs(id)%iv(max(n, 1_i8)), stat=ios)
+        case (BANK_REAL)
+            if (allocated(arrs(id)%rv)) then
+                if (size(arrs(id)%rv, kind=i8) < n) deallocate (arrs(id)%rv)
+            end if
+            if (.not. allocated(arrs(id)%rv)) allocate (arrs(id)%rv(max(n, 1_i8)), stat=ios)
+        case default
+            if (allocated(arrs(id)%lv)) then
+                if (size(arrs(id)%lv, kind=i8) < n) deallocate (arrs(id)%lv)
+            end if
+            if (.not. allocated(arrs(id)%lv)) allocate (arrs(id)%lv(max(n, 1_i8)), stat=ios)
+        end select
+        if (allocated(arrs(id)%def)) deallocate (arrs(id)%def)
+        if (ios == 0 .and. tracked .and. n > 0) then
+            allocate (arrs(id)%def(n), stat=ios)
+            if (ios == 0) arrs(id)%def = .false.
+        end if
+        if (ios /= 0) then
+            arrs(id)%n = 0
+            if (present(stat_slot)) then
+                if (stat_slot /= 0) then
+                    call seti(stat_slot, 2_i8)
+                    return
+                end if
+            end if
+            call fail('cannot allocate array "'//aname(id)//'": not enough memory')
+        end if
+        arrs(id)%tracked = tracked
+        arrs(id)%ndef = merge(0_i8, n, tracked)
+        arrs(id)%alloc = .true.
+        if (present(stat_slot)) then
+            if (stat_slot /= 0) call seti(stat_slot, 0_i8)
+        end if
+    end subroutine arr_allocate
+
+    subroutine arr_free(id)
+        integer, intent(in) :: id
+        if (allocated(arrs(id)%iv)) deallocate (arrs(id)%iv)
+        if (allocated(arrs(id)%rv)) deallocate (arrs(id)%rv)
+        if (allocated(arrs(id)%lv)) deallocate (arrs(id)%lv)
+        if (allocated(arrs(id)%def)) deallocate (arrs(id)%def)
+        arrs(id)%alloc = .false.
+        arrs(id)%n = 0
+        arrs(id)%ndef = 0
+    end subroutine arr_free
+
+    subroutine realloc_like(d, a, keep_bounds)
+        integer, intent(in) :: d, a
+        logical, intent(in) :: keep_bounds
+        if (keep_bounds) then
+            call arr_allocate(d, arrs(a)%lo, arrs(a)%ext, .true.)
+        else
+            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, .true.)
+        end if
+    end subroutine realloc_like
+
+    subroutine mark_defined(id, i)
+        integer, intent(in) :: id
+        integer(i8), intent(in) :: i
+        if (arrs(id)%ndef >= arrs(id)%n) return
+        if (arrs(id)%def(i)) return
+        arrs(id)%def(i) = .true.
+        arrs(id)%ndef = arrs(id)%ndef + 1
+        if (arrs(id)%ndef == arrs(id)%n) deallocate (arrs(id)%def)
+    end subroutine mark_defined
+
+    subroutine mark_all_defined(id)
+        integer, intent(in) :: id
+        arrs(id)%ndef = arrs(id)%n
+        if (allocated(arrs(id)%def)) deallocate (arrs(id)%def)
+    end subroutine mark_all_defined
+
+    ! Stop if any element of array id is undefined.
+    subroutine require_defined(id)
+        integer, intent(in) :: id
+        integer(i8) :: i
+        if (.not. arrs(id)%tracked) return
+        if (arrs(id)%ndef >= arrs(id)%n) return
+        do i = 1, arrs(id)%n
+            if (.not. arrs(id)%def(i)) call undefined_element(id, i - 1)
+        end do
+    end subroutine require_defined
+
+    subroutine conform(a, b)
+        integer, intent(in) :: a, b
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (.not. arrs(b)%alloc) call not_allocated(b)
+        if (arrs(a)%rank /= arrs(b)%rank) then
+            call fail('array shapes do not conform: '//shape_str(a)//' and '//shape_str(b))
+        else if (any(arrs(a)%ext(1:arrs(a)%rank) /= arrs(b)%ext(1:arrs(b)%rank))) then
+            call fail('array shapes do not conform: '//shape_str(a)//' and '//shape_str(b))
+        end if
+    end subroutine conform
+
+    ! Set every element of array a to the scalar in slot s.
+    subroutine fill(a, s)
+        integer, intent(in) :: a, s
+        integer(i8) :: n
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        n = arrs(a)%n
+        select case (arrs(a)%bank)
+        case (BANK_INT); if (n > 0) arrs(a)%iv(1:n) = geti(s)
+        case (BANK_REAL); if (n > 0) arrs(a)%rv(1:n) = getr(s)
+        case default; if (n > 0) arrs(a)%lv(1:n) = getl(s)
+        end select
+        call mark_all_defined(a)
+    end subroutine fill
+
+    subroutine copy_elements(a, d)
+        integer, intent(in) :: a, d
+        integer(i8) :: n
+        n = arrs(a)%n
+        if (n == 0) return
+        select case (arrs(a)%bank)
+        case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
+        case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
+        case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
+        end select
+    end subroutine copy_elements
+
+    ! ------------------------------------------------------------ array diagnostics
+    function aname(id) result(s)
+        integer, intent(in) :: id
+        character(:), allocatable :: s
+        s = prog%arrays(id)%name
+        if (len(s) == 0) s = '(temporary)'
+    end function aname
+
+    function shape_str(id) result(s)
+        integer, intent(in) :: id
+        character(:), allocatable :: s
+        integer :: dm
+        s = '('
+        do dm = 1, arrs(id)%rank
+            if (dm > 1) s = s//','
+            s = s//int_str(arrs(id)%ext(dm))
+        end do
+        s = s//')'
+    end function shape_str
+
+    subroutine not_allocated(id)
+        integer, intent(in) :: id
+        call fail('array "'//aname(id)//'" is not allocated')
+    end subroutine not_allocated
+
+    subroutine out_of_bounds(id, dm, x)
+        integer, intent(in) :: id, dm
+        integer(i8), intent(in) :: x
+        character(:), allocatable :: where
+        if (arrs(id)%rank == 1) then
+            where = 'of array "'//aname(id)//'"'
+        else
+            where = 'of dimension '//int_str(int(dm, i8))//' of array "'//aname(id)//'"'
+        end if
+        call fail('index '//int_str(x)//' is outside the bounds '//int_str(arrs(id)%lo(dm))//':'// &
+                  int_str(arrs(id)%lo(dm) + arrs(id)%ext(dm) - 1)//' '//where)
+    end subroutine out_of_bounds
+
+    subroutine undefined_element(id, lin)
+        integer, intent(in) :: id
+        integer(i8), intent(in) :: lin
+        character(:), allocatable :: s
+        integer :: dm
+        s = aname(id)//'('
+        do dm = 1, arrs(id)%rank
+            if (dm > 1) s = s//','
+            s = s//int_str(arrs(id)%lo(dm) + mod(lin/arrs(id)%mult(dm), arrs(id)%ext(dm)))
+        end do
+        call fail('array element "'//s//')" is used before it is defined')
+    end subroutine undefined_element
+
+    ! Value of a DIM= argument in slot s, checked against the rank of array a.
+    integer function dim_arg(a, s) result(dm)
+        integer, intent(in) :: a, s
+        integer(i8) :: x
+        x = geti(s)
+        if (x < 1 .or. x > arrs(a)%rank) &
+            call fail('DIM='//int_str(x)//' is out of range for an array of rank '//int_str(int(arrs(a)%rank, i8)))
+        dm = int(x)
+    end function dim_arg
+
+    ! LBOUND or UBOUND of dimension dm; a zero-extent dimension has bounds 1:0.
+    integer(i8) function bound(a, dm, upper) result(r)
+        integer, intent(in) :: a, dm
+        logical, intent(in) :: upper
+        if (arrs(a)%ext(dm) == 0) then
+            r = merge(0_i8, 1_i8, upper)
+        else if (upper) then
+            r = arrs(a)%lo(dm) + arrs(a)%ext(dm) - 1
+        else
+            r = arrs(a)%lo(dm)
+        end if
+        if (r > MAX4 .or. r < MIN4) call fail('the bound of the array does not fit in INTEGER(4)')
+    end function bound
+
+    ! ------------------------------------------------------------ sections
+    subroutine sec_range(dm, slo, shi, sst)
+        integer, intent(in) :: dm, slo, shi, sst
+        integer(i8) :: lo, hi, st, cnt, last, alo, ahi
+        alo = arrs(sec_arr)%lo(dm)
+        ahi = alo + arrs(sec_arr)%ext(dm) - 1
+        lo = alo
+        hi = ahi
+        st = 1
+        if (slo /= 0) lo = geti(slo)
+        if (shi /= 0) hi = geti(shi)
+        if (sst /= 0) st = geti(sst)
+        if (st == 0) call fail('the stride of an array section is zero')
+        if ((st > 0 .and. hi < lo) .or. (st < 0 .and. hi > lo)) then
+            cnt = 0
+        else
+            cnt = (hi - lo)/st + 1
+            last = lo + (cnt - 1)*st
+            if (lo < alo .or. lo > ahi) call out_of_bounds(sec_arr, dm, lo)
+            if (last < alo .or. last > ahi) call out_of_bounds(sec_arr, dm, last)
+        end if
+        sec_kind(dm) = 2; sec_first(dm) = lo; sec_step(dm) = st; sec_cnt(dm) = cnt
+    end subroutine sec_range
+
+    subroutine sec_vector(dm, v)
+        integer, intent(in) :: dm, v
+        integer(i8) :: i, x
+        if (.not. arrs(v)%alloc) call not_allocated(v)
+        call require_defined(v)
+        do i = 1, arrs(v)%n
+            x = arrs(v)%iv(i)
+            if (x < arrs(sec_arr)%lo(dm) .or. x >= arrs(sec_arr)%lo(dm) + arrs(sec_arr)%ext(dm)) &
+                call out_of_bounds(sec_arr, dm, x)
+        end do
+        sec_kind(dm) = 3; sec_vec(dm) = v; sec_cnt(dm) = arrs(v)%n
+    end subroutine sec_vector
+
+    ! Extents of the section's non-scalar dimensions.
+    function sec_shape() result(ext)
+        integer(i8) :: ext(MAX_RANK)
+        integer :: dm, r
+        ext = 0
+        r = 0
+        do dm = 1, arrs(sec_arr)%rank
+            if (sec_kind(dm) /= 1) then
+                r = r + 1
+                ext(r) = sec_cnt(dm)
+            end if
+        end do
+    end function sec_shape
+
+    integer(i8) function sec_size() result(n)
+        integer :: dm
+        n = 1
+        do dm = 1, arrs(sec_arr)%rank
+            n = n*sec_cnt(dm)
+        end do
+    end function sec_size
+
+    ! 0-based offset in the section's array of the element at position pos
+    ! (0-based counters per dimension).
+    integer(i8) function sec_offset(pos) result(off)
+        integer(i8), intent(in) :: pos(:)
+        integer :: dm
+        integer(i8) :: x
+        off = 0
+        do dm = 1, arrs(sec_arr)%rank
+            select case (sec_kind(dm))
+            case (1); x = sec_first(dm)
+            case (2); x = sec_first(dm) + pos(dm)*sec_step(dm)
+            case default; x = arrs(sec_vec(dm))%iv(pos(dm) + 1)
+            end select
+            off = off + (x - arrs(sec_arr)%lo(dm))*arrs(sec_arr)%mult(dm)
+        end do
+    end function sec_offset
+
+    subroutine sec_advance(pos)
+        integer(i8), intent(inout) :: pos(:)
+        integer :: dm
+        do dm = 1, arrs(sec_arr)%rank
+            pos(dm) = pos(dm) + 1
+            if (pos(dm) < sec_cnt(dm)) return
+            pos(dm) = 0
+        end do
+    end subroutine sec_advance
+
+    subroutine sec_get(d)
+        integer, intent(in) :: d
+        integer(i8) :: pos(MAX_RANK), t, n, off
+        integer :: s
+        s = sec_arr
+        call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+        n = sec_size()
+        pos = 0
+        do t = 1, n
+            off = sec_offset(pos) + 1
+            if (arrs(s)%tracked) then
+                if (arrs(s)%ndef < arrs(s)%n) then
+                    if (.not. arrs(s)%def(off)) call undefined_element(s, off - 1)
+                end if
+            end if
+            select case (arrs(s)%bank)
+            case (BANK_INT); arrs(d)%iv(t) = arrs(s)%iv(off)
+            case (BANK_REAL); arrs(d)%rv(t) = arrs(s)%rv(off)
+            case default; arrs(d)%lv(t) = arrs(s)%lv(off)
+            end select
+            call sec_advance(pos)
+        end do
+    end subroutine sec_get
+
+    ! Store array src (or, when src == 0, the scalar in slot s) into the section.
+    subroutine sec_set(src, s)
+        integer, intent(in) :: src, s
+        integer(i8) :: pos(MAX_RANK), t, n, off, ext(MAX_RANK), iv
+        real(dp) :: rv
+        logical :: lv
+        integer :: dst, r
+        dst = sec_arr
+        n = sec_size()
+        if (src /= 0) then
+            if (.not. arrs(src)%alloc) call not_allocated(src)
+            ext = sec_shape()
+            r = arrs(src)%rank
+            if (any(ext(1:r) /= arrs(src)%ext(1:r))) &
+                call fail('array shapes do not conform: '//section_shape_str(ext, r)//' and '//shape_str(src))
+            call require_defined(src)
+        else
+            select case (arrs(dst)%bank)
+            case (BANK_INT); iv = geti(s)
+            case (BANK_REAL); rv = getr(s)
+            case default; lv = getl(s)
+            end select
+        end if
+        pos = 0
+        do t = 1, n
+            off = sec_offset(pos) + 1
+            select case (arrs(dst)%bank)
+            case (BANK_INT)
+                if (src /= 0) iv = arrs(src)%iv(t)
+                arrs(dst)%iv(off) = iv
+            case (BANK_REAL)
+                if (src /= 0) rv = arrs(src)%rv(t)
+                arrs(dst)%rv(off) = rv
+            case default
+                if (src /= 0) lv = arrs(src)%lv(t)
+                arrs(dst)%lv(off) = lv
+            end select
+            if (arrs(dst)%tracked) call mark_defined(dst, off)
+            call sec_advance(pos)
+        end do
+    end subroutine sec_set
+
+    function section_shape_str(ext, r) result(s)
+        integer(i8), intent(in) :: ext(:)
+        integer, intent(in) :: r
+        character(:), allocatable :: s
+        integer :: dm
+        s = '('
+        do dm = 1, r
+            if (dm > 1) s = s//','
+            s = s//int_str(ext(dm))
+        end do
+        s = s//')'
+    end function section_shape_str
+
+    ! ------------------------------------------------------------ array intrinsics
+    subroutine bounds_array(d, a, which)
+        integer, intent(in) :: d, a, which
+        integer :: dm
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK)
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        one = 1
+        ext = 0
+        ext(1) = arrs(a)%rank
+        call arr_allocate(d, one, ext, .false.)
+        do dm = 1, arrs(a)%rank
+            select case (which)
+            case (B_LBOUND); arrs(d)%iv(dm) = bound(a, dm, .false.)
+            case (B_UBOUND); arrs(d)%iv(dm) = bound(a, dm, .true.)
+            case default
+                if (arrs(a)%ext(dm) > MAX4) call fail('the extent of the array does not fit in INTEGER(4)')
+                arrs(d)%iv(dm) = arrs(a)%ext(dm)
+            end select
+        end do
+    end subroutine bounds_array
+
+    ! Subscripts (counted from 1) of linear index in slot s of array a, or
+    ! zeros when the index is negative (nothing was found).
+    subroutine lin_to_sub(d, s, a)
+        integer, intent(in) :: d, s, a
+        integer :: dm
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lin
+        one = 1
+        ext = 0
+        ext(1) = arrs(a)%rank
+        call arr_allocate(d, one, ext, .false.)
+        lin = geti(s)
+        do dm = 1, arrs(a)%rank
+            if (lin < 0) then
+                arrs(d)%iv(dm) = 0
+            else
+                arrs(d)%iv(dm) = mod(lin/arrs(a)%mult(dm), arrs(a)%ext(dm)) + 1
+            end if
+        end do
+    end subroutine lin_to_sub
+
+    ! Reduction of array a along the dimension in slot sdim.
+    subroutine reduce_dim(d, a, sdim, which)
+        integer, intent(in) :: d, a, sdim, which
+        integer :: dm, j, r, k
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lstride, e, nouter, il, ih, jj, src, dst
+        integer(i8) :: iacc
+        real(dp) :: racc, v
+        logical :: lacc
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        dm = dim_arg(a, sdim)
+        call require_defined(a)
+        r = arrs(a)%rank
+        one = 1
+        ext = 0
+        j = 0
+        do k = 1, r
+            if (k /= dm) then
+                j = j + 1
+                ext(j) = arrs(a)%ext(k)
+            end if
+        end do
+        call arr_allocate(d, one, ext, .false.)
+        lstride = arrs(a)%mult(dm)
+        e = arrs(a)%ext(dm)
+        nouter = 1
+        do k = dm + 1, r
+            nouter = nouter*arrs(a)%ext(k)
+        end do
+        k = arrs(a)%kind
+        do ih = 0, nouter - 1
+            do il = 0, lstride - 1
+                dst = il + lstride*ih + 1
+                select case (arrs(a)%bank)
+                case (BANK_INT)
+                    select case (which)
+                    case (R_SUM); iacc = 0
+                    case (R_PRODUCT); iacc = 1
+                    case (R_MAXVAL); iacc = merge(MIN4, MIN8, k == 4)
+                    case default; iacc = merge(MAX4, MAX8, k == 4)
+                    end select
+                    do jj = 0, e - 1
+                        src = il + lstride*(jj + e*ih) + 1
+                        select case (which)
+                        case (R_SUM)
+                            if (add_overflows(iacc, arrs(a)%iv(src), k)) call overflow()
+                            iacc = iacc + arrs(a)%iv(src)
+                        case (R_PRODUCT); iacc = checked_mul(iacc, arrs(a)%iv(src), k)
+                        case (R_MAXVAL); iacc = max(iacc, arrs(a)%iv(src))
+                        case default; iacc = min(iacc, arrs(a)%iv(src))
+                        end select
+                    end do
+                    arrs(d)%iv(dst) = iacc
+                case (BANK_REAL)
+                    select case (which)
+                    case (R_SUM); racc = 0
+                    case (R_PRODUCT); racc = 1
+                    case (R_MAXVAL); racc = -huge_real(k)
+                    case default; racc = huge_real(k)
+                    end select
+                    do jj = 0, e - 1
+                        v = arrs(a)%rv(il + lstride*(jj + e*ih) + 1)
+                        select case (which)
+                        case (R_SUM); racc = round_kind(racc + v, k)
+                        case (R_PRODUCT); racc = round_kind(racc*v, k)
+                        case (R_MAXVAL); if (v > racc) racc = v
+                        case default; if (v < racc) racc = v
+                        end select
+                    end do
+                    arrs(d)%rv(dst) = racc
+                case default
+                    select case (which)
+                    case (R_COUNT); iacc = 0
+                    case (R_ANY); lacc = .false.
+                    case default; lacc = .true.
+                    end select
+                    do jj = 0, e - 1
+                        src = il + lstride*(jj + e*ih) + 1
+                        select case (which)
+                        case (R_COUNT); if (arrs(a)%lv(src)) iacc = iacc + 1
+                        case (R_ANY); lacc = lacc .or. arrs(a)%lv(src)
+                        case default; lacc = lacc .and. arrs(a)%lv(src)
+                        end select
+                    end do
+                    if (which == R_COUNT) then
+                        if (iacc > MAX4) call overflow()
+                        arrs(d)%iv(dst) = iacc
+                    else
+                        arrs(d)%lv(dst) = lacc
+                    end if
+                end select
+            end do
+        end do
+    end subroutine reduce_dim
+
+    real(dp) function huge_real(k)
+        integer, intent(in) :: k
+        if (k == 4) then
+            huge_real = real(huge(1.0_sp), dp)
+        else
+            huge_real = huge(1.0_dp)
+        end if
+    end function huge_real
+
+    real(dp) function round_kind(v, k)
+        real(dp), intent(in) :: v
+        integer, intent(in) :: k
+        if (k == 4) then
+            round_kind = real(real(v, sp), dp)
+        else
+            round_kind = v
+        end if
+    end function round_kind
+
+    ! MATMUL of arrays a and b of the same type and kind.
+    subroutine matmul_op(d, a, b)
+        integer, intent(in) :: d, a, b
+        integer(i8) :: n, m, p, i, j, l, one(MAX_RANK), ext(MAX_RANK), iacc
+        real(dp) :: racc
+        integer :: k
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (.not. arrs(b)%alloc) call not_allocated(b)
+        call require_defined(a)
+        call require_defined(b)
+        ! View both as matrices: a is n x m, b is m x p.
+        if (arrs(a)%rank == 2) then
+            n = arrs(a)%ext(1); m = arrs(a)%ext(2)
+        else
+            n = 1; m = arrs(a)%ext(1)
+        end if
+        if (arrs(b)%rank == 2) then
+            if (arrs(b)%ext(1) /= m) call bad_shapes()
+            p = arrs(b)%ext(2)
+        else
+            if (arrs(b)%ext(1) /= m) call bad_shapes()
+            p = 1
+        end if
+        one = 1
+        ext = 0
+        if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
+            ext(1) = n; ext(2) = p
+        else if (arrs(a)%rank == 2) then
+            ext(1) = n
+        else
+            ext(1) = p
+        end if
+        call arr_allocate(d, one, ext, .false.)
+        k = arrs(a)%kind
+        do j = 0, p - 1
+            do i = 0, n - 1
+                if (arrs(a)%bank == BANK_INT) then
+                    iacc = 0
+                    do l = 0, m - 1
+                        iacc = checked_add(iacc, checked_mul(arrs(a)%iv(i + n*l + 1), arrs(b)%iv(l + m*j + 1), k), k)
+                    end do
+                    arrs(d)%iv(i + n*j + 1) = iacc
+                else
+                    racc = 0
+                    do l = 0, m - 1
+                        racc = round_kind(racc + round_kind(arrs(a)%rv(i + n*l + 1)*arrs(b)%rv(l + m*j + 1), k), k)
+                    end do
+                    arrs(d)%rv(i + n*j + 1) = racc
+                end if
+            end do
+        end do
+    contains
+        subroutine bad_shapes()
+            call fail('MATMUL arguments have shapes '//shape_str(a)//' and '//shape_str(b)//', which do not match')
+        end subroutine bad_shapes
+    end subroutine matmul_op
+
+    integer(i8) function checked_add(x, y, k) result(r)
+        integer(i8), intent(in) :: x, y
+        integer, intent(in) :: k
+        if (add_overflows(x, y, k)) call overflow()
+        r = x + y
+    end function checked_add
+
+    subroutine transpose_op(d, a)
+        integer, intent(in) :: d, a
+        integer(i8) :: n, m, i, j, one(MAX_RANK), ext(MAX_RANK)
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        n = arrs(a)%ext(1); m = arrs(a)%ext(2)
+        one = 1
+        ext = 0
+        ext(1) = m; ext(2) = n
+        call arr_allocate(d, one, ext, .false.)
+        do j = 0, m - 1
+            do i = 0, n - 1
+                select case (arrs(a)%bank)
+                case (BANK_INT); arrs(d)%iv(j + m*i + 1) = arrs(a)%iv(i + n*j + 1)
+                case (BANK_REAL); arrs(d)%rv(j + m*i + 1) = arrs(a)%rv(i + n*j + 1)
+                case default; arrs(d)%lv(j + m*i + 1) = arrs(a)%lv(i + n*j + 1)
+                end select
+            end do
+        end do
+    end subroutine transpose_op
+
+    subroutine reshape_op(d, a, s)
+        integer, intent(in) :: d, a, s
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK), n
+        integer :: dm
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (.not. arrs(s)%alloc) call not_allocated(s)
+        call require_defined(a)
+        call require_defined(s)
+        if (arrs(s)%n /= arrs(d)%rank) &
+            call fail('the SHAPE argument of RESHAPE has '//int_str(arrs(s)%n)//' elements, not '// &
+                      int_str(int(arrs(d)%rank, i8)))
+        one = 1
+        ext = 0
+        n = 1
+        do dm = 1, arrs(d)%rank
+            if (arrs(s)%iv(dm) < 0) call fail('the SHAPE argument of RESHAPE has a negative element')
+            ext(dm) = arrs(s)%iv(dm)
+            n = n*ext(dm)
+        end do
+        if (n > arrs(a)%n) call fail('RESHAPE needs '//int_str(n)//' elements but its SOURCE has '// &
+                                     int_str(arrs(a)%n))
+        call arr_allocate(d, one, ext, .false.)
+        if (n == 0) return
+        select case (arrs(a)%bank)
+        case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
+        case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
+        case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
+        end select
+    end subroutine reshape_op
+
+    ! ------------------------------------------------------------ array constructors
+    subroutine acon_begin(d)
+        integer, intent(in) :: d
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK)
+        one = 1
+        ext = 0
+        call arr_allocate(d, one, ext, .false.)
+    end subroutine acon_begin
+
+    subroutine acon_reserve(d, need)
+        integer, intent(in) :: d
+        integer(i8), intent(in) :: need
+        integer(i8), allocatable :: itmp(:)
+        real(dp), allocatable :: rtmp(:)
+        logical, allocatable :: ltmp(:)
+        integer(i8) :: n
+        n = arrs(d)%n
+        select case (arrs(d)%bank)
+        case (BANK_INT)
+            if (size(arrs(d)%iv, kind=i8) >= need) return
+            allocate (itmp(max(need, 2*size(arrs(d)%iv, kind=i8))))
+            itmp(1:n) = arrs(d)%iv(1:n)
+            call move_alloc(itmp, arrs(d)%iv)
+        case (BANK_REAL)
+            if (size(arrs(d)%rv, kind=i8) >= need) return
+            allocate (rtmp(max(need, 2*size(arrs(d)%rv, kind=i8))))
+            rtmp(1:n) = arrs(d)%rv(1:n)
+            call move_alloc(rtmp, arrs(d)%rv)
+        case default
+            if (size(arrs(d)%lv, kind=i8) >= need) return
+            allocate (ltmp(max(need, 2*size(arrs(d)%lv, kind=i8))))
+            ltmp(1:n) = arrs(d)%lv(1:n)
+            call move_alloc(ltmp, arrs(d)%lv)
+        end select
+    end subroutine acon_reserve
+
+    subroutine acon_push(d, s)
+        integer, intent(in) :: d, s
+        integer(i8) :: n
+        n = arrs(d)%n + 1
+        call acon_reserve(d, n)
+        select case (arrs(d)%bank)
+        case (BANK_INT); arrs(d)%iv(n) = geti(s)
+        case (BANK_REAL); arrs(d)%rv(n) = getr(s)
+        case default; arrs(d)%lv(n) = getl(s)
+        end select
+        arrs(d)%n = n
+        arrs(d)%ndef = n
+    end subroutine acon_push
+
+    subroutine acon_append(d, a)
+        integer, intent(in) :: d, a
+        integer(i8) :: n, m
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        m = arrs(a)%n
+        n = arrs(d)%n
+        call acon_reserve(d, n + m)
+        if (m > 0) then
+            select case (arrs(d)%bank)
+            case (BANK_INT); arrs(d)%iv(n + 1:n + m) = arrs(a)%iv(1:m)
+            case (BANK_REAL); arrs(d)%rv(n + 1:n + m) = arrs(a)%rv(1:m)
+            case default; arrs(d)%lv(n + 1:n + m) = arrs(a)%lv(1:m)
+            end select
+        end if
+        arrs(d)%n = n + m
+        arrs(d)%ndef = n + m
+    end subroutine acon_append
+
     ! ------------------------------------------------------------ slot access
     integer(i8) function geti(s)
         integer, intent(in) :: s
-        if (.not. idf(s)) call undefined(prog%iname(s)%s)
+        if (.not. idf(s)) call undefined_slot(BANK_INT, s)
         geti = ib(s)
     end function geti
 
     real(dp) function getr(s)
         integer, intent(in) :: s
-        if (.not. rdf(s)) call undefined(prog%rname(s)%s)
+        if (.not. rdf(s)) call undefined_slot(BANK_REAL, s)
         getr = rb(s)
     end function getr
 
     logical function getl(s)
         integer, intent(in) :: s
-        if (.not. ldf(s)) call undefined(prog%lname(s)%s)
+        if (.not. ldf(s)) call undefined_slot(BANK_LOGICAL, s)
         getl = lb(s)
     end function getl
 
@@ -398,6 +1407,17 @@ contains
         end if
         call die(prog%line(pc), prog%col(pc), msg, EXIT_RUNTIME_ERROR)
     end subroutine fail
+
+    ! Kept out of line so that the slot accessors stay small enough to inline.
+    subroutine undefined_slot(bank, s)
+        !GCC$ ATTRIBUTES NOINLINE :: undefined_slot
+        integer, intent(in) :: bank, s
+        select case (bank)
+        case (BANK_INT); call undefined(prog%iname(s)%s)
+        case (BANK_REAL); call undefined(prog%rname(s)%s)
+        case default; call undefined(prog%lname(s)%s)
+        end select
+    end subroutine undefined_slot
 
     subroutine undefined(name)
         character(*), intent(in) :: name
@@ -586,6 +1606,7 @@ contains
 
     ! ------------------------------------------------------------ STOP
     subroutine do_stop(is_error, how, a)
+        !GCC$ ATTRIBUTES NOINLINE :: do_stop
         logical, intent(in) :: is_error
         integer, intent(in) :: how, a
         character(:), allocatable :: word

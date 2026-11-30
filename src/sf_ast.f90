@@ -8,12 +8,14 @@ module sf_ast
 
     ! Expression node kinds
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
-                                  N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9
+                                  N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
+                                  N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
-                                  N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35
+                                  N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
+                                  N_DEALLOCATE = 37
     ! Operators (node%op for N_UNARY and N_BINARY)
     integer, parameter, public :: OP_ADD = 1, OP_SUB = 2, OP_MUL = 3, OP_DIV = 4, OP_POW = 5, &
                                   OP_EQ = 6, OP_NE = 7, OP_LT = 8, OP_LE = 9, OP_GT = 10, OP_GE = 11, &
@@ -21,15 +23,24 @@ module sf_ast
                                   OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4
+    ! Declaration attribute bits (N_DECL ival)
+    integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2
 
     ! Field use by kind:
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
     !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments.
     !   N_KWARG: name = keyword, a = value.
+    !   N_RANGE: subscript triplet or bound spec lo:hi:stride; a, b, c = 0 when absent;
+    !            ival = 1 for an implied bound "*" in place of hi.
+    !   N_ARRAY_CONS: op = type-spec base type (0 = none), a = kind expression, kids = items.
+    !   N_IMPLIED_DO: a = N_NAME variable, b = start, c = end, d = step (0 = 1), kids = items.
+    !   N_SHAPE: kids = bound specs (an expression for hi, or N_RANGE).
+    !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
     !   N_PROGRAM: name, kids = statements.
-    !   N_DECL: op = base type, a = kind expression (0 = default), ival = 1 for PARAMETER,
-    !           kids = N_ENTITY (name, a = initializer or 0).
-    !   N_ASSIGN: a = N_NAME target, b = value.
+    !   N_DECL: op = base type, a = kind expression (0 = default), b = DIMENSION shape or 0,
+    !           ival = DECL_PARAMETER and DECL_ALLOCATABLE bits,
+    !           kids = N_ENTITY (name, a = initializer or 0, b = N_SHAPE or 0).
+    !   N_ASSIGN: a = target (N_NAME, or N_CALL for a subscripted array), b = value.
     !   N_IF: kids = N_ARM (a = condition, 0 for ELSE; kids = statements).
     !   N_DO: name = construct name, a = N_NAME variable, b = start, c = end, d = step (0 = 1).
     !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.
