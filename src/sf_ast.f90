@@ -13,7 +13,7 @@ module sf_ast
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
-                                  N_STOP = 33, N_CONTINUE = 34
+                                  N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35
     ! Operators (node%op for N_UNARY and N_BINARY)
     integer, parameter, public :: OP_ADD = 1, OP_SUB = 2, OP_MUL = 3, OP_DIV = 4, OP_POW = 5, &
                                   OP_EQ = 6, OP_NE = 7, OP_LT = 8, OP_LE = 9, OP_GT = 10, OP_GE = 11, &
@@ -34,6 +34,7 @@ module sf_ast
     !   N_DO: name = construct name, a = N_NAME variable, b = start, c = end, d = step (0 = 1).
     !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.
     !   Loop bodies are kids.  N_EXIT/N_CYCLE: name = construct name or ''.
+    !   N_CALL_STMT: name = subroutine, kids = arguments (N_KWARG for keywords).
     !   N_PRINT: kids = items.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0

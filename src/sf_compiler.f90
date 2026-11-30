@@ -395,6 +395,8 @@ contains
             call gen_print(s)
         case (N_STOP)
             call gen_stop(s)
+        case (N_CALL_STMT)
+            call gen_call_stmt(s)
         case (N_CONTINUE)
             continue
         case (N_DECL)
@@ -436,6 +438,90 @@ contains
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
     end subroutine gen_assign
+
+    ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by
+    ! position or keyword; each present argument is a variable the call sets.
+    subroutine gen_call_stmt(s)
+        integer, intent(in) :: s
+        character(:), allocatable :: name
+        integer :: i, j, n, arg, pos, pc
+        integer :: actual(3)
+        character(len=10) :: dummies(3)
+        integer :: ndummy, nrequired
+        name = nodes(s)%name
+        select case (name)
+        case ('random_number')
+            dummies(1) = 'harvest'; ndummy = 1; nrequired = 1
+        case ('cpu_time')
+            dummies(1) = 'time'; ndummy = 1; nrequired = 1
+        case ('random_seed')
+            dummies(1) = 'size'; dummies(2) = 'put'; dummies(3) = 'get'
+            ndummy = 3; nrequired = 0
+        case ('system_clock')
+            dummies(1) = 'count'; dummies(2) = 'count_rate'; dummies(3) = 'count_max'
+            ndummy = 3; nrequired = 0
+        case default
+            call error('unknown subroutine "'//name//'" (user-defined procedures are not supported yet)')
+        end select
+
+        actual = 0
+        n = nkids(s)
+        if (n > ndummy) call error('too many arguments to '//name)
+        pos = 0
+        do i = 1, n
+            arg = kid(s, i)
+            if (nodes(arg)%kind == N_KWARG) then
+                j = findloc(dummies(1:ndummy), nodes(arg)%name, 1)
+                if (j == 0) call error_at(arg, name//' has no argument named "'//nodes(arg)%name//'"')
+                pos = -1
+                if (actual(j) /= 0) call error_at(arg, 'argument '//upper(trim(dummies(j)))//' is given twice')
+                actual(j) = nodes(arg)%a
+            else
+                if (pos < 0) call error_at(arg, 'a positional argument cannot follow a keyword argument')
+                pos = pos + 1
+                j = pos
+                actual(j) = arg
+            end if
+        end do
+        do i = 1, nrequired
+            if (actual(i) == 0) call error(name//' requires the '//upper(trim(dummies(i)))//' argument')
+        end do
+
+        select case (name)
+        case ('random_number')
+            call set_by_call(actual(1), S_RANDOM_NUMBER, .true.)
+        case ('cpu_time')
+            call set_by_call(actual(1), S_CPU_TIME, .true.)
+        case ('random_seed')
+            if (any(actual /= 0)) call error('RANDOM_SEED arguments are not supported yet (they are arrays)')
+            pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_RANDOM_SEED, 0, at_line, at_col)
+        case ('system_clock')
+            if (actual(1) /= 0) call set_by_call(actual(1), S_CLOCK_COUNT, .false.)
+            if (actual(2) /= 0) call set_by_call(actual(2), S_CLOCK_RATE, .false.)
+            if (actual(3) /= 0) call set_by_call(actual(3), S_CLOCK_MAX, .false.)
+        end select
+    end subroutine gen_call_stmt
+
+    ! Emit an intrinsic subroutine call that sets the variable named by node n.
+    subroutine set_by_call(n, which, want_real)
+        integer, intent(in) :: n, which
+        logical, intent(in) :: want_real
+        integer :: id, pc
+        call locate(n)
+        if (nodes(n)%kind /= N_NAME) call error('this argument must be a variable')
+        id = variable(nodes(n)%name)
+        if (syms(id)%is_param) call error('cannot pass PARAMETER "'//syms(id)%name//'" as an argument that is set')
+        if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &
+                                           '" as an argument that is set inside its loop')
+        if (want_real) then
+            if (syms(id)%ty /= TY_R4 .and. syms(id)%ty /= TY_R8) &
+                call error('this argument must be a REAL variable, not '//type_name(syms(id)%ty))
+        else
+            if (syms(id)%ty /= TY_I4 .and. syms(id)%ty /= TY_I8) &
+                call error('this argument must be an INTEGER variable, not '//type_name(syms(id)%ty))
+        end if
+        pc = emit(OP_CALL_INTRINSIC, syms(id)%slot, 0, 0, which, kind_of(syms(id)%ty), at_line, at_col)
+    end subroutine set_by_call
 
     function gen_condition(n) result(v)
         integer, intent(in) :: n

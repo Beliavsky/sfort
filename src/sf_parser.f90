@@ -258,7 +258,9 @@ contains
             p = p + 1
             call expect_eos()
             s = new_node(N_CONTINUE, line, col)
-        case ('call', 'function', 'subroutine', 'module', 'use', 'contains', 'interface', 'read', 'open', &
+        case ('call')
+            s = parse_call()
+        case ('function', 'subroutine', 'module', 'use', 'contains', 'interface', 'read', 'open', &
               'close', 'goto', 'go', 'allocate', 'deallocate', 'dimension', 'parameter', 'data', 'save', &
               'select', 'selectcase', 'where', 'forall', 'block', 'associate', 'format', 'return', &
               'common', 'equivalence', 'external', 'intrinsic', 'pure', 'elemental', 'recursive', &
@@ -282,6 +284,38 @@ contains
             if (c >= iachar('a') .and. c <= iachar('z')) r(i:i) = achar(c - 32)
         end do
     end function upper_kw
+
+    integer function parse_call() result(s)
+        integer :: line, col, arg, val
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        if (tk(0) /= T_NAME) call error_here('expected a subroutine name after CALL'//found())
+        s = new_node(N_CALL_STMT, line, col)
+        nodes(s)%name = tx(0)
+        p = p + 1
+        if (is_op(0, '(')) then
+            p = p + 1
+            if (.not. is_op(0, ')')) then
+                do
+                    if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                        arg = new_node(N_KWARG, cur_line(), cur_col())
+                        nodes(arg)%name = tx(0)
+                        p = p + 2
+                        val = parse_expr()
+                        nodes(arg)%a = val
+                    else
+                        arg = parse_expr()
+                    end if
+                    call add_kid(s, arg)
+                    if (.not. is_op(0, ',')) exit
+                    p = p + 1
+                end do
+            end if
+            call expect_op(')')
+        end if
+        call expect_eos()
+    end function parse_call
 
     integer function parse_assignment() result(s)
         integer :: target, value, line, col

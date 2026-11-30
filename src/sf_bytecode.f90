@@ -35,12 +35,15 @@ module sf_bytecode
         OP_DO_TRIP = 110, OP_DO_TEST = 111, OP_DO_NEXT = 112, &
         OP_PRINT_BEGIN = 120, OP_PRINT_INT = 121, OP_PRINT_REAL = 122, OP_PRINT_LOGICAL = 123, &
         OP_PRINT_STR = 124, OP_PRINT_END = 125, &
-        OP_STOP = 130
+        OP_STOP = 130, OP_CALL_INTRINSIC = 140
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
                                   F_COS = 6, F_TAN = 7, F_ASIN = 8, F_ACOS = 9, F_ATAN = 10, &
                                   F_SINH = 11, F_COSH = 12, F_TANH = 13, F_AINT = 14, F_ANINT = 15
+    ! OP_CALL_INTRINSIC selects an intrinsic subroutine with field c; d is the slot it sets.
+    integer, parameter, public :: S_RANDOM_NUMBER = 1, S_RANDOM_SEED = 2, S_CPU_TIME = 3, &
+                                  S_CLOCK_COUNT = 4, S_CLOCK_RATE = 5, S_CLOCK_MAX = 6
 
     type :: string_t
         character(:), allocatable :: s

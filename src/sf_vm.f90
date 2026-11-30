@@ -286,11 +286,65 @@ contains
             case (OP_STOP)
                 ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
                 call do_stop(d == 1, k, a)
+            case (OP_CALL_INTRINSIC)
+                call call_intrinsic(c, d, k)
             case default
                 call fail('internal error: unknown opcode '//int_str(int(op, i8)))
             end select
         end do
     end subroutine vm_run
+
+    ! ------------------------------------------------------------ intrinsic subroutines
+    ! The host compiler's own routines are called with arguments of the
+    ! program's kinds, so results (and the random number sequence) are the same
+    ! as in a program compiled by that compiler.
+    subroutine call_intrinsic(which, s, k)
+        integer, intent(in) :: which, s, k
+        real(sp) :: x4
+        real(dp) :: x8
+        integer(i4) :: n4
+        integer(i8) :: n8
+        select case (which)
+        case (S_RANDOM_NUMBER, S_CPU_TIME)
+            if (k == 4) then
+                if (which == S_RANDOM_NUMBER) then
+                    call random_number(x4)
+                else
+                    call cpu_time(x4)
+                end if
+                x8 = real(x4, dp)
+            else
+                if (which == S_RANDOM_NUMBER) then
+                    call random_number(x8)
+                else
+                    call cpu_time(x8)
+                end if
+            end if
+            rb(s) = x8
+            rdf(s) = .true.
+        case (S_RANDOM_SEED)
+            call random_seed()
+        case (S_CLOCK_COUNT, S_CLOCK_RATE, S_CLOCK_MAX)
+            if (k == 4) then
+                select case (which)
+                case (S_CLOCK_COUNT); call system_clock(count=n4)
+                case (S_CLOCK_RATE); call system_clock(count_rate=n4)
+                case default; call system_clock(count_max=n4)
+                end select
+                n8 = n4
+            else
+                select case (which)
+                case (S_CLOCK_COUNT); call system_clock(count=n8)
+                case (S_CLOCK_RATE); call system_clock(count_rate=n8)
+                case default; call system_clock(count_max=n8)
+                end select
+            end if
+            ib(s) = n8
+            idf(s) = .true.
+        case default
+            call fail('internal error: unknown intrinsic subroutine')
+        end select
+    end subroutine call_intrinsic
 
     ! ------------------------------------------------------------ slot access
     integer(i8) function geti(s)

@@ -56,6 +56,11 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `floor`, `ceiling`, `real`, `dble`, `huge`, `tiny`, `epsilon`, `digits`,
   `precision`, `range`, `radix`, `bit_size`, `kind`, `selected_int_kind` and
   `selected_real_kind`.
+- CALL of the intrinsic subroutines `random_number`, `random_seed` (without
+  arguments), `cpu_time` and `system_clock`, with scalar arguments given by
+  position or keyword. They call the host compiler's own routines. gfortran
+  seeds its random number generator differently on each run, so random values
+  are not reproducible, under sfort or under gfortran.
 
 Everything else is rejected with a message such as `arrays are not supported
 yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
