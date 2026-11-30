@@ -55,6 +55,12 @@ module sf_compiler
         ! A function (index into procs), or an INTENT(IN) dummy argument.
         integer :: proc = 0
         logical :: intent_in = .false.
+        ! An OPTIONAL dummy argument: the logical slot telling whether it is present.
+        integer :: pres = 0
+        ! In a module: access given by an attribute (1 public, 2 private,
+        ! 0 none), and the result once the module is complete.
+        integer :: access = 0
+        logical :: is_private = .false.
     end type sym_t
 
     type :: name_t
@@ -72,6 +78,9 @@ module sf_compiler
         integer :: nd = 0
         type(name_t), allocatable :: dname(:)
         integer, allocatable :: dty(:), drank(:), dstore(:), dintent(:)
+        ! OPTIONAL dummies, and the slot each one's presence is passed in.
+        logical, allocatable :: dopt(:)
+        integer, allocatable :: dpres(:)
         integer :: rty = 0, rrank = 0, rstore = 0, rshape = 0
         logical :: ralloc = .false.
         integer :: entry = 0
@@ -141,6 +150,8 @@ module sf_compiler
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
     integer :: env_scope = 0
+    ! Compiling the specification part of a module.
+    logical :: in_module = .false.
 
 contains
 
@@ -223,7 +234,7 @@ contains
         integer, intent(in) :: m
         integer :: i, s, sc, first_fn
         type(module_t), allocatable :: tmp(:)
-        logical :: seen_decl
+        logical :: seen_decl, default_private, seen_default
         do i = 1, nmods
             if (mods(i)%name == nodes(m)%name) call error_at(m, 'module "'//nodes(m)%name//'" is defined twice')
         end do
@@ -240,6 +251,9 @@ contains
         mods(nmods)%name = nodes(m)%name
         mods(nmods)%scope = sc
         seen_decl = .false.
+        default_private = .false.
+        seen_default = .false.
+        in_module = .true.
         first_fn = nkids(m) + 1
         do i = 1, nkids(m)
             s = kid(m, i)
@@ -248,6 +262,13 @@ contains
             case (N_USE)
                 if (seen_decl) call error('USE statements must come first')
                 call import_use(s)
+            case (N_ACCESS)
+                seen_decl = .true.
+                if (nkids(s) == 0) then
+                    if (seen_default) call error('the default accessibility of the module is given twice')
+                    seen_default = .true.
+                    default_private = nodes(s)%ival == 1
+                end if
             case (N_IMPLICIT_NONE)
                 if (seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 scopes(sc)%implicit_none = .true.
@@ -264,16 +285,49 @@ contains
                 call error('executable statements are not allowed in a module')
             end select
         end do
+        in_module = .false.
         ! Signatures first, so that the functions may call each other in any order.
         do i = first_fn, nkids(m)
             call declare_function(kid(m, i), sc)
         end do
+        call resolve_access(m, sc, first_fn - 1, default_private)
         do i = first_fn, nkids(m)
             call compile_function(find_proc(kid(m, i)))
         end do
         cur_scope = sc
         unit_scope = sc
     end subroutine compile_module
+
+    ! Apply the PUBLIC and PRIVATE statements among the first nspec
+    ! statements of module m to the entities of its scope sc.
+    subroutine resolve_access(m, sc, nspec, default_private)
+        integer, intent(in) :: m, sc, nspec
+        logical, intent(in) :: default_private
+        integer :: i, j, s, id, want
+        do id = 1, nsyms
+            if (syms(id)%scope == sc) syms(id)%is_private = default_private
+        end do
+        do id = 1, nsyms
+            if (syms(id)%scope /= sc .or. syms(id)%access == 0) cycle
+            syms(id)%is_private = syms(id)%access == 2
+        end do
+        do i = 1, nspec
+            s = kid(m, i)
+            if (nodes(s)%kind /= N_ACCESS) cycle
+            want = merge(2, 1, nodes(s)%ival == 1)
+            do j = 1, nkids(s)
+                call locate(kid(s, j))
+                id = find_in_scope(sc, nodes(kid(s, j))%name)
+                if (id == 0) call error('"'//nodes(kid(s, j))%name//'" in a '// &
+                                        trim(merge('PRIVATE', 'PUBLIC ', want == 2))// &
+                                        ' statement is not an entity of module "'//nodes(m)%name//'"')
+                if (syms(id)%access /= 0 .and. syms(id)%access /= want) &
+                    call error('"'//syms(id)%name//'" is declared both PUBLIC and PRIVATE')
+                syms(id)%access = want
+                syms(id)%is_private = want == 2
+            end do
+        end do
+    end subroutine resolve_access
 
     integer function find_proc(node) result(pid)
         integer, intent(in) :: node
@@ -319,16 +373,21 @@ contains
                 if (nodes(j)%a /= 0) remote = nodes(nodes(j)%a)%name
                 id = find_in_scope(msc, remote)
                 if (id == 0) call error_at(j, 'module "'//mname//'" has no entity named "'//remote//'"')
+                if (syms(id)%is_private) call error_at(j, '"'//remote//'" is PRIVATE in module "'//mname//'"')
                 call import_symbol(id, local)
             end do
         else
             do k = 1, nkids(u)
                 j = kid(u, k)
-                if (find_in_scope(msc, nodes(nodes(j)%a)%name) == 0) &
+                id = find_in_scope(msc, nodes(nodes(j)%a)%name)
+                if (id == 0) &
                     call error_at(j, 'module "'//mname//'" has no entity named "'//nodes(nodes(j)%a)%name//'"')
+                if (syms(id)%is_private) &
+                    call error_at(j, '"'//nodes(nodes(j)%a)%name//'" is PRIVATE in module "'//mname//'"')
             end do
             do id = 1, nsyms
                 if (syms(id)%scope /= msc) cycle
+                if (syms(id)%is_private) cycle
                 local = syms(id)%name
                 do k = 1, nkids(u)
                     j = kid(u, k)
@@ -418,13 +477,15 @@ contains
         procs(pid)%scope = msc
         procs(pid)%elemental = iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0
         procs(pid)%is_sub = nodes(f)%op == 1
-        procs(pid)%pure = .not. procs(pid)%is_sub .or. iand(int(nodes(f)%ival), FN_PURE) /= 0
-        what = 'pure function "'//fname//'"'
+        procs(pid)%pure = iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) /= 0
+        what = 'function "'//fname//'"'
         if (procs(pid)%is_sub) what = 'subroutine "'//fname//'"'
         procs(pid)%nd = nd
         allocate (procs(pid)%dname(nd), procs(pid)%dty(nd), procs(pid)%drank(nd), procs(pid)%dstore(nd), &
-                  procs(pid)%dintent(nd))
+                  procs(pid)%dintent(nd), procs(pid)%dopt(nd), procs(pid)%dpres(nd))
         procs(pid)%dintent = 0
+        procs(pid)%dopt = .false.
+        procs(pid)%dpres = 0
         allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd))
         procs(pid)%dty = TY_NONE
         procs(pid)%drank = 0
@@ -488,7 +549,12 @@ contains
                         procs(pid)%dintent(j) = INTENT_INOUT
                     end if
                     if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) /= INTENT_IN) &
-                        call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN)')
+                        call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN), '// &
+                                   'since a function may not change its arguments')
+                    if (iand(attrs, DECL_OPTIONAL) /= 0) then
+                        if (procs(pid)%elemental) call error('OPTIONAL arguments of ELEMENTAL procedures are not supported yet')
+                        procs(pid)%dopt(j) = .true.
+                    end if
                     if (procs(pid)%dintent(j) == 0) &
                         call error('dummy argument "'//nm//'" of '//what//' needs INTENT(IN), INTENT(OUT) or INTENT(INOUT)')
                     if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('ALLOCATABLE dummy arguments are not supported yet')
@@ -520,6 +586,8 @@ contains
                 else if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) then
                     call error('"'//nm//'" is not a dummy argument, so it cannot have INTENT')
                 end if
+                if (j == 0 .and. iand(attrs, DECL_OPTIONAL) /= 0) &
+                    call error('"'//nm//'" is not a dummy argument, so it cannot be OPTIONAL')
             end do
         end do
         do j = 1, nd
@@ -550,6 +618,14 @@ contains
                 prog%arrays(a)%lo(1:procs(pid)%drank(j)) = dlo(1:procs(pid)%drank(j), j)
                 procs(pid)%dstore(j) = a
             end if
+            if (procs(pid)%dopt(j)) then
+                procs(pid)%dpres(j) = new_slot(BANK_LOGICAL, '', .false.)
+                if (procs(pid)%drank(j) == 0) then
+                    call add_optional(bank_of(ty), procs(pid)%dstore(j), procs(pid)%dpres(j))
+                else
+                    call add_optional(0, procs(pid)%dstore(j), procs(pid)%dpres(j))
+                end if
+            end if
         end do
         ty = procs(pid)%rty
         if (procs(pid)%is_sub) then
@@ -575,7 +651,7 @@ contains
 
     subroutine compile_function(pid)
         integer, intent(in) :: pid
-        integer :: f, i, k, s, sc, id, pc, ty
+        integer :: f, i, k, s, sc, id, pc, ty, jf
         logical :: in_spec
         f = procs(pid)%node
         cur_proc = pid
@@ -598,10 +674,16 @@ contains
                 syms(id)%arr = procs(pid)%dstore(i)
             end if
             syms(id)%intent_in = procs(pid)%dintent(i) == INTENT_IN
+            syms(id)%pres = procs(pid)%dpres(i)
             ! An INTENT(OUT) argument is undefined on entry.
             if (procs(pid)%dintent(i) == INTENT_OUT) then
                 if (procs(pid)%drank(i) == 0) then
                     pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
+                else if (procs(pid)%dopt(i)) then
+                    ! Only a present OPTIONAL array can be made undefined.
+                    jf = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                    call patch_target(jf, prog%nc + 1)
                 else
                     pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 end if
@@ -732,7 +814,7 @@ contains
         integer, intent(in) :: n, pid
         type(val_t) :: v
         integer :: nd, i, k, pc, t
-        integer, allocatable :: actual(:)
+        integer, allocatable :: actual(:), how(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: fname, dname
@@ -740,16 +822,32 @@ contains
         fname = procs(pid)%name
         if (procs(pid)%is_sub) call error('"'//fname//'" is a subroutine; call it with CALL')
         if (const_mode) call error('function "'//fname//'" cannot be used in a constant expression')
+        if (in_pure() .and. .not. procs(pid)%pure) &
+            call error('"'//fname//'" is not pure, so '//unit_name()//' cannot call it')
         nd = procs(pid)%nd
-        allocate (actual(nd), vals(nd), dn(nd))
+        allocate (actual(nd), vals(nd), dn(nd), how(nd))
         do i = 1, nd
             dn(i) = procs(pid)%dname(i)%s
         end do
         call match_args(n, dn, actual, user=.true.)
+        how = 0
         do i = 1, nd
             k = actual(i)
             dname = procs(pid)%dname(i)%s
-            if (k == 0) call error_at(n, 'function "'//fname//'" requires the argument "'//dname//'"')
+            if (k == 0) then
+                if (.not. procs(pid)%dopt(i)) &
+                    call error_at(n, 'function "'//fname//'" requires the argument "'//dname//'"')
+                how(i) = -1
+                cycle
+            end if
+            if (passes_optional(k, pid, i)) then
+                how(i) = -2
+                vals(i) = val_t(passed_store(k), procs(pid)%dty(i))
+                if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
+                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '// &
+                                  type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
+                cycle
+            end if
             if (procs(pid)%drank(i) == 0) then
                 if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
                     call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
@@ -766,10 +864,17 @@ contains
         end do
         call locate(n)
         do i = 1, nd
-            if (procs(pid)%drank(i) == 0) then
-                pc = emit(mov_op(vals(i)%ty), procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+            if (how(i) == -1) then
+                call pass_absent(pid, i)
+            else if (how(i) == -2) then
+                call pass_optional(pid, i, actual(i))
             else
-                pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                call pass_present(pid, i)
+                if (procs(pid)%drank(i) == 0) then
+                    pc = emit(mov_op(vals(i)%ty), procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                end if
             end if
         end do
         pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
@@ -788,6 +893,73 @@ contains
             v = val_t(t, procs(pid)%rty)
         end if
     end function gen_user_call
+
+    ! An absent OPTIONAL argument: its presence flag is false and the dummy
+    ! is undefined (a scalar) or unallocated (an array).
+    subroutine pass_absent(pid, i)
+        integer, intent(in) :: pid, i
+        integer :: pc
+        type(val_t) :: f
+        f = logical_const(.false.)
+        pc = emit(OP_MOVL, procs(pid)%dpres(i), f%slot, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%drank(i) == 0) then
+            pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(procs(pid)%dty(i)), 0, 0, at_line, at_col)
+        else
+            pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine pass_absent
+
+    subroutine pass_present(pid, i)
+        integer, intent(in) :: pid, i
+        integer :: pc
+        type(val_t) :: t
+        if (.not. procs(pid)%dopt(i)) return
+        t = logical_const(.true.)
+        pc = emit(OP_MOVL, procs(pid)%dpres(i), t%slot, 0, 0, 0, at_line, at_col)
+    end subroutine pass_present
+
+    ! Actual k is an OPTIONAL dummy of the current procedure, passed on to
+    ! OPTIONAL INTENT(IN) dummy i of pid, so its absence is passed on too.
+    logical function passes_optional(k, pid, i) result(yes)
+        integer, intent(in) :: k, pid, i
+        integer :: id
+        yes = .false.
+        if (nodes(k)%kind /= N_NAME) return
+        if (.not. procs(pid)%dopt(i) .or. procs(pid)%dintent(i) /= INTENT_IN) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%pres == 0) return
+        if (syms(id)%rank /= procs(pid)%drank(i)) &
+            call error_at(k, 'argument "'//procs(pid)%dname(i)%s//'" of "'//procs(pid)%name// &
+                          '" must have rank '//int_str(int(procs(pid)%drank(i), i8)))
+        yes = .true.
+    end function passes_optional
+
+    integer function passed_store(k) result(st)
+        integer, intent(in) :: k
+        integer :: id
+        id = lookup(nodes(k)%name)
+        st = syms(id)%slot
+        if (syms(id)%rank > 0) st = syms(id)%arr
+    end function passed_store
+
+    subroutine pass_optional(pid, i, k)
+        integer, intent(in) :: pid, i, k
+        integer :: id, pc, jf, jend
+        id = lookup(nodes(k)%name)
+        pc = emit(OP_MOVL, procs(pid)%dpres(i), syms(id)%pres, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%drank(i) == 0) then
+            ! The value and whether it is defined; an absent value is undefined.
+            pc = emit(OP_MOVX, procs(pid)%dstore(i), syms(id)%slot, bank_of(syms(id)%ty), 0, 0, at_line, at_col)
+        else
+            jf = emit(OP_JMPF, 0, syms(id)%pres, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_BIND, procs(pid)%dstore(i), syms(id)%arr, 0, 0, 0, at_line, at_col)
+            jend = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+            pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+            call patch_target(jend, prog%nc + 1)
+        end if
+    end subroutine pass_optional
 
     subroutine grow_pending(pid)
         integer, intent(in) :: pid
@@ -1047,7 +1219,7 @@ contains
         integer :: ty, saved
         id = lookup(name)
         if (id > 0) return
-        if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//name//'"')
+        if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//name//'"'//private_hint(name))
         if (const_mode) call error('"'//name//'" is not a named constant')
         ty = implicit_type(name)
         ! Implicitly typed variables belong to the program unit, not to an inner scope.
@@ -1056,6 +1228,23 @@ contains
         id = add_symbol(name, ty, new_slot(bank_of(ty), name, .false.), .false.)
         cur_scope = saved
     end function variable
+
+    ! When name is a PRIVATE entity of some module, say so.
+    function private_hint(name) result(s)
+        character(*), intent(in) :: name
+        character(:), allocatable :: s
+        integer :: i, id
+        s = ''
+        do i = 1, nmods
+            id = find_in_scope(mods(i)%scope, name)
+            if (id > 0) then
+                if (syms(id)%is_private) then
+                    s = ' ("'//name//'" is PRIVATE in module "'//mods(i)%name//'")'
+                    return
+                end if
+            end if
+        end do
+    end function private_hint
 
     integer function implicit_type(name) result(ty)
         character(*), intent(in) :: name
@@ -1098,8 +1287,10 @@ contains
             name = nodes(e)%name
             ! A function's arguments and result were declared with its signature.
             if (is_dummy_or_result(name)) cycle
-            if (iand(int(nodes(s)%ival), DECL_INTENT_IN) /= 0) &
+            if (iand(int(nodes(s)%ival), DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                 call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
+            if (iand(int(nodes(s)%ival), DECL_OPTIONAL) /= 0) &
+                call error('"'//name//'" is not a dummy argument, so it cannot be OPTIONAL')
             id = lookup(name)
             if (id > 0) then
                 if (syms(id)%scope == cur_scope) call error('"'//name//'" is already declared')
@@ -1111,6 +1302,7 @@ contains
             if (shape == 0) shape = nodes(s)%b
             if (shape /= 0) then
                 call declare_array(e, name, ty, shape, is_param, is_alloc)
+                call set_access(name, int(nodes(s)%ival))
                 cycle
             end if
             if (is_alloc) call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
@@ -1122,8 +1314,20 @@ contains
                 if (cur_proc > 0) pc = emit(OP_UNDEF, 0, slot, bank_of(ty), 0, 0, at_line, at_col)
             end if
             id = add_symbol(name, ty, slot, is_param)
+            call set_access(name, int(nodes(s)%ival))
         end do
     end subroutine declare
+
+    ! A PUBLIC or PRIVATE attribute, valid only in a module.
+    subroutine set_access(name, attrs)
+        character(*), intent(in) :: name
+        integer, intent(in) :: attrs
+        integer :: id
+        if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) == 0) return
+        if (.not. in_module) call error('PUBLIC and PRIVATE attributes are only allowed in a module')
+        id = find_in_scope(cur_scope, name)
+        syms(id)%access = merge(2, 1, iand(attrs, DECL_PRIVATE) /= 0)
+    end subroutine set_access
 
     subroutine declare_array(e, name, ty, shape, is_param, is_alloc)
         integer, intent(in) :: e, ty, shape
@@ -1345,6 +1549,8 @@ contains
             call emit_return()
         case (N_USE)
             call error('USE statements must come first')
+        case (N_ACCESS)
+            call error('PUBLIC and PRIVATE statements are only allowed in a module, before CONTAINS')
         case (N_ALLOCATE, N_DEALLOCATE)
             call gen_allocate(s)
         case (N_CONTINUE)
@@ -1455,8 +1661,20 @@ contains
         do i = 1, nd
             k = actual(i)
             dname = procs(pid)%dname(i)%s
-            if (k == 0) call error_at(s, 'subroutine "'//sname//'" requires the argument "'//dname//'"')
+            if (k == 0) then
+                if (.not. procs(pid)%dopt(i)) &
+                    call error_at(s, 'subroutine "'//sname//'" requires the argument "'//dname//'"')
+                how(i) = -1
+                cycle
+            end if
             call locate(k)
+            if (passes_optional(k, pid, i)) then
+                how(i) = -2
+                if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
+                    call error('argument "'//dname//'" of "'//sname//'" must be '//type_name(procs(pid)%dty(i))// &
+                               ', not '//type_name(syms(lookup(nodes(k)%name))%ty))
+                cycle
+            end if
             if (procs(pid)%dintent(i) == INTENT_IN) then
                 if (procs(pid)%drank(i) == 0) then
                     if (rank_of(k) > 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
@@ -1528,7 +1746,12 @@ contains
         end do
         call locate(s)
         do i = 1, nd
+            if (how(i) >= 0) call pass_present(pid, i)
             select case (how(i))
+            case (-1)
+                call pass_absent(pid, i)
+            case (-2)
+                call pass_optional(pid, i, actual(i))
             case (0)
                 if (procs(pid)%drank(i) == 0) then
                     pc = emit(mov_op(vals(i)%ty), procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
@@ -3602,6 +3825,17 @@ contains
         name = nodes(n)%name
         id = lookup(name)
         if (id > 0) call error('"'//name//'" is a scalar variable, not an array or a function')
+        if (name == 'present') then
+            if (nkids(n) /= 1) call error('PRESENT requires 1 argument')
+            a = kid(n, 1)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            if (nodes(a)%kind /= N_NAME) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')
+            id = lookup(nodes(a)%name)
+            if (id == 0) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')
+            if (syms(id)%pres == 0) call error_at(a, '"'//nodes(a)%name//'" is not an OPTIONAL dummy argument')
+            v = val_t(syms(id)%pres, TY_L)
+            return
+        end if
 
         ! Separate positional arguments from the KIND= keyword.
         nargs = 0
@@ -3766,6 +4000,7 @@ contains
             v = selected_real_kind_value()
 
         case default
+            if (len(private_hint(name)) > 0) call error('unknown function "'//name//'"'//private_hint(name))
             call error('unknown function "'//name//'"; a function from a module needs a USE statement')
         end select
 

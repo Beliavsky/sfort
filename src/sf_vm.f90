@@ -58,6 +58,8 @@ module sf_vm
     logical :: first_item, prev_string
     ! The output statement being executed uses a format (not list-directed).
     logical :: formatted = .false.
+    ! An output statement is in progress (output is not recursive).
+    logical :: printing = .false.
 
     ! Return addresses of active function calls. Functions are not recursive,
     ! so the depth is at most the number of functions.
@@ -105,6 +107,7 @@ contains
         call init_arrays(const_eval)
         if (.not. allocated(call_stack)) allocate (call_stack(256))
         csp = 0
+        printing = .false.
         rlen = 0
         if (.not. allocated(rec)) allocate (character(256) :: rec)
         first_item = .true.
@@ -321,6 +324,7 @@ contains
             case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY)
                 call print_op(op, a, k)
             case (OP_PRINT_END)
+                printing = .false.
                 if (formatted) then
                     call fmt_end()
                     formatted = .false.
@@ -444,6 +448,9 @@ contains
         end if
         select case (op)
         case (OP_PRINT_BEGIN)
+            if (printing) call fail('an output statement was started while another one was in progress '// &
+                                    '(a function called in an output list cannot itself produce output)')
+            printing = .true.
             rlen = 0
             first_item = .true.
             prev_string = .false.
@@ -1097,6 +1104,7 @@ contains
 
     subroutine not_allocated(id)
         integer, intent(in) :: id
+        call check_absent(0, id)
         call fail('array "'//aname(id)//'" is not allocated')
     end subroutine not_allocated
 
@@ -1713,12 +1721,34 @@ contains
     subroutine undefined_slot(bank, s)
         !GCC$ ATTRIBUTES NOINLINE :: undefined_slot
         integer, intent(in) :: bank, s
+        call check_absent(bank, s)
         select case (bank)
         case (BANK_INT); call undefined(prog%iname(s)%s)
         case (BANK_REAL); call undefined(prog%rname(s)%s)
         case default; call undefined(prog%lname(s)%s)
         end select
     end subroutine undefined_slot
+
+    ! Report use of an absent OPTIONAL argument as such.
+    subroutine check_absent(bank, s)
+        integer, intent(in) :: bank, s
+        integer :: i
+        do i = 1, prog%nopt
+            if (prog%opt_bank(i) == bank .and. prog%opt_store(i) == s) then
+                if (.not. ldf(prog%opt_pres(i))) cycle
+                if (lb(prog%opt_pres(i))) cycle
+                if (bank == 0) then
+                    call fail('OPTIONAL argument "'//aname(s)//'" is not present')
+                else
+                    select case (bank)
+                    case (BANK_INT); call fail('OPTIONAL argument "'//prog%iname(s)%s//'" is not present')
+                    case (BANK_REAL); call fail('OPTIONAL argument "'//prog%rname(s)%s//'" is not present')
+                    case default; call fail('OPTIONAL argument "'//prog%lname(s)%s//'" is not present')
+                    end select
+                end if
+            end if
+        end do
+    end subroutine check_absent
 
     subroutine undefined(name)
         character(*), intent(in) :: name

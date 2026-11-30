@@ -93,14 +93,17 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 
 ### Modules and procedures
 
-Procedures must be in a module. Functions must be `pure` or `elemental`
-with `intent(in)` arguments, so a function cannot change anything its caller
-can see. Subroutines may change their `intent(out)` and `intent(inout)`
-arguments, and, unless declared `pure`, may print, stop and call
-`random_number`. Every dummy argument needs an explicit INTENT.
+Procedures must be in a module. Every dummy argument needs an explicit
+INTENT. Functions take only `intent(in)` arguments, so a function cannot
+change its arguments; subroutines may also have `intent(out)` and
+`intent(inout)` ones. A procedure that is not `pure` (or `elemental`) may
+print, stop, call `random_number` and call other impure procedures; a pure
+one may not.
 
 - Modules come before the program in the same file. They may contain
-  PARAMETER constants and, after `contains`, functions. `use m`,
+  PARAMETER constants and, after `contains`, functions and subroutines.
+  `private` and `public` statements (alone, to set the default, or with a
+  list of names) and attributes control what a USE imports. `use m`,
   `use m, only: a, b => c` and `use, intrinsic :: iso_fortran_env` (`int32`,
   `int64`, `real32`, `real64`, ...) are supported.
 - Arguments are scalars or assumed-shape arrays (`x(:)`, `a(:, :)`,
@@ -118,12 +121,17 @@ arguments, and, unless declared `pure`, may print, stop and call
   on entry, so reading it before setting it is caught. Passing one variable
   twice when an argument can change it is an error.
 - Procedures can call each other in any order; recursion is reported as an
-  error. In a pure procedure (every function, and `pure` subroutines),
+  error. A function called in an output list may not itself print, as in
+  Fortran (gfortran reports "Recursive I/O not allowed"). In a pure procedure (every function, and `pure` subroutines),
   PRINT, STOP (other than ERROR STOP), assignment to an `intent(in)`
   argument and calls of impure procedures are errors.
 
-Not yet: recursive procedures, optional arguments, elemental subroutines,
-module variables, internal procedures.
+- `optional` arguments and `present`. An absent argument can be passed on to
+  another procedure's optional `intent(in)` argument; using it otherwise is a
+  runtime error.
+
+Not yet: recursive procedures, elemental subroutines, module variables,
+internal procedures.
 
 ### Not yet supported
 

@@ -15,7 +15,7 @@ module sf_ast
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
-                                  N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39
+                                  N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -27,7 +27,8 @@ module sf_ast
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
-                                  DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16
+                                  DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
+                                  DECL_PUBLIC = 64, DECL_OPTIONAL = 128
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2
 
@@ -41,6 +42,8 @@ module sf_ast
     !   N_IMPLIED_DO: a = N_NAME variable, b = start, c = end, d = step (0 = 1), kids = items.
     !   N_SHAPE: kids = bound specs (an expression for hi, or N_RANGE).
     !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
+    !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
+    !           entities, none for the module's default.
     !   N_FILE: kids = N_MODULE units, then the N_PROGRAM.
     !   N_MODULE: name, kids = specification statements, then N_FUNCTION units.
     !   N_FUNCTION: a function, or a subroutine when op = 1. name, ival = FN_ bits,

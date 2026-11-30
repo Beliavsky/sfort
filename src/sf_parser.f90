@@ -157,9 +157,10 @@ contains
                 call die(line, col, 'a subroutine cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
         else
             what = 'FUNCTION'
-            if (iand(flags, FN_PURE + FN_ELEMENTAL) == 0 .or. impure) &
-                call die(line, col, 'only PURE and ELEMENTAL functions are supported; declare this function PURE', &
-                         EXIT_SOURCE_ERROR)
+            if (impure .and. iand(flags, FN_PURE) /= 0) &
+                call die(line, col, 'a function cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
+            if (impure .and. iand(flags, FN_ELEMENTAL) /= 0) &
+                call die(line, col, 'IMPURE ELEMENTAL functions are not supported yet', EXIT_SOURCE_ERROR)
         end if
         f = new_node(N_FUNCTION, line, col)
         if (is_sub) nodes(f)%op = 1
@@ -482,6 +483,16 @@ contains
             s = parse_call()
         case ('use')
             s = parse_use()
+        case ('private', 'public')
+            p = p + 1
+            s = new_node(N_ACCESS, line, col)
+            if (kw == 'private') nodes(s)%ival = 1
+            if (is_op(0, '::')) then
+                p = p + 1
+                if (tk(0) == T_EOS) call error_here('expected a list of names after "::"')
+            end if
+            if (tk(0) /= T_EOS) call parse_name_list(s)
+            call expect_eos()
         case ('return')
             p = p + 1
             if (tk(0) /= T_EOS) call error_here('alternate returns are not supported')
@@ -520,6 +531,20 @@ contains
             if (c >= iachar('a') .and. c <= iachar('z')) r(i:i) = achar(c - 32)
         end do
     end function upper_kw
+
+    subroutine parse_name_list(s)
+        integer, intent(in) :: s
+        integer :: item
+        do
+            if (is_word(0, 'operator') .or. is_word(0, 'assignment')) &
+                call error_here('operators are not supported yet')
+            item = new_node(N_NAME, cur_line(), cur_col())
+            nodes(item)%name = expect_name('a name')
+            call add_kid(s, item)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+    end subroutine parse_name_list
 
     ! USE [, INTRINSIC] [::] name [, ONLY: list | , rename-list]
     integer function parse_use() result(s)
@@ -774,6 +799,8 @@ contains
                 dims = parse_shape()
             case ('target')
                 continue          ! there are no pointers yet, so TARGET has no effect
+            case ('optional')
+                attrs = ior(attrs, DECL_OPTIONAL)
             case ('intent')
                 call expect_op('(')
                 if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
@@ -792,6 +819,12 @@ contains
                 end if
                 p = p + 1
                 call expect_op(')')
+            case ('private')
+                if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) /= 0) call error_here('PUBLIC or PRIVATE is given twice')
+                attrs = ior(attrs, DECL_PRIVATE)
+            case ('public')
+                if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) /= 0) call error_here('PUBLIC or PRIVATE is given twice')
+                attrs = ior(attrs, DECL_PUBLIC)
             case ('pointer')
                 call error_here('pointers are not supported yet')
             case default

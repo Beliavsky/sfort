@@ -46,12 +46,14 @@ Done:
 - INTENT(IN) scalar and assumed-shape array arguments, keyword arguments,
   scalar and array results, automatic and allocatable locals.
 - Subroutines, pure or impure, with INTENT(OUT) and INTENT(INOUT) arguments.
+- PUBLIC and PRIVATE statements and attributes in modules.
+- Impure functions and subroutines; OPTIONAL arguments and PRESENT.
 
 To do:
 
 - ELEMENTAL subroutines.
-- RECURSIVE procedures (needing frames), OPTIONAL arguments, module
-  variables, internal procedures.
+- RECURSIVE procedures (needing frames), module variables, internal
+  procedures.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters

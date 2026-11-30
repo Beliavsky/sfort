@@ -17,7 +17,7 @@ module sf_bytecode
     implicit none
     private
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
-              new_array, new_format, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, MAX_RANK
+              new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, MAX_RANK
 
     integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3
     integer, parameter :: MAX_RANK = 15
@@ -113,6 +113,10 @@ module sf_bytecode
         ! Formats of formatted output statements, parsed at compile time.
         type(format_t), allocatable :: formats(:)
         integer :: nfmt = 0
+        ! OPTIONAL dummy arguments: bank (0 for an array), slot or array
+        ! number, and presence slot, for diagnosing use of an absent one.
+        integer, allocatable :: opt_bank(:), opt_store(:), opt_pres(:)
+        integer :: nopt = 0
     end type program_t
 
     type(program_t), target :: prog
@@ -167,6 +171,25 @@ contains
             prog%c(pc) = target
         end select
     end subroutine patch_target
+
+    subroutine add_optional(bank, store, pres)
+        integer, intent(in) :: bank, store, pres
+        integer, allocatable :: t1(:), t2(:), t3(:)
+        if (.not. allocated(prog%opt_bank)) allocate (prog%opt_bank(8), prog%opt_store(8), prog%opt_pres(8))
+        if (prog%nopt == size(prog%opt_bank)) then
+            allocate (t1(2*prog%nopt), t2(2*prog%nopt), t3(2*prog%nopt))
+            t1(1:prog%nopt) = prog%opt_bank(1:prog%nopt)
+            t2(1:prog%nopt) = prog%opt_store(1:prog%nopt)
+            t3(1:prog%nopt) = prog%opt_pres(1:prog%nopt)
+            call move_alloc(t1, prog%opt_bank)
+            call move_alloc(t2, prog%opt_store)
+            call move_alloc(t3, prog%opt_pres)
+        end if
+        prog%nopt = prog%nopt + 1
+        prog%opt_bank(prog%nopt) = bank
+        prog%opt_store(prog%nopt) = store
+        prog%opt_pres(prog%nopt) = pres
+    end subroutine add_optional
 
     integer function new_format(fmt) result(id)
         type(format_t), intent(in) :: fmt
