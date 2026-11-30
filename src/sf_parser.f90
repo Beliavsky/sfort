@@ -18,16 +18,183 @@ module sf_parser
 
     ! Statement heads that end a block.
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
-                          S_ELSE = 4, S_ELSE_IF = 5
+                          S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
+                          S_END_MODULE = 8, S_CONTAINS = 9
 
 contains
 
     integer function parse_source(src) result(root)
         character(*), intent(in) :: src
+        integer :: u
+        logical :: have_program
         call tokenize(src, tl)
         p = 1
-        root = parse_program()
+        root = new_node(N_FILE, 1, 1)
+        have_program = .false.
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) exit
+            if (have_program) then
+                if (is_word(0, 'module')) call error_here('modules must come before the main program')
+                call error_here('only one main program is supported; text follows END PROGRAM')
+            end if
+            if (is_word(0, 'module') .and. tk(1) == T_NAME .and. .not. is_word(1, 'procedure')) then
+                u = parse_module()
+            else
+                select case (tx(0))
+                case ('function', 'pure', 'elemental', 'impure', 'recursive', 'subroutine')
+                    call error_here('procedures must be in a module, before the main program')
+                end select
+                u = parse_program()
+                have_program = .true.
+            end if
+            call add_kid(root, u)
+        end do
+        if (.not. have_program) call error_here('the file has no main program')
     end function parse_source
+
+    ! MODULE name, specification statements, [CONTAINS functions], END MODULE.
+    integer function parse_module() result(m)
+        integer :: stop_at, f
+        character(:), allocatable :: mname
+        m = new_node(N_MODULE, cur_line(), cur_col())
+        p = p + 1
+        mname = expect_name('a module name')
+        nodes(m)%name = mname
+        call expect_eos()
+        call parse_block(m, stop_at)
+        if (stop_at == S_CONTAINS) then
+            p = p + 1
+            call expect_eos()
+            do
+                call skip_eos()
+                if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END MODULE')
+                if (block_end() == S_END_MODULE) exit
+                f = parse_function()
+                call add_kid(m, f)
+            end do
+        else if (stop_at /= S_END_MODULE) then
+            if (stop_at == S_END .or. stop_at == S_END_PROGRAM) call error_here('expected END MODULE')
+            call stray_end(stop_at)
+        end if
+        ! END MODULE [name]
+        if (is_word(0, 'endmodule')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= mname) call error_here('END MODULE name "'//tx(0)//'" does not match "'//mname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+    end function parse_module
+
+    ! [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
+    integer function parse_function() result(f)
+        integer :: flags, base, kexpr, args, d, r, stop_at, line, col
+        character(:), allocatable :: fname
+        line = cur_line()
+        col = cur_col()
+        flags = 0
+        base = 0
+        kexpr = 0
+        do
+            if (tk(0) /= T_NAME) call error_here('expected FUNCTION'//found())
+            select case (tx(0))
+            case ('pure')
+                flags = ior(flags, FN_PURE)
+                p = p + 1
+            case ('elemental')
+                flags = ior(flags, FN_ELEMENTAL)
+                p = p + 1
+            case ('impure')
+                call error_here('only PURE and ELEMENTAL functions are supported')
+            case ('recursive')
+                call error_here('recursive functions are not supported yet')
+            case ('subroutine')
+                call error_here('subroutines are not supported yet; only pure functions are')
+            case ('integer', 'real', 'logical', 'double', 'doubleprecision')
+                if (base /= 0) call error_here('the function type is given twice')
+                select case (tx(0))
+                case ('integer'); base = BASE_INTEGER
+                case ('real'); base = BASE_REAL
+                case ('logical'); base = BASE_LOGICAL
+                case default; base = BASE_DOUBLE
+                end select
+                if (is_word(0, 'double')) then
+                    p = p + 1
+                    if (.not. is_word(0, 'precision')) call error_here('expected PRECISION after DOUBLE')
+                end if
+                p = p + 1
+                if (base /= BASE_DOUBLE .and. is_op(0, '(')) then
+                    p = p + 1
+                    if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                    kexpr = parse_expr()
+                    call expect_op(')')
+                end if
+            case ('character', 'complex', 'type', 'class')
+                call error_here(upper_kw(tx(0))//' functions are not supported yet')
+            case ('function')
+                p = p + 1
+                exit
+            case default
+                call error_here('expected FUNCTION'//found())
+            end select
+        end do
+        if (iand(flags, FN_PURE + FN_ELEMENTAL) == 0) &
+            call die(line, col, 'only PURE and ELEMENTAL functions are supported; declare this function PURE', &
+                     EXIT_SOURCE_ERROR)
+        f = new_node(N_FUNCTION, line, col)
+        fname = expect_name('a function name')
+        nodes(f)%name = fname
+        nodes(f)%ival = flags
+        nodes(f)%c = base
+        nodes(f)%d = kexpr
+        args = new_node(N_ARGLIST, cur_line(), cur_col())
+        nodes(f)%a = args
+        call expect_op('(')
+        if (.not. is_op(0, ')')) then
+            do
+                d = new_node(N_NAME, cur_line(), cur_col())
+                nodes(d)%name = expect_name('a dummy argument name')
+                call add_kid(args, d)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+        end if
+        call expect_op(')')
+        if (is_word(0, 'result')) then
+            p = p + 1
+            call expect_op('(')
+            r = new_node(N_NAME, cur_line(), cur_col())
+            nodes(r)%name = expect_name('a result name')
+            nodes(f)%b = r
+            call expect_op(')')
+        end if
+        call expect_eos()
+        call parse_block(f, stop_at)
+        select case (stop_at)
+        case (S_END, S_END_FUNCTION)
+        case (S_CONTAINS)
+            call error_here('internal procedures are not supported yet')
+        case (S_END_PROGRAM, S_END_MODULE)
+            call error_here('expected END FUNCTION')
+        case default
+            call stray_end(stop_at)
+        end select
+        if (is_word(0, 'endfunction')) then
+            p = p + 1
+        else
+            p = p + 1
+            if (is_word(0, 'function')) p = p + 1
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= fname) call error_here('END FUNCTION name "'//tx(0)//'" does not match "'//fname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+    end function parse_function
 
     ! ---------------------------------------------------------------- tokens
     integer function tk(offset)
@@ -117,7 +284,7 @@ contains
         end if
         nodes(root)%name = pname
         call parse_block(root, stop_at)
-        if (stop_at /= S_END_PROGRAM) call stray_end(stop_at)
+        if (stop_at /= S_END_PROGRAM .and. stop_at /= S_END) call stray_end(stop_at)
         ! END [PROGRAM [name]]
         if (is_word(0, 'endprogram')) then
             p = p + 1
@@ -131,8 +298,6 @@ contains
             p = p + 1
         end if
         call expect_eos()
-        call skip_eos()
-        if (tk(0) /= T_EOF) call error_here('only one main program is supported; text follows END PROGRAM')
     end function parse_program
 
     integer function block_end()
@@ -144,12 +309,21 @@ contains
                 block_end = S_END_DO
             else if (is_word(1, 'if')) then
                 block_end = S_END_IF
-            else if (is_word(1, 'program') .or. tk(1) == T_EOS) then
+            else if (is_word(1, 'program')) then
                 block_end = S_END_PROGRAM
+            else if (tk(1) == T_EOS) then
+                block_end = S_END
+            else if (is_word(1, 'function')) then
+                block_end = S_END_FUNCTION
+            else if (is_word(1, 'module')) then
+                block_end = S_END_MODULE
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
         case ('endprogram'); block_end = S_END_PROGRAM
+        case ('endfunction'); block_end = S_END_FUNCTION
+        case ('endmodule'); block_end = S_END_MODULE
+        case ('contains'); if (tk(1) == T_EOS) block_end = S_CONTAINS
         case ('enddo'); block_end = S_END_DO
         case ('endif'); block_end = S_END_IF
         case ('elseif'); block_end = S_ELSE_IF
@@ -178,7 +352,13 @@ contains
         if (present(construct)) then
             call die(line, col, 'this '//construct//' has no matching END '//construct, EXIT_SOURCE_ERROR)
         end if
-        call error_here('unexpected END PROGRAM')
+        select case (stop_at)
+        case (S_END_FUNCTION); call error_here('END FUNCTION without a matching FUNCTION')
+        case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
+        case (S_CONTAINS)
+            call error_here('internal procedures (CONTAINS in a program) are not supported yet; put functions in a module')
+        end select
+        call error_here('unexpected END')
     end subroutine stray_end
 
     ! Parse statements into parent until a block-ending statement; report which.
@@ -269,6 +449,13 @@ contains
             s = new_node(N_CONTINUE, line, col)
         case ('call')
             s = parse_call()
+        case ('use')
+            s = parse_use()
+        case ('return')
+            p = p + 1
+            if (tk(0) /= T_EOS) call error_here('alternate returns are not supported')
+            call expect_eos()
+            s = new_node(N_RETURN, line, col)
         case ('allocate', 'deallocate')
             p = p + 1
             if (kw == 'allocate') then
@@ -279,11 +466,13 @@ contains
             call expect_op('(')
             call parse_args(s)
             call expect_eos()
-        case ('function', 'subroutine', 'module', 'use', 'contains', 'interface', 'read', 'open', &
+        case ('module', 'function', 'subroutine', 'pure', 'elemental', 'recursive', 'impure')
+            call error_here('procedures must be in a module, before the main program')
+        case ('contains', 'interface', 'read', 'open', &
               'close', 'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
-              'select', 'selectcase', 'where', 'forall', 'block', 'associate', 'format', 'return', &
-              'common', 'equivalence', 'external', 'intrinsic', 'pure', 'elemental', 'recursive', &
-              'impure', 'nullify', 'inquire', 'rewind', 'backspace', 'namelist', 'entry')
+              'select', 'selectcase', 'where', 'forall', 'block', 'associate', 'format', &
+              'common', 'equivalence', 'external', 'intrinsic', &
+              'nullify', 'inquire', 'rewind', 'backspace', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case default
             call error_here('unrecognized statement "'//kw//'"')
@@ -300,6 +489,53 @@ contains
             if (c >= iachar('a') .and. c <= iachar('z')) r(i:i) = achar(c - 32)
         end do
     end function upper_kw
+
+    ! USE [, INTRINSIC] [::] name [, ONLY: list | , rename-list]
+    integer function parse_use() result(s)
+        integer :: item, remote
+        s = new_node(N_USE, cur_line(), cur_col())
+        p = p + 1
+        if (is_op(0, ',')) then
+            p = p + 1
+            if (is_word(0, 'intrinsic')) then
+                nodes(s)%op = 1
+            else if (.not. is_word(0, 'non_intrinsic')) then
+                call error_here('expected INTRINSIC or NON_INTRINSIC'//found())
+            end if
+            p = p + 1
+            call expect_op('::')
+        else if (is_op(0, '::')) then
+            p = p + 1
+        end if
+        nodes(s)%name = expect_name('a module name')
+        if (is_op(0, ',')) then
+            p = p + 1
+            if (is_word(0, 'only') .and. is_op(1, ':')) then
+                p = p + 2
+                nodes(s)%ival = 1
+                if (tk(0) == T_EOS) then
+                    p = p + 1
+                    return
+                end if
+            end if
+            do
+                item = new_node(N_NAME, cur_line(), cur_col())
+                nodes(item)%name = expect_name('a name')
+                if (is_op(0, '=>')) then
+                    p = p + 1
+                    remote = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(remote)%name = expect_name('a name')
+                    nodes(item)%a = remote
+                else if (nodes(s)%ival == 0) then
+                    call error_here('expected "=>" in the rename list of USE')
+                end if
+                call add_kid(s, item)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+        end if
+        call expect_eos()
+    end function parse_use
 
     integer function parse_call() result(s)
         integer :: line, col
@@ -420,8 +656,15 @@ contains
                         nodes(spec)%a = lo
                         nodes(spec)%ival = 1
                     else
-                        if (is_op(0, ',') .or. is_op(0, ')')) &
-                            call error_here('an array bound of the form "lo:" is only valid for dummy arguments')
+                        if (is_op(0, ',') .or. is_op(0, ')')) then
+                            ! Assumed shape with a lower bound, for a dummy argument.
+                            spec = new_node(N_RANGE, l, c)
+                            nodes(spec)%a = lo
+                            call add_kid(sh, spec)
+                            if (.not. is_op(0, ',')) exit
+                            p = p + 1
+                            cycle
+                        end if
                         hi = parse_expr()
                         spec = new_node(N_RANGE, l, c)
                         nodes(spec)%a = lo
@@ -500,6 +743,17 @@ contains
                 dims = parse_shape()
             case ('target')
                 continue          ! there are no pointers yet, so TARGET has no effect
+            case ('intent')
+                call expect_op('(')
+                if (is_word(0, 'in')) then
+                    attrs = ior(attrs, DECL_INTENT_IN)
+                else if (is_word(0, 'out') .or. is_word(0, 'inout')) then
+                    call error_here('only INTENT(IN) is supported, since functions must be pure')
+                else
+                    call error_here('expected IN, OUT or INOUT'//found())
+                end if
+                p = p + 1
+                call expect_op(')')
             case ('pointer')
                 call error_here('pointers are not supported yet')
             case default

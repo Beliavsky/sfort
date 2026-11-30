@@ -79,6 +79,33 @@ Initializers of arrays, including PARAMETER arrays, are compiled as an
 assignment and run on the VM at compile time, like scalar constant
 expressions; the resulting values are stored in the program.
 
+## Functions
+
+Functions are PURE or ELEMENTAL, are in modules and take INTENT(IN)
+arguments, and they are not recursive. Each function therefore has fixed
+storage for its arguments, result and locals, as in FORTRAN 77, and needs no
+frames. A call:
+
+1. evaluates the actual arguments;
+2. copies each scalar into the function's argument slot, and makes each array
+   dummy share the storage of its actual (`OP_BIND`), so no array is copied;
+3. jumps to the function (`OP_CALL`, with a return stack);
+4. copies a scalar result, or takes over the storage of an array result
+   (`OP_TAKE`).
+
+Because arguments are evaluated before any are copied, nested calls such as
+`f(g(x), f(y))` are safe. On entry, locals and the result become undefined and
+automatic arrays are allocated with bounds computed from the arguments.
+Leaving without setting the result is a runtime error.
+
+Signatures (argument and result types and ranks) are collected for all
+functions of a module before any body is compiled, so functions can call each
+other in any order. Calls are recorded in a graph that is checked for cycles,
+which are reported as recursion.
+
+An elemental function is treated like an elemental intrinsic: in an array
+expression it is called once per element inside the element loop.
+
 ## Bytecode
 
 Instructions have an opcode, a destination slot `d`, up to three operands

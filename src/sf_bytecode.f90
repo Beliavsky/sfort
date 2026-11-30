@@ -56,7 +56,11 @@ module sf_bytecode
         OP_REDUCE_DIM = 184, OP_LIN_TO_SUB = 185, OP_MATMUL = 186, OP_TRANSPOSE = 187, &
         OP_RESHAPE = 188, &
         ! arrays: constructors
-        OP_ACON_BEGIN = 190, OP_ACON_PUSH = 191, OP_ACON_APPEND = 192, OP_ACON_END = 193
+        OP_ACON_BEGIN = 190, OP_ACON_PUSH = 191, OP_ACON_APPEND = 192, OP_ACON_END = 193, &
+        ! arrays: procedure arguments and results
+        OP_AFREE = 194, OP_BIND = 195, OP_TAKE = 196, &
+        ! procedures
+        OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
@@ -149,7 +153,7 @@ contains
     subroutine patch_target(pc, target)
         integer, intent(in) :: pc, target
         select case (prog%op(pc))
-        case (OP_JMP)
+        case (OP_JMP, OP_CALL)
             prog%a(pc) = target
         case (OP_JMPF, OP_JMPT, OP_DO_TEST)
             prog%b(pc) = target

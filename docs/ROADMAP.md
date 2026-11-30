@@ -37,11 +37,21 @@ To do:
   and `minloc`; `kind` arguments.
 - Fused instructions for common element loops, to speed up array code.
 
-## Milestone 3: procedures
+## Milestone 3: procedures (started)
 
-- Internal subroutines and functions first, then module procedures.
-- One argument-passing mechanism for scalars and arrays, with INTENT checks.
-- RECURSIVE, OPTIONAL and keyword arguments.
+Done:
+
+- Modules with PARAMETER constants and PURE or ELEMENTAL functions;
+  USE with ONLY and renaming; ISO_FORTRAN_ENV.
+- INTENT(IN) scalar and assumed-shape array arguments, keyword arguments,
+  scalar and array results, automatic and allocatable locals.
+
+To do:
+
+- Subroutines, with INTENT(OUT) and INTENT(INOUT).
+- RECURSIVE procedures (needing frames), OPTIONAL arguments, module
+  variables, internal procedures.
+- A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters
 

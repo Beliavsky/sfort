@@ -11,6 +11,10 @@
 ! a 0-based linear index in array element order (column major). Every
 ! variable array tracks which elements are defined; temporaries are always
 ! completely written before they are read, so they do not.
+!
+! Array storage is held by pointer so that a dummy argument can share the
+! storage of its actual argument (owner = .false.); functions are pure and
+! arguments INTENT(IN), so the actual cannot change during the call.
 module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
@@ -23,14 +27,14 @@ module sf_vm
 
     type :: arr_t
         integer :: bank = 0, kind = 0, rank = 0
-        logical :: alloc = .false., tracked = .false.
+        logical :: alloc = .false., tracked = .false., owner = .true.
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0, mult(MAX_RANK) = 0
         integer(i8) :: n = 0, ndef = 0
-        integer(i8), allocatable :: iv(:)
-        real(dp), allocatable :: rv(:)
-        logical, allocatable :: lv(:)
+        integer(i8), pointer, contiguous :: iv(:) => null()
+        real(dp), pointer, contiguous :: rv(:) => null()
+        logical, pointer, contiguous :: lv(:) => null()
         ! def(i) for element i while some element is undefined (ndef < n).
-        logical, allocatable :: def(:)
+        logical, pointer, contiguous :: def(:) => null()
     end type arr_t
 
     type(arr_t), allocatable, target :: arrs(:)
@@ -51,6 +55,11 @@ module sf_vm
     character(:), allocatable :: rec
     integer :: rlen = 0
     logical :: first_item, prev_string
+
+    ! Return addresses of active function calls. Functions are not recursive,
+    ! so the depth is at most the number of functions.
+    integer, allocatable :: call_stack(:)
+    integer :: csp = 0
 
     ! Bounds given by OP_ADIM for the next OP_ALLOC.
     integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
@@ -91,6 +100,8 @@ contains
         end if
 
         call init_arrays(const_eval)
+        if (.not. allocated(call_stack)) allocate (call_stack(256))
+        csp = 0
         rlen = 0
         if (.not. allocated(rec)) allocate (character(256) :: rec)
         first_item = .true.
@@ -305,7 +316,26 @@ contains
                 call do_stop(d == 1, k, a)
             case (OP_CALL_INTRINSIC)
                 call call_intrinsic(c, d, k)
-            case (OP_ADIM:199)
+            case (OP_CALL)
+                ! a = entry
+                if (csp == size(call_stack)) call fail('function calls are nested too deeply')
+                csp = csp + 1
+                call_stack(csp) = pc
+                pc = a - 1
+            case (OP_RET)
+                pc = call_stack(csp)
+                csp = csp - 1
+            case (OP_UNDEF)
+                ! a = slot, b = bank: the slot becomes undefined (a local on entry)
+                select case (b)
+                case (BANK_INT); idf(a) = .false.
+                case (BANK_REAL); rdf(a) = .false.
+                case default; ldf(a) = .false.
+                end select
+            case (OP_RESULT_DEF)
+                ! a = result slot (b = bank) or array (b = 0); c = message string
+                call check_result(a, b, c)
+            case (OP_ADIM:OP_TAKE)
                 ! Array instructions are in their own routine, which keeps this
                 ! dispatch loop small enough for the compiler to inline the slot
                 ! accessors into it.
@@ -555,6 +585,13 @@ contains
             call acon_append(d, a)
         case (OP_ACON_END)
             arrs(d)%ext(1) = arrs(d)%n
+        case (OP_AFREE)
+            ! a = local array of a function, made unallocated on entry
+            if (arrs(a)%alloc) call arr_free(a)
+        case (OP_BIND)
+            call bind(d, a)
+        case (OP_TAKE)
+            call take(d, a)
         case default
             call fail('internal error: unknown array opcode '//int_str(int(op, i8)))
         end select
@@ -600,7 +637,12 @@ contains
         !GCC$ ATTRIBUTES NOINLINE :: init_arrays
         logical, intent(in) :: const_eval
         integer :: id
-        if (allocated(arrs)) deallocate (arrs)
+        if (allocated(arrs)) then
+            do id = 1, size(arrs)
+                if (arrs(id)%alloc) call arr_free(id)
+            end do
+            deallocate (arrs)
+        end if
         allocate (arrs(prog%narr))
         do id = 1, prog%narr
             arrs(id)%bank = prog%arrays(id)%bank
@@ -652,24 +694,29 @@ contains
         arrs(id)%ext(1:r) = ext(1:r)
         arrs(id)%n = n
         ios = 0
+        if (.not. arrs(id)%owner) then
+            ! Was sharing another array's storage; get storage of its own.
+            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%def)
+            arrs(id)%owner = .true.
+        end if
         select case (arrs(id)%bank)
         case (BANK_INT)
-            if (allocated(arrs(id)%iv)) then
+            if (associated(arrs(id)%iv)) then
                 if (size(arrs(id)%iv, kind=i8) < n) deallocate (arrs(id)%iv)
             end if
-            if (.not. allocated(arrs(id)%iv)) allocate (arrs(id)%iv(max(n, 1_i8)), stat=ios)
+            if (.not. associated(arrs(id)%iv)) allocate (arrs(id)%iv(max(n, 1_i8)), stat=ios)
         case (BANK_REAL)
-            if (allocated(arrs(id)%rv)) then
+            if (associated(arrs(id)%rv)) then
                 if (size(arrs(id)%rv, kind=i8) < n) deallocate (arrs(id)%rv)
             end if
-            if (.not. allocated(arrs(id)%rv)) allocate (arrs(id)%rv(max(n, 1_i8)), stat=ios)
+            if (.not. associated(arrs(id)%rv)) allocate (arrs(id)%rv(max(n, 1_i8)), stat=ios)
         case default
-            if (allocated(arrs(id)%lv)) then
+            if (associated(arrs(id)%lv)) then
                 if (size(arrs(id)%lv, kind=i8) < n) deallocate (arrs(id)%lv)
             end if
-            if (.not. allocated(arrs(id)%lv)) allocate (arrs(id)%lv(max(n, 1_i8)), stat=ios)
+            if (.not. associated(arrs(id)%lv)) allocate (arrs(id)%lv(max(n, 1_i8)), stat=ios)
         end select
-        if (allocated(arrs(id)%def)) deallocate (arrs(id)%def)
+        if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
         if (ios == 0 .and. tracked .and. n > 0) then
             allocate (arrs(id)%def(n), stat=ios)
             if (ios == 0) arrs(id)%def = .false.
@@ -692,12 +739,82 @@ contains
         end if
     end subroutine arr_allocate
 
+    ! Dummy array d shares the storage of actual argument a. Its lower bounds
+    ! are those declared for the dummy (1 unless given, as in x(0:)).
+    subroutine bind(d, a)
+        integer, intent(in) :: d, a
+        integer :: r
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (arrs(d)%alloc) call arr_free(d)
+        r = arrs(d)%rank
+        arrs(d)%iv => arrs(a)%iv
+        arrs(d)%rv => arrs(a)%rv
+        arrs(d)%lv => arrs(a)%lv
+        arrs(d)%def => arrs(a)%def
+        arrs(d)%owner = .false.
+        arrs(d)%tracked = arrs(a)%tracked
+        arrs(d)%n = arrs(a)%n
+        arrs(d)%ndef = arrs(a)%ndef
+        arrs(d)%ext(1:r) = arrs(a)%ext(1:r)
+        arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
+        arrs(d)%lo(1:r) = prog%arrays(d)%lo(1:r)
+        arrs(d)%alloc = .true.
+    end subroutine bind
+
+    ! Temporary d takes over the storage of array result a, which must be
+    ! completely defined.
+    subroutine take(d, a)
+        integer, intent(in) :: d, a
+        integer :: r
+        if (.not. arrs(a)%alloc) call fail('the result "'//aname(a)//'" of the function is not allocated')
+        call require_defined(a)
+        if (arrs(d)%alloc) call arr_free(d)
+        if (associated(arrs(d)%iv) .and. arrs(d)%owner) deallocate (arrs(d)%iv)
+        if (associated(arrs(d)%rv) .and. arrs(d)%owner) deallocate (arrs(d)%rv)
+        if (associated(arrs(d)%lv) .and. arrs(d)%owner) deallocate (arrs(d)%lv)
+        r = arrs(a)%rank
+        arrs(d)%iv => arrs(a)%iv
+        arrs(d)%rv => arrs(a)%rv
+        arrs(d)%lv => arrs(a)%lv
+        nullify (arrs(d)%def)
+        arrs(d)%owner = arrs(a)%owner
+        arrs(d)%tracked = .false.
+        arrs(d)%n = arrs(a)%n
+        arrs(d)%ndef = arrs(a)%n
+        arrs(d)%ext(1:r) = arrs(a)%ext(1:r)
+        arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
+        arrs(d)%lo(1:r) = 1
+        arrs(d)%alloc = .true.
+        nullify (arrs(a)%iv, arrs(a)%rv, arrs(a)%lv, arrs(a)%def)
+        arrs(a)%owner = .true.
+        arrs(a)%alloc = .false.
+        arrs(a)%n = 0
+        arrs(a)%ndef = 0
+    end subroutine take
+
+    subroutine check_result(a, bank, msg)
+        integer, intent(in) :: a, bank, msg
+        logical :: ok
+        select case (bank)
+        case (BANK_INT); ok = idf(a)
+        case (BANK_REAL); ok = rdf(a)
+        case (BANK_LOGICAL); ok = ldf(a)
+        case default; ok = arrs(a)%alloc
+        end select
+        if (.not. ok) call fail(prog%strings(msg)%s)
+    end subroutine check_result
+
     subroutine arr_free(id)
         integer, intent(in) :: id
-        if (allocated(arrs(id)%iv)) deallocate (arrs(id)%iv)
-        if (allocated(arrs(id)%rv)) deallocate (arrs(id)%rv)
-        if (allocated(arrs(id)%lv)) deallocate (arrs(id)%lv)
-        if (allocated(arrs(id)%def)) deallocate (arrs(id)%def)
+        if (arrs(id)%owner) then
+            if (associated(arrs(id)%iv)) deallocate (arrs(id)%iv)
+            if (associated(arrs(id)%rv)) deallocate (arrs(id)%rv)
+            if (associated(arrs(id)%lv)) deallocate (arrs(id)%lv)
+            if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
+        else
+            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%def)
+            arrs(id)%owner = .true.
+        end if
         arrs(id)%alloc = .false.
         arrs(id)%n = 0
         arrs(id)%ndef = 0
@@ -726,7 +843,7 @@ contains
     subroutine mark_all_defined(id)
         integer, intent(in) :: id
         arrs(id)%ndef = arrs(id)%n
-        if (allocated(arrs(id)%def)) deallocate (arrs(id)%def)
+        if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
     end subroutine mark_all_defined
 
     ! Stop if any element of array id is undefined.
@@ -1298,9 +1415,9 @@ contains
     subroutine acon_reserve(d, need)
         integer, intent(in) :: d
         integer(i8), intent(in) :: need
-        integer(i8), allocatable :: itmp(:)
-        real(dp), allocatable :: rtmp(:)
-        logical, allocatable :: ltmp(:)
+        integer(i8), pointer, contiguous :: itmp(:)
+        real(dp), pointer, contiguous :: rtmp(:)
+        logical, pointer, contiguous :: ltmp(:)
         integer(i8) :: n
         n = arrs(d)%n
         select case (arrs(d)%bank)
@@ -1308,17 +1425,20 @@ contains
             if (size(arrs(d)%iv, kind=i8) >= need) return
             allocate (itmp(max(need, 2*size(arrs(d)%iv, kind=i8))))
             itmp(1:n) = arrs(d)%iv(1:n)
-            call move_alloc(itmp, arrs(d)%iv)
+            deallocate (arrs(d)%iv)
+            arrs(d)%iv => itmp
         case (BANK_REAL)
             if (size(arrs(d)%rv, kind=i8) >= need) return
             allocate (rtmp(max(need, 2*size(arrs(d)%rv, kind=i8))))
             rtmp(1:n) = arrs(d)%rv(1:n)
-            call move_alloc(rtmp, arrs(d)%rv)
+            deallocate (arrs(d)%rv)
+            arrs(d)%rv => rtmp
         case default
             if (size(arrs(d)%lv, kind=i8) >= need) return
             allocate (ltmp(max(need, 2*size(arrs(d)%lv, kind=i8))))
             ltmp(1:n) = arrs(d)%lv(1:n)
-            call move_alloc(ltmp, arrs(d)%lv)
+            deallocate (arrs(d)%lv)
+            arrs(d)%lv => ltmp
         end select
     end subroutine acon_reserve
 

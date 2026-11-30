@@ -10,8 +10,8 @@ It is a fresh start that reuses lessons, and selectively code, from
 [ffort](https://github.com/Beliavsky/ffort); see ffort's
 `docs/REWRITE-ROADMAP.md` for the reasoning.
 
-**Status: an early prototype, in milestone 2.** Only main programs are
-supported so far, with INTEGER, REAL and LOGICAL scalars and arrays.
+**Status: an early prototype.** Supported so far: a main program with
+INTEGER, REAL and LOGICAL scalars and arrays, and modules of pure functions.
 
 ## Build and run
 
@@ -84,7 +84,36 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `dot_product`, `matmul`, `transpose` and `reshape`.
 - `random_number` fills an array, an element or a section.
 
-Not yet: `where`, `forall`, `merge`, `pack`, `spread`, `cshift` and the other
+### Modules and functions
+
+Functions must be in a module, and must be `pure` or `elemental` with
+`intent(in)` arguments. These rules keep the language small and the
+programs easy to reason about: a function cannot change anything its caller
+can see.
+
+- Modules come before the program in the same file. They may contain
+  PARAMETER constants and, after `contains`, functions. `use m`,
+  `use m, only: a, b => c` and `use, intrinsic :: iso_fortran_env` (`int32`,
+  `int64`, `real32`, `real64`, ...) are supported.
+- Arguments are scalars or assumed-shape arrays (`x(:)`, `a(:, :)`,
+  `v(0:)`). Their type and kind must match exactly, as the standard requires.
+  Keyword arguments are allowed in calls.
+- Results are scalars, explicit-shape arrays whose bounds may use the
+  arguments (`r(size(x))`), or allocatable arrays.
+- Locals may be scalars, automatic arrays (`tmp(size(x))`) and allocatable
+  arrays. They are undefined at every entry, so a function that relies on a
+  value from an earlier call is caught.
+- `elemental` functions apply element by element to array arguments.
+- Functions can call each other in any order; recursion is reported as an
+  error. PRINT, STOP (other than ERROR STOP), assignment to an argument and
+  calls of impure intrinsics are errors in a function.
+
+Not yet: subroutines, recursive functions, optional arguments, module
+variables, internal procedures.
+
+### Not yet supported
+
+Arrays: `where`, `forall`, `merge`, `pack`, `spread`, `cshift` and the other
 array intrinsics; `dim` and `mask` together; `pad` and `order` for `reshape`;
 `back` for `maxloc` and `minloc`.
 
@@ -131,6 +160,7 @@ to run variation on this machine is large):
 | `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.27 s | 2.8 s |
 | `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.69 s | not run |
 | `bench/array_ops.f90`: ten passes of array arithmetic on 10^6 elements, and a 120 x 120 MATMUL | 1.9 s | not run |
+| `bench/calls.f90`: 10^6 calls of a pure function and an elemental function on 10^6 elements | 0.43 s | not run |
 
 Times include startup.
 

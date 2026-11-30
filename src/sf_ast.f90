@@ -15,7 +15,9 @@ module sf_ast
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
-                                  N_DEALLOCATE = 37
+                                  N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39
+    ! Program units
+    integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
     integer, parameter, public :: OP_ADD = 1, OP_SUB = 2, OP_MUL = 3, OP_DIV = 4, OP_POW = 5, &
                                   OP_EQ = 6, OP_NE = 7, OP_LT = 8, OP_LE = 9, OP_GT = 10, OP_GE = 11, &
@@ -24,7 +26,9 @@ module sf_ast
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4
     ! Declaration attribute bits (N_DECL ival)
-    integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2
+    integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4
+    ! Function prefix bits (N_FUNCTION ival)
+    integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2
 
     ! Field use by kind:
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
@@ -36,6 +40,13 @@ module sf_ast
     !   N_IMPLIED_DO: a = N_NAME variable, b = start, c = end, d = step (0 = 1), kids = items.
     !   N_SHAPE: kids = bound specs (an expression for hi, or N_RANGE).
     !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
+    !   N_FILE: kids = N_MODULE units, then the N_PROGRAM.
+    !   N_MODULE: name, kids = specification statements, then N_FUNCTION units.
+    !   N_FUNCTION: name, ival = FN_ bits, a = N_ARGLIST (kids = N_NAME dummies),
+    !           b = N_NAME result or 0, c = prefix base type or 0, d = prefix kind
+    !           expression or 0, kids = statements.
+    !   N_USE: name = module, ival = 1 for ONLY, op = 1 for INTRINSIC, kids = N_NAME
+    !           (name = local name, a = N_NAME of the module's name for a rename, or 0).
     !   N_PROGRAM: name, kids = statements.
     !   N_DECL: op = base type, a = kind expression (0 = default), b = DIMENSION shape or 0,
     !           ival = DECL_PARAMETER and DECL_ALLOCATABLE bits,
