@@ -9,4 +9,4 @@ end module m
 program p
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: function_intentout.f90:5:25: error: only INTENT(IN) is supported, since functions must be pure
+! EXPECT-STDERR: function_intentout.f90:5:33: error: dummy argument "x" of pure function "f" must be INTENT(IN)

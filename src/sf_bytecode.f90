@@ -13,10 +13,11 @@
 ! the VM holds the storage. Instructions name arrays by number.
 module sf_bytecode
     use sf_base, only: i8, dp
+    use sf_format, only: format_t
     implicit none
     private
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
-              new_array, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, MAX_RANK
+              new_array, new_format, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, MAX_RANK
 
     integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3
     integer, parameter :: MAX_RANK = 15
@@ -25,7 +26,7 @@ module sf_bytecode
     ! k = kind of the operation's type (4 or 8) where it matters.
     integer, parameter, public :: &
         OP_HALT = 0, OP_JMP = 1, OP_JMPF = 2, OP_JMPT = 3, OP_NOP = 4, &
-        OP_MOVI = 10, OP_MOVR = 11, OP_MOVL = 12, &
+        OP_MOVI = 10, OP_MOVR = 11, OP_MOVL = 12, OP_MOVX = 13, &
         OP_IADD = 20, OP_ISUB = 21, OP_IMUL = 22, OP_IDIV = 23, OP_IPOW = 24, OP_INEG = 25, &
         OP_IABS = 26, OP_IMOD = 27, OP_IMODULO = 28, OP_IMIN = 29, OP_IMAX = 30, OP_ISIGN = 31, &
         OP_ILT = 40, OP_ILE = 41, OP_IGT = 42, OP_IGE = 43, OP_IEQ = 44, OP_INE = 45, &
@@ -47,10 +48,10 @@ module sf_bytecode
         OP_ACOPY = 158, &
         ! arrays: element loops and access by linear (0-based) index
         OP_ALOOP_INIT = 160, OP_ALOOP_NEXT = 161, OP_ALOAD = 162, OP_ASTORE = 163, &
-        OP_SUBSCRIPT = 164, &
+        OP_SUBSCRIPT = 164, OP_ALOADX = 165, OP_ASTOREX = 166, &
         ! arrays: sections
         OP_SEC_BEGIN = 170, OP_SEC_SCALAR = 171, OP_SEC_RANGE = 172, OP_SEC_VECTOR = 173, &
-        OP_SEC_GET = 174, OP_SEC_SET = 175, OP_SEC_SHAPE = 176, &
+        OP_SEC_GET = 174, OP_SEC_SET = 175, OP_SEC_SHAPE = 176, OP_SEC_GETX = 177, OP_SEC_SETX = 178, &
         ! arrays: intrinsics done natively
         OP_SIZE = 180, OP_LBOUND = 181, OP_UBOUND = 182, OP_BOUNDS_ARRAY = 183, &
         OP_REDUCE_DIM = 184, OP_LIN_TO_SUB = 185, OP_MATMUL = 186, OP_TRANSPOSE = 187, &
@@ -58,7 +59,7 @@ module sf_bytecode
         ! arrays: constructors
         OP_ACON_BEGIN = 190, OP_ACON_PUSH = 191, OP_ACON_APPEND = 192, OP_ACON_END = 193, &
         ! arrays: procedure arguments and results
-        OP_AFREE = 194, OP_BIND = 195, OP_TAKE = 196, &
+        OP_AFREE = 194, OP_BIND = 195, OP_TAKE = 196, OP_AUNDEF = 197, OP_UNBIND = 198, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213
 
@@ -109,6 +110,9 @@ module sf_bytecode
         integer :: ns = 0
         type(array_meta_t), allocatable :: arrays(:)
         integer :: narr = 0
+        ! Formats of formatted output statements, parsed at compile time.
+        type(format_t), allocatable :: formats(:)
+        integer :: nfmt = 0
     end type program_t
 
     type(program_t), target :: prog
@@ -163,6 +167,20 @@ contains
             prog%c(pc) = target
         end select
     end subroutine patch_target
+
+    integer function new_format(fmt) result(id)
+        type(format_t), intent(in) :: fmt
+        type(format_t), allocatable :: tmp(:)
+        if (.not. allocated(prog%formats)) allocate (prog%formats(8))
+        if (prog%nfmt == size(prog%formats)) then
+            allocate (tmp(2*size(prog%formats)))
+            tmp(1:prog%nfmt) = prog%formats(1:prog%nfmt)
+            call move_alloc(tmp, prog%formats)
+        end if
+        prog%nfmt = prog%nfmt + 1
+        id = prog%nfmt
+        prog%formats(id) = fmt
+    end function new_format
 
     ! Register an array; the caller fills in the rest of its description.
     integer function new_array(name, rank) result(id)

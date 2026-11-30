@@ -1,0 +1,726 @@
+! SPDX-License-Identifier: MIT
+! Formatted output: parsing format specifications and applying them.
+!
+! A format is parsed once, at compile time, into a flat list of edits with
+! group markers. At run time the list is walked as items arrive: control
+! edits (strings, X, T, /, P, SP, ...) are applied, and each item consumes the
+! next data edit, with repeat counts, nested groups and format reversion as
+! the standard describes.
+!
+! Each numeric or logical item is converted by an internal WRITE of the host
+! compiler with that single edit descriptor (preceded by the current sign,
+! scale and rounding modes) and the item's own kind. Output therefore matches
+! compiled code exactly, including field overflow, rounding and exponents.
+module sf_format
+    use, intrinsic :: iso_fortran_env, only: output_unit
+    use sf_base
+    implicit none
+    private
+    public :: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+              fmt_error
+
+    integer, parameter :: ED_DATA = 1, ED_STR = 2, ED_X = 3, ED_TL = 4, ED_TR = 5, ED_T = 6, &
+                          ED_SLASH = 7, ED_COLON = 8, ED_SCALE = 9, ED_SIGN = 10, ED_ROUND = 11, &
+                          ED_DECIMAL = 12, ED_GSTART = 13, ED_GEND = 14, ED_END = 15, ED_BLANK = 16
+
+    type :: edit_t
+        integer :: kind = 0
+        ! Data edits: repeat count. Groups: repeat count (huge for "*").
+        ! X, T, TL, TR, /: the count. P: the scale factor.
+        integer :: n = 1
+        ! Data edits: the class letter (I B O Z F E D G L A), the width
+        ! (-1 when absent, as for A) and the descriptor text, such as F8.4.
+        character :: letter = ' '
+        integer :: w = -1
+        character(:), allocatable :: text
+        ! ED_GEND: index of the matching ED_GSTART.
+        integer :: match = 0
+    end type edit_t
+
+    type :: format_t
+        type(edit_t), allocatable :: e(:)
+        integer :: ne = 0
+        ! Where format reversion restarts, and whether there is any data edit.
+        integer :: rev = 1
+        logical :: has_data = .false.
+        character(:), allocatable :: source
+    end type format_t
+
+    ! Set when an output operation fails; the caller reports it.
+    character(:), allocatable :: fmt_error
+
+    ! State of the formatted output statement being executed.
+    type(format_t), pointer :: f => null()
+    integer :: pos = 1, rep_left = 0, nstack = 0, item = 0
+    integer :: gstart(64), gleft(64)
+    character(:), allocatable :: rec
+    integer :: rlen = 0, col = 0
+    character(:), allocatable :: sign_mode, round_mode, decimal_mode
+    integer :: scale = 0
+
+contains
+
+    ! ------------------------------------------------------------ parsing
+    ! Parse format text such as "(2F8.4, ' x', I0)". On error, msg is set and
+    ! at is the 1-based position in text.
+    subroutine parse_format(text, fmt, msg, at)
+        character(*), intent(in) :: text
+        type(format_t), intent(out) :: fmt
+        character(:), allocatable, intent(out) :: msg
+        integer, intent(out) :: at
+        integer :: i, depth, open_at(64), last_top
+        msg = ''
+        at = 0
+        fmt%source = text
+        allocate (fmt%e(16))
+        fmt%ne = 0
+        i = 1
+        call skip_blanks()
+        if (i > len(text)) then
+            call fail_at('a format must be enclosed in parentheses')
+            return
+        end if
+        if (text(i:i) /= '(') then
+            call fail_at('a format must start with "("')
+            return
+        end if
+        i = i + 1
+        depth = 0
+        last_top = 0
+        do
+            call skip_separators()
+            if (i > len(text)) then
+                call fail_at('the format has no closing ")"')
+                return
+            end if
+            if (text(i:i) == ')') then
+                if (depth == 0) then
+                    i = i + 1
+                    exit
+                end if
+                call add(ED_GEND)
+                fmt%e(fmt%ne)%match = open_at(depth)
+                depth = depth - 1
+                i = i + 1
+                cycle
+            end if
+            call parse_item()
+            if (len(msg) > 0) return
+        end do
+        call skip_blanks()
+        if (i <= len(text)) then
+            call fail_at('unexpected text after the closing ")" of the format')
+            return
+        end if
+        call add(ED_END)
+        fmt%rev = 1
+        if (last_top > 0) fmt%rev = last_top
+    contains
+        subroutine parse_item()
+            integer :: r, k, start
+            logical :: have_r, negative
+            character :: c
+            start = i
+            have_r = .false.
+            negative = .false.
+            r = 1
+            c = text(i:i)
+            if (c == '+' .or. c == '-') then
+                negative = c == '-'
+                i = i + 1
+                call skip_blanks()
+                if (.not. is_digit()) then
+                    call fail_at('expected a number after the sign')
+                    return
+                end if
+            end if
+            if (is_digit()) then
+                r = read_int()
+                have_r = .true.
+                call skip_blanks()
+                if (i > len(text)) then
+                    call fail_at('unexpected end of the format')
+                    return
+                end if
+            end if
+            if (negative) r = -r
+            c = upper_char(text(i:i))
+            if (c == 'P') then
+                if (.not. have_r) then
+                    call fail_at('P needs a scale factor before it, as in 1P')
+                    return
+                end if
+                call add(ED_SCALE)
+                fmt%e(fmt%ne)%n = r
+                i = i + 1
+                return
+            end if
+            if (negative .or. (c == '+')) then
+                call fail_at('only a scale factor (as in -1P) can have a sign')
+                return
+            end if
+            if (have_r .and. r == 0 .and. c /= 'X') then
+                call fail_at('a repeat count must be positive')
+                return
+            end if
+            select case (c)
+            case ('(')
+                call add(ED_GSTART)
+                fmt%e(fmt%ne)%n = r
+                if (depth == 0) last_top = fmt%ne
+                depth = depth + 1
+                if (depth > size(open_at)) then
+                    call fail_at('format groups are nested too deeply')
+                    return
+                end if
+                open_at(depth) = fmt%ne
+                i = i + 1
+            case ('*')
+                if (have_r) then
+                    call fail_at('unexpected "*"')
+                    return
+                end if
+                i = i + 1
+                call skip_blanks()
+                if (i > len(text)) then
+                    call fail_at('"*" must be followed by a group, as in *(I0, 1X)')
+                    return
+                end if
+                if (text(i:i) /= '(') then
+                    call fail_at('"*" must be followed by a group, as in *(I0, 1X)')
+                    return
+                end if
+                call add(ED_GSTART)
+                fmt%e(fmt%ne)%n = huge(1)
+                if (depth == 0) last_top = fmt%ne
+                depth = depth + 1
+                open_at(depth) = fmt%ne
+                i = i + 1
+            case ('''', '"')
+                if (have_r) then
+                    call fail_at('a character string in a format cannot have a repeat count')
+                    return
+                end if
+                call parse_string()
+            case ('/')
+                call add(ED_SLASH)
+                fmt%e(fmt%ne)%n = r
+                i = i + 1
+            case (':')
+                if (have_r) then
+                    call fail_at('":" cannot have a repeat count')
+                    return
+                end if
+                call add(ED_COLON)
+                i = i + 1
+            case ('X')
+                call add(ED_X)
+                fmt%e(fmt%ne)%n = r
+                i = i + 1
+            case ('H')
+                call fail_at('Hollerith (nH) edit descriptors are not supported; use a quoted string')
+            case ('T')
+                if (have_r) then
+                    call fail_at('T cannot have a repeat count')
+                    return
+                end if
+                i = i + 1
+                k = ED_T
+                if (i <= len(text)) then
+                    if (upper_char(text(i:i)) == 'L') then
+                        k = ED_TL
+                        i = i + 1
+                    else if (upper_char(text(i:i)) == 'R') then
+                        k = ED_TR
+                        i = i + 1
+                    end if
+                end if
+                call skip_blanks()
+                if (.not. is_digit()) then
+                    call fail_at('T, TL and TR need a position, as in T10')
+                    return
+                end if
+                call add(k)
+                fmt%e(fmt%ne)%n = read_int()
+                if (k == ED_T .and. fmt%e(fmt%ne)%n < 1) then
+                    call fail_at('the position of T must be at least 1')
+                    return
+                end if
+            case default
+                if (have_r .or. .not. mode_edit()) call parse_data(r, start)
+            end select
+        end subroutine parse_item
+
+        ! S, SP, SS, BN, BZ, RU, RD, RZ, RN, RC, RP, DC, DP. Returns .false. if
+        ! the text at i is not one of them.
+        logical function mode_edit() result(ok)
+            character(2) :: two
+            ok = .true.
+            two = '  '
+            if (i + 1 <= len(text)) two = upper_char(text(i:i))//upper_char(text(i + 1:i + 1))
+            select case (two)
+            case ('SP', 'SS')
+                call add(ED_SIGN)
+                fmt%e(fmt%ne)%text = two
+                i = i + 2
+            case ('BN', 'BZ')
+                call add(ED_BLANK)
+                i = i + 2
+            case ('RU', 'RD', 'RZ', 'RN', 'RC', 'RP')
+                call add(ED_ROUND)
+                fmt%e(fmt%ne)%text = two
+                i = i + 2
+            case ('DC', 'DP')
+                call add(ED_DECIMAL)
+                fmt%e(fmt%ne)%text = two
+                i = i + 2
+            case default
+                if (upper_char(text(i:i)) == 'S') then
+                    call add(ED_SIGN)
+                    fmt%e(fmt%ne)%text = 'S'
+                    i = i + 1
+                else
+                    ok = .false.
+                end if
+            end select
+        end function mode_edit
+
+        ! A data edit descriptor with repeat count r.
+        subroutine parse_data(r, start)
+            integer, intent(in) :: r, start
+            character :: c
+            character(:), allocatable :: name, spec
+            integer :: w, d, e
+            c = upper_char(text(i:i))
+            name = c
+            i = i + 1
+            if (c == 'E' .and. i <= len(text)) then
+                if (upper_char(text(i:i)) == 'N' .or. upper_char(text(i:i)) == 'S') then
+                    name = 'E'//upper_char(text(i:i))
+                    i = i + 1
+                end if
+            end if
+            select case (c)
+            case ('I', 'B', 'O', 'Z', 'F', 'E', 'D', 'G', 'L', 'A')
+            case default
+                i = start
+                call fail_at('unknown edit descriptor "'//text(start:min(start, len(text)))//'"')
+                return
+            end select
+            w = -1
+            d = -1
+            e = -1
+            call skip_blanks()
+            if (is_digit()) w = read_int()
+            if (w < 0 .and. c /= 'A') then
+                call fail_at(name//' needs a width, as in '//name//trim(merge('8.3', '10 ', &
+                             index('FEDG', c) > 0)))
+                return
+            end if
+            if (i <= len(text)) then
+                if (text(i:i) == '.') then
+                    i = i + 1
+                    if (.not. is_digit()) then
+                        call fail_at('expected a number after "."')
+                        return
+                    end if
+                    d = read_int()
+                end if
+            end if
+            if (i <= len(text) .and. (c == 'E' .or. c == 'G') .and. d >= 0) then
+                if (upper_char(text(i:i)) == 'E') then
+                    i = i + 1
+                    if (.not. is_digit()) then
+                        call fail_at('expected an exponent width after "E"')
+                        return
+                    end if
+                    e = read_int()
+                end if
+            end if
+            select case (c)
+            case ('F', 'E', 'D')
+                if (d < 0) then
+                    call fail_at(name//int_text(w)//' needs a number of digits, as in '//name//int_text(w)//'.3')
+                    return
+                end if
+                if (w == 0 .and. c /= 'F') then
+                    call fail_at('the width of '//name//' cannot be zero')
+                    return
+                end if
+            case ('L', 'A')
+                if (d >= 0) then
+                    call fail_at(name//' cannot have digits after "."')
+                    return
+                end if
+                if (c == 'L' .and. w == 0) then
+                    call fail_at('the width of L cannot be zero')
+                    return
+                end if
+            end select
+            spec = name
+            if (w >= 0) spec = spec//int_text(w)
+            if (d >= 0) spec = spec//'.'//int_text(d)
+            if (e >= 0) spec = spec//'E'//int_text(e)
+            call add(ED_DATA)
+            fmt%e(fmt%ne)%n = r
+            fmt%e(fmt%ne)%letter = c
+            fmt%e(fmt%ne)%w = w
+            fmt%e(fmt%ne)%text = spec
+            fmt%has_data = .true.
+        end subroutine parse_data
+
+        subroutine parse_string()
+            character :: q
+            character(:), allocatable :: s
+            q = text(i:i)
+            i = i + 1
+            s = ''
+            do
+                if (i > len(text)) then
+                    call fail_at('unterminated character string in the format')
+                    return
+                end if
+                if (text(i:i) == q) then
+                    if (i < len(text)) then
+                        if (text(i + 1:i + 1) == q) then
+                            s = s//q
+                            i = i + 2
+                            cycle
+                        end if
+                    end if
+                    i = i + 1
+                    exit
+                end if
+                s = s//text(i:i)
+                i = i + 1
+            end do
+            call add(ED_STR)
+            fmt%e(fmt%ne)%text = s
+        end subroutine parse_string
+
+        subroutine add(kind)
+            integer, intent(in) :: kind
+            type(edit_t), allocatable :: tmp(:)
+            if (fmt%ne == size(fmt%e)) then
+                allocate (tmp(2*size(fmt%e)))
+                tmp(1:fmt%ne) = fmt%e(1:fmt%ne)
+                call move_alloc(tmp, fmt%e)
+            end if
+            fmt%ne = fmt%ne + 1
+            fmt%e(fmt%ne)%kind = kind
+            fmt%e(fmt%ne)%text = ''
+        end subroutine add
+
+        logical function is_digit()
+            is_digit = .false.
+            if (i <= len(text)) is_digit = index('0123456789', text(i:i)) > 0
+        end function is_digit
+
+        integer function read_int() result(v)
+            v = 0
+            do while (is_digit())
+                if (v > 100000000) then
+                    call fail_at('number too large in the format')
+                    return
+                end if
+                v = 10*v + (iachar(text(i:i)) - iachar('0'))
+                i = i + 1
+                ! Blanks are insignificant inside a format, even within numbers.
+                call skip_blanks()
+            end do
+        end function read_int
+
+        subroutine skip_blanks()
+            do while (i <= len(text))
+                if (text(i:i) /= ' ') exit
+                i = i + 1
+            end do
+        end subroutine skip_blanks
+
+        subroutine skip_separators()
+            do while (i <= len(text))
+                if (text(i:i) /= ' ' .and. text(i:i) /= ',') exit
+                i = i + 1
+            end do
+        end subroutine skip_separators
+
+        subroutine fail_at(m)
+            character(*), intent(in) :: m
+            if (len(msg) > 0) return
+            msg = m
+            at = i
+        end subroutine fail_at
+    end subroutine parse_format
+
+    character function upper_char(c)
+        character, intent(in) :: c
+        upper_char = c
+        if (c >= 'a' .and. c <= 'z') upper_char = achar(iachar(c) - 32)
+    end function upper_char
+
+    function int_text(v) result(s)
+        integer, intent(in) :: v
+        character(:), allocatable :: s
+        s = int_str(int(v, i8))
+    end function int_text
+
+    ! ------------------------------------------------------------ execution
+    subroutine fmt_begin(fmt)
+        type(format_t), target, intent(in) :: fmt
+        f => fmt
+        pos = 1
+        rep_left = 0
+        nstack = 0
+        item = 0
+        rlen = 0
+        col = 0
+        if (.not. allocated(rec)) allocate (character(256) :: rec)
+        sign_mode = ''
+        round_mode = ''
+        decimal_mode = ''
+        scale = 0
+        fmt_error = ''
+    end subroutine fmt_begin
+
+    ! Advance to the next data edit, applying control edits on the way, and
+    ! return its index (0 on error).
+    integer function next_data() result(at)
+        logical :: reverted
+        at = 0
+        reverted = .false.
+        item = item + 1
+        do
+            select case (f%e(pos)%kind)
+            case (ED_DATA)
+                if (rep_left == 0) rep_left = f%e(pos)%n
+                at = pos
+                rep_left = rep_left - 1
+                if (rep_left == 0) pos = pos + 1
+                return
+            case (ED_GSTART)
+                nstack = nstack + 1
+                gstart(nstack) = pos
+                gleft(nstack) = f%e(pos)%n
+                pos = pos + 1
+            case (ED_GEND)
+                gleft(nstack) = gleft(nstack) - 1
+                if (gleft(nstack) > 0) then
+                    pos = gstart(nstack) + 1
+                else
+                    nstack = nstack - 1
+                    pos = pos + 1
+                end if
+            case (ED_END)
+                if (.not. f%has_data .or. reverted) then
+                    fmt_error = 'the format '//f%source//' has no edit descriptor for output item '// &
+                                int_text(item)
+                    return
+                end if
+                ! Format reversion: a new record, then from the last top-level group.
+                call emit_record()
+                pos = f%rev
+                nstack = 0
+                reverted = .true.
+            case (ED_COLON)
+                pos = pos + 1
+            case default
+                call control(f%e(pos))
+                pos = pos + 1
+            end select
+        end do
+    end function next_data
+
+    ! At the end of the output list: apply control edits up to the next data
+    ! edit, a colon or the end of the format, and write the record.
+    subroutine fmt_end()
+        do
+            select case (f%e(pos)%kind)
+            case (ED_DATA, ED_END, ED_COLON)
+                exit
+            case (ED_GSTART)
+                nstack = nstack + 1
+                gstart(nstack) = pos
+                gleft(nstack) = f%e(pos)%n
+                pos = pos + 1
+            case (ED_GEND)
+                gleft(nstack) = gleft(nstack) - 1
+                if (gleft(nstack) > 0) then
+                    pos = gstart(nstack) + 1
+                else
+                    nstack = nstack - 1
+                    pos = pos + 1
+                end if
+            case default
+                call control(f%e(pos))
+                pos = pos + 1
+            end select
+        end do
+        call emit_record()
+        f => null()
+    end subroutine fmt_end
+
+    subroutine control(e)
+        type(edit_t), intent(in) :: e
+        integer :: k
+        select case (e%kind)
+        case (ED_STR); call put(e%text)
+        case (ED_X, ED_TR); col = col + e%n
+        case (ED_TL); col = max(col - e%n, 0)
+        case (ED_T); col = e%n - 1
+        case (ED_SLASH)
+            do k = 1, e%n
+                call emit_record()
+            end do
+        case (ED_SCALE); scale = e%n
+        case (ED_SIGN); sign_mode = trim(e%text)
+        case (ED_ROUND); round_mode = e%text
+        case (ED_DECIMAL); decimal_mode = e%text
+        end select
+    end subroutine control
+
+    ! Write text at the current position of the record, extending it with
+    ! blanks if the position is past its end.
+    subroutine put(s)
+        character(*), intent(in) :: s
+        character(:), allocatable :: tmp
+        integer :: need
+        need = col + len(s)
+        if (need > len(rec)) then
+            allocate (character(max(2*len(rec), need)) :: tmp)
+            tmp(1:rlen) = rec(1:rlen)
+            call move_alloc(tmp, rec)
+        end if
+        if (col > rlen) rec(rlen + 1:col) = ' '
+        rec(col + 1:need) = s
+        col = need
+        rlen = max(rlen, need)
+    end subroutine put
+
+    subroutine emit_record()
+        write (output_unit, '(a)') rec(1:rlen)
+        rlen = 0
+        col = 0
+    end subroutine emit_record
+
+    ! The host format for one data edit: modes in effect, then the edit.
+    function host_format(e) result(s)
+        type(edit_t), intent(in) :: e
+        character(:), allocatable :: s
+        s = '('
+        if (len(sign_mode) > 0) s = s//sign_mode//','
+        if (scale /= 0) s = s//int_text(scale)//'P,'
+        if (len(round_mode) > 0) s = s//round_mode//','
+        if (len(decimal_mode) > 0) s = s//decimal_mode//','
+        s = s//e%text//')'
+    end function host_format
+
+    function type_error(e, what) result(ok)
+        type(edit_t), intent(in) :: e
+        character(*), intent(in) :: what
+        logical :: ok
+        ok = .false.
+        fmt_error = 'the format gives '//e%text//' for output item '//int_text(item)//', which is '//what
+    end function type_error
+
+    ! Place converted text: a fixed width takes the field as written, a zero
+    ! width (I0, F0.d, G0) the minimal text.
+    subroutine put_field(e, buf)
+        type(edit_t), intent(in) :: e
+        character(*), intent(in) :: buf
+        if (e%w > 0) then
+            call put(buf(1:e%w))
+        else
+            call put(trim(buf))
+        end if
+    end subroutine put_field
+
+    subroutine fmt_int(v, k)
+        integer(i8), intent(in) :: v
+        integer, intent(in) :: k
+        character(len=1024) :: buf
+        integer :: at, ios
+        at = next_data()
+        if (at == 0) return
+        select case (f%e(at)%letter)
+        case ('I', 'B', 'O', 'Z', 'G')
+        case default
+            if (.not. type_error(f%e(at), 'INTEGER('//int_text(k)//')')) return
+        end select
+        if (k == 4) then
+            write (buf, host_format(f%e(at)), iostat=ios) int(v, i4)
+        else
+            write (buf, host_format(f%e(at)), iostat=ios) v
+        end if
+        if (ios /= 0) then
+            fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
+            return
+        end if
+        call put_field(f%e(at), buf)
+    end subroutine fmt_int
+
+    subroutine fmt_real(v, k)
+        real(dp), intent(in) :: v
+        integer, intent(in) :: k
+        character(len=1024) :: buf
+        integer :: at, ios
+        at = next_data()
+        if (at == 0) return
+        select case (f%e(at)%letter)
+        case ('F', 'E', 'D', 'G')
+        case default
+            if (.not. type_error(f%e(at), 'REAL('//int_text(k)//')')) return
+        end select
+        if (k == 4) then
+            write (buf, host_format(f%e(at)), iostat=ios) real(v, sp)
+        else
+            write (buf, host_format(f%e(at)), iostat=ios) v
+        end if
+        if (ios /= 0) then
+            fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
+            return
+        end if
+        call put_field(f%e(at), buf)
+    end subroutine fmt_real
+
+    subroutine fmt_logical(v)
+        logical, intent(in) :: v
+        character(len=1024) :: buf
+        integer :: at, ios
+        at = next_data()
+        if (at == 0) return
+        select case (f%e(at)%letter)
+        case ('L', 'G')
+        case default
+            if (.not. type_error(f%e(at), 'LOGICAL')) return
+        end select
+        write (buf, host_format(f%e(at)), iostat=ios) v
+        if (ios /= 0) then
+            fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
+            return
+        end if
+        call put_field(f%e(at), buf)
+    end subroutine fmt_logical
+
+    ! A with no width writes the whole string; Aw right-justifies it in w
+    ! columns or keeps its first w characters. G treats it as A.
+    subroutine fmt_string(s)
+        character(*), intent(in) :: s
+        integer :: at, w
+        at = next_data()
+        if (at == 0) return
+        select case (f%e(at)%letter)
+        case ('A', 'G')
+        case default
+            if (.not. type_error(f%e(at), 'CHARACTER')) return
+        end select
+        w = f%e(at)%w
+        if (w <= 0) then
+            call put(s)
+        else if (w >= len(s)) then
+            call put(repeat(' ', w - len(s))//s)
+        else
+            call put(s(1:w))
+        end if
+    end subroutine fmt_string
+
+end module sf_format

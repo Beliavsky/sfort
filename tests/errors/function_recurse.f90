@@ -12,4 +12,4 @@ program p
     print *, f(5)
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: function_recurse.f90:7:28: error: function "f" calls itself; recursive functions are not supported yet
+! EXPECT-STDERR: function_recurse.f90:7:28: error: function "f" calls itself; recursive procedures are not supported yet

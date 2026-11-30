@@ -45,10 +45,11 @@ Done:
   USE with ONLY and renaming; ISO_FORTRAN_ENV.
 - INTENT(IN) scalar and assumed-shape array arguments, keyword arguments,
   scalar and array results, automatic and allocatable locals.
+- Subroutines, pure or impure, with INTENT(OUT) and INTENT(INOUT) arguments.
 
 To do:
 
-- Subroutines, with INTENT(OUT) and INTENT(INOUT).
+- ELEMENTAL subroutines.
 - RECURSIVE procedures (needing frames), OPTIONAL arguments, module
   variables, internal procedures.
 - A traceback of calls in runtime error messages.
@@ -60,11 +61,18 @@ To do:
 - String intrinsics: `len`, `len_trim`, `trim`, `adjustl`, `adjustr`, `index`,
   `scan`, `verify`, `repeat`, `achar`, `iachar`.
 
-## Milestone 5: formatted I/O
+## Milestone 5: formatted I/O (started)
 
-- Format specifications and edit descriptors, porting the logic of ffort's
-  formatter, which matched gfortran byte for byte.
-- Internal READ and WRITE; list-directed READ from standard input.
+Done:
+
+- Formatted output to standard output with the format as a string: all data
+  and control edit descriptors, groups and reversion, matching gfortran.
+
+To do:
+
+- FORMAT statements, formats in CHARACTER variables, `advance='no'`.
+- Internal READ and WRITE; list-directed and formatted READ from standard
+  input; files.
 
 ## Later
 

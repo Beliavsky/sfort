@@ -11,7 +11,7 @@ It is a fresh start that reuses lessons, and selectively code, from
 `docs/REWRITE-ROADMAP.md` for the reasoning.
 
 **Status: an early prototype.** Supported so far: a main program with
-INTEGER, REAL and LOGICAL scalars and arrays, and modules of pure functions.
+INTEGER, REAL and LOGICAL scalars and arrays, and modules of procedures.
 
 ## Build and run
 
@@ -49,7 +49,14 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   including zero-trip and negative), DO WHILE, bare DO, named DO constructs,
   EXIT, CYCLE, CONTINUE, STOP and ERROR STOP with codes or messages.
 - `print *` and `write (*,*)`, laid out exactly as gfortran's list-directed
-  output.
+  output, and formatted output with the format as a string:
+  `print "(2f8.4)", x, y`, `write (*, '(a, i0)') 'n = ', n`. Data edits
+  `I B O Z F E EN ES D G L A` (including `I0`, `F0.d`, `G0`), strings, `X`,
+  `T`, `TL`, `TR`, `/`, `:`, `kP`, `S`, `SP`, `SS`, rounding (`RN`, `RZ`, ...)
+  and decimal (`DC`, `DP`) modes, repeat counts, nested groups, `*(...)` and
+  format reversion. Output matches gfortran byte for byte. Formats are checked
+  at compile time; an item whose type does not suit its edit is a runtime
+  error. FORMAT statements (labels) are not supported yet.
 - Intrinsics: `abs`, `mod`, `modulo`, `sign`, `min`, `max`, `sqrt`, `exp`,
   `log`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (one or two
   arguments), `atan2`, `sinh`, `cosh`, `tanh`, `aint`, `anint`, `int`, `nint`,
@@ -84,12 +91,13 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `dot_product`, `matmul`, `transpose` and `reshape`.
 - `random_number` fills an array, an element or a section.
 
-### Modules and functions
+### Modules and procedures
 
-Functions must be in a module, and must be `pure` or `elemental` with
-`intent(in)` arguments. These rules keep the language small and the
-programs easy to reason about: a function cannot change anything its caller
-can see.
+Procedures must be in a module. Functions must be `pure` or `elemental`
+with `intent(in)` arguments, so a function cannot change anything its caller
+can see. Subroutines may change their `intent(out)` and `intent(inout)`
+arguments, and, unless declared `pure`, may print, stop and call
+`random_number`. Every dummy argument needs an explicit INTENT.
 
 - Modules come before the program in the same file. They may contain
   PARAMETER constants and, after `contains`, functions. `use m`,
@@ -104,12 +112,18 @@ can see.
   arrays. They are undefined at every entry, so a function that relies on a
   value from an earlier call is caught.
 - `elemental` functions apply element by element to array arguments.
-- Functions can call each other in any order; recursion is reported as an
-  error. PRINT, STOP (other than ERROR STOP), assignment to an argument and
-  calls of impure intrinsics are errors in a function.
+- `call s(...)`, with keyword arguments. An `intent(out)` or `intent(inout)`
+  argument must be a variable, an array element or an array section; whole
+  arrays are passed without copying. An `intent(out)` argument is undefined
+  on entry, so reading it before setting it is caught. Passing one variable
+  twice when an argument can change it is an error.
+- Procedures can call each other in any order; recursion is reported as an
+  error. In a pure procedure (every function, and `pure` subroutines),
+  PRINT, STOP (other than ERROR STOP), assignment to an `intent(in)`
+  argument and calls of impure procedures are errors.
 
-Not yet: subroutines, recursive functions, optional arguments, module
-variables, internal procedures.
+Not yet: recursive procedures, optional arguments, elemental subroutines,
+module variables, internal procedures.
 
 ### Not yet supported
 

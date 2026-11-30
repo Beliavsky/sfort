@@ -19,7 +19,7 @@ module sf_parser
     ! Statement heads that end a block.
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
-                          S_END_MODULE = 8, S_CONTAINS = 9
+                          S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10
 
 contains
 
@@ -93,14 +93,17 @@ contains
     ! [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
     integer function parse_function() result(f)
         integer :: flags, base, kexpr, args, d, r, stop_at, line, col
-        character(:), allocatable :: fname
+        character(:), allocatable :: fname, what
+        logical :: is_sub, impure
         line = cur_line()
         col = cur_col()
         flags = 0
         base = 0
         kexpr = 0
+        is_sub = .false.
+        impure = .false.
         do
-            if (tk(0) /= T_NAME) call error_here('expected FUNCTION'//found())
+            if (tk(0) /= T_NAME) call error_here('expected FUNCTION or SUBROUTINE'//found())
             select case (tx(0))
             case ('pure')
                 flags = ior(flags, FN_PURE)
@@ -109,11 +112,14 @@ contains
                 flags = ior(flags, FN_ELEMENTAL)
                 p = p + 1
             case ('impure')
-                call error_here('only PURE and ELEMENTAL functions are supported')
+                impure = .true.
+                p = p + 1
             case ('recursive')
-                call error_here('recursive functions are not supported yet')
+                call error_here('recursive procedures are not supported yet')
             case ('subroutine')
-                call error_here('subroutines are not supported yet; only pure functions are')
+                is_sub = .true.
+                p = p + 1
+                exit
             case ('integer', 'real', 'logical', 'double', 'doubleprecision')
                 if (base /= 0) call error_here('the function type is given twice')
                 select case (tx(0))
@@ -139,32 +145,49 @@ contains
                 p = p + 1
                 exit
             case default
-                call error_here('expected FUNCTION'//found())
+                call error_here('expected FUNCTION or SUBROUTINE'//found())
             end select
         end do
-        if (iand(flags, FN_PURE + FN_ELEMENTAL) == 0) &
-            call die(line, col, 'only PURE and ELEMENTAL functions are supported; declare this function PURE', &
-                     EXIT_SOURCE_ERROR)
+        if (is_sub) then
+            what = 'SUBROUTINE'
+            if (base /= 0) call die(line, col, 'a subroutine has no type', EXIT_SOURCE_ERROR)
+            if (iand(flags, FN_ELEMENTAL) /= 0) &
+                call die(line, col, 'ELEMENTAL subroutines are not supported yet', EXIT_SOURCE_ERROR)
+            if (impure .and. iand(flags, FN_PURE) /= 0) &
+                call die(line, col, 'a subroutine cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
+        else
+            what = 'FUNCTION'
+            if (iand(flags, FN_PURE + FN_ELEMENTAL) == 0 .or. impure) &
+                call die(line, col, 'only PURE and ELEMENTAL functions are supported; declare this function PURE', &
+                         EXIT_SOURCE_ERROR)
+        end if
         f = new_node(N_FUNCTION, line, col)
-        fname = expect_name('a function name')
+        if (is_sub) nodes(f)%op = 1
+        fname = expect_name('a '//trim(merge('subroutine', 'function  ', is_sub))//' name')
         nodes(f)%name = fname
         nodes(f)%ival = flags
         nodes(f)%c = base
         nodes(f)%d = kexpr
         args = new_node(N_ARGLIST, cur_line(), cur_col())
         nodes(f)%a = args
-        call expect_op('(')
-        if (.not. is_op(0, ')')) then
-            do
-                d = new_node(N_NAME, cur_line(), cur_col())
-                nodes(d)%name = expect_name('a dummy argument name')
-                call add_kid(args, d)
-                if (.not. is_op(0, ',')) exit
-                p = p + 1
-            end do
+        if (is_sub .and. tk(0) == T_EOS) then
+            continue          ! SUBROUTINE name, with no argument list
+        else
+            call expect_op('(')
+            if (.not. is_op(0, ')')) then
+                do
+                    if (is_op(0, '*')) call error_here('alternate returns are not supported')
+                    d = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(d)%name = expect_name('a dummy argument name')
+                    call add_kid(args, d)
+                    if (.not. is_op(0, ',')) exit
+                    p = p + 1
+                end do
+            end if
+            call expect_op(')')
         end if
-        call expect_op(')')
         if (is_word(0, 'result')) then
+            if (is_sub) call error_here('a subroutine has no RESULT')
             p = p + 1
             call expect_op('(')
             r = new_node(N_NAME, cur_line(), cur_col())
@@ -175,22 +198,26 @@ contains
         call expect_eos()
         call parse_block(f, stop_at)
         select case (stop_at)
-        case (S_END, S_END_FUNCTION)
+        case (S_END)
+        case (S_END_FUNCTION)
+            if (is_sub) call error_here('expected END SUBROUTINE')
+        case (S_END_SUBROUTINE)
+            if (.not. is_sub) call error_here('expected END FUNCTION')
         case (S_CONTAINS)
             call error_here('internal procedures are not supported yet')
         case (S_END_PROGRAM, S_END_MODULE)
-            call error_here('expected END FUNCTION')
+            call error_here('expected END '//what)
         case default
             call stray_end(stop_at)
         end select
-        if (is_word(0, 'endfunction')) then
+        if (is_word(0, 'endfunction') .or. is_word(0, 'endsubroutine')) then
             p = p + 1
         else
             p = p + 1
-            if (is_word(0, 'function')) p = p + 1
+            if (is_word(0, 'function') .or. is_word(0, 'subroutine')) p = p + 1
         end if
         if (tk(0) == T_NAME) then
-            if (tx(0) /= fname) call error_here('END FUNCTION name "'//tx(0)//'" does not match "'//fname//'"')
+            if (tx(0) /= fname) call error_here('END '//what//' name "'//tx(0)//'" does not match "'//fname//'"')
             p = p + 1
         end if
         call expect_eos()
@@ -315,6 +342,8 @@ contains
                 block_end = S_END
             else if (is_word(1, 'function')) then
                 block_end = S_END_FUNCTION
+            else if (is_word(1, 'subroutine')) then
+                block_end = S_END_SUBROUTINE
             else if (is_word(1, 'module')) then
                 block_end = S_END_MODULE
             else
@@ -322,6 +351,7 @@ contains
             end if
         case ('endprogram'); block_end = S_END_PROGRAM
         case ('endfunction'); block_end = S_END_FUNCTION
+        case ('endsubroutine'); block_end = S_END_SUBROUTINE
         case ('endmodule'); block_end = S_END_MODULE
         case ('contains'); if (tk(1) == T_EOS) block_end = S_CONTAINS
         case ('enddo'); block_end = S_END_DO
@@ -354,6 +384,7 @@ contains
         end if
         select case (stop_at)
         case (S_END_FUNCTION); call error_here('END FUNCTION without a matching FUNCTION')
+        case (S_END_SUBROUTINE); call error_here('END SUBROUTINE without a matching SUBROUTINE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
             call error_here('internal procedures (CONTAINS in a program) are not supported yet; put functions in a module')
@@ -745,10 +776,17 @@ contains
                 continue          ! there are no pointers yet, so TARGET has no effect
             case ('intent')
                 call expect_op('(')
-                if (is_word(0, 'in')) then
+                if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
+                    call error_here('INTENT is given twice')
+                if (is_word(0, 'in') .and. is_word(1, 'out')) then
+                    attrs = ior(attrs, DECL_INTENT_INOUT)
+                    p = p + 1
+                else if (is_word(0, 'in')) then
                     attrs = ior(attrs, DECL_INTENT_IN)
-                else if (is_word(0, 'out') .or. is_word(0, 'inout')) then
-                    call error_here('only INTENT(IN) is supported, since functions must be pure')
+                else if (is_word(0, 'out')) then
+                    attrs = ior(attrs, DECL_INTENT_OUT)
+                else if (is_word(0, 'inout')) then
+                    attrs = ior(attrs, DECL_INTENT_INOUT)
                 else
                     call error_here('expected IN, OUT or INOUT'//found())
                 end if
@@ -920,9 +958,8 @@ contains
         line = cur_line()
         col = cur_col()
         p = p + 1
-        if (.not. is_op(0, '*')) call error_here('only list-directed PRINT * is supported yet')
-        p = p + 1
         s = new_node(N_PRINT, line, col)
+        call parse_format_spec(s)
         if (tk(0) == T_EOS) then
             p = p + 1
             return
@@ -931,7 +968,27 @@ contains
         call parse_items(s)
     end function parse_print
 
-    ! WRITE (*,*) or WRITE (UNIT=*, FMT=*), treated as PRINT *.
+    ! The format of PRINT or WRITE: "*" for list-directed output, or a
+    ! character literal.
+    subroutine parse_format_spec(s)
+        integer, intent(in) :: s
+        integer :: f
+        if (is_op(0, '*')) then
+            p = p + 1
+        else if (tk(0) == T_STR) then
+            f = new_node(N_STR, cur_line(), cur_col())
+            nodes(f)%name = tx(0)
+            nodes(s)%a = f
+            p = p + 1
+        else if (tk(0) == T_INT) then
+            call error_here('FORMAT statements are not supported yet; give the format as a string, as in '// &
+                            'print "(f8.3)", x')
+        else
+            call error_here('the format must be * or a character string (CHARACTER variables are not supported yet)')
+        end if
+    end subroutine parse_format_spec
+
+    ! WRITE (*, fmt) or WRITE (UNIT=*, FMT=fmt), to standard output.
     integer function parse_write() result(s)
         integer :: line, col
         line = cur_line()
@@ -943,11 +1000,10 @@ contains
         p = p + 1
         call expect_op(',')
         if (is_word(0, 'fmt') .and. is_op(1, '=')) p = p + 2
-        if (.not. is_op(0, '*')) call error_here('only list-directed WRITE (*,*) is supported yet')
-        p = p + 1
+        s = new_node(N_PRINT, line, col)
+        call parse_format_spec(s)
         if (.not. is_op(0, ')')) call error_here('WRITE control items other than UNIT and FMT are not supported yet')
         p = p + 1
-        s = new_node(N_PRINT, line, col)
         if (tk(0) == T_EOS) then
             p = p + 1
             return

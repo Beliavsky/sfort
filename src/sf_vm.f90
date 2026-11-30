@@ -21,6 +21,7 @@ module sf_vm
     use sf_base
     use sf_bytecode
     use sf_listfmt
+    use sf_format, only: fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, fmt_error
     implicit none
     private
     public :: vm_run, ib, rb, lb, arrs, arr_t
@@ -55,6 +56,8 @@ module sf_vm
     character(:), allocatable :: rec
     integer :: rlen = 0
     logical :: first_item, prev_string
+    ! The output statement being executed uses a format (not list-directed).
+    logical :: formatted = .false.
 
     ! Return addresses of active function calls. Functions are not recursive,
     ! so the depth is at most the number of functions.
@@ -128,6 +131,14 @@ contains
                 rb(d) = getr(a); rdf(d) = .true.
             case (OP_MOVL)
                 lb(d) = getl(a); ldf(d) = .true.
+            case (OP_MOVX)
+                ! d = destination, a = source, b = bank: copy the value and
+                ! whether it is defined (for INTENT(INOUT) and OUT arguments)
+                select case (b)
+                case (BANK_INT); ib(d) = ib(a); idf(d) = idf(a)
+                case (BANK_REAL); rb(d) = rb(a); rdf(d) = rdf(a)
+                case default; lb(d) = lb(a); ldf(d) = ldf(a)
+                end select
 
             ! ---------------------------------------------------- INTEGER
             case (OP_IADD)
@@ -310,7 +321,12 @@ contains
             case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY)
                 call print_op(op, a, k)
             case (OP_PRINT_END)
-                write (output_unit, '(a)') rec(1:rlen)
+                if (formatted) then
+                    call fmt_end()
+                    formatted = .false.
+                else
+                    write (output_unit, '(a)') rec(1:rlen)
+                end if
             case (OP_STOP)
                 ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
                 call do_stop(d == 1, k, a)
@@ -335,7 +351,7 @@ contains
             case (OP_RESULT_DEF)
                 ! a = result slot (b = bank) or array (b = 0); c = message string
                 call check_result(a, b, c)
-            case (OP_ADIM:OP_TAKE)
+            case (OP_ADIM:199)
                 ! Array instructions are in their own routine, which keeps this
                 ! dispatch loop small enough for the compiler to inline the slot
                 ! accessors into it.
@@ -403,11 +419,37 @@ contains
     subroutine print_op(op, a, k)
         !GCC$ ATTRIBUTES NOINLINE :: print_op
         integer, intent(in) :: op, a, k
+        integer(i8) :: i
+        if (formatted .and. op /= OP_PRINT_BEGIN) then
+            select case (op)
+            case (OP_PRINT_INT); call fmt_int(geti(a), k)
+            case (OP_PRINT_REAL); call fmt_real(getr(a), k)
+            case (OP_PRINT_LOGICAL); call fmt_logical(getl(a))
+            case (OP_PRINT_STR); call fmt_string(prog%strings(a)%s)
+            case default
+                ! Each element of an array is one output item.
+                if (.not. arrs(a)%alloc) call not_allocated(a)
+                call require_defined(a)
+                do i = 1, arrs(a)%n
+                    select case (arrs(a)%bank)
+                    case (BANK_INT); call fmt_int(arrs(a)%iv(i), arrs(a)%kind)
+                    case (BANK_REAL); call fmt_real(arrs(a)%rv(i), arrs(a)%kind)
+                    case default; call fmt_logical(arrs(a)%lv(i))
+                    end select
+                    if (len(fmt_error) > 0) exit
+                end do
+            end select
+            if (len(fmt_error) > 0) call fail(fmt_error)
+            return
+        end if
         select case (op)
         case (OP_PRINT_BEGIN)
             rlen = 0
             first_item = .true.
             prev_string = .false.
+            ! a = format number, 0 for list-directed output
+            formatted = a /= 0
+            if (formatted) call fmt_begin(prog%formats(a))
         case (OP_PRINT_INT)
             call put(' '//ld_integer(geti(a), k))
             first_item = .false.; prev_string = .false.
@@ -464,6 +506,15 @@ contains
             case default; arrs(a)%lv(i) = getl(c)
             end select
             if (arrs(a)%tracked) call mark_defined(a, i)
+        case (OP_ALOADX)
+            ! d = slot, a = array, b = index slot: copy the element and whether
+            ! it is defined
+            i = ib(b) + 1
+            call load_with_def(d, a, i)
+        case (OP_ASTOREX)
+            ! a = array, b = index slot, c = slot: store the value and whether it is defined
+            i = ib(b) + 1
+            call store_with_def(a, i, c)
         case (OP_SUBSCRIPT)
             ! d = index slot, a = array, b = subscript slot, c = dimension
             if (c == 1) then
@@ -548,6 +599,10 @@ contains
             call sec_get(d)
         case (OP_SEC_SET)
             call sec_set(a, b)
+        case (OP_SEC_GETX)
+            call sec_getx(d)
+        case (OP_SEC_SETX)
+            call sec_setx(a)
         case (OP_SEC_SHAPE)
             call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
 
@@ -592,6 +647,12 @@ contains
             call bind(d, a)
         case (OP_TAKE)
             call take(d, a)
+        case (OP_AUNDEF)
+            ! a = INTENT(OUT) dummy array: every element becomes undefined
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call all_undefined(a)
+        case (OP_UNBIND)
+            call unbind(d, a)
         case default
             call fail('internal error: unknown array opcode '//int_str(int(op, i8)))
         end select
@@ -791,6 +852,126 @@ contains
         arrs(a)%n = 0
         arrs(a)%ndef = 0
     end subroutine take
+
+    ! After a call: actual a takes back the defined flags of dummy d, which
+    ! shared its storage and may have defined or undefined elements.
+    subroutine unbind(d, a)
+        integer, intent(in) :: d, a
+        arrs(a)%def => arrs(d)%def
+        arrs(a)%ndef = arrs(d)%ndef
+        nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%def)
+        arrs(d)%owner = .true.
+        arrs(d)%alloc = .false.
+        arrs(d)%n = 0
+        arrs(d)%ndef = 0
+    end subroutine unbind
+
+    subroutine all_undefined(a)
+        integer, intent(in) :: a
+        if (arrs(a)%n == 0) return
+        if (.not. associated(arrs(a)%def)) allocate (arrs(a)%def(arrs(a)%n))
+        arrs(a)%def = .false.
+        arrs(a)%ndef = 0
+    end subroutine all_undefined
+
+    subroutine mark_undefined(id, i)
+        integer, intent(in) :: id
+        integer(i8), intent(in) :: i
+        if (.not. arrs(id)%tracked) return
+        if (.not. associated(arrs(id)%def)) then
+            allocate (arrs(id)%def(arrs(id)%n))
+            arrs(id)%def = .true.
+            arrs(id)%ndef = arrs(id)%n
+        end if
+        if (arrs(id)%def(i)) then
+            arrs(id)%def(i) = .false.
+            arrs(id)%ndef = arrs(id)%ndef - 1
+        end if
+    end subroutine mark_undefined
+
+    logical function element_defined(id, i) result(ok)
+        integer, intent(in) :: id
+        integer(i8), intent(in) :: i
+        ok = .true.
+        if (.not. arrs(id)%tracked) return
+        if (arrs(id)%ndef >= arrs(id)%n) return
+        ok = arrs(id)%def(i)
+    end function element_defined
+
+    ! Slot d receives element i of array a, defined or not.
+    subroutine load_with_def(d, a, i)
+        integer, intent(in) :: d, a
+        integer(i8), intent(in) :: i
+        logical :: ok
+        ok = element_defined(a, i)
+        select case (arrs(a)%bank)
+        case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = ok
+        case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = ok
+        case default; lb(d) = arrs(a)%lv(i); ldf(d) = ok
+        end select
+    end subroutine load_with_def
+
+    ! Element i of array a receives slot s, defined or not.
+    subroutine store_with_def(a, i, s)
+        integer, intent(in) :: a, s
+        integer(i8), intent(in) :: i
+        logical :: ok
+        select case (arrs(a)%bank)
+        case (BANK_INT); arrs(a)%iv(i) = ib(s); ok = idf(s)
+        case (BANK_REAL); arrs(a)%rv(i) = rb(s); ok = rdf(s)
+        case default; arrs(a)%lv(i) = lb(s); ok = ldf(s)
+        end select
+        if (ok) then
+            if (arrs(a)%tracked) call mark_defined(a, i)
+        else
+            call mark_undefined(a, i)
+        end if
+    end subroutine store_with_def
+
+    ! Copy the current section into tracked temporary d, with defined flags.
+    subroutine sec_getx(d)
+        integer, intent(in) :: d
+        integer(i8) :: pos(MAX_RANK), t, n, off
+        integer :: s
+        s = sec_arr
+        call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .true.)
+        n = sec_size()
+        pos = 0
+        do t = 1, n
+            off = sec_offset(pos) + 1
+            select case (arrs(s)%bank)
+            case (BANK_INT); arrs(d)%iv(t) = arrs(s)%iv(off)
+            case (BANK_REAL); arrs(d)%rv(t) = arrs(s)%rv(off)
+            case default; arrs(d)%lv(t) = arrs(s)%lv(off)
+            end select
+            if (element_defined(s, off)) call mark_defined(d, t)
+            call sec_advance(pos)
+        end do
+    end subroutine sec_getx
+
+    ! Copy temporary src back into the current section, with defined flags.
+    subroutine sec_setx(src)
+        integer, intent(in) :: src
+        integer(i8) :: pos(MAX_RANK), t, n, off
+        integer :: dst
+        dst = sec_arr
+        n = sec_size()
+        pos = 0
+        do t = 1, n
+            off = sec_offset(pos) + 1
+            select case (arrs(dst)%bank)
+            case (BANK_INT); arrs(dst)%iv(off) = arrs(src)%iv(t)
+            case (BANK_REAL); arrs(dst)%rv(off) = arrs(src)%rv(t)
+            case default; arrs(dst)%lv(off) = arrs(src)%lv(t)
+            end select
+            if (element_defined(src, t)) then
+                if (arrs(dst)%tracked) call mark_defined(dst, off)
+            else
+                call mark_undefined(dst, off)
+            end if
+            call sec_advance(pos)
+        end do
+    end subroutine sec_setx
 
     subroutine check_result(a, bank, msg)
         integer, intent(in) :: a, bank, msg

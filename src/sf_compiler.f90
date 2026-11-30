@@ -17,7 +17,9 @@
 ! their checks.
 !
 ! Functions are PURE or ELEMENTAL, live in modules and take INTENT(IN)
-! arguments. They are not recursive, so each function has fixed storage for
+! arguments; subroutines may also have INTENT(OUT) and INTENT(INOUT)
+! arguments, which are copied back after the call (or, for whole arrays,
+! share the caller's storage). Procedures are not recursive, so each has fixed storage for
 ! its arguments, result and locals, like FORTRAN 77. A call copies scalar
 ! arguments into the function's argument slots, lets array arguments share the
 ! caller's storage, jumps to the function, and copies the scalar result or
@@ -29,6 +31,7 @@ module sf_compiler
     use sf_ast
     use sf_bytecode
     use sf_vm, only: vm_run, ib, rb, lb, arrs
+    use sf_format, only: format_t, parse_format
     implicit none
     private
     public :: compile_program
@@ -60,13 +63,15 @@ module sf_compiler
 
     ! A function: its dummy arguments and result. dstore and rstore are a
     ! slot for a scalar or an array number for an array.
+    integer, parameter :: INTENT_IN = 1, INTENT_OUT = 2, INTENT_INOUT = 3
+
     type :: proc_t
         character(:), allocatable :: name, rname
         integer :: node = 0, scope = 0
-        logical :: elemental = .false.
+        logical :: elemental = .false., is_sub = .false., pure = .true.
         integer :: nd = 0
         type(name_t), allocatable :: dname(:)
-        integer, allocatable :: dty(:), drank(:), dstore(:)
+        integer, allocatable :: dty(:), drank(:), dstore(:), dintent(:)
         integer :: rty = 0, rrank = 0, rstore = 0, rshape = 0
         logical :: ralloc = .false.
         integer :: entry = 0
@@ -381,7 +386,7 @@ contains
         integer :: j
         is_dummy_or_result = .false.
         if (cur_proc == 0) return
-        if (name == procs(cur_proc)%rname) is_dummy_or_result = .true.
+        if (.not. procs(cur_proc)%is_sub .and. name == procs(cur_proc)%rname) is_dummy_or_result = .true.
         do j = 1, procs(cur_proc)%nd
             if (name == procs(cur_proc)%dname(j)%s) is_dummy_or_result = .true.
         end do
@@ -394,7 +399,7 @@ contains
         integer, intent(in) :: f, msc
         integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id
         integer(i8), allocatable :: dlo(:, :)
-        character(:), allocatable :: fname, nm
+        character(:), allocatable :: fname, nm, what
         type(proc_t), allocatable :: tmp(:)
         call locate(f)
         fname = nodes(f)%name
@@ -412,8 +417,14 @@ contains
         procs(pid)%node = f
         procs(pid)%scope = msc
         procs(pid)%elemental = iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0
+        procs(pid)%is_sub = nodes(f)%op == 1
+        procs(pid)%pure = .not. procs(pid)%is_sub .or. iand(int(nodes(f)%ival), FN_PURE) /= 0
+        what = 'pure function "'//fname//'"'
+        if (procs(pid)%is_sub) what = 'subroutine "'//fname//'"'
         procs(pid)%nd = nd
-        allocate (procs(pid)%dname(nd), procs(pid)%dty(nd), procs(pid)%drank(nd), procs(pid)%dstore(nd))
+        allocate (procs(pid)%dname(nd), procs(pid)%dty(nd), procs(pid)%drank(nd), procs(pid)%dstore(nd), &
+                  procs(pid)%dintent(nd))
+        procs(pid)%dintent = 0
         allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd))
         procs(pid)%dty = TY_NONE
         procs(pid)%drank = 0
@@ -427,6 +438,7 @@ contains
         end do
         procs(pid)%rname = fname
         if (nodes(f)%b /= 0) procs(pid)%rname = nodes(nodes(f)%b)%name
+        if (procs(pid)%is_sub) procs(pid)%rname = ''
         do i = 1, nd
             if (procs(pid)%dname(i)%s == procs(pid)%rname) &
                 call error_at(kid(args, i), 'the result "'//procs(pid)%rname//'" cannot also be a dummy argument')
@@ -468,8 +480,17 @@ contains
                     if (procs(pid)%dname(a)%s == nm) j = a
                 end do
                 if (j > 0) then
-                    if (iand(attrs, DECL_INTENT_IN) == 0) &
-                        call error('dummy argument "'//nm//'" of pure function "'//fname//'" must be INTENT(IN)')
+                    if (iand(attrs, DECL_INTENT_IN) /= 0) then
+                        procs(pid)%dintent(j) = INTENT_IN
+                    else if (iand(attrs, DECL_INTENT_OUT) /= 0) then
+                        procs(pid)%dintent(j) = INTENT_OUT
+                    else if (iand(attrs, DECL_INTENT_INOUT) /= 0) then
+                        procs(pid)%dintent(j) = INTENT_INOUT
+                    end if
+                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) /= INTENT_IN) &
+                        call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN)')
+                    if (procs(pid)%dintent(j) == 0) &
+                        call error('dummy argument "'//nm//'" of '//what//' needs INTENT(IN), INTENT(OUT) or INTENT(INOUT)')
                     if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('ALLOCATABLE dummy arguments are not supported yet')
                     if (nodes(e)%a /= 0) call error('a dummy argument cannot have an initializer')
                     if (procs(pid)%dty(j) /= TY_NONE) call error('"'//nm//'" is already declared')
@@ -484,7 +505,8 @@ contains
                         end do
                     end if
                 else if (nm == procs(pid)%rname) then
-                    if (iand(attrs, DECL_INTENT_IN) /= 0) call error('INTENT is only for dummy arguments')
+                    if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
+                        call error('INTENT is only for dummy arguments')
                     if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
                     if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
                     procs(pid)%rty = ty
@@ -495,7 +517,7 @@ contains
                     else if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         call error('ALLOCATABLE scalars are not supported yet')
                     end if
-                else if (iand(attrs, DECL_INTENT_IN) /= 0) then
+                else if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) then
                     call error('"'//nm//'" is not a dummy argument, so it cannot have INTENT')
                 end if
             end do
@@ -505,11 +527,11 @@ contains
                 if (scopes(sc)%implicit_none) &
                     call error_at(kid(args, j), 'dummy argument "'//procs(pid)%dname(j)%s//'" has no type')
                 call error_at(kid(args, j), 'dummy argument "'//procs(pid)%dname(j)%s// &
-                              '" must be declared, with INTENT(IN)')
+                              '" must be declared, with its INTENT')
             end if
         end do
         call locate(f)
-        if (procs(pid)%rty == TY_NONE) then
+        if (procs(pid)%rty == TY_NONE .and. .not. procs(pid)%is_sub) then
             if (scopes(sc)%implicit_none) call error('the result "'//procs(pid)%rname//'" of "'//fname//'" has no type')
             procs(pid)%rty = implicit_type(procs(pid)%rname)
         end if
@@ -530,7 +552,9 @@ contains
             end if
         end do
         ty = procs(pid)%rty
-        if (procs(pid)%rrank == 0) then
+        if (procs(pid)%is_sub) then
+            procs(pid)%rstore = 0
+        else if (procs(pid)%rrank == 0) then
             procs(pid)%rstore = new_slot(bank_of(ty), procs(pid)%rname, .false.)
         else
             a = new_array(procs(pid)%rname, procs(pid)%rrank)
@@ -573,10 +597,20 @@ contains
                 syms(id)%rank = procs(pid)%drank(i)
                 syms(id)%arr = procs(pid)%dstore(i)
             end if
-            syms(id)%intent_in = .true.
+            syms(id)%intent_in = procs(pid)%dintent(i) == INTENT_IN
+            ! An INTENT(OUT) argument is undefined on entry.
+            if (procs(pid)%dintent(i) == INTENT_OUT) then
+                if (procs(pid)%drank(i) == 0) then
+                    pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                end if
+            end if
         end do
         ty = procs(pid)%rty
-        if (procs(pid)%rrank == 0) then
+        if (procs(pid)%is_sub) then
+            continue
+        else if (procs(pid)%rrank == 0) then
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
             pc = emit(OP_UNDEF, 0, procs(pid)%rstore, bank_of(ty), 0, 0, at_line, at_col)
         else
@@ -657,6 +691,10 @@ contains
     subroutine emit_return()
         integer :: pc, msg
         character(:), allocatable :: what
+        if (procs(cur_proc)%is_sub) then
+            pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+            return
+        end if
         if (procs(cur_proc)%rrank == 0) then
             what = 'setting'
         else
@@ -700,6 +738,7 @@ contains
         character(:), allocatable :: fname, dname
         call locate(n)
         fname = procs(pid)%name
+        if (procs(pid)%is_sub) call error('"'//fname//'" is a subroutine; call it with CALL')
         if (const_mode) call error('function "'//fname//'" cannot be used in a constant expression')
         nd = procs(pid)%nd
         allocate (actual(nd), vals(nd), dn(nd))
@@ -799,14 +838,20 @@ contains
             p = edges(1, e)
             if (reaches(edges(2, e), p, seen)) then
                 if (edges(2, e) == p) then
-                    call die(edges(3, e), edges(4, e), 'function "'//procs(p)%name// &
-                             '" calls itself; recursive functions are not supported yet', EXIT_SOURCE_ERROR)
+                    call die(edges(3, e), edges(4, e), kind_word(p)//' "'//procs(p)%name// &
+                             '" calls itself; recursive procedures are not supported yet', EXIT_SOURCE_ERROR)
                 end if
-                call die(edges(3, e), edges(4, e), 'function "'//procs(p)%name//'" calls itself through "'// &
-                         procs(edges(2, e))%name//'"; recursive functions are not supported yet', EXIT_SOURCE_ERROR)
+                call die(edges(3, e), edges(4, e), kind_word(p)//' "'//procs(p)%name//'" calls itself through "'// &
+                         procs(edges(2, e))%name//'"; recursive procedures are not supported yet', EXIT_SOURCE_ERROR)
             end if
         end do
     end subroutine check_recursion
+
+    function kind_word(pid) result(w)
+        integer, intent(in) :: pid
+        character(:), allocatable :: w
+        w = trim(merge('subroutine', 'function  ', procs(pid)%is_sub))
+    end function kind_word
 
     recursive logical function reaches(from, target, seen) result(r)
         integer, intent(in) :: from, target
@@ -1265,6 +1310,7 @@ contains
     ! ------------------------------------------------------------ statements
     recursive subroutine gen_stmt(s)
         integer, intent(in) :: s
+        integer :: id
         call locate(s)
         select case (nodes(s)%kind)
         case (N_ASSIGN)
@@ -1278,16 +1324,22 @@ contains
         case (N_EXIT, N_CYCLE)
             call gen_exit_cycle(s)
         case (N_PRINT)
-            if (cur_proc > 0) call error('PRINT is not allowed in pure function "'//procs(cur_proc)%name//'"')
+            if (in_pure()) call error('PRINT is not allowed in '//unit_name())
             call gen_print(s)
         case (N_STOP)
-            if (cur_proc > 0 .and. nodes(s)%ival /= 1) &
-                call error('STOP is not allowed in pure function "'//procs(cur_proc)%name//'"; ERROR STOP is')
+            if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
             call gen_stop(s)
         case (N_CALL_STMT)
-            if (cur_proc > 0) call error('"'//nodes(s)%name//'" is not pure, so pure function "'// &
-                                         procs(cur_proc)%name//'" cannot call it')
-            call gen_call_stmt(s)
+            id = lookup(nodes(s)%name)
+            if (id > 0) then
+                if (syms(id)%proc == 0) call error('"'//nodes(s)%name//'" is not a subroutine')
+                if (.not. procs(syms(id)%proc)%is_sub) &
+                    call error('"'//nodes(s)%name//'" is a function; use it in an expression, not with CALL')
+                call gen_sub_call(s, syms(id)%proc)
+            else
+                if (in_pure()) call error('"'//nodes(s)%name//'" is not pure, so '//unit_name()//' cannot call it')
+                call gen_call_stmt(s)
+            end if
         case (N_RETURN)
             if (cur_proc == 0) call error('RETURN is only allowed in a function')
             call emit_return()
@@ -1358,6 +1410,176 @@ contains
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
     end subroutine gen_assign
+
+    ! Inside a pure procedure (every function, and PURE subroutines).
+    logical function in_pure()
+        in_pure = .false.
+        if (cur_proc > 0) in_pure = procs(cur_proc)%pure
+    end function in_pure
+
+    function unit_name() result(s)
+        character(:), allocatable :: s
+        if (procs(cur_proc)%is_sub) then
+            s = 'pure subroutine "'//procs(cur_proc)%name//'"'
+        else
+            s = 'pure function "'//procs(cur_proc)%name//'"'
+        end if
+    end function unit_name
+
+    ! CALL of subroutine pid. INTENT(IN) arguments are passed as for
+    ! functions. An INTENT(OUT) or INTENT(INOUT) argument must be a variable:
+    ! a scalar is copied in (INOUT) and back out, with whether it is defined;
+    ! a whole array shares its storage; an array section is copied into a
+    ! temporary and back.
+    recursive subroutine gen_sub_call(s, pid)
+        integer, intent(in) :: s, pid
+        integer :: nd, i, j, k, id, pc, t
+        integer, allocatable :: actual(:), how(:), target(:), idx(:)
+        type(val_t), allocatable :: vals(:)
+        type(subs_t), allocatable :: ss(:)
+        character(len=63), allocatable :: dn(:)
+        character(:), allocatable :: sname, dname
+        call locate(s)
+        sname = procs(pid)%name
+        if (in_pure() .and. .not. procs(pid)%pure) &
+            call error('"'//sname//'" is not pure, so '//unit_name()//' cannot call it')
+        nd = procs(pid)%nd
+        allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))
+        do i = 1, nd
+            dn(i) = procs(pid)%dname(i)%s
+        end do
+        call match_args(s, dn, actual, user=.true.)
+        how = 0
+        target = 0
+        idx = 0
+        do i = 1, nd
+            k = actual(i)
+            dname = procs(pid)%dname(i)%s
+            if (k == 0) call error_at(s, 'subroutine "'//sname//'" requires the argument "'//dname//'"')
+            call locate(k)
+            if (procs(pid)%dintent(i) == INTENT_IN) then
+                if (procs(pid)%drank(i) == 0) then
+                    if (rank_of(k) > 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
+                    vals(i) = gen_expr(k)
+                else
+                    if (rank_of(k) /= procs(pid)%drank(i)) &
+                        call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
+                                   int_str(int(procs(pid)%drank(i), i8)))
+                    vals(i) = gen_array(k, TY_NONE)
+                end if
+            else
+                ! A variable that the subroutine defines.
+                if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
+                id = lookup(nodes(k)%name)
+                if (nodes(k)%kind == N_NAME) id = variable(nodes(k)%name)
+                if (id == 0) call not_variable()
+                if (syms(id)%proc > 0) call not_variable()
+                if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) call not_variable()
+                if (syms(id)%is_param) call error('cannot pass PARAMETER "'//syms(id)%name// &
+                                                  '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
+                if (syms(id)%intent_in) call error('cannot pass INTENT(IN) argument "'//syms(id)%name// &
+                                                   '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
+                if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &
+                                                   '" to INTENT('//intent_word(i)//') argument "'//dname// &
+                                                   '" inside its loop')
+                if (rank_of(k) /= procs(pid)%drank(i)) then
+                    if (procs(pid)%drank(i) == 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
+                    call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
+                               int_str(int(procs(pid)%drank(i), i8)))
+                end if
+                vals(i)%ty = syms(id)%ty
+                if (procs(pid)%drank(i) == 0) then
+                    if (nodes(k)%kind == N_NAME) then
+                        how(i) = 1
+                        target(i) = syms(id)%slot
+                    else
+                        how(i) = 2
+                        target(i) = syms(id)%arr
+                        idx(i) = gen_index(k, id)
+                    end if
+                else if (nodes(k)%kind == N_NAME) then
+                    how(i) = 3
+                    target(i) = syms(id)%arr
+                else
+                    how(i) = 4
+                    target(i) = syms(id)%arr
+                    ss(i) = eval_subscripts(k, id)
+                    t = new_temp_array(procs(pid)%drank(i), syms(id)%ty)
+                    call locate(k)
+                    call emit_section(target(i), ss(i))
+                    pc = emit(OP_SEC_GETX, t, 0, 0, 0, 0, at_line, at_col)
+                    vals(i)%slot = t
+                end if
+                ! A variable passed twice, once to be defined, would alias.
+                if (nodes(k)%kind == N_NAME) then
+                    do j = 1, nd
+                        if (j == i .or. actual(j) == 0) cycle
+                        if (nodes(actual(j))%kind == N_NAME .or. nodes(actual(j))%kind == N_CALL) then
+                            if (nodes(actual(j))%name == nodes(k)%name) &
+                                call error('"'//nodes(k)%name//'" is passed to "'//sname//'" twice, and argument "'// &
+                                           dname//'" can change it')
+                        end if
+                    end do
+                end if
+            end if
+            if (vals(i)%ty /= procs(pid)%dty(i)) &
+                call error('argument "'//dname//'" of "'//sname//'" must be '//type_name(procs(pid)%dty(i))// &
+                           ', not '//type_name(vals(i)%ty))
+        end do
+        call locate(s)
+        do i = 1, nd
+            select case (how(i))
+            case (0)
+                if (procs(pid)%drank(i) == 0) then
+                    pc = emit(mov_op(vals(i)%ty), procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                end if
+            case (1)
+                if (procs(pid)%dintent(i) == INTENT_INOUT) &
+                    pc = emit(OP_MOVX, procs(pid)%dstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
+            case (2)
+                if (procs(pid)%dintent(i) == INTENT_INOUT) &
+                    pc = emit(OP_ALOADX, procs(pid)%dstore(i), target(i), idx(i), 0, 0, at_line, at_col)
+            case (3)
+                pc = emit(OP_BIND, procs(pid)%dstore(i), target(i), 0, 0, 0, at_line, at_col)
+            case default
+                pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+            end select
+        end do
+        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%entry == 0) then
+            if (procs(pid)%npending == size(procs(pid)%pending)) call grow_pending(pid)
+            procs(pid)%npending = procs(pid)%npending + 1
+            procs(pid)%pending(procs(pid)%npending) = pc
+        end if
+        call add_edge(cur_proc, pid)
+        do i = 1, nd
+            select case (how(i))
+            case (1)
+                pc = emit(OP_MOVX, target(i), procs(pid)%dstore(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
+            case (2)
+                pc = emit(OP_ASTOREX, 0, target(i), idx(i), procs(pid)%dstore(i), 0, at_line, at_col)
+            case (3)
+                pc = emit(OP_UNBIND, procs(pid)%dstore(i), target(i), 0, 0, 0, at_line, at_col)
+            case (4)
+                pc = emit(OP_UNBIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                call emit_section(target(i), ss(i))
+                pc = emit(OP_SEC_SETX, 0, vals(i)%slot, 0, 0, 0, at_line, at_col)
+            end select
+        end do
+    contains
+        subroutine not_variable()
+            call error('argument "'//dname//'" of "'//sname//'" is INTENT('//intent_word(i)// &
+                       '), so it must be a variable')
+        end subroutine not_variable
+
+        function intent_word(j) result(w)
+            integer, intent(in) :: j
+            character(:), allocatable :: w
+            w = trim(merge('OUT  ', 'INOUT', procs(pid)%dintent(j) == INTENT_OUT))
+        end function intent_word
+    end subroutine gen_sub_call
 
     subroutine check_not_intent_in(id)
         integer, intent(in) :: id
@@ -1637,9 +1859,18 @@ contains
     ! lists and arrays need no list of values.
     recursive subroutine gen_print(s)
         integer, intent(in) :: s
-        integer :: pc
+        integer :: pc, fid, at, fn
+        type(format_t) :: fmt
+        character(:), allocatable :: msg
+        fid = 0
+        fn = nodes(s)%a
+        if (fn /= 0) then
+            call parse_format(nodes(fn)%name, fmt, msg, at)
+            if (len(msg) > 0) call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+            fid = new_format(fmt)
+        end if
         call locate(s)
-        pc = emit(OP_PRINT_BEGIN, 0, 0, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_PRINT_BEGIN, 0, fid, 0, 0, 0, at_line, at_col)
         call print_items(s)
         call locate(s)
         pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
@@ -1728,8 +1959,11 @@ contains
             v%slot = new_string(nodes(n)%name)
         case (N_NAME)
             id = named(n)
-            if (syms(id)%proc > 0) call error('"'//syms(id)%name//'" is a function; call it with arguments, as in '// &
-                                              syms(id)%name//'(...)')
+            if (syms(id)%proc > 0) then
+                if (procs(syms(id)%proc)%is_sub) call error('"'//syms(id)%name//'" is a subroutine; call it with CALL')
+                call error('"'//syms(id)%name//'" is a function; call it with arguments, as in '// &
+                           syms(id)%name//'(...)')
+            end if
             if (syms(id)%rank > 0) call error('the array "'//syms(id)%name//'" cannot be used here; a scalar is required')
             v = val_t(syms(id)%slot, syms(id)%ty)
         case (N_UNARY)

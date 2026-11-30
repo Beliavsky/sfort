@@ -26,7 +26,8 @@ module sf_ast
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4
     ! Declaration attribute bits (N_DECL ival)
-    integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4
+    integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
+                                  DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2
 
@@ -42,7 +43,8 @@ module sf_ast
     !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
     !   N_FILE: kids = N_MODULE units, then the N_PROGRAM.
     !   N_MODULE: name, kids = specification statements, then N_FUNCTION units.
-    !   N_FUNCTION: name, ival = FN_ bits, a = N_ARGLIST (kids = N_NAME dummies),
+    !   N_FUNCTION: a function, or a subroutine when op = 1. name, ival = FN_ bits,
+    !           a = N_ARGLIST (kids = N_NAME dummies),
     !           b = N_NAME result or 0, c = prefix base type or 0, d = prefix kind
     !           expression or 0, kids = statements.
     !   N_USE: name = module, ival = 1 for ONLY, op = 1 for INTRINSIC, kids = N_NAME
@@ -57,7 +59,7 @@ module sf_ast
     !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.
     !   Loop bodies are kids.  N_EXIT/N_CYCLE: name = construct name or ''.
     !   N_CALL_STMT: name = subroutine, kids = arguments (N_KWARG for keywords).
-    !   N_PRINT: kids = items.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    !   N_PRINT: kids = items, a = N_STR format or 0 for list-directed output.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0

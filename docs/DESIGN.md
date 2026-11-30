@@ -106,6 +106,16 @@ which are reported as recursion.
 An elemental function is treated like an elemental intrinsic: in an array
 expression it is called once per element inside the element loop.
 
+Subroutines use the same storage and calls. For an INTENT(OUT) or
+INTENT(INOUT) argument the actual must be a variable. A scalar variable or
+array element is copied into the dummy (for INOUT) and back after the call,
+together with whether it is defined, so an INTENT(OUT) argument left unset
+makes the actual undefined. A whole array is shared, and after the call the
+actual takes back the dummy's record of which elements are defined
+(`OP_UNBIND`). An array section is copied into a temporary with its defined
+flags and copied back afterwards. An INTENT(OUT) dummy is made undefined on
+entry.
+
 ## Bytecode
 
 Instructions have an opcode, a destination slot `d`, up to three operands
@@ -174,6 +184,21 @@ For REAL values, the value is first rounded to d significant digits (9 or 17):
 
 The digits come from one correctly rounded internal `ES` write of the host
 compiler, which is then laid out in fixed or exponent form.
+
+## Formatted output
+
+A format string is parsed at compile time into a flat list of edits with group
+markers, so syntax errors are reported with their position in the string. At
+run time each output item takes the next data edit; control edits on the way
+are applied, and repeat counts, nested groups, `:` and format reversion follow
+the standard.
+
+Each number or logical value is converted by an internal WRITE of the host
+compiler, with the single data edit preceded by the sign, scale and rounding
+modes in effect, and with a variable of the item's own kind. Since sfort is
+built with gfortran, the digits, field overflow and exponents are exactly
+those of gfortran. sfort itself handles strings, `A`, positioning and
+records.
 
 ## STOP and exit status
 
