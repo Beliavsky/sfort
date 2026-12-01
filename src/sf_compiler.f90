@@ -890,7 +890,8 @@ contains
         procs(pid)%recursive = iand(int(nodes(f)%ival), FN_RECURSIVE) /= 0
         if (procs(pid)%recursive .and. iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0) &
             call error('ELEMENTAL procedures cannot be RECURSIVE')
-        procs(pid)%pure = iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) /= 0
+        procs(pid)%pure = iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) /= 0 .and. &
+                          iand(int(nodes(f)%ival), FN_IMPURE) == 0
         what = 'function "'//fname//'"'
         if (procs(pid)%is_sub) what = 'subroutine "'//fname//'"'
         procs(pid)%nd = nd

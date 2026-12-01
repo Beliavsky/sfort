@@ -47,7 +47,7 @@ Done:
   scalar and array results, automatic and allocatable locals.
 - Subroutines, pure or impure, with INTENT(OUT) and INTENT(INOUT) arguments.
 - PUBLIC and PRIVATE statements and attributes in modules.
-- Impure functions and subroutines; OPTIONAL arguments and PRESENT.
+- Impure functions and subroutines (IMPURE ELEMENTAL too); OPTIONAL arguments and PRESENT.
 - Module variables, PROTECTED, and SAVE locals.
 - RECURSIVE procedures, with frames saved and restored on recursive calls.
 

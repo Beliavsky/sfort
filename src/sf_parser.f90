@@ -149,6 +149,7 @@ contains
                 p = p + 1
             case ('impure')
                 impure = .true.
+                flags = ior(flags, FN_IMPURE)
                 p = p + 1
             case ('recursive')
                 flags = ior(flags, FN_RECURSIVE)
@@ -221,8 +222,6 @@ contains
             what = 'FUNCTION'
             if (impure .and. iand(flags, FN_PURE) /= 0) &
                 call die(line, col, 'a function cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
-            if (impure .and. iand(flags, FN_ELEMENTAL) /= 0) &
-                call die(line, col, 'IMPURE ELEMENTAL functions are not supported yet', EXIT_SOURCE_ERROR)
         end if
         f = new_node(N_FUNCTION, line, col)
         if (is_sub) nodes(f)%op = 1

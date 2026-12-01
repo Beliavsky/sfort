@@ -401,7 +401,9 @@ one may not.
   value from an earlier call is caught.
 - `elemental` functions apply element by element to array arguments, and
   `elemental` subroutines are called for each element of their array
-  arguments (of rank 1, for now).
+  arguments (of rank 1, for now). An elemental procedure is pure unless it
+  is `impure elemental`, which may do I/O and change module variables; it
+  is called for the elements in order.
 - `call s(...)`, with keyword arguments. An `intent(out)` or `intent(inout)`
   argument must be a variable, an array element or an array section; whole
   arrays are passed without copying. An `intent(out)` argument is undefined

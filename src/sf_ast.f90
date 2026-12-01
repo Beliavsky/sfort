@@ -40,7 +40,7 @@ module sf_ast
                                   DECL_CLASS = 4096, DECL_EXTERNAL = 8192, DECL_POINTER = 16384, &
                                   DECL_TARGET = 32768
     ! Function prefix bits (N_FUNCTION ival)
-    integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
+    integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
 
     ! Field use by kind:
     !   N_SELECT_TYPE: name = construct name, a = selector, c = N_NAME of the
