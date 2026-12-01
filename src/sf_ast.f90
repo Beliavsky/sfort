@@ -78,7 +78,8 @@ module sf_ast
     !           argument or 0, ival = 1 for NOPASS.
     !   N_TYPEDEF kids: N_DECL components, then N_BINDING bindings; a = N_NAME
     !           of the parent type (EXTENDS) or 0; op = 1 for ABSTRACT.
-    !   N_BINDING ival = 2 for DEFERRED, c = N_NAME of its interface.
+    !   N_BINDING ival = 2 for DEFERRED, c = N_NAME of its interface; ival = 4
+    !           for GENERIC (name = the generic, kids = N_NAME bindings).
     !   N_CALL_STMT: a = N_COMPONENT designator for CALL obj%binding(...), else 0.
     !   N_CONTAINS: the internal procedures (N_FUNCTION kids) of a program or
     !           procedure; it is the last kid of its host.

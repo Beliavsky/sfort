@@ -244,6 +244,29 @@ to the override's, calls it, and moves the results back. SELECT TYPE reads
 the dynamic type and compares it with the guards' types (for CLASS IS, all
 types that extend the guard's, known by then).
 
+A copy of a polymorphic object (`y = x`, `source=x`, or an ALLOCATABLE
+component of a structure being assigned) takes a new row and copies every
+column of the hierarchy into it (`OP_HROW_COPY`); each type uses only its
+own columns, so the copy is right for any dynamic type. An ALLOCATABLE
+scalar component of derived type is a handle like a pointer component, but
+owned: assignment copies its object and frees the old one.
+
+GENERIC bindings are lists of specific bindings per generic name (or
+`operator(+)`, `assignment(=)`), inherited and extended like other
+bindings. A call `x%norm(2)` is given the specific binding whose procedure
+matches the arguments with the object at its PASS position; an operator or
+assignment with an operand whose type has such a binding becomes that
+binding's call, so it is dispatched like any other.
+
+A CLASS(*) value is an INTEGER(8): its dynamic type times 2**32 plus its
+row, 0 when unallocated. Each intrinsic type has a hidden wrapper type with
+one component, so `x = 7` stores 7 in a new row of the INTEGER wrapper's
+heap; a structure is copied into a row of its own type's heap. TYPE IS
+(integer) compares the type with the wrapper's, and its associate name is a
+scalar pointer to the wrapper's component, so `v = v + 1` changes the
+value held. Copies (`OP_ANY_CLONE`) and frees (`OP_ANY_FREE`) find the
+hierarchy from the type at run time.
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the

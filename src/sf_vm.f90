@@ -451,6 +451,10 @@ contains
                 call heap_grow(a, geti(b))
             case (OP_HALLOC, OP_HFREE)
                 call heap_alloc(op, d, a, b)
+            case (OP_HROW_COPY)
+                call row_copy(a, geti(b), geti(c))
+            case (OP_ANY_FREE, OP_ANY_CLONE)
+                call any_op(op, d, a)
             case (OP_DISPATCH)
                 ! a = dispatch table, b = slot with the dynamic type
                 x = geti(b)
@@ -1337,38 +1341,117 @@ contains
     subroutine heap_alloc(op, d, a, b)
         !GCC$ ATTRIBUTES NOINLINE :: heap_alloc
         integer, intent(in) :: op, d, a, b
-        type(free_t), allocatable :: tmp(:)
         integer(i8), allocatable :: htmp(:)
+        integer(i8) :: x
+        if (op == OP_HFREE) then
+            if (geti(b) <= 0) return
+            call push_free(a, geti(b))
+            return
+        end if
+        call take_object(a, b, x)
+        call seti(d, x)
+        if (allocated(htmp)) continue
+    end subroutine heap_alloc
+
+    subroutine push_free(a, h)
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: h
+        integer(i8), allocatable :: htmp(:)
+        call ensure_free_lists(a)
+        if (.not. allocated(free_lists(a)%h)) allocate (free_lists(a)%h(16))
+        if (free_lists(a)%n == size(free_lists(a)%h)) then
+            allocate (htmp(2*free_lists(a)%n))
+            htmp(1:free_lists(a)%n) = free_lists(a)%h(1:free_lists(a)%n)
+            call move_alloc(htmp, free_lists(a)%h)
+        end if
+        free_lists(a)%n = free_lists(a)%n + 1
+        free_lists(a)%h(free_lists(a)%n) = h
+    end subroutine push_free
+
+    ! A freed object of root type a, or the next one (count slot b).
+    subroutine take_object(a, b, h)
+        integer, intent(in) :: a, b
+        integer(i8), intent(out) :: h
+        call ensure_free_lists(a)
+        if (free_lists(a)%n > 0) then
+            h = free_lists(a)%h(free_lists(a)%n)
+            free_lists(a)%n = free_lists(a)%n - 1
+        else
+            call seti(b, geti(b) + 1)
+            h = ib(b)
+        end if
+    end subroutine take_object
+
+    subroutine ensure_free_lists(a)
+        integer, intent(in) :: a
+        type(free_t), allocatable :: tmp(:)
         integer :: i
         if (.not. allocated(free_lists)) allocate (free_lists(max(a, 8)))
         if (a > size(free_lists)) then
             allocate (tmp(2*a))
             do i = 1, size(free_lists)
-                call move_alloc(free_lists(i)%h, tmp(i)%h)
+                if (allocated(free_lists(i)%h)) call move_alloc(free_lists(i)%h, tmp(i)%h)
                 tmp(i)%n = free_lists(i)%n
             end do
             call move_alloc(tmp, free_lists)
         end if
-        if (op == OP_HFREE) then
-            if (geti(b) <= 0) return
-            if (.not. allocated(free_lists(a)%h)) allocate (free_lists(a)%h(16))
-            if (free_lists(a)%n == size(free_lists(a)%h)) then
-                allocate (htmp(2*free_lists(a)%n))
-                htmp(1:free_lists(a)%n) = free_lists(a)%h(1:free_lists(a)%n)
-                call move_alloc(htmp, free_lists(a)%h)
-            end if
-            free_lists(a)%n = free_lists(a)%n + 1
-            free_lists(a)%h(free_lists(a)%n) = geti(b)
+    end subroutine ensure_free_lists
+
+    ! CLASS(*) values: free the object of the value in slot a, or copy it
+    ! into a new object (slot d gets the new value; 0 stays 0).
+    subroutine any_op(op, d, a)
+        !GCC$ ATTRIBUTES NOINLINE :: any_op
+        integer, intent(in) :: op, d, a
+        integer(i8) :: v, t, h, nh
+        integer :: root, c, cnt
+        v = geti(a)
+        if (op == OP_ANY_CLONE) call seti(d, 0_i8)
+        if (v <= 0) return
+        t = v/ANY_SHIFT
+        h = mod(v, ANY_SHIFT)
+        root = prog%type_root(t)
+        if (op == OP_ANY_FREE) then
+            call push_free(root, h)
             return
         end if
-        if (free_lists(a)%n > 0) then
-            call seti(d, free_lists(a)%h(free_lists(a)%n))
-            free_lists(a)%n = free_lists(a)%n - 1
-        else
-            call seti(b, geti(b) + 1)
-            call seti(d, ib(b))
-        end if
-    end subroutine heap_alloc
+        cnt = prog%root_count(root)
+        call take_object(root, cnt, nh)
+        do c = 1, size(prog%hier(root)%v)
+            call heap_grow(prog%hier(root)%v(c), ib(cnt))
+        end do
+        call row_copy(root, nh, h)
+        call seti(d, t*ANY_SHIFT + nh)
+    end subroutine any_op
+
+    ! Object src of the hierarchy of root type a is copied into object dst:
+    ! every column (each object uses only those of its type).
+    subroutine row_copy(a, dst, src)
+        !GCC$ ATTRIBUTES NOINLINE :: row_copy
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: dst, src
+        integer :: c, col, dm, r
+        integer(i8) :: per, d0, s0
+        if (dst == src) return
+        do c = 1, size(prog%hier(a)%v)
+            col = prog%hier(a)%v(c)
+            if (.not. arrs(col)%alloc) cycle
+            r = arrs(col)%rank
+            if (arrs(col)%ext(r) < max(dst, src)) cycle
+            per = 1
+            do dm = 1, r - 1
+                per = per*arrs(col)%ext(dm)
+            end do
+            d0 = (dst - 1)*per
+            s0 = (src - 1)*per
+            select case (arrs(col)%bank)
+            case (BANK_INT); arrs(col)%iv(d0 + 1:d0 + per) = arrs(col)%iv(s0 + 1:s0 + per)
+            case (BANK_REAL); arrs(col)%rv(d0 + 1:d0 + per) = arrs(col)%rv(s0 + 1:s0 + per)
+            case (BANK_COMPLEX); arrs(col)%zv(d0 + 1:d0 + per) = arrs(col)%zv(s0 + 1:s0 + per)
+            case (BANK_CHAR); arrs(col)%sv(d0 + 1:d0 + per) = arrs(col)%sv(s0 + 1:s0 + per)
+            case default; arrs(col)%lv(d0 + 1:d0 + per) = arrs(col)%lv(s0 + 1:s0 + per)
+            end select
+        end do
+    end subroutine row_copy
 
     ! Leaf array a of a heap of objects grows to hold count objects (its last
     ! dimension), keeping their values and defined flags; storage grows by

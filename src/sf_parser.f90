@@ -696,7 +696,6 @@ contains
                 s = parse_type_def()
             end if
         case ('class')
-            if (is_op(1, '(') .and. is_op(2, '*')) call error_here('CLASS(*) is not supported yet')
             if (.not. is_op(1, '(')) call error_here('expected ( after CLASS')
             s = parse_declaration()
         case ('if')
@@ -1641,7 +1640,14 @@ contains
         if (base == BASE_DERIVED) then
             p = p + 1
             call expect_op('(')
-            tname = expect_name('a type name')
+            if (is_op(0, '*')) then
+                ! CLASS(*): unlimited polymorphic.
+                if (.not. is_class) call error_here('only CLASS can be (*)')
+                tname = '*'
+                p = p + 1
+            else
+                tname = expect_name('a type name')
+            end if
             call expect_op(')')
             p = p - 1
         end if
@@ -1829,7 +1835,7 @@ contains
     recursive integer function parse_select_type(cname, line, col) result(s)
         character(*), intent(in) :: cname
         integer, intent(in) :: line, col
-        integer :: sel, g, stop_at, an
+        integer :: sel, g, stop_at, an, e
         p = p + 1
         s = new_node(N_SELECT_TYPE, line, col)
         nodes(s)%name = cname
@@ -1877,9 +1883,32 @@ contains
                 if (tk(0) /= T_NAME) call error_here('expected a type name'//found())
                 select case (tx(0))
                 case ('integer', 'real', 'logical', 'character', 'complex', 'double', 'doubleprecision')
-                    call error_here('intrinsic types in TYPE IS need CLASS(*), which is not supported yet')
+                    ! An intrinsic type: name = '$' and the keyword, a = its kind.
+                    nodes(g)%name = '$'//tx(0)
+                    if (tx(0) == 'double') then
+                        p = p + 1
+                        if (.not. is_word(0, 'precision')) call error_here('expected PRECISION')
+                        nodes(g)%name = '$doubleprecision'
+                    end if
+                    p = p + 1
+                    if (is_op(0, '(')) then
+                        p = p + 1
+                        if (nodes(g)%name == '$character') then
+                            ! character(*) or character(len=*): any length.
+                            do while (.not. is_op(0, ')'))
+                                if (tk(0) == T_EOS) call error_here('expected )')
+                                p = p + 1
+                            end do
+                        else
+                            if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                            e = parse_expr()
+                            nodes(g)%a = e
+                        end if
+                        call expect_op(')')
+                    end if
+                case default
+                    nodes(g)%name = expect_name('a type name')
                 end select
-                nodes(g)%name = expect_name('a type name')
                 call expect_op(')')
             end if
             if (tk(0) == T_NAME) then
@@ -2855,7 +2884,28 @@ contains
                 call expect_eos()
                 cycle
             case ('generic')
-                call error_here('GENERIC type-bound procedures are not supported yet')
+                p = p + 1
+                do while (is_op(0, ','))
+                    p = p + 1
+                    attr = expect_name('a binding attribute')
+                    if (attr /= 'public' .and. attr /= 'private') &
+                        call error_here('the '//upper_kw(attr)//' attribute is not allowed for GENERIC')
+                end do
+                call expect_op('::')
+                b = new_node(N_BINDING, cur_line(), cur_col())
+                nodes(b)%name = generic_name()
+                nodes(b)%ival = 4
+                call expect_op('=>')
+                do
+                    nm = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(nm)%name = expect_name('a binding name')
+                    call add_kid(b, nm)
+                    if (.not. is_op(0, ',')) exit
+                    p = p + 1
+                end do
+                call expect_eos()
+                call add_kid(t, b)
+                cycle
             case ('final')
                 call error_here('FINAL procedures are not supported yet')
             case ('procedure')

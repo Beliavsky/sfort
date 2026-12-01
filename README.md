@@ -175,11 +175,26 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   DEFERRED bindings and ABSTRACT INTERFACEs (with IMPORT), and SELECT TYPE
   with TYPE IS, CLASS IS and CLASS DEFAULT (and an associate name).
   A non-polymorphic object passed to a CLASS dummy is copied in and out.
+  Assigning one polymorphic value to another (`y = x`) and
+  `allocate (y, source=x)` copy the object, whatever its dynamic type.
+- GENERIC bindings: `generic :: norm => norm_1, norm_p`,
+  `generic :: operator(+) => add_vec, add_real` and
+  `generic :: assignment(=) => assign_real`, resolved by the arguments; a
+  type-bound operator on a polymorphic operand is dispatched.
+- ALLOCATABLE scalar components of derived type, `type(tree), allocatable
+  :: left, right` (recursive types) and `class(animal), allocatable :: pet`,
+  copied deeply on assignment.
+- Unlimited polymorphism: `class(*)` dummies, ALLOCATABLE and POINTER
+  variables and ALLOCATABLE components, holding intrinsic values or
+  structures (`x = 7`, `x = 'text'`, `allocate (x, source=p)`,
+  `allocate (point :: x)`), with SELECT TYPE guards for intrinsic types
+  (`type is (integer)`, `type is (real(kind(1.0d0)))`,
+  `type is (character(*))`). An actual passed to a CLASS(*) dummy is
+  copied in and out.
 
-Not yet: ALLOCATABLE array components in arrays of structures, allocatable
-scalar components, CLASS(*), arrays of polymorphic objects, CLASS
-allocatable components, assigning one polymorphic value to another, GENERIC
-and FINAL bindings, parameterized types,
+Not yet: ALLOCATABLE array components in arrays of structures, arrays of
+polymorphic objects (and of CLASS(*)), CLASS(*) function results, FINAL
+bindings, parameterized types,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
 

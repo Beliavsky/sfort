@@ -16,13 +16,15 @@ module sf_bytecode
     use sf_format, only: format_t
     implicit none
     private
-    public :: frame_t, new_frame, dtab_t
+    public :: frame_t, new_frame, dtab_t, int_list_t
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
               new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
               BANK_CHAR, BANK_COMPLEX, MAX_RANK
 
     integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3, BANK_CHAR = 4, BANK_COMPLEX = 5
     integer, parameter :: MAX_RANK = 15
+    ! A CLASS(*) value is its dynamic type times ANY_SHIFT plus the object.
+    integer(i8), parameter, public :: ANY_SHIFT = 4294967296_i8
 
     ! Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
     ! k = kind of the operation's type (4 or 8) where it matters.
@@ -78,6 +80,11 @@ module sf_bytecode
         ! the root type, b = the count slot), free one (b = handle slot), and
         ! a call through dispatch table a by the dynamic type in slot b
         OP_HALLOC = 244, OP_HFREE = 245, OP_DISPATCH = 246, &
+        ! copy object ib(c) into object ib(b) (all columns of root type a)
+        OP_HROW_COPY = 247, &
+        ! CLASS(*) values: type * 2**32 + object; free one (a = slot), copy one
+        ! (d = new value, a = slot)
+        OP_ANY_FREE = 248, OP_ANY_CLONE = 249, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
         OP_FRAME_SAVE = 214, OP_FRAME_RESTORE = 215, OP_AMOVE = 216, OP_ASSIGN_ALLOC = 217, OP_CDEFINED = 218, &
@@ -159,6 +166,10 @@ module sf_bytecode
         integer :: zlo = 1, zhi = 0
     end type frame_t
 
+    type :: int_list_t
+        integer, allocatable :: v(:)
+    end type int_list_t
+
     ! A dispatch table: the entry for each dynamic type (by type number; 0 for
     ! none), and what it is for, for the error message.
     type :: dtab_t
@@ -200,6 +211,10 @@ module sf_bytecode
         integer :: ndtabs = 0
         ! Names of the derived types (by number), for messages.
         type(string_t), allocatable :: type_names(:)
+        ! The arrays of each hierarchy of types (by root type), for copies.
+        type(int_list_t), allocatable :: hier(:)
+        ! The root type of each type, and the object count slot of each root.
+        integer, allocatable :: type_root(:), root_count(:)
     end type program_t
 
     type(program_t), target :: prog

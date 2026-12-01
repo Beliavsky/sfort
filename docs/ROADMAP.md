@@ -94,7 +94,10 @@ To do:
   host association; TYPE(t) and CHARACTER function prefixes.
 
 - Type extension and polymorphism: EXTENDS, CLASS dummies and variables,
-  dynamic dispatch, SELECT TYPE, ABSTRACT types and DEFERRED bindings.
+  dynamic dispatch, SELECT TYPE, ABSTRACT types and DEFERRED bindings,
+  GENERIC bindings (including operators and assignment), copies of
+  polymorphic objects, ALLOCATABLE scalar components of derived type and
+  CLASS, and CLASS(*) with intrinsic type guards.
 
 - Pointers: to scalars, arrays (and contiguous sections) and derived types
   (linked lists and trees), pointer components and dummies.
@@ -125,8 +128,9 @@ To do:
 
 ## Later
 
-- Derived types: allocatable components in arrays of structures, CLASS(*),
-  arrays of polymorphic objects, GENERIC and FINAL bindings.
+- Derived types: allocatable components in arrays of structures, arrays of
+  polymorphic objects, CLASS(*) arrays and function results, FINAL
+  bindings, parameterized types.
 - Pointers: non-contiguous section targets, bounds remapping, pointer
   results, procedure pointers.
 - FORMAT statements (deferred: a format string does the same job, and the
