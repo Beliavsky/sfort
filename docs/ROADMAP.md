@@ -78,10 +78,11 @@ Done:
 - Formatted sequential files: OPEN (with NEWUNIT=), CLOSE, READ and WRITE
   on units, INQUIRE, REWIND, BACKSPACE, ENDFILE, FLUSH, IOSTAT= and IOMSG=,
   `advance='no'` output, I/O on another unit from a function in an output list.
+- Non-advancing input with SIZE= and end-of-record; IOMSG= on READ and WRITE
+  with gfortran's messages.
 
 To do:
 
-- FORMAT statements, non-advancing input, IOMSG= on READ and WRITE.
 - Unformatted, direct and stream access files.
 
 ## Done outside the milestones
@@ -95,6 +96,8 @@ To do:
 
 - Derived types: allocatable components, type-bound procedures, EXTENDS.
 - Pointers, BLOCK and ASSOCIATE.
+- FORMAT statements (deferred: a format string does the same job, and the
+  compile-time error already suggests one).
 - A code generator from the same bytecode or IR, making sfort a compiler.
 
 ## Test corpus

@@ -24,7 +24,8 @@ module sf_vm
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
-                         put_out, out_ios, out_msg, in_ios, in_msg
+                         put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
+                         in_forget
     implicit none
     private
     public :: vm_run, ib, rb, lb, cb, arrs, arr_t
@@ -78,7 +79,7 @@ module sf_vm
     ! Output statements interrupted by an internal WRITE in a function.
     type :: print_state_t
         character(:), allocatable :: rec
-        integer :: rlen = 0, out_unit = 6, wr_iostat = 0
+        integer :: rlen = 0, out_unit = 6, wr_iostat = 0, wr_iomsg = 0
         logical :: out_advance = .true.
         logical :: first_item = .true., prev_string = .false., formatted = .false., capture = .false.
     end type print_state_t
@@ -90,6 +91,10 @@ module sf_vm
     logical :: reading = .false., rd_formatted = .false., rd_failed = .false.
     integer :: rd_iostat = 0, rd_code = 0, rd_item = 0, rd_unit = 5
     logical :: rd_nested = .false.
+    ! Set by OP_READ_OPTS for the next READ: ADVANCE='NO' and the SIZE= slot.
+    logical :: rd_noadv = .false., rd_eor = .false.
+    integer :: rd_size = 0, rd_iomsg = 0, wr_iomsg = 0, next_wr_iomsg = 0
+    character(:), allocatable :: rd_gmsg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
     ! Return addresses of active function calls. Functions are not recursive,
@@ -422,8 +427,11 @@ contains
                 call check_result(a, b, c)
             case (OP_CMOV:OP_ACLEN)
                 call char_op(op, d, a, b, c, k)
-            case (OP_READ_BEGIN:OP_READ_END)
+            case (OP_READ_BEGIN:OP_READ_OPTS)
                 call read_op(op, d, a, b, c, k)
+            case (OP_WRITE_OPTS)
+                ! a = IOMSG= slot of the next output statement
+                next_wr_iomsg = a
             case (OP_IOSPEC)
                 io_slot(a) = b
                 io_flag(a) = c
@@ -518,6 +526,7 @@ contains
             else if (out_ios /= 0) then
                 call fail(out_msg)
             end if
+            if (wr_iomsg /= 0 .and. out_ios /= 0) call set_message(wr_iomsg, out_msg)
         end if
         capture = .false.
         if (nprint > 0) call pop_print()
@@ -545,6 +554,7 @@ contains
         print_stack(nprint)%out_unit = out_unit
         print_stack(nprint)%out_advance = out_advance
         print_stack(nprint)%wr_iostat = wr_iostat
+        print_stack(nprint)%wr_iomsg = wr_iomsg
         print_stack(nprint)%first_item = first_item
         print_stack(nprint)%prev_string = prev_string
         print_stack(nprint)%formatted = formatted
@@ -567,6 +577,7 @@ contains
         out_unit = print_stack(nprint)%out_unit
         out_advance = print_stack(nprint)%out_advance
         wr_iostat = print_stack(nprint)%wr_iostat
+        wr_iomsg = print_stack(nprint)%wr_iomsg
         first_item = print_stack(nprint)%first_item
         prev_string = print_stack(nprint)%prev_string
         formatted = print_stack(nprint)%formatted
@@ -631,6 +642,8 @@ contains
                 out_unit = k
             end if
             wr_iostat = d
+            wr_iomsg = next_wr_iomsg
+            next_wr_iomsg = 0
             if (.not. capture) out_ios = 0
             formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
@@ -2154,6 +2167,16 @@ contains
         call reset_entry(a)
     end subroutine amove
 
+    ! An IOMSG= variable gets a message, fitted to its length (as in gfortran,
+    ! even a deferred-length variable keeps its length).
+    subroutine set_message(sl, text)
+        integer, intent(in) :: sl
+        character(*), intent(in) :: text
+        if (.not. allocated(cb(sl)%s)) cb(sl)%s = ''
+        cb(sl)%s = fit(text, len(cb(sl)%s))
+        cdf(sl) = .true.
+    end subroutine set_message
+
     ! ------------------------------------------------------------ files
     ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH, with the
     ! specifiers given by OP_IOSPEC. Units are the host's, so IOSTAT= values
@@ -2169,6 +2192,10 @@ contains
         msg = ''
         u = 0
         if (io_slot(IO_UNIT) /= 0) u = int(geti(io_slot(IO_UNIT)))
+        select case (what)
+        case (IOC_OPEN, IOC_CLOSE, IOC_REWIND, IOC_BACKSPACE, IOC_ENDFILE)
+            if (io_slot(IO_UNIT) /= 0) call in_forget(u)
+        end select
         select case (what)
         case (IOC_OPEN)
             if (io_slot(IO_FORM) /= 0) then
@@ -2196,7 +2223,10 @@ contains
                 else
                     open (newunit=u, status=status, position=position, iostat=ios, iomsg=msg)
                 end if
-                if (ios == 0) call seti(io_slot(IO_NEWUNIT), int(u, i8))
+                if (ios == 0) then
+                    call seti(io_slot(IO_NEWUNIT), int(u, i8))
+                    call in_forget(u)
+                end if
             else
                 if (allocated(file) .and. allocated(action)) then
                     open (unit=u, file=file, status=status, action=action, position=position, iostat=ios, iomsg=msg)
@@ -2294,6 +2324,8 @@ contains
                 end if
             end if
             reading = .true.
+            in_noadv = rd_noadv
+            rd_eor = .false.
             rd_iostat = k
             rd_code = 0
             rd_failed = .false.
@@ -2317,18 +2349,24 @@ contains
             end if
             if (in_eof) then
                 if (c /= 0) then
-                    call read_error(-1, 'end of file in an internal READ')
+                    call read_error(-1, 'end of file in an internal READ', 'End of file')
                 else if (in_ios /= 0) then
                     call read_error(in_ios, in_msg)
                 else if (rd_unit == 5) then
-                    call read_error(-1, 'end of file on standard input')
+                    call read_error(-1, 'end of file on standard input', 'End of file')
                 else
-                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)))
+                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
                 end if
             end if
+        case (OP_READ_OPTS)
+            ! a = 1 for ADVANCE='NO', b = SIZE= slot or 0, c = IOMSG= slot or 0
+            rd_noadv = a == 1
+            rd_size = b
+            rd_iomsg = c
         case (OP_READ_INT, OP_READ_REAL, OP_READ_LOG)
             call read_scalar(op, d, k)
         case (OP_READ_CHAR)
+            call check_eor()
             if (rd_failed) return
             rd_item = rd_item + 1
             call read_text(len(cb(d)%s), b == 0, text)
@@ -2344,22 +2382,65 @@ contains
         case (OP_READ_ARRAY)
             if (.not. arrs(a)%alloc) call not_allocated(a)
             do i = 1, arrs(a)%n
+                call check_eor()
                 if (rd_failed) exit
                 call read_element(a, i)
             end do
         case (OP_READ_END)
+            call check_eor()
+            if (rd_size /= 0) call seti(rd_size, int(in_size, i8))
+            if (rd_noadv .and. .not. rd_failed) call in_keep()
+            rd_noadv = .false.
+            rd_size = 0
+            in_noadv = .false.
             if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, i8))
+            if (rd_iomsg /= 0 .and. rd_code /= 0) call set_message(rd_iomsg, rd_gmsg)
+            rd_iomsg = 0
             call in_end()
             reading = .false.
             if (rd_nested) call pop_print()
         end select
     end subroutine read_op
 
+    ! A host conversion message, with the item number of a list-directed READ
+    ! (the host read a single item).
+    function host_message(hm, list) result(r)
+        character(*), intent(in) :: hm
+        logical, intent(in) :: list
+        character(:), allocatable :: r
+        integer :: at
+        r = trim(hm)
+        if (.not. list) return
+        at = index(r, 'item 1')
+        if (at > 0) r = r(1:at + 4)//int_str(int(rd_item, i8))//r(at + 6:)
+    end function host_message
+
+    ! A field of the previous item ran past the end of the record (of a
+    ! non-advancing READ): the end-of-record condition, after that item was
+    ! stored, ends the statement.
+    subroutine check_eor()
+        if (.not. rd_eor) return
+        rd_eor = .false.
+        if (rd_failed) return
+        if (rd_unit == 5) then
+            call read_error(-2, 'end of record on standard input', 'End of record')
+        else
+            call read_error(-2, 'end of record on unit '//int_str(int(rd_unit, i8)), 'End of record')
+        end if
+    end subroutine check_eor
+
     ! An input error: with IOSTAT= the statement stops and reports code;
     ! otherwise the program stops.
-    subroutine read_error(code, msg)
+    subroutine read_error(code, msg, gmsg)
         integer, intent(in) :: code
         character(*), intent(in) :: msg
+        ! The message for IOMSG=, as gfortran gives it (msg when absent).
+        character(*), intent(in), optional :: gmsg
+        if (present(gmsg)) then
+            rd_gmsg = gmsg
+        else
+            rd_gmsg = msg
+        end if
         if (rd_iostat == 0) then
             reading = .false.
             call fail(msg)
@@ -2381,9 +2462,10 @@ contains
         quoted = .false.
         if (rd_formatted) then
             call fmt_in_field(what, clen, tok, hfmt)
+            if (in_eor) rd_eor = .true.
             if (len(fmt_error) > 0) then
                 if (fmt_error == 'end of file') then
-                    call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)))
+                    call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)), 'End of file')
                 else
                     call read_error(IOSTAT_BAD_VALUE, fmt_error)
                 end if
@@ -2396,7 +2478,7 @@ contains
         call ld_next(tok, quoted, status)
         select case (status)
         case (LD_VALUE); text = tok
-        case (LD_EOF); call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)))
+        case (LD_EOF); call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)), 'End of file')
         end select
     end subroutine next_input
 
@@ -2406,6 +2488,7 @@ contains
         logical :: quoted, lv
         integer(i8) :: iv
         real(dp) :: rv
+        call check_eor()
         if (rd_failed) return
         rd_item = rd_item + 1
         select case (op)
@@ -2483,27 +2566,35 @@ contains
         integer(i8), intent(out) :: v
         integer(i4) :: v4
         integer :: ios
+        character(len=200) :: hm
         ios = 1
         v = 0
         if (.not. quoted) then
             if (k == 4) then
                 if (hfmt == '*') then
-                    read (text, *, iostat=ios) v4
+                    read (text, *, iostat=ios, iomsg=hm) v4
                 else
-                    read (text, hfmt, iostat=ios) v4
+                    read (text, hfmt, iostat=ios, iomsg=hm) v4
                 end if
                 v = v4
             else
                 if (hfmt == '*') then
-                    read (text, *, iostat=ios) v
+                    read (text, *, iostat=ios, iomsg=hm) v
                 else
-                    read (text, hfmt, iostat=ios) v
+                    read (text, hfmt, iostat=ios, iomsg=hm) v
                 end if
             end if
         end if
         ok = ios == 0
-        if (.not. ok) call read_error(IOSTAT_BAD_VALUE, 'bad INTEGER value "'//trim(text)//'" for input item '// &
-                                      int_str(int(rd_item, i8)))
+        if (.not. ok) then
+            if (quoted) then
+                hm = 'Bad integer for item '//int_str(int(rd_item, i8))//' in list input'
+            else
+                hm = host_message(hm, hfmt == '*')
+            end if
+            call read_error(IOSTAT_BAD_VALUE, 'bad INTEGER value "'//trim(text)//'" for input item '// &
+                                      int_str(int(rd_item, i8)), trim(hm))
+        end if
     end function convert_int
 
     logical function convert_real(text, hfmt, quoted, k, v) result(ok)
@@ -2513,27 +2604,35 @@ contains
         real(dp), intent(out) :: v
         real(sp) :: v4
         integer :: ios
+        character(len=200) :: hm
         ios = 1
         v = 0
         if (.not. quoted) then
             if (k == 4) then
                 if (hfmt == '*') then
-                    read (text, *, iostat=ios) v4
+                    read (text, *, iostat=ios, iomsg=hm) v4
                 else
-                    read (text, hfmt, iostat=ios) v4
+                    read (text, hfmt, iostat=ios, iomsg=hm) v4
                 end if
                 v = real(v4, dp)
             else
                 if (hfmt == '*') then
-                    read (text, *, iostat=ios) v
+                    read (text, *, iostat=ios, iomsg=hm) v
                 else
-                    read (text, hfmt, iostat=ios) v
+                    read (text, hfmt, iostat=ios, iomsg=hm) v
                 end if
             end if
         end if
         ok = ios == 0
-        if (.not. ok) call read_error(IOSTAT_BAD_VALUE, 'bad REAL value "'//trim(text)//'" for input item '// &
-                                      int_str(int(rd_item, i8)))
+        if (.not. ok) then
+            if (quoted) then
+                hm = 'Bad real number in item '//int_str(int(rd_item, i8))//' of list input'
+            else
+                hm = host_message(hm, hfmt == '*')
+            end if
+            call read_error(IOSTAT_BAD_VALUE, 'bad REAL value "'//trim(text)//'" for input item '// &
+                                      int_str(int(rd_item, i8)), trim(hm))
+        end if
     end function convert_real
 
     logical function convert_logical(text, hfmt, quoted, v) result(ok)
@@ -2541,18 +2640,26 @@ contains
         logical, intent(in) :: quoted
         logical, intent(out) :: v
         integer :: ios
+        character(len=200) :: hm
         ios = 1
         v = .false.
         if (.not. quoted) then
             if (hfmt == '*') then
-                read (text, *, iostat=ios) v
+                read (text, *, iostat=ios, iomsg=hm) v
             else
-                read (text, hfmt, iostat=ios) v
+                read (text, hfmt, iostat=ios, iomsg=hm) v
             end if
         end if
         ok = ios == 0
-        if (.not. ok) call read_error(IOSTAT_BAD_VALUE, 'bad LOGICAL value "'//trim(text)//'" for input item '// &
-                                      int_str(int(rd_item, i8)))
+        if (.not. ok) then
+            if (quoted) then
+                hm = 'Bad logical value while reading item '//int_str(int(rd_item, i8))
+            else
+                hm = host_message(hm, hfmt == '*')
+            end if
+            call read_error(IOSTAT_BAD_VALUE, 'bad LOGICAL value "'//trim(text)//'" for input item '// &
+                                      int_str(int(rd_item, i8)), trim(hm))
+        end if
     end function convert_logical
 
     ! ------------------------------------------------------------ CHARACTER

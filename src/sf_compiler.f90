@@ -4039,7 +4039,7 @@ contains
     ! lists and arrays need no list of values.
     recursive subroutine gen_print(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios
+        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl
         integer(i8) :: u
         logical :: internal
         type(format_t) :: fmt
@@ -4097,6 +4097,11 @@ contains
             case default; call error('ADVANCE= must be "YES" or "NO"')
             end select
         end if
+        if (nodes(s)%op /= 0) then
+            msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
+            call locate(s)
+            pc = emit(OP_WRITE_OPTS, 0, msl, 0, 0, 0, at_line, at_col)
+        end if
         call locate(s)
         pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
         call print_items(s)
@@ -4113,7 +4118,7 @@ contains
 
     recursive subroutine gen_read(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, src, ios, usl
+        integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl
         integer(i8) :: u
         type(format_t) :: fmt
         type(val_t) :: fv, sv, uv
@@ -4163,7 +4168,27 @@ contains
         end if
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
+        noadv = 0
+        if (nodes(s)%d /= 0) then
+            call locate(nodes(s)%d)
+            if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
+            if (src /= 0) call error('ADVANCE= is not allowed in an internal READ')
+            select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
+            case ('no'); noadv = 1
+            case ('yes')
+            case default; call error('ADVANCE= must be "YES" or "NO"')
+            end select
+        end if
+        szl = 0
+        if (nodes(s)%ival /= 0) then
+            call locate(int(nodes(s)%ival))
+            if (noadv == 0) call error('SIZE= needs ADVANCE="NO"')
+            szl = io_int_var(int(nodes(s)%ival), 'SIZE')
+        end if
+        msl = 0
+        if (nodes(s)%op /= 0) msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
         call locate(s)
+        if (noadv == 1 .or. msl /= 0) pc = emit(OP_READ_OPTS, 0, noadv, szl, msl, 0, at_line, at_col)
         pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
         call read_items(s)
         call locate(s)

@@ -72,7 +72,7 @@ module sf_bytecode
         OP_SUBSTR = 225, OP_CSETSUB = 226, OP_CFUNC = 227, OP_ALEN = 228, OP_ACLEN = 229, &
         ! input
         OP_READ_BEGIN = 230, OP_READ_INT = 231, OP_READ_REAL = 232, OP_READ_LOG = 233, &
-        OP_READ_CHAR = 234, OP_READ_ARRAY = 235, OP_READ_END = 236, &
+        OP_READ_CHAR = 234, OP_READ_ARRAY = 235, OP_READ_END = 236, OP_READ_OPTS = 237, OP_WRITE_OPTS = 238, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

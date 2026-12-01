@@ -269,6 +269,15 @@ evaluated first, passed by `OP_IOSPEC` (specifier, slot) and then run by one
 allowed on a different unit: the interrupted statement's state (its record,
 format position and unit) is pushed and restored when the inner one ends.
 
+A non-advancing READ keeps the rest of its record, and its position, in a
+small table by unit; the next READ of that unit starts there instead of
+reading a record. OPEN, CLOSE, REWIND, BACKSPACE and ENDFILE drop the kept
+record. A field that runs past the end of the record sets the end-of-record
+condition, which ends the statement after that item is stored. Units whose
+end of file has been read are remembered, so that a further READ fails with
+IOSTAT 5001 as in gfortran. For IOMSG=, conversion errors take the message of
+the host's own internal READ (with the item number of the statement).
+
 ## STOP and exit status
 
 | Statement | Standard error | Exit status |

@@ -20,7 +20,7 @@ module sf_format
     use sf_base
     implicit none
     private
-    public :: put_out, format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+    public :: put_out, in_keep, in_forget, format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
@@ -95,6 +95,21 @@ module sf_format
     ! A host error reading a record (other than the end of the file).
     integer, public :: in_ios = 0
     character(:), allocatable, public :: in_msg
+    ! Non-advancing input: whether the statement is non-advancing, whether a
+    ! field ran past the end of the record, and the characters transferred
+    ! (SIZE=). The rest of the record of a non-advancing READ is kept for the
+    ! next READ on its unit.
+    logical, public :: in_noadv = .false., in_eor = .false.
+    integer, public :: in_size = 0
+    type :: pending_t
+        integer :: unit = 0, col = 0
+        character(:), allocatable :: text
+    end type pending_t
+    type(pending_t) :: pending(64)
+    integer :: npending = 0
+    ! Units whose end of file has been read: reading again is an error.
+    integer :: eof_units(64)
+    integer :: neof = 0
     character(:), allocatable :: in_text
     ! List-directed input: a repeat count in progress, and whether a "/" ended
     ! the input or a value was just read (so that a comma is a separator).
@@ -121,10 +136,65 @@ contains
         in_text = text
         in_records = 0
         in_eof = .false.
+        in_eor = .false.
+        in_size = 0
         fmt_error = ''
         if (.not. allocated(rec)) allocate (character(256) :: rec)
+        if (.not. internal) then
+            if (any(eof_units(1:neof) == in_unit)) then
+                in_eof = .true.
+                in_ios = 5001
+                in_msg = 'Sequential READ or WRITE not allowed after EOF marker, possibly use REWIND or BACKSPACE'
+                return
+            end if
+            if (resume_pending()) return
+        end if
         call next_record()
+    contains
+        logical function resume_pending()
+            integer :: i
+            resume_pending = .false.
+            do i = 1, npending
+                if (pending(i)%unit == in_unit) then
+                    call put_record(pending(i)%text)
+                    col = pending(i)%col
+                    in_records = 1
+                    pending(i) = pending(npending)
+                    npending = npending - 1
+                    resume_pending = .true.
+                    return
+                end if
+            end do
+        end function resume_pending
     end subroutine in_begin
+
+    ! At the end of a non-advancing READ: keep the rest of the record.
+    subroutine in_keep()
+        if (npending == size(pending)) return
+        npending = npending + 1
+        pending(npending)%unit = in_unit
+        pending(npending)%text = rec(1:rlen)
+        pending(npending)%col = col
+    end subroutine in_keep
+
+    ! After OPEN, CLOSE, REWIND, BACKSPACE or ENDFILE: forget the kept record
+    ! and the end of file of a unit.
+    subroutine in_forget(unit)
+        integer, intent(in) :: unit
+        integer :: i
+        do i = npending, 1, -1
+            if (pending(i)%unit == unit) then
+                pending(i) = pending(npending)
+                npending = npending - 1
+            end if
+        end do
+        do i = neof, 1, -1
+            if (eof_units(i) == unit) then
+                eof_units(i) = eof_units(neof)
+                neof = neof - 1
+            end if
+        end do
+    end subroutine in_forget
 
     subroutine in_end()
         inputting = .false.
@@ -153,6 +223,10 @@ contains
                 if (ios == iostat_end) then
                     if (len(line) == 0) then
                         in_eof = .true.
+                        if (neof < size(eof_units) .and. .not. any(eof_units(1:neof) == in_unit)) then
+                            neof = neof + 1
+                            eof_units(neof) = in_unit
+                        end if
                         return
                     end if
                     exit
@@ -222,12 +296,15 @@ contains
             fmt_error = 'the edit descriptor '//f%e(at)%text//' cannot be used for input'
             return
         end if
-        ! A record shorter than the field is padded with blanks.
+        ! A record shorter than the field is padded with blanks; in
+        ! non-advancing input this is the end-of-record condition.
         if (col >= rlen) then
             field = repeat(' ', w)
         else
             field = rec(col + 1:min(col + w, rlen))//repeat(' ', max(col + w - rlen, 0))
         end if
+        in_size = in_size + max(0, min(w, rlen - col))
+        if (in_noadv .and. col + w > rlen) in_eor = .true.
         col = col + w
         hfmt = host_format(f%e(at))
         if (f%e(at)%letter == 'A' .and. f%e(at)%w < 0) hfmt = '(A'//int_text(w)//')'
@@ -938,7 +1015,9 @@ contains
                 return
             end if
             call put(e%text)
-        case (ED_X, ED_TR); col = col + e%n
+        case (ED_X, ED_TR)
+            if (inputting .and. in_noadv) in_size = in_size + max(0, min(e%n, rlen - col))
+            col = col + e%n
         case (ED_TL); col = max(col - e%n, 0)
         case (ED_T); col = e%n - 1
         case (ED_SLASH)

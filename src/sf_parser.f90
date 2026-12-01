@@ -1309,6 +1309,18 @@ contains
                     p = p + 2
                     v = parse_expr()
                     nodes(s)%c = v
+                case ('advance')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%d = v
+                case ('size')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%ival = v
+                case ('iomsg')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%op = v
                 case ('end', 'err', 'eor')
                     call error_here(upper_kw(tx(0))//'= needs a statement label, which is not supported; '// &
                                     'use IOSTAT= instead')
@@ -1379,6 +1391,10 @@ contains
                     p = p + 2
                     v = parse_expr()
                     nodes(s)%d = v
+                case ('iomsg')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%op = v
                 case ('err')
                     call error_here('ERR= needs a statement label, which is not supported; use IOSTAT= instead')
                 case default

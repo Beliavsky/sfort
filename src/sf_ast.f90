@@ -58,7 +58,8 @@ module sf_ast
     !   N_CASE: ival = 1 for CASE DEFAULT, a = N_ARGLIST of case values (expressions
     !           or N_RANGE), kids = statements.
     !   N_READ: kids = items, a = format (as for N_PRINT), b = unit or 0 for standard
-    !           input, c = IOSTAT= variable or 0.
+    !           input, c = IOSTAT= variable or 0, d = ADVANCE= expression or 0,
+    !           ival = SIZE= variable or 0, op = IOMSG= variable or 0.
     !   N_IOCTL: OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH
     !           (name = the statement's keyword); kids = N_KWARG specifiers, the
     !           unit given by position becoming UNIT=.
@@ -85,7 +86,8 @@ module sf_ast
     !   N_CALL_STMT: name = subroutine, kids = arguments (N_KWARG for keywords).
     !   N_PRINT: kids = items, a = format expression (N_STR for a literal) or 0 for
     !           list-directed output, b = unit expression or 0 for standard output,
-    !           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    !           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0,
+    !           op = IOMSG= variable or 0.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0

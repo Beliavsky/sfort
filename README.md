@@ -146,8 +146,16 @@ output of whole arrays of structures.
   `form='formatted'` and `access='sequential'`, which are the only kinds of
   file supported; `close` with `status='keep'` or `'delete'`.
 - `read (u, fmt) items` and `write (u, fmt) items` on any unit, list-directed
-  or formatted, with `iostat=`; `write (..., advance='no')` with an explicit
-  format.
+  or formatted, with `iostat=` and `iomsg=`.
+- Non-advancing I/O with an explicit format: `write (..., advance='no')`, and
+  `read (u, '(a)', advance='no', size=n, iostat=ios) buf`, which continues in
+  the same record on the next READ of the unit. A field that runs past the
+  end of the record is the end-of-record condition (`iostat` = `iostat_eor`,
+  `is_iostat_eor`): the item gets the blank-padded field and the record ends.
+  SIZE= counts characters as gfortran does (including those skipped by `X`).
+- IOMSG= gets gfortran's message text ("End of file", "Bad integer for item
+  3 in list input", ...). Reading again after the end of a file is an error
+  (IOSTAT 5001) until REWIND or BACKSPACE, as in gfortran.
 - `inquire` by `file=` or unit, with `exist=`, `opened=`, `number=`,
   `name=`; `rewind`, `backspace`, `endfile` and `flush`, as in `rewind (u)`
   or `rewind u`. All of these take `iostat=` and `iomsg=`.
@@ -157,9 +165,9 @@ output of whole arrays of structures.
 - A function called in an output list may do I/O on another unit, such as
   writing to a log file; on the same unit it is an error.
 
-Not yet: unformatted and direct-access files, `recl=`, `pad=`, `delim=` and
-other OPEN specifiers, non-advancing input, `size=`, IOMSG= on READ and
-WRITE, specifier variables that are array elements or components.
+Not yet: unformatted, direct-access and stream files, `recl=`, `pad=`,
+`delim=` and other OPEN specifiers, `pad='no'`, specifier variables that are
+array elements or components.
 
 ### Characters
 
