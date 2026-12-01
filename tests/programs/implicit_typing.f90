@@ -6,3 +6,4 @@ program implicit_typing
   end do
   print *, n, x, kind(n), kind(x)
 end program implicit_typing
+! SFORT-OPTIONS: --implicit-typing

@@ -49,6 +49,13 @@ which is how use of uninitialized variables is caught.
 
 Arrays are separate from the banks; see below.
 
+COMPLEX values have a bank of their own (`zb`, complex(8) storage, with
+defined flags), and COMPLEX arrays store `zv` elements. As for REAL(4), a
+COMPLEX(4) value is held at double precision but rounded to single after
+every operation; the VM does each COMPLEX(4) operation in single precision
+with the host's own complex arithmetic and library, so products, quotients,
+`**` and the elemental functions give gfortran's results exactly.
+
 ## Arrays
 
 Each array has a number. The program records its bank, kind and rank, and for

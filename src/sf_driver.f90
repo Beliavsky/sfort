@@ -4,7 +4,7 @@ module sf_driver
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
     use sf_parser, only: parse_source
-    use sf_compiler, only: compile_program
+    use sf_compiler, only: compile_program, implicit_typing
     use sf_vm, only: vm_run
     implicit none
     private
@@ -34,6 +34,8 @@ contains
                 call quit(0)
             case ('--check')
                 check_only = .true.
+            case ('--implicit-typing')
+                implicit_typing = .true.
             case default
                 if (arg(1:1) == '-') then
                     write (error_unit, '(a)') 'sfort: unknown option "'//arg//'"; see --help'
@@ -60,9 +62,10 @@ contains
     end subroutine run_command_line
 
     subroutine usage()
-        write (output_unit, '(a)') 'Usage: sfort [--check] source.f90'
-        write (output_unit, '(a)') '  --check    compile only; report errors without running'
-        write (output_unit, '(a)') '  --version  print the version'
+        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] source.f90'
+        write (output_unit, '(a)') '  --check            compile only; report errors without running'
+        write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
+        write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'
     end subroutine usage
 

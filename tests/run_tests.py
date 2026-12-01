@@ -49,6 +49,13 @@ def normalize(data):
     return data.replace(b"\r\n", b"\n")
 
 
+def sfort_options(path):
+    """Options from a "! SFORT-OPTIONS: ..." comment in the test."""
+    text = open(path, encoding="utf-8").read()
+    m = re.search(r"^! SFORT-OPTIONS: (.*?)\s*$", text, re.M)
+    return m.group(1).split() if m else []
+
+
 def program_tests(args, sfort, workdir):
     failures = []
     files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
@@ -67,7 +74,7 @@ def program_tests(args, sfort, workdir):
             with open(path[:-4] + ".in", "rb") as f:
                 stdin_data = f.read()
         g_rc, g_out, _ = run([exe], workdir, stdin_data)
-        s_rc, s_out, s_err = run([sfort, name], os.path.dirname(path), stdin_data)
+        s_rc, s_out, s_err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path), stdin_data)
         if s_rc != g_rc or normalize(s_out) != normalize(g_out):
             detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
             if normalize(s_out) != normalize(g_out):
@@ -106,7 +113,7 @@ def error_tests(args, sfort):
         if not m_exit or not m_err:
             failures.append((name, "missing EXPECT-EXIT or EXPECT-STDERR comment"))
             continue
-        rc, out, err = run([sfort, name], os.path.dirname(path))
+        rc, out, err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path))
         first = normalize(err).decode(errors="replace").split("\n")[0]
         if rc != int(m_exit.group(1)) or first != m_err.group(1):
             failures.append((name, "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(

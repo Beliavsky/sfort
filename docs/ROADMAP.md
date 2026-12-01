@@ -87,6 +87,10 @@ To do:
 
 ## Done outside the milestones
 
+- COMPLEX of kinds 4 and 8: arithmetic, intrinsics, arrays and I/O.
+
+- IMPLICIT NONE by default, with `--implicit-typing` to allow implicit typing.
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

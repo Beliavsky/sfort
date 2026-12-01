@@ -16,7 +16,7 @@ module sf_listfmt
     use sf_base, only: i8, dp
     implicit none
     private
-    public :: ld_integer, ld_real, ld_logical
+    public :: ld_integer, ld_real, ld_logical, ld_complex
 
 contains
 
@@ -45,9 +45,22 @@ contains
         end if
     end function ld_logical
 
-    function ld_real(v, kind) result(s)
+    ! A COMPLEX value: (re,im) with each part as a REAL item without blanks,
+    ! right-justified in 35 (kind 4) or 53 (kind 8) columns.
+    function ld_complex(v, kind) result(s)
+        complex(dp), intent(in) :: v
+        integer, intent(in) :: kind
+        character(:), allocatable :: s
+        s = '('//trim(adjustl(ld_real(real(v, dp), kind, .true.)))//','// &
+            trim(adjustl(ld_real(aimag(v), kind, .true.)))//')'
+        s = repeat(' ', max(0, merge(53, 35, kind == 8) - len(s)))//s
+    end function ld_complex
+
+    function ld_real(v, kind, complex_part) result(s)
         real(dp), intent(in) :: v
         integer, intent(in) :: kind
+        ! A part of a COMPLEX value: gfortran gives one more digit in E form.
+        logical, intent(in), optional :: complex_part
         character(:), allocatable :: s
         integer :: digits, fixed_width, tail, total, ewidth, e, ios
         character(64) :: buf, fmt
@@ -100,6 +113,16 @@ contains
             end if
             s = pad_left(sgn//body, fixed_width)//repeat(' ', tail)
         else
+            if (present(complex_part)) then
+                if (complex_part) then
+                    write (fmt, '(a,i0,a)') '(es40.', digits, 'e4)'
+                    write (buf, fmt, iostat=ios) abs(v)
+                    buf = adjustl(buf)
+                    mant = buf(1:1)//buf(3:digits + 2)
+                    read (buf(digits + 4:), '(i5)') e
+                    digits = digits + 1
+                end if
+            end if
             write (ebuf, '(i0)') abs(e)
             ebuf = adjustl(ebuf)
             body = mant(1:1)//'.'//mant(2:digits)//'E'

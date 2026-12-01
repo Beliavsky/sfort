@@ -26,8 +26,9 @@ fpm run --profile release -- program.f90
 or run the built executable directly:
 
 ```sh
-sfort program.f90          # compile to bytecode and run
-sfort --check program.f90  # compile only, reporting errors
+sfort program.f90                    # compile to bytecode and run
+sfort --check program.f90            # compile only, reporting errors
+sfort --implicit-typing program.f90  # allow implicit typing
 ```
 
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
@@ -35,11 +36,14 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 
 ## What is supported
 
-- A main program, with or without a `program` statement, and `implicit none`.
-  Without it, the classic implicit typing rule applies (I–N integer, otherwise
-  REAL).
-- Scalar `integer`, `integer(8)`, `real`, `real(8)`, `double precision` and
-  `logical` variables, with kind selectors given by constant expressions
+- A main program, with or without a `program` statement.
+- `implicit none` is the default: every variable must be declared, and the
+  error for an undeclared one says so. `--implicit-typing` restores the
+  classic rule (I–N integer, otherwise REAL) for scopes without
+  `implicit none`.
+- Scalar `integer`, `integer(8)`, `real`, `real(8)`, `double precision`,
+  `complex`, `complex(8)`, `double complex` and `logical` variables, with
+  kind selectors given by constant expressions
   (`kind(1.0d0)`, `selected_real_kind(15)`, named constants), PARAMETER
   constants and initializers.
 - Expressions with full Fortran precedence and mixed-kind rules: arithmetic,
@@ -168,6 +172,27 @@ output of whole arrays of structures.
 Not yet: unformatted, direct-access and stream files, `recl=`, `pad=`,
 `delim=` and other OPEN specifiers, `pad='no'`, specifier variables that are
 array elements or components.
+
+### COMPLEX
+
+- `complex`, `complex(kind=8)`, `double complex`: scalars, arrays
+  (allocatable too), PARAMETERs, derived-type components, arguments and
+  results. Constants `(1.0, 2.0)` (parts must be constants; the kind is the
+  larger kind of the parts).
+- Arithmetic with the usual promotion (INTEGER and REAL operands become
+  COMPLEX of the larger kind), `**` with INTEGER, REAL or COMPLEX exponents,
+  `==` and `/=` (ordering is an error, as in gfortran). COMPLEX(4) is
+  computed in single precision, as by gfortran, so results agree to the bit.
+- `real`, `aimag`, `conjg`, `abs`, `cmplx` (default kind unless `kind=` is
+  given, as the standard says), `dble`, `int`, `dcmplx`, `dimag`, `dconjg`,
+  `sqrt`, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`,
+  `cosh`, `tanh`, `kind`, `precision`, `range`; all elemental.
+- `sum`, `product`, `dot_product` (which conjugates its first argument) and
+  `matmul` of COMPLEX arrays, and the array intrinsics that move elements.
+- List-directed output `(1.00000000,2.00000000)` exactly as gfortran lays
+  it out, formatted output with two edit descriptors per value, and
+  list-directed input of `(re, im)` (also across lines and with repeat
+  counts) and formatted input.
 
 ### Characters
 

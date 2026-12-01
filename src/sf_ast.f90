@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -27,7 +27,7 @@ module sf_ast
                                   OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
-                                  BASE_CHARACTER = 5, BASE_DERIVED = 6
+                                  BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
@@ -37,6 +37,7 @@ module sf_ast
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
+    !   N_CPLX: a COMPLEX literal (a, b): a = real part, b = imaginary part.
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
     !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments.
     !   N_KWARG: name = keyword, a = value.

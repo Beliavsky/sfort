@@ -444,6 +444,22 @@ contains
             status = LD_NULL
             return
         end if
+        if (q == '(') then
+            ! A COMPLEX value, which may continue on the next record.
+            do
+                if (col >= rlen) then
+                    call next_record()
+                    if (in_eof) return
+                    tok = tok//' '
+                    cycle
+                end if
+                q = rec(col + 1:col + 1)
+                tok = tok//q
+                col = col + 1
+                if (q == ')') exit
+            end do
+            return
+        end if
         do while (col < rlen)
             q = rec(col + 1:col + 1)
             if (q == ' ' .or. q == ',' .or. q == '/' .or. q == achar(9)) exit

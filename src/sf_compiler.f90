@@ -30,14 +30,18 @@ module sf_compiler
     use sf_base
     use sf_ast
     use sf_bytecode
-    use sf_vm, only: vm_run, ib, rb, lb, cb, arrs
+    use sf_vm, only: vm_run, ib, rb, lb, cb, zb, arrs
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program
+    public :: compile_program, implicit_typing
+
+    ! Implicit typing is off unless --implicit-typing is given: every scope
+    ! starts as if it said IMPLICIT NONE.
+    logical :: implicit_typing = .false.
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
-                          TY_DT = 7
+                          TY_DT = 7, TY_C4 = 8, TY_C8 = 9
 
     type :: val_t
         integer :: slot = 0, ty = TY_NONE
@@ -173,6 +177,8 @@ module sf_compiler
     type :: scope_t
         integer :: parent = 0
         logical :: implicit_none = .false.
+        ! Whether the source says IMPLICIT NONE (rather than sfort's default).
+        logical :: none_stated = .false.
     end type scope_t
 
     ! Enclosing DO constructs, for EXIT and CYCLE.
@@ -271,8 +277,12 @@ contains
         nscopes = nscopes + 1
         sc = nscopes
         scopes(sc)%parent = parent
-        scopes(sc)%implicit_none = .false.
-        if (parent > 0) scopes(sc)%implicit_none = scopes(parent)%implicit_none
+        scopes(sc)%implicit_none = .not. implicit_typing
+        scopes(sc)%none_stated = .false.
+        if (parent > 0) then
+            scopes(sc)%implicit_none = scopes(parent)%implicit_none
+            scopes(sc)%none_stated = scopes(parent)%none_stated
+        end if
     end function push_scope
 
     subroutine compile_main(root)
@@ -294,6 +304,7 @@ contains
             case (N_IMPLICIT_NONE)
                 if (.not. in_spec .or. seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 scopes(cur_scope)%implicit_none = .true.
+                scopes(cur_scope)%none_stated = .true.
                 seen_decl = .true.
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
@@ -353,6 +364,7 @@ contains
             case (N_IMPLICIT_NONE)
                 if (seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 scopes(sc)%implicit_none = .true.
+                scopes(sc)%none_stated = .true.
                 seen_decl = .true.
             case (N_TYPEDEF)
                 seen_decl = .true.
@@ -624,7 +636,9 @@ contains
         do k = 1, nkids(f)
             s = kid(f, k)
             select case (nodes(s)%kind)
-            case (N_IMPLICIT_NONE); scopes(sc)%implicit_none = .true.
+            case (N_IMPLICIT_NONE)
+                scopes(sc)%implicit_none = .true.
+                scopes(sc)%none_stated = .true.
             case (N_USE); call import_use(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
@@ -1007,6 +1021,7 @@ contains
             case (N_IMPLICIT_NONE)
                 if (.not. in_spec) call error('IMPLICIT NONE must come before executable statements')
                 scopes(sc)%implicit_none = .true.
+                scopes(sc)%none_stated = .true.
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 call declare(s)
@@ -1147,6 +1162,7 @@ contains
         prog%frames(fid)%rlo = prog%nr + 1
         prog%frames(fid)%llo = prog%nl + 1
         prog%frames(fid)%clo = prog%ncs + 1
+        prog%frames(fid)%zlo = prog%nz + 1
         prog%frames(fid)%alo = prog%narr + 1
         do i = 1, procs(pid)%nd
             st = procs(pid)%xstore(i)
@@ -1244,6 +1260,7 @@ contains
         prog%frames(fid)%rhi = prog%nr
         prog%frames(fid)%lhi = prog%nl
         prog%frames(fid)%chi = prog%ncs
+        prog%frames(fid)%zhi = prog%nz
         prog%frames(fid)%ahi = prog%narr
     end subroutine close_frame
 
@@ -1530,6 +1547,8 @@ contains
         case (TY_I8); s = 'INTEGER(8)'
         case (TY_R4); s = 'REAL(4)'
         case (TY_R8); s = 'REAL(8)'
+        case (TY_C4); s = 'COMPLEX(4)'
+        case (TY_C8); s = 'COMPLEX(8)'
         case (TY_L); s = 'LOGICAL'
         case (TY_STR); s = 'CHARACTER'
         case (TY_DT); s = 'derived type'
@@ -1559,15 +1578,25 @@ contains
         is_real = ty == TY_R4 .or. ty == TY_R8
     end function is_real
 
+    logical function is_complex(ty)
+        integer, intent(in) :: ty
+        is_complex = ty == TY_C4 .or. ty == TY_C8
+    end function is_complex
+
     logical function is_numeric(ty)
         integer, intent(in) :: ty
-        is_numeric = is_int(ty) .or. is_real(ty)
+        is_numeric = is_int(ty) .or. is_real(ty) .or. is_complex(ty)
     end function is_numeric
+
+    integer function complex_type(k)
+        integer, intent(in) :: k
+        complex_type = merge(TY_C8, TY_C4, k == 8)
+    end function complex_type
 
     integer function kind_of(ty)
         integer, intent(in) :: ty
         select case (ty)
-        case (TY_I8, TY_R8); kind_of = 8
+        case (TY_I8, TY_R8, TY_C8); kind_of = 8
         case (TY_STR); kind_of = 1
         case default; kind_of = 4
         end select
@@ -1579,6 +1608,8 @@ contains
             bank_of = BANK_INT
         else if (is_real(ty)) then
             bank_of = BANK_REAL
+        else if (is_complex(ty)) then
+            bank_of = BANK_COMPLEX
         else if (ty == TY_STR) then
             bank_of = BANK_CHAR
         else
@@ -1598,9 +1629,19 @@ contains
 
     ! Fortran's result type for mixed numeric operands: the "higher" of the two
     ! in the order INTEGER(4) < INTEGER(8) < REAL(4) < REAL(8).
+    ! With a COMPLEX operand the result is COMPLEX, of the larger kind of the
+    ! REAL or COMPLEX operands.
     integer function common_type(t1, t2)
         integer, intent(in) :: t1, t2
-        common_type = max(t1, t2)
+        integer :: k
+        if (is_complex(t1) .or. is_complex(t2)) then
+            k = 4
+            if (.not. is_int(t1)) k = max(k, kind_of(t1))
+            if (.not. is_int(t2)) k = max(k, kind_of(t2))
+            common_type = complex_type(k)
+        else
+            common_type = max(t1, t2)
+        end if
     end function common_type
 
     function temp(ty) result(v)
@@ -1610,7 +1651,7 @@ contains
         v%slot = new_slot(bank_of(ty), '', .false.)
     end function temp
 
-    function convert(v, ty) result(r)
+    recursive function convert(v, ty) result(r)
         type(val_t), intent(in) :: v
         integer, intent(in) :: ty
         type(val_t) :: r
@@ -1621,6 +1662,24 @@ contains
         end if
         if (.not. is_numeric(v%ty) .or. .not. is_numeric(ty)) &
             call error('cannot convert '//type_name(v%ty)//' to '//type_name(ty))
+        if (is_complex(ty)) then
+            r = temp(ty)
+            if (is_complex(v%ty)) then
+                pc = emit(OP_ZCVT_Z, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+            else if (is_int(v%ty)) then
+                pc = emit(OP_ZCVT_I, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+            else
+                pc = emit(OP_ZCMPLX, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+            end if
+            return
+        end if
+        if (is_complex(v%ty)) then
+            ! The real part, then as for a REAL value.
+            r = temp(real_type(kind_of(v%ty)))
+            pc = emit(OP_ZREAL, r%slot, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
+            r = convert(r, ty)
+            return
+        end if
         if (is_int(v%ty) .and. is_int(ty)) then
             if (ty == TY_I8) then
                 r = val_t(v%slot, TY_I8)      ! same bank, value already exact
@@ -1682,13 +1741,21 @@ contains
         syms(id)%is_global = in_module .and. cur_proc == 0
     end function add_symbol
 
+    ! For an undeclared name when IMPLICIT NONE is only sfort's default.
+    function implicit_hint() result(s)
+        character(:), allocatable :: s
+        s = ''
+        if (.not. scopes(cur_scope)%none_stated) &
+            s = ' (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing)'
+    end function implicit_hint
+
     ! Resolve a variable reference, applying implicit typing when allowed.
     integer function variable(name) result(id)
         character(*), intent(in) :: name
         integer :: ty, saved
         id = lookup(name)
         if (id > 0) return
-        if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//name//'"'//private_hint(name))
+        if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//name//'"'//private_hint(name)//implicit_hint())
         if (const_mode) call error('"'//name//'" is not a named constant')
         ty = implicit_type(name)
         ! Implicitly typed variables belong to the program unit, not to an inner scope.
@@ -1736,7 +1803,7 @@ contains
         end if
         base = nodes(s)%op
         select case (base)
-        case (BASE_DOUBLE); k = 8
+        case (BASE_DOUBLE, BASE_DCOMPLEX); k = 8
         case (BASE_CHARACTER); k = 1
         case default; k = 4
         end select
@@ -1752,6 +1819,9 @@ contains
         case (BASE_REAL, BASE_DOUBLE)
             if (k /= 4 .and. k /= 8) call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
             ty = real_type(k)
+        case (BASE_COMPLEX, BASE_DCOMPLEX)
+            if (k /= 4 .and. k /= 8) call error('COMPLEX kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            ty = complex_type(k)
         case default
             if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
             ty = TY_L
@@ -2016,6 +2086,7 @@ contains
         select case (bank_of(ty))
         case (BANK_INT); prog%arrays(arr)%iv = arrs(arr)%iv(1:n)
         case (BANK_REAL); prog%arrays(arr)%rv = arrs(arr)%rv(1:n)
+        case (BANK_COMPLEX); prog%arrays(arr)%zv = arrs(arr)%zv(1:n)
         case (BANK_CHAR)
             prog%arrays(arr)%sv = arrs(arr)%sv(1:n)
             ! len=*: the elements' length is that of the initializer.
@@ -2061,6 +2132,8 @@ contains
             slot = new_slot(BANK_INT, name, .true., ival=ib(v%slot))
         case (BANK_REAL)
             slot = new_slot(BANK_REAL, name, .true., rval=rb(v%slot))
+        case (BANK_COMPLEX)
+            slot = new_slot(BANK_COMPLEX, name, .true., zval=zb(v%slot))
         case (BANK_CHAR)
             slot = new_slot(BANK_CHAR, name, .true., sval=cb(v%slot)%s)
         case default
@@ -2105,7 +2178,11 @@ contains
         integer, intent(in) :: ty
         type(val_t) :: v
         v%ty = ty
-        v%slot = new_slot(BANK_REAL, '', .true., rval=value)
+        if (is_complex(ty)) then
+            v%slot = new_slot(BANK_COMPLEX, '', .true., zval=cmplx(value, 0.0_dp, dp))
+        else
+            v%slot = new_slot(BANK_REAL, '', .true., rval=value)
+        end if
     end function constant_real
 
     ! ------------------------------------------------------------ statements
@@ -2240,6 +2317,7 @@ contains
         select case (bank_of(syms(id)%ty))
         case (BANK_INT); pc = emit(OP_MOVI, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_REAL); pc = emit(OP_MOVR, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
+        case (BANK_COMPLEX); pc = emit(OP_MOVZ, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_CHAR)
             pc = emit(OP_CSET, syms(id)%slot, v%slot, merge(0, 1, syms(id)%cdeferred), 0, 0, at_line, at_col)
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
@@ -2561,6 +2639,7 @@ contains
                 select case (bank_of(lf%ty))
                 case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), 1, int(n))
                 case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), 1, int(n))
+                case (BANK_COMPLEX); prog%arrays(arr)%zv = spread(prog%zinit(lf%init_slot), 1, int(n))
                 case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), 1, int(n))
                 case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), 1, int(n))
                 end select
@@ -2580,6 +2659,7 @@ contains
         select case (bank_of(ty))
         case (BANK_INT); prog%iinit(slot) = prog%iinit(from); prog%idef(slot) = .true.
         case (BANK_REAL); prog%rinit(slot) = prog%rinit(from); prog%rdef(slot) = .true.
+        case (BANK_COMPLEX); prog%zinit(slot) = prog%zinit(from); prog%zdef(slot) = .true.
         case (BANK_CHAR); prog%cinit(slot)%s = prog%cinit(from)%s; prog%cdef(slot) = .true.
         case default; prog%linit(slot) = prog%linit(from); prog%ldef(slot) = .true.
         end select
@@ -4432,6 +4512,7 @@ contains
         case (TY_I4, TY_I8); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_L); pc = emit(OP_READ_LOG, slot, 0, 0, 0, 0, at_line, at_col)
+        case (TY_C4, TY_C8); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case default; pc = emit(OP_READ_CHAR, slot, 0, merge(0, 1, deferred), 0, 0, at_line, at_col)
         end select
     end subroutine emit_read
@@ -4483,6 +4564,8 @@ contains
                     pc = emit(OP_PRINT_INT, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_R4, TY_R8)
                     pc = emit(OP_PRINT_REAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
+                case (TY_C4, TY_C8)
+                    pc = emit(OP_PRINT_COMPLEX, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_L)
                     pc = emit(OP_PRINT_LOGICAL, 0, v%slot, 0, 0, 0, at_line, at_col)
                 case (TY_STR)
@@ -4537,6 +4620,8 @@ contains
             v = int_literal(n)
         case (N_REAL)
             v = real_literal(n)
+        case (N_CPLX)
+            v = complex_literal(n)
         case (N_LOGIC)
             v%ty = TY_L
             v%slot = new_slot(BANK_LOGICAL, '', .true., lval=nodes(n)%ival == 1)
@@ -4748,6 +4833,8 @@ contains
             v = temp(x%ty)
             if (is_int(x%ty)) then
                 pc = emit(OP_INEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            else if (is_complex(x%ty)) then
+                pc = emit(OP_ZNEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
             else
                 pc = emit(OP_RNEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
             end if
@@ -4833,6 +4920,12 @@ contains
             x = convert(x, t)
             y = convert(y, t)
             v = temp(TY_L)
+            if (is_complex(t)) then
+                if (op /= OP_EQ .and. op /= OP_NE) &
+                    call error('COMPLEX values cannot be compared with '//op_symbol(op)//'; only == and /= apply')
+                pc = emit(merge(OP_ZEQ, OP_ZNE, op == OP_EQ), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                return
+            end if
             pc = emit(compare_op(op, is_int(t)), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
         case (OP_POW)
             v = gen_power(x, y)
@@ -4840,6 +4933,41 @@ contains
             v = arith_vals(op, x, y)
         end select
     end function gen_binary
+
+    ! (re, im): the parts are INTEGER or REAL; the kind is the larger REAL kind.
+    recursive function complex_literal(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v, x, y
+        integer :: k, pc
+        if (.not. is_const_part(nodes(n)%a) .or. .not. is_const_part(nodes(n)%b)) &
+            call error_at(n, 'the parts of a COMPLEX constant (re, im) must be constants; use CMPLX(x, y) '// &
+                          'for other values')
+        x = gen_expr(nodes(n)%a)
+        y = gen_expr(nodes(n)%b)
+        call locate(n)
+        if (.not. (is_int(x%ty) .or. is_real(x%ty)) .or. .not. (is_int(y%ty) .or. is_real(y%ty))) &
+            call error('the parts of a COMPLEX constant must be INTEGER or REAL')
+        k = 4
+        if (is_real(x%ty)) k = max(k, kind_of(x%ty))
+        if (is_real(y%ty)) k = max(k, kind_of(y%ty))
+        x = convert(x, real_type(k))
+        y = convert(y, real_type(k))
+        v = temp(complex_type(k))
+        pc = emit(OP_ZCMPLX, v%slot, x%slot, y%slot, 0, k, at_line, at_col)
+    end function complex_literal
+
+    ! A literal or named constant, possibly signed.
+    recursive logical function is_const_part(n) result(yes)
+        integer, intent(in) :: n
+        select case (nodes(n)%kind)
+        case (N_REAL)
+            yes = .true.
+        case (N_UNARY)
+            yes = nodes(n)%op /= OP_NOT .and. is_const_part(nodes(n)%a)
+        case default
+            yes = is_const_scalar(n)
+        end select
+    end function is_const_part
 
     ! x op y for numeric values and op one of + - * /.
     function arith_vals(op, x0, y0) result(v)
@@ -4854,8 +4982,23 @@ contains
         x = convert(x0, t)
         y = convert(y0, t)
         v = temp(t)
-        pc = emit(arith_op(op, is_int(t)), v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+        pc = emit(arith_code(op, t), v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
     end function arith_vals
+
+    ! The instruction for x op y with operands of type t.
+    integer function arith_code(op, t) result(code)
+        integer, intent(in) :: op, t
+        if (is_complex(t)) then
+            select case (op)
+            case (OP_ADD); code = OP_ZADD
+            case (OP_SUB); code = OP_ZSUB
+            case (OP_MUL); code = OP_ZMUL
+            case default; code = OP_ZDIV
+            end select
+        else
+            code = arith_op(op, is_int(t))
+        end if
+    end function arith_code
 
     integer function compare_op(op, int_operands) result(code)
         integer, intent(in) :: op
@@ -4900,6 +5043,15 @@ contains
         else if (is_real(x%ty) .and. is_int(y%ty)) then
             v = temp(x%ty)
             pc = emit(OP_RPOWI, v%slot, x%slot, y%slot, kind_of(y%ty), kind_of(x%ty), at_line, at_col)
+        else if (is_complex(x%ty) .and. is_int(y%ty)) then
+            v = temp(x%ty)
+            pc = emit(OP_ZPOWI, v%slot, x%slot, y%slot, kind_of(y%ty), kind_of(x%ty), at_line, at_col)
+        else if (is_complex(x%ty) .or. is_complex(y%ty)) then
+            t = common_type(x%ty, y%ty)
+            x = convert(x, t)
+            y = convert(y, t)
+            v = temp(t)
+            pc = emit(OP_ZPOW, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
         else
             t = common_type(x%ty, y%ty)
             x = convert(x, t)
@@ -4917,7 +5069,8 @@ contains
               'sinh', 'cosh', 'tanh', 'aint', 'anint', 'mod', 'modulo', 'sign', 'dim', 'min', 'max', &
               'int', 'nint', 'floor', 'ceiling', 'real', 'dble', 'float', 'sngl', &
               'len_trim', 'adjustl', 'adjustr', 'index', 'scan', 'verify', 'achar', 'char', 'iachar', &
-              'ichar', 'lge', 'lgt', 'lle', 'llt', 'merge')
+              'ichar', 'lge', 'lgt', 'lle', 'llt', 'merge', 'aimag', 'conjg', 'cmplx', 'dimag', 'dconjg', &
+              'dcmplx')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -5299,6 +5452,7 @@ contains
         select case (bank_of(ty))
         case (BANK_INT); mov_op = OP_MOVI
         case (BANK_REAL); mov_op = OP_MOVR
+        case (BANK_COMPLEX); mov_op = OP_MOVZ
         case (BANK_CHAR); mov_op = OP_CMOV
         case default; mov_op = OP_MOVL
         end select
@@ -5622,7 +5776,7 @@ contains
     integer function base_type(base, kexpr) result(ty)
         integer, intent(in) :: base, kexpr
         integer :: k
-        k = merge(8, 4, base == BASE_DOUBLE)
+        k = merge(8, 4, base == BASE_DOUBLE .or. base == BASE_DCOMPLEX)
         if (base == BASE_CHARACTER) k = 1
         if (kexpr /= 0) k = int(const_int(kexpr))
         select case (base)
@@ -5635,6 +5789,9 @@ contains
         case (BASE_REAL, BASE_DOUBLE)
             if (k /= 4 .and. k /= 8) call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
             ty = real_type(k)
+        case (BASE_COMPLEX, BASE_DCOMPLEX)
+            if (k /= 4 .and. k /= 8) call error('COMPLEX kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            ty = complex_type(k)
         case default
             if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
             ty = TY_L
@@ -5729,7 +5886,7 @@ contains
                 vty = syms(id)%ty
                 if (syms(id)%is_param) call error('PARAMETER "'//vname//'" cannot be an implied-DO variable')
             else
-                if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//vname//'"')
+                if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//vname//'"'//implicit_hint())
                 vty = implicit_type(vname)
             end if
         end if
@@ -6056,7 +6213,7 @@ contains
             if (.not. is_numeric(e%ty)) &
                 call error('the argument of '//upper(name)//' must be numeric, not '//type_name(e%ty))
             acc = temp(e%ty)
-            pc = emit(arith_op(merge(OP_ADD, OP_MUL, name == 'sum'), is_int(e%ty)), acc%slot, acc%slot, e%slot, 0, &
+            pc = emit(arith_code(merge(OP_ADD, OP_MUL, name == 'sum'), e%ty), acc%slot, acc%slot, e%slot, 0, &
                       kind_of(e%ty), at_line, at_col)
             if (is_int(e%ty)) then
                 z = constant_int(merge(0_i8, 1_i8, name == 'sum'), e%ty)
@@ -6064,8 +6221,8 @@ contains
                 z = constant_real(merge(0.0_dp, 1.0_dp, name == 'sum'), e%ty)
             end if
         case ('maxval', 'minval')
-            if (.not. is_numeric(e%ty)) &
-                call error('the argument of '//upper(name)//' must be numeric, not '//type_name(e%ty))
+            if (.not. is_numeric(e%ty) .or. is_complex(e%ty)) &
+                call error('the argument of '//upper(name)//' must be INTEGER or REAL, not '//type_name(e%ty))
             acc = temp(e%ty)
             c = temp(TY_L)
             pc = emit(compare_op(merge(OP_GT, OP_LT, name == 'maxval'), is_int(e%ty)), c%slot, e%slot, acc%slot, 0, 0, &
@@ -6261,9 +6418,14 @@ contains
         else
             if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &
                 call error('the arguments of DOT_PRODUCT must both be numeric or both LOGICAL')
+            if (is_complex(x%ty)) then
+                p = temp(x%ty)
+                pc = emit(OP_ZCONJG, p%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+                x = p
+            end if
             p = arith_vals(OP_MUL, x, y)
             acc = temp(p%ty)
-            pc = emit(arith_op(OP_ADD, is_int(p%ty)), acc%slot, acc%slot, p%slot, 0, kind_of(p%ty), at_line, at_col)
+            pc = emit(arith_code(OP_ADD, p%ty), acc%slot, acc%slot, p%slot, 0, kind_of(p%ty), at_line, at_col)
             if (is_int(p%ty)) then
                 z = constant_int(0_i8, p%ty)
             else
@@ -6697,19 +6859,86 @@ contains
                 kind_node = args(2)
                 nargs = 1
             end if
+        case ('cmplx')
+            if (nargs == 3 .and. kind_node == 0) then
+                kind_node = args(3)
+                nargs = 2
+            end if
         end select
 
         select case (name)
         case ('abs')
             call want_args(1)
             x = numeric_arg(1)
+            if (is_complex(x%ty)) then
+                v = temp(real_type(kind_of(x%ty)))
+                pc = emit(OP_ZABS, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            else
+                v = temp(x%ty)
+                pc = emit(merge(OP_IABS, OP_RABS, is_int(x%ty)), v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            end if
+
+        case ('aimag', 'dimag')
+            call want_args(1)
+            x = complex_arg(1)
+            if (name == 'dimag' .and. x%ty /= TY_C8) call error('the argument of DIMAG must be COMPLEX(8)')
+            v = temp(real_type(kind_of(x%ty)))
+            pc = emit(OP_ZIMAG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+
+        case ('conjg', 'dconjg')
+            call want_args(1)
+            x = complex_arg(1)
+            if (name == 'dconjg' .and. x%ty /= TY_C8) call error('the argument of DCONJG must be COMPLEX(8)')
             v = temp(x%ty)
-            pc = emit(merge(OP_IABS, OP_RABS, is_int(x%ty)), v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            pc = emit(OP_ZCONJG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+
+        case ('cmplx', 'dcmplx')
+            ! The default kind, not that of the arguments, unless KIND= is given.
+            if (nargs < 1 .or. nargs > 2) call error(upper(name)//' requires 1 or 2 arguments')
+            k = 4
+            if (name == 'dcmplx') then
+                if (kind_node /= 0) call error('KIND= is not valid for DCMPLX')
+                k = 8
+            end if
+            if (kind_node /= 0) k = supported_kind('COMPLEX')
+            x = numeric_arg(1)
+            if (nargs == 2) then
+                y = numeric_arg(2)
+                if (is_complex(x%ty) .or. is_complex(y%ty)) &
+                    call error('with two arguments, the arguments of '//upper(name)//' must be INTEGER or REAL')
+                x = convert(x, real_type(k))
+                y = convert(y, real_type(k))
+                v = temp(complex_type(k))
+                pc = emit(OP_ZCMPLX, v%slot, x%slot, y%slot, 0, k, at_line, at_col)
+            else
+                v = convert(x, complex_type(k))
+            end if
 
         case ('sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', &
               'aint', 'anint', 'atan')
             if (name == 'atan' .and. nargs == 2) then
                 v = real_pair(OP_RATAN2)
+            else if (is_complex(arg_type(args(1))) .and. name /= 'log10' .and. name /= 'aint' .and. &
+                     name /= 'anint') then
+                call want_args(1)
+                if (kind_node /= 0) call error('KIND= is not valid for '//upper(name))
+                x = complex_arg(1)
+                select case (name)
+                case ('sqrt'); f = F_SQRT
+                case ('exp'); f = F_EXP
+                case ('log'); f = F_LOG
+                case ('sin'); f = F_SIN
+                case ('cos'); f = F_COS
+                case ('tan'); f = F_TAN
+                case ('asin'); f = F_ASIN
+                case ('acos'); f = F_ACOS
+                case ('atan'); f = F_ATAN
+                case ('sinh'); f = F_SINH
+                case ('cosh'); f = F_COSH
+                case default; f = F_TANH
+                end select
+                v = temp(x%ty)
+                pc = emit(OP_ZFUNC, v%slot, x%slot, 0, f, kind_of(x%ty), at_line, at_col)
             else
                 call want_args(1)
                 if (kind_node /= 0 .and. name /= 'aint' .and. name /= 'anint') &
@@ -6747,6 +6976,8 @@ contains
             call want_args(2)
             x = numeric_arg(1)
             y = numeric_arg(2)
+            if (is_complex(x%ty) .or. is_complex(y%ty)) &
+                call error('the arguments of '//upper(name)//' cannot be COMPLEX')
             if (is_int(x%ty) .neqv. is_int(y%ty)) &
                 call error('the arguments of '//upper(name)//' must have the same type')
             t = common_type(x%ty, y%ty)
@@ -6764,6 +6995,7 @@ contains
         case ('min', 'max')
             if (nargs < 2) call error(upper(name)//' requires at least two arguments')
             v = numeric_arg(1)
+            if (is_complex(v%ty)) call error('the arguments of '//upper(name)//' cannot be COMPLEX')
             do i = 2, nargs
                 y = numeric_arg(i)
                 if (y%ty /= v%ty) call error('the arguments of '//upper(name)//' must have the same type and kind')
@@ -6783,6 +7015,11 @@ contains
             if (kind_node /= 0) k = supported_kind('INTEGER')
             x = numeric_arg(1)
             if (name /= 'int' .and. .not. is_real(x%ty)) call error('the argument of '//upper(name)//' must be REAL')
+            if (is_complex(x%ty)) then
+                y = temp(real_type(kind_of(x%ty)))
+                pc = emit(OP_ZREAL, y%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+                x = y
+            end if
             if (is_int(x%ty)) then
                 v = convert(x, int_type(k))
             else
@@ -6808,6 +7045,7 @@ contains
                 k = supported_kind('REAL')
             end if
             x = numeric_arg(1)
+            if (is_complex(x%ty) .and. name == 'real' .and. kind_node == 0) k = kind_of(x%ty)
             v = convert(x, real_type(k))
 
         case ('huge', 'tiny', 'epsilon', 'kind', 'digits', 'precision', 'range', 'radix', 'bit_size')
@@ -6849,6 +7087,15 @@ contains
             if (.not. is_numeric(r%ty)) &
                 call error('the arguments of '//upper(name)//' must be numeric, not '//type_name(r%ty))
         end function numeric_arg
+
+        recursive function complex_arg(i) result(r)
+            integer, intent(in) :: i
+            type(val_t) :: r
+            r = gen_expr(args(i))
+            call locate(n)
+            if (.not. is_complex(r%ty)) &
+                call error('the argument of '//upper(name)//' must be COMPLEX, not '//type_name(r%ty))
+        end function complex_arg
 
         recursive function real_arg(i) result(r)
             integer, intent(in) :: i
@@ -7084,7 +7331,7 @@ contains
         t = v%ty
     end function arg_type
 
-    function inquiry(name, t) result(v)
+    recursive function inquiry(name, t) result(v)
         character(*), intent(in) :: name
         integer, intent(in) :: t
         type(val_t) :: v
@@ -7097,6 +7344,12 @@ contains
             return
         end if
         if (.not. is_numeric(t)) call error('the argument of '//upper(name)//' must be numeric')
+        if (is_complex(t)) then
+            if (name /= 'precision' .and. name /= 'range' .and. name /= 'radix') &
+                call error('the argument of '//upper(name)//' cannot be COMPLEX')
+            v = inquiry(name, real_type(kind_of(t)))
+            return
+        end if
         select case (name)
         case ('huge')
             select case (t)

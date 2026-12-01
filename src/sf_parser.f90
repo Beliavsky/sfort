@@ -124,26 +124,32 @@ contains
                 is_sub = .true.
                 p = p + 1
                 exit
-            case ('integer', 'real', 'logical', 'double', 'doubleprecision')
+            case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'complex', 'doublecomplex')
                 if (base /= 0) call error_here('the function type is given twice')
                 select case (tx(0))
                 case ('integer'); base = BASE_INTEGER
                 case ('real'); base = BASE_REAL
                 case ('logical'); base = BASE_LOGICAL
+                case ('complex'); base = BASE_COMPLEX
+                case ('doublecomplex'); base = BASE_DCOMPLEX
                 case default; base = BASE_DOUBLE
                 end select
                 if (is_word(0, 'double')) then
                     p = p + 1
-                    if (.not. is_word(0, 'precision')) call error_here('expected PRECISION after DOUBLE')
+                    if (is_word(0, 'complex')) then
+                        base = BASE_DCOMPLEX
+                    else if (.not. is_word(0, 'precision')) then
+                        call error_here('expected PRECISION or COMPLEX after DOUBLE')
+                    end if
                 end if
                 p = p + 1
-                if (base /= BASE_DOUBLE .and. is_op(0, '(')) then
+                if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX .and. is_op(0, '(')) then
                     p = p + 1
                     if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
                     kexpr = parse_expr()
                     call expect_op(')')
                 end if
-            case ('character', 'complex', 'type', 'class')
+            case ('character', 'type', 'class')
                 call error_here(upper_kw(tx(0))//' functions are not supported yet')
             case ('function')
                 p = p + 1
@@ -475,7 +481,7 @@ contains
             p = p + 1
             call expect_eos()
             s = new_node(N_IMPLICIT_NONE, line, col)
-        case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'character')
+        case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'character', 'complex', 'doublecomplex')
             s = parse_declaration()
         case ('type')
             if (is_op(1, '(')) then
@@ -483,7 +489,7 @@ contains
             else
                 s = parse_type_def()
             end if
-        case ('complex', 'class')
+        case ('class')
             call error_here(upper_kw(kw)//' declarations are not supported yet')
         case ('if')
             s = parse_if()
@@ -818,6 +824,8 @@ contains
         case ('logical'); base = BASE_LOGICAL
         case ('character'); base = BASE_CHARACTER
         case ('type'); base = BASE_DERIVED
+        case ('complex'); base = BASE_COMPLEX
+        case ('doublecomplex'); base = BASE_DCOMPLEX
         case default; base = BASE_DOUBLE
         end select
         tname = ''
@@ -830,7 +838,11 @@ contains
         end if
         if (is_word(0, 'double')) then
             p = p + 1
-            if (.not. is_word(0, 'precision')) call error_here('expected PRECISION after DOUBLE')
+            if (is_word(0, 'complex')) then
+                base = BASE_DCOMPLEX
+            else if (.not. is_word(0, 'precision')) then
+                call error_here('expected PRECISION or COMPLEX after DOUBLE')
+            end if
         end if
         p = p + 1
         len_expr = 0
@@ -839,7 +851,7 @@ contains
             call parse_char_selector(kind_expr, len_expr, len_flags)
         else if (base == BASE_DERIVED) then
             continue
-        else if (base /= BASE_DOUBLE) then
+        else if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX) then
             if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
             if (is_op(0, '(')) then
                 p = p + 1
@@ -1131,7 +1143,8 @@ contains
             if (.not. is_op(1, '=')) then
                 select case (tx(0))
                 case ('if', 'do', 'end', 'enddo', 'endif', 'else', 'elseif', 'program', 'endprogram', &
-                      'integer', 'real', 'logical', 'double', 'doubleprecision', 'implicit')
+                      'integer', 'real', 'logical', 'double', 'doubleprecision', 'implicit', 'complex', &
+                      'doublecomplex')
                     call error_here('this statement cannot follow a logical IF')
                 end select
             end if
@@ -1679,6 +1692,7 @@ contains
 
     recursive integer function parse_primary() result(e)
         integer :: l, c, sub, r
+        integer :: save_p, re, im
         l = cur_line(); c = cur_col()
         select case (tk(0))
         case (T_INT)
@@ -1732,7 +1746,24 @@ contains
                 p = p + 1
                 e = parse_expr()
                 if (is_op(0, ',')) then
-                    e = parse_implied_do(e, l, c)
+                    ! (re, im) is a COMPLEX literal; otherwise an implied DO.
+                    save_p = p
+                    p = p + 1
+                    im = 0
+                    if (.not. (tk(0) == T_NAME .and. is_op(1, '='))) then
+                        im = parse_expr()
+                        if (.not. is_op(0, ')')) im = 0
+                    end if
+                    if (im /= 0) then
+                        p = p + 1
+                        re = e
+                        e = new_node(N_CPLX, l, c)
+                        nodes(e)%a = re
+                        nodes(e)%b = im
+                    else
+                        p = save_p
+                        e = parse_implied_do(e, l, c)
+                    end if
                 else
                     call expect_op(')')
                 end if
@@ -1837,14 +1868,14 @@ contains
         if (tk(0) == T_NAME) then
             j = -1
             select case (tx(0))
-            case ('integer', 'real', 'logical', 'doubleprecision', 'character')
+            case ('integer', 'real', 'logical', 'doubleprecision', 'character', 'complex', 'doublecomplex')
                 if (is_op(1, '::')) then
                     j = 1
                 else if (is_op(1, '(')) then
                     if (is_op(after_parens(1), '::')) j = after_parens(1)
                 end if
             case ('double')
-                if (is_word(1, 'precision') .and. is_op(2, '::')) j = 2
+                if ((is_word(1, 'precision') .or. is_word(1, 'complex')) .and. is_op(2, '::')) j = 2
             end select
             if (j > 0) then
                 select case (tx(0))
@@ -1852,7 +1883,11 @@ contains
                 case ('real'); nodes(e)%op = BASE_REAL
                 case ('logical'); nodes(e)%op = BASE_LOGICAL
                 case ('character'); nodes(e)%op = BASE_CHARACTER
-                case default; nodes(e)%op = BASE_DOUBLE
+                case ('complex'); nodes(e)%op = BASE_COMPLEX
+                case ('doublecomplex'); nodes(e)%op = BASE_DCOMPLEX
+                case default
+                    nodes(e)%op = BASE_DOUBLE
+                    if (is_word(1, 'complex')) nodes(e)%op = BASE_DCOMPLEX
                 end select
                 if (nodes(e)%op == BASE_CHARACTER) then
                     p = p + 1

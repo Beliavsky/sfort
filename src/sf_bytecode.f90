@@ -19,9 +19,9 @@ module sf_bytecode
     public :: frame_t, new_frame
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
               new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
-              BANK_CHAR, MAX_RANK
+              BANK_CHAR, BANK_COMPLEX, MAX_RANK
 
-    integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3, BANK_CHAR = 4
+    integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3, BANK_CHAR = 4, BANK_COMPLEX = 5
     integer, parameter :: MAX_RANK = 15
 
     ! Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
@@ -42,7 +42,7 @@ module sf_bytecode
         OP_LNOT = 100, OP_LEQV = 101, OP_LNEQV = 102, &
         OP_DO_TRIP = 110, OP_DO_TEST = 111, OP_DO_NEXT = 112, &
         OP_PRINT_BEGIN = 120, OP_PRINT_INT = 121, OP_PRINT_REAL = 122, OP_PRINT_LOGICAL = 123, &
-        OP_PRINT_STR = 124, OP_PRINT_END = 125, OP_PRINT_ARRAY = 126, &
+        OP_PRINT_STR = 124, OP_PRINT_END = 125, OP_PRINT_ARRAY = 126, OP_PRINT_COMPLEX = 127, &
         OP_STOP = 130, OP_CALL_INTRINSIC = 140, &
         ! arrays: allocation and shape
         OP_ADIM = 150, OP_ALLOC = 151, OP_DEALLOC = 152, OP_ALLOCATED = 153, &
@@ -73,6 +73,13 @@ module sf_bytecode
         ! input
         OP_READ_BEGIN = 230, OP_READ_INT = 231, OP_READ_REAL = 232, OP_READ_LOG = 233, &
         OP_READ_CHAR = 234, OP_READ_ARRAY = 235, OP_READ_END = 236, OP_READ_OPTS = 237, OP_WRITE_OPTS = 238, &
+        OP_READ_COMPLEX = 239, &
+        ! COMPLEX (k = kind): arithmetic, comparison, construction from REAL
+        ! parts (OP_ZCMPLX: a = real part, b = imaginary part or 0), conversion
+        ! from INTEGER and between kinds, parts, ABS, CONJG, functions (c = F_)
+        OP_ZADD = 250, OP_ZSUB = 251, OP_ZMUL = 252, OP_ZDIV = 253, OP_ZPOW = 254, OP_ZPOWI = 255, &
+        OP_ZNEG = 256, OP_ZEQ = 257, OP_ZNE = 258, OP_ZCMPLX = 259, OP_ZCVT_I = 260, OP_ZCVT_Z = 261, &
+        OP_ZREAL = 262, OP_ZIMAG = 263, OP_ZABS = 264, OP_ZCONJG = 265, OP_ZFUNC = 266, OP_MOVZ = 267, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -122,6 +129,7 @@ module sf_bytecode
         real(dp), allocatable :: rv(:)
         logical, allocatable :: lv(:)
         type(string_t), allocatable :: sv(:)
+        complex(dp), allocatable :: zv(:)
     end type array_meta_t
 
     type :: string_t
@@ -132,6 +140,7 @@ module sf_bytecode
     ! it uses (index ranges lo:hi), saved and restored around a recursive call.
     type :: frame_t
         integer :: ilo = 1, ihi = 0, rlo = 1, rhi = 0, llo = 1, lhi = 0, clo = 1, chi = 0, alo = 1, ahi = 0
+        integer :: zlo = 1, zhi = 0
     end type frame_t
 
     type :: program_t
@@ -146,6 +155,11 @@ module sf_bytecode
         logical, allocatable :: idef(:), rdef(:), ldef(:), cdef(:)
         ! Variable name of each slot, '' for constants and temporaries.
         type(string_t), allocatable :: iname(:), rname(:), lname(:), cname(:)
+        ! The COMPLEX bank.
+        integer :: nz = 0
+        complex(dp), allocatable :: zinit(:)
+        logical, allocatable :: zdef(:)
+        type(string_t), allocatable :: zname(:)
         type(string_t), allocatable :: strings(:)
         integer :: ns = 0
         type(array_meta_t), allocatable :: arrays(:)
@@ -278,7 +292,7 @@ contains
     end function new_array
 
     ! Allocate a slot in a bank. Constants pass defined = .true. with a value.
-    integer function new_slot(bank, name, defined, ival, rval, lval, sval) result(slot)
+    integer function new_slot(bank, name, defined, ival, rval, lval, sval, zval) result(slot)
         integer, intent(in) :: bank
         character(*), intent(in) :: name
         logical, intent(in) :: defined
@@ -286,8 +300,24 @@ contains
         real(dp), intent(in), optional :: rval
         logical, intent(in), optional :: lval
         character(*), intent(in), optional :: sval
+        complex(dp), intent(in), optional :: zval
         type(string_t), allocatable :: stmp(:)
+        complex(dp), allocatable :: ztmp(:)
         select case (bank)
+        case (BANK_COMPLEX)
+            if (.not. allocated(prog%zinit)) allocate (prog%zinit(16))
+            if (prog%nz == size(prog%zinit)) then
+                allocate (ztmp(2*size(prog%zinit)))
+                ztmp(1:prog%nz) = prog%zinit(1:prog%nz)
+                call move_alloc(ztmp, prog%zinit)
+            end if
+            call reserve_meta(prog%nz, prog%zdef, prog%zname)
+            prog%nz = prog%nz + 1
+            slot = prog%nz
+            prog%zinit(slot) = 0
+            if (present(zval)) prog%zinit(slot) = zval
+            prog%zdef(slot) = defined
+            prog%zname(slot)%s = name
         case (BANK_CHAR)
             if (.not. allocated(prog%cinit)) allocate (prog%cinit(64))
             if (prog%ncs == size(prog%cinit)) then

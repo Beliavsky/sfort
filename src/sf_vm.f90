@@ -28,7 +28,7 @@ module sf_vm
                          in_forget
     implicit none
     private
-    public :: vm_run, ib, rb, lb, cb, arrs, arr_t
+    public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t
 
     type :: arr_t
         integer :: bank = 0, kind = 0, rank = 0
@@ -39,6 +39,7 @@ module sf_vm
         real(dp), pointer, contiguous :: rv(:) => null()
         logical, pointer, contiguous :: lv(:) => null()
         type(string_t), pointer, contiguous :: sv(:) => null()
+        complex(dp), pointer, contiguous :: zv(:) => null()
         ! CHARACTER: the length of every element, or -1 when each keeps its own.
         integer :: clen = -1
         ! def(i) for element i while some element is undefined (ndef < n).
@@ -51,7 +52,8 @@ module sf_vm
     real(dp), allocatable :: rb(:)
     logical, allocatable :: lb(:)
     type(string_t), allocatable :: cb(:)
-    logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:)
+    complex(dp), allocatable :: zb(:)
+    logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:), zdf(:)
 
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
     integer(i8), parameter :: MAX8 = huge(1_i8), MIN8 = -huge(1_i8) - 1_i8
@@ -110,6 +112,8 @@ module sf_vm
         real(dp), allocatable :: rv(:)
         logical, allocatable :: lv(:), idf(:), rdf(:), ldf(:), cdf(:)
         type(string_t), allocatable :: cv(:)
+        complex(dp), allocatable :: zv(:)
+        logical, allocatable :: zdf(:)
         type(arr_t), allocatable :: av(:)
     end type saved_frame_t
     type(saved_frame_t), allocatable :: fstack(:)
@@ -163,6 +167,12 @@ contains
         else
             allocate (cb(0), cdf(0))
         end if
+        if (allocated(zb)) deallocate (zb, zdf)
+        if (prog%nz > 0) then
+            zb = prog%zinit(1:prog%nz); zdf = prog%zdef(1:prog%nz)
+        else
+            allocate (zb(0), zdf(0))
+        end if
 
         call init_arrays(const_eval)
         if (.not. allocated(call_stack)) allocate (call_stack(256))
@@ -207,6 +217,7 @@ contains
                 select case (b)
                 case (BANK_INT); ib(d) = ib(a); idf(d) = idf(a)
                 case (BANK_REAL); rb(d) = rb(a); rdf(d) = rdf(a)
+                case (BANK_COMPLEX); zb(d) = zb(a); zdf(d) = zdf(a)
                 case (BANK_CHAR); cb(d)%s = cb(a)%s; cdf(d) = cdf(a)
                 case default; lb(d) = lb(a); ldf(d) = ldf(a)
                 end select
@@ -389,7 +400,8 @@ contains
                 end if
                 if (ib(a) > 0) pc = d - 1
 
-            case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY)
+            case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY, &
+                  OP_PRINT_COMPLEX)
                 call print_op(op, d, a, b, c, k)
             case (OP_PRINT_END)
                 ! d = CHARACTER slot receiving the record of an internal WRITE
@@ -419,6 +431,7 @@ contains
                 select case (b)
                 case (BANK_INT); idf(a) = .false.
                 case (BANK_REAL); rdf(a) = .false.
+                case (BANK_COMPLEX); zdf(a) = .false.
                 case (BANK_CHAR); cdf(a) = .false.
                 case default; ldf(a) = .false.
                 end select
@@ -429,6 +442,10 @@ contains
                 call char_op(op, d, a, b, c, k)
             case (OP_READ_BEGIN:OP_READ_OPTS)
                 call read_op(op, d, a, b, c, k)
+            case (OP_READ_COMPLEX)
+                call read_op(op, d, a, b, c, k)
+            case (OP_ZADD:OP_MOVZ)
+                call complex_op(op, d, a, b, c, k)
             case (OP_WRITE_OPTS)
                 ! a = IOMSG= slot of the next output statement
                 next_wr_iomsg = a
@@ -599,6 +616,9 @@ contains
             case (OP_PRINT_REAL); call fmt_real(getr(a), k)
             case (OP_PRINT_LOGICAL); call fmt_logical(getl(a))
             case (OP_PRINT_STR); call fmt_string(getc(a))
+            case (OP_PRINT_COMPLEX)
+                call fmt_real(real(getz(a), dp), k)
+                if (len(fmt_error) == 0) call fmt_real(aimag(getz(a)), k)
             case default
                 ! Each element of an array is one output item.
                 if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -607,6 +627,9 @@ contains
                     select case (arrs(a)%bank)
                     case (BANK_INT); call fmt_int(arrs(a)%iv(i), arrs(a)%kind)
                     case (BANK_REAL); call fmt_real(arrs(a)%rv(i), arrs(a)%kind)
+                    case (BANK_COMPLEX)
+                        call fmt_real(real(arrs(a)%zv(i), dp), arrs(a)%kind)
+                        if (len(fmt_error) == 0) call fmt_real(aimag(arrs(a)%zv(i)), arrs(a)%kind)
                     case (BANK_CHAR); call fmt_string(arrs(a)%sv(i)%s)
                     case default; call fmt_logical(arrs(a)%lv(i))
                     end select
@@ -662,6 +685,9 @@ contains
         case (OP_PRINT_LOGICAL)
             call put(' '//ld_logical(getl(a)))
             first_item = .false.; prev_string = .false.
+        case (OP_PRINT_COMPLEX)
+            call put(' '//ld_complex(getz(a), k))
+            first_item = .false.; prev_string = .false.
         case (OP_PRINT_STR)
             if (first_item .or. .not. prev_string) call put(' ')
             call put(getc(a))
@@ -698,6 +724,7 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = .true.
             case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = .true.
+            case (BANK_COMPLEX); zb(d) = arrs(a)%zv(i); zdf(d) = .true.
             case (BANK_CHAR); cb(d)%s = arrs(a)%sv(i)%s; cdf(d) = .true.
             case default; lb(d) = arrs(a)%lv(i); ldf(d) = .true.
             end select
@@ -707,6 +734,7 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); arrs(a)%iv(i) = geti(c)
             case (BANK_REAL); arrs(a)%rv(i) = getr(c)
+            case (BANK_COMPLEX); arrs(a)%zv(i) = getz(c)
             case (BANK_CHAR); arrs(a)%sv(i)%s = fit(getc(c), arrs(a)%clen)
             case default; arrs(a)%lv(i) = getl(c)
             end select
@@ -893,6 +921,7 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); call put(' '//ld_integer(arrs(a)%iv(i), arrs(a)%kind))
             case (BANK_REAL); call put(' '//ld_real(arrs(a)%rv(i), arrs(a)%kind))
+            case (BANK_COMPLEX); call put(' '//ld_complex(arrs(a)%zv(i), arrs(a)%kind))
             case (BANK_CHAR)
                 ! Adjacent character items are written without a blank between them.
                 if (first_item .or. .not. prev_string) call put(' ')
@@ -940,6 +969,11 @@ contains
                     arrs(id)%rv(1:arrs(id)%n) = prog%arrays(id)%rv
                     call mark_all_defined(id)
                 end if
+            case (BANK_COMPLEX)
+                if (allocated(prog%arrays(id)%zv)) then
+                    arrs(id)%zv(1:arrs(id)%n) = prog%arrays(id)%zv
+                    call mark_all_defined(id)
+                end if
             case (BANK_CHAR)
                 if (allocated(prog%arrays(id)%sv)) then
                     arrs(id)%sv(1:arrs(id)%n) = prog%arrays(id)%sv
@@ -979,10 +1013,15 @@ contains
         ios = 0
         if (.not. arrs(id)%owner) then
             ! Was sharing another array's storage; get storage of its own.
-            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%sv, arrs(id)%def)
+            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%sv, arrs(id)%zv, arrs(id)%def)
             arrs(id)%owner = .true.
         end if
         select case (arrs(id)%bank)
+        case (BANK_COMPLEX)
+            if (associated(arrs(id)%zv)) then
+                if (size(arrs(id)%zv, kind=i8) < n) deallocate (arrs(id)%zv)
+            end if
+            if (.not. associated(arrs(id)%zv)) allocate (arrs(id)%zv(max(n, 1_i8)), stat=ios)
         case (BANK_CHAR)
             if (associated(arrs(id)%sv)) then
                 if (size(arrs(id)%sv, kind=i8) < n) deallocate (arrs(id)%sv)
@@ -1040,6 +1079,7 @@ contains
         arrs(d)%rv => arrs(a)%rv
         arrs(d)%lv => arrs(a)%lv
         arrs(d)%sv => arrs(a)%sv
+        arrs(d)%zv => arrs(a)%zv
         arrs(d)%clen = arrs(a)%clen
         arrs(d)%def => arrs(a)%def
         arrs(d)%owner = .false.
@@ -1064,11 +1104,13 @@ contains
         if (associated(arrs(d)%rv) .and. arrs(d)%owner) deallocate (arrs(d)%rv)
         if (associated(arrs(d)%lv) .and. arrs(d)%owner) deallocate (arrs(d)%lv)
         if (associated(arrs(d)%sv) .and. arrs(d)%owner) deallocate (arrs(d)%sv)
+        if (associated(arrs(d)%zv) .and. arrs(d)%owner) deallocate (arrs(d)%zv)
         r = arrs(a)%rank
         arrs(d)%iv => arrs(a)%iv
         arrs(d)%rv => arrs(a)%rv
         arrs(d)%lv => arrs(a)%lv
         arrs(d)%sv => arrs(a)%sv
+        arrs(d)%zv => arrs(a)%zv
         arrs(d)%clen = arrs(a)%clen
         nullify (arrs(d)%def)
         arrs(d)%owner = arrs(a)%owner
@@ -1079,7 +1121,7 @@ contains
         arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
         arrs(d)%lo(1:r) = 1
         arrs(d)%alloc = .true.
-        nullify (arrs(a)%iv, arrs(a)%rv, arrs(a)%lv, arrs(a)%sv, arrs(a)%def)
+        nullify (arrs(a)%iv, arrs(a)%rv, arrs(a)%lv, arrs(a)%sv, arrs(a)%zv, arrs(a)%def)
         arrs(a)%owner = .true.
         arrs(a)%alloc = .false.
         arrs(a)%n = 0
@@ -1092,7 +1134,7 @@ contains
         integer, intent(in) :: d, a
         arrs(a)%def => arrs(d)%def
         arrs(a)%ndef = arrs(d)%ndef
-        nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%sv, arrs(d)%def)
+        nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%sv, arrs(d)%zv, arrs(d)%def)
         arrs(d)%owner = .true.
         arrs(d)%alloc = .false.
         arrs(d)%n = 0
@@ -1140,6 +1182,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = ok
         case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = ok
+        case (BANK_COMPLEX); zb(d) = arrs(a)%zv(i); zdf(d) = ok
         case (BANK_CHAR); cb(d)%s = arrs(a)%sv(i)%s; cdf(d) = ok
         case default; lb(d) = arrs(a)%lv(i); ldf(d) = ok
         end select
@@ -1153,6 +1196,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(a)%iv(i) = ib(s); ok = idf(s)
         case (BANK_REAL); arrs(a)%rv(i) = rb(s); ok = rdf(s)
+        case (BANK_COMPLEX); arrs(a)%zv(i) = zb(s); ok = zdf(s)
         case (BANK_CHAR); arrs(a)%sv(i)%s = fit(cb(s)%s, arrs(a)%clen); ok = cdf(s)
         case default; arrs(a)%lv(i) = lb(s); ok = ldf(s)
         end select
@@ -1177,6 +1221,7 @@ contains
             select case (arrs(s)%bank)
             case (BANK_INT); arrs(d)%iv(t) = arrs(s)%iv(off)
             case (BANK_REAL); arrs(d)%rv(t) = arrs(s)%rv(off)
+            case (BANK_COMPLEX); arrs(d)%zv(t) = arrs(s)%zv(off)
             case (BANK_CHAR); arrs(d)%sv(t)%s = arrs(s)%sv(off)%s
             case default; arrs(d)%lv(t) = arrs(s)%lv(off)
             end select
@@ -1198,6 +1243,7 @@ contains
             select case (arrs(dst)%bank)
             case (BANK_INT); arrs(dst)%iv(off) = arrs(src)%iv(t)
             case (BANK_REAL); arrs(dst)%rv(off) = arrs(src)%rv(t)
+            case (BANK_COMPLEX); arrs(dst)%zv(off) = arrs(src)%zv(t)
             case (BANK_CHAR); arrs(dst)%sv(off)%s = fit(arrs(src)%sv(t)%s, arrs(dst)%clen)
             case default; arrs(dst)%lv(off) = arrs(src)%lv(t)
             end select
@@ -1216,6 +1262,7 @@ contains
         select case (bank)
         case (BANK_INT); ok = idf(a)
         case (BANK_REAL); ok = rdf(a)
+        case (BANK_COMPLEX); ok = zdf(a)
         case (BANK_LOGICAL); ok = ldf(a)
         case (BANK_CHAR); ok = cdf(a)
         case default; ok = arrs(a)%alloc
@@ -1240,9 +1287,10 @@ contains
             if (associated(arrs(id)%iv)) deallocate (arrs(id)%iv)
             if (associated(arrs(id)%rv)) deallocate (arrs(id)%rv)
             if (associated(arrs(id)%lv)) deallocate (arrs(id)%lv)
+            if (associated(arrs(id)%zv)) deallocate (arrs(id)%zv)
             if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
         else
-            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%sv, arrs(id)%def)
+            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%sv, arrs(id)%zv, arrs(id)%def)
             arrs(id)%owner = .true.
         end if
         arrs(id)%alloc = .false.
@@ -1307,6 +1355,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); if (n > 0) arrs(a)%iv(1:n) = geti(s)
         case (BANK_REAL); if (n > 0) arrs(a)%rv(1:n) = getr(s)
+        case (BANK_COMPLEX); if (n > 0) arrs(a)%zv(1:n) = getz(s)
         case (BANK_CHAR); if (n > 0) arrs(a)%sv(1:n) = string_t(fit(getc(s), arrs(a)%clen))
         case default; if (n > 0) arrs(a)%lv(1:n) = getl(s)
         end select
@@ -1321,6 +1370,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
         case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
+        case (BANK_COMPLEX); arrs(d)%zv(1:n) = arrs(a)%zv(1:n)
         case (BANK_CHAR); arrs(d)%sv(1:n) = arrs(a)%sv(1:n)
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
@@ -1506,6 +1556,7 @@ contains
             select case (arrs(s)%bank)
             case (BANK_INT); arrs(d)%iv(t) = arrs(s)%iv(off)
             case (BANK_REAL); arrs(d)%rv(t) = arrs(s)%rv(off)
+            case (BANK_COMPLEX); arrs(d)%zv(t) = arrs(s)%zv(off)
             case (BANK_CHAR); arrs(d)%sv(t)%s = arrs(s)%sv(off)%s
             case default; arrs(d)%lv(t) = arrs(s)%lv(off)
             end select
@@ -1518,6 +1569,7 @@ contains
         integer, intent(in) :: src, s
         integer(i8) :: pos(MAX_RANK), t, n, off, ext(MAX_RANK), iv
         real(dp) :: rv
+        complex(dp) :: zv
         logical :: lv
         character(:), allocatable :: sv
         integer :: dst, r
@@ -1534,6 +1586,7 @@ contains
             select case (arrs(dst)%bank)
             case (BANK_INT); iv = geti(s)
             case (BANK_REAL); rv = getr(s)
+            case (BANK_COMPLEX); zv = getz(s)
             case (BANK_CHAR); sv = getc(s)
             case default; lv = getl(s)
             end select
@@ -1548,6 +1601,9 @@ contains
             case (BANK_REAL)
                 if (src /= 0) rv = arrs(src)%rv(t)
                 arrs(dst)%rv(off) = rv
+            case (BANK_COMPLEX)
+                if (src /= 0) zv = arrs(src)%zv(t)
+                arrs(dst)%zv(off) = zv
             case (BANK_CHAR)
                 if (src /= 0) sv = arrs(src)%sv(t)%s
                 arrs(dst)%sv(off)%s = fit(sv, arrs(dst)%clen)
@@ -1621,6 +1677,7 @@ contains
         integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lstride, e, nouter, il, ih, jj, src, dst
         integer(i8) :: iacc
         real(dp) :: racc, v
+        complex(dp) :: zacc
         logical :: lacc
         if (.not. arrs(a)%alloc) call not_allocated(a)
         dm = dim_arg(a, sdim)
@@ -1683,6 +1740,16 @@ contains
                         end select
                     end do
                     arrs(d)%rv(dst) = racc
+                case (BANK_COMPLEX)
+                    zacc = merge((1.0_dp, 0.0_dp), (0.0_dp, 0.0_dp), which == R_PRODUCT)
+                    do jj = 0, e - 1
+                        if (which == R_PRODUCT) then
+                            zacc = zround(zacc*arrs(a)%zv(il + lstride*(jj + e*ih) + 1), k)
+                        else
+                            zacc = zround(zacc + arrs(a)%zv(il + lstride*(jj + e*ih) + 1), k)
+                        end if
+                    end do
+                    arrs(d)%zv(dst) = zacc
                 case default
                     select case (which)
                     case (R_COUNT); iacc = 0
@@ -1732,6 +1799,7 @@ contains
         integer, intent(in) :: d, a, b
         integer(i8) :: n, m, p, i, j, l, one(MAX_RANK), ext(MAX_RANK), iacc
         real(dp) :: racc
+        complex(dp) :: zacc
         integer :: k
         if (.not. arrs(a)%alloc) call not_allocated(a)
         if (.not. arrs(b)%alloc) call not_allocated(b)
@@ -1769,6 +1837,12 @@ contains
                         iacc = checked_add(iacc, checked_mul(arrs(a)%iv(i + n*l + 1), arrs(b)%iv(l + m*j + 1), k), k)
                     end do
                     arrs(d)%iv(i + n*j + 1) = iacc
+                else if (arrs(a)%bank == BANK_COMPLEX) then
+                    zacc = 0
+                    do l = 0, m - 1
+                        zacc = zround(zacc + zround(arrs(a)%zv(i + n*l + 1)*arrs(b)%zv(l + m*j + 1), k), k)
+                    end do
+                    arrs(d)%zv(i + n*j + 1) = zacc
                 else
                     racc = 0
                     do l = 0, m - 1
@@ -1806,6 +1880,7 @@ contains
                 select case (arrs(a)%bank)
                 case (BANK_INT); arrs(d)%iv(j + m*i + 1) = arrs(a)%iv(i + n*j + 1)
                 case (BANK_REAL); arrs(d)%rv(j + m*i + 1) = arrs(a)%rv(i + n*j + 1)
+                case (BANK_COMPLEX); arrs(d)%zv(j + m*i + 1) = arrs(a)%zv(i + n*j + 1)
                 case (BANK_CHAR); arrs(d)%sv(j + m*i + 1)%s = arrs(a)%sv(i + n*j + 1)%s
                 case default; arrs(d)%lv(j + m*i + 1) = arrs(a)%lv(i + n*j + 1)
                 end select
@@ -1839,6 +1914,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
         case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
+        case (BANK_COMPLEX); arrs(d)%zv(1:n) = arrs(a)%zv(1:n)
         case (BANK_CHAR); arrs(d)%sv(1:n) = arrs(a)%sv(1:n)
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
@@ -1851,6 +1927,7 @@ contains
         select case (arrs(d)%bank)
         case (BANK_INT); arrs(d)%iv(di) = arrs(s)%iv(si)
         case (BANK_REAL); arrs(d)%rv(di) = arrs(s)%rv(si)
+        case (BANK_COMPLEX); arrs(d)%zv(di) = arrs(s)%zv(si)
         case (BANK_CHAR); arrs(d)%sv(di)%s = arrs(s)%sv(si)%s
         case default; arrs(d)%lv(di) = arrs(s)%lv(si)
         end select
@@ -1964,6 +2041,9 @@ contains
         case (BANK_REAL)
             arrs(d)%rv(i) = 0
             if (sb /= 0) arrs(d)%rv(i) = getr(sb)
+        case (BANK_COMPLEX)
+            arrs(d)%zv(i) = 0
+            if (sb /= 0) arrs(d)%zv(i) = getz(sb)
         case (BANK_CHAR)
             if (sb /= 0) then
                 arrs(d)%sv(i)%s = fit(getc(sb), len(arrs(a)%sv(1)%s))
@@ -1992,9 +2072,16 @@ contains
         real(dp), pointer, contiguous :: rtmp(:)
         logical, pointer, contiguous :: ltmp(:)
         type(string_t), pointer, contiguous :: stmp(:)
+        complex(dp), pointer, contiguous :: ztmp(:)
         integer(i8) :: n
         n = arrs(d)%n
         select case (arrs(d)%bank)
+        case (BANK_COMPLEX)
+            if (size(arrs(d)%zv, kind=i8) >= need) return
+            allocate (ztmp(max(need, 2*size(arrs(d)%zv, kind=i8))))
+            ztmp(1:n) = arrs(d)%zv(1:n)
+            deallocate (arrs(d)%zv)
+            arrs(d)%zv => ztmp
         case (BANK_CHAR)
             if (size(arrs(d)%sv, kind=i8) >= need) return
             allocate (stmp(max(need, 2*size(arrs(d)%sv, kind=i8))))
@@ -2030,6 +2117,7 @@ contains
         select case (arrs(d)%bank)
         case (BANK_INT); arrs(d)%iv(n) = geti(s)
         case (BANK_REAL); arrs(d)%rv(n) = getr(s)
+        case (BANK_COMPLEX); arrs(d)%zv(n) = getz(s)
         case (BANK_CHAR); arrs(d)%sv(n)%s = fit(getc(s), arrs(d)%clen)
         case default; arrs(d)%lv(n) = getl(s)
         end select
@@ -2049,6 +2137,7 @@ contains
             select case (arrs(d)%bank)
             case (BANK_INT); arrs(d)%iv(n + 1:n + m) = arrs(a)%iv(1:m)
             case (BANK_REAL); arrs(d)%rv(n + 1:n + m) = arrs(a)%rv(1:m)
+            case (BANK_COMPLEX); arrs(d)%zv(n + 1:n + m) = arrs(a)%zv(1:m)
             case (BANK_CHAR)
                 do i = 1, m
                     arrs(d)%sv(n + i)%s = fit(arrs(a)%sv(i)%s, arrs(d)%clen)
@@ -2095,6 +2184,8 @@ contains
                 fstack(nfs)%ldf = ldf(fr%llo:fr%lhi)
                 fstack(nfs)%cv = cb(fr%clo:fr%chi)
                 fstack(nfs)%cdf = cdf(fr%clo:fr%chi)
+                fstack(nfs)%zv = zb(fr%zlo:fr%zhi)
+                fstack(nfs)%zdf = zdf(fr%zlo:fr%zhi)
                 fstack(nfs)%av = arrs(fr%alo:fr%ahi)
                 do i = fr%alo, fr%ahi
                     call reset_entry(i)
@@ -2121,13 +2212,16 @@ contains
                 ldf(fr%llo:fr%lhi) = fstack(nfs)%ldf
                 cb(fr%clo:fr%chi) = fstack(nfs)%cv
                 cdf(fr%clo:fr%chi) = fstack(nfs)%cdf
+                zb(fr%zlo:fr%zhi) = fstack(nfs)%zv
+                zdf(fr%zlo:fr%zhi) = fstack(nfs)%zdf
                 do i = fr%alo, fr%ahi
                     if (arrs(i)%alloc) call arr_free(i)
                 end do
                 arrs(fr%alo:fr%ahi) = fstack(nfs)%av
             end associate
             deallocate (fstack(nfs)%iv, fstack(nfs)%idf, fstack(nfs)%rv, fstack(nfs)%rdf, fstack(nfs)%lv, &
-                        fstack(nfs)%ldf, fstack(nfs)%cv, fstack(nfs)%cdf, fstack(nfs)%av)
+                        fstack(nfs)%ldf, fstack(nfs)%cv, fstack(nfs)%cdf, fstack(nfs)%av, &
+                        fstack(nfs)%zv, fstack(nfs)%zdf)
         end if
         nfs = nfs - 1
     end subroutine frame_restore
@@ -2144,12 +2238,14 @@ contains
         if (allocated(a%ldf)) call move_alloc(a%ldf, b%ldf)
         if (allocated(a%cdf)) call move_alloc(a%cdf, b%cdf)
         if (allocated(a%av)) call move_alloc(a%av, b%av)
+        if (allocated(a%zv)) call move_alloc(a%zv, b%zv)
+        if (allocated(a%zdf)) call move_alloc(a%zdf, b%zdf)
     end subroutine move_frame
 
     ! Array entry i becomes empty (its storage is kept elsewhere).
     subroutine reset_entry(i)
         integer, intent(in) :: i
-        nullify (arrs(i)%iv, arrs(i)%rv, arrs(i)%lv, arrs(i)%sv, arrs(i)%def)
+        nullify (arrs(i)%iv, arrs(i)%rv, arrs(i)%lv, arrs(i)%sv, arrs(i)%zv, arrs(i)%def)
         arrs(i)%alloc = .false.
         arrs(i)%owner = .true.
         arrs(i)%tracked = .false.
@@ -2365,6 +2461,14 @@ contains
             rd_iomsg = c
         case (OP_READ_INT, OP_READ_REAL, OP_READ_LOG)
             call read_scalar(op, d, k)
+        case (OP_READ_COMPLEX)
+            block
+                complex(dp) :: zv
+                call check_eor()
+                if (rd_failed) return
+                rd_item = rd_item + 1
+                if (read_complex(k, zv)) call setz(d, zv, k)
+            end block
         case (OP_READ_CHAR)
             call check_eor()
             if (rd_failed) return
@@ -2532,6 +2636,13 @@ contains
             if (rd_failed .or. .not. allocated(text)) return
             if (.not. convert_logical(text, hfmt, quoted, lv)) return
             arrs(a)%lv(i) = lv
+        case (BANK_COMPLEX)
+            block
+                complex(dp) :: zv
+                zv = arrs(a)%zv(i)
+                if (.not. read_complex(arrs(a)%kind, zv)) return
+                arrs(a)%zv(i) = zv
+            end block
         case default
             n = arrs(a)%clen
             if (n < 0) n = len(arrs(a)%sv(i)%s)
@@ -2558,6 +2669,51 @@ contains
             text = raw
         end if
     end subroutine read_text
+
+    ! One COMPLEX item: list-directed, the value (re, im); formatted, two REAL
+    ! fields. False for a null value or an error (v is then unchanged).
+    logical function read_complex(k, v) result(ok)
+        integer, intent(in) :: k
+        complex(dp), intent(inout) :: v
+        character(:), allocatable :: text, hfmt
+        character(len=200) :: hm
+        logical :: quoted
+        real(dp) :: re, im
+        complex(sp) :: vs
+        integer :: ios
+        ok = .false.
+        if (rd_formatted) then
+            re = real(v, dp)
+            im = aimag(v)
+            call next_input('R', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_real(text, hfmt, quoted, k, re)) return
+            call next_input('R', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_real(text, hfmt, quoted, k, im)) return
+            v = cmplx(re, im, dp)
+            ok = .true.
+            return
+        end if
+        call next_input('R', 0, text, hfmt, quoted)
+        if (rd_failed .or. .not. allocated(text)) return
+        ios = 1
+        hm = ''
+        if (.not. quoted) then
+            if (k == 4) then
+                read (text, *, iostat=ios, iomsg=hm) vs
+                if (ios == 0) v = cmplx(vs, kind=dp)
+            else
+                read (text, *, iostat=ios, iomsg=hm) v
+            end if
+        end if
+        ok = ios == 0
+        if (.not. ok) then
+            if (quoted .or. len_trim(hm) == 0) hm = 'Bad complex value in item 1 of list input'
+            call read_error(IOSTAT_BAD_VALUE, 'bad COMPLEX value "'//trim(text)//'" for input item '// &
+                            int_str(int(rd_item, i8)), host_message(hm, .true.))
+        end if
+    end function read_complex
 
     logical function convert_int(text, hfmt, quoted, k, v) result(ok)
         character(*), intent(in) :: text, hfmt
@@ -2907,6 +3063,147 @@ contains
         ldf(s) = .true.
     end subroutine setl
 
+    complex(dp) function getz(s)
+        integer, intent(in) :: s
+        if (.not. zdf(s)) call undefined_slot(BANK_COMPLEX, s)
+        getz = zb(s)
+    end function getz
+
+    subroutine setz(s, v, k)
+        integer, intent(in) :: s, k
+        complex(dp), intent(in) :: v
+        zb(s) = zround(v, k)
+        zdf(s) = .true.
+    end subroutine setz
+
+    complex(dp) function zround(v, k)
+        complex(dp), intent(in) :: v
+        integer, intent(in) :: k
+        if (k == 4) then
+            zround = cmplx(cmplx(v, kind=sp), kind=dp)
+        else
+            zround = v
+        end if
+    end function zround
+
+    ! COMPLEX instructions. Kind 4 values are computed in single precision,
+    ! as compiled code does.
+    subroutine complex_op(op, d, a, b, c, k)
+        !GCC$ ATTRIBUTES NOINLINE :: complex_op
+        integer, intent(in) :: op, d, a, b, c, k
+        complex(dp) :: x, y
+        complex(sp) :: xs, ys
+        real(dp) :: re, im
+        integer(i8) :: n
+        select case (op)
+        case (OP_ZADD, OP_ZSUB, OP_ZMUL, OP_ZDIV, OP_ZPOW)
+            x = getz(a); y = getz(b)
+            if (k == 4) then
+                xs = cmplx(x, kind=sp); ys = cmplx(y, kind=sp)
+                select case (op)
+                case (OP_ZADD); xs = xs + ys
+                case (OP_ZSUB); xs = xs - ys
+                case (OP_ZMUL); xs = xs*ys
+                case (OP_ZDIV); xs = xs/ys
+                case default; xs = xs**ys
+                end select
+                call setz(d, cmplx(xs, kind=dp), 4)
+            else
+                select case (op)
+                case (OP_ZADD); x = x + y
+                case (OP_ZSUB); x = x - y
+                case (OP_ZMUL); x = x*y
+                case (OP_ZDIV); x = x/y
+                case default; x = x**y
+                end select
+                call setz(d, x, 8)
+            end if
+        case (OP_ZPOWI)
+            ! c = kind of the INTEGER exponent
+            x = getz(a); n = geti(b)
+            if (k == 4) then
+                xs = cmplx(x, kind=sp)
+                if (c == 4) then
+                    xs = xs**int(n, i4)
+                else
+                    xs = xs**n
+                end if
+                call setz(d, cmplx(xs, kind=dp), 4)
+            else
+                if (c == 4) then
+                    x = x**int(n, i4)
+                else
+                    x = x**n
+                end if
+                call setz(d, x, 8)
+            end if
+        case (OP_ZNEG); call setz(d, -getz(a), k)
+        case (OP_ZEQ); call setl(d, getz(a) == getz(b))
+        case (OP_ZNE); call setl(d, getz(a) /= getz(b))
+        case (OP_ZCMPLX)
+            re = getr(a)
+            im = 0
+            if (b /= 0) im = getr(b)
+            call setz(d, cmplx(re, im, dp), k)
+        case (OP_ZCVT_I)
+            if (k == 4) then
+                re = real(real(geti(a), sp), dp)
+            else
+                re = real(geti(a), dp)
+            end if
+            call setz(d, cmplx(re, 0.0_dp, dp), k)
+        case (OP_ZCVT_Z); call setz(d, getz(a), k)
+        case (OP_ZREAL); call setr(d, real(getz(a), dp), k)
+        case (OP_ZIMAG); call setr(d, aimag(getz(a)), k)
+        case (OP_ZABS)
+            if (k == 4) then
+                call setr(d, real(abs(cmplx(getz(a), kind=sp)), dp), 4)
+            else
+                call setr(d, abs(getz(a)), 8)
+            end if
+        case (OP_ZCONJG); call setz(d, conjg(getz(a)), k)
+        case (OP_ZFUNC)
+            x = getz(a)
+            if (k == 4) then
+                xs = cmplx(x, kind=sp)
+                select case (c)
+                case (F_SQRT); xs = sqrt(xs)
+                case (F_EXP); xs = exp(xs)
+                case (F_LOG); xs = log(xs)
+                case (F_SIN); xs = sin(xs)
+                case (F_COS); xs = cos(xs)
+                case (F_TAN); xs = tan(xs)
+                case (F_ASIN); xs = asin(xs)
+                case (F_ACOS); xs = acos(xs)
+                case (F_ATAN); xs = atan(xs)
+                case (F_SINH); xs = sinh(xs)
+                case (F_COSH); xs = cosh(xs)
+                case (F_TANH); xs = tanh(xs)
+                end select
+                call setz(d, cmplx(xs, kind=dp), 4)
+            else
+                select case (c)
+                case (F_SQRT); x = sqrt(x)
+                case (F_EXP); x = exp(x)
+                case (F_LOG); x = log(x)
+                case (F_SIN); x = sin(x)
+                case (F_COS); x = cos(x)
+                case (F_TAN); x = tan(x)
+                case (F_ASIN); x = asin(x)
+                case (F_ACOS); x = acos(x)
+                case (F_ATAN); x = atan(x)
+                case (F_SINH); x = sinh(x)
+                case (F_COSH); x = cosh(x)
+                case (F_TANH); x = tanh(x)
+                end select
+                call setz(d, x, 8)
+            end if
+        case (OP_MOVZ)
+            zb(d) = getz(a)
+            zdf(d) = .true.
+        end select
+    end subroutine complex_op
+
     ! ------------------------------------------------------------ errors
     subroutine fail(msg)
         character(*), intent(in) :: msg
@@ -2924,6 +3221,7 @@ contains
         select case (bank)
         case (BANK_INT); call undefined(prog%iname(s)%s)
         case (BANK_REAL); call undefined(prog%rname(s)%s)
+        case (BANK_COMPLEX); call undefined(prog%zname(s)%s)
         case (BANK_CHAR); call undefined(prog%cname(s)%s)
         case default; call undefined(prog%lname(s)%s)
         end select
@@ -2943,6 +3241,7 @@ contains
                     select case (bank)
                     case (BANK_INT); call fail('OPTIONAL argument "'//prog%iname(s)%s//'" is not present')
                     case (BANK_REAL); call fail('OPTIONAL argument "'//prog%rname(s)%s//'" is not present')
+                    case (BANK_COMPLEX); call fail('OPTIONAL argument "'//prog%zname(s)%s//'" is not present')
                     case (BANK_CHAR); call fail('OPTIONAL argument "'//prog%cname(s)%s//'" is not present')
                     case default; call fail('OPTIONAL argument "'//prog%lname(s)%s//'" is not present')
                     end select
