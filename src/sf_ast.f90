@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -37,6 +37,8 @@ module sf_ast
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
+    !   N_CONTAINS: the internal procedures (N_FUNCTION kids) of a program or
+    !           procedure; it is the last kid of its host.
     !   N_CPLX: a COMPLEX literal (a, b): a = real part, b = imaginary part.
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
     !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments.
@@ -70,7 +72,8 @@ module sf_ast
     !   N_FUNCTION: a function, or a subroutine when op = 1. name, ival = FN_ bits,
     !           a = N_ARGLIST (kids = N_NAME dummies),
     !           b = N_NAME result or 0, c = prefix base type or 0, d = prefix kind
-    !           expression or 0, kids = statements.
+    !           expression or 0 (for TYPE(t) and CHARACTER, an N_NAME with name =
+    !           t, a = kind, b = length, ival = length flags), kids = statements.
     !   N_USE: name = module, ival = 1 for ONLY, op = 1 for INTRINSIC, kids = N_NAME
     !           (name = local name, a = N_NAME of the module's name for a rename, or 0).
     !   N_PROGRAM: name, kids = statements.

@@ -215,7 +215,8 @@ array elements or components.
 
 ### Modules and procedures
 
-Procedures must be in a module. Every dummy argument needs an explicit
+Procedures are module procedures or internal procedures (after `contains`
+in the main program or in a module procedure). Every dummy argument needs an explicit
 INTENT. Functions take only `intent(in)` arguments, so a function cannot
 change its arguments; subroutines may also have `intent(out)` and
 `intent(inout)` ones. A procedure that is not `pure` (or `elemental`) may
@@ -231,6 +232,15 @@ one may not.
   list of names) and attributes control what a USE imports. `use m`,
   `use m, only: a, b => c` and `use, intrinsic :: iso_fortran_env` (`int32`,
   `int64`, `real32`, `real64`, ...) are supported.
+- Internal procedures see the variables, arguments, types and other internal
+  procedures of their host (host association), may call each other in any
+  order, and may themselves be recursive, pure or elemental. As the standard
+  requires, an internal procedure cannot contain procedures, those of a pure
+  procedure must be pure, a pure one cannot change its host's variables, and
+  its name may not clash with an entity of the host.
+- Function types may be given in the FUNCTION statement:
+  `type(vec) function add(a, b)`, `character(len=len(s)) function upper(s)`,
+  `real(dp) function f(x)`.
 - Arguments are scalars or assumed-shape arrays (`x(:)`, `a(:, :)`,
   `v(0:)`). Their type and kind must match exactly, as the standard requires.
   Keyword arguments are allowed in calls.
@@ -264,7 +274,7 @@ one may not.
 - A pure procedure may read module variables but not change them.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines, internal procedures, the SAVE statement.
+subroutines, the SAVE statement, external procedures (outside modules).
 
 ### Not yet supported
 

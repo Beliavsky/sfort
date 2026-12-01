@@ -112,6 +112,9 @@ module sf_compiler
         integer :: xrstore = 0
         logical :: recursive = .false.
         integer :: frame = 0
+        ! The scope of the body, and for an internal procedure its host (0 for
+        ! the main program).
+        integer :: body_scope = 0, host = -1
         ! A CHARACTER result: deferred length, or a length expression
         ! evaluated on entry (0 when the length is constant).
         logical :: rcdeferred = .false.
@@ -260,10 +263,9 @@ contains
                 main = u
             end if
         end do
-        call check_recursion()
         call patch_target(start, prog%nc + 1)
         call compile_main(main)
-        pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+        call check_recursion()
     end subroutine compile_program
 
     integer function push_scope(parent) result(sc)
@@ -287,7 +289,7 @@ contains
 
     subroutine compile_main(root)
         integer, intent(in) :: root
-        integer :: i, s
+        integer :: i, s, pc, msc
         logical :: in_spec, seen_decl
         cur_scope = push_scope(0)
         unit_scope = cur_scope
@@ -314,12 +316,64 @@ contains
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 seen_decl = .true.
                 call compile_typedef(s)
+            case (N_CONTAINS)
+                exit
             case default
+                ! A copy of cur_scope, which declare_internals changes.
+                msc = cur_scope
+                if (in_spec) call declare_internals(root, msc)
                 in_spec = .false.
                 call gen_stmt(s)
             end select
         end do
+        msc = cur_scope
+        if (in_spec) call declare_internals(root, msc)
+        call locate(root)
+        pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+        call compile_internals(root)
+        cur_scope = msc
+        unit_scope = msc
     end subroutine compile_main
+
+    ! The internal procedures of host (a program or procedure) whose scope is
+    ! sc: their signatures, declared in the host's scope when its executable
+    ! part begins, and later their bodies, which see the host's entities.
+    subroutine declare_internals(host, sc)
+        integer, intent(in) :: host, sc
+        integer :: c, i, saved_proc
+        c = internal_part(host)
+        if (c == 0) return
+        saved_proc = cur_proc
+        do i = 1, nkids(c)
+            call declare_function(kid(c, i), sc)
+            procs(nprocs)%host = saved_proc
+            if (saved_proc > 0) then
+                if (procs(saved_proc)%pure .and. .not. procs(nprocs)%pure) &
+                    call error_at(kid(c, i), 'internal procedure "'//procs(nprocs)%name//'" of pure '// &
+                                  kind_word(saved_proc)//' "'//procs(saved_proc)%name//'" must be PURE')
+            end if
+        end do
+        cur_proc = saved_proc
+        cur_scope = sc
+        unit_scope = sc
+    end subroutine declare_internals
+
+    recursive subroutine compile_internals(host)
+        integer, intent(in) :: host
+        integer :: c, i
+        c = internal_part(host)
+        if (c == 0) return
+        do i = 1, nkids(c)
+            call compile_function(find_proc(kid(c, i)))
+        end do
+    end subroutine compile_internals
+
+    integer function internal_part(host) result(c)
+        integer, intent(in) :: host
+        c = 0
+        if (nkids(host) == 0) return
+        if (nodes(kid(host, nkids(host)))%kind == N_CONTAINS) c = kid(host, nkids(host))
+    end function internal_part
 
     ! ------------------------------------------------------------ modules
     subroutine compile_module(m)
@@ -422,6 +476,15 @@ contains
             end do
         end do
     end subroutine resolve_access
+
+    logical function in_module_scope(sc)
+        integer, intent(in) :: sc
+        integer :: i
+        in_module_scope = .false.
+        do i = 1, nmods
+            if (mods(i)%scope == sc) in_module_scope = .true.
+        end do
+    end function in_module_scope
 
     integer function find_proc(node) result(pid)
         integer, intent(in) :: node
@@ -579,7 +642,11 @@ contains
         type(proc_t), allocatable :: tmp(:)
         call locate(f)
         fname = nodes(f)%name
-        if (find_in_scope(msc, fname) > 0) call error('"'//fname//'" is already declared in this module')
+        if (find_in_scope(msc, fname) > 0) then
+            if (in_module_scope(msc)) call error('"'//fname//'" is already declared in this module')
+            call error('internal procedure "'//fname//'" has the name of an entity of its host, '// &
+                       'declared there or made accessible by USE')
+        end if
         if (nprocs == size(procs)) then
             allocate (tmp(2*size(procs)))
             tmp(1:nprocs) = procs(1:nprocs)
@@ -626,7 +693,22 @@ contains
                 call error_at(kid(args, i), 'the result "'//procs(pid)%rname//'" cannot also be a dummy argument')
         end do
         procs(pid)%rty = TY_NONE
-        if (nodes(f)%c /= 0) procs(pid)%rty = base_type(nodes(f)%c, nodes(f)%d)
+        if (nodes(f)%c == BASE_DERIVED) then
+            procs(pid)%rty = TY_DT
+            procs(pid)%rdt = find_type(nodes(nodes(f)%d)%name)
+            if (procs(pid)%rdt == 0) call error_at(nodes(f)%d, 'unknown type "'//nodes(nodes(f)%d)%name//'"')
+        else if (nodes(f)%c == BASE_CHARACTER) then
+            procs(pid)%rty = base_type(BASE_CHARACTER, nodes(nodes(f)%d)%a)
+            if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_STAR) /= 0) &
+                call error_at(nodes(f)%d, 'assumed-length (len=*) function results are not supported; '// &
+                              'use len=: with ALLOCATABLE, or give a length')
+            if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_COLON) /= 0) &
+                call error_at(nodes(f)%d, 'a result of deferred length (len=:) must be declared ALLOCATABLE '// &
+                              'in the body, not in the FUNCTION statement')
+            procs(pid)%rlen_node = nodes(nodes(f)%d)%b
+        else if (nodes(f)%c /= 0) then
+            procs(pid)%rty = base_type(nodes(f)%c, nodes(f)%d)
+        end if
 
         ! A scratch scope holding the function's own PARAMETERs and USEs, which
         ! kind and bound expressions may refer to.
@@ -945,7 +1027,7 @@ contains
         end do
     end subroutine expand_actuals
 
-    subroutine compile_function(pid)
+    recursive subroutine compile_function(pid)
         integer, intent(in) :: pid
         integer :: f, i, k, s, sc, id, pc, ty, jf
         logical :: in_spec
@@ -959,6 +1041,7 @@ contains
         sc = push_scope(procs(pid)%scope)
         cur_scope = sc
         unit_scope = sc
+        procs(pid)%body_scope = sc
         call locate(f)
         if (procs(pid)%recursive) call open_frame(pid)
         do i = 1, procs(pid)%nd
@@ -1028,16 +1111,25 @@ contains
             case (N_TYPEDEF)
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 call compile_typedef(s)
+            case (N_CONTAINS)
+                exit
             case default
-                if (in_spec) call allocate_result(pid)
+                if (in_spec) then
+                    call declare_internals(f, sc)
+                    call allocate_result(pid)
+                end if
                 in_spec = .false.
                 call gen_stmt(s)
             end select
         end do
-        if (in_spec) call allocate_result(pid)
+        if (in_spec) then
+            call declare_internals(f, sc)
+            call allocate_result(pid)
+        end if
         call locate(f)
         call emit_return()
         if (procs(pid)%recursive) call close_frame(pid)
+        call compile_internals(f)
         cur_proc = 0
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
@@ -3431,6 +3523,11 @@ contains
             call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
         if (syms(id)%is_global .and. in_pure()) &
             call error(unit_name()//' cannot change the module variable "'//syms(id)%name//'"')
+        if (in_pure() .and. cur_proc > 0) then
+            if (procs(cur_proc)%host >= 0 .and. syms(id)%scope /= procs(cur_proc)%body_scope .and. &
+                .not. syms(id)%is_global) &
+                call error(unit_name()//' cannot change "'//syms(id)%name//'", a variable of its host')
+        end if
     end subroutine check_not_intent_in
 
     ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by

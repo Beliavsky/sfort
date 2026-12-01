@@ -54,7 +54,7 @@ Done:
 To do:
 
 - ELEMENTAL subroutines.
-- Internal procedures; SAVE locals in recursive procedures.
+- SAVE locals in recursive procedures; external procedures.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters (done)
@@ -88,6 +88,9 @@ To do:
 ## Done outside the milestones
 
 - COMPLEX of kinds 4 and 8: arithmetic, intrinsics, arrays and I/O.
+
+- Internal procedures of the main program and of module procedures, with
+  host association; TYPE(t) and CHARACTER function prefixes.
 
 - IMPLICIT NONE by default, with `--implicit-typing` to allow implicit typing.
 

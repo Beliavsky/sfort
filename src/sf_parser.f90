@@ -22,6 +22,9 @@ module sf_parser
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15
 
+    ! Inside the CONTAINS part of a program or procedure.
+    integer :: internal_depth = 0
+
 contains
 
     integer function parse_source(src) result(root)
@@ -92,8 +95,8 @@ contains
     end function parse_module
 
     ! [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
-    integer function parse_function() result(f)
-        integer :: flags, base, kexpr, args, d, r, stop_at, line, col
+    recursive integer function parse_function() result(f)
+        integer :: flags, base, kexpr, args, d, r, stop_at, line, col, ka, la, lf
         character(:), allocatable :: fname, what
         logical :: is_sub, impure
         line = cur_line()
@@ -149,8 +152,27 @@ contains
                     kexpr = parse_expr()
                     call expect_op(')')
                 end if
-            case ('character', 'type', 'class')
-                call error_here(upper_kw(tx(0))//' functions are not supported yet')
+            case ('character', 'type')
+                ! The type is held in a node: name = derived type, a = kind,
+                ! b = CHARACTER length, ival = length flags.
+                if (base /= 0) call error_here('the function type is given twice')
+                kexpr = new_node(N_NAME, cur_line(), cur_col())
+                if (tx(0) == 'type') then
+                    base = BASE_DERIVED
+                    p = p + 1
+                    call expect_op('(')
+                    nodes(kexpr)%name = expect_name('a type name')
+                    call expect_op(')')
+                else
+                    base = BASE_CHARACTER
+                    p = p + 1
+                    call parse_char_selector(ka, la, lf)
+                    nodes(kexpr)%a = ka
+                    nodes(kexpr)%b = la
+                    nodes(kexpr)%ival = lf
+                end if
+            case ('class')
+                call error_here('CLASS functions are not supported yet')
             case ('function')
                 p = p + 1
                 exit
@@ -215,7 +237,14 @@ contains
         case (S_END_SUBROUTINE)
             if (.not. is_sub) call error_here('expected END FUNCTION')
         case (S_CONTAINS)
-            call error_here('internal procedures are not supported yet')
+            if (internal_depth > 0) &
+                call error_here('an internal procedure cannot contain procedures of its own')
+            call parse_internals(f)
+            stop_at = block_end()
+            if (stop_at == S_END_FUNCTION .and. is_sub) call error_here('expected END SUBROUTINE')
+            if (stop_at == S_END_SUBROUTINE .and. .not. is_sub) call error_here('expected END FUNCTION')
+            if (stop_at /= S_END .and. stop_at /= S_END_FUNCTION .and. stop_at /= S_END_SUBROUTINE) &
+                call error_here('expected END '//what)
         case (S_END_PROGRAM, S_END_MODULE)
             call error_here('expected END '//what)
         case default
@@ -322,6 +351,11 @@ contains
         end if
         nodes(root)%name = pname
         call parse_block(root, stop_at)
+        if (stop_at == S_CONTAINS) then
+            call parse_internals(root)
+            stop_at = block_end()
+            if (stop_at /= S_END_PROGRAM .and. stop_at /= S_END) call error_here('expected END PROGRAM')
+        end if
         if (stop_at /= S_END_PROGRAM .and. stop_at /= S_END) call stray_end(stop_at)
         ! END [PROGRAM [name]]
         if (is_word(0, 'endprogram')) then
@@ -337,6 +371,29 @@ contains
         end if
         call expect_eos()
     end function parse_program
+
+    ! After CONTAINS in a program or procedure: its internal procedures, up to
+    ! the END of the host, as an N_CONTAINS kid of the host.
+    recursive subroutine parse_internals(host)
+        integer, intent(in) :: host
+        integer :: c, f, b
+        c = new_node(N_CONTAINS, cur_line(), cur_col())
+        p = p + 1
+        call expect_eos()
+        internal_depth = internal_depth + 1
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file after CONTAINS')
+            b = block_end()
+            if (b == S_END .or. b == S_END_PROGRAM .or. b == S_END_FUNCTION .or. b == S_END_SUBROUTINE .or. &
+                b == S_END_MODULE) exit
+            if (is_word(0, 'module')) call error_here('a module cannot be inside a program or procedure')
+            f = parse_function()
+            call add_kid(c, f)
+        end do
+        internal_depth = internal_depth - 1
+        call add_kid(host, c)
+    end subroutine parse_internals
 
     integer function block_end()
         block_end = S_NONE
@@ -417,7 +474,7 @@ contains
         case (S_END_WHERE); call error_here('END WHERE without a matching WHERE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
-            call error_here('internal procedures (CONTAINS in a program) are not supported yet; put functions in a module')
+            call error_here('CONTAINS without a matching program or procedure')
         end select
         call error_here('unexpected END')
     end subroutine stray_end

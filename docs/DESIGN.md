@@ -114,6 +114,14 @@ which are reported as recursion.
 An elemental function is treated like an elemental intrinsic: in an array
 expression it is called once per element inside the element loop.
 
+Internal procedures are compiled like module procedures, with the host's
+scope as the parent of theirs, so host association is ordinary name lookup.
+Their signatures are declared in the host's scope when the host's executable
+part begins (after its declarations, which they may use), and their bodies
+are compiled after the host's code. Since storage is static and a recursive
+host's frame is saved only around a recursive call, an internal procedure
+reads and writes the variables of the host activation that called it.
+
 A RECURSIVE procedure has a frame: every slot and array created while its
 body is compiled, including storage for its arguments and result that is
 separate from the storage callers use. On entry, if the procedure is already
