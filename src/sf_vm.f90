@@ -21,10 +21,11 @@ module sf_vm
     use sf_base
     use sf_bytecode
     use sf_listfmt
-    use sf_format, only: fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, fmt_error
+    use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
+                         fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop
     implicit none
     private
-    public :: vm_run, ib, rb, lb, arrs, arr_t
+    public :: vm_run, ib, rb, lb, cb, arrs, arr_t
 
     type :: arr_t
         integer :: bank = 0, kind = 0, rank = 0
@@ -34,6 +35,9 @@ module sf_vm
         integer(i8), pointer, contiguous :: iv(:) => null()
         real(dp), pointer, contiguous :: rv(:) => null()
         logical, pointer, contiguous :: lv(:) => null()
+        type(string_t), pointer, contiguous :: sv(:) => null()
+        ! CHARACTER: the length of every element, or -1 when each keeps its own.
+        integer :: clen = -1
         ! def(i) for element i while some element is undefined (ndef < n).
         logical, pointer, contiguous :: def(:) => null()
     end type arr_t
@@ -43,7 +47,8 @@ module sf_vm
     integer(i8), allocatable :: ib(:)
     real(dp), allocatable :: rb(:)
     logical, allocatable :: lb(:)
-    logical, allocatable :: idf(:), rdf(:), ldf(:)
+    type(string_t), allocatable :: cb(:)
+    logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:)
 
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
     integer(i8), parameter :: MAX8 = huge(1_i8), MIN8 = -huge(1_i8) - 1_i8
@@ -60,6 +65,21 @@ module sf_vm
     logical :: formatted = .false.
     ! An output statement is in progress (output is not recursive).
     logical :: printing = .false.
+    ! Destination of the output statement: a unit (6 or 0), or, for an
+    ! internal WRITE, capture of the record into a CHARACTER slot.
+    integer :: out_unit = 6
+    logical :: capture = .false.
+    ! A format given at run time by a CHARACTER value.
+    type(format_t), target :: run_format
+
+    ! Output statements interrupted by an internal WRITE in a function.
+    type :: print_state_t
+        character(:), allocatable :: rec
+        integer :: rlen = 0, out_unit = 6
+        logical :: first_item = .true., prev_string = .false., formatted = .false., capture = .false.
+    end type print_state_t
+    type(print_state_t) :: print_stack(16)
+    integer :: nprint = 0
 
     ! Return addresses of active function calls. Functions are not recursive,
     ! so the depth is at most the number of functions.
@@ -103,11 +123,18 @@ contains
         else
             allocate (lb(0), ldf(0))
         end if
+        if (allocated(cb)) deallocate (cb, cdf)
+        if (prog%ncs > 0) then
+            cb = prog%cinit(1:prog%ncs); cdf = prog%cdef(1:prog%ncs)
+        else
+            allocate (cb(0), cdf(0))
+        end if
 
         call init_arrays(const_eval)
         if (.not. allocated(call_stack)) allocate (call_stack(256))
         csp = 0
         printing = .false.
+        nprint = 0
         rlen = 0
         if (.not. allocated(rec)) allocate (character(256) :: rec)
         first_item = .true.
@@ -140,6 +167,7 @@ contains
                 select case (b)
                 case (BANK_INT); ib(d) = ib(a); idf(d) = idf(a)
                 case (BANK_REAL); rb(d) = rb(a); rdf(d) = rdf(a)
+                case (BANK_CHAR); cb(d)%s = cb(a)%s; cdf(d) = cdf(a)
                 case default; lb(d) = lb(a); ldf(d) = ldf(a)
                 end select
 
@@ -322,15 +350,10 @@ contains
                 if (ib(a) > 0) pc = d - 1
 
             case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY)
-                call print_op(op, a, k)
+                call print_op(op, a, b, c, k)
             case (OP_PRINT_END)
-                printing = .false.
-                if (formatted) then
-                    call fmt_end()
-                    formatted = .false.
-                else
-                    write (output_unit, '(a)') rec(1:rlen)
-                end if
+                ! d = CHARACTER slot receiving the record of an internal WRITE
+                call print_end(d)
             case (OP_STOP)
                 ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
                 call do_stop(d == 1, k, a)
@@ -350,11 +373,14 @@ contains
                 select case (b)
                 case (BANK_INT); idf(a) = .false.
                 case (BANK_REAL); rdf(a) = .false.
+                case (BANK_CHAR); cdf(a) = .false.
                 case default; ldf(a) = .false.
                 end select
             case (OP_RESULT_DEF)
                 ! a = result slot (b = bank) or array (b = 0); c = message string
                 call check_result(a, b, c)
+            case (OP_CMOV:OP_ACLEN)
+                call char_op(op, d, a, b, c, k)
             case (OP_ADIM:199)
                 ! Array instructions are in their own routine, which keeps this
                 ! dispatch loop small enough for the compiler to inline the slot
@@ -420,16 +446,54 @@ contains
     end subroutine call_intrinsic
 
     ! Output instructions other than PRINT_END, kept out of the dispatch loop.
-    subroutine print_op(op, a, k)
+    subroutine print_end(d)
+        !GCC$ ATTRIBUTES NOINLINE :: print_end
+        integer, intent(in) :: d
+        printing = .false.
+        if (formatted) then
+            call fmt_end()
+            if (len(fmt_error) > 0) call fail(fmt_error)
+            formatted = .false.
+            if (capture) then
+                cb(d)%s = fmt_record
+                cdf(d) = .true.
+            end if
+        else if (capture) then
+            cb(d)%s = rec(1:rlen)
+            cdf(d) = .true.
+        else if (out_unit == 0) then
+            write (error_unit, '(a)') rec(1:rlen)
+        else
+            write (output_unit, '(a)') rec(1:rlen)
+        end if
+        capture = .false.
+        if (nprint > 0) then
+            ! Resume the output statement that the internal WRITE interrupted.
+            rlen = print_stack(nprint)%rlen
+            rec(1:rlen) = print_stack(nprint)%rec
+            out_unit = print_stack(nprint)%out_unit
+            first_item = print_stack(nprint)%first_item
+            prev_string = print_stack(nprint)%prev_string
+            formatted = print_stack(nprint)%formatted
+            capture = print_stack(nprint)%capture
+            if (formatted) call fmt_pop()
+            nprint = nprint - 1
+            printing = .true.
+        end if
+    end subroutine print_end
+
+    subroutine print_op(op, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: print_op
-        integer, intent(in) :: op, a, k
+        integer, intent(in) :: op, a, b, c, k
         integer(i8) :: i
+        character(:), allocatable :: msg
+        integer :: at
         if (formatted .and. op /= OP_PRINT_BEGIN) then
             select case (op)
             case (OP_PRINT_INT); call fmt_int(geti(a), k)
             case (OP_PRINT_REAL); call fmt_real(getr(a), k)
             case (OP_PRINT_LOGICAL); call fmt_logical(getl(a))
-            case (OP_PRINT_STR); call fmt_string(prog%strings(a)%s)
+            case (OP_PRINT_STR); call fmt_string(getc(a))
             case default
                 ! Each element of an array is one output item.
                 if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -438,6 +502,7 @@ contains
                     select case (arrs(a)%bank)
                     case (BANK_INT); call fmt_int(arrs(a)%iv(i), arrs(a)%kind)
                     case (BANK_REAL); call fmt_real(arrs(a)%rv(i), arrs(a)%kind)
+                    case (BANK_CHAR); call fmt_string(arrs(a)%sv(i)%s)
                     case default; call fmt_logical(arrs(a)%lv(i))
                     end select
                     if (len(fmt_error) > 0) exit
@@ -448,15 +513,38 @@ contains
         end if
         select case (op)
         case (OP_PRINT_BEGIN)
-            if (printing) call fail('an output statement was started while another one was in progress '// &
-                                    '(a function called in an output list cannot itself produce output)')
+            if (printing) then
+                ! Only an internal WRITE may run during another output statement.
+                if (c /= 1) call fail('an output statement was started while another one was in progress '// &
+                                      '(a function called in an output list cannot itself produce output)')
+                if (nprint == size(print_stack)) call fail('output statements are nested too deeply')
+                nprint = nprint + 1
+                print_stack(nprint)%rec = rec(1:rlen)
+                print_stack(nprint)%rlen = rlen
+                print_stack(nprint)%out_unit = out_unit
+                print_stack(nprint)%first_item = first_item
+                print_stack(nprint)%prev_string = prev_string
+                print_stack(nprint)%formatted = formatted
+                print_stack(nprint)%capture = capture
+                if (formatted) call fmt_push()
+            end if
             printing = .true.
             rlen = 0
             first_item = .true.
             prev_string = .false.
-            ! a = format number, 0 for list-directed output
-            formatted = a /= 0
-            if (formatted) call fmt_begin(prog%formats(a))
+            ! a = format number, or b = CHARACTER slot holding the format, or
+            ! neither for list-directed output; c = 1 to capture the record
+            ! (internal WRITE); k = unit
+            capture = c == 1
+            out_unit = k
+            formatted = a /= 0 .or. b /= 0
+            if (a /= 0) then
+                call fmt_begin(prog%formats(a), out_unit, capture)
+            else if (b /= 0) then
+                call parse_format(getc(b), run_format, msg, at)
+                if (len(msg) > 0) call fail('invalid format "'//trim(getc(b))//'": '//msg)
+                call fmt_begin(run_format, out_unit, capture)
+            end if
         case (OP_PRINT_INT)
             call put(' '//ld_integer(geti(a), k))
             first_item = .false.; prev_string = .false.
@@ -468,7 +556,7 @@ contains
             first_item = .false.; prev_string = .false.
         case (OP_PRINT_STR)
             if (first_item .or. .not. prev_string) call put(' ')
-            call put(prog%strings(a)%s)
+            call put(getc(a))
             first_item = .false.; prev_string = .true.
         case default
             call print_array(a)
@@ -502,6 +590,7 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = .true.
             case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = .true.
+            case (BANK_CHAR); cb(d)%s = arrs(a)%sv(i)%s; cdf(d) = .true.
             case default; lb(d) = arrs(a)%lv(i); ldf(d) = .true.
             end select
         case (OP_ASTORE)
@@ -510,6 +599,7 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); arrs(a)%iv(i) = geti(c)
             case (BANK_REAL); arrs(a)%rv(i) = getr(c)
+            case (BANK_CHAR); arrs(a)%sv(i)%s = fit(getc(c), arrs(a)%clen)
             case default; arrs(a)%lv(i) = getl(c)
             end select
             if (arrs(a)%tracked) call mark_defined(a, i)
@@ -689,13 +779,18 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); call put(' '//ld_integer(arrs(a)%iv(i), arrs(a)%kind))
             case (BANK_REAL); call put(' '//ld_real(arrs(a)%rv(i), arrs(a)%kind))
+            case (BANK_CHAR)
+                ! Adjacent character items are written without a blank between them.
+                if (first_item .or. .not. prev_string) call put(' ')
+                call put(arrs(a)%sv(i)%s)
+                first_item = .false.
+                prev_string = .true.
+                cycle
             case default; call put(' '//ld_logical(arrs(a)%lv(i)))
             end select
-        end do
-        if (arrs(a)%n > 0) then
             first_item = .false.
             prev_string = .false.
-        end if
+        end do
     end subroutine print_array
 
     ! ------------------------------------------------------------ array storage
@@ -716,6 +811,7 @@ contains
             arrs(id)%bank = prog%arrays(id)%bank
             arrs(id)%kind = prog%arrays(id)%kind
             arrs(id)%rank = prog%arrays(id)%rank
+            arrs(id)%clen = prog%arrays(id)%clen
             if (.not. prog%arrays(id)%is_static) cycle
             if (const_eval .and. .not. prog%arrays(id)%has_init) cycle
             call arr_allocate(id, prog%arrays(id)%lo, prog%arrays(id)%ext, .true.)
@@ -728,6 +824,11 @@ contains
             case (BANK_REAL)
                 if (allocated(prog%arrays(id)%rv)) then
                     arrs(id)%rv(1:arrs(id)%n) = prog%arrays(id)%rv
+                    call mark_all_defined(id)
+                end if
+            case (BANK_CHAR)
+                if (allocated(prog%arrays(id)%sv)) then
+                    arrs(id)%sv(1:arrs(id)%n) = prog%arrays(id)%sv
                     call mark_all_defined(id)
                 end if
             case default
@@ -764,10 +865,16 @@ contains
         ios = 0
         if (.not. arrs(id)%owner) then
             ! Was sharing another array's storage; get storage of its own.
-            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%def)
+            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%sv, arrs(id)%def)
             arrs(id)%owner = .true.
         end if
         select case (arrs(id)%bank)
+        case (BANK_CHAR)
+            if (associated(arrs(id)%sv)) then
+                if (size(arrs(id)%sv, kind=i8) < n) deallocate (arrs(id)%sv)
+            end if
+            if (.not. associated(arrs(id)%sv)) allocate (arrs(id)%sv(max(n, 1_i8)), stat=ios)
+            if (ios == 0) call blank_elements(id, n)
         case (BANK_INT)
             if (associated(arrs(id)%iv)) then
                 if (size(arrs(id)%iv, kind=i8) < n) deallocate (arrs(id)%iv)
@@ -818,6 +925,8 @@ contains
         arrs(d)%iv => arrs(a)%iv
         arrs(d)%rv => arrs(a)%rv
         arrs(d)%lv => arrs(a)%lv
+        arrs(d)%sv => arrs(a)%sv
+        arrs(d)%clen = arrs(a)%clen
         arrs(d)%def => arrs(a)%def
         arrs(d)%owner = .false.
         arrs(d)%tracked = arrs(a)%tracked
@@ -840,10 +949,13 @@ contains
         if (associated(arrs(d)%iv) .and. arrs(d)%owner) deallocate (arrs(d)%iv)
         if (associated(arrs(d)%rv) .and. arrs(d)%owner) deallocate (arrs(d)%rv)
         if (associated(arrs(d)%lv) .and. arrs(d)%owner) deallocate (arrs(d)%lv)
+        if (associated(arrs(d)%sv) .and. arrs(d)%owner) deallocate (arrs(d)%sv)
         r = arrs(a)%rank
         arrs(d)%iv => arrs(a)%iv
         arrs(d)%rv => arrs(a)%rv
         arrs(d)%lv => arrs(a)%lv
+        arrs(d)%sv => arrs(a)%sv
+        arrs(d)%clen = arrs(a)%clen
         nullify (arrs(d)%def)
         arrs(d)%owner = arrs(a)%owner
         arrs(d)%tracked = .false.
@@ -853,7 +965,7 @@ contains
         arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
         arrs(d)%lo(1:r) = 1
         arrs(d)%alloc = .true.
-        nullify (arrs(a)%iv, arrs(a)%rv, arrs(a)%lv, arrs(a)%def)
+        nullify (arrs(a)%iv, arrs(a)%rv, arrs(a)%lv, arrs(a)%sv, arrs(a)%def)
         arrs(a)%owner = .true.
         arrs(a)%alloc = .false.
         arrs(a)%n = 0
@@ -866,7 +978,7 @@ contains
         integer, intent(in) :: d, a
         arrs(a)%def => arrs(d)%def
         arrs(a)%ndef = arrs(d)%ndef
-        nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%def)
+        nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%sv, arrs(d)%def)
         arrs(d)%owner = .true.
         arrs(d)%alloc = .false.
         arrs(d)%n = 0
@@ -914,6 +1026,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = ok
         case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = ok
+        case (BANK_CHAR); cb(d)%s = arrs(a)%sv(i)%s; cdf(d) = ok
         case default; lb(d) = arrs(a)%lv(i); ldf(d) = ok
         end select
     end subroutine load_with_def
@@ -926,6 +1039,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(a)%iv(i) = ib(s); ok = idf(s)
         case (BANK_REAL); arrs(a)%rv(i) = rb(s); ok = rdf(s)
+        case (BANK_CHAR); arrs(a)%sv(i)%s = fit(cb(s)%s, arrs(a)%clen); ok = cdf(s)
         case default; arrs(a)%lv(i) = lb(s); ok = ldf(s)
         end select
         if (ok) then
@@ -949,6 +1063,7 @@ contains
             select case (arrs(s)%bank)
             case (BANK_INT); arrs(d)%iv(t) = arrs(s)%iv(off)
             case (BANK_REAL); arrs(d)%rv(t) = arrs(s)%rv(off)
+            case (BANK_CHAR); arrs(d)%sv(t)%s = arrs(s)%sv(off)%s
             case default; arrs(d)%lv(t) = arrs(s)%lv(off)
             end select
             if (element_defined(s, off)) call mark_defined(d, t)
@@ -969,6 +1084,7 @@ contains
             select case (arrs(dst)%bank)
             case (BANK_INT); arrs(dst)%iv(off) = arrs(src)%iv(t)
             case (BANK_REAL); arrs(dst)%rv(off) = arrs(src)%rv(t)
+            case (BANK_CHAR); arrs(dst)%sv(off)%s = fit(arrs(src)%sv(t)%s, arrs(dst)%clen)
             case default; arrs(dst)%lv(off) = arrs(src)%lv(t)
             end select
             if (element_defined(src, t)) then
@@ -987,20 +1103,32 @@ contains
         case (BANK_INT); ok = idf(a)
         case (BANK_REAL); ok = rdf(a)
         case (BANK_LOGICAL); ok = ldf(a)
+        case (BANK_CHAR); ok = cdf(a)
         case default; ok = arrs(a)%alloc
         end select
         if (.not. ok) call fail(prog%strings(msg)%s)
     end subroutine check_result
 
+    ! Elements of a CHARACTER array of fixed length start as blanks.
+    subroutine blank_elements(id, n)
+        integer, intent(in) :: id
+        integer(i8), intent(in) :: n
+        integer(i8) :: i
+        do i = 1, n
+            arrs(id)%sv(i)%s = repeat(' ', max(arrs(id)%clen, 0))
+        end do
+    end subroutine blank_elements
+
     subroutine arr_free(id)
         integer, intent(in) :: id
         if (arrs(id)%owner) then
+            if (associated(arrs(id)%sv)) deallocate (arrs(id)%sv)
             if (associated(arrs(id)%iv)) deallocate (arrs(id)%iv)
             if (associated(arrs(id)%rv)) deallocate (arrs(id)%rv)
             if (associated(arrs(id)%lv)) deallocate (arrs(id)%lv)
             if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
         else
-            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%def)
+            nullify (arrs(id)%iv, arrs(id)%rv, arrs(id)%lv, arrs(id)%sv, arrs(id)%def)
             arrs(id)%owner = .true.
         end if
         arrs(id)%alloc = .false.
@@ -1065,6 +1193,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); if (n > 0) arrs(a)%iv(1:n) = geti(s)
         case (BANK_REAL); if (n > 0) arrs(a)%rv(1:n) = getr(s)
+        case (BANK_CHAR); if (n > 0) arrs(a)%sv(1:n) = string_t(fit(getc(s), arrs(a)%clen))
         case default; if (n > 0) arrs(a)%lv(1:n) = getl(s)
         end select
         call mark_all_defined(a)
@@ -1078,6 +1207,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
         case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
+        case (BANK_CHAR); arrs(d)%sv(1:n) = arrs(a)%sv(1:n)
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
     end subroutine copy_elements
@@ -1262,6 +1392,7 @@ contains
             select case (arrs(s)%bank)
             case (BANK_INT); arrs(d)%iv(t) = arrs(s)%iv(off)
             case (BANK_REAL); arrs(d)%rv(t) = arrs(s)%rv(off)
+            case (BANK_CHAR); arrs(d)%sv(t)%s = arrs(s)%sv(off)%s
             case default; arrs(d)%lv(t) = arrs(s)%lv(off)
             end select
             call sec_advance(pos)
@@ -1274,6 +1405,7 @@ contains
         integer(i8) :: pos(MAX_RANK), t, n, off, ext(MAX_RANK), iv
         real(dp) :: rv
         logical :: lv
+        character(:), allocatable :: sv
         integer :: dst, r
         dst = sec_arr
         n = sec_size()
@@ -1288,6 +1420,7 @@ contains
             select case (arrs(dst)%bank)
             case (BANK_INT); iv = geti(s)
             case (BANK_REAL); rv = getr(s)
+            case (BANK_CHAR); sv = getc(s)
             case default; lv = getl(s)
             end select
         end if
@@ -1301,6 +1434,9 @@ contains
             case (BANK_REAL)
                 if (src /= 0) rv = arrs(src)%rv(t)
                 arrs(dst)%rv(off) = rv
+            case (BANK_CHAR)
+                if (src /= 0) sv = arrs(src)%sv(t)%s
+                arrs(dst)%sv(off)%s = fit(sv, arrs(dst)%clen)
             case default
                 if (src /= 0) lv = arrs(src)%lv(t)
                 arrs(dst)%lv(off) = lv
@@ -1556,6 +1692,7 @@ contains
                 select case (arrs(a)%bank)
                 case (BANK_INT); arrs(d)%iv(j + m*i + 1) = arrs(a)%iv(i + n*j + 1)
                 case (BANK_REAL); arrs(d)%rv(j + m*i + 1) = arrs(a)%rv(i + n*j + 1)
+                case (BANK_CHAR); arrs(d)%sv(j + m*i + 1)%s = arrs(a)%sv(i + n*j + 1)%s
                 case default; arrs(d)%lv(j + m*i + 1) = arrs(a)%lv(i + n*j + 1)
                 end select
             end do
@@ -1588,6 +1725,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
         case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
+        case (BANK_CHAR); arrs(d)%sv(1:n) = arrs(a)%sv(1:n)
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
     end subroutine reshape_op
@@ -1607,9 +1745,16 @@ contains
         integer(i8), pointer, contiguous :: itmp(:)
         real(dp), pointer, contiguous :: rtmp(:)
         logical, pointer, contiguous :: ltmp(:)
+        type(string_t), pointer, contiguous :: stmp(:)
         integer(i8) :: n
         n = arrs(d)%n
         select case (arrs(d)%bank)
+        case (BANK_CHAR)
+            if (size(arrs(d)%sv, kind=i8) >= need) return
+            allocate (stmp(max(need, 2*size(arrs(d)%sv, kind=i8))))
+            stmp(1:n) = arrs(d)%sv(1:n)
+            deallocate (arrs(d)%sv)
+            arrs(d)%sv => stmp
         case (BANK_INT)
             if (size(arrs(d)%iv, kind=i8) >= need) return
             allocate (itmp(max(need, 2*size(arrs(d)%iv, kind=i8))))
@@ -1639,6 +1784,7 @@ contains
         select case (arrs(d)%bank)
         case (BANK_INT); arrs(d)%iv(n) = geti(s)
         case (BANK_REAL); arrs(d)%rv(n) = getr(s)
+        case (BANK_CHAR); arrs(d)%sv(n)%s = fit(getc(s), arrs(d)%clen)
         case default; arrs(d)%lv(n) = getl(s)
         end select
         arrs(d)%n = n
@@ -1647,7 +1793,7 @@ contains
 
     subroutine acon_append(d, a)
         integer, intent(in) :: d, a
-        integer(i8) :: n, m
+        integer(i8) :: n, m, i
         if (.not. arrs(a)%alloc) call not_allocated(a)
         call require_defined(a)
         m = arrs(a)%n
@@ -1657,12 +1803,217 @@ contains
             select case (arrs(d)%bank)
             case (BANK_INT); arrs(d)%iv(n + 1:n + m) = arrs(a)%iv(1:m)
             case (BANK_REAL); arrs(d)%rv(n + 1:n + m) = arrs(a)%rv(1:m)
+            case (BANK_CHAR)
+                do i = 1, m
+                    arrs(d)%sv(n + i)%s = fit(arrs(a)%sv(i)%s, arrs(d)%clen)
+                end do
             case default; arrs(d)%lv(n + 1:n + m) = arrs(a)%lv(1:m)
             end select
         end if
         arrs(d)%n = n + m
         arrs(d)%ndef = n + m
     end subroutine acon_append
+
+    ! ------------------------------------------------------------ CHARACTER
+    ! Value s made exactly n characters long (padded with blanks or
+    ! truncated), or s itself when n < 0.
+    function fit(s, n) result(r)
+        character(*), intent(in) :: s
+        integer, intent(in) :: n
+        character(:), allocatable :: r
+        ! (Assigning s to a deferred-length r would reallocate r to len(s).)
+        if (n < 0) then
+            r = s
+        else if (n >= len(s)) then
+            r = s//repeat(' ', n - len(s))
+        else
+            r = s(1:n)
+        end if
+    end function fit
+
+    function cname_of(s) result(nm)
+        integer, intent(in) :: s
+        character(:), allocatable :: nm
+        nm = prog%cname(s)%s
+        if (len(nm) == 0) nm = '(value)'
+    end function cname_of
+
+    ! Substring bounds i:j of a string of length n: an empty substring has any
+    ! bounds; otherwise 1 <= i <= j <= n.
+    subroutine substring_bounds(si, sj, n, s, i, j)
+        integer, intent(in) :: si, sj, n, s
+        integer, intent(out) :: i, j
+        integer(i8) :: x
+        i = 1
+        j = n
+        if (si /= 0) then
+            x = geti(si)
+            if (x < -huge(i) .or. x > huge(i)) call fail('substring bound '//int_str(x)//' is out of range')
+            i = int(x)
+        end if
+        if (sj /= 0) then
+            x = geti(sj)
+            if (x < -huge(j) .or. x > huge(j)) call fail('substring bound '//int_str(x)//' is out of range')
+            j = int(x)
+        end if
+        if (i <= j .and. (i < 1 .or. j > n)) &
+            call fail('substring ('//int_str(int(i, i8))//':'//int_str(int(j, i8))//') is outside "'// &
+                      cname_of(s)//'", which has length '//int_str(int(n, i8)))
+    end subroutine substring_bounds
+
+    subroutine char_op(op, d, a, b, c, k)
+        !GCC$ ATTRIBUTES NOINLINE :: char_op
+        integer, intent(in) :: op, d, a, b, c, k
+        integer :: i, j, n
+        integer(i8) :: x
+        character(:), allocatable :: s, t
+        select case (op)
+        case (OP_CMOV)
+            cb(d)%s = getc(a)
+            cdf(d) = .true.
+        case (OP_CSET)
+            ! b = 1: keep the length of d (pad or truncate); 0: take a's length;
+            ! 2: keep the length, which must be enough (an internal WRITE record)
+            s = getc(a)
+            if (b == 2 .and. len(s) > len(cb(d)%s)) &
+                call fail('the internal WRITE produced '//int_str(int(len(s), i8))//' characters, more than the '// &
+                          'length '//int_str(int(len(cb(d)%s), i8))//' of "'//cname_of(d)//'"')
+            if (b >= 1) then
+                cb(d)%s = fit(s, len(cb(d)%s))
+            else
+                cb(d)%s = s
+            end if
+            cdf(d) = .true.
+        case (OP_CINIT)
+            ! d gets a length from slot a, as blanks, still undefined
+            x = geti(a)
+            cb(d)%s = repeat(' ', int(max(x, 0_i8)))
+            cdf(d) = .false.
+        case (OP_CCAT)
+            s = getc(a)
+            t = getc(b)
+            cb(d)%s = s//t
+            cdf(d) = .true.
+        case (OP_CCMP)
+            s = getc(a)
+            t = getc(b)
+            select case (c)
+            case (1); lb(d) = s == t
+            case (2); lb(d) = s /= t
+            case (3); lb(d) = s < t
+            case (4); lb(d) = s <= t
+            case (5); lb(d) = s > t
+            case default; lb(d) = s >= t
+            end select
+            ldf(d) = .true.
+        case (OP_SUBSTR)
+            ! d = a(i:j); b, c = slots of i and j or 0
+            s = getc(a)
+            call substring_bounds(b, c, len(s), a, i, j)
+            if (i > j) then
+                cb(d)%s = ''
+            else
+                cb(d)%s = s(i:j)
+            end if
+            cdf(d) = .true.
+        case (OP_CSETSUB)
+            ! d(i:j) = a; b, c = slots of i and j or 0
+            s = getc(a)
+            n = len(cb(d)%s)
+            call substring_bounds(b, c, n, d, i, j)
+            if (i <= j) cb(d)%s(i:j) = s
+            cdf(d) = .true.
+        case (OP_CFUNC)
+            call char_function(c, d, a, b, k)
+        case (OP_ALEN)
+            ! d = element length of CHARACTER array a
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            if (arrs(a)%clen >= 0) then
+                ib(d) = arrs(a)%clen
+            else if (arrs(a)%n > 0) then
+                ib(d) = len(arrs(a)%sv(1)%s)
+            else
+                ib(d) = 0
+            end if
+            idf(d) = .true.
+        case (OP_ACLEN)
+            ! The element length of array d becomes the value in slot a.
+            x = geti(a)
+            arrs(d)%clen = int(max(x, 0_i8))
+        end select
+    end subroutine char_op
+
+    ! CHARACTER intrinsic f with arguments in slots a and b (and the BACK
+    ! logical in slot e, or 0); the result goes to slot d.
+    subroutine char_function(f, d, a, b, e)
+        integer, intent(in) :: f, d, a, b, e
+        character(:), allocatable :: s, t
+        logical :: back
+        integer(i8) :: x
+        select case (f)
+        case (CF_ACHAR, CF_CHAR)
+            x = geti(a)
+            if (x < 0 .or. x > 255) call fail('the argument of '//trim(merge('ACHAR', 'CHAR ', f == CF_ACHAR))// &
+                                              ', '//int_str(x)//', is not a character code from 0 to 255')
+            cb(d)%s = achar(int(x))
+            cdf(d) = .true.
+            return
+        end select
+        if (f == CF_LEN) then
+            ! An inquiry: the value need not be defined.
+            call seti(d, int(len(cb(a)%s), i8))
+            return
+        end if
+        s = getc(a)
+        back = .false.
+        if (e /= 0) back = getl(e)
+        select case (f)
+        case (CF_LEN_TRIM); call seti(d, int(len_trim(s), i8))
+        case (CF_TRIM)
+            cb(d)%s = trim(s)
+            cdf(d) = .true.
+        case (CF_ADJUSTL)
+            cb(d)%s = adjustl(s)
+            cdf(d) = .true.
+        case (CF_ADJUSTR)
+            cb(d)%s = adjustr(s)
+            cdf(d) = .true.
+        case (CF_INDEX)
+            t = getc(b)
+            call seti(d, int(index(s, t, back), i8))
+        case (CF_SCAN)
+            t = getc(b)
+            call seti(d, int(scan(s, t, back), i8))
+        case (CF_VERIFY)
+            t = getc(b)
+            call seti(d, int(verify(s, t, back), i8))
+        case (CF_REPEAT)
+            x = geti(b)
+            if (x < 0) call fail('the NCOPIES argument of REPEAT is negative')
+            if (x*len(s) > 100000000_i8) call fail('the result of REPEAT is too long')
+            cb(d)%s = repeat(s, int(x))
+            cdf(d) = .true.
+        case (CF_IACHAR)
+            if (len(s) /= 1) call fail('the argument of IACHAR must have length 1')
+            call seti(d, int(iachar(s), i8))
+        case (CF_LGE, CF_LGT, CF_LLE, CF_LLT)
+            t = getc(b)
+            select case (f)
+            case (CF_LGE); lb(d) = lge(s, t)
+            case (CF_LGT); lb(d) = lgt(s, t)
+            case (CF_LLE); lb(d) = lle(s, t)
+            case default; lb(d) = llt(s, t)
+            end select
+            ldf(d) = .true.
+        end select
+    end subroutine char_function
+
+    function getc(s) result(v)
+        integer, intent(in) :: s
+        character(:), allocatable :: v
+        if (.not. cdf(s)) call undefined_slot(BANK_CHAR, s)
+        v = cb(s)%s
+    end function getc
 
     ! ------------------------------------------------------------ slot access
     integer(i8) function geti(s)
@@ -1725,6 +2076,7 @@ contains
         select case (bank)
         case (BANK_INT); call undefined(prog%iname(s)%s)
         case (BANK_REAL); call undefined(prog%rname(s)%s)
+        case (BANK_CHAR); call undefined(prog%cname(s)%s)
         case default; call undefined(prog%lname(s)%s)
         end select
     end subroutine undefined_slot
@@ -1743,6 +2095,7 @@ contains
                     select case (bank)
                     case (BANK_INT); call fail('OPTIONAL argument "'//prog%iname(s)%s//'" is not present')
                     case (BANK_REAL); call fail('OPTIONAL argument "'//prog%rname(s)%s//'" is not present')
+                    case (BANK_CHAR); call fail('OPTIONAL argument "'//prog%cname(s)%s//'" is not present')
                     case default; call fail('OPTIONAL argument "'//prog%lname(s)%s//'" is not present')
                     end select
                 end if
@@ -1955,7 +2308,7 @@ contains
             code = int(geti(a))
             write (error_unit, '(a)') word//' '//int_str(int(code, i8))
         case (2)
-            write (error_unit, '(a)') word//' '//prog%strings(a)%s
+            write (error_unit, '(a)') word//' '//getc(a)
         case default
             if (is_error) write (error_unit, '(a)') word
         end select

@@ -411,7 +411,7 @@ contains
     ! ---------------------------------------------------------------- statements
     integer function parse_statement() result(s)
         character(:), allocatable :: cname, kw
-        integer :: line, col
+        integer :: line, col, j
         line = cur_line()
         col = cur_col()
         if (tk(0) == T_INT) call error_here('statement labels are not supported yet')
@@ -427,7 +427,10 @@ contains
             return
         end if
         if (is_op(1, '(')) then
-            if (is_op(after_parens(1), '=')) then
+            ! name(...) = or name(...)(i:j) =
+            j = after_parens(1)
+            if (is_op(j, '(')) j = after_parens(j)
+            if (is_op(j, '=')) then
                 s = parse_assignment()
                 return
             end if
@@ -440,9 +443,9 @@ contains
             p = p + 1
             call expect_eos()
             s = new_node(N_IMPLICIT_NONE, line, col)
-        case ('integer', 'real', 'logical', 'double', 'doubleprecision')
+        case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'character')
             s = parse_declaration()
-        case ('character', 'complex', 'type', 'class')
+        case ('complex', 'type', 'class')
             call error_here(upper_kw(kw)//' declarations are not supported yet')
         case ('if')
             s = parse_if()
@@ -757,7 +760,7 @@ contains
     end function parse_assignment
 
     integer function parse_declaration() result(s)
-        integer :: base, kind_expr, e, init, line, col, attrs, dims, sh
+        integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags
         logical :: has_colons
         character(:), allocatable :: attr
         line = cur_line()
@@ -767,6 +770,7 @@ contains
         case ('integer'); base = BASE_INTEGER
         case ('real'); base = BASE_REAL
         case ('logical'); base = BASE_LOGICAL
+        case ('character'); base = BASE_CHARACTER
         case default; base = BASE_DOUBLE
         end select
         if (is_word(0, 'double')) then
@@ -774,7 +778,11 @@ contains
             if (.not. is_word(0, 'precision')) call error_here('expected PRECISION after DOUBLE')
         end if
         p = p + 1
-        if (base /= BASE_DOUBLE) then
+        len_expr = 0
+        len_flags = 0
+        if (base == BASE_CHARACTER) then
+            call parse_char_selector(kind_expr, len_expr, len_flags)
+        else if (base /= BASE_DOUBLE) then
             if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
             if (is_op(0, '(')) then
                 p = p + 1
@@ -784,7 +792,7 @@ contains
                 call expect_op(')')
             end if
         end if
-        attrs = 0
+        attrs = len_flags
         dims = 0
         do while (is_op(0, ','))
             p = p + 1
@@ -837,6 +845,7 @@ contains
         nodes(s)%op = base
         nodes(s)%a = kind_expr
         nodes(s)%b = dims
+        nodes(s)%c = len_expr
         nodes(s)%ival = attrs
         do
             if (tk(0) /= T_NAME) call error_here('expected a variable name'//found())
@@ -847,7 +856,8 @@ contains
                 sh = parse_shape()
                 nodes(e)%b = sh
             end if
-            if (is_op(0, '*')) call error_here('the nonstandard "*n" length form is not supported')
+            if (is_op(0, '*')) call error_here('a length for one entity, as in "name*n", is not supported; '// &
+                                               'give the length in the type, as in character(len=n)')
             if (is_op(0, '=')) then
                 if (.not. has_colons) call error_here('an initializer requires "::" in the declaration')
                 p = p + 1
@@ -862,6 +872,59 @@ contains
         end do
         call expect_eos()
     end function parse_declaration
+
+    ! After CHARACTER: *n, *(len), (len), (LEN=len), (len, KIND=k),
+    ! (KIND=k, LEN=len); len may be * or :.
+    subroutine parse_char_selector(kind_expr, len_expr, flags)
+        integer, intent(out) :: kind_expr, len_expr, flags
+        integer :: n
+        kind_expr = 0
+        len_expr = 0
+        flags = 0
+        if (is_op(0, '*')) then
+            p = p + 1
+            if (tk(0) == T_INT) then
+                len_expr = parse_primary()
+            else
+                call expect_op('(')
+                call length_value()
+                call expect_op(')')
+            end if
+            return
+        end if
+        if (.not. is_op(0, '(')) return
+        p = p + 1
+        n = 0
+        do
+            n = n + 1
+            if (is_word(0, 'kind') .and. is_op(1, '=')) then
+                p = p + 2
+                kind_expr = parse_expr()
+            else if (is_word(0, 'len') .and. is_op(1, '=')) then
+                p = p + 2
+                call length_value()
+            else if (n == 1) then
+                call length_value()
+            else
+                kind_expr = parse_expr()
+            end if
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+    contains
+        subroutine length_value()
+            if (is_op(0, '*')) then
+                flags = DECL_LEN_STAR
+                p = p + 1
+            else if (is_op(0, ':')) then
+                flags = DECL_LEN_COLON
+                p = p + 1
+            else
+                len_expr = parse_expr()
+            end if
+        end subroutine length_value
+    end subroutine parse_char_selector
 
     integer function parse_if() result(s)
         integer :: cond, arm, line, col, stop_at, action
@@ -1008,32 +1071,39 @@ contains
         integer :: f
         if (is_op(0, '*')) then
             p = p + 1
-        else if (tk(0) == T_STR) then
+        else if (tk(0) == T_STR .and. (is_op(1, ',') .or. is_op(1, ')') .or. tk(1) == T_EOS)) then
             f = new_node(N_STR, cur_line(), cur_col())
             nodes(f)%name = tx(0)
             nodes(s)%a = f
             p = p + 1
-        else if (tk(0) == T_INT) then
+        else if (tk(0) == T_INT .and. (is_op(1, ',') .or. is_op(1, ')') .or. tk(1) == T_EOS)) then
             call error_here('FORMAT statements are not supported yet; give the format as a string, as in '// &
                             'print "(f8.3)", x')
         else
-            call error_here('the format must be * or a character string (CHARACTER variables are not supported yet)')
+            ! A format given by a CHARACTER expression, evaluated at run time.
+            f = parse_expr()
+            nodes(s)%a = f
         end if
     end subroutine parse_format_spec
 
     ! WRITE (*, fmt) or WRITE (UNIT=*, FMT=fmt), to standard output.
     integer function parse_write() result(s)
-        integer :: line, col
+        integer :: line, col, u
         line = cur_line()
         col = cur_col()
         p = p + 1
         call expect_op('(')
         if (is_word(0, 'unit') .and. is_op(1, '=')) p = p + 2
-        if (.not. is_op(0, '*')) call error_here('only WRITE (*,*) to standard output is supported yet')
-        p = p + 1
+        s = new_node(N_PRINT, line, col)
+        if (is_op(0, '*')) then
+            p = p + 1
+        else
+            ! A unit number, or a CHARACTER variable for an internal WRITE.
+            u = parse_expr()
+            nodes(s)%b = u
+        end if
         call expect_op(',')
         if (is_word(0, 'fmt') .and. is_op(1, '=')) p = p + 2
-        s = new_node(N_PRINT, line, col)
         call parse_format_spec(s)
         if (.not. is_op(0, ')')) call error_here('WRITE control items other than UNIT and FMT are not supported yet')
         p = p + 1
@@ -1241,7 +1311,7 @@ contains
     end function parse_operand
 
     recursive integer function parse_primary() result(e)
-        integer :: l, c
+        integer :: l, c, sub, r
         l = cur_line(); c = cur_col()
         select case (tk(0))
         case (T_INT)
@@ -1267,7 +1337,17 @@ contains
                 nodes(e)%name = tx(0)
                 p = p + 2
                 call parse_args(e)
-                if (is_op(0, '(')) call error_here('substrings are not supported yet')
+                if (is_op(0, '(')) then
+                    ! A substring of an array element, as in names(i)(1:3).
+                    sub = new_node(N_SUBSTR, cur_line(), cur_col())
+                    nodes(sub)%a = e
+                    p = p + 1
+                    r = parse_subscript()
+                    if (nodes(r)%kind /= N_RANGE) call error_here('expected a substring range, as in (i:j)')
+                    nodes(sub)%b = r
+                    call expect_op(')')
+                    e = sub
+                end if
             else
                 e = new_node(N_NAME, l, c)
                 nodes(e)%name = tx(0)
@@ -1300,13 +1380,13 @@ contains
     recursive integer function parse_constructor(l, c, closer) result(e)
         integer, intent(in) :: l, c
         character(*), intent(in) :: closer
-        integer :: item, kexpr, j
+        integer :: item, kexpr, j, lexpr, lflags
         e = new_node(N_ARRAY_CONS, l, c)
         ! Optional type-spec: [integer ::], [real(8) :: ...], [double precision :: ...]
         if (tk(0) == T_NAME) then
             j = -1
             select case (tx(0))
-            case ('integer', 'real', 'logical', 'doubleprecision')
+            case ('integer', 'real', 'logical', 'doubleprecision', 'character')
                 if (is_op(1, '::')) then
                     j = 1
                 else if (is_op(1, '(')) then
@@ -1320,9 +1400,17 @@ contains
                 case ('integer'); nodes(e)%op = BASE_INTEGER
                 case ('real'); nodes(e)%op = BASE_REAL
                 case ('logical'); nodes(e)%op = BASE_LOGICAL
+                case ('character'); nodes(e)%op = BASE_CHARACTER
                 case default; nodes(e)%op = BASE_DOUBLE
                 end select
-                if (is_op(1, '(')) then
+                if (nodes(e)%op == BASE_CHARACTER) then
+                    p = p + 1
+                    call parse_char_selector(kexpr, lexpr, lflags)
+                    if (lflags /= 0) call error_here('the length in an array constructor must be a value')
+                    nodes(e)%a = kexpr
+                    nodes(e)%b = lexpr
+                    call expect_op('::')
+                else if (is_op(1, '(')) then
                     p = p + 2
                     if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
                     kexpr = parse_expr()

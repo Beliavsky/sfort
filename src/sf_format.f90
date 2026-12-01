@@ -12,12 +12,12 @@
 ! scale and rounding modes) and the item's own kind. Output therefore matches
 ! compiled code exactly, including field overflow, rounding and exponents.
 module sf_format
-    use, intrinsic :: iso_fortran_env, only: output_unit
+    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
     implicit none
     private
     public :: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
-              fmt_error
+              fmt_error, fmt_record, fmt_push, fmt_pop
 
     integer, parameter :: ED_DATA = 1, ED_STR = 2, ED_X = 3, ED_TL = 4, ED_TR = 5, ED_T = 6, &
                           ED_SLASH = 7, ED_COLON = 8, ED_SCALE = 9, ED_SIGN = 10, ED_ROUND = 11, &
@@ -57,8 +57,64 @@ module sf_format
     integer :: rlen = 0, col = 0
     character(:), allocatable :: sign_mode, round_mode, decimal_mode
     integer :: scale = 0
+    ! Destination: unit 6 or 0, or capture of the one record of an internal WRITE.
+    integer :: dest_unit = 6
+    logical :: capturing = .false.
+    integer :: nrecords = 0
+    character(:), allocatable :: fmt_record
+
+    ! Saved states, for an internal WRITE executed (by a function) while
+    ! another output statement is in progress.
+    type :: fmt_state_t
+        type(format_t), pointer :: f => null()
+        integer :: pos = 1, rep_left = 0, nstack = 0, item = 0, rlen = 0, col = 0, scale = 0
+        integer :: dest_unit = 6, nrecords = 0
+        integer :: gstart(64), gleft(64)
+        logical :: capturing = .false.
+        character(:), allocatable :: rec, sign_mode, round_mode, decimal_mode
+    end type fmt_state_t
+    type(fmt_state_t) :: saved(16)
+    integer :: nsaved = 0
 
 contains
+
+    subroutine fmt_push()
+        if (nsaved == size(saved)) then
+            fmt_error = 'output statements are nested too deeply'
+            return
+        end if
+        nsaved = nsaved + 1
+        saved(nsaved)%f => f
+        saved(nsaved)%pos = pos; saved(nsaved)%rep_left = rep_left; saved(nsaved)%nstack = nstack
+        saved(nsaved)%item = item; saved(nsaved)%rlen = rlen; saved(nsaved)%col = col
+        saved(nsaved)%scale = scale; saved(nsaved)%dest_unit = dest_unit; saved(nsaved)%nrecords = nrecords
+        saved(nsaved)%gstart = gstart; saved(nsaved)%gleft = gleft; saved(nsaved)%capturing = capturing
+        saved(nsaved)%rec = ''
+        if (allocated(rec)) saved(nsaved)%rec = rec(1:rlen)
+        saved(nsaved)%sign_mode = ''
+        saved(nsaved)%round_mode = ''
+        saved(nsaved)%decimal_mode = ''
+        if (allocated(sign_mode)) saved(nsaved)%sign_mode = sign_mode
+        if (allocated(round_mode)) saved(nsaved)%round_mode = round_mode
+        if (allocated(decimal_mode)) saved(nsaved)%decimal_mode = decimal_mode
+    end subroutine fmt_push
+
+    subroutine fmt_pop()
+        f => saved(nsaved)%f
+        pos = saved(nsaved)%pos; rep_left = saved(nsaved)%rep_left; nstack = saved(nsaved)%nstack
+        item = saved(nsaved)%item; rlen = saved(nsaved)%rlen; col = saved(nsaved)%col
+        scale = saved(nsaved)%scale; dest_unit = saved(nsaved)%dest_unit; nrecords = saved(nsaved)%nrecords
+        gstart = saved(nsaved)%gstart; gleft = saved(nsaved)%gleft; capturing = saved(nsaved)%capturing
+        if (len(rec) < rlen) then
+            deallocate (rec)
+            allocate (character(2*rlen) :: rec)
+        end if
+        rec(1:rlen) = saved(nsaved)%rec
+        sign_mode = saved(nsaved)%sign_mode
+        round_mode = saved(nsaved)%round_mode
+        decimal_mode = saved(nsaved)%decimal_mode
+        nsaved = nsaved - 1
+    end subroutine fmt_pop
 
     ! ------------------------------------------------------------ parsing
     ! Parse format text such as "(2F8.4, ' x', I0)". On error, msg is set and
@@ -465,9 +521,17 @@ contains
     end function int_text
 
     ! ------------------------------------------------------------ execution
-    subroutine fmt_begin(fmt)
+    subroutine fmt_begin(fmt, unit, capture)
         type(format_t), target, intent(in) :: fmt
+        integer, intent(in), optional :: unit
+        logical, intent(in), optional :: capture
         f => fmt
+        dest_unit = 6
+        if (present(unit)) dest_unit = unit
+        capturing = .false.
+        if (present(capture)) capturing = capture
+        nrecords = 0
+        fmt_record = ''
         pos = 1
         rep_left = 0
         nstack = 0
@@ -597,7 +661,19 @@ contains
     end subroutine put
 
     subroutine emit_record()
-        write (output_unit, '(a)') rec(1:rlen)
+        if (capturing) then
+            if (nrecords > 0) then
+                if (len(fmt_error) == 0) &
+                    fmt_error = 'an internal WRITE to a CHARACTER scalar can produce only one record'
+            else
+                fmt_record = rec(1:rlen)
+            end if
+            nrecords = nrecords + 1
+        else if (dest_unit == 0) then
+            write (error_unit, '(a)') rec(1:rlen)
+        else
+            write (output_unit, '(a)') rec(1:rlen)
+        end if
         rlen = 0
         col = 0
     end subroutine emit_record

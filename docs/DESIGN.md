@@ -33,6 +33,7 @@ All values live in three plain arrays:
 | integer | INTEGER(4) and INTEGER(8) | `integer(int64)` |
 | real | REAL(4) and REAL(8) | `real(real64)` |
 | logical | LOGICAL | `logical` |
+| character | CHARACTER | a string per slot |
 
 Each variable, constant and temporary is a slot index in one bank, and
 instructions name slots directly. The type and kind of every slot are known at
@@ -184,6 +185,23 @@ For REAL values, the value is first rounded to d significant digits (9 or 17):
 
 The digits come from one correctly rounded internal `ES` write of the host
 compiler, which is then laid out in fixed or exponent form.
+
+## Characters
+
+A CHARACTER slot holds a string together with its length. A variable of
+fixed length starts as blanks of that length, and assignment (`OP_CSET`)
+pads or truncates the value to the variable's current length; a deferred-length
+variable takes the value as it is. A dummy of assumed length receives the
+actual's value, length included, so the same rule gives it the actual's
+length. A length that depends on arguments is set on entry (`OP_CINIT`).
+Elements of a CHARACTER array are strings, and each array records the length
+its elements are fitted to.
+
+An internal WRITE runs the ordinary output code with the record captured
+instead of written, then assigns it to the variable; a record longer than the
+variable is an error, as in gfortran. Because a function called in an output
+list may itself do an internal WRITE, the state of the interrupted output
+statement is saved and restored.
 
 ## Formatted output
 

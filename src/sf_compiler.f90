@@ -30,7 +30,7 @@ module sf_compiler
     use sf_base
     use sf_ast
     use sf_bytecode
-    use sf_vm, only: vm_run, ib, rb, lb, arrs
+    use sf_vm, only: vm_run, ib, rb, lb, cb, arrs
     use sf_format, only: format_t, parse_format
     implicit none
     private
@@ -57,6 +57,9 @@ module sf_compiler
         logical :: intent_in = .false.
         ! An OPTIONAL dummy argument: the logical slot telling whether it is present.
         integer :: pres = 0
+        ! A CHARACTER scalar of deferred length (len=:), which takes the length
+        ! of each value assigned; otherwise values are padded or truncated.
+        logical :: cdeferred = .false.
         ! In a module: access given by an attribute (1 public, 2 private,
         ! 0 none), and the result once the module is complete.
         integer :: access = 0
@@ -82,6 +85,10 @@ module sf_compiler
         logical, allocatable :: dopt(:)
         integer, allocatable :: dpres(:)
         integer :: rty = 0, rrank = 0, rstore = 0, rshape = 0
+        ! A CHARACTER result: deferred length, or a length expression
+        ! evaluated on entry (0 when the length is constant).
+        logical :: rcdeferred = .false.
+        integer :: rlen_node = 0
         logical :: ralloc = .false.
         integer :: entry = 0
         ! Calls emitted before the entry was known, to patch.
@@ -152,6 +159,11 @@ module sf_compiler
     integer :: env_scope = 0
     ! Compiling the specification part of a module.
     logical :: in_module = .false.
+    ! Length of the CHARACTER entities of the declaration being processed:
+    ! a constant (>= 0), or -1 (deferred, assumed or computed on entry).
+    integer :: decl_clen = 1
+    integer :: decl_len_node = 0
+    logical :: len_is_star = .false., len_is_colon = .false.
 
 contains
 
@@ -580,6 +592,17 @@ contains
                         procs(pid)%rrank = nkids(shape)
                         procs(pid)%ralloc = iand(attrs, DECL_ALLOCATABLE) /= 0
                         if (.not. procs(pid)%ralloc) procs(pid)%rshape = shape
+                    else if (ty == TY_STR) then
+                        if (iand(attrs, DECL_LEN_STAR) /= 0) &
+                            call error('assumed-length (len=*) function results are not supported; '// &
+                                       'use len=: with ALLOCATABLE, or give a length')
+                        if (iand(attrs, DECL_LEN_COLON) /= 0) then
+                            if (iand(attrs, DECL_ALLOCATABLE) == 0) &
+                                call error('a result of deferred length (len=:) must be ALLOCATABLE')
+                            procs(pid)%rcdeferred = .true.
+                        else if (nodes(s)%c /= 0) then
+                            procs(pid)%rlen_node = nodes(s)%c
+                        end if
                     else if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         call error('ALLOCATABLE scalars are not supported yet')
                     end if
@@ -632,6 +655,8 @@ contains
             procs(pid)%rstore = 0
         else if (procs(pid)%rrank == 0) then
             procs(pid)%rstore = new_slot(bank_of(ty), procs(pid)%rname, .false.)
+            if (ty == TY_STR .and. .not. procs(pid)%rcdeferred .and. procs(pid)%rlen_node == 0) &
+                prog%cinit(procs(pid)%rstore)%s = ' '
         else
             a = new_array(procs(pid)%rname, procs(pid)%rrank)
             call set_array_type(a, ty)
@@ -694,6 +719,7 @@ contains
             continue
         else if (procs(pid)%rrank == 0) then
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
+            syms(id)%cdeferred = procs(pid)%rcdeferred
             pc = emit(OP_UNDEF, 0, procs(pid)%rstore, bank_of(ty), 0, 0, at_line, at_col)
         else
             id = add_symbol(procs(pid)%rname, ty, 0, .false.)
@@ -734,6 +760,17 @@ contains
     ! declarations, since its bounds may use the arguments.
     subroutine allocate_result(pid)
         integer, intent(in) :: pid
+        integer :: pc
+        type(val_t) :: lv
+        if (procs(pid)%rlen_node /= 0) then
+            if (procs(pid)%rrank == 0) then
+                call init_length(procs(pid)%rstore, procs(pid)%rlen_node)
+            else
+                lv = gen_expr(procs(pid)%rlen_node)
+                if (.not. is_int(lv%ty)) call error_at(procs(pid)%rlen_node, 'a CHARACTER length must be INTEGER')
+                pc = emit(OP_ACLEN, procs(pid)%rstore, lv%slot, 0, 0, 0, at_line, at_col)
+            end if
+        end if
         if (procs(pid)%rshape == 0) return
         call allocate_automatic(procs(pid)%rstore, procs(pid)%rshape, procs(pid)%rname)
     end subroutine allocate_result
@@ -1103,6 +1140,7 @@ contains
         integer, intent(in) :: ty
         select case (ty)
         case (TY_I8, TY_R8); kind_of = 8
+        case (TY_STR); kind_of = 1
         case default; kind_of = 4
         end select
     end function kind_of
@@ -1113,6 +1151,8 @@ contains
             bank_of = BANK_INT
         else if (is_real(ty)) then
             bank_of = BANK_REAL
+        else if (ty == TY_STR) then
+            bank_of = BANK_CHAR
         else
             bank_of = BANK_LOGICAL
         end if
@@ -1264,11 +1304,15 @@ contains
         base = nodes(s)%op
         select case (base)
         case (BASE_DOUBLE); k = 8
+        case (BASE_CHARACTER); k = 1
         case default; k = 4
         end select
         if (nodes(s)%a /= 0) k = int(const_int(nodes(s)%a))
         call locate(s)
         select case (base)
+        case (BASE_CHARACTER)
+            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+            ty = TY_STR
         case (BASE_INTEGER)
             if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
             ty = int_type(k)
@@ -1281,6 +1325,7 @@ contains
         end select
         is_param = iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0
         is_alloc = iand(int(nodes(s)%ival), DECL_ALLOCATABLE) /= 0
+        call char_length(s, is_param, is_alloc)
         do i = 1, nkids(s)
             e = kid(s, i)
             call locate(e)
@@ -1305,18 +1350,89 @@ contains
                 call set_access(name, int(nodes(s)%ival))
                 cycle
             end if
-            if (is_alloc) call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
+            if (ty == TY_STR .and. len_is_star .and. .not. is_param) &
+                call error('only a PARAMETER or a dummy argument can have an assumed length (len=*); "'// &
+                           name//'" is neither')
+            if (is_alloc .and. .not. (ty == TY_STR .and. len_is_colon)) &
+                call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
             if (nodes(e)%a /= 0) then
                 slot = const_value(nodes(e)%a, ty, name)
+                ! A CHARACTER constant takes the declared length (or its own for len=*).
+                if (ty == TY_STR .and. decl_clen >= 0) &
+                    prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, decl_clen)
+            else if (ty == TY_STR) then
+                slot = new_slot(BANK_CHAR, name, .false., sval=repeat(' ', max(decl_clen, 0)))
+                if (cur_proc > 0) then
+                    if (decl_len_node /= 0) then
+                        call init_length(slot, decl_len_node)
+                    else
+                        pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, 0, 0, at_line, at_col)
+                    end if
+                end if
             else
                 slot = new_slot(bank_of(ty), name, .false.)
                 ! Locals of a function are undefined on every entry.
                 if (cur_proc > 0) pc = emit(OP_UNDEF, 0, slot, bank_of(ty), 0, 0, at_line, at_col)
             end if
             id = add_symbol(name, ty, slot, is_param)
+            syms(id)%cdeferred = ty == TY_STR .and. len_is_colon
             call set_access(name, int(nodes(s)%ival))
         end do
     end subroutine declare
+
+    ! The CHARACTER length of declaration s, into decl_clen and friends. A
+    ! constant length is evaluated now; in a procedure a length that depends
+    ! on the arguments is computed on entry (decl_len_node).
+    subroutine char_length(s, is_param, is_alloc)
+        integer, intent(in) :: s
+        logical, intent(in) :: is_param, is_alloc
+        integer(i8) :: n
+        decl_clen = 1
+        decl_len_node = 0
+        len_is_star = iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0
+        len_is_colon = iand(int(nodes(s)%ival), DECL_LEN_COLON) /= 0
+        if (nodes(s)%op /= BASE_CHARACTER) return
+        call locate(s)
+        if (len_is_colon) then
+            if (.not. is_alloc) call error('a CHARACTER entity of deferred length (len=:) must be ALLOCATABLE')
+            decl_clen = -1
+        else if (len_is_star) then
+            ! Checked per entity: only PARAMETERs and dummy arguments may have it.
+            decl_clen = -1
+        else if (nodes(s)%c /= 0) then
+            if (cur_proc > 0 .and. .not. is_param) then
+                decl_clen = -1
+                decl_len_node = nodes(s)%c
+            else
+                n = const_int(nodes(s)%c)
+                call locate(s)
+                if (n > 100000000_i8) call error('the CHARACTER length is too large')
+                decl_clen = int(max(n, 0_i8))
+            end if
+        end if
+    end subroutine char_length
+
+    ! On entry to a procedure, CHARACTER slot gets the length given by
+    ! expression len_node, as blanks (still undefined).
+    subroutine init_length(slot, len_node)
+        integer, intent(in) :: slot, len_node
+        integer :: pc
+        type(val_t) :: v
+        v = gen_expr(len_node)
+        if (.not. is_int(v%ty)) call error_at(len_node, 'a CHARACTER length must be INTEGER')
+        pc = emit(OP_CINIT, slot, v%slot, 0, 0, 0, at_line, at_col)
+    end subroutine init_length
+
+    function fit_text(s, n) result(r)
+        character(*), intent(in) :: s
+        integer, intent(in) :: n
+        character(:), allocatable :: r
+        if (n >= len(s)) then
+            r = s//repeat(' ', n - len(s))
+        else
+            r = s(1:n)
+        end if
+    end function fit_text
 
     ! A PUBLIC or PRIVATE attribute, valid only in a module.
     subroutine set_access(name, attrs)
@@ -1333,8 +1449,9 @@ contains
         integer, intent(in) :: e, ty, shape
         character(*), intent(in) :: name
         logical, intent(in) :: is_param, is_alloc
-        integer :: r, dm, spec, ndeferred, nimplied, arr, id
+        integer :: r, dm, spec, ndeferred, nimplied, arr, id, pc
         integer(i8) :: lo, hi
+        type(val_t) :: lv
         r = nkids(shape)
         call locate(e)
         if (r > MAX_RANK) call error('array "'//name//'" has rank '//int_str(int(r, i8))//'; the maximum is 15')
@@ -1356,6 +1473,15 @@ contains
         arr = new_array(name, r)
         prog%arrays(arr)%bank = bank_of(ty)
         prog%arrays(arr)%kind = kind_of(ty)
+        if (ty == TY_STR) then
+            prog%arrays(arr)%clen = decl_clen
+            if (decl_len_node /= 0) then
+                ! The element length of a local array, computed on entry.
+                lv = gen_expr(decl_len_node)
+                if (.not. is_int(lv%ty)) call error_at(decl_len_node, 'a CHARACTER length must be INTEGER')
+                pc = emit(OP_ACLEN, arr, lv%slot, 0, 0, 0, at_line, at_col)
+            end if
+        end if
         if (is_alloc) then
             if (ndeferred /= r) call error('ALLOCATABLE array "'//name//'" must have a deferred shape, such as (:)')
             if (nodes(e)%a /= 0) call error('ALLOCATABLE array "'//name//'" cannot have an initializer')
@@ -1426,6 +1552,10 @@ contains
         select case (bank_of(ty))
         case (BANK_INT); prog%arrays(arr)%iv = arrs(arr)%iv(1:n)
         case (BANK_REAL); prog%arrays(arr)%rv = arrs(arr)%rv(1:n)
+        case (BANK_CHAR)
+            prog%arrays(arr)%sv = arrs(arr)%sv(1:n)
+            ! len=*: the elements' length is that of the initializer.
+            if (prog%arrays(arr)%clen < 0 .and. n > 0) prog%arrays(arr)%clen = len(arrs(arr)%sv(1)%s)
         case default; prog%arrays(arr)%lv = arrs(arr)%lv(1:n)
         end select
         if (implied) then
@@ -1455,7 +1585,8 @@ contains
         call locate(n)
         if (rank_of(n) > 0) call error_at(n, 'an array cannot initialize the scalar "'//name//'"')
         v = gen_expr(n)
-        if (v%ty == TY_STR) call error_at(n, 'CHARACTER values are not supported yet')
+        if ((ty == TY_STR) .neqv. (v%ty == TY_STR)) &
+            call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
         if (ty == TY_L .neqv. v%ty == TY_L) &
             call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
         v = convert(v, ty)
@@ -1466,6 +1597,8 @@ contains
             slot = new_slot(BANK_INT, name, .true., ival=ib(v%slot))
         case (BANK_REAL)
             slot = new_slot(BANK_REAL, name, .true., rval=rb(v%slot))
+        case (BANK_CHAR)
+            slot = new_slot(BANK_CHAR, name, .true., sval=cb(v%slot)%s)
         case default
             slot = new_slot(BANK_LOGICAL, name, .true., lval=lb(v%slot))
         end select
@@ -1528,7 +1661,11 @@ contains
         case (N_EXIT, N_CYCLE)
             call gen_exit_cycle(s)
         case (N_PRINT)
-            if (in_pure()) call error('PRINT is not allowed in '//unit_name())
+            ! An internal WRITE (to a CHARACTER variable) is allowed in a pure procedure.
+            if (in_pure()) then
+                if (nodes(s)%b == 0) call error('PRINT is not allowed in '//unit_name())
+                if (.not. is_char_designator(nodes(s)%b)) call error('WRITE to a unit is not allowed in '//unit_name())
+            end if
             call gen_print(s)
         case (N_STOP)
             if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
@@ -1578,6 +1715,14 @@ contains
         type(val_t) :: v
         t = nodes(s)%a
         call locate(t)
+        if (nodes(t)%kind == N_SUBSTR .or. nodes(t)%kind == N_CALL) then
+            if (nodes(t)%kind == N_SUBSTR .or. is_char_scalar(t)) then
+                v = gen_expr(nodes(s)%b)
+                call locate(t)
+                call store_char(t, v)
+                return
+            end if
+        end if
         if (nodes(t)%kind == N_CALL) then
             id = lookup(nodes(t)%name)
             if (id == 0) call error('"'//nodes(t)%name//'" is not an array')
@@ -1605,17 +1750,91 @@ contains
         if (rank_of(nodes(s)%b) > 0) call error('cannot assign an array to the scalar "'//syms(id)%name//'"')
         v = gen_expr(nodes(s)%b)
         call locate(s)
-        if (v%ty == TY_STR) call error('CHARACTER values are not supported yet')
-        if ((syms(id)%ty == TY_L) .neqv. (v%ty == TY_L)) &
-            call error('cannot assign a '//type_name(v%ty)//' value to '//type_name(syms(id)%ty)//' "'// &
-                       syms(id)%name//'"')
+        call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
         v = convert(v, syms(id)%ty)
         select case (bank_of(syms(id)%ty))
         case (BANK_INT); pc = emit(OP_MOVI, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_REAL); pc = emit(OP_MOVR, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
+        case (BANK_CHAR)
+            pc = emit(OP_CSET, syms(id)%slot, v%slot, merge(0, 1, syms(id)%cdeferred), 0, 0, at_line, at_col)
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
     end subroutine gen_assign
+
+    ! Node t (N_CALL) is a substring of a CHARACTER scalar, as in s(i:j).
+    logical function is_char_scalar(t)
+        integer, intent(in) :: t
+        integer :: id
+        is_char_scalar = .false.
+        id = lookup(nodes(t)%name)
+        if (id == 0) return
+        if (syms(id)%proc > 0 .or. syms(id)%rank > 0) return
+        is_char_scalar = syms(id)%ty == TY_STR
+    end function is_char_scalar
+
+    ! Store CHARACTER value v into designator t: a scalar variable, a
+    ! substring s(i:j), an array element a(k) or a substring a(k)(i:j).
+    recursive subroutine store_char(t, v, record)
+        integer, intent(in) :: t
+        type(val_t), intent(in) :: v
+        ! The record of an internal WRITE, which must fit.
+        logical, intent(in), optional :: record
+        integer :: id, pc, idx, lo, hi, base, mode
+        type(val_t) :: e
+        if (v%ty /= TY_STR) call error('cannot assign a '//type_name(v%ty)//' value to a CHARACTER variable')
+        base = t
+        if (nodes(t)%kind == N_SUBSTR) base = nodes(t)%a
+        id = lookup(nodes(base)%name)
+        if (nodes(base)%kind == N_NAME) id = variable(nodes(base)%name)
+        if (id == 0) call error('"'//nodes(base)%name//'" is not declared')
+        if (syms(id)%ty /= TY_STR .or. syms(id)%proc > 0) &
+            call error('"'//nodes(base)%name//'" is not a CHARACTER variable')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+        call check_not_intent_in(id)
+        select case (nodes(t)%kind)
+        case (N_NAME)
+            if (syms(id)%rank > 0) call error('cannot assign a scalar here to the whole array "'//syms(id)%name//'"')
+            mode = merge(0, 1, syms(id)%cdeferred)
+            if (present(record) .and. mode == 1) mode = 2
+            pc = emit(OP_CSET, syms(id)%slot, v%slot, mode, 0, 0, at_line, at_col)
+        case (N_CALL)
+            if (syms(id)%rank == 0) then
+                call substring_range(t, lo, hi)
+                pc = emit(OP_CSETSUB, syms(id)%slot, v%slot, lo, hi, 0, at_line, at_col)
+            else
+                if (rank_of(t) > 0) call error('cannot assign a scalar to an array section here')
+                idx = gen_index(t, id)
+                pc = emit(OP_ASTORE, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
+            end if
+        case default
+            ! a(k)(i:j): read the element (defined or not), change it, store it.
+            if (syms(id)%rank == 0) call error('"'//syms(id)%name//'" is not an array')
+            if (rank_of(base) > 0) call error('substrings of array sections are not supported yet')
+            idx = gen_index(base, id)
+            e = temp(TY_STR)
+            pc = emit(OP_ALOADX, e%slot, syms(id)%arr, idx, 0, 0, at_line, at_col)
+            call substring_range_node(nodes(t)%b, lo, hi)
+            pc = emit(OP_CSETSUB, e%slot, v%slot, lo, hi, 0, at_line, at_col)
+            pc = emit(OP_ASTORE, 0, syms(id)%arr, idx, e%slot, 0, at_line, at_col)
+        end select
+    end subroutine store_char
+
+    ! The range of substring reference t = s(i:j): slots of i and j (0 when absent).
+    recursive subroutine substring_range(t, lo, hi)
+        integer, intent(in) :: t
+        integer, intent(out) :: lo, hi
+        if (nkids(t) /= 1) call error_at(t, 'a substring has the form s(i:j)')
+        call substring_range_node(kid(t, 1), lo, hi)
+    end subroutine substring_range
+
+    recursive subroutine substring_range_node(r, lo, hi)
+        integer, intent(in) :: r
+        integer, intent(out) :: lo, hi
+        if (nodes(r)%kind /= N_RANGE) call error_at(r, 'a substring has the form s(i:j)')
+        if (nodes(r)%c /= 0) call error_at(r, 'a substring cannot have a stride')
+        lo = optional_subscript(nodes(r)%a)
+        hi = optional_subscript(nodes(r)%b)
+    end subroutine substring_range_node
 
     ! Inside a pure procedure (every function, and PURE subroutines).
     logical function in_pure()
@@ -1759,10 +1978,11 @@ contains
                     pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 end if
             case (1)
-                if (procs(pid)%dintent(i) == INTENT_INOUT) &
+                ! A CHARACTER argument is always copied in, since it brings its length.
+                if (procs(pid)%dintent(i) == INTENT_INOUT .or. vals(i)%ty == TY_STR) &
                     pc = emit(OP_MOVX, procs(pid)%dstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
-                if (procs(pid)%dintent(i) == INTENT_INOUT) &
+                if (procs(pid)%dintent(i) == INTENT_INOUT .or. vals(i)%ty == TY_STR) &
                     pc = emit(OP_ALOADX, procs(pid)%dstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_BIND, procs(pid)%dstore(i), target(i), 0, 0, 0, at_line, at_col)
@@ -2082,22 +2302,69 @@ contains
     ! lists and arrays need no list of values.
     recursive subroutine gen_print(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn
+        integer :: pc, fid, at, fn, fslot, un, unit
+        integer(i8) :: u
+        logical :: internal
         type(format_t) :: fmt
+        type(val_t) :: fv, rv
         character(:), allocatable :: msg
         fid = 0
+        fslot = 0
         fn = nodes(s)%a
         if (fn /= 0) then
-            call parse_format(nodes(fn)%name, fmt, msg, at)
-            if (len(msg) > 0) call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
-            fid = new_format(fmt)
+            if (nodes(fn)%kind == N_STR) then
+                call parse_format(nodes(fn)%name, fmt, msg, at)
+                if (len(msg) > 0) &
+                    call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+                fid = new_format(fmt)
+            else
+                if (rank_of(fn) > 0) call error_at(fn, 'a format must be a CHARACTER scalar')
+                fv = gen_expr(fn)
+                if (fv%ty /= TY_STR) call error_at(fn, 'a format must be * or CHARACTER, not '//type_name(fv%ty))
+                fslot = fv%slot
+            end if
+        end if
+        ! The unit: standard output, standard error, or a CHARACTER variable.
+        unit = 6
+        internal = .false.
+        un = nodes(s)%b
+        if (un /= 0) then
+            internal = is_char_designator(un)
+            if (.not. internal) then
+                u = const_int(un)
+                call locate(un)
+                if (u /= 6 .and. u /= 0) &
+                    call error('only units 6 (output_unit) and 0 (error_unit) are supported yet; files are not')
+                unit = int(u)
+            end if
         end if
         call locate(s)
-        pc = emit(OP_PRINT_BEGIN, 0, fid, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_PRINT_BEGIN, 0, fid, fslot, merge(1, 0, internal), unit, at_line, at_col)
         call print_items(s)
         call locate(s)
-        pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
+        if (internal) then
+            rv = temp(TY_STR)
+            pc = emit(OP_PRINT_END, rv%slot, 0, 0, 0, 0, at_line, at_col)
+            call locate(un)
+            call store_char(un, rv, record=.true.)
+        else
+            pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
+        end if
     end subroutine gen_print
+
+    ! Node n names a CHARACTER variable, element or substring (an internal file).
+    logical function is_char_designator(n)
+        integer, intent(in) :: n
+        integer :: id, base
+        is_char_designator = .false.
+        base = n
+        if (nodes(n)%kind == N_SUBSTR) base = nodes(n)%a
+        if (nodes(base)%kind /= N_NAME .and. nodes(base)%kind /= N_CALL) return
+        id = lookup(nodes(base)%name)
+        if (id == 0) return
+        if (syms(id)%proc > 0) return
+        is_char_designator = syms(id)%ty == TY_STR
+    end function is_char_designator
 
     recursive subroutine print_items(parent)
         integer, intent(in) :: parent
@@ -2111,7 +2378,6 @@ contains
             else if (rank_of(item) > 0) then
                 v = gen_array(item, TY_NONE)
                 call locate(item)
-                if (v%ty == TY_STR) call error('CHARACTER arrays are not supported yet')
                 pc = emit(OP_PRINT_ARRAY, 0, v%slot, 0, 0, 0, at_line, at_col)
             else
                 v = gen_expr(item)
@@ -2179,7 +2445,7 @@ contains
             v%slot = new_slot(BANK_LOGICAL, '', .true., lval=nodes(n)%ival == 1)
         case (N_STR)
             v%ty = TY_STR
-            v%slot = new_string(nodes(n)%name)
+            v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
         case (N_NAME)
             id = named(n)
             if (syms(id)%proc > 0) then
@@ -2204,6 +2470,10 @@ contains
                     v = gen_user_call(n, syms(id)%proc)
                     return
                 end if
+                if (syms(id)%rank == 0 .and. syms(id)%ty == TY_STR) then
+                    v = gen_substring(n, named(n))
+                    return
+                end if
                 if (syms(id)%rank > 0) then
                     if (rank_of(n) > 0) call error('an array section cannot be used here; a scalar is required')
                     v = gen_element(n, named(n))
@@ -2217,6 +2487,15 @@ contains
             else
                 v = gen_call(n)
             end if
+        case (N_SUBSTR)
+            ! a(k)(i:j)
+            id = lookup(nodes(nodes(n)%a)%name)
+            if (id == 0) call error('"'//nodes(nodes(n)%a)%name//'" is not an array')
+            if (syms(id)%rank == 0 .or. syms(id)%ty /= TY_STR) &
+                call error('"'//nodes(nodes(n)%a)%name//'" is not a CHARACTER array')
+            if (rank_of(nodes(n)%a) > 0) call error('substrings of array sections are not supported yet')
+            v = gen_element(nodes(n)%a, named(nodes(n)%a))
+            v = substring_of(v, nodes(n)%b)
         case (N_ARRAY_CONS)
             call error('an array constructor cannot be used here; a scalar is required')
         case (N_IMPLIED_DO)
@@ -2227,6 +2506,25 @@ contains
             call error('keyword arguments are only valid in an argument list')
         end select
     end function gen_expr
+
+    ! s(i:j) for CHARACTER scalar id at node n.
+    recursive function gen_substring(n, id) result(v)
+        integer, intent(in) :: n, id
+        type(val_t) :: v
+        if (nkids(n) /= 1) call error_at(n, '"'//syms(id)%name//'" is a CHARACTER scalar; a substring has the form '// &
+                                         syms(id)%name//'(i:j)')
+        v = substring_of(val_t(syms(id)%slot, TY_STR), kid(n, 1))
+    end function gen_substring
+
+    recursive function substring_of(s, r) result(v)
+        type(val_t), intent(in) :: s
+        integer, intent(in) :: r
+        type(val_t) :: v
+        integer :: lo, hi, pc
+        call substring_range_node(r, lo, hi)
+        v = temp(TY_STR)
+        pc = emit(OP_SUBSTR, v%slot, s%slot, lo, hi, 0, at_line, at_col)
+    end function substring_of
 
     ! Symbol of the variable or named constant named by node n (N_NAME or
     ! N_CALL). In a constant expression only named constants and implied-DO
@@ -2408,11 +2706,18 @@ contains
             v = temp(TY_L)
             pc = emit(merge(OP_LEQV, OP_LNEQV, op == OP_EQV), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
         case (OP_CONCAT)
-            call error('CHARACTER concatenation is not supported yet')
+            if (x%ty /= TY_STR .or. y%ty /= TY_STR) &
+                call error('the operands of // must be CHARACTER, not '//type_name(x%ty)//' and '//type_name(y%ty))
+            v = temp(TY_STR)
+            pc = emit(OP_CCAT, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
         case (OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE)
             if (x%ty == TY_L .and. y%ty == TY_L) &
                 call error('LOGICAL values are compared with .EQV. or .NEQV., not '//op_symbol(op))
-            if (x%ty == TY_STR .or. y%ty == TY_STR) call error('CHARACTER comparisons are not supported yet')
+            if (x%ty == TY_STR .and. y%ty == TY_STR) then
+                v = temp(TY_L)
+                pc = emit(OP_CCMP, v%slot, x%slot, y%slot, op - OP_EQ + 1, 0, at_line, at_col)
+                return
+            end if
             if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &
                 call error('cannot compare '//type_name(x%ty)//' with '//type_name(y%ty))
             t = common_type(x%ty, y%ty)
@@ -2501,7 +2806,9 @@ contains
         select case (name)
         case ('abs', 'sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', &
               'sinh', 'cosh', 'tanh', 'aint', 'anint', 'mod', 'modulo', 'sign', 'dim', 'min', 'max', &
-              'int', 'nint', 'floor', 'ceiling', 'real', 'dble', 'float', 'sngl')
+              'int', 'nint', 'floor', 'ceiling', 'real', 'dble', 'float', 'sngl', &
+              'len_trim', 'adjustl', 'adjustr', 'index', 'scan', 'verify', 'achar', 'char', 'iachar', &
+              'ichar', 'lge', 'lgt', 'lle', 'llt')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -2612,6 +2919,8 @@ contains
             r = conform_rank(rank_of(nodes(n)%a), rank_of(nodes(n)%b), n)
         case (N_ARRAY_CONS)
             r = 1
+        case (N_SUBSTR)
+            r = rank_of(nodes(n)%a)
         case (N_CALL)
             id = lookup(nodes(n)%name)
             if (id > 0) then
@@ -2846,6 +3155,7 @@ contains
         select case (bank_of(ty))
         case (BANK_INT); mov_op = OP_MOVI
         case (BANK_REAL); mov_op = OP_MOVR
+        case (BANK_CHAR); mov_op = OP_CMOV
         case default; mov_op = OP_MOVL
         end select
     end function mov_op
@@ -2860,7 +3170,8 @@ contains
     subroutine check_assignable(vty, ty, name)
         integer, intent(in) :: vty, ty
         character(*), intent(in) :: name
-        if (vty == TY_STR) call error('CHARACTER values are not supported yet')
+        if ((ty == TY_STR) .neqv. (vty == TY_STR)) &
+            call error('cannot assign a '//type_name(vty)//' value to '//type_name(ty)//' "'//name//'"')
         if ((ty == TY_L) .neqv. (vty == TY_L)) &
             call error('cannot assign a '//type_name(vty)//' value to '//type_name(ty)//' "'//name//'"')
     end subroutine check_assignable
@@ -2934,7 +3245,6 @@ contains
         call loop_open(first, lid, lp)
         v = gen_expr(n)
         call locate(n)
-        if (v%ty == TY_STR) call error('CHARACTER arrays are not supported yet')
         pc = emit(OP_ASTORE, 0, t, cur_idx, v%slot, 0, at_line, at_col)
         call loop_close(lp)
         call set_array_type(t, v%ty)
@@ -3169,8 +3479,12 @@ contains
         integer, intent(in) :: base, kexpr
         integer :: k
         k = merge(8, 4, base == BASE_DOUBLE)
+        if (base == BASE_CHARACTER) k = 1
         if (kexpr /= 0) k = int(const_int(kexpr))
         select case (base)
+        case (BASE_CHARACTER)
+            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+            ty = TY_STR
         case (BASE_INTEGER)
             if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
             ty = int_type(k)
@@ -3192,6 +3506,11 @@ contains
         ty = TY_NONE
         typed = nodes(n)%op /= 0
         if (typed) ty = base_type(nodes(n)%op, nodes(n)%a)
+        if (typed .and. ty == TY_STR) then
+            ! [character(len=n) :: ...]: elements padded or truncated to n.
+            prog%arrays(t)%clen = 1
+            if (nodes(n)%b /= 0) prog%arrays(t)%clen = int(max(const_int(nodes(n)%b), 0_i8))
+        end if
         call locate(n)
         pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
         call cons_items(n, t, ty, typed)
@@ -3228,7 +3547,6 @@ contains
     contains
         subroutine item_type(xt)
             integer, intent(in) :: xt
-            if (xt == TY_STR) call error('CHARACTER arrays are not supported yet')
             if (typed) then
                 if ((xt == TY_L) .neqv. (ty == TY_L)) &
                     call error('a '//type_name(xt)//' item cannot be in a '//type_name(ty)//' array constructor')
@@ -3825,6 +4143,10 @@ contains
         name = nodes(n)%name
         id = lookup(name)
         if (id > 0) call error('"'//name//'" is a scalar variable, not an array or a function')
+        if (is_char_intrinsic(name)) then
+            v = gen_char_intrinsic(n)
+            return
+        end if
         if (name == 'present') then
             if (nkids(n) /= 1) call error('PRESENT requires 1 argument')
             a = kid(n, 1)
@@ -4089,6 +4411,127 @@ contains
         end function selected_real_kind_value
 
     end function gen_call
+
+    logical function is_char_intrinsic(name)
+        character(*), intent(in) :: name
+        select case (name)
+        case ('len', 'len_trim', 'trim', 'adjustl', 'adjustr', 'index', 'scan', 'verify', 'repeat', 'achar', &
+              'char', 'iachar', 'ichar', 'lge', 'lgt', 'lle', 'llt', 'new_line')
+            is_char_intrinsic = .true.
+        case default
+            is_char_intrinsic = .false.
+        end select
+    end function is_char_intrinsic
+
+    recursive function gen_char_intrinsic(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        character(len=9) :: d(4)
+        integer :: actual(4), nd, f, pc, i, back
+        type(val_t) :: x, y, b
+        character(:), allocatable :: name
+        name = nodes(n)%name
+        d = ''
+        select case (name)
+        case ('len', 'len_trim'); d(1:2) = [character(9) :: 'string', 'kind']; nd = 2
+        case ('trim', 'adjustl', 'adjustr'); d(1) = 'string'; nd = 1
+        case ('index'); d = [character(9) :: 'string', 'substring', 'back', 'kind']; nd = 4
+        case ('scan', 'verify'); d = [character(9) :: 'string', 'set', 'back', 'kind']; nd = 4
+        case ('repeat'); d(1:2) = [character(9) :: 'string', 'ncopies']; nd = 2
+        case ('achar', 'char'); d(1:2) = [character(9) :: 'i', 'kind']; nd = 2
+        case ('iachar', 'ichar'); d(1:2) = [character(9) :: 'c', 'kind']; nd = 2
+        case ('new_line'); d(1) = 'a'; nd = 1
+        case default; d(1:2) = [character(9) :: 'string_a', 'string_b']; nd = 2
+        end select
+        actual = 0
+        call match_args(n, d(1:nd), actual(1:nd))
+        call locate(n)
+        if (actual(1) == 0) call error(upper(name)//' requires the '//upper(trim(d(1)))//' argument')
+        do i = 1, nd
+            if (trim(d(i)) == 'kind' .and. actual(i) /= 0) call error('KIND= is not supported yet for '//upper(name))
+        end do
+        ! LEN of an array is the length of its elements.
+        if (name == 'len' .and. rank_of(actual(1)) > 0) then
+            if (nodes(actual(1))%kind == N_NAME) then
+                x = val_t(syms(named(actual(1)))%arr, syms(named(actual(1)))%ty)
+            else
+                x = gen_array(actual(1), TY_NONE)
+            end if
+            call locate(n)
+            if (x%ty /= TY_STR) call error('the argument of LEN must be CHARACTER, not '//type_name(x%ty))
+            v = temp(TY_I4)
+            pc = emit(OP_ALEN, v%slot, x%slot, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        if (.not. is_elemental(name)) then
+            do i = 1, nd
+                if (actual(i) /= 0) then
+                    if (rank_of(actual(i)) > 0) call error_at(actual(i), 'the argument of '//upper(name)// &
+                                                              ' must be a scalar')
+                end if
+            end do
+        end if
+        x = gen_expr(actual(1))
+        call locate(n)
+        select case (name)
+        case ('achar', 'char')
+            if (.not. is_int(x%ty)) call error('the argument of '//upper(name)//' must be INTEGER, not '// &
+                                               type_name(x%ty))
+            v = temp(TY_STR)
+            pc = emit(OP_CFUNC, v%slot, x%slot, 0, merge(CF_ACHAR, CF_CHAR, name == 'achar'), 0, at_line, at_col)
+            return
+        case ('new_line')
+            if (x%ty /= TY_STR) call error('the argument of NEW_LINE must be CHARACTER')
+            v = val_t(new_slot(BANK_CHAR, '', .true., sval=achar(10)), TY_STR)
+            return
+        end select
+        if (x%ty /= TY_STR) call error('the '//upper(trim(d(1)))//' argument of '//upper(name)// &
+                                       ' must be CHARACTER, not '//type_name(x%ty))
+        y = val_t(0, TY_NONE)
+        if (nd >= 2 .and. actual(2) /= 0 .and. trim(d(2)) /= 'kind') then
+            y = gen_expr(actual(2))
+            call locate(n)
+        end if
+        back = 0
+        if (nd >= 3) then
+            if (actual(3) /= 0) then
+                b = gen_expr(actual(3))
+                call locate(n)
+                if (b%ty /= TY_L) call error('the BACK argument of '//upper(name)//' must be LOGICAL')
+                back = b%slot
+            end if
+        end if
+        select case (name)
+        case ('len'); f = CF_LEN
+        case ('len_trim'); f = CF_LEN_TRIM
+        case ('trim'); f = CF_TRIM
+        case ('adjustl'); f = CF_ADJUSTL
+        case ('adjustr'); f = CF_ADJUSTR
+        case ('index'); f = CF_INDEX
+        case ('scan'); f = CF_SCAN
+        case ('verify'); f = CF_VERIFY
+        case ('repeat'); f = CF_REPEAT
+        case ('iachar', 'ichar'); f = CF_IACHAR
+        case ('lge'); f = CF_LGE
+        case ('lgt'); f = CF_LGT
+        case ('lle'); f = CF_LLE
+        case default; f = CF_LLT
+        end select
+        select case (f)
+        case (CF_INDEX, CF_SCAN, CF_VERIFY, CF_LGE, CF_LGT, CF_LLE, CF_LLT)
+            if (y%ty == TY_NONE) call error(upper(name)//' requires the '//upper(trim(d(2)))//' argument')
+            if (y%ty /= TY_STR) call error('the arguments of '//upper(name)//' must be CHARACTER')
+        case (CF_REPEAT)
+            if (y%ty == TY_NONE) call error('REPEAT requires the NCOPIES argument')
+            if (.not. is_int(y%ty)) call error('the NCOPIES argument of REPEAT must be INTEGER')
+        end select
+        select case (f)
+        case (CF_TRIM, CF_ADJUSTL, CF_ADJUSTR, CF_REPEAT); v = temp(TY_STR)
+        case (CF_LGE, CF_LGT, CF_LLE, CF_LLT); v = temp(TY_L)
+        case default; v = temp(TY_I4)
+        end select
+        pc = emit(OP_CFUNC, v%slot, x%slot, y%slot, f, back, at_line, at_col)
+    end function gen_char_intrinsic
 
     ! Type of an expression without keeping its code (for inquiry functions,
     ! whose argument is not evaluated and may be a variable even in a constant

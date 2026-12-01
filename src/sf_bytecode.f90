@@ -17,9 +17,10 @@ module sf_bytecode
     implicit none
     private
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
-              new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, MAX_RANK
+              new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
+              BANK_CHAR, MAX_RANK
 
-    integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3
+    integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3, BANK_CHAR = 4
     integer, parameter :: MAX_RANK = 15
 
     ! Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
@@ -61,7 +62,10 @@ module sf_bytecode
         ! arrays: procedure arguments and results
         OP_AFREE = 194, OP_BIND = 195, OP_TAKE = 196, OP_AUNDEF = 197, OP_UNBIND = 198, &
         ! procedures
-        OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213
+        OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
+        ! CHARACTER
+        OP_CMOV = 220, OP_CSET = 221, OP_CINIT = 222, OP_CCAT = 223, OP_CCMP = 224, &
+        OP_SUBSTR = 225, OP_CSETSUB = 226, OP_CFUNC = 227, OP_ALEN = 228, OP_ACLEN = 229
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
@@ -73,6 +77,11 @@ module sf_bytecode
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7
+    ! OP_CFUNC selects a CHARACTER intrinsic with field c.
+    integer, parameter, public :: CF_LEN = 1, CF_LEN_TRIM = 2, CF_TRIM = 3, CF_ADJUSTL = 4, CF_ADJUSTR = 5, &
+                                  CF_INDEX = 6, CF_SCAN = 7, CF_VERIFY = 8, CF_REPEAT = 9, CF_ACHAR = 10, &
+                                  CF_IACHAR = 11, CF_LGE = 12, CF_LGT = 13, CF_LLE = 14, CF_LLT = 15, &
+                                  CF_CHAR = 16
     ! OP_BOUNDS_ARRAY selects LBOUND, UBOUND or SHAPE with field c.
     integer, parameter, public :: B_LBOUND = 1, B_UBOUND = 2, B_SHAPE = 3
 
@@ -84,11 +93,15 @@ module sf_bytecode
         integer :: bank = 0, kind = 0, rank = 0
         logical :: is_allocatable = .false., is_static = .false., is_temp = .false.
         logical :: has_init = .false.
+        ! CHARACTER arrays: the length of each element, or -1 when elements
+        ! keep their own length (temporaries, deferred length).
+        integer :: clen = -1
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
         ! Initial values of an initialized or PARAMETER array, in array element order.
         integer(i8), allocatable :: iv(:)
         real(dp), allocatable :: rv(:)
         logical, allocatable :: lv(:)
+        type(string_t), allocatable :: sv(:)
     end type array_meta_t
 
     type :: string_t
@@ -99,13 +112,14 @@ module sf_bytecode
         integer :: nc = 0
         integer, allocatable :: op(:), d(:), a(:), b(:), c(:), k(:), line(:), col(:)
         ! Slot counts and initial state of each bank.
-        integer :: ni = 0, nr = 0, nl = 0
+        integer :: ni = 0, nr = 0, nl = 0, ncs = 0
         integer(i8), allocatable :: iinit(:)
         real(dp), allocatable :: rinit(:)
         logical, allocatable :: linit(:)
-        logical, allocatable :: idef(:), rdef(:), ldef(:)
+        type(string_t), allocatable :: cinit(:)
+        logical, allocatable :: idef(:), rdef(:), ldef(:), cdef(:)
         ! Variable name of each slot, '' for constants and temporaries.
-        type(string_t), allocatable :: iname(:), rname(:), lname(:)
+        type(string_t), allocatable :: iname(:), rname(:), lname(:), cname(:)
         type(string_t), allocatable :: strings(:)
         integer :: ns = 0
         type(array_meta_t), allocatable :: arrays(:)
@@ -224,14 +238,30 @@ contains
     end function new_array
 
     ! Allocate a slot in a bank. Constants pass defined = .true. with a value.
-    integer function new_slot(bank, name, defined, ival, rval, lval) result(slot)
+    integer function new_slot(bank, name, defined, ival, rval, lval, sval) result(slot)
         integer, intent(in) :: bank
         character(*), intent(in) :: name
         logical, intent(in) :: defined
         integer(i8), intent(in), optional :: ival
         real(dp), intent(in), optional :: rval
         logical, intent(in), optional :: lval
+        character(*), intent(in), optional :: sval
+        type(string_t), allocatable :: stmp(:)
         select case (bank)
+        case (BANK_CHAR)
+            if (.not. allocated(prog%cinit)) allocate (prog%cinit(64))
+            if (prog%ncs == size(prog%cinit)) then
+                allocate (stmp(2*size(prog%cinit)))
+                stmp(1:prog%ncs) = prog%cinit(1:prog%ncs)
+                call move_alloc(stmp, prog%cinit)
+            end if
+            call reserve_meta(prog%ncs, prog%cdef, prog%cname)
+            prog%ncs = prog%ncs + 1
+            slot = prog%ncs
+            prog%cinit(slot)%s = ''
+            if (present(sval)) prog%cinit(slot)%s = sval
+            prog%cdef(slot) = defined
+            prog%cname(slot)%s = name
         case (BANK_INT)
             call reserve(prog%ni, prog%iinit, prog%idef, prog%iname)
             prog%ni = prog%ni + 1

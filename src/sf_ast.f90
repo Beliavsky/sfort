@@ -9,7 +9,8 @@ module sf_ast
     ! Expression node kinds
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
                                   N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
-                                  N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13
+                                  N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13, &
+                                  N_SUBSTR = 14
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
@@ -24,11 +25,13 @@ module sf_ast
                                   OP_AND = 12, OP_OR = 13, OP_EQV = 14, OP_NEQV = 15, OP_NOT = 16, &
                                   OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
     ! Declared base types (N_DECL op)
-    integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4
+    integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
+                                  BASE_CHARACTER = 5
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
-                                  DECL_PUBLIC = 64, DECL_OPTIONAL = 128
+                                  DECL_PUBLIC = 64, DECL_OPTIONAL = 128, DECL_LEN_STAR = 256, &
+                                  DECL_LEN_COLON = 512
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2
 
@@ -38,9 +41,11 @@ module sf_ast
     !   N_KWARG: name = keyword, a = value.
     !   N_RANGE: subscript triplet or bound spec lo:hi:stride; a, b, c = 0 when absent;
     !            ival = 1 for an implied bound "*" in place of hi.
-    !   N_ARRAY_CONS: op = type-spec base type (0 = none), a = kind expression, kids = items.
+    !   N_ARRAY_CONS: op = type-spec base type (0 = none), a = kind expression,
+    !           b = CHARACTER length expression or 0, kids = items.
     !   N_IMPLIED_DO: a = N_NAME variable, b = start, c = end, d = step (0 = 1), kids = items.
     !   N_SHAPE: kids = bound specs (an expression for hi, or N_RANGE).
+    !   N_SUBSTR: a = designator (an array element), b = N_RANGE of the substring.
     !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
     !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
     !           entities, none for the module's default.
@@ -54,6 +59,7 @@ module sf_ast
     !           (name = local name, a = N_NAME of the module's name for a rename, or 0).
     !   N_PROGRAM: name, kids = statements.
     !   N_DECL: op = base type, a = kind expression (0 = default), b = DIMENSION shape or 0,
+    !           c = CHARACTER length expression (0 = 1, or see DECL_LEN_STAR and DECL_LEN_COLON),
     !           ival = DECL_PARAMETER and DECL_ALLOCATABLE bits,
     !           kids = N_ENTITY (name, a = initializer or 0, b = N_SHAPE or 0).
     !   N_ASSIGN: a = target (N_NAME, or N_CALL for a subscripted array), b = value.
@@ -62,7 +68,8 @@ module sf_ast
     !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.
     !   Loop bodies are kids.  N_EXIT/N_CYCLE: name = construct name or ''.
     !   N_CALL_STMT: name = subroutine, kids = arguments (N_KWARG for keywords).
-    !   N_PRINT: kids = items, a = N_STR format or 0 for list-directed output.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    !   N_PRINT: kids = items, a = format expression (N_STR for a literal) or 0 for
+    !           list-directed output, b = unit expression or 0 for standard output.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0

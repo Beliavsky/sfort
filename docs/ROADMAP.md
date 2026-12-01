@@ -56,12 +56,14 @@ To do:
   procedures.
 - A traceback of calls in runtime error messages.
 
-## Milestone 4: characters
+## Milestone 4: characters (done)
 
-- CHARACTER variables with fixed and deferred length, substrings,
-  concatenation and comparisons.
-- String intrinsics: `len`, `len_trim`, `trim`, `adjustl`, `adjustr`, `index`,
-  `scan`, `verify`, `repeat`, `achar`, `iachar`.
+- CHARACTER scalars and arrays with fixed, assumed, deferred and automatic
+  length; substrings; concatenation and comparisons; the string intrinsics;
+  CHARACTER arguments and results; internal WRITE; run-time formats.
+
+Still to do: internal READ, substrings of array sections (`a(:)(1:3)`),
+CHARACTER kinds other than 1, `maxval` and `minval` of CHARACTER arrays.
 
 ## Milestone 5: formatted I/O (started)
 

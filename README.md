@@ -11,7 +11,8 @@ It is a fresh start that reuses lessons, and selectively code, from
 `docs/REWRITE-ROADMAP.md` for the reasoning.
 
 **Status: an early prototype.** Supported so far: a main program with
-INTEGER, REAL and LOGICAL scalars and arrays, and modules of procedures.
+INTEGER, REAL, LOGICAL and CHARACTER scalars and arrays, and modules of
+procedures.
 
 ## Build and run
 
@@ -90,6 +91,25 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `dim`), `maxloc`, `minloc` (with `mask`, and `dim` for rank 1),
   `dot_product`, `matmul`, `transpose` and `reshape`.
 - `random_number` fills an array, an element or a section.
+
+### Characters
+
+- `character(len=n)`, `character(n)`, `character*n` and `character` scalars
+  and arrays; `character(len=*)` PARAMETERs and dummy arguments;
+  `character(len=:), allocatable` (deferred length), which takes the length of
+  each value assigned. Lengths may depend on arguments in procedures, as in
+  `character(len=len(s)) :: t`. Assignment pads with blanks or truncates.
+- Substrings `s(i:j)`, `s(:j)`, `a(k)(i:j)`, in expressions and as targets;
+  concatenation `//`; comparisons, with the shorter operand padded with blanks.
+- `len`, `len_trim`, `trim`, `adjustl`, `adjustr`, `index`, `scan`, `verify`
+  (with `back`), `repeat`, `achar`, `char`, `iachar`, `ichar`, `lge`, `lgt`,
+  `lle`, `llt`, `new_line`. The elemental ones apply to arrays.
+- CHARACTER arguments and results of functions and subroutines, CHARACTER
+  array constructors such as `[character(len=4) :: 'a', 'bb']`.
+- Internal WRITE, as in `write (buf, '(i0)') n`, also from pure procedures
+  and from functions called in an output list. Formats may be CHARACTER
+  expressions evaluated at run time: `print fmt, x`, `print '(' // f // ')', x`.
+- `write (0, ...)` or `write (error_unit, ...)` writes to standard error.
 
 ### Modules and procedures
 
