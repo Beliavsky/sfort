@@ -23,7 +23,8 @@ module sf_vm
     use sf_listfmt
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
-                         fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF
+                         fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
+                         put_out, out_ios, out_msg, in_ios, in_msg
     implicit none
     private
     public :: vm_run, ib, rb, lb, cb, arrs, arr_t
@@ -68,7 +69,8 @@ module sf_vm
     logical :: printing = .false.
     ! Destination of the output statement: a unit (6 or 0), or, for an
     ! internal WRITE, capture of the record into a CHARACTER slot.
-    integer :: out_unit = 6
+    integer :: out_unit = 6, wr_iostat = 0
+    logical :: out_advance = .true.
     logical :: capture = .false.
     ! A format given at run time by a CHARACTER value.
     type(format_t), target :: run_format
@@ -76,7 +78,8 @@ module sf_vm
     ! Output statements interrupted by an internal WRITE in a function.
     type :: print_state_t
         character(:), allocatable :: rec
-        integer :: rlen = 0, out_unit = 6
+        integer :: rlen = 0, out_unit = 6, wr_iostat = 0
+        logical :: out_advance = .true.
         logical :: first_item = .true., prev_string = .false., formatted = .false., capture = .false.
     end type print_state_t
     type(print_state_t) :: print_stack(16)
@@ -85,7 +88,8 @@ module sf_vm
     ! The READ statement being executed: formatted or list-directed, the
     ! IOSTAT= slot (0 if none), the status so far, and the item number.
     logical :: reading = .false., rd_formatted = .false., rd_failed = .false.
-    integer :: rd_iostat = 0, rd_code = 0, rd_item = 0
+    integer :: rd_iostat = 0, rd_code = 0, rd_item = 0, rd_unit = 5
+    logical :: rd_nested = .false.
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
     ! Return addresses of active function calls. Functions are not recursive,
@@ -106,6 +110,10 @@ module sf_vm
     type(saved_frame_t), allocatable :: fstack(:)
     integer :: nfs = 0
     integer, allocatable :: fdepth(:)
+
+    ! Specifiers given by OP_IOSPEC for the next OP_IOCTL: slots (0 = absent),
+    ! and for IOMSG= and NAME= whether the variable has deferred length.
+    integer :: io_slot(IO_NSPEC) = 0, io_flag(IO_NSPEC) = 0
 
     ! Bounds given by OP_ADIM for the next OP_ALLOC.
     integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
@@ -377,7 +385,7 @@ contains
                 if (ib(a) > 0) pc = d - 1
 
             case (OP_PRINT_BEGIN, OP_PRINT_INT, OP_PRINT_REAL, OP_PRINT_LOGICAL, OP_PRINT_STR, OP_PRINT_ARRAY)
-                call print_op(op, a, b, c, k)
+                call print_op(op, d, a, b, c, k)
             case (OP_PRINT_END)
                 ! d = CHARACTER slot receiving the record of an internal WRITE
                 call print_end(d)
@@ -416,6 +424,11 @@ contains
                 call char_op(op, d, a, b, c, k)
             case (OP_READ_BEGIN:OP_READ_END)
                 call read_op(op, d, a, b, c, k)
+            case (OP_IOSPEC)
+                io_slot(a) = b
+                io_flag(a) = c
+            case (OP_IOCTL)
+                call io_control(a)
             case (OP_ADIM:199)
                 ! Array instructions are in their own routine, which keeps this
                 ! dispatch loop small enough for the compiler to inline the slot
@@ -496,30 +509,76 @@ contains
         else if (capture) then
             cb(d)%s = rec(1:rlen)
             cdf(d) = .true.
-        else if (out_unit == 0) then
-            write (error_unit, '(a)') rec(1:rlen)
         else
-            write (output_unit, '(a)') rec(1:rlen)
+            call put_out(out_unit, rec(1:rlen), out_advance)
+        end if
+        if (.not. capture) then
+            if (wr_iostat /= 0) then
+                call seti(wr_iostat, int(out_ios, i8))
+            else if (out_ios /= 0) then
+                call fail(out_msg)
+            end if
         end if
         capture = .false.
-        if (nprint > 0) then
-            ! Resume the output statement that the internal WRITE interrupted.
-            rlen = print_stack(nprint)%rlen
-            rec(1:rlen) = print_stack(nprint)%rec
-            out_unit = print_stack(nprint)%out_unit
-            first_item = print_stack(nprint)%first_item
-            prev_string = print_stack(nprint)%prev_string
-            formatted = print_stack(nprint)%formatted
-            capture = print_stack(nprint)%capture
-            if (formatted) call fmt_pop()
-            nprint = nprint - 1
-            printing = .true.
-        end if
+        if (nprint > 0) call pop_print()
     end subroutine print_end
 
-    subroutine print_op(op, a, b, c, k)
+    ! An output statement interrupted by another I/O statement (an internal
+    ! WRITE, or I/O on another unit, done by a function in its list): save it.
+    subroutine push_print(unit, internal)
+        integer, intent(in) :: unit
+        logical, intent(in) :: internal
+        integer :: i
+        if (.not. internal) then
+            do i = 0, nprint
+                if (i == 0) then
+                    if (.not. capture .and. out_unit == unit) call busy()
+                else
+                    if (.not. print_stack(i)%capture .and. print_stack(i)%out_unit == unit) call busy()
+                end if
+            end do
+        end if
+        if (nprint == size(print_stack)) call fail('output statements are nested too deeply')
+        nprint = nprint + 1
+        print_stack(nprint)%rec = rec(1:rlen)
+        print_stack(nprint)%rlen = rlen
+        print_stack(nprint)%out_unit = out_unit
+        print_stack(nprint)%out_advance = out_advance
+        print_stack(nprint)%wr_iostat = wr_iostat
+        print_stack(nprint)%first_item = first_item
+        print_stack(nprint)%prev_string = prev_string
+        print_stack(nprint)%formatted = formatted
+        print_stack(nprint)%capture = capture
+        if (formatted) call fmt_push()
+        printing = .false.
+        formatted = .false.
+        capture = .false.
+    contains
+        subroutine busy()
+            call fail('an I/O statement on unit '//int_str(int(unit, i8))//' was started while another one on '// &
+                      'that unit was in progress (by a function called in its list)')
+        end subroutine busy
+    end subroutine push_print
+
+    ! Resume the output statement that push_print saved.
+    subroutine pop_print()
+        rlen = print_stack(nprint)%rlen
+        rec(1:rlen) = print_stack(nprint)%rec
+        out_unit = print_stack(nprint)%out_unit
+        out_advance = print_stack(nprint)%out_advance
+        wr_iostat = print_stack(nprint)%wr_iostat
+        first_item = print_stack(nprint)%first_item
+        prev_string = print_stack(nprint)%prev_string
+        formatted = print_stack(nprint)%formatted
+        capture = print_stack(nprint)%capture
+        if (formatted) call fmt_pop()
+        nprint = nprint - 1
+        printing = .true.
+    end subroutine pop_print
+
+    subroutine print_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: print_op
-        integer, intent(in) :: op, a, b, c, k
+        integer, intent(in) :: op, d, a, b, c, k
         integer(i8) :: i
         character(:), allocatable :: msg
         integer :: at
@@ -550,36 +609,36 @@ contains
         case (OP_PRINT_BEGIN)
             if (reading) call fail('output cannot start while a READ statement is in progress')
             if (printing) then
-                ! Only an internal WRITE may run during another output statement.
-                if (c /= 1) call fail('an output statement was started while another one was in progress '// &
-                                      '(a function called in an output list cannot itself produce output)')
-                if (nprint == size(print_stack)) call fail('output statements are nested too deeply')
-                nprint = nprint + 1
-                print_stack(nprint)%rec = rec(1:rlen)
-                print_stack(nprint)%rlen = rlen
-                print_stack(nprint)%out_unit = out_unit
-                print_stack(nprint)%first_item = first_item
-                print_stack(nprint)%prev_string = prev_string
-                print_stack(nprint)%formatted = formatted
-                print_stack(nprint)%capture = capture
-                if (formatted) call fmt_push()
+                if (iand(c, PB_UNIT_SLOT) /= 0) then
+                    call push_print(int(geti(k)), iand(c, PB_INTERNAL) /= 0)
+                else
+                    call push_print(k, iand(c, PB_INTERNAL) /= 0)
+                end if
             end if
             printing = .true.
             rlen = 0
             first_item = .true.
             prev_string = .false.
             ! a = format number, or b = CHARACTER slot holding the format, or
-            ! neither for list-directed output; c = 1 to capture the record
-            ! (internal WRITE); k = unit
-            capture = c == 1
-            out_unit = k
+            ! neither for list-directed output; c = PB_ bits; k = unit, or the
+            ! slot holding it; d = IOSTAT= slot or 0
+            capture = iand(c, PB_INTERNAL) /= 0
+            out_advance = iand(c, PB_NO_ADVANCE) == 0
+            if (iand(c, PB_UNIT_SLOT) /= 0) then
+                out_unit = int(geti(k))
+                if (out_unit == 5) call fail('cannot write to unit 5, which is standard input')
+            else
+                out_unit = k
+            end if
+            wr_iostat = d
+            if (.not. capture) out_ios = 0
             formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
-                call fmt_begin(prog%formats(a), out_unit, capture)
+                call fmt_begin(prog%formats(a), out_unit, capture, out_advance)
             else if (b /= 0) then
                 call parse_format(getc(b), run_format, msg, at)
                 if (len(msg) > 0) call fail('invalid format "'//trim(getc(b))//'": '//msg)
-                call fmt_begin(run_format, out_unit, capture)
+                call fmt_begin(run_format, out_unit, capture, out_advance)
             end if
         case (OP_PRINT_INT)
             call put(' '//ld_integer(geti(a), k))
@@ -2095,6 +2154,121 @@ contains
         call reset_entry(a)
     end subroutine amove
 
+    ! ------------------------------------------------------------ files
+    ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH, with the
+    ! specifiers given by OP_IOSPEC. Units are the host's, so IOSTAT= values
+    ! and messages are those of the host's runtime library.
+    subroutine io_control(what)
+        !GCC$ ATTRIBUTES NOINLINE :: io_control
+        integer, intent(in) :: what
+        character(len=1024) :: msg, nm
+        character(:), allocatable :: file, status, action, position
+        integer :: u, ios, num
+        logical :: ex, op
+        ios = 0
+        msg = ''
+        u = 0
+        if (io_slot(IO_UNIT) /= 0) u = int(geti(io_slot(IO_UNIT)))
+        select case (what)
+        case (IOC_OPEN)
+            if (io_slot(IO_FORM) /= 0) then
+                if (lower(trim(adjustl(getc(io_slot(IO_FORM))))) /= 'formatted') &
+                    call fail('only FORM="FORMATTED" files are supported yet')
+            end if
+            if (io_slot(IO_ACCESS) /= 0) then
+                if (lower(trim(adjustl(getc(io_slot(IO_ACCESS))))) /= 'sequential') &
+                    call fail('only ACCESS="SEQUENTIAL" files are supported yet')
+            end if
+            if (io_slot(IO_NEWUNIT) == 0) call check_preconnected(u, 'open')
+            status = 'unknown'
+            if (io_slot(IO_STATUS) /= 0) status = getc(io_slot(IO_STATUS))
+            position = 'asis'
+            if (io_slot(IO_POSITION) /= 0) position = getc(io_slot(IO_POSITION))
+            if (io_slot(IO_FILE) /= 0) file = getc(io_slot(IO_FILE))
+            if (io_slot(IO_ACTION) /= 0) action = getc(io_slot(IO_ACTION))
+            if (io_slot(IO_NEWUNIT) /= 0) then
+                if (allocated(file) .and. allocated(action)) then
+                    open (newunit=u, file=file, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                else if (allocated(file)) then
+                    open (newunit=u, file=file, status=status, position=position, iostat=ios, iomsg=msg)
+                else if (allocated(action)) then
+                    open (newunit=u, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                else
+                    open (newunit=u, status=status, position=position, iostat=ios, iomsg=msg)
+                end if
+                if (ios == 0) call seti(io_slot(IO_NEWUNIT), int(u, i8))
+            else
+                if (allocated(file) .and. allocated(action)) then
+                    open (unit=u, file=file, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                else if (allocated(file)) then
+                    open (unit=u, file=file, status=status, position=position, iostat=ios, iomsg=msg)
+                else if (allocated(action)) then
+                    open (unit=u, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                else
+                    open (unit=u, status=status, position=position, iostat=ios, iomsg=msg)
+                end if
+            end if
+        case (IOC_CLOSE)
+            call check_preconnected(u, 'close')
+            if (io_slot(IO_STATUS) /= 0) then
+                close (u, status=getc(io_slot(IO_STATUS)), iostat=ios, iomsg=msg)
+            else
+                close (u, iostat=ios, iomsg=msg)
+            end if
+        case (IOC_INQUIRE)
+            num = -1
+            nm = ''
+            ex = .false.
+            op = .false.
+            if (io_slot(IO_FILE) /= 0) then
+                inquire (file=getc(io_slot(IO_FILE)), exist=ex, opened=op, number=num, iostat=ios, iomsg=msg)
+                if (ios == 0 .and. op) inquire (unit=num, name=nm, iostat=ios, iomsg=msg)
+                if (ios == 0 .and. .not. op) nm = getc(io_slot(IO_FILE))
+            else
+                inquire (unit=u, exist=ex, opened=op, number=num, iostat=ios, iomsg=msg)
+                if (ios == 0 .and. op) inquire (unit=u, name=nm, iostat=ios, iomsg=msg)
+            end if
+            if (ios == 0) then
+                if (io_slot(IO_EXIST) /= 0) call setl(io_slot(IO_EXIST), ex)
+                if (io_slot(IO_OPENED) /= 0) call setl(io_slot(IO_OPENED), op)
+                if (io_slot(IO_NUMBER) /= 0) call seti(io_slot(IO_NUMBER), int(num, i8))
+                if (io_slot(IO_NAME) /= 0) call set_text(IO_NAME, trim(nm))
+            end if
+        case (IOC_REWIND)
+            rewind (u, iostat=ios, iomsg=msg)
+        case (IOC_BACKSPACE)
+            backspace (u, iostat=ios, iomsg=msg)
+        case (IOC_ENDFILE)
+            endfile (u, iostat=ios, iomsg=msg)
+        case default
+            flush (u, iostat=ios, iomsg=msg)
+        end select
+        if (io_slot(IO_IOSTAT) /= 0) then
+            call seti(io_slot(IO_IOSTAT), int(ios, i8))
+        else if (ios /= 0) then
+            call fail(trim(msg))
+        end if
+        if (ios /= 0 .and. io_slot(IO_IOMSG) /= 0) call set_text(IO_IOMSG, trim(msg))
+        io_slot = 0
+        io_flag = 0
+    contains
+        subroutine check_preconnected(u, what)
+            integer, intent(in) :: u
+            character(*), intent(in) :: what
+            if (u == 0 .or. u == 5 .or. u == 6) &
+                call fail('cannot '//what//' unit '//int_str(int(u, i8))//', which is preconnected')
+        end subroutine check_preconnected
+        subroutine set_text(spec, text)
+            integer, intent(in) :: spec
+            character(*), intent(in) :: text
+            integer :: sl
+            sl = io_slot(spec)
+            ! As in gfortran, even a deferred-length variable keeps its length.
+            cb(sl)%s = fit(text, len(cb(sl)%s))
+            cdf(sl) = .true.
+        end subroutine set_text
+    end subroutine io_control
+
     ! ------------------------------------------------------------ input
     subroutine read_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: read_op
@@ -2106,9 +2280,19 @@ contains
         case (OP_READ_BEGIN)
             ! a = format number or b = CHARACTER slot with the format (neither
             ! for list-directed input); c = CHARACTER slot of an internal READ
-            ! (0 for standard input); k = IOSTAT= slot or 0
-            if (printing .or. reading) call fail('a READ cannot start while another input or output statement '// &
-                                                 'is in progress')
+            ! (0 for a unit); d = slot of the unit (0 for standard input);
+            ! k = IOSTAT= slot or 0
+            if (reading) call fail('a READ cannot start while another READ statement is in progress')
+            rd_nested = printing
+            if (printing) then
+                if (c /= 0) then
+                    call push_print(-huge(1), .true.)
+                else if (d /= 0) then
+                    call push_print(int(geti(d)), .false.)
+                else
+                    call push_print(5, .false.)
+                end if
+            end if
             reading = .true.
             rd_iostat = k
             rd_code = 0
@@ -2116,7 +2300,11 @@ contains
             rd_item = 0
             text = ''
             if (c /= 0) text = getc(c)
-            call in_begin(c /= 0, text)
+            rd_unit = 5
+            if (d /= 0) rd_unit = int(geti(d))
+            if (rd_unit == 6 .or. rd_unit == 0) call fail('cannot read from unit '//int_str(int(rd_unit, i8))// &
+                                                       ', which is for output')
+            call in_begin(c /= 0, text, rd_unit)
             rd_formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
                 call fmt_in_begin(prog%formats(a))
@@ -2130,8 +2318,12 @@ contains
             if (in_eof) then
                 if (c /= 0) then
                     call read_error(-1, 'end of file in an internal READ')
-                else
+                else if (in_ios /= 0) then
+                    call read_error(in_ios, in_msg)
+                else if (rd_unit == 5) then
                     call read_error(-1, 'end of file on standard input')
+                else
+                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)))
                 end if
             end if
         case (OP_READ_INT, OP_READ_REAL, OP_READ_LOG)
@@ -2159,6 +2351,7 @@ contains
             if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, i8))
             call in_end()
             reading = .false.
+            if (rd_nested) call pop_print()
         end select
     end subroutine read_op
 

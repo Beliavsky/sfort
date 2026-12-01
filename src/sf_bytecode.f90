@@ -72,7 +72,20 @@ module sf_bytecode
         OP_SUBSTR = 225, OP_CSETSUB = 226, OP_CFUNC = 227, OP_ALEN = 228, OP_ACLEN = 229, &
         ! input
         OP_READ_BEGIN = 230, OP_READ_INT = 231, OP_READ_REAL = 232, OP_READ_LOG = 233, &
-        OP_READ_CHAR = 234, OP_READ_ARRAY = 235, OP_READ_END = 236
+        OP_READ_CHAR = 234, OP_READ_ARRAY = 235, OP_READ_END = 236, &
+        ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
+        OP_IOSPEC = 240, OP_IOCTL = 241
+
+    ! Specifiers of OPEN, CLOSE, INQUIRE and the positioning statements (field
+    ! a of OP_IOSPEC; b is the slot), and the statements (field a of OP_IOCTL).
+    integer, parameter, public :: IO_UNIT = 1, IO_NEWUNIT = 2, IO_FILE = 3, IO_STATUS = 4, IO_ACTION = 5, &
+                                  IO_POSITION = 6, IO_FORM = 7, IO_ACCESS = 8, IO_IOSTAT = 9, IO_IOMSG = 10, &
+                                  IO_EXIST = 11, IO_OPENED = 12, IO_NUMBER = 13, IO_NAME = 14, IO_NSPEC = 14
+    integer, parameter, public :: IOC_OPEN = 1, IOC_CLOSE = 2, IOC_INQUIRE = 3, IOC_REWIND = 4, &
+                                  IOC_BACKSPACE = 5, IOC_ENDFILE = 6, IOC_FLUSH = 7
+    ! Field c of OP_PRINT_BEGIN: bits for an internal WRITE, a unit given by
+    ! the slot in k (otherwise k is the unit), and ADVANCE='NO'.
+    integer, parameter, public :: PB_INTERNAL = 1, PB_UNIT_SLOT = 2, PB_NO_ADVANCE = 4
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &

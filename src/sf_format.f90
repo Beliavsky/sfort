@@ -20,7 +20,7 @@ module sf_format
     use sf_base
     implicit none
     private
-    public :: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+    public :: put_out, format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
@@ -65,9 +65,13 @@ module sf_format
     ! BN or BZ: whether blanks in an input field are ignored or zeros.
     character(:), allocatable :: blank_mode
     integer :: scale = 0
-    ! Destination: unit 6 or 0, or capture of the one record of an internal WRITE.
+    ! Destination: a unit, or capture of the one record of an internal WRITE;
+    ! whether the last record ends the line (ADVANCE='NO' leaves it open).
     integer :: dest_unit = 6
-    logical :: capturing = .false.
+    logical :: capturing = .false., dest_advance = .true.
+    ! The first error writing a record: the host's IOSTAT and message.
+    integer, public :: out_ios = 0
+    character(:), allocatable, public :: out_msg
     integer :: nrecords = 0
     character(:), allocatable :: fmt_record
 
@@ -78,7 +82,7 @@ module sf_format
         integer :: pos = 1, rep_left = 0, nstack = 0, item = 0, rlen = 0, col = 0, scale = 0
         integer :: dest_unit = 6, nrecords = 0
         integer :: gstart(64), gleft(64)
-        logical :: capturing = .false.
+        logical :: capturing = .false., dest_advance = .true.
         character(:), allocatable :: rec, sign_mode, round_mode, decimal_mode
     end type fmt_state_t
     type(fmt_state_t) :: saved(16)
@@ -87,7 +91,10 @@ module sf_format
     ! Input. The current record is rec(1:rlen), read from col + 1. The source
     ! is standard input, or the one record of an internal READ.
     logical :: inputting = .false., internal_source = .false., in_eof = .false.
-    integer :: in_records = 0
+    integer :: in_records = 0, in_unit = 5
+    ! A host error reading a record (other than the end of the file).
+    integer, public :: in_ios = 0
+    character(:), allocatable, public :: in_msg
     character(:), allocatable :: in_text
     ! List-directed input: a repeat count in progress, and whether a "/" ended
     ! the input or a value was just read (so that a comma is a separator).
@@ -101,10 +108,15 @@ contains
     ! ------------------------------------------------------------ input
     ! Start a READ from standard input, or from text (an internal READ). The
     ! first record is read now, as each READ statement starts a new record.
-    subroutine in_begin(internal, text)
+    subroutine in_begin(internal, text, unit)
         logical, intent(in) :: internal
         character(*), intent(in) :: text
+        integer, intent(in), optional :: unit
         inputting = .true.
+        in_unit = 5
+        if (present(unit)) in_unit = unit
+        in_ios = 0
+        in_msg = ''
         internal_source = internal
         in_text = text
         in_records = 0
@@ -120,6 +132,7 @@ contains
 
     subroutine next_record()
         character(len=4096) :: buf
+        character(len=512) :: msg
         character(:), allocatable :: line
         integer :: ios, sz
         col = 0
@@ -134,7 +147,7 @@ contains
         else
             line = ''
             do
-                read (input_unit, '(a)', advance='no', size=sz, iostat=ios) buf
+                read (in_unit, '(a)', advance='no', size=sz, iostat=ios, iomsg=msg) buf
                 line = line//buf(1:sz)
                 if (ios == iostat_eor) exit
                 if (ios == iostat_end) then
@@ -146,6 +159,8 @@ contains
                 end if
                 if (ios /= 0) then
                     in_eof = .true.
+                    in_ios = ios
+                    in_msg = trim(msg)
                     return
                 end if
             end do
@@ -370,6 +385,7 @@ contains
         saved(nsaved)%pos = pos; saved(nsaved)%rep_left = rep_left; saved(nsaved)%nstack = nstack
         saved(nsaved)%item = item; saved(nsaved)%rlen = rlen; saved(nsaved)%col = col
         saved(nsaved)%scale = scale; saved(nsaved)%dest_unit = dest_unit; saved(nsaved)%nrecords = nrecords
+        saved(nsaved)%dest_advance = dest_advance
         saved(nsaved)%gstart = gstart; saved(nsaved)%gleft = gleft; saved(nsaved)%capturing = capturing
         saved(nsaved)%rec = ''
         if (allocated(rec)) saved(nsaved)%rec = rec(1:rlen)
@@ -386,6 +402,7 @@ contains
         pos = saved(nsaved)%pos; rep_left = saved(nsaved)%rep_left; nstack = saved(nsaved)%nstack
         item = saved(nsaved)%item; rlen = saved(nsaved)%rlen; col = saved(nsaved)%col
         scale = saved(nsaved)%scale; dest_unit = saved(nsaved)%dest_unit; nrecords = saved(nsaved)%nrecords
+        dest_advance = saved(nsaved)%dest_advance
         gstart = saved(nsaved)%gstart; gleft = saved(nsaved)%gleft; capturing = saved(nsaved)%capturing
         if (len(rec) < rlen) then
             deallocate (rec)
@@ -804,11 +821,13 @@ contains
     end function int_text
 
     ! ------------------------------------------------------------ execution
-    subroutine fmt_begin(fmt, unit, capture)
+    subroutine fmt_begin(fmt, unit, capture, advance)
         type(format_t), target, intent(in) :: fmt
         integer, intent(in), optional :: unit
-        logical, intent(in), optional :: capture
+        logical, intent(in), optional :: capture, advance
         f => fmt
+        dest_advance = .true.
+        if (present(advance)) dest_advance = advance
         inputting = .false.
         blank_mode = ''
         dest_unit = 6
@@ -905,7 +924,7 @@ contains
                 pos = pos + 1
             end select
         end do
-        call emit_record()
+        call emit_record(last=.true.)
         f => null()
     end subroutine fmt_end
 
@@ -952,7 +971,9 @@ contains
         rlen = max(rlen, need)
     end subroutine put
 
-    subroutine emit_record()
+    subroutine emit_record(last)
+        logical, intent(in), optional :: last
+        logical :: adv
         if (inputting) then
             call next_record()
             if (in_eof .and. len(fmt_error) == 0) fmt_error = 'end of file'
@@ -966,14 +987,33 @@ contains
                 fmt_record = rec(1:rlen)
             end if
             nrecords = nrecords + 1
-        else if (dest_unit == 0) then
-            write (error_unit, '(a)') rec(1:rlen)
         else
-            write (output_unit, '(a)') rec(1:rlen)
+            adv = .true.
+            if (present(last)) adv = dest_advance .or. .not. last
+            call put_out(dest_unit, rec(1:rlen), adv)
         end if
         rlen = 0
         col = 0
     end subroutine emit_record
+
+    ! Write one record to a host unit; a failure is kept in out_ios, out_msg.
+    subroutine put_out(unit, text, advancing)
+        integer, intent(in) :: unit
+        character(*), intent(in) :: text
+        logical, intent(in) :: advancing
+        character(len=512) :: msg
+        integer :: ios
+        msg = ''
+        if (advancing) then
+            write (unit, '(a)', iostat=ios, iomsg=msg) text
+        else
+            write (unit, '(a)', advance='no', iostat=ios, iomsg=msg) text
+        end if
+        if (ios /= 0 .and. out_ios == 0) then
+            out_ios = ios
+            out_msg = trim(msg)
+        end if
+    end subroutine put_out
 
     ! The host format for one data edit: modes in effect, then the edit.
     function host_format(e) result(s)

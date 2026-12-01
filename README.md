@@ -135,7 +135,31 @@ output of whole arrays of structures.
 - Values are converted by the host compiler's own READ, so they are accepted
   and rejected exactly as by gfortran. `iostat=` is negative at end of file
   and positive for a bad value; without it these stop the program with a
-  message.
+  message. `is_iostat_end`, `is_iostat_eor`, and `iostat_end` and
+  `iostat_eor` from `iso_fortran_env`.
+
+### Files
+
+- `open` with `unit=` (or the unit first, without the keyword) or
+  `newunit=`, `file=`, `status=` (`old`, `new`, `replace`, `scratch`,
+  `unknown`), `action=`, `position=` (`asis`, `rewind`, `append`), and
+  `form='formatted'` and `access='sequential'`, which are the only kinds of
+  file supported; `close` with `status='keep'` or `'delete'`.
+- `read (u, fmt) items` and `write (u, fmt) items` on any unit, list-directed
+  or formatted, with `iostat=`; `write (..., advance='no')` with an explicit
+  format.
+- `inquire` by `file=` or unit, with `exist=`, `opened=`, `number=`,
+  `name=`; `rewind`, `backspace`, `endfile` and `flush`, as in `rewind (u)`
+  or `rewind u`. All of these take `iostat=` and `iomsg=`.
+- Units are those of the host's runtime library, so IOSTAT= values, IOMSG=
+  messages, NEWUNIT= numbers and the files written are exactly gfortran's.
+  As in gfortran, writing to a unit that is not open creates `fort.N`.
+- A function called in an output list may do I/O on another unit, such as
+  writing to a log file; on the same unit it is an error.
+
+Not yet: unformatted and direct-access files, `recl=`, `pad=`, `delim=` and
+other OPEN specifiers, non-advancing input, `size=`, IOMSG= on READ and
+WRITE, specifier variables that are array elements or components.
 
 ### Characters
 
@@ -191,10 +215,12 @@ one may not.
 - Procedures can call each other in any order. A procedure that calls
   itself, directly or through others, must be declared `recursive`
   (otherwise this is reported at compile time); recursion may nest up to a
-  million calls deep. A function called in an output list may not itself print, as in
-  Fortran (gfortran reports "Recursive I/O not allowed"). In a pure procedure (every function, and `pure` subroutines),
-  PRINT, STOP (other than ERROR STOP), assignment to an `intent(in)`
-  argument and calls of impure procedures are errors.
+  million calls deep. A function called in an output list may not itself
+  do I/O on the same unit, as in Fortran (gfortran reports "Recursive I/O not
+  allowed"). In a pure procedure (every function, and `pure` subroutines),
+  PRINT, READ and WRITE on units, OPEN and the other file statements, STOP
+  (other than ERROR STOP), assignment to an `intent(in)` argument and calls
+  of impure procedures are errors.
 
 - `optional` arguments and `present`. An absent argument can be passed on to
   another procedure's optional `intent(in)` argument; using it otherwise is a

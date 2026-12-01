@@ -12,4 +12,4 @@ program p
     print *, noisy(1d0)
 end program p
 ! EXPECT-EXIT: 2
-! EXPECT-STDERR: impure_recursive_output.f90:6:9: error: an output statement was started while another one was in progress (a function called in an output list cannot itself produce output)
+! EXPECT-STDERR: impure_recursive_output.f90:6:9: error: an I/O statement on unit 6 was started while another one on that unit was in progress (by a function called in its list)

@@ -524,6 +524,7 @@ contains
             call constant('int32', 4); call constant('int64', 8)
             call constant('real32', 4); call constant('real64', 8); call constant('real128', 16)
             call constant('input_unit', 5); call constant('output_unit', 6); call constant('error_unit', 0)
+            call constant('iostat_end', -1); call constant('iostat_eor', -2)
             cur_scope = saved
         end if
         sc = env_scope
@@ -2142,6 +2143,9 @@ contains
                 if (.not. is_char_designator(nodes(s)%b)) call error('WRITE to a unit is not allowed in '//unit_name())
             end if
             call gen_print(s)
+        case (N_IOCTL)
+            if (in_pure()) call error(upper(nodes(s)%name)//' is not allowed in '//unit_name())
+            call gen_ioctl(s)
         case (N_STOP)
             if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
             call gen_stop(s)
@@ -4035,11 +4039,11 @@ contains
     ! lists and arrays need no list of values.
     recursive subroutine gen_print(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, unit
+        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios
         integer(i8) :: u
         logical :: internal
         type(format_t) :: fmt
-        type(val_t) :: fv, rv
+        type(val_t) :: fv, rv, uv
         character(:), allocatable :: msg
         fid = 0
         fslot = 0
@@ -4057,22 +4061,44 @@ contains
                 fslot = fv%slot
             end if
         end if
-        ! The unit: standard output, standard error, or a CHARACTER variable.
+        ! The unit: standard output, a unit number, or a CHARACTER variable.
         unit = 6
+        bits = 0
         internal = .false.
         un = nodes(s)%b
         if (un /= 0) then
             internal = is_char_designator(un)
-            if (.not. internal) then
-                u = const_int(un)
-                call locate(un)
-                if (u /= 6 .and. u /= 0) &
-                    call error('only units 6 (output_unit) and 0 (error_unit) are supported yet; files are not')
-                unit = int(u)
+            if (internal) then
+                bits = PB_INTERNAL
+            else
+                if (rank_of(un) > 0) call error_at(un, 'a unit must be an INTEGER scalar')
+                if (is_const_scalar(un)) then
+                    u = const_int(un)
+                    call locate(un)
+                    if (u == 5) call error('cannot write to unit 5, which is standard input')
+                    unit = int(u)
+                else
+                    uv = gen_expr(un)
+                    if (.not. is_int(uv%ty)) call error_at(un, 'a unit must be an INTEGER scalar')
+                    unit = uv%slot
+                    bits = PB_UNIT_SLOT
+                end if
             end if
         end if
+        ios = 0
+        if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
+        if (nodes(s)%d /= 0) then
+            call locate(nodes(s)%d)
+            if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
+            if (internal) call error('ADVANCE= is not allowed in an internal WRITE')
+            select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
+            case ('no'); bits = ior(bits, PB_NO_ADVANCE)
+            case ('yes')
+            case default; call error('ADVANCE= must be "YES" or "NO"')
+            end select
+        end if
         call locate(s)
-        pc = emit(OP_PRINT_BEGIN, 0, fid, fslot, merge(1, 0, internal), unit, at_line, at_col)
+        pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
         call print_items(s)
         call locate(s)
         if (internal) then
@@ -4087,11 +4113,12 @@ contains
 
     recursive subroutine gen_read(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, src, ios, id
+        integer :: pc, fid, at, fn, fslot, un, src, ios, usl
         integer(i8) :: u
         type(format_t) :: fmt
-        type(val_t) :: fv, sv
+        type(val_t) :: fv, sv, uv
         character(:), allocatable :: msg
+        usl = 0
         fid = 0
         fslot = 0
         fn = nodes(s)%a
@@ -4117,27 +4144,191 @@ contains
                 sv = gen_expr(un)
                 src = sv%slot
             else
-                u = const_int(un)
-                call locate(un)
-                if (u /= 5) call error('only unit 5 (input_unit) is supported for READ yet; files are not')
+                if (rank_of(un) > 0) call error_at(un, 'a unit must be an INTEGER scalar')
+                usl = 0
+                if (is_const_scalar(un)) then
+                    u = const_int(un)
+                    call locate(un)
+                    if (u == 6 .or. u == 0) call error('cannot read from unit '//int_str(u)//', which is for output')
+                    if (u /= 5) then
+                        uv = constant_int(u, TY_I8)
+                        usl = uv%slot
+                    end if
+                else
+                    uv = gen_expr(un)
+                    if (.not. is_int(uv%ty)) call error_at(un, 'a unit must be an INTEGER scalar')
+                    usl = uv%slot
+                end if
             end if
         end if
         ios = 0
-        if (nodes(s)%c /= 0) then
-            call locate(nodes(s)%c)
-            if (nodes(nodes(s)%c)%kind /= N_NAME) call error('IOSTAT= needs an INTEGER variable')
-            id = variable(nodes(nodes(s)%c)%name)
-            if (syms(id)%rank > 0 .or. .not. is_int(syms(id)%ty) .or. syms(id)%is_param .or. syms(id)%intent_in &
-                .or. syms(id)%proc > 0) call error('IOSTAT= needs an INTEGER variable')
-            call check_not_intent_in(id)
-            ios = syms(id)%slot
-        end if
+        if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
         call locate(s)
-        pc = emit(OP_READ_BEGIN, 0, fid, fslot, src, ios, at_line, at_col)
+        pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
         call read_items(s)
         call locate(s)
         pc = emit(OP_READ_END, 0, 0, 0, 0, 0, at_line, at_col)
     end subroutine gen_read
+
+    ! A unit or similar value that is a constant: a literal or a named constant.
+    recursive logical function is_const_scalar(n) result(yes)
+        integer, intent(in) :: n
+        integer :: id
+        yes = .false.
+        select case (nodes(n)%kind)
+        case (N_INT)
+            yes = .true.
+        case (N_NAME)
+            id = lookup(nodes(n)%name)
+            if (id > 0) yes = syms(id)%is_param .and. syms(id)%rank == 0
+        case (N_UNARY)
+            yes = is_const_scalar(nodes(n)%a)
+        end select
+    end function is_const_scalar
+
+    ! The value of a constant CHARACTER expression, for a specifier such as ADVANCE=.
+    function const_text(n, what) result(text)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what
+        character(:), allocatable :: text
+        integer :: sl
+        if (rank_of(n) > 0) call error_at(n, what//' must be a CHARACTER scalar')
+        sl = const_value(n, TY_STR, what)
+        text = prog%cinit(sl)%s
+    end function const_text
+
+    ! The slot of the variable given to a specifier such as IOSTAT=.
+    integer function io_int_var(n, what) result(slot)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what
+        slot = io_var(n, what, 'an INTEGER')
+    end function io_int_var
+
+    integer function io_var(n, what, kind_words) result(slot)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what, kind_words
+        integer :: id
+        logical :: ok
+        call locate(n)
+        if (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_COMPONENT) &
+            call error(what//'= into an array element or a component is not supported yet; use a scalar variable')
+        if (nodes(n)%kind /= N_NAME) call error(what//'= needs '//kind_words//' variable')
+        id = variable(nodes(n)%name)
+        select case (kind_words)
+        case ('an INTEGER'); ok = is_int(syms(id)%ty)
+        case ('a LOGICAL'); ok = syms(id)%ty == TY_L
+        case default; ok = syms(id)%ty == TY_STR
+        end select
+        if (syms(id)%rank > 0 .or. .not. ok .or. syms(id)%is_param .or. syms(id)%proc > 0) &
+            call error(what//'= needs '//kind_words//' variable')
+        call check_not_intent_in(id)
+        if (syms(id)%active_do) call error('cannot change DO variable "'//syms(id)%name//'" inside its loop')
+        slot = syms(id)%slot
+    end function io_var
+
+    ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: evaluate the
+    ! specifiers, pass them with OP_IOSPEC, then run the statement.
+    recursive subroutine gen_ioctl(s)
+        integer, intent(in) :: s
+        character(:), allocatable :: stmt, allowed, name, what
+        integer :: i, k, e, spec, code, pc, id, nsp
+        integer :: specs(IO_NSPEC), slots(IO_NSPEC), flags(IO_NSPEC)
+        logical :: seen(IO_NSPEC)
+        type(val_t) :: v
+        stmt = nodes(s)%name
+        what = upper(stmt)
+        select case (stmt)
+        case ('open')
+            code = IOC_OPEN
+            allowed = ' unit newunit file status action position form access iostat iomsg '
+        case ('close')
+            code = IOC_CLOSE
+            allowed = ' unit status iostat iomsg '
+        case ('inquire')
+            code = IOC_INQUIRE
+            allowed = ' unit file exist opened number name iostat iomsg '
+        case ('rewind')
+            code = IOC_REWIND
+            allowed = ' unit iostat iomsg '
+        case ('backspace')
+            code = IOC_BACKSPACE
+            allowed = ' unit iostat iomsg '
+        case ('endfile')
+            code = IOC_ENDFILE
+            allowed = ' unit iostat iomsg '
+        case default
+            code = IOC_FLUSH
+            allowed = ' unit iostat iomsg '
+        end select
+        seen = .false.
+        nsp = 0
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            name = nodes(k)%name
+            e = nodes(k)%a
+            call locate(k)
+            spec = 0
+            select case (name)
+            case ('unit'); spec = IO_UNIT
+            case ('newunit'); spec = IO_NEWUNIT
+            case ('file'); spec = IO_FILE
+            case ('status'); spec = IO_STATUS
+            case ('action'); spec = IO_ACTION
+            case ('position'); spec = IO_POSITION
+            case ('form'); spec = IO_FORM
+            case ('access'); spec = IO_ACCESS
+            case ('iostat'); spec = IO_IOSTAT
+            case ('iomsg'); spec = IO_IOMSG
+            case ('exist'); spec = IO_EXIST
+            case ('opened'); spec = IO_OPENED
+            case ('number'); spec = IO_NUMBER
+            case ('name'); spec = IO_NAME
+            case ('err')
+                call error('ERR= needs a statement label, which is not supported; use IOSTAT= instead')
+            end select
+            if (spec == 0 .or. index(allowed, ' '//name//' ') == 0) &
+                call error(upper(name)//'= is not supported in '//what//' yet')
+            if (seen(spec)) call error(what//' has more than one '//upper(name)//'= specifier')
+            seen(spec) = .true.
+            nsp = nsp + 1
+            specs(nsp) = spec
+            flags(nsp) = 0
+            select case (spec)
+            case (IO_UNIT)
+                if (rank_of(e) > 0) call error_at(e, 'a unit must be an INTEGER scalar')
+                v = gen_expr(e)
+                if (.not. is_int(v%ty)) call error_at(e, 'a unit must be an INTEGER scalar')
+                slots(nsp) = v%slot
+            case (IO_FILE, IO_STATUS, IO_ACTION, IO_POSITION, IO_FORM, IO_ACCESS)
+                if (rank_of(e) > 0) call error_at(e, upper(name)//'= must be a CHARACTER scalar')
+                v = gen_expr(e)
+                if (v%ty /= TY_STR) call error_at(e, upper(name)//'= must be a CHARACTER scalar')
+                slots(nsp) = v%slot
+            case (IO_NEWUNIT, IO_IOSTAT, IO_NUMBER)
+                slots(nsp) = io_int_var(e, upper(name))
+            case (IO_EXIST, IO_OPENED)
+                slots(nsp) = io_var(e, upper(name), 'a LOGICAL')
+            case default
+                slots(nsp) = io_var(e, upper(name), 'a CHARACTER')
+                id = variable(nodes(e)%name)
+                if (syms(id)%cdeferred) flags(nsp) = 1
+            end select
+        end do
+        call locate(s)
+        select case (code)
+        case (IOC_OPEN)
+            if (seen(IO_UNIT) .and. seen(IO_NEWUNIT)) call error('OPEN cannot have both UNIT= and NEWUNIT=')
+            if (.not. (seen(IO_UNIT) .or. seen(IO_NEWUNIT))) call error('OPEN needs a unit or NEWUNIT=')
+        case (IOC_INQUIRE)
+            if (seen(IO_UNIT) .eqv. seen(IO_FILE)) call error('INQUIRE needs either a unit or FILE=')
+        case default
+            if (.not. seen(IO_UNIT)) call error(what//' needs a unit')
+        end select
+        do i = 1, nsp
+            pc = emit(OP_IOSPEC, 0, specs(i), slots(i), flags(i), 0, at_line, at_col)
+        end do
+        pc = emit(OP_IOCTL, 0, code, 0, 0, 0, at_line, at_col)
+    end subroutine gen_ioctl
 
     recursive subroutine read_items(parent)
         integer, intent(in) :: parent
@@ -6424,6 +6615,18 @@ contains
         end if
         if (name == 'merge') then
             v = gen_merge(n)
+            return
+        end if
+        if (name == 'is_iostat_end' .or. name == 'is_iostat_eor') then
+            if (nkids(n) /= 1) call error(upper(name)//' requires 1 argument')
+            a = kid(n, 1)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            if (rank_of(a) > 0) call error_at(a, 'array arguments of '//upper(name)//' are not supported yet')
+            x = gen_expr(a)
+            if (.not. is_int(x%ty)) call error_at(a, 'the argument of '//upper(name)//' must be INTEGER')
+            y = constant_int(merge(-1_i8, -2_i8, name == 'is_iostat_end'), TY_I8)
+            v = temp(TY_L)
+            pc = emit(OP_IEQ, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
             return
         end if
         if (name == 'present') then

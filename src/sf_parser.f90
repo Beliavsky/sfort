@@ -557,11 +557,13 @@ contains
             call error_here('procedures must be in a module, before the main program')
         case ('read')
             s = parse_read()
-        case ('contains', 'interface', 'open', &
-              'close', 'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
+        case ('open', 'close', 'inquire', 'rewind', 'backspace', 'endfile', 'flush')
+            s = parse_io_control(kw)
+        case ('contains', 'interface', &
+              'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
               'forall', 'block', 'associate', 'format', &
               'common', 'equivalence', 'external', 'intrinsic', &
-              'nullify', 'inquire', 'rewind', 'backspace', 'namelist', 'entry')
+              'nullify', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case default
             call error_here('unrecognized statement "'//kw//'"')
@@ -1275,6 +1277,8 @@ contains
     ! a unit, then a format, by position or keyword, and IOSTAT=.
     integer function parse_read() result(s)
         integer :: line, col, npos, u, v
+        logical :: have_fmt
+        have_fmt = .false.
         line = cur_line()
         col = cur_col()
         p = p + 1
@@ -1300,6 +1304,7 @@ contains
                 case ('fmt')
                     p = p + 2
                     call parse_format_spec(s)
+                    have_fmt = .true.
                 case ('iostat')
                     p = p + 2
                     v = parse_expr()
@@ -1316,6 +1321,7 @@ contains
                     call parse_unit()
                 else if (npos == 2) then
                     call parse_format_spec(s)
+                    have_fmt = .true.
                 else
                     call error_here('unexpected item in the READ control list'//found())
                 end if
@@ -1323,6 +1329,7 @@ contains
             if (.not. is_op(0, ',')) exit
             p = p + 1
         end do
+        if (.not. have_fmt) call error_here('unformatted READ is not supported yet; give a format such as *')
         call expect_op(')')
         if (tk(0) == T_EOS) then
             p = p + 1
@@ -1340,33 +1347,123 @@ contains
         end subroutine parse_unit
     end function parse_read
 
-    ! WRITE (*, fmt) or WRITE (UNIT=*, FMT=fmt), to standard output.
+    ! WRITE (control list) [items]: a unit (*, a unit number or a CHARACTER
+    ! variable for an internal WRITE) and a format, by position or keyword,
+    ! then IOSTAT= and ADVANCE=.
     integer function parse_write() result(s)
-        integer :: line, col, u
+        integer :: line, col, u, npos, v
+        logical :: have_unit, have_fmt
         line = cur_line()
         col = cur_col()
         p = p + 1
         call expect_op('(')
-        if (is_word(0, 'unit') .and. is_op(1, '=')) p = p + 2
         s = new_node(N_PRINT, line, col)
-        if (is_op(0, '*')) then
+        npos = 0
+        have_unit = .false.
+        have_fmt = .false.
+        do
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                select case (tx(0))
+                case ('unit')
+                    p = p + 2
+                    call parse_wunit()
+                case ('fmt')
+                    p = p + 2
+                    call parse_format_spec(s)
+                    have_fmt = .true.
+                case ('iostat')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%c = v
+                case ('advance')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%d = v
+                case ('err')
+                    call error_here('ERR= needs a statement label, which is not supported; use IOSTAT= instead')
+                case default
+                    call error_here(upper_kw(tx(0))//'= is not supported yet in WRITE')
+                end select
+            else
+                npos = npos + 1
+                if (npos == 1) then
+                    call parse_wunit()
+                else if (npos == 2) then
+                    call parse_format_spec(s)
+                    have_fmt = .true.
+                else
+                    call error_here('unexpected item in the WRITE control list'//found())
+                end if
+            end if
+            if (.not. is_op(0, ',')) exit
             p = p + 1
-        else
-            ! A unit number, or a CHARACTER variable for an internal WRITE.
-            u = parse_expr()
-            nodes(s)%b = u
-        end if
-        call expect_op(',')
-        if (is_word(0, 'fmt') .and. is_op(1, '=')) p = p + 2
-        call parse_format_spec(s)
-        if (.not. is_op(0, ')')) call error_here('WRITE control items other than UNIT and FMT are not supported yet')
-        p = p + 1
+        end do
+        if (.not. have_unit) call error_here('WRITE needs a unit, as in write (*, *)')
+        if (.not. have_fmt) call error_here('unformatted WRITE is not supported yet; give a format such as *')
+        call expect_op(')')
         if (tk(0) == T_EOS) then
             p = p + 1
             return
         end if
         call parse_items(s)
+    contains
+        subroutine parse_wunit()
+            have_unit = .true.
+            if (is_op(0, '*')) then
+                p = p + 1
+            else
+                ! A unit number, or a CHARACTER variable for an internal WRITE.
+                u = parse_expr()
+                nodes(s)%b = u
+            end if
+        end subroutine parse_wunit
     end function parse_write
+
+    ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: a list of
+    ! specifiers in parentheses, the first of which may be the unit without
+    ! UNIT=; the last four also take a bare unit, as in "rewind 10".
+    integer function parse_io_control(kw) result(s)
+        character(*), intent(in) :: kw
+        integer :: line, col, e, k, npos
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        s = new_node(N_IOCTL, line, col)
+        nodes(s)%name = kw
+        if (.not. is_op(0, '(')) then
+            if (kw == 'open' .or. kw == 'close' .or. kw == 'inquire') &
+                call error_here('expected "(" after '//upper_kw(kw))
+            if (tk(0) == T_EOS) call error_here(upper_kw(kw)//' needs a unit')
+            call add_spec('unit')
+            call expect_eos()
+            return
+        end if
+        p = p + 1
+        npos = 0
+        do
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                p = p + 2
+                call add_spec(tx(-2))
+            else
+                npos = npos + 1
+                if (npos > 1) call error_here('expected a specifier such as FILE='//found())
+                call add_spec('unit')
+            end if
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+        call expect_eos()
+    contains
+        subroutine add_spec(name)
+            character(*), intent(in) :: name
+            k = new_node(N_KWARG, cur_line(), cur_col())
+            nodes(k)%name = name
+            e = parse_expr()
+            nodes(k)%a = e
+            call add_kid(s, k)
+        end subroutine add_spec
+    end function parse_io_control
 
     subroutine parse_items(s)
         integer, intent(in) :: s

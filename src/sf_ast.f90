@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -59,6 +59,9 @@ module sf_ast
     !           or N_RANGE), kids = statements.
     !   N_READ: kids = items, a = format (as for N_PRINT), b = unit or 0 for standard
     !           input, c = IOSTAT= variable or 0.
+    !   N_IOCTL: OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH
+    !           (name = the statement's keyword); kids = N_KWARG specifiers, the
+    !           unit given by position becoming UNIT=.
     !   N_WHERE: kids = N_ARM (a = mask, 0 for a plain ELSEWHERE; kids = statements).
     !   N_FILE: kids = N_MODULE units, then the N_PROGRAM.
     !   N_MODULE: name, kids = specification statements, then N_FUNCTION units.
@@ -81,7 +84,8 @@ module sf_ast
     !   Loop bodies are kids.  N_EXIT/N_CYCLE: name = construct name or ''.
     !   N_CALL_STMT: name = subroutine, kids = arguments (N_KWARG for keywords).
     !   N_PRINT: kids = items, a = format expression (N_STR for a literal) or 0 for
-    !           list-directed output, b = unit expression or 0 for standard output.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    !           list-directed output, b = unit expression or 0 for standard output,
+    !           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0

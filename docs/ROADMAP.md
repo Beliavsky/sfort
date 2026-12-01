@@ -75,11 +75,14 @@ Done:
 
 - READ from standard input and internal READ, list-directed and formatted,
   with IOSTAT=. Formats in CHARACTER variables; internal WRITE.
+- Formatted sequential files: OPEN (with NEWUNIT=), CLOSE, READ and WRITE
+  on units, INQUIRE, REWIND, BACKSPACE, ENDFILE, FLUSH, IOSTAT= and IOMSG=,
+  `advance='no'` output, I/O on another unit from a function in an output list.
 
 To do:
 
-- FORMAT statements, `advance='no'`, IOMSG=.
-- Files: OPEN, CLOSE, READ and WRITE on units, INQUIRE.
+- FORMAT statements, non-advancing input, IOMSG= on READ and WRITE.
+- Unformatted, direct and stream access files.
 
 ## Done outside the milestones
 
@@ -91,7 +94,7 @@ To do:
 ## Later
 
 - Derived types: allocatable components, type-bound procedures, EXTENDS.
-- Pointers, file I/O, WHERE, BLOCK and ASSOCIATE.
+- Pointers, BLOCK and ASSOCIATE.
 - A code generator from the same bytecode or IR, making sfort a compiler.
 
 ## Test corpus

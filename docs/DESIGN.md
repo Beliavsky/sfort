@@ -255,6 +255,20 @@ edit descriptor and BN/BZ mode), so the accepted forms and the errors are
 gfortran's. A null value leaves its item unchanged; an array element is read
 through a copy that keeps its old value and defined flag.
 
+## Files
+
+Unit numbers are passed to the host's runtime library: OPEN, CLOSE,
+INQUIRE and the positioning statements run the host's own statements, records
+are written with the host's `write (u, '(a)')` and read a record at a time
+with non-advancing host reads. sfort lays out every record itself, so output
+to a file is the same as to standard output, while IOSTAT= values, IOMSG=
+messages, NEWUNIT= numbers, implicit `fort.N` files and the treatment of
+STATUS= and POSITION= are gfortran's. The specifiers of a file statement are
+evaluated first, passed by `OP_IOSPEC` (specifier, slot) and then run by one
+`OP_IOCTL`. An I/O statement started by a function during another one is
+allowed on a different unit: the interrupted statement's state (its record,
+format position and unit) is pushed and restored when the inner one ends.
+
 ## STOP and exit status
 
 | Statement | Standard error | Exit status |
