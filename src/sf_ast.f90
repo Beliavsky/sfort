@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -53,6 +53,8 @@ module sf_ast
     !   N_SELECT: name = construct name, a = selector expression, kids = N_CASE.
     !   N_CASE: ival = 1 for CASE DEFAULT, a = N_ARGLIST of case values (expressions
     !           or N_RANGE), kids = statements.
+    !   N_READ: kids = items, a = format (as for N_PRINT), b = unit or 0 for standard
+    !           input, c = IOSTAT= variable or 0.
     !   N_FILE: kids = N_MODULE units, then the N_PROGRAM.
     !   N_MODULE: name, kids = specification statements, then N_FUNCTION units.
     !   N_FUNCTION: a function, or a subroutine when op = 1. name, ival = FN_ bits,

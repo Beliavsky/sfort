@@ -96,6 +96,24 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `dot_product`, `matmul`, `transpose` and `reshape`.
 - `random_number` fills an array, an element or a section.
 
+### Input
+
+- `read *, items`, `read (*, *) items`, `read (5, fmt) items` and
+  `read (unit=*, fmt=..., iostat=ios) items` from standard input, and internal
+  READ from a CHARACTER variable: `read (line, *) n, x`.
+- List-directed input follows the standard: values separated by blanks,
+  commas or line ends, items spanning lines, null values (`,,`) that leave an
+  item unchanged, repeat counts (`3*1.5`), `/` to end the input, quoted or
+  unquoted strings.
+- Formatted input with the same edit descriptors as output, including `X`,
+  `T`, `/`, BN and BZ, and format reversion.
+- Items may be variables, array elements, whole arrays, sections and
+  implied-DO lists such as `read *, n, (a(i), i = 1, n)`.
+- Values are converted by the host compiler's own READ, so they are accepted
+  and rejected exactly as by gfortran. `iostat=` is negative at end of file
+  and positive for a bad value; without it these stop the program with a
+  message.
+
 ### Characters
 
 - `character(len=n)`, `character(n)`, `character*n` and `character` scalars
@@ -189,7 +207,8 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
 ```
 
 - `tests/programs/` holds valid programs. Each is compiled with gfortran, and
-  sfort's standard output and exit status must match it byte for byte.
+  sfort's standard output and exit status must match it byte for byte. A
+  program `name.f90` that reads standard input gets the file `name.in`.
 - `tests/errors/` holds programs sfort must reject or stop with an error. Each
   file ends with `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments giving the
   expected exit status and first line of the error.

@@ -7,17 +7,23 @@
 ! next data edit, with repeat counts, nested groups and format reversion as
 ! the standard describes.
 !
+! Input uses the same walk: each item takes the next data edit, which selects
+! a field of the current record; control edits move within the record or to
+! the next one. List-directed input is split into values by ld_next.
+!
 ! Each numeric or logical item is converted by an internal WRITE of the host
 ! compiler with that single edit descriptor (preceded by the current sign,
 ! scale and rounding modes) and the item's own kind. Output therefore matches
 ! compiled code exactly, including field overflow, rounding and exponents.
 module sf_format
-    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
+    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, input_unit, iostat_eor, iostat_end
     use sf_base
     implicit none
     private
     public :: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
-              fmt_error, fmt_record, fmt_push, fmt_pop
+              fmt_error, fmt_record, fmt_push, fmt_pop, &
+              in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
+              LD_VALUE, LD_NULL, LD_STOP, LD_EOF
 
     integer, parameter :: ED_DATA = 1, ED_STR = 2, ED_X = 3, ED_TL = 4, ED_TR = 5, ED_T = 6, &
                           ED_SLASH = 7, ED_COLON = 8, ED_SCALE = 9, ED_SIGN = 10, ED_ROUND = 11, &
@@ -56,6 +62,8 @@ module sf_format
     character(:), allocatable :: rec
     integer :: rlen = 0, col = 0
     character(:), allocatable :: sign_mode, round_mode, decimal_mode
+    ! BN or BZ: whether blanks in an input field are ignored or zeros.
+    character(:), allocatable :: blank_mode
     integer :: scale = 0
     ! Destination: unit 6 or 0, or capture of the one record of an internal WRITE.
     integer :: dest_unit = 6
@@ -76,7 +84,281 @@ module sf_format
     type(fmt_state_t) :: saved(16)
     integer :: nsaved = 0
 
+    ! Input. The current record is rec(1:rlen), read from col + 1. The source
+    ! is standard input, or the one record of an internal READ.
+    logical :: inputting = .false., internal_source = .false., in_eof = .false.
+    integer :: in_records = 0
+    character(:), allocatable :: in_text
+    ! List-directed input: a repeat count in progress, and whether a "/" ended
+    ! the input or a value was just read (so that a comma is a separator).
+    integer, parameter :: LD_VALUE = 0, LD_NULL = 1, LD_STOP = 2, LD_EOF = 3
+    integer :: ld_rep = 0, ld_rep_status = 0
+    character(:), allocatable :: ld_rep_tok
+    logical :: ld_rep_quoted = .false., ld_stopped = .false., ld_after_value = .false.
+
 contains
+
+    ! ------------------------------------------------------------ input
+    ! Start a READ from standard input, or from text (an internal READ). The
+    ! first record is read now, as each READ statement starts a new record.
+    subroutine in_begin(internal, text)
+        logical, intent(in) :: internal
+        character(*), intent(in) :: text
+        inputting = .true.
+        internal_source = internal
+        in_text = text
+        in_records = 0
+        in_eof = .false.
+        fmt_error = ''
+        if (.not. allocated(rec)) allocate (character(256) :: rec)
+        call next_record()
+    end subroutine in_begin
+
+    subroutine in_end()
+        inputting = .false.
+    end subroutine in_end
+
+    subroutine next_record()
+        character(len=4096) :: buf
+        character(:), allocatable :: line
+        integer :: ios, sz
+        col = 0
+        rlen = 0
+        if (in_eof) return
+        if (internal_source) then
+            if (in_records > 0) then
+                in_eof = .true.
+                return
+            end if
+            line = in_text
+        else
+            line = ''
+            do
+                read (input_unit, '(a)', advance='no', size=sz, iostat=ios) buf
+                line = line//buf(1:sz)
+                if (ios == iostat_eor) exit
+                if (ios == iostat_end) then
+                    if (len(line) == 0) then
+                        in_eof = .true.
+                        return
+                    end if
+                    exit
+                end if
+                if (ios /= 0) then
+                    in_eof = .true.
+                    return
+                end if
+            end do
+            if (len(line) > 0) then
+                if (line(len(line):len(line)) == achar(13)) line = line(1:len(line) - 1)
+            end if
+        end if
+        in_records = in_records + 1
+        call put_record(line)
+    end subroutine next_record
+
+    subroutine put_record(line)
+        character(*), intent(in) :: line
+        if (len(rec) < len(line)) then
+            deallocate (rec)
+            allocate (character(2*len(line)) :: rec)
+        end if
+        rec(1:len(line)) = line
+        rlen = len(line)
+        col = 0
+    end subroutine put_record
+
+    subroutine fmt_in_begin(fmt)
+        type(format_t), target, intent(in) :: fmt
+        f => fmt
+        blank_mode = ''
+        pos = 1
+        rep_left = 0
+        nstack = 0
+        item = 0
+        sign_mode = ''
+        round_mode = ''
+        decimal_mode = ''
+        scale = 0
+    end subroutine fmt_in_begin
+
+    ! The field for the next input item, whose type is what ('I' INTEGER, 'R'
+    ! REAL, 'L' LOGICAL, 'C' CHARACTER of length clen), and the host format
+    ! to convert it with. Errors go to fmt_error.
+    subroutine fmt_in_field(what, clen, field, hfmt)
+        character, intent(in) :: what
+        integer, intent(in) :: clen
+        character(:), allocatable, intent(out) :: field, hfmt
+        integer :: at, w
+        field = ''
+        hfmt = ''
+        at = next_data()
+        if (at == 0) return
+        select case (what)
+        case ('I'); if (index('IBOZG', f%e(at)%letter) == 0) call input_type_error('INTEGER')
+        case ('R'); if (index('FEDG', f%e(at)%letter) == 0) call input_type_error('REAL')
+        case ('L'); if (index('LG', f%e(at)%letter) == 0) call input_type_error('LOGICAL')
+        case default; if (index('AG', f%e(at)%letter) == 0) call input_type_error('CHARACTER')
+        end select
+        if (len(fmt_error) > 0) return
+        w = f%e(at)%w
+        if (w < 0) w = clen
+        if (w == 0) then
+            fmt_error = 'the edit descriptor '//f%e(at)%text//' cannot be used for input'
+            return
+        end if
+        ! A record shorter than the field is padded with blanks.
+        if (col >= rlen) then
+            field = repeat(' ', w)
+        else
+            field = rec(col + 1:min(col + w, rlen))//repeat(' ', max(col + w - rlen, 0))
+        end if
+        col = col + w
+        hfmt = host_format(f%e(at))
+        if (f%e(at)%letter == 'A' .and. f%e(at)%w < 0) hfmt = '(A'//int_text(w)//')'
+    contains
+        subroutine input_type_error(kind)
+            character(*), intent(in) :: kind
+            fmt_error = 'the format gives '//f%e(at)%text//' for input item '//int_text(item)//', which is '//kind
+        end subroutine input_type_error
+    end subroutine fmt_in_field
+
+    subroutine ld_begin()
+        ld_rep = 0
+        ld_stopped = .false.
+        ld_after_value = .false.
+    end subroutine ld_begin
+
+    ! The next list-directed value: status LD_VALUE with its text in tok
+    ! (quoted tells whether it was a quoted string), LD_NULL for a null value,
+    ! LD_STOP after "/", or LD_EOF at the end of the input.
+    subroutine ld_next(tok, quoted, status)
+        character(:), allocatable, intent(out) :: tok
+        logical, intent(out) :: quoted
+        integer, intent(out) :: status
+        character :: c
+        integer :: start, k, r
+        tok = ''
+        quoted = .false.
+        if (ld_stopped) then
+            status = LD_STOP
+            return
+        end if
+        if (ld_rep > 0) then
+            ld_rep = ld_rep - 1
+            status = ld_rep_status
+            tok = ld_rep_tok
+            quoted = ld_rep_quoted
+            return
+        end if
+        do
+            ! Skip blanks; the end of a record is a separator too.
+            do while (col < rlen)
+                if (rec(col + 1:col + 1) /= ' ' .and. rec(col + 1:col + 1) /= achar(9)) exit
+                col = col + 1
+            end do
+            if (col >= rlen) then
+                call next_record()
+                if (in_eof) then
+                    status = LD_EOF
+                    return
+                end if
+                ld_after_value = .false.
+                cycle
+            end if
+            c = rec(col + 1:col + 1)
+            if (c == ',') then
+                col = col + 1
+                if (ld_after_value) then
+                    ld_after_value = .false.
+                    cycle
+                end if
+                status = LD_NULL
+                return
+            end if
+            if (c == '/') then
+                ld_stopped = .true.
+                status = LD_STOP
+                return
+            end if
+            exit
+        end do
+        ! A repeat count r* before a value or a null value.
+        start = col + 1
+        k = start
+        do while (k <= rlen)
+            if (index('0123456789', rec(k:k)) == 0) exit
+            k = k + 1
+        end do
+        r = 0
+        if (k > start .and. k <= rlen) then
+            if (rec(k:k) == '*') then
+                read (rec(start:k - 1), *) r
+                col = k
+            end if
+        end if
+        call read_value(tok, quoted, status)
+        ld_after_value = .true.
+        if (r > 1) then
+            ld_rep = r - 1
+            ld_rep_status = status
+            ld_rep_tok = tok
+            ld_rep_quoted = quoted
+        end if
+    end subroutine ld_next
+
+    ! A value at col: a quoted string, or text up to a separator. After r*, a
+    ! separator right away is a null value.
+    subroutine read_value(tok, quoted, status)
+        character(:), allocatable, intent(out) :: tok
+        logical, intent(out) :: quoted
+        integer, intent(out) :: status
+        character :: q
+        status = LD_VALUE
+        quoted = .false.
+        tok = ''
+        if (col >= rlen) then
+            status = LD_NULL
+            return
+        end if
+        q = rec(col + 1:col + 1)
+        if (q == '''' .or. q == '"') then
+            quoted = .true.
+            col = col + 1
+            do
+                if (col >= rlen) then
+                    ! A string may continue on the next record.
+                    call next_record()
+                    if (in_eof) return
+                    cycle
+                end if
+                if (rec(col + 1:col + 1) == q) then
+                    if (col + 2 <= rlen) then
+                        if (rec(col + 2:col + 2) == q) then
+                            tok = tok//q
+                            col = col + 2
+                            cycle
+                        end if
+                    end if
+                    col = col + 1
+                    exit
+                end if
+                tok = tok//rec(col + 1:col + 1)
+                col = col + 1
+            end do
+            return
+        end if
+        if (q == ' ' .or. q == ',' .or. q == '/') then
+            status = LD_NULL
+            return
+        end if
+        do while (col < rlen)
+            q = rec(col + 1:col + 1)
+            if (q == ' ' .or. q == ',' .or. q == '/' .or. q == achar(9)) exit
+            tok = tok//q
+            col = col + 1
+        end do
+    end subroutine read_value
 
     subroutine fmt_push()
         if (nsaved == size(saved)) then
@@ -321,6 +603,7 @@ contains
                 i = i + 2
             case ('BN', 'BZ')
                 call add(ED_BLANK)
+                fmt%e(fmt%ne)%text = two
                 i = i + 2
             case ('RU', 'RD', 'RZ', 'RN', 'RC', 'RP')
                 call add(ED_ROUND)
@@ -526,6 +809,8 @@ contains
         integer, intent(in), optional :: unit
         logical, intent(in), optional :: capture
         f => fmt
+        inputting = .false.
+        blank_mode = ''
         dest_unit = 6
         if (present(unit)) dest_unit = unit
         capturing = .false.
@@ -576,12 +861,13 @@ contains
                 end if
             case (ED_END)
                 if (.not. f%has_data .or. reverted) then
-                    fmt_error = 'the format '//f%source//' has no edit descriptor for output item '// &
-                                int_text(item)
+                    fmt_error = 'the format '//f%source//' has no edit descriptor for '// &
+                                trim(merge('input  ', 'output ', inputting))//' item '//int_text(item)
                     return
                 end if
                 ! Format reversion: a new record, then from the last top-level group.
                 call emit_record()
+                if (len(fmt_error) > 0) return
                 pos = f%rev
                 nstack = 0
                 reverted = .true.
@@ -627,7 +913,12 @@ contains
         type(edit_t), intent(in) :: e
         integer :: k
         select case (e%kind)
-        case (ED_STR); call put(e%text)
+        case (ED_STR)
+            if (inputting) then
+                fmt_error = 'a character string in a format cannot be used for input'
+                return
+            end if
+            call put(e%text)
         case (ED_X, ED_TR); col = col + e%n
         case (ED_TL); col = max(col - e%n, 0)
         case (ED_T); col = e%n - 1
@@ -639,6 +930,7 @@ contains
         case (ED_SIGN); sign_mode = trim(e%text)
         case (ED_ROUND); round_mode = e%text
         case (ED_DECIMAL); decimal_mode = e%text
+        case (ED_BLANK); blank_mode = e%text
         end select
     end subroutine control
 
@@ -661,6 +953,11 @@ contains
     end subroutine put
 
     subroutine emit_record()
+        if (inputting) then
+            call next_record()
+            if (in_eof .and. len(fmt_error) == 0) fmt_error = 'end of file'
+            return
+        end if
         if (capturing) then
             if (nrecords > 0) then
                 if (len(fmt_error) == 0) &
@@ -687,6 +984,9 @@ contains
         if (scale /= 0) s = s//int_text(scale)//'P,'
         if (len(round_mode) > 0) s = s//round_mode//','
         if (len(decimal_mode) > 0) s = s//decimal_mode//','
+        if (allocated(blank_mode)) then
+            if (len(blank_mode) > 0) s = s//blank_mode//','
+        end if
         s = s//e%text//')'
     end function host_format
 

@@ -37,9 +37,9 @@ def find_sfort():
     return max(found, key=os.path.getmtime)
 
 
-def run(cmd, cwd):
+def run(cmd, cwd, stdin_data=b""):
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT)
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, input=stdin_data)
     except subprocess.TimeoutExpired:
         return None, b"", b"timeout"
     return p.returncode, p.stdout, p.stderr
@@ -61,8 +61,13 @@ def program_tests(args, sfort, workdir):
         if rc != 0:
             failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
             continue
-        g_rc, g_out, _ = run([exe], workdir)
-        s_rc, s_out, s_err = run([sfort, name], os.path.dirname(path))
+        # A program that reads standard input gets name.in, if present.
+        stdin_data = b""
+        if os.path.exists(path[:-4] + ".in"):
+            with open(path[:-4] + ".in", "rb") as f:
+                stdin_data = f.read()
+        g_rc, g_out, _ = run([exe], workdir, stdin_data)
+        s_rc, s_out, s_err = run([sfort, name], os.path.dirname(path), stdin_data)
         if s_rc != g_rc or normalize(s_out) != normalize(g_out):
             detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
             if normalize(s_out) != normalize(g_out):

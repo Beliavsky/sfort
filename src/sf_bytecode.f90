@@ -65,7 +65,10 @@ module sf_bytecode
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
         ! CHARACTER
         OP_CMOV = 220, OP_CSET = 221, OP_CINIT = 222, OP_CCAT = 223, OP_CCMP = 224, &
-        OP_SUBSTR = 225, OP_CSETSUB = 226, OP_CFUNC = 227, OP_ALEN = 228, OP_ACLEN = 229
+        OP_SUBSTR = 225, OP_CSETSUB = 226, OP_CFUNC = 227, OP_ALEN = 228, OP_ACLEN = 229, &
+        ! input
+        OP_READ_BEGIN = 230, OP_READ_INT = 231, OP_READ_REAL = 232, OP_READ_LOG = 233, &
+        OP_READ_CHAR = 234, OP_READ_ARRAY = 235, OP_READ_END = 236
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &

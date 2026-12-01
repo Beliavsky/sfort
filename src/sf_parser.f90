@@ -524,7 +524,9 @@ contains
             call expect_eos()
         case ('module', 'function', 'subroutine', 'pure', 'elemental', 'recursive', 'impure')
             call error_here('procedures must be in a module, before the main program')
-        case ('contains', 'interface', 'read', 'open', &
+        case ('read')
+            s = parse_read()
+        case ('contains', 'interface', 'open', &
               'close', 'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
               'where', 'forall', 'block', 'associate', 'format', &
               'common', 'equivalence', 'external', 'intrinsic', &
@@ -1166,6 +1168,75 @@ contains
             nodes(s)%a = f
         end if
     end subroutine parse_format_spec
+
+    ! READ fmt [, items] or READ (control list) [items]. The control list is
+    ! a unit, then a format, by position or keyword, and IOSTAT=.
+    integer function parse_read() result(s)
+        integer :: line, col, npos, u, v
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        s = new_node(N_READ, line, col)
+        if (.not. is_op(0, '(')) then
+            call parse_format_spec(s)
+            if (tk(0) == T_EOS) then
+                p = p + 1
+                return
+            end if
+            call expect_op(',')
+            call parse_items(s)
+            return
+        end if
+        p = p + 1
+        npos = 0
+        do
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                select case (tx(0))
+                case ('unit')
+                    p = p + 2
+                    call parse_unit()
+                case ('fmt')
+                    p = p + 2
+                    call parse_format_spec(s)
+                case ('iostat')
+                    p = p + 2
+                    v = parse_expr()
+                    nodes(s)%c = v
+                case ('end', 'err', 'eor')
+                    call error_here(upper_kw(tx(0))//'= needs a statement label, which is not supported; '// &
+                                    'use IOSTAT= instead')
+                case default
+                    call error_here(upper_kw(tx(0))//'= is not supported yet in READ')
+                end select
+            else
+                npos = npos + 1
+                if (npos == 1) then
+                    call parse_unit()
+                else if (npos == 2) then
+                    call parse_format_spec(s)
+                else
+                    call error_here('unexpected item in the READ control list'//found())
+                end if
+            end if
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+        if (tk(0) == T_EOS) then
+            p = p + 1
+            return
+        end if
+        call parse_items(s)
+    contains
+        subroutine parse_unit()
+            if (is_op(0, '*')) then
+                p = p + 1
+            else
+                u = parse_expr()
+                nodes(s)%b = u
+            end if
+        end subroutine parse_unit
+    end function parse_read
 
     ! WRITE (*, fmt) or WRITE (UNIT=*, FMT=fmt), to standard output.
     integer function parse_write() result(s)

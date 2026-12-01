@@ -22,7 +22,8 @@ module sf_vm
     use sf_bytecode
     use sf_listfmt
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
-                         fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop
+                         fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
+                         fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF
     implicit none
     private
     public :: vm_run, ib, rb, lb, cb, arrs, arr_t
@@ -81,6 +82,12 @@ module sf_vm
     type(print_state_t) :: print_stack(16)
     integer :: nprint = 0
 
+    ! The READ statement being executed: formatted or list-directed, the
+    ! IOSTAT= slot (0 if none), the status so far, and the item number.
+    logical :: reading = .false., rd_formatted = .false., rd_failed = .false.
+    integer :: rd_iostat = 0, rd_code = 0, rd_item = 0
+    integer, parameter :: IOSTAT_BAD_VALUE = 5010
+
     ! Return addresses of active function calls. Functions are not recursive,
     ! so the depth is at most the number of functions.
     integer, allocatable :: call_stack(:)
@@ -134,6 +141,7 @@ contains
         if (.not. allocated(call_stack)) allocate (call_stack(256))
         csp = 0
         printing = .false.
+        reading = .false.
         nprint = 0
         rlen = 0
         if (.not. allocated(rec)) allocate (character(256) :: rec)
@@ -381,6 +389,8 @@ contains
                 call check_result(a, b, c)
             case (OP_CMOV:OP_ACLEN)
                 call char_op(op, d, a, b, c, k)
+            case (OP_READ_BEGIN:OP_READ_END)
+                call read_op(op, d, a, b, c, k)
             case (OP_ADIM:199)
                 ! Array instructions are in their own routine, which keeps this
                 ! dispatch loop small enough for the compiler to inline the slot
@@ -513,6 +523,7 @@ contains
         end if
         select case (op)
         case (OP_PRINT_BEGIN)
+            if (reading) call fail('output cannot start while a READ statement is in progress')
             if (printing) then
                 ! Only an internal WRITE may run during another output statement.
                 if (c /= 1) call fail('an output statement was started while another one was in progress '// &
@@ -1813,6 +1824,273 @@ contains
         arrs(d)%n = n + m
         arrs(d)%ndef = n + m
     end subroutine acon_append
+
+    ! ------------------------------------------------------------ input
+    subroutine read_op(op, d, a, b, c, k)
+        !GCC$ ATTRIBUTES NOINLINE :: read_op
+        integer, intent(in) :: op, d, a, b, c, k
+        character(:), allocatable :: msg, text
+        integer :: at
+        integer(i8) :: i
+        select case (op)
+        case (OP_READ_BEGIN)
+            ! a = format number or b = CHARACTER slot with the format (neither
+            ! for list-directed input); c = CHARACTER slot of an internal READ
+            ! (0 for standard input); k = IOSTAT= slot or 0
+            if (printing .or. reading) call fail('a READ cannot start while another input or output statement '// &
+                                                 'is in progress')
+            reading = .true.
+            rd_iostat = k
+            rd_code = 0
+            rd_failed = .false.
+            rd_item = 0
+            text = ''
+            if (c /= 0) text = getc(c)
+            call in_begin(c /= 0, text)
+            rd_formatted = a /= 0 .or. b /= 0
+            if (a /= 0) then
+                call fmt_in_begin(prog%formats(a))
+            else if (b /= 0) then
+                call parse_format(getc(b), run_format, msg, at)
+                if (len(msg) > 0) call fail('invalid format "'//trim(getc(b))//'": '//msg)
+                call fmt_in_begin(run_format)
+            else
+                call ld_begin()
+            end if
+            if (in_eof) then
+                if (c /= 0) then
+                    call read_error(-1, 'end of file in an internal READ')
+                else
+                    call read_error(-1, 'end of file on standard input')
+                end if
+            end if
+        case (OP_READ_INT, OP_READ_REAL, OP_READ_LOG)
+            call read_scalar(op, d, k)
+        case (OP_READ_CHAR)
+            if (rd_failed) return
+            rd_item = rd_item + 1
+            call read_text(len(cb(d)%s), b == 0, text)
+            if (rd_failed) return
+            if (allocated(text)) then
+                if (b == 0) then
+                    cb(d)%s = text
+                else
+                    cb(d)%s = fit(text, len(cb(d)%s))
+                end if
+                cdf(d) = .true.
+            end if
+        case (OP_READ_ARRAY)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            do i = 1, arrs(a)%n
+                if (rd_failed) exit
+                call read_element(a, i)
+            end do
+        case (OP_READ_END)
+            if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, i8))
+            call in_end()
+            reading = .false.
+        end select
+    end subroutine read_op
+
+    ! An input error: with IOSTAT= the statement stops and reports code;
+    ! otherwise the program stops.
+    subroutine read_error(code, msg)
+        integer, intent(in) :: code
+        character(*), intent(in) :: msg
+        if (rd_iostat == 0) then
+            reading = .false.
+            call fail(msg)
+        end if
+        rd_failed = .true.
+        rd_code = code
+    end subroutine read_error
+
+    ! The text of the next value, for an item of kind what ('I', 'R', 'L'
+    ! or 'C' of length clen). text is unallocated for a null value, which
+    ! leaves the item unchanged; hfmt is the format to convert it with.
+    subroutine next_input(what, clen, text, hfmt, quoted)
+        character, intent(in) :: what
+        integer, intent(in) :: clen
+        character(:), allocatable, intent(out) :: text, hfmt
+        logical, intent(out) :: quoted
+        character(:), allocatable :: tok
+        integer :: status
+        quoted = .false.
+        if (rd_formatted) then
+            call fmt_in_field(what, clen, tok, hfmt)
+            if (len(fmt_error) > 0) then
+                if (fmt_error == 'end of file') then
+                    call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)))
+                else
+                    call read_error(IOSTAT_BAD_VALUE, fmt_error)
+                end if
+                return
+            end if
+            text = tok
+            return
+        end if
+        hfmt = '*'
+        call ld_next(tok, quoted, status)
+        select case (status)
+        case (LD_VALUE); text = tok
+        case (LD_EOF); call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)))
+        end select
+    end subroutine next_input
+
+    subroutine read_scalar(op, d, k)
+        integer, intent(in) :: op, d, k
+        character(:), allocatable :: text, hfmt
+        logical :: quoted, lv
+        integer(i8) :: iv
+        real(dp) :: rv
+        if (rd_failed) return
+        rd_item = rd_item + 1
+        select case (op)
+        case (OP_READ_INT)
+            call next_input('I', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (convert_int(text, hfmt, quoted, k, iv)) call seti(d, iv)
+        case (OP_READ_REAL)
+            call next_input('R', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (convert_real(text, hfmt, quoted, k, rv)) call setr(d, rv, k)
+        case default
+            call next_input('L', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (convert_logical(text, hfmt, quoted, lv)) call setl(d, lv)
+        end select
+    end subroutine read_scalar
+
+    subroutine read_element(a, i)
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: i
+        character(:), allocatable :: text, hfmt
+        logical :: quoted, lv
+        integer(i8) :: iv
+        real(dp) :: rv
+        integer :: n
+        rd_item = rd_item + 1
+        select case (arrs(a)%bank)
+        case (BANK_INT)
+            call next_input('I', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_int(text, hfmt, quoted, arrs(a)%kind, iv)) return
+            arrs(a)%iv(i) = iv
+        case (BANK_REAL)
+            call next_input('R', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_real(text, hfmt, quoted, arrs(a)%kind, rv)) return
+            arrs(a)%rv(i) = rv
+        case (BANK_LOGICAL)
+            call next_input('L', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_logical(text, hfmt, quoted, lv)) return
+            arrs(a)%lv(i) = lv
+        case default
+            n = arrs(a)%clen
+            if (n < 0) n = len(arrs(a)%sv(i)%s)
+            call read_text(n, arrs(a)%clen < 0, text)
+            if (rd_failed .or. .not. allocated(text)) return
+            arrs(a)%sv(i)%s = fit(text, arrs(a)%clen)
+        end select
+        if (arrs(a)%tracked) call mark_defined(a, i)
+    end subroutine read_element
+
+    ! CHARACTER input for a variable of length n: a list-directed value is
+    ! the string itself; a field of width w > n gives its last n characters.
+    subroutine read_text(n, deferred, text)
+        integer, intent(in) :: n
+        logical, intent(in) :: deferred
+        character(:), allocatable, intent(out) :: text
+        character(:), allocatable :: raw, hfmt
+        logical :: quoted
+        call next_input('C', n, raw, hfmt, quoted)
+        if (rd_failed .or. .not. allocated(raw)) return
+        if (rd_formatted .and. .not. deferred .and. len(raw) > n) then
+            text = raw(len(raw) - n + 1:)
+        else
+            text = raw
+        end if
+    end subroutine read_text
+
+    logical function convert_int(text, hfmt, quoted, k, v) result(ok)
+        character(*), intent(in) :: text, hfmt
+        logical, intent(in) :: quoted
+        integer, intent(in) :: k
+        integer(i8), intent(out) :: v
+        integer(i4) :: v4
+        integer :: ios
+        ios = 1
+        v = 0
+        if (.not. quoted) then
+            if (k == 4) then
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios) v4
+                else
+                    read (text, hfmt, iostat=ios) v4
+                end if
+                v = v4
+            else
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios) v
+                else
+                    read (text, hfmt, iostat=ios) v
+                end if
+            end if
+        end if
+        ok = ios == 0
+        if (.not. ok) call read_error(IOSTAT_BAD_VALUE, 'bad INTEGER value "'//trim(text)//'" for input item '// &
+                                      int_str(int(rd_item, i8)))
+    end function convert_int
+
+    logical function convert_real(text, hfmt, quoted, k, v) result(ok)
+        character(*), intent(in) :: text, hfmt
+        logical, intent(in) :: quoted
+        integer, intent(in) :: k
+        real(dp), intent(out) :: v
+        real(sp) :: v4
+        integer :: ios
+        ios = 1
+        v = 0
+        if (.not. quoted) then
+            if (k == 4) then
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios) v4
+                else
+                    read (text, hfmt, iostat=ios) v4
+                end if
+                v = real(v4, dp)
+            else
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios) v
+                else
+                    read (text, hfmt, iostat=ios) v
+                end if
+            end if
+        end if
+        ok = ios == 0
+        if (.not. ok) call read_error(IOSTAT_BAD_VALUE, 'bad REAL value "'//trim(text)//'" for input item '// &
+                                      int_str(int(rd_item, i8)))
+    end function convert_real
+
+    logical function convert_logical(text, hfmt, quoted, v) result(ok)
+        character(*), intent(in) :: text, hfmt
+        logical, intent(in) :: quoted
+        logical, intent(out) :: v
+        integer :: ios
+        ios = 1
+        v = .false.
+        if (.not. quoted) then
+            if (hfmt == '*') then
+                read (text, *, iostat=ios) v
+            else
+                read (text, hfmt, iostat=ios) v
+            end if
+        end if
+        ok = ios == 0
+        if (.not. ok) call read_error(IOSTAT_BAD_VALUE, 'bad LOGICAL value "'//trim(text)//'" for input item '// &
+                                      int_str(int(rd_item, i8)))
+    end function convert_logical
 
     ! ------------------------------------------------------------ CHARACTER
     ! Value s made exactly n characters long (padded with blanks or

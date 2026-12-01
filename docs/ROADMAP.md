@@ -72,11 +72,13 @@ Done:
 - Formatted output to standard output with the format as a string: all data
   and control edit descriptors, groups and reversion, matching gfortran.
 
+- READ from standard input and internal READ, list-directed and formatted,
+  with IOSTAT=. Formats in CHARACTER variables; internal WRITE.
+
 To do:
 
-- FORMAT statements, formats in CHARACTER variables, `advance='no'`.
-- Internal READ and WRITE; list-directed and formatted READ from standard
-  input; files.
+- FORMAT statements, `advance='no'`, IOMSG=.
+- Files: OPEN, CLOSE, READ and WRITE on units, INQUIRE.
 
 ## Done outside the milestones
 

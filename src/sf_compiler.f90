@@ -1662,6 +1662,12 @@ contains
             call gen_select(s)
         case (N_EXIT, N_CYCLE)
             call gen_exit_cycle(s)
+        case (N_READ)
+            if (in_pure()) then
+                if (nodes(s)%b == 0) call error('READ from standard input is not allowed in '//unit_name())
+                if (.not. is_char_designator(nodes(s)%b)) call error('READ from a unit is not allowed in '//unit_name())
+            end if
+            call gen_read(s)
         case (N_PRINT)
             ! An internal WRITE (to a CHARACTER variable) is allowed in a pure procedure.
             if (in_pure()) then
@@ -2629,6 +2635,138 @@ contains
             pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
         end if
     end subroutine gen_print
+
+    recursive subroutine gen_read(s)
+        integer, intent(in) :: s
+        integer :: pc, fid, at, fn, fslot, un, src, ios, id
+        integer(i8) :: u
+        type(format_t) :: fmt
+        type(val_t) :: fv, sv
+        character(:), allocatable :: msg
+        fid = 0
+        fslot = 0
+        fn = nodes(s)%a
+        if (fn /= 0) then
+            if (nodes(fn)%kind == N_STR) then
+                call parse_format(nodes(fn)%name, fmt, msg, at)
+                if (len(msg) > 0) &
+                    call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+                fid = new_format(fmt)
+            else
+                if (rank_of(fn) > 0) call error_at(fn, 'a format must be a CHARACTER scalar')
+                fv = gen_expr(fn)
+                if (fv%ty /= TY_STR) call error_at(fn, 'a format must be * or CHARACTER, not '//type_name(fv%ty))
+                fslot = fv%slot
+            end if
+        end if
+        ! The unit: standard input, or a CHARACTER value (an internal READ).
+        src = 0
+        un = nodes(s)%b
+        if (un /= 0) then
+            if (is_char_designator(un)) then
+                if (rank_of(un) > 0) call error_at(un, 'an internal READ from a CHARACTER array is not supported yet')
+                sv = gen_expr(un)
+                src = sv%slot
+            else
+                u = const_int(un)
+                call locate(un)
+                if (u /= 5) call error('only unit 5 (input_unit) is supported for READ yet; files are not')
+            end if
+        end if
+        ios = 0
+        if (nodes(s)%c /= 0) then
+            call locate(nodes(s)%c)
+            if (nodes(nodes(s)%c)%kind /= N_NAME) call error('IOSTAT= needs an INTEGER variable')
+            id = variable(nodes(nodes(s)%c)%name)
+            if (syms(id)%rank > 0 .or. .not. is_int(syms(id)%ty) .or. syms(id)%is_param .or. syms(id)%intent_in &
+                .or. syms(id)%proc > 0) call error('IOSTAT= needs an INTEGER variable')
+            ios = syms(id)%slot
+        end if
+        call locate(s)
+        pc = emit(OP_READ_BEGIN, 0, fid, fslot, src, ios, at_line, at_col)
+        call read_items(s)
+        call locate(s)
+        pc = emit(OP_READ_END, 0, 0, 0, 0, 0, at_line, at_col)
+    end subroutine gen_read
+
+    recursive subroutine read_items(parent)
+        integer, intent(in) :: parent
+        integer :: i, item, t
+        do i = 1, nkids(parent)
+            item = kid(parent, i)
+            if (nodes(item)%kind == N_IMPLIED_DO) then
+                t = TY_NONE
+                call gen_implied_do(item, 3, 0, t, .false.)
+            else
+                call read_target(item)
+            end if
+        end do
+    end subroutine read_items
+
+    ! Read one item into a variable, an array element, a whole array or a section.
+    recursive subroutine read_target(n)
+        integer, intent(in) :: n
+        integer :: id, pc, idx, t
+        type(val_t) :: v
+        type(subs_t) :: ss
+        call locate(n)
+        if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) then
+            if (nodes(n)%kind == N_SUBSTR) call error('reading into a substring is not supported yet')
+            call error('a READ item must be a variable')
+        end if
+        if (nodes(n)%kind == N_NAME) then
+            id = variable(nodes(n)%name)
+        else
+            id = lookup(nodes(n)%name)
+            if (id == 0) call error('a READ item must be a variable')
+        end if
+        if (syms(id)%proc > 0) call error('a READ item must be a variable, not the function "'//syms(id)%name//'"')
+        if (syms(id)%is_param) call error('cannot read into PARAMETER "'//syms(id)%name//'"')
+        call check_not_intent_in(id)
+        if (syms(id)%active_do) call error('cannot read into DO variable "'//syms(id)%name//'" inside its loop')
+        if (nodes(n)%kind == N_NAME) then
+            if (syms(id)%rank > 0) then
+                pc = emit(OP_READ_ARRAY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            else
+                call emit_read(syms(id)%slot, syms(id)%ty, syms(id)%cdeferred)
+            end if
+            return
+        end if
+        if (syms(id)%rank == 0) then
+            if (syms(id)%ty == TY_STR) call error('reading into a substring is not supported yet')
+            call error('"'//syms(id)%name//'" is not an array')
+        end if
+        if (rank_of(n) == 0) then
+            ! An element: read into a copy (which keeps its value for a null
+            ! value), then store it back.
+            idx = gen_index(n, id)
+            v = temp(syms(id)%ty)
+            pc = emit(OP_ALOADX, v%slot, syms(id)%arr, idx, 0, 0, at_line, at_col)
+            call emit_read(v%slot, v%ty, .false.)
+            pc = emit(OP_ASTOREX, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
+        else
+            ss = eval_subscripts(n, id)
+            t = new_temp_array(rank_of(n), syms(id)%ty)
+            call locate(n)
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_GETX, t, 0, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_READ_ARRAY, 0, t, 0, 0, 0, at_line, at_col)
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_SETX, 0, t, 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine read_target
+
+    subroutine emit_read(slot, ty, deferred)
+        integer, intent(in) :: slot, ty
+        logical, intent(in) :: deferred
+        integer :: pc
+        select case (ty)
+        case (TY_I4, TY_I8); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_L); pc = emit(OP_READ_LOG, slot, 0, 0, 0, 0, at_line, at_col)
+        case default; pc = emit(OP_READ_CHAR, slot, 0, merge(0, 1, deferred), 0, 0, at_line, at_col)
+        end select
+    end subroutine emit_read
 
     ! Node n names a CHARACTER variable, element or substring (an internal file).
     logical function is_char_designator(n)
@@ -3851,7 +3989,7 @@ contains
         vname = nodes(var)%name
         call locate(var)
         id = 0
-        if (mode == 1) then
+        if (mode == 1 .or. mode == 3) then
             id = variable(vname)
             vty = syms(id)%ty
             if (syms(id)%is_param) call error('PARAMETER "'//vname//'" cannot be an implied-DO variable')
@@ -3896,6 +4034,8 @@ contains
         syms(id)%active_do = .true.
         if (mode == 1) then
             call print_items(n)
+        else if (mode == 3) then
+            call read_items(n)
         else
             call cons_items(n, t, ty, typed)
         end if

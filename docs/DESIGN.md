@@ -218,6 +218,18 @@ built with gfortran, the digits, field overflow and exponents are exactly
 those of gfortran. sfort itself handles strings, `A`, positioning and
 records.
 
+## Input
+
+Input shares the format walker with output: each item takes the next data
+edit, which selects a field of the current record, and `/`, reversion and
+the end of a record read the next record. List-directed input is split into
+values by a small scanner that handles separators, null values, repeat counts,
+`/` and quoted strings. Every value is then converted by an internal READ of
+the host compiler with the item's kind (and, for formatted input, the same
+edit descriptor and BN/BZ mode), so the accepted forms and the errors are
+gfortran's. A null value leaves its item unchanged; an array element is read
+through a copy that keeps its old value and defined flag.
+
 ## STOP and exit status
 
 | Statement | Standard error | Exit status |
