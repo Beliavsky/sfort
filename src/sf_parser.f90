@@ -805,14 +805,29 @@ contains
         end do
     end function upper_kw
 
+    ! A name, or a generic spec OPERATOR(op) or ASSIGNMENT(=), as one name.
+    function generic_name() result(nm)
+        character(:), allocatable :: nm
+        if ((is_word(0, 'operator') .or. is_word(0, 'assignment')) .and. is_op(1, '(')) then
+            nm = tx(0)//'('
+            p = p + 2
+            if (tk(0) /= T_OP) call error_here('expected an operator'//found())
+            if (nm == 'assignment(' .and. tx(0) /= '=') call error_here('expected = in ASSIGNMENT(=)')
+            if (nm == 'operator(' .and. tx(0) == '=') call error_here('use ASSIGNMENT(=) for assignment')
+            nm = nm//tx(0)//')'
+            p = p + 1
+            call expect_op(')')
+        else
+            nm = expect_name('a name')
+        end if
+    end function generic_name
+
     subroutine parse_name_list(s)
         integer, intent(in) :: s
         integer :: item
         do
-            if (is_word(0, 'operator') .or. is_word(0, 'assignment')) &
-                call error_here('operators are not supported yet')
             item = new_node(N_NAME, cur_line(), cur_col())
-            nodes(item)%name = expect_name('a name')
+            nodes(item)%name = generic_name()
             call add_kid(s, item)
             if (.not. is_op(0, ',')) exit
             p = p + 1
@@ -849,11 +864,11 @@ contains
             end if
             do
                 item = new_node(N_NAME, cur_line(), cur_col())
-                nodes(item)%name = expect_name('a name')
+                nodes(item)%name = generic_name()
                 if (is_op(0, '=>')) then
                     p = p + 1
                     remote = new_node(N_NAME, cur_line(), cur_col())
-                    nodes(remote)%name = expect_name('a name')
+                    nodes(remote)%name = generic_name()
                     nodes(item)%a = remote
                 else if (nodes(s)%ival == 0) then
                     call error_here('expected "=>" in the rename list of USE')
@@ -1171,15 +1186,23 @@ contains
         integer :: f
         s = new_node(N_INTERFACE, cur_line(), cur_col())
         p = p + 1
-        if (tk(0) /= T_EOS) call error_here('generic interfaces (INTERFACE name) are not supported yet')
+        nodes(s)%name = ''
+        if (tk(0) /= T_EOS) nodes(s)%name = generic_name()
         call expect_eos()
         do
             call skip_eos()
             if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END INTERFACE')
             if (block_end() == S_END_INTERFACE) exit
-            if (is_word(0, 'module') .and. is_word(1, 'procedure')) &
-                call error_here('MODULE PROCEDURE in an interface (a generic interface) is not supported yet')
-            if (is_word(0, 'procedure')) call error_here('PROCEDURE in an interface is not supported yet')
+            if ((is_word(0, 'module') .and. is_word(1, 'procedure')) .or. is_word(0, 'procedure')) then
+                if (nodes(s)%name == '') call error_here('MODULE PROCEDURE needs a generic interface, '// &
+                                                         'as in INTERFACE name')
+                if (is_word(0, 'module')) p = p + 1
+                p = p + 1
+                if (is_op(0, '::')) p = p + 1
+                call parse_name_list(s)
+                call expect_eos()
+                cycle
+            end if
             if (.not. starts_procedure()) call error_here('expected a FUNCTION or SUBROUTINE interface body'//found())
             f = parse_function()
             call add_kid(s, f)
@@ -1188,6 +1211,9 @@ contains
             p = p + 1
         else
             p = p + 2
+        end if
+        if (tk(0) /= T_EOS) then
+            if (generic_name() /= nodes(s)%name) call error_here('END INTERFACE does not name this interface')
         end if
         call expect_eos()
     end function parse_interface
@@ -2277,6 +2303,37 @@ contains
     ! //, binary + -, * /, **.  Unary +/- applies to a whole term at the start
     ! of an expression and, as a GNU extension, after another operator.
     recursive integer function parse_expr() result(e)
+        integer :: rhs, l, c
+        character(:), allocatable :: nm
+        ! A defined binary operator .name. has the lowest precedence.
+        e = parse_eqv()
+        do while (is_defined_op(0))
+            nm = tx(0)
+            l = cur_line(); c = cur_col()
+            p = p + 1
+            rhs = parse_eqv()
+            e = binary(OP_DEFINED, e, rhs, l, c)
+            nodes(e)%name = nm
+        end do
+    end function parse_expr
+
+    ! A .name. operator that is not intrinsic.
+    logical function is_defined_op(k)
+        integer, intent(in) :: k
+        character(:), allocatable :: t
+        is_defined_op = .false.
+        if (tk(k) /= T_OP) return
+        t = tx(k)
+        if (len(t) < 3) return
+        if (t(1:1) /= '.' .or. t(len(t):len(t)) /= '.') return
+        select case (t)
+        case ('.and.', '.or.', '.not.', '.eqv.', '.neqv.')
+            return
+        end select
+        is_defined_op = .true.
+    end function is_defined_op
+
+    recursive integer function parse_eqv() result(e)
         integer :: rhs, l, c, op
         e = parse_or()
         do
@@ -2292,7 +2349,7 @@ contains
             rhs = parse_or()
             e = binary(op, e, rhs, l, c)
         end do
-    end function parse_expr
+    end function parse_eqv
 
     recursive integer function parse_or() result(e)
         integer :: rhs, l, c
@@ -2445,8 +2502,19 @@ contains
 
     recursive integer function parse_primary() result(e)
         integer :: l, c, sub, r
+        integer :: k_operand
         integer :: save_p, re, im
         l = cur_line(); c = cur_col()
+        if (is_defined_op(0)) then
+            ! A defined unary operator has the highest precedence.
+            e = new_node(N_UNARY, cur_line(), cur_col())
+            nodes(e)%op = OP_DEFINED
+            nodes(e)%name = tx(0)
+            p = p + 1
+            k_operand = parse_primary()
+            nodes(e)%a = k_operand
+            return
+        end if
         select case (tk(0))
         case (T_INT)
             e = new_node(N_INT, l, c)

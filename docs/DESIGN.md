@@ -197,6 +197,19 @@ subscripts. Both constructs are pushed on the construct stack as non-loops,
 so only a named EXIT leaves them. `canon_tree` stops at them, since their
 statements may refer to names that exist only once the construct is entered.
 
+## Generic interfaces
+
+A generic interface records its specific procedures (by name until the
+procedures of its scope are declared, then by procedure number) and gives
+its name a symbol with a `gen` index; USE copies that index, and two
+modules' generics of one name are merged. When a statement is
+canonicalized, a call of a generic name, an operator with an operand of
+derived type or a defined operator `.name.`, and an assignment for which
+`assignment(=)` has a matching specific are rewritten into calls of the
+specific whose dummies match the actual arguments in type, kind and rank.
+The specific is called through a hidden alias, as for type-bound
+procedures, so it may be PRIVATE to its module.
+
 ## Statement labels
 
 The parser attaches each label to its statement; a label on END DO, END IF,

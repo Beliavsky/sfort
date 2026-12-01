@@ -112,7 +112,8 @@ contains
         end do
         if (j > i + 1 .and. j <= len(src)) then
             if (src(j:j) == '.') then
-                if (is_dot_word(lower(src(i + 1:j - 1)))) then
+                ! A known operator or logical literal, or a defined operator .name.
+                if (is_dot_word(lower(src(i + 1:j - 1))) .or. j - i - 1 <= 63) then
                     word = lower(src(i + 1:j - 1))
                     next = j + 1
                 end if

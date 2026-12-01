@@ -54,7 +54,7 @@ Done:
 To do:
 
 - ELEMENTAL subroutines.
-- SAVE locals in recursive procedures; generic interfaces; procedure
+- SAVE locals in recursive procedures; procedure
   arguments; FORMAT statements.
 - A traceback of calls in runtime error messages.
 
@@ -92,6 +92,8 @@ To do:
 
 - Internal procedures of the main program and of module procedures, with
   host association; TYPE(t) and CHARACTER function prefixes.
+
+- Generic interfaces, defined operators and defined assignment.
 
 - BLOCK and ASSOCIATE constructs; array constructors of structures; I/O of
   whole arrays of structures.

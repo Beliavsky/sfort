@@ -166,7 +166,7 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 
 Not yet: ALLOCATABLE array components in arrays of structures, allocatable
 scalar components, pointer components, `extends` and polymorphism, GENERIC
-and FINAL bindings, parameterized types, defined operators and assignment,
+and FINAL bindings, parameterized types,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
 
@@ -281,6 +281,16 @@ one may not.
   ALLOCATABLE arguments, an array result or keyword arguments. Interface
   bodies are checked against the procedure's definition, which must be in
   the same file. `external` statements and attributes are accepted.
+- Generic interfaces: `interface norm` with `module procedure` lists or
+  interface bodies (for external procedures), also with the same name as
+  one of its procedures, extended by a second interface block or merged
+  from several modules. A call is resolved at compile time to the specific
+  whose arguments match in type, kind and rank (keyword and optional
+  arguments included; an elemental specific takes arrays). Defined
+  operators: `interface operator(+)` (and the other intrinsic operators,
+  unary or binary) for operands of derived type, and new operators such as
+  `.dot.`; defined assignment: `interface assignment(=)`. They can be named
+  in PUBLIC, PRIVATE and USE ONLY lists, as `operator(+)`.
 - Explicit-shape and assumed-size dummy arrays, `x(n)`, `a(n, m)`, `k(0:n-1)`,
   `x(*)`, `a(n, *)`, with bounds that may use the other arguments. As in
   Fortran, the actual argument may have another rank or be an array element

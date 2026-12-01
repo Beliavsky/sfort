@@ -72,6 +72,8 @@ module sf_compiler
         logical :: iface = .false.
         ! An associate name for an expression (or an unchangeable variable).
         logical :: assoc_value = .false.
+        ! A generic name (index into generics), possibly also a specific one.
+        integer :: gen = 0
         ! A module variable (global); PROTECTED in its module, or an imported
         ! PROTECTED variable (which cannot be changed here).
         logical :: is_global = .false., protected_decl = .false., is_protected = .false.
@@ -253,6 +255,18 @@ module sf_compiler
         integer, allocatable :: path(:)
     end type label_t
     type(label_t), allocatable :: labels(:), branches(:)
+
+    ! Generic interfaces: the specific procedures, by name until resolved in
+    ! the generic's scope, then by procedure number.
+    type :: generic_t
+        character(:), allocatable :: name
+        integer :: scope = 0, nspec = 0, line = 0, col = 0
+        type(name_t), allocatable :: names(:)
+        integer, allocatable :: pids(:)
+        logical :: resolved = .false.
+    end type generic_t
+    type(generic_t), allocatable :: generics(:)
+    integer :: ngenerics = 0
     integer :: nlabels = 0, nbranches = 0
     integer :: blk_stack(512), blk_depth = 0, blk_count = 0
     ! Calls between functions: caller, callee and the source position.
@@ -378,7 +392,7 @@ contains
             case (N_DATA)
                 call gen_data(s)
             case (N_INTERFACE)
-                call check_interface(s)
+                call declare_interface(s)
             case (N_CONTAINS)
                 exit
             case default
@@ -510,7 +524,7 @@ contains
             case (N_DATA)
                 call gen_data(s)
             case (N_INTERFACE)
-                call check_interface(s)
+                call declare_interface(s)
             case (N_FUNCTION)
                 first_fn = i
                 exit
@@ -647,6 +661,11 @@ contains
         s0 = syms(id)
         old = find_in_scope(cur_scope, local)
         if (old > 0) then
+            if (syms(old)%gen > 0 .and. s0%gen > 0) then
+                ! The same generic name from two modules: one generic with both.
+                if (syms(old)%gen /= s0%gen) syms(old)%gen = merged_generic(syms(old)%gen, s0%gen, local)
+                return
+            end if
             if (syms(old)%proc == s0%proc .and. syms(old)%slot == s0%slot .and. syms(old)%arr == s0%arr .and. &
                 syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type)) return
             call error('"'//local//'" is already declared')
@@ -661,6 +680,7 @@ contains
         syms(nid)%is_global = s0%is_global
         syms(nid)%cdeferred = s0%cdeferred
         syms(nid)%is_protected = s0%protected_decl .or. s0%is_protected
+        syms(nid)%gen = s0%gen
         ! A structure variable brings its components, under the local name.
         if (s0%ty == TY_DT .and. .not. s0%is_type .and. s0%proc == 0) then
             do m = 1, dtypes(s0%dt)%nleaf
@@ -716,7 +736,7 @@ contains
     ! pure functions that concern declarations.
     subroutine declare_function(f, msc)
         integer, intent(in) :: f, msc
-        integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id
+        integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
         integer :: sdt
@@ -724,7 +744,12 @@ contains
         type(proc_t), allocatable :: tmp(:)
         call locate(f)
         fname = nodes(f)%name
-        if (find_in_scope(msc, fname) > 0) then
+        gen_keep = 0
+        id = find_in_scope(msc, fname)
+        if (id > 0) then
+            if (syms(id)%gen > 0 .and. syms(id)%proc == 0) gen_keep = syms(id)%gen
+        end if
+        if (id > 0 .and. gen_keep == 0) then
             if (msc == ext_scope) call error('external procedure "'//fname//'" is defined twice')
             if (in_module_scope(msc)) call error('"'//fname//'" is already declared in this module')
             call error('internal procedure "'//fname//'" has the name of an entity of its host, '// &
@@ -1008,7 +1033,13 @@ contains
         if (allocated(procs(pid)%rl_store)) procs(pid)%xrl = procs(pid)%rl_store
         cur_scope = msc
         unit_scope = msc
-        id = add_symbol(fname, procs(pid)%rty, 0, .false.)
+        if (gen_keep > 0) then
+            ! The procedure shares its name with a generic interface.
+            id = find_in_scope(msc, fname)
+            syms(id)%ty = procs(pid)%rty
+        else
+            id = add_symbol(fname, procs(pid)%rty, 0, .false.)
+        end if
         syms(id)%proc = pid
         syms(id)%rank = procs(pid)%rrank
     contains
@@ -1288,7 +1319,7 @@ contains
             case (N_DATA)
                 call gen_data(s)
             case (N_INTERFACE)
-                call check_interface(s)
+                call declare_interface(s)
             case (N_CONTAINS)
                 exit
             case default
@@ -2194,6 +2225,312 @@ contains
         end if
     end function implicit_type
 
+    ! An interface block, generic (with a name, operator or assignment) or
+    ! not. Interface bodies describe external procedures.
+    subroutine declare_interface(s)
+        integer, intent(in) :: s
+        integer :: i, k, gid, id, j
+        type(generic_t), allocatable :: tmp(:)
+        type(name_t), allocatable :: ntmp(:)
+        integer, allocatable :: ptmp(:)
+        call check_interface(s)
+        if (nodes(s)%name == '') return
+        call locate(s)
+        ! The generic: a new one, or more specifics for one of this scope.
+        gid = 0
+        id = find_in_scope(cur_scope, nodes(s)%name)
+        if (id > 0) gid = syms(id)%gen
+        if (id > 0 .and. gid == 0) call error('"'//nodes(s)%name//'" is already declared, so it cannot be a '// &
+                                              'generic name here')
+        if (gid == 0) then
+            if (.not. allocated(generics)) allocate (generics(8))
+            if (ngenerics == size(generics)) then
+                allocate (tmp(2*ngenerics))
+                tmp(1:ngenerics) = generics(1:ngenerics)
+                call move_alloc(tmp, generics)
+            end if
+            ngenerics = ngenerics + 1
+            gid = ngenerics
+            generics(gid)%name = nodes(s)%name
+            generics(gid)%scope = cur_scope
+            generics(gid)%line = nodes(s)%line
+            generics(gid)%col = nodes(s)%col
+            allocate (generics(gid)%names(0), generics(gid)%pids(0))
+            ! A generic of the same name from a module is extended.
+            j = lookup(nodes(s)%name)
+            if (j > 0) then
+                if (syms(j)%gen > 0) then
+                    call resolve_generic(syms(j)%gen)
+                    generics(gid)%pids = generics(syms(j)%gen)%pids
+                end if
+            end if
+            id = add_symbol(nodes(s)%name, TY_NONE, 0, .false.)
+            syms(id)%gen = gid
+        end if
+        generics(gid)%resolved = .false.
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_FUNCTION) then
+                j = find_in_scope(ext_scope, nodes(k)%name)
+                ptmp = [generics(gid)%pids, syms(j)%proc]
+                call move_alloc(ptmp, generics(gid)%pids)
+            else
+                ntmp = [generics(gid)%names, name_t(nodes(k)%name)]
+                call move_alloc(ntmp, generics(gid)%names)
+            end if
+        end do
+    end subroutine declare_interface
+
+    ! A generic in the current scope with the specifics of generics g1 and g2.
+    integer function merged_generic(g1, g2, name) result(gid)
+        integer, intent(in) :: g1, g2
+        character(*), intent(in) :: name
+        type(generic_t), allocatable :: tmp(:)
+        integer :: i
+        integer, allocatable :: ptmp(:)
+        call resolve_generic(g1)
+        call resolve_generic(g2)
+        if (ngenerics == size(generics)) then
+            allocate (tmp(2*ngenerics))
+            tmp(1:ngenerics) = generics(1:ngenerics)
+            call move_alloc(tmp, generics)
+        end if
+        ngenerics = ngenerics + 1
+        gid = ngenerics
+        generics(gid)%name = name
+        generics(gid)%scope = cur_scope
+        generics(gid)%resolved = .true.
+        allocate (generics(gid)%names(0))
+        generics(gid)%pids = generics(g1)%pids
+        do i = 1, size(generics(g2)%pids)
+            if (any(generics(gid)%pids == generics(g2)%pids(i))) cycle
+            ptmp = [generics(gid)%pids, generics(g2)%pids(i)]
+            call move_alloc(ptmp, generics(gid)%pids)
+        end do
+    end function merged_generic
+
+    ! Look up the specific names of generic gid (once its scope's procedures
+    ! are declared).
+    subroutine resolve_generic(gid)
+        integer, intent(in) :: gid
+        integer :: i, id, saved, pid
+        integer, allocatable :: ptmp(:)
+        if (generics(gid)%resolved) return
+        saved = cur_scope
+        cur_scope = generics(gid)%scope
+        do i = 1, size(generics(gid)%names)
+            id = lookup(generics(gid)%names(i)%s)
+            pid = 0
+            if (id > 0) pid = syms(id)%proc
+            cur_scope = saved
+            if (pid == 0) call die(generics(gid)%line, generics(gid)%col, '"'//generics(gid)%names(i)%s// &
+                                   '" in generic interface "'//generics(gid)%name//'" is not a procedure', &
+                                   EXIT_SOURCE_ERROR)
+            cur_scope = generics(gid)%scope
+            if (any(generics(gid)%pids == pid)) cycle
+            ptmp = [generics(gid)%pids, pid]
+            call move_alloc(ptmp, generics(gid)%pids)
+        end do
+        cur_scope = saved
+        deallocate (generics(gid)%names)
+        allocate (generics(gid)%names(0))
+        generics(gid)%resolved = .true.
+        ! Operators are functions of one or two arguments; assignment is a
+        ! subroutine of two.
+        do i = 1, size(generics(gid)%pids)
+            pid = generics(gid)%pids(i)
+            if (generics(gid)%name == 'assignment(=)') then
+                if (.not. procs(pid)%is_sub .or. procs(pid)%ono /= 2) &
+                    call die(generics(gid)%line, generics(gid)%col, '"'//procs(pid)%name//'" in ASSIGNMENT(=) '// &
+                             'must be a subroutine of two arguments', EXIT_SOURCE_ERROR)
+            else if (index(generics(gid)%name, 'operator(') == 1) then
+                if (procs(pid)%is_sub .or. procs(pid)%ono < 1 .or. procs(pid)%ono > 2) &
+                    call die(generics(gid)%line, generics(gid)%col, '"'//procs(pid)%name//'" in '// &
+                             generics(gid)%name//' must be a function of one or two arguments', EXIT_SOURCE_ERROR)
+            end if
+        end do
+    end subroutine resolve_generic
+
+    ! The specific procedure of generic gid matching actual arguments args
+    ! (by type, kind and rank, as the standard requires), or 0.
+    recursive integer function choose_specific(gid, args) result(pid)
+        integer, intent(in) :: gid
+        integer, intent(in) :: args(:)
+        integer :: c
+        call resolve_generic(gid)
+        do c = 1, size(generics(gid)%pids)
+            pid = generics(gid)%pids(c)
+            if (specific_matches(pid, args)) return
+        end do
+        pid = 0
+    end function choose_specific
+
+    recursive logical function specific_matches(pid, args) result(ok)
+        integer, intent(in) :: pid
+        integer, intent(in) :: args(:)
+        integer :: no, i, j, a, pos, dt, ty, r, e
+        integer, allocatable :: actual(:)
+        no = procs(pid)%ono
+        ok = .false.
+        allocate (actual(no))
+        actual = 0
+        pos = 0
+        do i = 1, size(args)
+            a = args(i)
+            if (nodes(a)%kind == N_KWARG) then
+                j = 0
+                do e = 1, no
+                    if (procs(pid)%oname(e)%s == nodes(a)%name) j = e
+                end do
+                if (j == 0) return
+                if (actual(j) /= 0) return
+                actual(j) = nodes(a)%a
+                pos = no + 1
+            else
+                pos = pos + 1
+                if (pos > no) return
+                actual(pos) = a
+            end if
+        end do
+        do j = 1, no
+            e = procs(pid)%ofirst(j)
+            if (actual(j) == 0) then
+                if (procs(pid)%odt(j) /= 0) return
+                if (.not. procs(pid)%dopt(e)) return
+                cycle
+            end if
+            a = actual(j)
+            r = rank_of(a)
+            if (r /= procs(pid)%orank(j) .and. .not. (procs(pid)%elemental .and. procs(pid)%orank(j) == 0)) return
+            if (is_struct(a, dt)) then
+                if (procs(pid)%odt(j) /= dt) return
+            else
+                if (procs(pid)%odt(j) /= 0) return
+                ty = value_type(a)
+                if (ty /= procs(pid)%dty(e)) return
+            end if
+        end do
+        ok = .true.
+    end function specific_matches
+
+    ! A hidden name of procedure pid in the current scope (which may not see
+    ! the procedure itself, if it is PRIVATE to its module).
+    function proc_alias(pid) result(alias)
+        integer, intent(in) :: pid
+        character(:), allocatable :: alias
+        integer :: id, aid, sc
+        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
+        if (find_in_scope(cur_scope, alias) > 0) return
+        id = find_in_scope(procs(pid)%scope, procs(pid)%name)
+        aid = add_symbol(alias, procs(pid)%rty, 0, .false.)
+        sc = syms(aid)%scope
+        syms(aid) = syms(id)
+        syms(aid)%name = alias
+        syms(aid)%scope = sc
+        syms(aid)%access = 0
+        syms(aid)%gen = 0
+        syms(aid)%iface = .true.
+    end function proc_alias
+
+    ! Calls of generic names, defined operators and defined assignment become
+    ! calls of the matching specific procedure (n is rewritten in place).
+    recursive subroutine resolve_generic_use(n)
+        integer, intent(in) :: n
+        integer :: id, pid, dt, a, b, i
+        integer, allocatable :: args(:)
+        character(:), allocatable :: gname
+        select case (nodes(n)%kind)
+        case (N_CALL, N_CALL_STMT)
+            id = lookup(nodes(n)%name)
+            if (id == 0) return
+            if (syms(id)%gen == 0) return
+            allocate (args(nkids(n)))
+            do i = 1, nkids(n)
+                args(i) = kid(n, i)
+            end do
+            pid = choose_specific(syms(id)%gen, args)
+            call locate(n)
+            if (pid == 0) call error('no specific procedure of generic "'//nodes(n)%name// &
+                                     '" matches these arguments')
+            nodes(n)%name = proc_alias(pid)
+        case (N_BINARY, N_UNARY)
+            a = nodes(n)%a
+            b = 0
+            if (nodes(n)%kind == N_BINARY) b = nodes(n)%b
+            if (nodes(n)%op /= OP_DEFINED) then
+                ! Only operands of derived type can have a defined meaning
+                ! for an intrinsic operator.
+                if (.not. is_struct(a, dt)) then
+                    if (b == 0) return
+                    if (.not. is_struct(b, dt)) return
+                end if
+                gname = 'operator('//op_symbol_of(nodes(n)%op, b == 0)//')'
+            else
+                gname = 'operator('//nodes(n)%name//')'
+            end if
+            id = lookup(gname)
+            call locate(n)
+            if (id == 0) then
+                if (nodes(n)%op == OP_DEFINED) call error('operator '//nodes(n)%name//' is not defined; it needs '// &
+                                                         'an INTERFACE OPERATOR('//nodes(n)%name//') block')
+                return
+            end if
+            if (syms(id)%gen == 0) return
+            if (b == 0) then
+                args = [a]
+            else
+                args = [a, b]
+            end if
+            pid = choose_specific(syms(id)%gen, args)
+            call locate(n)
+            if (pid == 0) call error('no specific function of '//gname//' matches these operands')
+            if (procs(pid)%is_sub) call error(gname//' needs a function')
+            nodes(n)%kind = N_CALL
+            nodes(n)%name = proc_alias(pid)
+            nodes(n)%a = 0
+            nodes(n)%b = 0
+            nodes(n)%nk = 0
+            call add_kid(n, a)
+            if (b /= 0) call add_kid(n, b)
+        case (N_ASSIGN)
+            id = lookup('assignment(=)')
+            if (id == 0) return
+            if (syms(id)%gen == 0) return
+            a = nodes(n)%a
+            b = nodes(n)%b
+            pid = choose_specific(syms(id)%gen, [a, b])
+            if (pid == 0) return
+            call locate(n)
+            if (.not. procs(pid)%is_sub) call error('ASSIGNMENT(=) needs a subroutine')
+            nodes(n)%kind = N_CALL_STMT
+            nodes(n)%name = proc_alias(pid)
+            nodes(n)%a = 0
+            nodes(n)%b = 0
+            nodes(n)%nk = 0
+            call add_kid(n, a)
+            call add_kid(n, b)
+        end select
+    end subroutine resolve_generic_use
+
+    ! The symbol of operator op as written in an OPERATOR(...) interface.
+    function op_symbol_of(op, unary) result(t)
+        integer, intent(in) :: op
+        logical, intent(in) :: unary
+        character(:), allocatable :: t
+        select case (op)
+        case (OP_NOT); t = '.not.'
+        case (OP_NEG); t = '-'
+        case (OP_PLUS); t = '+'
+        case (OP_AND); t = '.and.'
+        case (OP_OR); t = '.or.'
+        case (OP_EQV); t = '.eqv.'
+        case (OP_NEQV); t = '.neqv.'
+        case (OP_CONCAT); t = '//'
+        case default; t = op_symbol(op)
+        end select
+        if (unary .and. op == OP_NEG) t = '-'
+    end function op_symbol_of
+
     ! An interface block: each body must describe an external procedure
     ! defined in this file, which is what calls use.
     subroutine check_interface(s)
@@ -2202,6 +2539,7 @@ contains
         character(:), allocatable :: what
         do i = 1, nkids(s)
             f = kid(s, i)
+            if (nodes(f)%kind /= N_FUNCTION) cycle
             call locate(f)
             what = trim(merge('subroutine', 'function  ', nodes(f)%op == 1))
             id = find_in_scope(ext_scope, nodes(f)%name)
@@ -2990,7 +3328,7 @@ contains
             case (N_DATA); call gen_data(k)
             case (N_IMPLICIT_NONE); call error('IMPLICIT statements are not allowed in a BLOCK')
             case (N_ACCESS); call error('PUBLIC and PRIVATE statements are not allowed in a BLOCK')
-            case (N_INTERFACE); call check_interface(k)
+            case (N_INTERFACE); call declare_interface(k)
             case default
                 first = i
                 exit
@@ -4190,6 +4528,7 @@ contains
             r = canon_leaf(k)
             nodes(n)%kids(i) = r
         end do
+        if (ngenerics > 0) call resolve_generic_use(n)
     end subroutine canon_tree
 
     integer function canon_leaf(n) result(r)
@@ -6567,6 +6906,8 @@ contains
         integer :: pc
         x = gen_expr(nodes(n)%a)
         call locate(n)
+        if (nodes(n)%op == OP_DEFINED) call error_at(n, 'operator '//nodes(n)%name//' is not defined; it '// &
+                                                     'needs an INTERFACE OPERATOR('//nodes(n)%name//') block')
         select case (nodes(n)%op)
         case (OP_NOT)
             if (x%ty /= TY_L) call error('the operand of .NOT. must be LOGICAL, not '//type_name(x%ty))
@@ -6618,6 +6959,8 @@ contains
         integer :: op, pc, t, jump
 
         op = nodes(n)%op
+        if (op == OP_DEFINED) call error_at(n, 'operator '//nodes(n)%name//' is not defined; it needs an '// &
+                                            'INTERFACE OPERATOR('//nodes(n)%name//') block')
         if (op == OP_AND .or. op == OP_OR) then
             ! Short-circuit: the right operand is evaluated only when needed.
             x = gen_expr(nodes(n)%a)

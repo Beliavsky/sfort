@@ -25,7 +25,8 @@ module sf_ast
     integer, parameter, public :: OP_ADD = 1, OP_SUB = 2, OP_MUL = 3, OP_DIV = 4, OP_POW = 5, &
                                   OP_EQ = 6, OP_NE = 7, OP_LT = 8, OP_LE = 9, OP_GT = 10, OP_GE = 11, &
                                   OP_AND = 12, OP_OR = 13, OP_EQV = 14, OP_NEQV = 15, OP_NOT = 16, &
-                                  OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
+                                  OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19, &
+                                  OP_DEFINED = 20
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
                                   BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8, &
@@ -50,7 +51,10 @@ module sf_ast
     !   A label on END DO, END IF, END SELECT or END becomes a labeled
     !   N_CONTINUE at the end of the DO body, after the construct, or at the
     !   end of the unit.
-    !   N_INTERFACE: an interface block; kids = N_FUNCTION interface bodies.
+    !   N_INTERFACE: an interface block; name = the generic name ('' for none,
+    !           'operator(+)', 'operator(.dot.)', 'assignment(=)' for those);
+    !           kids = N_FUNCTION interface bodies and N_NAME specific procedures.
+    !   N_BINARY or N_UNARY with op = OP_DEFINED: a defined operator, name = '.dot.'.
     !   N_FILE kids may also be N_FUNCTION: external procedures.
     !   N_DATA: kids = N_DATA_SET (a = N_ARGLIST of objects, b = N_ARGLIST of
     !           values, each an expression or an N_KWARG with a = repeat count and
