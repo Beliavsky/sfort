@@ -49,6 +49,10 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 - Assignment, block IF / ELSE IF / ELSE, logical IF, counted DO (with any step,
   including zero-trip and negative), DO WHILE, bare DO, named DO constructs,
   EXIT, CYCLE, CONTINUE, STOP and ERROR STOP with codes or messages.
+- SELECT CASE on INTEGER, CHARACTER or LOGICAL expressions, with values,
+  ranges (`lo:hi`, `:hi`, `lo:`), lists, CASE DEFAULT and construct names.
+  Case values must be constants, and overlapping cases are reported at
+  compile time.
 - `print *` and `write (*,*)`, laid out exactly as gfortran's list-directed
   output, and formatted output with the format as a string:
   `print "(2f8.4)", x, y`, `write (*, '(a, i0)') 'n = ', n`. Data edits

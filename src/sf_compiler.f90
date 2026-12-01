@@ -1658,6 +1658,8 @@ contains
             call gen_do(s)
         case (N_DO_WHILE, N_DO_FOREVER)
             call gen_loop(s)
+        case (N_SELECT)
+            call gen_select(s)
         case (N_EXIT, N_CYCLE)
             call gen_exit_cycle(s)
         case (N_PRINT)
@@ -2186,6 +2188,282 @@ contains
         end do
         pc = 0
     end subroutine gen_if
+
+    ! SELECT CASE: the selector is evaluated once, then every case value is
+    ! tested (they are constants that do not overlap, so order does not
+    ! matter); control goes to the matching block, else to CASE DEFAULT.
+    recursive subroutine gen_select(s)
+        integer, intent(in) :: s
+        integer :: i, j, c, items, item, pc, ndefault, def_case, nc, njump, nend, kind_sel
+        integer, allocatable :: jumps(:), jump_case(:), ends(:)
+        type(val_t) :: sel, lo, hi, t
+        ! Case values seen so far, for the overlap check.
+        integer(i8), allocatable :: ilo(:), ihi(:)
+        type(string_t), allocatable :: slo(:), shi(:)
+        logical, allocatable :: has_lo(:), has_hi(:), lval(:)
+        integer :: nseen, item_line, item_col
+        call locate(s)
+        if (rank_of(nodes(s)%a) > 0) call error_at(nodes(s)%a, 'the SELECT CASE expression must be a scalar')
+        sel = gen_expr(nodes(s)%a)
+        call locate(s)
+        if (is_int(sel%ty)) then
+            kind_sel = 1
+            sel = convert(sel, TY_I8)
+        else if (sel%ty == TY_STR) then
+            kind_sel = 2
+        else if (sel%ty == TY_L) then
+            kind_sel = 3
+        else
+            call error_at(nodes(s)%a, 'SELECT CASE needs an INTEGER, CHARACTER or LOGICAL expression, not '// &
+                          type_name(sel%ty))
+        end if
+        nc = nkids(s)
+        allocate (jumps(64), jump_case(64), ends(nc))
+        allocate (ilo(64), ihi(64), slo(64), shi(64), has_lo(64), has_hi(64), lval(64))
+        njump = 0
+        nseen = 0
+        ndefault = 0
+        def_case = 0
+        do i = 1, nc
+            c = kid(s, i)
+            call locate(c)
+            if (nodes(c)%ival == 1) then
+                ndefault = ndefault + 1
+                if (ndefault > 1) call error('CASE DEFAULT is given twice')
+                def_case = i
+                cycle
+            end if
+            items = nodes(c)%a
+            do j = 1, nkids(items)
+                item = kid(items, j)
+                item_line = nodes(item)%line
+                item_col = nodes(item)%col
+                call add_seen()
+                if (nodes(item)%kind == N_RANGE) then
+                    if (kind_sel == 3) call error_at(item, 'a LOGICAL CASE value cannot be a range')
+                    if (nodes(item)%a == 0 .and. nodes(item)%b == 0) call error_at(item, 'a CASE range needs a bound')
+                    t = temp(TY_L)
+                    if (nodes(item)%a /= 0 .and. nodes(item)%b /= 0) then
+                        lo = case_value(nodes(item)%a, nseen, .true.)
+                        hi = case_value(nodes(item)%b, nseen, .false.)
+                        call compare(lo, sel, OP_LE, t)
+                        pc = emit(OP_JMPF, 0, t%slot, 0, 0, 0, at_line, at_col)
+                        call compare(sel, hi, OP_LE, t)
+                        call jump_if_true(t, i)
+                        call patch_target(pc, prog%nc + 1)
+                    else if (nodes(item)%a /= 0) then
+                        lo = case_value(nodes(item)%a, nseen, .true.)
+                        call compare(lo, sel, OP_LE, t)
+                        call jump_if_true(t, i)
+                    else
+                        hi = case_value(nodes(item)%b, nseen, .false.)
+                        call compare(sel, hi, OP_LE, t)
+                        call jump_if_true(t, i)
+                    end if
+                else
+                    lo = case_value(item, nseen, .true.)
+                    call copy_bound(nseen)
+                    t = temp(TY_L)
+                    if (kind_sel == 3) then
+                        pc = emit(OP_LEQV, t%slot, sel%slot, lo%slot, 0, 0, at_line, at_col)
+                    else
+                        call compare(sel, lo, OP_EQ, t)
+                    end if
+                    call jump_if_true(t, i)
+                end if
+                call check_overlap(nseen)
+            end do
+        end do
+        ! No case matched: the default block, or the end.
+        njump = njump + 1
+        if (njump > size(jumps)) call grow_jumps()
+        jumps(njump) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        jump_case(njump) = def_case
+        nend = 0
+        do i = 1, nc
+            c = kid(s, i)
+            do j = 1, njump
+                if (jump_case(j) == i) call patch_target(jumps(j), prog%nc + 1)
+            end do
+            call gen_block(c)
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        end do
+        do j = 1, njump
+            if (jump_case(j) == 0) call patch_target(jumps(j), prog%nc + 1)
+        end do
+        do j = 1, nend
+            call patch_target(ends(j), prog%nc + 1)
+        end do
+    contains
+        subroutine add_seen()
+            nseen = nseen + 1
+            if (nseen > size(ilo)) call grow_seen()
+            has_lo(nseen) = .false.
+            has_hi(nseen) = .false.
+        end subroutine add_seen
+
+        subroutine copy_bound(k)
+            integer, intent(in) :: k
+            has_hi(k) = has_lo(k)
+            ihi(k) = ilo(k)
+            shi(k) = slo(k)
+        end subroutine copy_bound
+
+        ! A constant case value of the selector's type; lower tells which
+        ! bound of entry k of the seen list it is.
+        recursive function case_value(e, k, lower) result(v)
+            integer, intent(in) :: e, k
+            logical, intent(in) :: lower
+            type(val_t) :: v
+            integer(i8) :: iv
+            integer :: slot
+            call locate(e)
+            if (rank_of(e) > 0) call error('a CASE value must be a scalar')
+            call check_case_type(e)
+            select case (kind_sel)
+            case (1)
+                iv = const_int(e)
+                v = constant_int(iv, TY_I8)
+                if (lower) then
+                    ilo(k) = iv
+                    has_lo(k) = .true.
+                else
+                    ihi(k) = iv
+                    has_hi(k) = .true.
+                end if
+            case (2)
+                slot = const_value(e, TY_STR, '')
+                v = val_t(slot, TY_STR)
+                if (lower) then
+                    slo(k)%s = prog%cinit(slot)%s
+                    has_lo(k) = .true.
+                else
+                    shi(k)%s = prog%cinit(slot)%s
+                    has_hi(k) = .true.
+                end if
+            case default
+                slot = const_value(e, TY_L, '')
+                v = val_t(slot, TY_L)
+                lval(k) = prog%linit(slot)
+                has_lo(k) = .true.
+            end select
+        end function case_value
+
+        ! A case value must have the selector's type (any INTEGER kind).
+        subroutine check_case_type(e)
+            integer, intent(in) :: e
+            integer :: saved, saved_loop
+            logical :: saved_mode
+            type(val_t) :: probe
+            ! Check the type first, so the message names the problem.
+            saved = prog%nc
+            saved_mode = const_mode
+            saved_loop = cur_loop
+            const_mode = .true.
+            cur_loop = 0
+            probe = gen_expr(e)
+            call truncate_code(saved)
+            const_mode = saved_mode
+            cur_loop = saved_loop
+            call locate(e)
+            select case (kind_sel)
+            case (1); if (is_int(probe%ty)) return
+            case (2); if (probe%ty == TY_STR) return
+            case default; if (probe%ty == TY_L) return
+            end select
+            call error('a CASE value must have the type of the SELECT CASE expression ('// &
+                       sel_type_name()//'), not '//type_name(probe%ty))
+        end subroutine check_case_type
+
+        function sel_type_name() result(w)
+            character(:), allocatable :: w
+            select case (kind_sel)
+            case (1); w = 'INTEGER'
+            case (2); w = 'CHARACTER'
+            case default; w = 'LOGICAL'
+            end select
+        end function sel_type_name
+
+        subroutine compare(x, y, op, r)
+            type(val_t), intent(in) :: x, y
+            integer, intent(in) :: op
+            type(val_t), intent(in) :: r
+            integer :: ipc
+            if (kind_sel == 2) then
+                ipc = emit(OP_CCMP, r%slot, x%slot, y%slot, op - OP_EQ + 1, 0, at_line, at_col)
+            else
+                ipc = emit(compare_op(op, .true.), r%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            end if
+        end subroutine compare
+
+        subroutine jump_if_true(r, case_index)
+            type(val_t), intent(in) :: r
+            integer, intent(in) :: case_index
+            njump = njump + 1
+            if (njump > size(jumps)) call grow_jumps()
+            jumps(njump) = emit(OP_JMPT, 0, r%slot, 0, 0, 0, at_line, at_col)
+            jump_case(njump) = case_index
+        end subroutine jump_if_true
+
+        ! The value or range k must not overlap an earlier one.
+        subroutine check_overlap(k)
+            integer, intent(in) :: k
+            integer :: m
+            logical :: clash
+            do m = 1, k - 1
+                select case (kind_sel)
+                case (1)
+                    ! [lo, hi] with missing bounds unlimited; empty ranges match nothing.
+                    if (has_lo(k) .and. has_hi(k)) then
+                        if (ilo(k) > ihi(k)) return
+                    end if
+                    if (has_lo(m) .and. has_hi(m)) then
+                        if (ilo(m) > ihi(m)) cycle
+                    end if
+                    clash = .true.
+                    if (has_lo(k) .and. has_hi(m)) clash = clash .and. ilo(k) <= ihi(m)
+                    if (has_lo(m) .and. has_hi(k)) clash = clash .and. ilo(m) <= ihi(k)
+                case (2)
+                    if (has_lo(k) .and. has_hi(k)) then
+                        if (slo(k)%s > shi(k)%s) return
+                    end if
+                    if (has_lo(m) .and. has_hi(m)) then
+                        if (slo(m)%s > shi(m)%s) cycle
+                    end if
+                    clash = .true.
+                    if (has_lo(k) .and. has_hi(m)) clash = clash .and. slo(k)%s <= shi(m)%s
+                    if (has_lo(m) .and. has_hi(k)) clash = clash .and. slo(m)%s <= shi(k)%s
+                case default
+                    clash = lval(k) .eqv. lval(m)
+                end select
+                if (clash) call die(item_line, item_col, 'this CASE value overlaps an earlier one', EXIT_SOURCE_ERROR)
+            end do
+        end subroutine check_overlap
+
+        subroutine grow_jumps()
+            integer, allocatable :: t1(:), t2(:)
+            allocate (t1(2*size(jumps)), t2(2*size(jumps)))
+            t1(1:size(jumps)) = jumps
+            t2(1:size(jumps)) = jump_case
+            call move_alloc(t1, jumps)
+            call move_alloc(t2, jump_case)
+        end subroutine grow_jumps
+
+        subroutine grow_seen()
+            integer(i8), allocatable :: a1(:), a2(:)
+            type(string_t), allocatable :: b1(:), b2(:)
+            logical, allocatable :: c1(:), c2(:), c3(:)
+            integer :: m
+            m = size(ilo)
+            allocate (a1(2*m), a2(2*m), b1(2*m), b2(2*m), c1(2*m), c2(2*m), c3(2*m))
+            a1(1:m) = ilo; a2(1:m) = ihi; b1(1:m) = slo; b2(1:m) = shi
+            c1(1:m) = has_lo; c2(1:m) = has_hi; c3(1:m) = lval
+            call move_alloc(a1, ilo); call move_alloc(a2, ihi)
+            call move_alloc(b1, slo); call move_alloc(b2, shi)
+            call move_alloc(c1, has_lo); call move_alloc(c2, has_hi); call move_alloc(c3, lval)
+        end subroutine grow_seen
+    end subroutine gen_select
 
     subroutine push_construct(name)
         character(*), intent(in) :: name

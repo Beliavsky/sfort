@@ -78,10 +78,13 @@ To do:
 - Internal READ and WRITE; list-directed and formatted READ from standard
   input; files.
 
+## Done outside the milestones
+
+- SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
+
 ## Later
 
-- Modules, derived types, pointers, file I/O, SELECT CASE, WHERE, BLOCK and
-  ASSOCIATE.
+- Derived types, pointers, file I/O, WHERE, BLOCK and ASSOCIATE.
 - A code generator from the same bytecode or IR, making sfort a compiler.
 
 ## Test corpus

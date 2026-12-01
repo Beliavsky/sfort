@@ -19,7 +19,8 @@ module sf_parser
     ! Statement heads that end a block.
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
-                          S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10
+                          S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
+                          S_END_SELECT = 12
 
 contains
 
@@ -347,12 +348,17 @@ contains
                 block_end = S_END_SUBROUTINE
             else if (is_word(1, 'module')) then
                 block_end = S_END_MODULE
+            else if (is_word(1, 'select')) then
+                block_end = S_END_SELECT
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
         case ('endprogram'); block_end = S_END_PROGRAM
         case ('endfunction'); block_end = S_END_FUNCTION
         case ('endsubroutine'); block_end = S_END_SUBROUTINE
+        case ('endselect'); block_end = S_END_SELECT
+        case ('case')
+            if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
         case ('endmodule'); block_end = S_END_MODULE
         case ('contains'); if (tk(1) == T_EOS) block_end = S_CONTAINS
         case ('enddo'); block_end = S_END_DO
@@ -386,6 +392,8 @@ contains
         select case (stop_at)
         case (S_END_FUNCTION); call error_here('END FUNCTION without a matching FUNCTION')
         case (S_END_SUBROUTINE); call error_here('END SUBROUTINE without a matching SUBROUTINE')
+        case (S_CASE); call error_here('CASE without a matching SELECT CASE')
+        case (S_END_SELECT); call error_here('END SELECT without a matching SELECT CASE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
             call error_here('internal procedures (CONTAINS in a program) are not supported yet; put functions in a module')
@@ -419,7 +427,8 @@ contains
         if (tk(0) == T_NAME .and. is_op(1, ':') .and. tk(2) == T_NAME) then
             cname = tx(0)
             p = p + 2
-            if (.not. is_word(0, 'do')) call error_here('construct names are only supported on DO constructs')
+            if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase'))) &
+                call error_here('construct names are only supported on DO and SELECT CASE constructs')
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
         if (is_op(1, '=')) then
@@ -451,6 +460,8 @@ contains
             s = parse_if()
         case ('do')
             s = parse_do(cname)
+        case ('select', 'selectcase')
+            s = parse_select(cname)
         case ('exit', 'cycle')
             p = p + 1
             if (kw == 'exit') then
@@ -515,7 +526,7 @@ contains
             call error_here('procedures must be in a module, before the main program')
         case ('contains', 'interface', 'read', 'open', &
               'close', 'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
-              'select', 'selectcase', 'where', 'forall', 'block', 'associate', 'format', &
+              'where', 'forall', 'block', 'associate', 'format', &
               'common', 'equivalence', 'external', 'intrinsic', &
               'nullify', 'inquire', 'rewind', 'backspace', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
@@ -925,6 +936,76 @@ contains
             end if
         end subroutine length_value
     end subroutine parse_char_selector
+
+    ! [name:] SELECT CASE (expr), then CASE (values) [name] or CASE DEFAULT
+    ! [name] blocks, then END SELECT [name].
+    integer function parse_select(cname) result(s)
+        character(*), intent(in) :: cname
+        integer :: line, col, sel, c, items, item, stop_at
+        line = cur_line()
+        col = cur_col()
+        if (is_word(0, 'select')) then
+            p = p + 1
+            if (.not. is_word(0, 'case')) then
+                if (is_word(0, 'type') .or. is_word(0, 'rank')) &
+                    call error_here('SELECT '//upper_kw(tx(0))//' is not supported yet')
+                call error_here('expected CASE after SELECT'//found())
+            end if
+        end if
+        p = p + 1
+        call expect_op('(')
+        sel = parse_expr()
+        call expect_op(')')
+        call expect_eos()
+        s = new_node(N_SELECT, line, col)
+        nodes(s)%name = cname
+        nodes(s)%a = sel
+        call skip_eos()
+        stop_at = block_end()
+        if (stop_at /= S_CASE .and. stop_at /= S_END_SELECT) &
+            call error_here('only CASE statements can follow SELECT CASE')
+        do while (stop_at == S_CASE)
+            c = new_node(N_CASE, cur_line(), cur_col())
+            p = p + 1
+            if (is_word(0, 'default')) then
+                p = p + 1
+                nodes(c)%ival = 1
+            else
+                items = new_node(N_ARGLIST, cur_line(), cur_col())
+                nodes(c)%a = items
+                call expect_op('(')
+                do
+                    item = parse_subscript()
+                    if (nodes(item)%kind == N_RANGE .and. nodes(item)%c /= 0) &
+                        call error_here('a CASE range has the form lo:hi')
+                    call add_kid(items, item)
+                    if (.not. is_op(0, ',')) exit
+                    p = p + 1
+                end do
+                call expect_op(')')
+            end if
+            call construct_name_check('CASE')
+            call expect_eos()
+            call add_kid(s, c)
+            call parse_block(c, stop_at)
+            if (stop_at /= S_CASE .and. stop_at /= S_END_SELECT) call stray_end(stop_at, 'SELECT', line, col)
+        end do
+        if (is_word(0, 'endselect')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        call construct_name_check('END SELECT')
+        call expect_eos()
+    contains
+        subroutine construct_name_check(what)
+            character(*), intent(in) :: what
+            if (tk(0) /= T_NAME) return
+            if (cname == '') call error_here(what//' has a name, but its SELECT CASE has none')
+            if (tx(0) /= cname) call error_here(what//' name "'//tx(0)//'" does not match "'//cname//'"')
+            p = p + 1
+        end subroutine construct_name_check
+    end function parse_select
 
     integer function parse_if() result(s)
         integer :: cond, arm, line, col, stop_at, action
