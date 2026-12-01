@@ -64,6 +64,13 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 - Assignment, block IF / ELSE IF / ELSE, logical IF, counted DO (with any step,
   including zero-trip and negative), DO WHILE, bare DO, named DO constructs,
   EXIT, CYCLE, CONTINUE, STOP and ERROR STOP with codes or messages.
+- BLOCK constructs with their own declarations (which may shadow outer
+  names; locals are undefined on each entry and allocatable ones are
+  deallocated on leaving), and ASSOCIATE: a name for a variable or component
+  is an alias; for an array element, section or substring it is a copy made
+  with the subscripts evaluated on entry and copied back on leaving; for an
+  expression it is a value that cannot be changed. Both may be named and left
+  with `exit name`; an unnamed EXIT still leaves the enclosing DO loop.
 - Statement labels: labeled DO loops (`do 10 i = 1, n` ... `10 continue`,
   ending on any statement, loops sharing one terminal statement, and
   `10 end do`), `go to 10`, computed `go to (10, 20, 30) k`, arithmetic
@@ -137,6 +144,11 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   and assumed-shape arrays) and function results, PRINT and READ of a
   structure.
 
+- Array constructors of structures in assignments to rank-1 arrays:
+  `w = [vec2(1., 0.), vec2(0., 2.)]`, with implied DOs and whole arrays as
+  items, `path = [p0, (vec2(i, i*i), i = 1, 4), others]` (an allocatable
+  target takes the size). Whole arrays of structures are input and output
+  items, element by element.
 - ALLOCATABLE array components (`real, allocatable :: x(:)`) and
   deferred-length CHARACTER components (`character(:), allocatable :: name`).
   They start unallocated; ALLOCATE, DEALLOCATE, ALLOCATED, assignment with
@@ -155,8 +167,8 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 Not yet: ALLOCATABLE array components in arrays of structures, allocatable
 scalar components, pointer components, `extends` and polymorphism, GENERIC
 and FINAL bindings, parameterized types, defined operators and assignment,
-array constructors of structures, input and output of whole arrays of
-structures.
+array constructors of structures outside assignments, input and output of
+sections of arrays of structures.
 
 ### Input
 

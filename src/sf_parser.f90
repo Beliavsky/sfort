@@ -21,7 +21,7 @@ module sf_parser
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
-                          S_END_INTERFACE = 16
+                          S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
@@ -456,6 +456,10 @@ contains
                 block_end = S_END_WHERE
             else if (is_word(1, 'interface')) then
                 block_end = S_END_INTERFACE
+            else if (is_word(1, 'block')) then
+                block_end = S_END_BLOCK
+            else if (is_word(1, 'associate')) then
+                block_end = S_END_ASSOCIATE
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
@@ -466,6 +470,8 @@ contains
         case ('endtype'); block_end = S_END_TYPE
         case ('endwhere'); block_end = S_END_WHERE
         case ('endinterface'); block_end = S_END_INTERFACE
+        case ('endblock'); block_end = S_END_BLOCK
+        case ('endassociate'); block_end = S_END_ASSOCIATE
         case ('elsewhere'); block_end = S_ELSEWHERE
         case ('case')
             if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
@@ -510,6 +516,8 @@ contains
         case (S_ELSEWHERE); call error_here('ELSEWHERE without a matching WHERE')
         case (S_END_WHERE); call error_here('END WHERE without a matching WHERE')
         case (S_END_INTERFACE); call error_here('END INTERFACE without a matching INTERFACE')
+        case (S_END_BLOCK); call error_here('END BLOCK without a matching BLOCK')
+        case (S_END_ASSOCIATE); call error_here('END ASSOCIATE without a matching ASSOCIATE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
             call error_here('CONTAINS without a matching program or procedure')
@@ -625,18 +633,20 @@ contains
     end function int_text
 
     ! ---------------------------------------------------------------- statements
-    integer function parse_statement() result(s)
+    recursive integer function parse_statement() result(s)
         character(:), allocatable :: cname, kw
         integer :: line, col, j
         line = cur_line()
         col = cur_col()
-        if (tk(0) == T_INT) call error_here('statement labels are not supported yet')
+        if (tk(0) == T_INT) call error_here('a statement label is not allowed here')
         cname = ''
         if (tk(0) == T_NAME .and. is_op(1, ':') .and. tk(2) == T_NAME) then
             cname = tx(0)
             p = p + 2
-            if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase'))) &
-                call error_here('construct names are only supported on DO and SELECT CASE constructs')
+            if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase') .or. &
+                       is_word(0, 'block') .or. is_word(0, 'associate'))) &
+                call error_here('construct names are only supported on DO, SELECT CASE, BLOCK and ASSOCIATE '// &
+                                'constructs')
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
         if (is_op(1, '=')) then
@@ -767,10 +777,15 @@ contains
             call error_here('abstract interfaces are not supported yet')
         case ('goto', 'go')
             s = parse_goto()
+        case ('block')
+            if (tk(1) /= T_EOS) call error_here('expected the end of the statement after BLOCK')
+            s = parse_block_construct(cname)
+        case ('associate')
+            s = parse_associate(cname)
         case ('assign')
             call error_here('ASSIGN and assigned GO TO are not supported')
         case ('contains', &
-              'forall', 'block', 'associate', 'format', &
+              'forall', 'format', &
               'common', 'equivalence', &
               'nullify', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
@@ -1022,6 +1037,74 @@ contains
         nodes(s)%a = target
         nodes(s)%b = value
     end function parse_assignment
+
+    ! [name:] BLOCK, specification part, executable statements, END BLOCK [name].
+    recursive integer function parse_block_construct(cname) result(s)
+        character(*), intent(in) :: cname
+        integer :: line, col, stop_at
+        line = cur_line()
+        col = cur_col()
+        s = new_node(N_BLOCK, line, col)
+        nodes(s)%name = cname
+        p = p + 1
+        call expect_eos()
+        call parse_block(s, stop_at)
+        if (stop_at /= S_END_BLOCK) then
+            if (stop_at == S_END_PROGRAM .or. stop_at == S_END) call stray_end(stop_at, 'BLOCK', line, col)
+            call stray_end(stop_at)
+        end if
+        call end_construct('BLOCK', cname)
+        call normalize_spec(s, 0)
+    end function parse_block_construct
+
+    ! [name:] ASSOCIATE (a => selector, ...), statements, END ASSOCIATE [name].
+    recursive integer function parse_associate(cname) result(s)
+        character(*), intent(in) :: cname
+        integer :: line, col, stop_at, list, k, e
+        line = cur_line()
+        col = cur_col()
+        s = new_node(N_ASSOCIATE, line, col)
+        nodes(s)%name = cname
+        p = p + 1
+        call expect_op('(')
+        list = new_node(N_ARGLIST, cur_line(), cur_col())
+        nodes(s)%a = list
+        do
+            k = new_node(N_KWARG, cur_line(), cur_col())
+            nodes(k)%name = expect_name('an associate name')
+            call expect_op('=>')
+            e = parse_expr()
+            nodes(k)%a = e
+            call add_kid(list, k)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+        call expect_eos()
+        call parse_block(s, stop_at)
+        if (stop_at /= S_END_ASSOCIATE) then
+            if (stop_at == S_END_PROGRAM .or. stop_at == S_END) call stray_end(stop_at, 'ASSOCIATE', line, col)
+            call stray_end(stop_at)
+        end if
+        call end_construct('ASSOCIATE', cname)
+    end function parse_associate
+
+    ! END word [name] (or ENDword [name]) closing a construct named cname.
+    subroutine end_construct(word, cname)
+        character(*), intent(in) :: word, cname
+        if (tk(0) == T_NAME .and. tx(0) == 'end') then
+            p = p + 2
+        else
+            p = p + 1
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= cname) call error_here('END '//word//' name "'//tx(0)//'" does not match the construct')
+            p = p + 1
+        else if (cname /= '') then
+            call error_here('END '//word//' for construct "'//cname//'" requires its name')
+        end if
+        call expect_eos()
+    end subroutine end_construct
 
     ! GO TO label, or GO TO (l1, l2, ...) [,] expr.
     integer function parse_goto() result(s)

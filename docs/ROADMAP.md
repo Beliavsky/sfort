@@ -93,6 +93,9 @@ To do:
 - Internal procedures of the main program and of module procedures, with
   host association; TYPE(t) and CHARACTER function prefixes.
 
+- BLOCK and ASSOCIATE constructs; array constructors of structures; I/O of
+  whole arrays of structures.
+
 - Statement labels: labeled DO, GO TO (also computed), arithmetic IF, END=,
   ERR= and EOR=.
 
@@ -115,7 +118,7 @@ To do:
 ## Later
 
 - Derived types: allocatable components in arrays of structures, EXTENDS and
-  polymorphism, GENERIC and FINAL bindings, array constructors of structures.
+  polymorphism, GENERIC and FINAL bindings.
 - Pointers, BLOCK and ASSOCIATE.
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).

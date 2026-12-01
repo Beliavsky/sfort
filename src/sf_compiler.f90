@@ -70,6 +70,8 @@ module sf_compiler
         logical :: is_type = .false.
         ! An external procedure with an explicit interface (block) in this scope.
         logical :: iface = .false.
+        ! An associate name for an expression (or an unchangeable variable).
+        logical :: assoc_value = .false.
         ! A module variable (global); PROTECTED in its module, or an imported
         ! PROTECTED variable (which cannot be changed here).
         logical :: is_global = .false., protected_decl = .false., is_protected = .false.
@@ -208,6 +210,8 @@ module sf_compiler
         character(:), allocatable :: name
         integer :: exits(256) = 0, cycles(256) = 0
         integer :: nexit = 0, ncycle = 0
+        ! A DO loop, or a BLOCK or ASSOCIATE construct (left only by a named EXIT).
+        logical :: loop = .true.
     end type construct_t
 
     type(sym_t), allocatable :: syms(:)
@@ -2879,6 +2883,10 @@ contains
         select case (nodes(s)%kind)
         case (N_GOTO, N_ARITH_IF)
             call gen_goto(s)
+        case (N_BLOCK)
+            call gen_block_construct(s)
+        case (N_ASSOCIATE)
+            call gen_associate(s)
         case (N_ASSIGN)
             call gen_assign(s)
         case (N_IF)
@@ -2960,6 +2968,256 @@ contains
         blk_depth = blk_depth - 1
     end subroutine gen_block
 
+    ! ------------------------------------------------------------ BLOCK and ASSOCIATE
+    ! BLOCK: a scope inside the program unit. Its variables become undefined
+    ! (allocatable ones unallocated) on each entry, as declare() emits; an
+    ! allocatable one is deallocated on leaving.
+    recursive subroutine gen_block_construct(s)
+        integer, intent(in) :: s
+        integer :: saved, sc, i, k, exit_target, pc, first
+        saved = cur_scope
+        sc = push_scope(saved)
+        cur_scope = sc
+        call push_construct(nodes(s)%name, .false.)
+        first = nkids(s) + 1
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            call locate(k)
+            select case (nodes(k)%kind)
+            case (N_DECL); call declare(k)
+            case (N_TYPEDEF); call compile_typedef(k)
+            case (N_USE); call import_use(k)
+            case (N_DATA); call gen_data(k)
+            case (N_IMPLICIT_NONE); call error('IMPLICIT statements are not allowed in a BLOCK')
+            case (N_ACCESS); call error('PUBLIC and PRIVATE statements are not allowed in a BLOCK')
+            case (N_INTERFACE); call check_interface(k)
+            case default
+                first = i
+                exit
+            end select
+        end do
+        call enter_block()
+        do i = first, nkids(s)
+            call gen_stmt(kid(s, i))
+        end do
+        blk_depth = blk_depth - 1
+        exit_target = prog%nc + 1
+        call locate(s)
+        do i = 1, nsyms
+            if (syms(i)%scope == sc .and. syms(i)%is_alloc .and. syms(i)%arr > 0 .and. .not. syms(i)%is_param) &
+                pc = emit(OP_AFREE, 0, syms(i)%arr, 0, 0, 0, at_line, at_col)
+        end do
+        call pop_construct(0, exit_target)
+        cur_scope = saved
+    end subroutine gen_block_construct
+
+    subroutine enter_block()
+        if (blk_depth == size(blk_stack)) call error('blocks are nested too deeply')
+        blk_count = blk_count + 1
+        blk_depth = blk_depth + 1
+        blk_stack(blk_depth) = blk_count
+    end subroutine enter_block
+
+    ! ASSOCIATE: a name for a whole variable (or component) is an alias of it;
+    ! one for an array element, a section or a substring is a copy, made with
+    ! the subscripts evaluated on entry and copied back on leaving; one for
+    ! an expression is a value that cannot be changed.
+    recursive subroutine gen_associate(s)
+        integer, intent(in) :: s
+        integer :: saved, sc, i, j, k, sel, list, id, exit_target, nback, base, dt
+        integer, allocatable :: back_sel(:), back_name(:)
+        character(:), allocatable :: an
+        logical :: definable
+        list = nodes(s)%a
+        saved = cur_scope
+        sc = push_scope(saved)
+        cur_scope = sc
+        call push_construct(nodes(s)%name, .false.)
+        allocate (back_sel(nkids(list)), back_name(nkids(list)))
+        nback = 0
+        do i = 1, nkids(list)
+            k = kid(list, i)
+            an = nodes(k)%name
+            sel = nodes(k)%a
+            call locate(k)
+            do j = 1, i - 1
+                if (nodes(kid(list, j))%name == an) call error('associate name "'//an//'" is given twice')
+            end do
+            if (nodes(sel)%kind == N_NAME) then
+                id = lookup(nodes(sel)%name)
+                if (id > 0) then
+                    if (syms(id)%proc == 0 .and. .not. syms(id)%is_type .and. .not. syms(id)%is_param .and. &
+                        syms(id)%ty /= TY_NONE) then
+                        call alias_symbol(an, id)
+                        cycle
+                    end if
+                end if
+            end if
+            base = designator_base(sel)
+            if (base > 0) then
+                ! A part of a variable: a copy, with subscripts fixed now.
+                call freeze_subscripts(sel)
+                definable = .not. (syms(base)%intent_in .or. syms(base)%is_param .or. syms(base)%is_protected)
+                call copy_into(an, sel, .not. definable)
+                if (definable) then
+                    nback = nback + 1
+                    back_sel(nback) = sel
+                    back_name(nback) = k
+                end if
+            else
+                call copy_into(an, sel, .true.)
+            end if
+        end do
+        call enter_block()
+        do i = 1, nkids(s)
+            call gen_stmt(kid(s, i))
+        end do
+        blk_depth = blk_depth - 1
+        exit_target = prog%nc + 1
+        do i = 1, nback
+            call locate(back_name(i))
+            j = new_node(N_NAME, nodes(back_name(i))%line, nodes(back_name(i))%col)
+            nodes(j)%name = nodes(back_name(i))%name
+            if (is_struct(back_sel(i), dt)) then
+                call emit_assignment(back_sel(i), j)
+            else
+                call emit_assignment(back_sel(i), j)
+            end if
+        end do
+        call pop_construct(0, exit_target)
+        cur_scope = saved
+    end subroutine gen_associate
+
+    ! An associate name for whole variable id (and, for a structure, its leaves).
+    subroutine alias_symbol(an, id)
+        character(*), intent(in) :: an
+        integer, intent(in) :: id
+        integer :: aid, sc, m, lid
+        character(:), allocatable :: old
+        old = syms(id)%name
+        aid = add_symbol(an, syms(id)%ty, 0, .false.)
+        sc = syms(aid)%scope
+        syms(aid) = syms(id)
+        syms(aid)%name = an
+        syms(aid)%scope = sc
+        syms(aid)%is_alloc = .false.
+        syms(aid)%access = 0
+        if (syms(id)%ty /= TY_DT) return
+        do m = 1, dtypes(syms(id)%dt)%nleaf
+            lid = lookup(old//'%'//dtypes(syms(id)%dt)%leaves(m)%path)
+            if (lid == 0) cycle
+            aid = add_symbol(an//'%'//dtypes(syms(id)%dt)%leaves(m)%path, syms(lid)%ty, 0, .false.)
+            sc = syms(aid)%scope
+            syms(aid) = syms(lid)
+            syms(aid)%name = an//'%'//dtypes(syms(id)%dt)%leaves(m)%path
+            syms(aid)%scope = sc
+            syms(aid)%is_alloc = dtypes(syms(id)%dt)%leaves(m)%alloc
+        end do
+    end subroutine alias_symbol
+
+    ! The variable of designator n (an element, section or substring of it), or 0.
+    recursive integer function designator_base(n) result(id)
+        integer, intent(in) :: n
+        id = 0
+        select case (nodes(n)%kind)
+        case (N_CALL)
+            id = lookup(nodes(n)%name)
+            if (id > 0) then
+                if (syms(id)%proc > 0 .or. syms(id)%is_type .or. syms(id)%is_param) id = 0
+            end if
+            if (id > 0) then
+                if (syms(id)%rank == 0 .and. syms(id)%ty /= TY_STR) id = 0
+            end if
+        case (N_SUBSTR)
+            id = designator_base(nodes(n)%a)
+        end select
+    end function designator_base
+
+    ! Replace the subscripts of designator n by hidden variables holding
+    ! their values now.
+    recursive subroutine freeze_subscripts(n)
+        integer, intent(in) :: n
+        integer :: i, k
+        if (nodes(n)%kind == N_SUBSTR) then
+            call freeze_subscripts(nodes(n)%a)
+            call freeze_range(nodes(n)%b)
+            return
+        end if
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind == N_RANGE) then
+                call freeze_range(k)
+            else
+                if (rank_of(k) > 0) call error_at(k, 'vector subscripts in an ASSOCIATE selector are not supported yet')
+                nodes(n)%kids(i) = frozen(k)
+            end if
+        end do
+    contains
+        recursive subroutine freeze_range(r)
+            integer, intent(in) :: r
+            if (nodes(r)%a /= 0) nodes(r)%a = frozen(nodes(r)%a)
+            if (nodes(r)%b /= 0) nodes(r)%b = frozen(nodes(r)%b)
+            if (nodes(r)%c /= 0) nodes(r)%c = frozen(nodes(r)%c)
+        end subroutine freeze_range
+    end subroutine freeze_subscripts
+
+    recursive integer function frozen(e) result(h)
+        integer, intent(in) :: e
+        integer :: id
+        type(val_t) :: v
+        integer :: pc
+        if (nodes(e)%kind == N_INT) then
+            h = e
+            return
+        end if
+        v = gen_expr(e)
+        call locate(e)
+        if (.not. is_int(v%ty)) call error_at(e, 'subscripts must be INTEGER, not '//type_name(v%ty))
+        nhidden = nhidden + 1
+        id = add_symbol('$k'//int_str(int(nhidden, i8)), v%ty, new_slot(BANK_INT, '', .false.), .false.)
+        pc = emit(OP_MOVI, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
+        h = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+        nodes(h)%name = syms(id)%name
+    end function frozen
+
+    ! Associate name an becomes a variable holding the value of sel now; it
+    ! cannot be changed if readonly.
+    recursive subroutine copy_into(an, sel, readonly)
+        character(*), intent(in) :: an
+        integer, intent(in) :: sel
+        logical, intent(in) :: readonly
+        integer :: ty, r, id, arr, pc, dt, t
+        r = rank_of(sel)
+        if (is_struct(sel, dt)) then
+            if (r > 0) call error_at(sel, 'associating a name with an array of derived type is not supported yet')
+            call declare_dt_var(an, dt, 0, .false.)
+            id = lookup(an)
+        else
+            ty = value_type(sel)
+            call locate(sel)
+            if (ty == TY_NONE .or. ty == TY_DT) call error_at(sel, 'this cannot be associated with a name')
+            if (r == 0) then
+                id = add_symbol(an, ty, new_slot(bank_of(ty), an, .false., sval=''), .false.)
+                syms(id)%cdeferred = ty == TY_STR
+            else
+                arr = new_array(an, r)
+                call set_array_type(arr, ty)
+                prog%arrays(arr)%is_allocatable = .true.
+                if (ty == TY_STR) prog%arrays(arr)%clen = -1
+                id = add_symbol(an, ty, 0, .false.)
+                syms(id)%rank = r
+                syms(id)%arr = arr
+                syms(id)%is_alloc = .true.
+                pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        t = new_node(N_NAME, nodes(sel)%line, nodes(sel)%col)
+        nodes(t)%name = an
+        call emit_assignment(t, sel)
+        if (r > 0) syms(id)%is_alloc = .false.
+        syms(id)%assoc_value = readonly
+    end subroutine copy_into
+
     ! ------------------------------------------------------------ statement labels
     subroutine begin_labels()
         if (.not. allocated(labels)) allocate (labels(16), branches(16))
@@ -3027,7 +3285,7 @@ contains
     contains
         subroutine into_block()
             call die(branches(b)%line, branches(b)%col, 'the branch to label '//int_str(int(branches(b)%num, i8))// &
-                     ' goes into a DO, IF or SELECT CASE block from outside it', EXIT_SOURCE_ERROR)
+                     ' goes into a block (DO, IF, SELECT CASE, BLOCK or ASSOCIATE) from outside it', EXIT_SOURCE_ERROR)
         end subroutine into_block
     end subroutine resolve_labels
 
@@ -3125,6 +3383,10 @@ contains
         t = nodes(s)%a
         call locate(t)
         if (is_struct(t, dt)) then
+            if (nodes(nodes(s)%b)%kind == N_ARRAY_CONS) then
+                call assign_struct_constructor(t, nodes(s)%b, dt)
+                return
+            end if
             call struct_ref_var(t, tr)
             call assign_struct(tr, nodes(s)%b)
             return
@@ -3866,6 +4128,18 @@ contains
         integer, intent(in) :: n
         integer :: i, k, r, comp
         if (n == 0) return
+        ! Their statements are canonicalized as they are compiled, once the
+        ! construct's own names exist.
+        if (nodes(n)%kind == N_BLOCK) return
+        if (nodes(n)%kind == N_ASSOCIATE) then
+            do i = 1, nkids(nodes(n)%a)
+                k = kid(nodes(n)%a, i)
+                call canon_tree(nodes(k)%a)
+                r = canon_leaf(nodes(k)%a)
+                nodes(k)%a = r
+            end do
+            return
+        end if
         if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a /= 0) then
             comp = nodes(n)%a
             call canon_tree(nodes(comp)%a)
@@ -4021,6 +4295,231 @@ contains
         call gen_assign(a)
     end subroutine emit_assignment
 
+    ! t = [s1, s2, (s(i), i = 1, n), ...] for a rank-1 array t of derived
+    ! type: element by element, after allocating t to the right size when it
+    ! is allocatable.
+    recursive subroutine assign_struct_constructor(t, cons, dt)
+        integer, intent(in) :: t, cons, dt
+        integer :: id, i, j, item, nplain, cnt, idx, al, loop, k, idt
+        integer(i8) :: n
+        call locate(t)
+        if (nodes(t)%kind /= N_NAME) call error('an array constructor of derived type can only be assigned to '// &
+                                                'a whole array')
+        id = lookup(nodes(t)%name)
+        if (syms(id)%rank /= 1) call error('an array constructor can only be assigned to an array of rank 1')
+        call check_not_intent_in(id)
+        if (nodes(cons)%op /= 0) call error('a type-spec in an array constructor of derived type is not supported yet')
+        nplain = 0
+        do i = 1, nkids(cons)
+            item = kid(cons, i)
+            if (nodes(item)%kind == N_IMPLIED_DO) then
+                do j = 1, nkids(item)
+                    call check_item(kid(item, j))
+                end do
+            else if (rank_of(item) > 0) then
+                call check_array_item(item)
+            else
+                call check_item(item)
+                nplain = nplain + 1
+            end if
+        end do
+        ! The number of elements: the plain items plus each implied DO's trips
+        ! and the size of each array item.
+        cnt = hidden_int()
+        call emit_assignment(name_of(cnt), int_node(int(nplain, i8)))
+        do i = 1, nkids(cons)
+            item = kid(cons, i)
+            if (nodes(item)%kind /= N_IMPLIED_DO .and. rank_of(item) > 0) then
+                k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+                nodes(k)%name = 'size'
+                call add_kid(k, name_node(nodes(item)%name))
+                call emit_assignment(name_of(cnt), add_node(name_of(cnt), k))
+                cycle
+            end if
+            if (nodes(item)%kind /= N_IMPLIED_DO) cycle
+            call emit_assignment(name_of(cnt), add_node(name_of(cnt), mul_node(trips_node(item), &
+                                                                               int_node(int(nkids(item), i8)))))
+        end do
+        if (syms(id)%is_alloc) then
+            ! Deallocate if allocated, then allocate with the count.
+            do k = 1, dtypes(dt)%nleaf
+                idt = lookup(syms(id)%name//'%'//dtypes(dt)%leaves(k)%path)
+                j = emit(OP_AFREE, 0, syms(idt)%arr, 0, 0, 0, at_line, at_col)
+            end do
+            al = new_node(N_ALLOCATE, nodes(t)%line, nodes(t)%col)
+            k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+            nodes(k)%name = nodes(t)%name
+            call add_kid(k, name_of(cnt))
+            call add_kid(al, k)
+            call gen_allocate(al)
+        else if (nkids(cons) == nplain .and. all_plain()) then
+            k = syms(lookup(syms(id)%name//'%'//dtypes(dt)%leaves(1)%path))%arr
+            n = prog%arrays(k)%ext(dtypes(dt)%leaves(1)%rank + 1)
+            if (prog%arrays(k)%is_static .and. n /= nplain) &
+                call error('the array constructor has '//int_str(int(nplain, i8))//' elements, but "'// &
+                           syms(id)%name//'" has '//int_str(n))
+        end if
+        ! The elements, from the lower bound up.
+        idx = hidden_int()
+        k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+        nodes(k)%name = 'lbound'
+        call add_kid(k, name_node(nodes(t)%name))
+        call add_kid(k, int_node(1_i8))
+        call emit_assignment(name_of(idx), k)
+        do i = 1, nkids(cons)
+            item = kid(cons, i)
+            if (nodes(item)%kind == N_IMPLIED_DO) then
+                loop = new_node(N_DO, nodes(item)%line, nodes(item)%col)
+                nodes(loop)%name = ''
+                nodes(loop)%a = nodes(item)%a
+                nodes(loop)%b = nodes(item)%b
+                nodes(loop)%c = nodes(item)%c
+                nodes(loop)%d = nodes(item)%d
+                do j = 1, nkids(item)
+                    call add_kid(loop, element_assign(kid(item, j)))
+                    call add_kid(loop, step_assign())
+                end do
+                call gen_stmt(loop)
+            else if (rank_of(item) > 0) then
+                ! Each element of an array item.
+                loop = new_node(N_DO, nodes(item)%line, nodes(item)%col)
+                nodes(loop)%name = ''
+                j = hidden_int()
+                nodes(loop)%a = name_of(j)
+                k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+                nodes(k)%name = 'lbound'
+                call add_kid(k, name_node(nodes(item)%name))
+                call add_kid(k, int_node(1_i8))
+                nodes(loop)%b = k
+                k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+                nodes(k)%name = 'ubound'
+                call add_kid(k, name_node(nodes(item)%name))
+                call add_kid(k, int_node(1_i8))
+                nodes(loop)%c = k
+                k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+                nodes(k)%name = nodes(item)%name
+                call add_kid(k, name_of(j))
+                call add_kid(loop, element_assign(k))
+                call add_kid(loop, step_assign())
+                call gen_stmt(loop)
+            else
+                call gen_stmt(element_assign(item))
+                call gen_stmt(step_assign())
+            end if
+        end do
+    contains
+        logical function all_plain()
+            integer :: q
+            all_plain = .true.
+            do q = 1, nkids(cons)
+                if (rank_of(kid(cons, q)) > 0) all_plain = .false.
+            end do
+        end function all_plain
+
+        subroutine check_array_item(it)
+            integer, intent(in) :: it
+            integer :: idt2, aid
+            if (nodes(it)%kind /= N_NAME) call error_at(it, 'an array item in an array constructor of derived '// &
+                                                        'type must be a whole array variable')
+            aid = lookup(nodes(it)%name)
+            if (.not. is_struct(it, idt2)) call error_at(it, 'every item of this array constructor must be of '// &
+                                                         dt_name(dt))
+            if (idt2 /= dt) call error_at(it, 'every item of this array constructor must be of '//dt_name(dt)// &
+                                          ', not '//dt_name(idt2))
+            if (syms(aid)%rank /= 1) call error_at(it, 'an array item in an array constructor must have rank 1')
+        end subroutine check_array_item
+
+        subroutine check_item(it)
+            integer, intent(in) :: it
+            integer :: idt2
+            if (nodes(it)%kind == N_IMPLIED_DO) call error_at(it, 'nested implied DO loops in an array constructor '// &
+                                                              'of derived type are not supported yet')
+            if (.not. is_struct(it, idt2)) call error_at(it, 'every item of this array constructor must be of '// &
+                                                         dt_name(dt))
+            if (idt2 /= dt) call error_at(it, 'every item of this array constructor must be of '//dt_name(dt)// &
+                                          ', not '//dt_name(idt2))
+            if (rank_of(it) > 0) call error_at(it, 'array items in an array constructor of derived type are not '// &
+                                               'supported yet')
+        end subroutine check_item
+
+        integer function hidden_int() result(hid)
+            nhidden = nhidden + 1
+            hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+        end function hidden_int
+
+        integer function name_of(hid) result(e)
+            integer, intent(in) :: hid
+            e = name_node(syms(hid)%name)
+        end function name_of
+
+        integer function name_node(nm) result(e)
+            character(*), intent(in) :: nm
+            e = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+            nodes(e)%name = nm
+        end function name_node
+
+        integer function int_node(v) result(e)
+            integer(i8), intent(in) :: v
+            e = new_node(N_INT, nodes(t)%line, nodes(t)%col)
+            nodes(e)%name = int_str(v)
+            nodes(e)%ival = v
+        end function int_node
+
+        integer function add_node(x, y) result(e)
+            integer, intent(in) :: x, y
+            e = new_node(N_BINARY, nodes(t)%line, nodes(t)%col)
+            nodes(e)%op = OP_ADD
+            nodes(e)%a = x
+            nodes(e)%b = y
+        end function add_node
+
+        integer function mul_node(x, y) result(e)
+            integer, intent(in) :: x, y
+            e = new_node(N_BINARY, nodes(t)%line, nodes(t)%col)
+            nodes(e)%op = OP_MUL
+            nodes(e)%a = x
+            nodes(e)%b = y
+        end function mul_node
+
+        ! max((hi - lo + st) / st, 0) for an implied DO.
+        integer function trips_node(it) result(e)
+            integer, intent(in) :: it
+            integer :: st, d, m
+            st = nodes(it)%d
+            if (st == 0) st = int_node(1_i8)
+            d = new_node(N_BINARY, nodes(t)%line, nodes(t)%col)
+            nodes(d)%op = OP_SUB
+            nodes(d)%a = nodes(it)%c
+            nodes(d)%b = nodes(it)%b
+            d = add_node(d, st)
+            m = new_node(N_BINARY, nodes(t)%line, nodes(t)%col)
+            nodes(m)%op = OP_DIV
+            nodes(m)%a = d
+            nodes(m)%b = st
+            e = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+            nodes(e)%name = 'max'
+            call add_kid(e, m)
+            call add_kid(e, int_node(0_i8))
+        end function trips_node
+
+        integer function element_assign(it) result(a)
+            integer, intent(in) :: it
+            integer :: el
+            el = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+            nodes(el)%name = nodes(t)%name
+            call add_kid(el, name_of(idx))
+            a = new_node(N_ASSIGN, nodes(it)%line, nodes(it)%col)
+            nodes(a)%a = el
+            nodes(a)%b = it
+        end function element_assign
+
+        integer function step_assign() result(a)
+            a = new_node(N_ASSIGN, nodes(t)%line, nodes(t)%col)
+            nodes(a)%a = name_of(idx)
+            nodes(a)%b = add_node(name_of(idx), int_node(1_i8))
+        end function step_assign
+    end subroutine assign_struct_constructor
+
     ! Assign structure value src to the structure designated by tr.
     recursive subroutine assign_struct(tr, src)
         type(sref_t), intent(in) :: tr
@@ -4151,6 +4650,53 @@ contains
     end function proxy_leaf
 
     ! PRINT or READ of a structure: its leaves, in order.
+    ! A whole array of derived type as an I/O item: its elements in array
+    ! element order, as the implied DO ((a(i, j), i = ...), j = ...).
+    recursive subroutine struct_array_items(n, reading)
+        integer, intent(in) :: n
+        logical, intent(in) :: reading
+        integer :: id, r, dm, inner, imp, el, v, b, t
+        integer :: idx(MAX_RANK)
+        id = lookup(nodes(n)%name)
+        r = syms(id)%rank
+        el = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(el)%name = nodes(n)%name
+        do dm = 1, r
+            nhidden = nhidden + 1
+            idx(dm) = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+            v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(v)%name = syms(idx(dm))%name
+            call add_kid(el, v)
+        end do
+        inner = el
+        do dm = 1, r
+            imp = new_node(N_IMPLIED_DO, nodes(n)%line, nodes(n)%col)
+            v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(v)%name = syms(idx(dm))%name
+            nodes(imp)%a = v
+            nodes(imp)%b = bound_call('lbound', dm)
+            nodes(imp)%c = bound_call('ubound', dm)
+            call add_kid(imp, inner)
+            inner = imp
+        end do
+        t = TY_NONE
+        call gen_implied_do(inner, merge(3, 1, reading), 0, t, .false.)
+    contains
+        integer function bound_call(fn, d) result(c)
+            character(*), intent(in) :: fn
+            integer, intent(in) :: d
+            c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(c)%name = fn
+            b = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(b)%name = nodes(n)%name
+            call add_kid(c, b)
+            b = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(b)%name = int_str(int(d, i8))
+            nodes(b)%ival = d
+            call add_kid(c, b)
+        end function bound_call
+    end subroutine struct_array_items
+
     recursive subroutine struct_items(n, reading)
         integer, intent(in) :: n
         logical, intent(in) :: reading
@@ -4161,8 +4707,12 @@ contains
         else
             call struct_ref(n, sr)
         end if
-        if (struct_rank(sr) > 0) call error_at(n, 'an array of derived type cannot be an input or output item yet; '// &
-                                               'use its elements in a DO loop')
+        if (struct_rank(sr) > 0) then
+            if (nodes(n)%kind /= N_NAME) call error_at(n, 'a section of an array of derived type cannot be an '// &
+                                                       'input or output item yet; use its elements in a DO loop')
+            call struct_array_items(n, reading)
+            return
+        end if
         do m = 1, dtypes(sr%dt)%nleaf
             if (dtypes(sr%dt)%leaves(m)%alloc .or. dtypes(sr%dt)%leaves(m)%deferred) &
                 call error_at(n, 'a structure with ALLOCATABLE components cannot be an input or output item; '// &
@@ -4572,6 +5122,8 @@ contains
     subroutine check_not_intent_in(id)
         integer, intent(in) :: id
         if (syms(id)%intent_in) call error('cannot assign to INTENT(IN) argument "'//syms(id)%name//'"')
+        if (syms(id)%assoc_value) call error('cannot change associate name "'//syms(id)%name// &
+                                             '": its selector is an expression or cannot be changed')
         if (syms(id)%is_protected) &
             call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
         if (syms(id)%is_global .and. in_pure()) &
@@ -5182,13 +5734,16 @@ contains
         end if
     end subroutine masked_assign
 
-    subroutine push_construct(name)
+    subroutine push_construct(name, loop)
         character(*), intent(in) :: name
+        logical, intent(in), optional :: loop
         if (depth == size(cstack)) call error('DO constructs are nested too deeply')
         depth = depth + 1
         cstack(depth)%name = name
         cstack(depth)%nexit = 0
         cstack(depth)%ncycle = 0
+        cstack(depth)%loop = .true.
+        if (present(loop)) cstack(depth)%loop = loop
     end subroutine push_construct
 
     subroutine pop_construct(cycle_target, exit_target)
@@ -5273,14 +5828,22 @@ contains
         integer :: level, pc
         character(:), allocatable :: what
         what = merge('EXIT ', 'CYCLE', nodes(s)%kind == N_EXIT)
-        if (depth == 0) call error(trim(what)//' outside a DO loop')
         level = depth
         if (nodes(s)%name /= '') then
             do while (level > 0)
                 if (cstack(level)%name == nodes(s)%name) exit
                 level = level - 1
             end do
-            if (level == 0) call error('no enclosing DO construct is named "'//nodes(s)%name//'"')
+            if (level == 0) call error('no enclosing construct is named "'//nodes(s)%name//'"')
+            if (.not. cstack(level)%loop .and. nodes(s)%kind /= N_EXIT) &
+                call error('CYCLE "'//nodes(s)%name//'" needs a DO construct of that name')
+        else
+            ! Unnamed EXIT and CYCLE belong to the innermost DO loop.
+            do while (level > 0)
+                if (cstack(level)%loop) exit
+                level = level - 1
+            end do
+            if (level == 0) call error(trim(what)//' outside a DO loop')
         end if
         pc = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
         if (nodes(s)%kind == N_EXIT) then
@@ -8511,6 +9074,24 @@ contains
     ! Type of an expression without keeping its code (for inquiry functions,
     ! whose argument is not evaluated and may be a variable even in a constant
     ! expression).
+    ! The type of expression a, scalar or array, without keeping its code.
+    recursive integer function value_type(a) result(t)
+        integer, intent(in) :: a
+        integer :: saved
+        logical :: saved_mode
+        type(val_t) :: v
+        if (rank_of(a) == 0) then
+            t = arg_type(a)
+            return
+        end if
+        saved = prog%nc
+        saved_mode = const_mode
+        v = gen_array(a, TY_NONE)
+        call truncate_code(saved)
+        const_mode = saved_mode
+        t = v%ty
+    end function value_type
+
     integer function arg_type(a) result(t)
         integer, intent(in) :: a
         integer :: saved, id

@@ -184,6 +184,19 @@ NONE). Variables named in DATA statements are marked SAVE, so they have
 static storage, and DATA then writes their initial values into that storage
 at compile time.
 
+## BLOCK and ASSOCIATE
+
+A BLOCK is compiled in a new scope whose parent is the enclosing one, with
+its declarations processed in place, so a local's UNDEF or AFREE runs at
+each entry. An ASSOCIATE name for a whole variable is a copy of the
+variable's symbol (and of its leaves, for a structure), so it shares the
+storage. For an element, section or substring the subscripts are first
+stored in hidden variables, the value is copied into a variable named by the
+associate name, and on leaving it is assigned back through the same frozen
+subscripts. Both constructs are pushed on the construct stack as non-loops,
+so only a named EXIT leaves them. `canon_tree` stops at them, since their
+statements may refer to names that exist only once the construct is entered.
+
 ## Statement labels
 
 The parser attaches each label to its statement; a label on END DO, END IF,
