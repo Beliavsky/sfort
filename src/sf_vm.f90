@@ -426,6 +426,11 @@ contains
                 call frame_restore(a)
             case (OP_AMOVE)
                 call amove(d, a)
+            case (OP_ASSIGN_ALLOC)
+                call assign_alloc(d, a)
+            case (OP_CDEFINED)
+                ! ALLOCATED of a deferred-length CHARACTER scalar: whether it has a value
+                lb(d) = cdf(a); ldf(d) = .true.
             case (OP_UNDEF)
                 ! a = slot, b = bank: the slot becomes undefined (a local on entry)
                 select case (b)
@@ -2394,6 +2399,38 @@ contains
             cdf(sl) = .true.
         end subroutine set_text
     end subroutine io_control
+
+    ! Intrinsic assignment d = a of allocatable arrays (components): d becomes
+    ! unallocated if a is, and otherwise takes a's shape (and bounds, unless
+    ! the shapes already agree), values and defined flags.
+    subroutine assign_alloc(d, a)
+        !GCC$ ATTRIBUTES NOINLINE :: assign_alloc
+        integer, intent(in) :: d, a
+        integer :: r
+        if (d == a) return
+        if (.not. arrs(a)%alloc) then
+            if (arrs(d)%alloc) call arr_free(d)
+            return
+        end if
+        r = arrs(a)%rank
+        if (arrs(d)%alloc) then
+            if (any(arrs(d)%ext(1:r) /= arrs(a)%ext(1:r))) then
+                call arr_allocate(d, arrs(a)%lo, arrs(a)%ext, .true.)
+            end if
+        else
+            call arr_allocate(d, arrs(a)%lo, arrs(a)%ext, .true.)
+        end if
+        call copy_elements(a, d)
+        ! Undefined elements (of a partly filled buffer) stay undefined.
+        if (arrs(a)%tracked .and. arrs(a)%ndef < arrs(a)%n) then
+            if (.not. associated(arrs(d)%def)) allocate (arrs(d)%def(arrs(d)%n))
+            arrs(d)%def(1:arrs(a)%n) = arrs(a)%def(1:arrs(a)%n)
+            arrs(d)%ndef = arrs(a)%ndef
+            arrs(d)%tracked = .true.
+        else
+            call mark_all_defined(d)
+        end if
+    end subroutine assign_alloc
 
     ! ------------------------------------------------------------ input
     subroutine read_op(op, d, a, b, c, k)

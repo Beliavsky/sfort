@@ -547,7 +547,9 @@ contains
                 s = parse_type_def()
             end if
         case ('class')
-            call error_here(upper_kw(kw)//' declarations are not supported yet')
+            if (is_op(1, '(') .and. is_op(2, '*')) call error_here('CLASS(*) is not supported yet')
+            if (.not. is_op(1, '(')) call error_here('expected ( after CLASS')
+            s = parse_declaration()
         case ('if')
             s = parse_if()
         case ('do')
@@ -706,13 +708,22 @@ contains
     end function parse_use
 
     integer function parse_call() result(s)
-        integer :: line, col
+        integer :: line, col, d
         line = cur_line()
         col = cur_col()
         p = p + 1
         if (tk(0) /= T_NAME) call error_here('expected a subroutine name after CALL'//found())
         s = new_node(N_CALL_STMT, line, col)
         nodes(s)%name = tx(0)
+        if (is_op(1, '%') .or. (is_op(1, '(') .and. is_op(after_parens(1), '%'))) then
+            ! CALL obj%binding(args): a type-bound procedure.
+            d = parse_primary()
+            if (nodes(d)%kind /= N_COMPONENT) call error_here('expected a type-bound procedure after CALL')
+            nodes(s)%a = d
+            nodes(s)%name = nodes(d)%name
+            call expect_eos()
+            return
+        end if
         p = p + 1
         if (is_op(0, '(')) then
             p = p + 1
@@ -870,17 +881,18 @@ contains
 
     integer function parse_declaration() result(s)
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags
-        logical :: has_colons
+        logical :: has_colons, is_class
         character(:), allocatable :: attr, tname
         line = cur_line()
         col = cur_col()
         kind_expr = 0
+        is_class = tx(0) == 'class'
         select case (tx(0))
         case ('integer'); base = BASE_INTEGER
         case ('real'); base = BASE_REAL
         case ('logical'); base = BASE_LOGICAL
         case ('character'); base = BASE_CHARACTER
-        case ('type'); base = BASE_DERIVED
+        case ('type', 'class'); base = BASE_DERIVED
         case ('complex'); base = BASE_COMPLEX
         case ('doublecomplex'); base = BASE_DCOMPLEX
         case default; base = BASE_DOUBLE
@@ -919,6 +931,7 @@ contains
             end if
         end if
         attrs = len_flags
+        if (is_class) attrs = ior(attrs, DECL_CLASS)
         dims = 0
         do while (is_op(0, ','))
             p = p + 1
@@ -1891,7 +1904,11 @@ contains
         do
             call skip_eos()
             if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END TYPE')
-            if (is_word(0, 'contains')) call error_here('type-bound procedures are not supported yet')
+            if (is_word(0, 'contains') .and. tk(1) == T_EOS) then
+                p = p + 2
+                call parse_bindings(s)
+                exit
+            end if
             stop_at = block_end()
             if (stop_at == S_END_TYPE) exit
             if (stop_at /= S_NONE) call die(line, col, 'this TYPE has no matching END TYPE', EXIT_SOURCE_ERROR)
@@ -1903,6 +1920,7 @@ contains
                          EXIT_SOURCE_ERROR)
             call add_kid(s, d)
         end do
+        if (block_end() /= S_END_TYPE) call die(line, col, 'this TYPE has no matching END TYPE', EXIT_SOURCE_ERROR)
         if (is_word(0, 'endtype')) then
             p = p + 1
         else
@@ -1914,6 +1932,77 @@ contains
         end if
         call expect_eos()
     end function parse_type_def
+
+    ! The type-bound procedures after CONTAINS in a type definition, up to END TYPE:
+    ! PROCEDURE [, PASS[(arg)] | NOPASS | PUBLIC | PRIVATE | NON_OVERRIDABLE] [::] b [=> p], ...
+    subroutine parse_bindings(t)
+        integer, intent(in) :: t
+        integer :: b, nm, flags, pass_arg
+        character(:), allocatable :: attr
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END TYPE')
+            if (block_end() == S_END_TYPE) exit
+            if (tk(0) /= T_NAME) call error_here('expected a PROCEDURE binding'//found())
+            select case (tx(0))
+            case ('private', 'public')
+                ! The default accessibility of the bindings; not checked yet.
+                p = p + 1
+                call expect_eos()
+                cycle
+            case ('generic')
+                call error_here('GENERIC type-bound procedures are not supported yet')
+            case ('final')
+                call error_here('FINAL procedures are not supported yet')
+            case ('procedure')
+                continue
+            case default
+                call error_here('expected a PROCEDURE binding'//found())
+            end select
+            p = p + 1
+            if (is_op(0, '(')) call error_here('PROCEDURE(interface) bindings (DEFERRED) are not supported yet')
+            flags = 0
+            pass_arg = 0
+            do while (is_op(0, ','))
+                p = p + 1
+                attr = expect_name('a binding attribute')
+                select case (attr)
+                case ('nopass')
+                    flags = 1
+                case ('pass')
+                    if (is_op(0, '(')) then
+                        p = p + 1
+                        pass_arg = new_node(N_NAME, cur_line(), cur_col())
+                        nodes(pass_arg)%name = expect_name('an argument name')
+                        call expect_op(')')
+                    end if
+                case ('public', 'private', 'non_overridable')
+                    continue
+                case ('deferred')
+                    call error_here('DEFERRED bindings are not supported yet')
+                case default
+                    call error_here('the '//upper_kw(attr)//' binding attribute is not supported')
+                end select
+            end do
+            if (is_op(0, '::')) p = p + 1
+            do
+                b = new_node(N_BINDING, cur_line(), cur_col())
+                nodes(b)%name = expect_name('a binding name')
+                nodes(b)%ival = flags
+                nodes(b)%b = pass_arg
+                if (is_op(0, '=>')) then
+                    p = p + 1
+                    nm = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(nm)%name = expect_name('a procedure name')
+                    nodes(b)%a = nm
+                end if
+                call add_kid(t, b)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_eos()
+        end do
+    end subroutine parse_bindings
 
     ! Array constructor after "[" or "(/"; closer is "]" or "/".
     recursive integer function parse_constructor(l, c, closer) result(e)

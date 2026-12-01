@@ -1085,6 +1085,9 @@ contains
         else
             adv = .true.
             if (present(last)) adv = dest_advance .or. .not. last
+            ! Non-advancing output keeps the blanks of trailing X edits, as
+            ! the next output continues from the position reached.
+            if (.not. adv .and. col > rlen) call put('')
             call put_out(dest_unit, rec(1:rlen), adv)
         end if
         rlen = 0

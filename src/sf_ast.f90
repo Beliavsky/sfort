@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -32,11 +32,17 @@ module sf_ast
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
                                   DECL_PUBLIC = 64, DECL_OPTIONAL = 128, DECL_LEN_STAR = 256, &
-                                  DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048
+                                  DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048, &
+                                  DECL_CLASS = 4096
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
+    !   N_BINDING: a type-bound procedure: name = binding, a = N_NAME of the
+    !           procedure (0 for the binding's name), b = N_NAME of the PASS
+    !           argument or 0, ival = 1 for NOPASS.
+    !   N_TYPEDEF kids: N_DECL components, then N_BINDING bindings.
+    !   N_CALL_STMT: a = N_COMPONENT designator for CALL obj%binding(...), else 0.
     !   N_CONTAINS: the internal procedures (N_FUNCTION kids) of a program or
     !           procedure; it is the last kid of its host.
     !   N_CPLX: a COMPLEX literal (a, b): a = real part, b = imaginary part.

@@ -119,9 +119,26 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   and assumed-shape arrays) and function results, PRINT and READ of a
   structure.
 
-Not yet: allocatable and pointer components, type-bound procedures,
-`extends`, parameterized types, defined operators and assignment, input and
-output of whole arrays of structures.
+- ALLOCATABLE array components (`real, allocatable :: x(:)`) and
+  deferred-length CHARACTER components (`character(:), allocatable :: name`).
+  They start unallocated; ALLOCATE, DEALLOCATE, ALLOCATED, assignment with
+  reallocation and MOVE_ALLOC apply. Assigning a structure copies them
+  (keeping the source's allocation status and any undefined elements), a
+  constructor may give or omit them, and they pass through arguments and
+  function results. A structure with such components cannot be an I/O item,
+  as in gfortran.
+- Type-bound procedures: `procedure :: area => circle_area`, with `pass`,
+  `pass(arg)` and `nopass`, called as `x%area()` and `call x%scale(2.0)`,
+  also on array elements and nested components, and from other modules even
+  when the procedure itself is PRIVATE. The passed-object dummy is declared
+  `class(t)`; CLASS is accepted for dummy arguments, and without EXTENDS it
+  means the same as TYPE.
+
+Not yet: ALLOCATABLE array components in arrays of structures, allocatable
+scalar components, pointer components, `extends` and polymorphism, GENERIC
+and FINAL bindings, parameterized types, defined operators and assignment,
+array constructors of structures, input and output of whole arrays of
+structures.
 
 ### Input
 
@@ -241,6 +258,10 @@ one may not.
 - Function types may be given in the FUNCTION statement:
   `type(vec) function add(a, b)`, `character(len=len(s)) function upper(s)`,
   `real(dp) function f(x)`.
+- ALLOCATABLE dummy arrays (`integer, allocatable, intent(inout) :: v(:)`),
+  which may be allocated, reallocated or deallocated by the procedure;
+  `intent(out)` ones are deallocated on entry. The actual argument must be an
+  ALLOCATABLE array. `call move_alloc(from, to)`.
 - Arguments are scalars or assumed-shape arrays (`x(:)`, `a(:, :)`,
   `v(0:)`). Their type and kind must match exactly, as the standard requires.
   Keyword arguments are allowed in calls.

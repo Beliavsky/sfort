@@ -92,6 +92,9 @@ To do:
 - Internal procedures of the main program and of module procedures, with
   host association; TYPE(t) and CHARACTER function prefixes.
 
+- ALLOCATABLE dummy arguments and MOVE_ALLOC; ALLOCATABLE and deferred-length
+  CHARACTER components; type-bound procedures with CLASS(t) dummies.
+
 - IMPLICIT NONE by default, with `--implicit-typing` to allow implicit typing.
 
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
@@ -101,7 +104,8 @@ To do:
 
 ## Later
 
-- Derived types: allocatable components, type-bound procedures, EXTENDS.
+- Derived types: allocatable components in arrays of structures, EXTENDS and
+  polymorphism, GENERIC and FINAL bindings, array constructors of structures.
 - Pointers, BLOCK and ASSOCIATE.
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).

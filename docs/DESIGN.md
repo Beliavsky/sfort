@@ -226,6 +226,24 @@ Structure assignment, constructors and arguments work leaf by leaf; a
 structure argument is passed as its leaves, so array components share storage
 like any array argument.
 
+An ALLOCATABLE array component is a leaf like any other, an allocatable
+hidden array; since leaves of an array of structures are rectangular arrays,
+such components are allowed only in scalar structures for now. A
+deferred-length CHARACTER component is a CHARACTER leaf whose elements keep
+their own lengths, so it works in arrays of structures too; "unallocated"
+is "undefined". Structure assignment copies an allocatable leaf with
+`OP_ASSIGN_ALLOC`, which also copies an unallocated status. An ALLOCATABLE
+dummy argument takes over the actual argument's array descriptor for the call
+(`OP_AMOVE`) and gives it back afterwards, so allocation in the callee is seen
+by the caller; MOVE_ALLOC is the same move.
+
+A type-bound procedure call `obj%b(args)` is rewritten, before the statement
+is compiled, into a call of the bound procedure with `obj` inserted as its
+PASS argument. The procedure is found in the scope where the type was
+defined and called through a hidden alias symbol, so a PRIVATE procedure can
+be bound and called from other modules. Without EXTENDS there is no dynamic
+type, so CLASS(t) dummies are TYPE(t) ones and calls are resolved statically.
+
 ## Characters
 
 A CHARACTER slot holds a string together with its length. A variable of

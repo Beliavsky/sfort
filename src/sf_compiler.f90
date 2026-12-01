@@ -112,6 +112,10 @@ module sf_compiler
         integer :: xrstore = 0
         logical :: recursive = .false.
         integer :: frame = 0
+        ! Dummies that are ALLOCATABLE arrays, and deferred-length CHARACTER.
+        logical, allocatable :: dalloc(:), ddefer(:)
+        ! Dummies as declared that are CLASS(t).
+        logical, allocatable :: oclass(:)
         ! The scope of the body, and for an internal procedure its host (0 for
         ! the main program).
         integer :: body_scope = 0, host = -1
@@ -135,6 +139,8 @@ module sf_compiler
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
         ! A constant slot with the default value, or 0.
         integer :: init_slot = 0
+        ! An ALLOCATABLE array component, or a deferred-length CHARACTER one.
+        logical :: alloc = .false., deferred = .false.
     end type leaf_t
 
     type :: comp_t
@@ -143,11 +149,20 @@ module sf_compiler
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
     end type comp_t
 
+    ! A type-bound procedure: the binding, the procedure's name (looked up in
+    ! the scope of the type's definition), the PASS argument ('' for the first).
+    type :: binding_t
+        character(:), allocatable :: name, proc, pass_arg
+        logical :: nopass = .false.
+    end type binding_t
+
     type :: dtype_t
         character(:), allocatable :: name
         type(comp_t), allocatable :: comps(:)
         type(leaf_t), allocatable :: leaves(:)
         integer :: ncomp = 0, nleaf = 0
+        type(binding_t), allocatable :: binds(:)
+        integer :: nbind = 0, scope = 0
     end type dtype_t
 
     ! A designator of derived type or of a leaf: the hidden variable's path,
@@ -673,6 +688,10 @@ contains
         procs(pid)%dintent = 0
         procs(pid)%dopt = .false.
         procs(pid)%dpres = 0
+        allocate (procs(pid)%dalloc(nd), procs(pid)%ddefer(nd), procs(pid)%oclass(nd))
+        procs(pid)%dalloc = .false.
+        procs(pid)%ddefer = .false.
+        procs(pid)%oclass = .false.
         allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd), ddt(nd))
         ddt = 0
         procs(pid)%dty = TY_NONE
@@ -768,17 +787,26 @@ contains
                     end if
                     if (procs(pid)%dintent(j) == 0) &
                         call error('dummy argument "'//nm//'" of '//what//' needs INTENT(IN), INTENT(OUT) or INTENT(INOUT)')
-                    if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('ALLOCATABLE dummy arguments are not supported yet')
+                    if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                        if (shape == 0 .and. ty /= TY_STR) call error('ALLOCATABLE scalar arguments are not supported yet')
+                        if (shape == 0) call error('ALLOCATABLE CHARACTER scalar arguments are not supported yet')
+                        if (procs(pid)%dopt(j)) call error('OPTIONAL ALLOCATABLE arguments are not supported yet')
+                        if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures cannot be ALLOCATABLE')
+                        procs(pid)%dalloc(j) = .true.
+                    end if
                     if (nodes(e)%a /= 0) call error('a dummy argument cannot have an initializer')
                     if (procs(pid)%dty(j) /= TY_NONE) call error('"'//nm//'" is already declared')
                     procs(pid)%dty(j) = ty
                     ddt(j) = sdt
+                    procs(pid)%oclass(j) = iand(attrs, DECL_CLASS) /= 0
                     if (sdt /= 0 .and. iand(attrs, DECL_OPTIONAL) /= 0) &
                         call error('OPTIONAL arguments of derived type are not supported yet')
                     if (shape /= 0) then
                         procs(pid)%drank(j) = nkids(shape)
                         do dm = 1, nkids(shape)
                             spec = kid(shape, dm)
+                            if (procs(pid)%dalloc(j) .and. nodes(spec)%a /= 0) &
+                                call error('ALLOCATABLE dummy array "'//nm//'" must have a deferred shape, such as (:)')
                             if (nodes(spec)%kind /= N_RANGE) call assumed_only()
                             if (nodes(spec)%b /= 0 .or. nodes(spec)%c /= 0 .or. nodes(spec)%ival /= 0) call assumed_only()
                             if (nodes(spec)%a /= 0) dlo(dm, j) = const_int(nodes(spec)%a)
@@ -905,7 +933,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nopt(:)
+        logical, allocatable :: nopt(:), nalloc(:), ndefer(:)
         integer(i8), allocatable :: nlo(:, :)
         no = procs(pid)%nd
         procs(pid)%ono = no
@@ -924,7 +952,8 @@ contains
                 ne = ne + dtypes(ddt(j))%nleaf
             end if
         end do
-        allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne))
+        allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
+                  nalloc(ne), ndefer(ne))
         nlo = 1
         k = 0
         do j = 1, no
@@ -936,6 +965,8 @@ contains
                 nrank(k) = procs(pid)%drank(j)
                 nintent(k) = procs(pid)%dintent(j)
                 nopt(k) = procs(pid)%dopt(j)
+                nalloc(k) = procs(pid)%dalloc(j)
+                ndefer(k) = procs(pid)%ddefer(j)
                 nlo(:, k) = dlo(:, j)
             else
                 do m = 1, dtypes(dt)%nleaf
@@ -947,6 +978,8 @@ contains
                     if (nrank(k) > MAX_RANK) call error('argument "'//nname(k)%s//'" would have too many dimensions')
                     nintent(k) = procs(pid)%dintent(j)
                     nopt(k) = .false.
+                    nalloc(k) = dtypes(dt)%leaves(m)%alloc
+                    ndefer(k) = dtypes(dt)%leaves(m)%deferred
                     nlo(1:r, k) = dtypes(dt)%leaves(m)%lo(1:r)
                     nlo(r + 1:nrank(k), k) = dlo(1:procs(pid)%drank(j), j)
                 end do
@@ -961,6 +994,8 @@ contains
         call move_alloc(npres, procs(pid)%dpres)
         call move_alloc(nstore, procs(pid)%dstore)
         call move_alloc(nopt, procs(pid)%dopt)
+        call move_alloc(nalloc, procs(pid)%dalloc)
+        call move_alloc(ndefer, procs(pid)%ddefer)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
     end subroutine expand_dummies
@@ -1055,9 +1090,13 @@ contains
             end if
             syms(id)%intent_in = procs(pid)%dintent(i) == INTENT_IN
             syms(id)%pres = procs(pid)%dpres(i)
-            ! An INTENT(OUT) argument is undefined on entry.
+            syms(id)%is_alloc = procs(pid)%dalloc(i)
+            syms(id)%cdeferred = procs(pid)%ddefer(i)
+            ! An INTENT(OUT) argument is undefined (or unallocated) on entry.
             if (procs(pid)%dintent(i) == INTENT_OUT) then
-                if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dalloc(i)) then
+                    pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%drank(i) == 0) then
                     pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
                 else if (procs(pid)%dopt(i)) then
                     ! Only a present OPTIONAL array can be made undefined.
@@ -1151,11 +1190,18 @@ contains
             st = procs(pid)%rl_store(m)
             if (lf%rank == 0) then
                 id = add_symbol(full, lf%ty, st, .false.)
+                syms(id)%cdeferred = lf%deferred
                 if (lf%init_slot /= 0) then
                     pc = emit(mov_op(lf%ty), st, lf%init_slot, 0, 0, 0, at_line, at_col)
                 else
                     pc = emit(OP_UNDEF, 0, st, bank_of(lf%ty), 0, 0, at_line, at_col)
                 end if
+            else if (lf%alloc) then
+                id = add_symbol(full, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank
+                syms(id)%arr = st
+                syms(id)%is_alloc = .true.
+                pc = emit(OP_AFREE, 0, st, 0, 0, 0, at_line, at_col)
             else
                 id = add_symbol(full, lf%ty, 0, .false.)
                 syms(id)%rank = lf%rank
@@ -1409,6 +1455,11 @@ contains
                                   type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
                 cycle
             end if
+            if (procs(pid)%dalloc(i)) then
+                how(i) = -3
+                vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
+                cycle
+            end if
             if (procs(pid)%drank(i) == 0) then
                 if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
                     call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
@@ -1429,6 +1480,9 @@ contains
                 call pass_absent(pid, i)
             else if (how(i) == -2) then
                 call pass_optional(pid, i, actual(i))
+            else if (how(i) == -3) then
+                call pass_present(pid, i)
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             else
                 call pass_present(pid, i)
                 if (procs(pid)%drank(i) == 0) then
@@ -1445,12 +1499,19 @@ contains
             procs(pid)%pending(procs(pid)%npending) = pc
         end if
         call add_edge(cur_proc, pid)
+        do i = 1, nd
+            if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+        end do
         if (procs(pid)%rty == TY_DT) then
             last_hidden = hidden_struct(procs(pid)%rdt)
             do i = 1, dtypes(procs(pid)%rdt)%nleaf
                 t = lookup(last_hidden//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
-                if (syms(t)%rank == 0) then
+                if (dtypes(procs(pid)%rdt)%leaves(i)%deferred) then
+                    pc = emit(OP_MOVX, syms(t)%slot, procs(pid)%xrl(i), BANK_CHAR, 0, 0, at_line, at_col)
+                else if (syms(t)%rank == 0) then
                     pc = emit(mov_op(syms(t)%ty), syms(t)%slot, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
+                else if (dtypes(procs(pid)%rdt)%leaves(i)%alloc) then
+                    pc = emit(OP_AMOVE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
                 else
                     pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
                 end if
@@ -1465,6 +1526,33 @@ contains
             v = val_t(t, procs(pid)%rty)
         end if
     end function gen_user_call
+
+    ! The array passed to ALLOCATABLE dummy i of pid: an ALLOCATABLE array
+    ! variable (or component) of the same type and rank. Its descriptor is
+    ! moved to the dummy for the call and back afterwards.
+    integer function alloc_actual(k, pid, i, what) result(arr)
+        integer, intent(in) :: k, pid, i
+        character(*), intent(in) :: what
+        integer :: id
+        call locate(k)
+        id = 0
+        if (nodes(k)%kind == N_NAME) id = lookup(nodes(k)%name)
+        if (id == 0) call alloc_error()
+        if (.not. syms(id)%is_alloc .or. syms(id)%rank == 0 .or. syms(id)%proc > 0) call alloc_error()
+        if (syms(id)%ty /= procs(pid)%dty(i)) &
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be '// &
+                       type_name(procs(pid)%dty(i))//', not '//type_name(syms(id)%ty))
+        if (syms(id)%rank /= procs(pid)%drank(i)) &
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be an array of rank '// &
+                       int_str(int(procs(pid)%drank(i), i8)))
+        if (procs(pid)%dintent(i) /= INTENT_IN) call check_not_intent_in(id)
+        arr = syms(id)%arr
+    contains
+        subroutine alloc_error()
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' is ALLOCATABLE, so it must be an '// &
+                       'ALLOCATABLE array variable')
+        end subroutine alloc_error
+    end function alloc_actual
 
     ! An absent OPTIONAL argument: its presence flag is false and the dummy
     ! is undefined (a scalar) or unallocated (an array).
@@ -2326,7 +2414,8 @@ contains
                     call error('"'//nodes(s)%name//'" is a function; use it in an expression, not with CALL')
                 call gen_sub_call(s, syms(id)%proc)
             else
-                if (in_pure()) call error('"'//nodes(s)%name//'" is not pure, so '//unit_name()//' cannot call it')
+                if (in_pure() .and. nodes(s)%name /= 'move_alloc') &
+                    call error('"'//nodes(s)%name//'" is not pure, so '//unit_name()//' cannot call it')
                 call gen_call_stmt(s)
             end if
         case (N_RETURN)
@@ -2480,6 +2569,7 @@ contains
         integer, intent(in) :: n
         integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
+        logical :: is_alloc, deferred
         type(dtype_t), allocatable :: tmp(:)
         character(:), allocatable :: cname
         call locate(n)
@@ -2493,27 +2583,37 @@ contains
         ndtypes = ndtypes + 1
         dt = ndtypes
         dtypes(dt)%name = nodes(n)%name
-        allocate (dtypes(dt)%comps(8), dtypes(dt)%leaves(16))
+        dtypes(dt)%scope = cur_scope
+        allocate (dtypes(dt)%comps(8), dtypes(dt)%leaves(16), dtypes(dt)%binds(max(nkids(n), 1)))
         do i = 1, nkids(n)
             d = kid(n, i)
             call locate(d)
+            if (nodes(d)%kind == N_BINDING) then
+                call add_binding(dt, d)
+                cycle
+            end if
             attrs = int(nodes(d)%ival)
-            if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('ALLOCATABLE components are not supported yet')
+            is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
             if (iand(attrs, DECL_PARAMETER) /= 0) call error('a component cannot be a PARAMETER')
             if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_OPTIONAL) /= 0) &
                 call error('INTENT and OPTIONAL are only for dummy arguments')
             if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) /= 0) call error('PUBLIC and PRIVATE components are not supported yet')
             cdt = 0
             clen = -1
+            deferred = .false.
             if (nodes(d)%op == BASE_DERIVED) then
                 if (nodes(d)%name == nodes(n)%name) &
                     call error('a type cannot contain a component of its own type (that needs pointers)')
                 cdt = find_type(nodes(d)%name)
                 if (cdt == dt) call error('a type cannot contain a component of its own type')
+                if (is_alloc) call error('ALLOCATABLE components of derived type are not supported yet')
                 ty = TY_DT
             else
                 ty = base_type(nodes(d)%op, nodes(d)%a)
-                if (ty == TY_STR) then
+                if (ty == TY_STR .and. iand(attrs, DECL_LEN_COLON) /= 0) then
+                    if (.not. is_alloc) call error('a CHARACTER component of deferred length (len=:) must be ALLOCATABLE')
+                    deferred = .true.
+                else if (ty == TY_STR) then
                     if (iand(attrs, DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &
                         call error('a CHARACTER component must have a constant length')
                     clen = 1
@@ -2537,16 +2637,24 @@ contains
                 ndef = 0
                 if (shape /= 0) then
                     call constant_shape(shape, cname, lo, ext, ndef)
-                    if (ndef > 0) call error('component "'//cname//'" needs constant bounds')
+                    if (is_alloc .and. ndef /= nkids(shape)) &
+                        call error('ALLOCATABLE component "'//cname//'" must have a deferred shape, such as (:)')
+                    if (.not. is_alloc .and. ndef > 0) call error('component "'//cname//'" needs constant bounds')
+                    if (deferred) call error('arrays of deferred-length CHARACTER components are not supported yet')
+                else if (is_alloc .and. .not. deferred) then
+                    call error('ALLOCATABLE scalar components are not supported yet; "'//cname// &
+                               '" needs a shape such as (:)')
                 end if
                 slot = 0
                 if (nodes(e)%a /= 0) then
+                    if (is_alloc) call error('an ALLOCATABLE component cannot have a default value')
                     if (cdt /= 0) call error('a default value for a derived-type component is not supported yet')
                     if (rank_of(nodes(e)%a) > 0) call error('the default value of a component must be a scalar')
                     slot = const_value(nodes(e)%a, ty, cname)
                     if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, clen)
                 end if
-                call add_component(dt, cname, ty, cdt, nkids_or_zero(shape), lo, ext, clen, slot)
+                call add_component(dt, cname, ty, cdt, nkids_or_zero(shape), lo, ext, clen, slot, &
+                                   is_alloc .and. .not. deferred, deferred)
             end do
         end do
         call locate(n)
@@ -2564,8 +2672,146 @@ contains
         end function nkids_or_zero
     end subroutine compile_typedef
 
-    subroutine add_component(dt, cname, ty, cdt, crank, lo, ext, clen, init_slot)
+    subroutine add_binding(dt, d)
+        integer, intent(in) :: dt, d
+        integer :: k
+        do k = 1, dtypes(dt)%nbind
+            if (dtypes(dt)%binds(k)%name == nodes(d)%name) call error('binding "'//nodes(d)%name//'" is given twice')
+        end do
+        do k = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(k)%name == nodes(d)%name) &
+                call error('"'//nodes(d)%name//'" is both a component and a binding of '//dt_name(dt))
+        end do
+        dtypes(dt)%nbind = dtypes(dt)%nbind + 1
+        k = dtypes(dt)%nbind
+        dtypes(dt)%binds(k)%name = nodes(d)%name
+        dtypes(dt)%binds(k)%proc = nodes(d)%name
+        if (nodes(d)%a /= 0) dtypes(dt)%binds(k)%proc = nodes(nodes(d)%a)%name
+        dtypes(dt)%binds(k)%pass_arg = ''
+        if (nodes(d)%b /= 0) dtypes(dt)%binds(k)%pass_arg = nodes(nodes(d)%b)%name
+        dtypes(dt)%binds(k)%nopass = nodes(d)%ival == 1
+    end subroutine add_binding
+
+    integer function find_binding(dt, name) result(k)
+        integer, intent(in) :: dt
+        character(*), intent(in) :: name
+        do k = 1, dtypes(dt)%nbind
+            if (dtypes(dt)%binds(k)%name == name) return
+        end do
+        k = 0
+    end function find_binding
+
+    ! obj%b(args), with b a binding of obj's type, becomes a call of the bound
+    ! procedure with obj as its PASS argument. The procedure is called through
+    ! a hidden alias, since it may be PRIVATE to its module. n is rewritten in
+    ! place (as an N_CALL, or for CALL obj%b an N_CALL_STMT); obj is the
+    ! N_COMPONENT's parent designator.
+    recursive subroutine rewrite_binding_call(n, comp, stmt)
+        integer, intent(in) :: n, comp
+        logical, intent(in) :: stmt
+        type(sref_t) :: parent
+        logical :: found
+        integer :: dt, b, id, pid, aid, sc, j, i, npos, kw, obj
+        integer, allocatable :: args(:)
+        character(:), allocatable :: alias
+        call resolve(nodes(comp)%a, parent, found)
+        dt = parent%dt
+        b = find_binding(dt, nodes(comp)%name)
+        call locate(comp)
+        if (struct_rank(parent) > 0) &
+            call error('type-bound procedures of arrays of objects are not supported yet; call it for each element')
+        id = find_in_scope(dtypes(dt)%scope, dtypes(dt)%binds(b)%proc)
+        pid = 0
+        if (id > 0) pid = syms(id)%proc
+        if (pid == 0) call error('procedure "'//dtypes(dt)%binds(b)%proc//'", bound to "'//nodes(comp)%name// &
+                                 '" of '//dt_name(dt)//', is not a procedure of the module that defines the type')
+        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
+        if (find_in_scope(cur_scope, alias) == 0) then
+            aid = add_symbol(alias, syms(id)%ty, 0, .false.)
+            sc = syms(aid)%scope
+            syms(aid) = syms(id)
+            syms(aid)%name = alias
+            syms(aid)%scope = sc
+            syms(aid)%access = 0
+        end if
+        obj = nodes(comp)%a
+        allocate (args(nkids(comp)))
+        do i = 1, nkids(comp)
+            args(i) = kid(comp, i)
+        end do
+        nodes(n)%name = alias
+        nodes(n)%a = 0
+        nodes(n)%nk = 0
+        if (dtypes(dt)%binds(b)%nopass) then
+            do i = 1, size(args)
+                call add_kid(n, args(i))
+            end do
+            return
+        end if
+        ! The PASS argument: the first dummy, or the one named.
+        j = 1
+        if (len(dtypes(dt)%binds(b)%pass_arg) > 0) then
+            j = 0
+            do i = 1, procs(pid)%ono
+                if (procs(pid)%oname(i)%s == dtypes(dt)%binds(b)%pass_arg) j = i
+            end do
+            if (j == 0) call error('"'//procs(pid)%name//'" has no argument "'//dtypes(dt)%binds(b)%pass_arg// &
+                                   '" to pass the object to')
+        end if
+        if (procs(pid)%ono < j) call error('procedure "'//procs(pid)%name//'", bound to "'//nodes(comp)%name// &
+                                           '", needs an argument for the object, or NOPASS')
+        if (procs(pid)%odt(j) /= dt .or. procs(pid)%orank(j) /= 0) &
+            call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                       '" must be a scalar of '//dt_name(dt))
+        if (.not. procs(pid)%oclass(j)) &
+            call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                       '" must be declared CLASS('//dtypes(dt)%name//'), not TYPE('//dtypes(dt)%name//')')
+        npos = 0
+        do i = 1, size(args)
+            if (nodes(args(i))%kind == N_KWARG) exit
+            npos = npos + 1
+        end do
+        if (npos >= j - 1) then
+            do i = 1, j - 1
+                call add_kid(n, args(i))
+            end do
+            call add_kid(n, obj)
+            do i = j, size(args)
+                call add_kid(n, args(i))
+            end do
+        else
+            do i = 1, size(args)
+                call add_kid(n, args(i))
+            end do
+            kw = new_node(N_KWARG, nodes(comp)%line, nodes(comp)%col)
+            nodes(kw)%name = procs(pid)%oname(j)%s
+            nodes(kw)%a = obj
+            call add_kid(n, kw)
+        end if
+        if (stmt .and. .not. procs(pid)%is_sub) &
+            call error('"'//nodes(comp)%name//'" is a function binding; use it in an expression, not with CALL')
+    end subroutine rewrite_binding_call
+
+    ! Whether N_COMPONENT n names a binding (not a component) of its parent's type.
+    recursive logical function is_binding_ref(n) result(yes)
+        integer, intent(in) :: n
+        type(sref_t) :: parent
+        logical :: found
+        integer :: k
+        yes = .false.
+        if (nodes(n)%kind /= N_COMPONENT) return
+        if (nodes(n)%c /= 0) return
+        call resolve(nodes(n)%a, parent, found)
+        if (.not. found .or. parent%dt == 0) return
+        do k = 1, dtypes(parent%dt)%ncomp
+            if (dtypes(parent%dt)%comps(k)%name == nodes(n)%name) return
+        end do
+        yes = find_binding(parent%dt, nodes(n)%name) > 0
+    end function is_binding_ref
+
+    subroutine add_component(dt, cname, ty, cdt, crank, lo, ext, clen, init_slot, alloc, deferred)
         integer, intent(in) :: dt, ty, cdt, crank, clen, init_slot
+        logical, intent(in) :: alloc, deferred
         character(*), intent(in) :: cname
         integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
         type(comp_t), allocatable :: ctmp(:)
@@ -2594,10 +2840,16 @@ contains
             lf%lo = lo
             lf%ext = ext
             lf%init_slot = init_slot
+            lf%alloc = alloc
+            lf%deferred = deferred
+            if (deferred) lf%clen = -1
             call push_leaf_def(dt, lf)
         else
             do m = 1, dtypes(cdt)%nleaf
                 lf = dtypes(cdt)%leaves(m)
+                if (lf%alloc .and. crank > 0) &
+                    call error('array component "'//cname//'" of '//dt_name(cdt)//', which has ALLOCATABLE '// &
+                               'components, is not supported yet')
                 r = lf%rank
                 if (r + crank > MAX_RANK) call error('component "'//cname//'" has too many dimensions')
                 lf%path = cname//'%'//dtypes(cdt)%leaves(m)%path
@@ -2632,6 +2884,13 @@ contains
         dt = find_type(nodes(s)%name)
         attrs = int(nodes(s)%ival)
         if (iand(attrs, DECL_PARAMETER) /= 0) call error('PARAMETERs of derived type are not supported yet')
+        if (iand(attrs, DECL_CLASS) /= 0) then
+            do i = 1, nkids(s)
+                if (.not. is_dummy_or_result(nodes(kid(s, i))%name)) &
+                    call error_at(kid(s, i), 'CLASS is supported only for dummy arguments yet; declare "'// &
+                                  nodes(kid(s, i))%name//'" with TYPE')
+            end do
+        end if
         do i = 1, nkids(s)
             e = kid(s, i)
             call locate(e)
@@ -2693,6 +2952,27 @@ contains
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), n
         total = lf%rank + r
         if (total > MAX_RANK) call error('"'//full//'" would have more than 15 dimensions')
+        if (lf%alloc .and. r > 0) &
+            call error('arrays of a derived type with ALLOCATABLE array components are not supported yet')
+        if (lf%alloc) then
+            arr = new_array(full, lf%rank)
+            call set_array_type(arr, lf%ty)
+            if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
+            prog%arrays(arr)%is_allocatable = .true.
+            if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+            id = add_symbol(full, lf%ty, 0, .false.)
+            syms(id)%rank = lf%rank
+            syms(id)%arr = arr
+            syms(id)%is_alloc = .true.
+            return
+        end if
+        if (total == 0 .and. lf%deferred) then
+            slot = new_slot(BANK_CHAR, full, .false., sval='')
+            if (.not. static_decl) pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, 0, 0, at_line, at_col)
+            id = add_symbol(full, lf%ty, slot, .false.)
+            syms(id)%cdeferred = .true.
+            return
+        end if
         if (total == 0) then
             if (lf%ty == TY_STR) then
                 slot = new_slot(BANK_CHAR, full, .false., sval=repeat(' ', max(lf%clen, 0)))
@@ -2913,13 +3193,29 @@ contains
     ! to leaf variables; references to whole structures are left as they are.
     recursive subroutine canon_tree(n)
         integer, intent(in) :: n
-        integer :: i, k, r
+        integer :: i, k, r, comp
         if (n == 0) return
+        if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a /= 0) then
+            comp = nodes(n)%a
+            call canon_tree(nodes(comp)%a)
+            if (.not. is_binding_ref(comp)) &
+                call error_at(comp, '"'//nodes(comp)%name//'" is not a type-bound procedure of the object')
+            call rewrite_binding_call(n, comp, .true.)
+        else if (is_binding_ref(n)) then
+            comp = new_node(N_COMPONENT, nodes(n)%line, nodes(n)%col)
+            nodes(comp) = nodes(n)
+            nodes(n)%kind = N_CALL
+            call rewrite_binding_call(n, comp, .false.)
+        end if
         if (nodes(n)%kind == N_COMPONENT) then
             if (nodes(n)%c /= 0) return
             call canon_tree(nodes(n)%a)
+            ! Subscripts may themselves be components: a%x(a%n).
             do i = 1, nkids(n)
-                call canon_tree(kid(n, i))
+                k = kid(n, i)
+                call canon_tree(k)
+                r = canon_leaf(k)
+                nodes(n)%kids(i) = r
             end do
             return
         end if
@@ -3086,8 +3382,13 @@ contains
                     sub%substring = 0
                     v = actual(c)
                     if (v == 0) then
-                        ! The default value of each leaf of the component.
+                        ! The default value of each leaf of the component; an
+                        ! omitted ALLOCATABLE component is unallocated.
                         do m = dtypes(dt)%comps(c)%leaf0, dtypes(dt)%comps(c)%leaf0 + dtypes(dt)%comps(c)%nleaf - 1
+                            if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%deferred) then
+                                call clear_leaf(leaf_node(tr, m), dtypes(dt)%leaves(m))
+                                cycle
+                            end if
                             if (dtypes(dt)%leaves(m)%init_slot == 0) &
                                 call error_at(src, 'component "'//dtypes(dt)%comps(c)%name//'" of '//dt_name(dt)// &
                                               ' has no default value, so the constructor must give it')
@@ -3105,16 +3406,52 @@ contains
                 ! A function result: copied into a hidden variable, then assigned.
                 call struct_ref(src, sr)
                 do m = 1, dtypes(dt)%nleaf
-                    call emit_assignment(leaf_node(tr, m), leaf_node(sr, m))
+                    call assign_leaf(leaf_node(tr, m), leaf_node(sr, m), dtypes(dt)%leaves(m))
                 end do
                 return
             end if
         end if
         call resolve(src, sr, found)
         do m = 1, dtypes(dt)%nleaf
-            call emit_assignment(leaf_node(tr, m), leaf_node(sr, m))
+            call assign_leaf(leaf_node(tr, m), leaf_node(sr, m), dtypes(dt)%leaves(m))
         end do
     end subroutine assign_struct
+
+    ! Assign one leaf of a structure. An ALLOCATABLE component takes the
+    ! allocation status of the source (and a deferred-length one its length).
+    recursive subroutine assign_leaf(t, v, lf)
+        integer, intent(in) :: t, v
+        type(leaf_t), intent(in) :: lf
+        integer :: pc, it, iv
+        if ((lf%alloc .or. lf%deferred) .and. nodes(t)%kind == N_NAME .and. nodes(v)%kind == N_NAME) then
+            it = lookup(nodes(t)%name)
+            iv = lookup(nodes(v)%name)
+            call locate(t)
+            call check_not_intent_in(it)
+            if (lf%alloc) then
+                pc = emit(OP_ASSIGN_ALLOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_MOVX, syms(it)%slot, syms(iv)%slot, BANK_CHAR, 0, 0, at_line, at_col)
+            end if
+            return
+        end if
+        call emit_assignment(t, v)
+    end subroutine assign_leaf
+
+    ! An omitted ALLOCATABLE component of a constructor: unallocated, or for
+    ! deferred-length CHARACTER undefined.
+    subroutine clear_leaf(t, lf)
+        integer, intent(in) :: t
+        type(leaf_t), intent(in) :: lf
+        integer :: pc, it
+        it = lookup(nodes(t)%name)
+        if (it == 0 .or. nodes(t)%kind /= N_NAME) call error_at(t, 'internal error: unexpected component reference')
+        if (lf%alloc) then
+            pc = emit(OP_AFREE, 0, syms(it)%arr, 0, 0, 0, at_line, at_col)
+        else
+            pc = emit(OP_UNDEF, 0, syms(it)%slot, BANK_CHAR, 0, 0, at_line, at_col)
+        end if
+    end subroutine clear_leaf
 
     ! A reference to the default value of leaf lf, as a hidden named constant.
     function constant_node(lf) result(e)
@@ -3155,6 +3492,11 @@ contains
         end if
         if (struct_rank(sr) > 0) call error_at(n, 'an array of derived type cannot be an input or output item yet; '// &
                                                'use its elements in a DO loop')
+        do m = 1, dtypes(sr%dt)%nleaf
+            if (dtypes(sr%dt)%leaves(m)%alloc .or. dtypes(sr%dt)%leaves(m)%deferred) &
+                call error_at(n, 'a structure with ALLOCATABLE components cannot be an input or output item; '// &
+                              'use its components')
+        end do
         call struct_items_ref(sr, reading)
         if (m < 0 .or. e < 0) continue
     end subroutine struct_items
@@ -3383,6 +3725,12 @@ contains
                                ', not '//type_name(syms(lookup(nodes(k)%name))%ty))
                 cycle
             end if
+            if (procs(pid)%dalloc(i)) then
+                how(i) = 5
+                target(i) = alloc_actual(k, pid, i, 'subroutine "'//sname//'"')
+                vals(i) = val_t(target(i), procs(pid)%dty(i))
+                cycle
+            end if
             if (procs(pid)%dintent(i) == INTENT_IN) then
                 if (procs(pid)%drank(i) == 0) then
                     if (rank_of(k) > 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
@@ -3476,6 +3824,8 @@ contains
                     pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
+            case (5)
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
@@ -3499,6 +3849,8 @@ contains
                 pc = emit(OP_UNBIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 call emit_section(target(i), ss(i))
                 pc = emit(OP_SEC_SETX, 0, vals(i)%slot, 0, 0, 0, at_line, at_col)
+            case (5)
+                pc = emit(OP_AMOVE, target(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
             end select
         end do
     contains
@@ -3530,6 +3882,31 @@ contains
         end if
     end subroutine check_not_intent_in
 
+    ! MOVE_ALLOC(FROM, TO): TO takes over the allocation of FROM, which becomes
+    ! unallocated.
+    subroutine gen_move_alloc(s)
+        integer, intent(in) :: s
+        integer :: actual(2), ids(2), j, pc
+        character(len=4) :: dn(2)
+        dn = ['from', 'to  ']
+        call match_args(s, dn, actual)
+        do j = 1, 2
+            if (actual(j) == 0) call error_at(s, 'MOVE_ALLOC requires the '//upper(trim(dn(j)))//' argument')
+            call locate(actual(j))
+            ids(j) = 0
+            if (nodes(actual(j))%kind == N_NAME) ids(j) = lookup(nodes(actual(j))%name)
+            if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be an '// &
+                                        'ALLOCATABLE array')
+            if (.not. syms(ids(j))%is_alloc .or. syms(ids(j))%rank == 0) &
+                call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be an ALLOCATABLE array')
+            call check_not_intent_in(ids(j))
+        end do
+        if (syms(ids(1))%ty /= syms(ids(2))%ty .or. syms(ids(1))%rank /= syms(ids(2))%rank) &
+            call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
+        call locate(s)
+        pc = emit(OP_AMOVE, syms(ids(2))%arr, syms(ids(1))%arr, 0, 0, 0, at_line, at_col)
+    end subroutine gen_move_alloc
+
     ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by
     ! position or keyword; each present argument is a variable the call sets.
     recursive subroutine gen_call_stmt(s)
@@ -3540,6 +3917,10 @@ contains
         character(len=10) :: dummies(3)
         integer :: ndummy, nrequired
         name = nodes(s)%name
+        if (name == 'move_alloc') then
+            call gen_move_alloc(s)
+            return
+        end if
         select case (name)
         case ('random_number')
             dummies(1) = 'harvest'; ndummy = 1; nrequired = 1
@@ -6087,6 +6468,15 @@ contains
                 pc = emit(OP_ALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
             else
                 if (nodes(k)%kind /= N_NAME) call error('DEALLOCATE takes array names, without subscripts')
+                id = lookup(nodes(k)%name)
+                if (id > 0) then
+                    if (syms(id)%rank == 0 .and. syms(id)%cdeferred .and. syms(id)%proc == 0) then
+                        ! A deferred-length CHARACTER scalar becomes unallocated.
+                        call check_not_intent_in(id)
+                        pc = emit(OP_UNDEF, 0, syms(id)%slot, BANK_CHAR, 0, 0, at_line, at_col)
+                        cycle
+                    end if
+                end if
                 id = alloc_target(k)
                 if (syms(id)%ty == TY_DT) then
                     do dm = 1, dtypes(syms(id)%dt)%nleaf
@@ -6173,6 +6563,11 @@ contains
             if (nodes(actual(1))%kind /= N_NAME) call error('the argument of ALLOCATED must be the name of an array')
             id = lookup(nodes(actual(1))%name)
             if (id == 0) call error('"'//nodes(actual(1))%name//'" is not declared')
+            if (syms(id)%rank == 0 .and. syms(id)%cdeferred) then
+                v = temp(TY_L)
+                pc = emit(OP_CDEFINED, v%slot, syms(id)%slot, 0, 0, 0, at_line, at_col)
+                return
+            end if
             if (.not. syms(id)%is_alloc) call error('"'//nodes(actual(1))%name//'" is not an ALLOCATABLE array')
             if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
             v = temp(TY_L)
