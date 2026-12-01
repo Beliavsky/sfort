@@ -649,7 +649,7 @@ contains
                                 'constructs')
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
-        if (is_op(1, '=')) then
+        if (is_op(1, '=') .or. is_op(1, '=>')) then
             s = parse_assignment()
             return
         end if
@@ -665,7 +665,7 @@ contains
                     exit
                 end if
             end do
-            if (is_op(j, '=')) then
+            if (is_op(j, '=') .or. is_op(j, '=>')) then
                 s = parse_assignment()
                 return
             end if
@@ -767,7 +767,7 @@ contains
         case ('open', 'close', 'inquire', 'rewind', 'backspace', 'endfile', 'flush')
             s = parse_io_control(kw)
         case ('dimension', 'allocatable', 'parameter', 'save', 'intrinsic', 'target', 'optional', 'intent', &
-              'external')
+              'external', 'pointer')
             s = parse_attr_stmt(kw)
         case ('data')
             s = parse_data()
@@ -777,6 +777,12 @@ contains
             call error_here('abstract interfaces are not supported yet')
         case ('goto', 'go')
             s = parse_goto()
+        case ('nullify')
+            p = p + 1
+            s = new_node(N_NULLIFY, line, col)
+            call expect_op('(')
+            call parse_args(s)
+            call expect_eos()
         case ('block')
             if (tk(1) /= T_EOS) call error_here('expected the end of the statement after BLOCK')
             s = parse_block_construct(cname)
@@ -787,7 +793,7 @@ contains
         case ('contains', &
               'forall', 'format', &
               'common', 'equivalence', &
-              'nullify', 'namelist', 'entry')
+              'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case default
             call error_here('unrecognized statement "'//kw//'"')
@@ -1044,6 +1050,18 @@ contains
             target = new_node(N_NAME, line, col)
             nodes(target)%name = tx(0)
             p = p + 1
+        end if
+        if (is_op(0, '=>')) then
+            ! Pointer assignment.
+            p = p + 1
+            if (nodes(target)%kind == N_CALL) &
+                call error_here('pointer assignment with bounds, as in p(1:n) => t, is not supported yet')
+            value = parse_expr()
+            call expect_eos()
+            s = new_node(N_PTR_ASSIGN, line, col)
+            nodes(s)%a = target
+            nodes(s)%b = value
+            return
         end if
         call expect_op('=')
         value = parse_expr()
@@ -1325,7 +1343,7 @@ contains
             e = new_node(N_ENTITY, cur_line(), cur_col())
             nodes(e)%name = expect_name('a name')
             if (is_op(0, '(')) then
-                if (kw /= 'dimension' .and. kw /= 'allocatable' .and. kw /= 'target') &
+                if (kw /= 'dimension' .and. kw /= 'allocatable' .and. kw /= 'target' .and. kw /= 'pointer') &
                     call error_here('a shape is not allowed in a '//upper_kw(kw)//' statement')
                 sh = parse_shape()
                 nodes(e)%b = sh
@@ -1429,6 +1447,10 @@ contains
                     if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
                 case ('target')
                     if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_TARGET, i8))
+                case ('pointer')
+                    if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_POINTER, i8))
                 case ('save')
                     nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
                 case ('optional')
@@ -1632,7 +1654,7 @@ contains
                 if (dims /= 0) call error_here('DIMENSION is given twice')
                 dims = parse_shape()
             case ('target')
-                continue          ! there are no pointers yet, so TARGET has no effect
+                attrs = ior(attrs, DECL_TARGET)
             case ('optional')
                 attrs = ior(attrs, DECL_OPTIONAL)
             case ('protected')
@@ -1664,7 +1686,7 @@ contains
                 if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) /= 0) call error_here('PUBLIC or PRIVATE is given twice')
                 attrs = ior(attrs, DECL_PUBLIC)
             case ('pointer')
-                call error_here('pointers are not supported yet')
+                attrs = ior(attrs, DECL_POINTER)
             case ('external')
                 attrs = ior(attrs, DECL_EXTERNAL)
             case default
@@ -1691,8 +1713,18 @@ contains
             end if
             if (is_op(0, '*')) call error_here('a length for one entity, as in "name*n", is not supported; '// &
                                                'give the length in the type, as in character(len=n)')
-            if (is_op(0, '=')) then
+            if (is_op(0, '=>')) then
                 if (.not. has_colons) call error_here('an initializer requires "::" in the declaration')
+                if (iand(attrs, DECL_POINTER) == 0) call error_here('only a POINTER can be initialized with =>')
+                p = p + 1
+                init = parse_expr()
+                if (nodes(init)%kind /= N_CALL .or. nodes(init)%name /= 'null' .or. nkids(init) /= 0) &
+                    call error_here('initializing a pointer with a target is not supported yet; use => null()')
+                nodes(e)%a = init
+                nodes(e)%ival = 1
+            else if (is_op(0, '=')) then
+                if (.not. has_colons) call error_here('an initializer requires "::" in the declaration')
+                if (iand(attrs, DECL_POINTER) /= 0) call error_here('a pointer is initialized with "=> null()"')
                 p = p + 1
                 init = parse_expr()
                 nodes(e)%a = init

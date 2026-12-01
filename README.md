@@ -165,10 +165,36 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   means the same as TYPE.
 
 Not yet: ALLOCATABLE array components in arrays of structures, allocatable
-scalar components, pointer components, `extends` and polymorphism, GENERIC
+scalar components, `extends` and polymorphism, GENERIC
 and FINAL bindings, parameterized types,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
+
+### Pointers
+
+- Pointers to scalars and arrays of intrinsic types: `real, pointer ::
+  p(:)`, `p => a` (a TARGET or another pointer), `p => a(2:5)` and other
+  contiguous sections (`m(:, j)`), `s => x`, `s => a(i)`, `p => null()`,
+  `nullify`, `allocate (p(n))`, `allocate (s)`, `deallocate`,
+  `associated (p)` and `associated (p, target)`, and `=> null()`
+  initialization. A pointer is then used like the variable it points to.
+- Pointer components of intrinsic types (`real, pointer :: data(:) =>
+  null()`), copied by association when a structure is assigned, and
+  pointer dummy arguments.
+- Pointers to derived types, for linked lists and trees: `type(node),
+  pointer :: next => null()` components (also of the type being defined),
+  `allocate (p)`, `p => p%next`, `p%next%value`, `associated`, pointer
+  dummies, recursion over trees, and objects passed to ordinary dummies of
+  the type or copied with `=`.
+- As in gfortran, a target needs the TARGET attribute, and pointers and
+  targets must agree in type and rank. Using a disassociated pointer is
+  reported at run time.
+
+Not yet: pointers to non-contiguous sections (with strides), bounds
+remapping (`p(1:n) => t`), pointer function results, pointers to
+derived-type variables (only to objects allocated through pointers), arrays
+of pointers to derived types, procedure pointers. DEALLOCATE of an object
+of derived type does not free its memory.
 
 ### Input
 

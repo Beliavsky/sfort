@@ -48,11 +48,12 @@ module sf_vm
 
     type(arr_t), allocatable, target :: arrs(:)
 
-    integer(i8), allocatable :: ib(:)
-    real(dp), allocatable :: rb(:)
-    logical, allocatable :: lb(:)
-    type(string_t), allocatable :: cb(:)
-    complex(dp), allocatable :: zb(:)
+    ! The banks are targets: a scalar pointer refers to a slot.
+    integer(i8), allocatable, target :: ib(:)
+    real(dp), allocatable, target :: rb(:)
+    logical, allocatable, target :: lb(:)
+    type(string_t), allocatable, target :: cb(:)
+    complex(dp), allocatable, target :: zb(:)
     logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:), zdf(:)
 
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
@@ -434,6 +435,12 @@ contains
                 call rebound(d, k)
             case (OP_IORAISE)
                 call fail(rd_msg)
+            case (OP_PNULLIFY)
+                call reset_entry(a)
+            case (OP_PASSOC:OP_PASSOC_TEST, OP_PDEALLOC)
+                call pointer_op(op, d, a, b, c, k)
+            case (OP_HEAP_GROW)
+                call heap_grow(a, geti(b))
             case (OP_ASSIGN_ALLOC)
                 call assign_alloc(d, a)
             case (OP_CDEFINED)
@@ -1141,6 +1148,274 @@ contains
         arrs(a)%ndef = 0
     end subroutine take
 
+    ! ------------------------------------------------------------ pointers
+    subroutine pointer_op(op, d, a, b, c, k)
+        !GCC$ ATTRIBUTES NOINLINE :: pointer_op
+        integer, intent(in) :: op, d, a, b, c, k
+        integer(i8) :: off, n, last, pos(MAX_RANK), ext(MAX_RANK)
+        integer :: dm, r
+        logical :: yes
+        select case (op)
+        case (OP_PASSOC)
+            ! d => a (an array, or a pointer whose association d takes)
+            if (d == a) return
+            if (.not. arrs(a)%alloc) then
+                call reset_entry(d)
+                return
+            end if
+            call untrack(a)
+            call reset_entry(d)
+            arrs(d)%iv => arrs(a)%iv
+            arrs(d)%rv => arrs(a)%rv
+            arrs(d)%lv => arrs(a)%lv
+            arrs(d)%sv => arrs(a)%sv
+            arrs(d)%zv => arrs(a)%zv
+            arrs(d)%clen = arrs(a)%clen
+            arrs(d)%n = arrs(a)%n
+            arrs(d)%ndef = arrs(a)%n
+            r = arrs(d)%rank
+            arrs(d)%lo(1:r) = arrs(a)%lo(1:r)
+            arrs(d)%ext(1:r) = arrs(a)%ext(1:r)
+            arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
+            arrs(d)%owner = .false.
+            arrs(d)%alloc = .true.
+        case (OP_PASSOC_SLOT)
+            ! d => the variable in slot a of bank b
+            call reset_entry(d)
+            select case (b)
+            case (BANK_INT); arrs(d)%iv => ib(a:a); idf(a) = .true.
+            case (BANK_REAL); arrs(d)%rv => rb(a:a); rdf(a) = .true.
+            case (BANK_COMPLEX); arrs(d)%zv => zb(a:a); zdf(a) = .true.
+            case (BANK_CHAR); arrs(d)%sv => cb(a:a); cdf(a) = .true.
+            case default; arrs(d)%lv => lb(a:a); ldf(a) = .true.
+            end select
+            call one_element(d)
+        case (OP_PASSOC_ELEM)
+            ! d => element ib(b) (0-based) of array a
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call untrack(a)
+            off = geti(b) + 1
+            call reset_entry(d)
+            call slice(d, a, off, off)
+            call one_element(d)
+        case (OP_PASSOC_SEC)
+            ! d => the current section, which must be contiguous
+            if (.not. arrs(sec_arr)%alloc) call not_allocated(sec_arr)
+            n = sec_size()
+            call reset_entry(d)
+            if (n == 0) then
+                call fail('a pointer to an empty section is not supported yet')
+            end if
+            do dm = 1, arrs(sec_arr)%rank
+                if (sec_kind(dm) == 3) call fail('a pointer to a section with a vector subscript is not allowed')
+            end do
+            pos = 0
+            off = sec_offset(pos) + 1
+            do dm = 1, arrs(sec_arr)%rank
+                pos(dm) = sec_cnt(dm) - 1
+            end do
+            last = sec_offset(pos) + 1
+            if (last - off + 1 /= n) call fail('a pointer to a section that is not contiguous (with strides) '// &
+                                               'is not supported yet')
+            call untrack(sec_arr)
+            call slice(d, sec_arr, off, last)
+            ext = sec_shape()
+            r = arrs(d)%rank
+            n = 1
+            do dm = 1, r
+                arrs(d)%lo(dm) = 1
+                arrs(d)%ext(dm) = ext(dm)
+                arrs(d)%mult(dm) = n
+                n = n*ext(dm)
+            end do
+            arrs(d)%n = n
+            arrs(d)%ndef = n
+            arrs(d)%alloc = .true.
+        case (OP_PASSOC_TEST)
+            ! d = ASSOCIATED(pointer a, target): k = 1 an array or pointer b,
+            ! 2 the slot b of bank c, 3 element ib(c) of array b
+            yes = arrs(a)%alloc
+            if (yes) then
+                select case (k)
+                case (1)
+                    yes = arrs(b)%alloc .and. arrs(b)%n == arrs(a)%n .and. arrs(a)%n > 0
+                    if (yes) yes = same_storage(a, b, 1_i8)
+                case (2)
+                    select case (c)
+                    case (BANK_INT); yes = associated(arrs(a)%iv, ib(b:b))
+                    case (BANK_REAL); yes = associated(arrs(a)%rv, rb(b:b))
+                    case (BANK_COMPLEX); yes = associated(arrs(a)%zv, zb(b:b))
+                    case (BANK_CHAR); yes = associated(arrs(a)%sv, cb(b:b))
+                    case default; yes = associated(arrs(a)%lv, lb(b:b))
+                    end select
+                case default
+                    yes = arrs(b)%alloc .and. arrs(a)%n == 1
+                    if (yes) yes = same_storage(a, b, geti(c) + 1)
+                end select
+            end if
+            call setl(d, yes)
+        case (OP_PDEALLOC)
+            ! DEALLOCATE of pointer a (b = STAT= slot): storage it allocated is
+            ! freed; otherwise it is only disassociated.
+            if (.not. arrs(a)%alloc) then
+                if (b == 0) call not_allocated(a)
+                call seti(b, 1_i8)
+                return
+            end if
+            if (arrs(a)%owner) then
+                call arr_free(a)
+            else
+                call reset_entry(a)
+            end if
+            if (b /= 0) call seti(b, 0_i8)
+        end select
+    contains
+        ! Pointer d, of n elements, shares a(lo:hi) of the storage of array a.
+        subroutine slice(dd, aa, lo, hi)
+            integer, intent(in) :: dd, aa
+            integer(i8), intent(in) :: lo, hi
+            select case (arrs(aa)%bank)
+            case (BANK_INT); arrs(dd)%iv => arrs(aa)%iv(lo:hi)
+            case (BANK_REAL); arrs(dd)%rv => arrs(aa)%rv(lo:hi)
+            case (BANK_COMPLEX); arrs(dd)%zv => arrs(aa)%zv(lo:hi)
+            case (BANK_CHAR); arrs(dd)%sv => arrs(aa)%sv(lo:hi)
+            case default; arrs(dd)%lv => arrs(aa)%lv(lo:hi)
+            end select
+            arrs(dd)%clen = arrs(aa)%clen
+            arrs(dd)%owner = .false.
+        end subroutine slice
+
+        subroutine one_element(dd)
+            integer, intent(in) :: dd
+            arrs(dd)%n = 1
+            arrs(dd)%ndef = 1
+            arrs(dd)%lo(1) = 1
+            arrs(dd)%ext(1) = 1
+            arrs(dd)%mult(1) = 1
+            arrs(dd)%owner = .false.
+            arrs(dd)%alloc = .true.
+        end subroutine one_element
+
+        ! Whether pointer pa's storage starts at element first of array pb's.
+        logical function same_storage(pa, pb, first) result(same)
+            integer, intent(in) :: pa, pb
+            integer(i8), intent(in) :: first
+            integer(i8) :: m
+            m = arrs(pa)%n
+            select case (arrs(pa)%bank)
+            case (BANK_INT); same = associated(arrs(pa)%iv, arrs(pb)%iv(first:first + m - 1))
+            case (BANK_REAL); same = associated(arrs(pa)%rv, arrs(pb)%rv(first:first + m - 1))
+            case (BANK_COMPLEX); same = associated(arrs(pa)%zv, arrs(pb)%zv(first:first + m - 1))
+            case (BANK_CHAR); same = associated(arrs(pa)%sv, arrs(pb)%sv(first:first + m - 1))
+            case default; same = associated(arrs(pa)%lv, arrs(pb)%lv(first:first + m - 1))
+            end select
+        end function same_storage
+    end subroutine pointer_op
+
+    ! Leaf array a of a heap of objects grows to hold count objects (its last
+    ! dimension), keeping their values and defined flags; storage grows by
+    ! doubling.
+    subroutine heap_grow(a, count)
+        !GCC$ ATTRIBUTES NOINLINE :: heap_grow
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: count
+        integer(i8) :: per, n, cap, old
+        integer :: r, dm
+        integer(i8), pointer, contiguous :: itmp(:)
+        real(dp), pointer, contiguous :: rtmp(:)
+        complex(dp), pointer, contiguous :: ztmp(:)
+        logical, pointer, contiguous :: ltmp(:)
+        type(string_t), pointer, contiguous :: stmp(:)
+        r = arrs(a)%rank
+        per = 1
+        do dm = 1, r - 1
+            per = per*prog%arrays(a)%ext(dm)
+        end do
+        n = per*count
+        if (.not. arrs(a)%alloc) then
+            arrs(a)%lo(1:r) = 1
+            arrs(a)%ext(1:r - 1) = prog%arrays(a)%ext(1:r - 1)
+            arrs(a)%ext(r) = 0
+            arrs(a)%n = 0
+            arrs(a)%ndef = 0
+            arrs(a)%owner = .true.
+            arrs(a)%tracked = .false.
+            arrs(a)%alloc = .true.
+        end if
+        old = arrs(a)%n
+        cap = 0
+        select case (arrs(a)%bank)
+        case (BANK_INT); if (associated(arrs(a)%iv)) cap = size(arrs(a)%iv, kind=i8)
+        case (BANK_REAL); if (associated(arrs(a)%rv)) cap = size(arrs(a)%rv, kind=i8)
+        case (BANK_COMPLEX); if (associated(arrs(a)%zv)) cap = size(arrs(a)%zv, kind=i8)
+        case (BANK_CHAR); if (associated(arrs(a)%sv)) cap = size(arrs(a)%sv, kind=i8)
+        case default; if (associated(arrs(a)%lv)) cap = size(arrs(a)%lv, kind=i8)
+        end select
+        if (n > cap) then
+            cap = max(n, 2*cap, 16_i8)
+            select case (arrs(a)%bank)
+            case (BANK_INT)
+                allocate (itmp(cap))
+                if (old > 0) itmp(1:old) = arrs(a)%iv(1:old)
+                if (associated(arrs(a)%iv)) deallocate (arrs(a)%iv)
+                arrs(a)%iv => itmp
+            case (BANK_REAL)
+                allocate (rtmp(cap))
+                if (old > 0) rtmp(1:old) = arrs(a)%rv(1:old)
+                if (associated(arrs(a)%rv)) deallocate (arrs(a)%rv)
+                arrs(a)%rv => rtmp
+            case (BANK_COMPLEX)
+                allocate (ztmp(cap))
+                if (old > 0) ztmp(1:old) = arrs(a)%zv(1:old)
+                if (associated(arrs(a)%zv)) deallocate (arrs(a)%zv)
+                arrs(a)%zv => ztmp
+            case (BANK_CHAR)
+                allocate (stmp(cap))
+                if (old > 0) stmp(1:old) = arrs(a)%sv(1:old)
+                if (associated(arrs(a)%sv)) deallocate (arrs(a)%sv)
+                arrs(a)%sv => stmp
+            case default
+                allocate (ltmp(cap))
+                if (old > 0) ltmp(1:old) = arrs(a)%lv(1:old)
+                if (associated(arrs(a)%lv)) deallocate (arrs(a)%lv)
+                arrs(a)%lv => ltmp
+            end select
+        end if
+        ! New objects start as zeros (blanks, .false.); heap leaves do not
+        ! track undefined elements, which would make every allocation O(n).
+        if (n > old) then
+            select case (arrs(a)%bank)
+            case (BANK_INT); arrs(a)%iv(old + 1:n) = 0
+            case (BANK_REAL); arrs(a)%rv(old + 1:n) = 0
+            case (BANK_COMPLEX); arrs(a)%zv(old + 1:n) = 0
+            case (BANK_CHAR)
+                do cap = old + 1, n
+                    arrs(a)%sv(cap)%s = repeat(' ', max(arrs(a)%clen, 0))
+                end do
+            case default; arrs(a)%lv(old + 1:n) = .false.
+            end select
+        end if
+        arrs(a)%tracked = .false.
+        if (associated(arrs(a)%def)) deallocate (arrs(a)%def)
+        arrs(a)%n = n
+        arrs(a)%ndef = n
+        arrs(a)%ext(r) = count
+        n = 1
+        do dm = 1, r
+            arrs(a)%mult(dm) = n
+            n = n*arrs(a)%ext(dm)
+        end do
+    end subroutine heap_grow
+
+    ! A pointer target stops tracking undefined elements, so that its shared
+    ! storage has no flags to keep consistent.
+    subroutine untrack(a)
+        integer, intent(in) :: a
+        if (.not. arrs(a)%tracked) return
+        call mark_all_defined(a)
+        arrs(a)%tracked = .false.
+    end subroutine untrack
+
     ! Dummy d shares the storage of array a from element ib(s) + 1 (0-based
     ! index ib(s)) on: an array element passed to an explicit-shape or
     ! assumed-size dummy array. It is rank 1 until OP_REBOUND.
@@ -1504,6 +1779,8 @@ contains
     subroutine not_allocated(id)
         integer, intent(in) :: id
         call check_absent(0, id)
+        if (prog%arrays(id)%is_pointer) call fail('pointer "'//aname(id)//'" is not associated')
+        if (index(aname(id), '$heap#') == 1) call fail('a pointer to a derived type is null (not associated)')
         call fail('array "'//aname(id)//'" is not allocated')
     end subroutine not_allocated
 
@@ -1511,6 +1788,11 @@ contains
         integer, intent(in) :: id, dm
         integer(i8), intent(in) :: x
         character(:), allocatable :: where
+        if (dm == arrs(id)%rank .and. index(aname(id), '$heap#') == 1) then
+            ! The handle of a pointer to a derived type.
+            if (x == 0) call fail('a pointer to a derived type is null (not associated)')
+            call fail('a pointer to a derived type is not associated with an object')
+        end if
         if (arrs(id)%rank == 1) then
             where = 'of array "'//aname(id)//'"'
         else

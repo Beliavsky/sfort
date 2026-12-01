@@ -197,6 +197,28 @@ subscripts. Both constructs are pushed on the construct stack as non-loops,
 so only a named EXIT leaves them. `canon_tree` stops at them, since their
 statements may refer to names that exist only once the construct is entered.
 
+## Pointers
+
+An array pointer is an array-table entry whose descriptor aliases its
+target's storage (`OP_PASSOC`), or a contiguous slice of it; a section
+target is accepted when its first and last elements are as far apart as its
+size says. A target's undefined-element tracking is dropped, so that shared
+storage has no flags to keep consistent. A scalar pointer is an entry of one
+element, and every use of it is rewritten (when the statement is
+canonicalized) to that element, so that loads, stores, I/O and argument
+passing need nothing new; it may alias a bank slot directly. ALLOCATE gives
+a pointer new storage it owns, which DEALLOCATE frees.
+
+A recursive type cannot be flattened into leaves, so objects of a derived
+type that pointers point to live in a heap: a hidden allocatable array of
+the type, created with the type, whose leaf arrays grow (by doubling) as
+objects are allocated. A pointer to the type is an INTEGER handle, the
+object's index (0 for null), and a pointer component is such a handle
+leaf. Canonicalization turns `p` into the heap element `$heap(p$h)`, so
+`p%next%value` becomes nested element references that the existing
+machinery for arrays of structures compiles; pointer assignment,
+ALLOCATE, NULLIFY and ASSOCIATED work on the handles.
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the

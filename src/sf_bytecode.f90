@@ -68,6 +68,12 @@ module sf_bytecode
         OP_BIND_AT = 200, OP_UNBIND_AT = 201, OP_REBOUND = 202, &
         ! a READ error that END=/ERR=/EOR= labels do not handle
         OP_IORAISE = 203, &
+        ! pointers: nullify, associate with an array, a scalar slot, an element
+        ! or the current section, ASSOCIATED with a target, DEALLOCATE
+        OP_PNULLIFY = 204, OP_PASSOC = 205, OP_PASSOC_SLOT = 206, OP_PASSOC_ELEM = 207, OP_PASSOC_SEC = 208, &
+        OP_PASSOC_TEST = 209, OP_PDEALLOC = 242, &
+        ! heaps of objects of a derived type: a leaf array grows to ib(b) objects
+        OP_HEAP_GROW = 243, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
         OP_FRAME_SAVE = 214, OP_FRAME_RESTORE = 215, OP_AMOVE = 216, OP_ASSIGN_ALLOC = 217, OP_CDEFINED = 218, &
@@ -124,6 +130,8 @@ module sf_bytecode
         integer :: bank = 0, kind = 0, rank = 0
         logical :: is_allocatable = .false., is_static = .false., is_temp = .false.
         logical :: has_init = .false.
+        ! A POINTER: its storage belongs to its target (or to an ALLOCATE).
+        logical :: is_pointer = .false.
         ! CHARACTER arrays: the length of each element, or -1 when elements
         ! keep their own length (temporaries, deferred length).
         integer :: clen = -1

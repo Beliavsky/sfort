@@ -93,6 +93,9 @@ To do:
 - Internal procedures of the main program and of module procedures, with
   host association; TYPE(t) and CHARACTER function prefixes.
 
+- Pointers: to scalars, arrays (and contiguous sections) and derived types
+  (linked lists and trees), pointer components and dummies.
+
 - Generic interfaces, defined operators and defined assignment.
 
 - BLOCK and ASSOCIATE constructs; array constructors of structures; I/O of
@@ -121,7 +124,8 @@ To do:
 
 - Derived types: allocatable components in arrays of structures, EXTENDS and
   polymorphism, GENERIC and FINAL bindings.
-- Pointers, BLOCK and ASSOCIATE.
+- Pointers: non-contiguous section targets, bounds remapping, pointer
+  results, procedure pointers.
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).
 - A code generator from the same bytecode or IR, making sfort a compiler.
