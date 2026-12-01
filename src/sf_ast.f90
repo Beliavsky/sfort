@@ -18,7 +18,8 @@ module sf_ast
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
                                   N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52, N_INTERFACE = 53, N_GOTO = 54, N_ARITH_IF = 55, &
-                                  N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59
+                                  N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59, &
+                                  N_SELECT_TYPE = 60, N_TYPE_GUARD = 61
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -42,6 +43,11 @@ module sf_ast
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
+    !   N_SELECT_TYPE: name = construct name, a = selector, c = N_NAME of the
+    !           associate name or 0; kids = N_TYPE_GUARD (op = 1 TYPE IS, 2 CLASS
+    !           IS, 3 CLASS DEFAULT; name = the type; kids = statements).
+    !   N_ALLOCATE name = the type of ALLOCATE (t :: x), or ''.
+    !   N_INTERFACE op = 1 for an ABSTRACT INTERFACE.
     !   N_PTR_ASSIGN: a => b (a = the pointer, b = the target or null()).
     !   N_NULLIFY: kids = pointers.
     !   An N_ENTITY's initializer "=> null()" is in a, with ival = 1.
@@ -70,7 +76,9 @@ module sf_ast
     !   N_BINDING: a type-bound procedure: name = binding, a = N_NAME of the
     !           procedure (0 for the binding's name), b = N_NAME of the PASS
     !           argument or 0, ival = 1 for NOPASS.
-    !   N_TYPEDEF kids: N_DECL components, then N_BINDING bindings.
+    !   N_TYPEDEF kids: N_DECL components, then N_BINDING bindings; a = N_NAME
+    !           of the parent type (EXTENDS) or 0; op = 1 for ABSTRACT.
+    !   N_BINDING ival = 2 for DEFERRED, c = N_NAME of its interface.
     !   N_CALL_STMT: a = N_COMPONENT designator for CALL obj%binding(...), else 0.
     !   N_CONTAINS: the internal procedures (N_FUNCTION kids) of a program or
     !           procedure; it is the last kid of its host.

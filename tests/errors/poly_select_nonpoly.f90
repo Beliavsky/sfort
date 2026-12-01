@@ -1,0 +1,29 @@
+module m
+    implicit none
+    type :: base
+        integer :: v = 0
+    contains
+        procedure :: get
+    end type base
+    type, extends(base) :: child
+        integer :: w = 0
+    end type child
+    type :: other
+        integer :: q = 0
+    end type other
+contains
+    integer function get(self)
+        class(base), intent(in) :: self
+        get = self%v
+    end function get
+end module m
+program p
+    use m
+    implicit none
+    type(base) :: b
+    select type (b)
+    type is (base)
+    end select
+end program p
+! EXPECT-EXIT: 1
+! EXPECT-STDERR: poly_select_nonpoly.f90:24:18: error: the selector of SELECT TYPE must be polymorphic (CLASS)

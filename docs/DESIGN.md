@@ -219,6 +219,31 @@ leaf. Canonicalization turns `p` into the heap element `$heap(p$h)`, so
 machinery for arrays of structures compiles; pointer assignment,
 ALLOCATE, NULLIFY and ASSOCIATED work on the handles.
 
+## Type extension and polymorphism
+
+An extended type's first component is its parent (named like the parent
+type), so its leaves are `shape%x`, ..., then its own; an inherited
+component `c%x` resolves through the parent components. Bindings are copied
+from the parent and replaced when overridden.
+
+Polymorphic objects live in the heaps used for pointers. A type's heap
+shares the parent's arrays for the inherited leaves, so the heaps of a whole
+hierarchy are one table of rows with a column per leaf of any type in it,
+plus a column with each row's dynamic type; all columns grow together, and
+freed rows are reused. A CLASS dummy, variable or pointer is a handle to a
+row, so `s%x` reads the same column whatever the dynamic type is, and an
+overriding procedure sees its own columns. A structure passed to a CLASS
+dummy is copied into a new row for the call and back afterwards.
+
+A type-bound call on a polymorphic object sets the arguments of the
+declared type's procedure and then calls through a dispatch table indexed
+by the dynamic type (`OP_DISPATCH`). The tables are filled when everything
+is compiled, since extensions may be defined later; for an override, the
+entry is a stub that moves the arguments from the base procedure's storage
+to the override's, calls it, and moves the results back. SELECT TYPE reads
+the dynamic type and compares it with the guards' types (for CLASS IS, all
+types that extend the guard's, known by then).
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the

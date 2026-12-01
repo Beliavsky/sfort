@@ -80,6 +80,8 @@ module sf_compiler
         ! A pointer to derived type ptr_dt: the pointer itself (ty = TY_DT, its
         ! slot the handle), or a handle (INTEGER leaf of a pointer component).
         integer :: ptr_dt = 0
+        ! A polymorphic (CLASS) entity, which is a handle too.
+        logical :: is_class = .false.
         ! A module variable (global); PROTECTED in its module, or an imported
         ! PROTECTED variable (which cannot be changed here).
         logical :: is_global = .false., protected_decl = .false., is_protected = .false.
@@ -128,12 +130,16 @@ module sf_compiler
         logical, allocatable :: dalloc(:), ddefer(:)
         ! POINTER dummies (a scalar one is held as an array of one element).
         logical, allocatable :: dpointer(:), dptr_scalar(:)
-        ! Pointers to derived type dptr_dt: the dummy is the handle.
+        ! Pointers to derived type dptr_dt: the dummy is the handle; dcls for
+        ! CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
+        logical, allocatable :: dcls(:)
         ! Dummies as declared that are CLASS(t).
         logical, allocatable :: oclass(:)
         ! Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
         integer, allocatable :: dshape(:)
+        ! An abstract interface (no body).
+        logical :: abstract_iface = .false.
         ! The scope of the body, and for an internal procedure its host (0 for
         ! the main program).
         integer :: body_scope = 0, host = -1
@@ -161,8 +167,9 @@ module sf_compiler
         logical :: alloc = .false., deferred = .false.
         ! A POINTER component (a scalar one has rank 1, of one element).
         logical :: pointer = .false., ptr_scalar = .false.
-        ! A pointer to derived type ptr_dt (the leaf is its handle).
+        ! A pointer to derived type ptr_dt (the leaf is its handle), CLASS or not.
         integer :: ptr_dt = 0
+        logical :: is_class = .false.
     end type leaf_t
 
     type :: comp_t
@@ -178,6 +185,10 @@ module sf_compiler
     type :: binding_t
         character(:), allocatable :: name, proc, pass_arg
         logical :: nopass = .false.
+        ! Inherited from the parent type (until overridden), DEFERRED; scope
+        ! is that of the type whose definition gave the procedure.
+        logical :: inherited = .false., deferred = .false.
+        integer :: scope = 0
     end type binding_t
 
     type :: dtype_t
@@ -190,6 +201,14 @@ module sf_compiler
         ! Objects allocated through pointers: a hidden array of this type
         ! (symbol heap, in scope) with heap_count objects (an INTEGER slot).
         integer :: heap = 0, heap_count = 0
+        ! Type extension: the parent type (its component is comps(1)), the
+        ! root of the hierarchy, and ABSTRACT.
+        integer :: parent = 0, root = 0
+        logical :: abstract = .false.
+        ! The root's heap: every leaf array of the hierarchy (which all grow
+        ! together) and the dynamic type of each object.
+        integer, allocatable :: cols(:)
+        integer :: ncols = 0, tid_arr = 0
     end type dtype_t
 
     ! A designator of derived type or of a leaf: the hidden variable's path,
@@ -287,6 +306,28 @@ module sf_compiler
     type(generic_t), allocatable :: generics(:)
     integer :: ngenerics = 0
 
+    ! Calls through dispatch tables: the declared type, the binding, the
+    ! procedure of the declared type (whose arguments the call sets) and the
+    ! index of the passed-object argument.
+    type :: dispatch_t
+        integer :: table = 0, dt = 0, base = 0, pass = 0
+        character(:), allocatable :: binding
+    end type dispatch_t
+    type(dispatch_t), allocatable :: dispatches(:)
+    integer :: ndispatch = 0
+    ! Stubs that call an overriding procedure for its base: base, override, pc.
+    integer, allocatable :: stubs(:, :)
+    integer :: nstubs = 0
+    ! Structures copied into the heap for a CLASS dummy, to copy back after
+    ! the call: the handle's symbol, the actual argument, its type, and
+    ! whether to copy back.
+    type :: copyback_t
+        integer :: hsym = 0, actual = 0, dt = 0
+        logical :: back = .false.
+    end type copyback_t
+    type(copyback_t) :: copybacks(256)
+    integer :: ncopyback = 0
+
     ! While set, scalar pointers are not rewritten to their element (in
     ! pointer assignment, NULLIFY, ASSOCIATED, ALLOCATE and DEALLOCATE).
     logical :: keep_pointers = .false.
@@ -361,6 +402,7 @@ contains
         call patch_target(start, prog%nc + 1)
         call compile_main(main)
         call check_recursion()
+        call build_dispatch()
     end subroutine compile_program
 
     integer function push_scope(parent) result(sc)
@@ -708,6 +750,7 @@ contains
         syms(nid)%ptr_scalar = s0%ptr_scalar
         syms(nid)%is_target = s0%is_target
         syms(nid)%ptr_dt = s0%ptr_dt
+        syms(nid)%is_class = s0%is_class
         ! A structure variable brings its components, under the local name.
         if (s0%ty == TY_DT .and. .not. s0%is_type .and. s0%proc == 0) then
             do m = 1, dtypes(s0%dt)%nleaf
@@ -764,6 +807,7 @@ contains
     subroutine declare_function(f, msc)
         integer, intent(in) :: f, msc
         integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep
+        logical :: use_handle
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
         integer :: sdt
@@ -810,10 +854,11 @@ contains
         procs(pid)%dpres = 0
         allocate (procs(pid)%dalloc(nd), procs(pid)%ddefer(nd), procs(pid)%oclass(nd), procs(pid)%dshape(nd))
         procs(pid)%dshape = 0
-        allocate (procs(pid)%dpointer(nd), procs(pid)%dptr_scalar(nd), procs(pid)%dptr_dt(nd))
+        allocate (procs(pid)%dpointer(nd), procs(pid)%dptr_scalar(nd), procs(pid)%dptr_dt(nd), procs(pid)%dcls(nd))
         procs(pid)%dpointer = .false.
         procs(pid)%dptr_scalar = .false.
         procs(pid)%dptr_dt = 0
+        procs(pid)%dcls = .false.
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
         procs(pid)%oclass = .false.
@@ -943,11 +988,20 @@ contains
                     procs(pid)%dty(j) = ty
                     ddt(j) = sdt
                     procs(pid)%oclass(j) = iand(attrs, DECL_CLASS) /= 0
-                    if (sdt /= 0 .and. iand(attrs, DECL_POINTER) /= 0) then
-                        ! A pointer to a derived type is passed as its handle.
+                    ! A CLASS dummy of a type that cannot be in a heap is passed
+                    ! like TYPE(t), without polymorphism.
+                    use_handle = iand(attrs, DECL_POINTER) /= 0
+                    if (sdt /= 0 .and. iand(attrs, DECL_CLASS) /= 0) use_handle = dtypes(sdt)%heap /= 0
+                    if (sdt /= 0 .and. use_handle) then
+                        ! A pointer to a derived type, or a polymorphic (CLASS)
+                        ! dummy, is passed as its handle.
+                        if (dtypes(sdt)%heap == 0) call error(dt_name(sdt)//' cannot be used with POINTER '// &
+                                                              'yet, since it has ALLOCATABLE or POINTER components')
+                        if (shape /= 0) call error('arrays of CLASS dummies are not supported yet')
                         procs(pid)%dty(j) = TY_I8
                         ddt(j) = 0
                         procs(pid)%dptr_dt(j) = sdt
+                        procs(pid)%dcls(j) = iand(attrs, DECL_CLASS) /= 0
                     end if
                     if (sdt /= 0 .and. iand(attrs, DECL_OPTIONAL) /= 0) &
                         call error('OPTIONAL arguments of derived type are not supported yet')
@@ -1131,7 +1185,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:)
+        logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:)
         integer, allocatable :: nshape(:), nptrdt(:)
         integer(i8), allocatable :: nlo(:, :)
         no = procs(pid)%nd
@@ -1152,9 +1206,10 @@ contains
             end if
         end do
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
-                  nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne))
+                  nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne))
         nshape = 0
         nptrdt = 0
+        ncls = .false.
         npointer = .false.
         nptrs = .false.
         nlo = 1
@@ -1174,6 +1229,7 @@ contains
                 npointer(k) = procs(pid)%dpointer(j)
                 nptrs(k) = procs(pid)%dptr_scalar(j)
                 nptrdt(k) = procs(pid)%dptr_dt(j)
+                ncls(k) = procs(pid)%dcls(j)
                 nlo(:, k) = dlo(:, j)
             else
                 do m = 1, dtypes(dt)%nleaf
@@ -1210,6 +1266,7 @@ contains
         call move_alloc(npointer, procs(pid)%dpointer)
         call move_alloc(nptrs, procs(pid)%dptr_scalar)
         call move_alloc(nptrdt, procs(pid)%dptr_dt)
+        call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
     end subroutine expand_dummies
@@ -1233,6 +1290,39 @@ contains
 
     ! Matched actual arguments of a call of pid, expanded like its dummies:
     ! a structure argument gives a reference to each of its leaves.
+    ! Structure k of type dt copied into a new object, for a CLASS dummy: the
+    ! node of its handle. It is copied back (if back and k is a variable) and
+    ! freed after the call.
+    recursive integer function heap_copy(k, dt, back) result(h)
+        integer, intent(in) :: k, dt
+        logical, intent(in) :: back
+        integer :: hid
+        if (dtypes(dt)%heap == 0) call error(dt_name(dt)//' cannot be passed to a CLASS dummy yet, since it has '// &
+                                             'ALLOCATABLE or POINTER components')
+        hid = hidden_handle()
+        call new_object(hid, dt)
+        call emit_assignment(heap_element(dt, name_node_of(hid)), k)
+        if (ncopyback == size(copybacks)) call error('too many structures are passed to CLASS dummies at once')
+        ncopyback = ncopyback + 1
+        copybacks(ncopyback)%hsym = hid
+        copybacks(ncopyback)%actual = k
+        copybacks(ncopyback)%dt = dt
+        copybacks(ncopyback)%back = back .and. struct_variable(k)
+        h = name_node_of(hid)
+    end function heap_copy
+
+    ! After a call: copy back and free the objects made by heap_copy since mark.
+    recursive subroutine finish_copies(mark)
+        integer, intent(in) :: mark
+        integer :: i, pc
+        do i = ncopyback, mark + 1, -1
+            if (copybacks(i)%back) call emit_assignment(copybacks(i)%actual, &
+                                                        heap_element(copybacks(i)%dt, name_node_of(copybacks(i)%hsym)))
+            pc = emit(OP_HFREE, 0, dtypes(copybacks(i)%dt)%root, syms(copybacks(i)%hsym)%slot, 0, 0, at_line, at_col)
+        end do
+        ncopyback = mark
+    end subroutine finish_copies
+
     ! Whether structure designator k is a variable (not a constructor or result).
     logical function struct_variable(k) result(yes)
         integer, intent(in) :: k
@@ -1249,7 +1339,7 @@ contains
     recursive subroutine expand_actuals(n, pid, actual)
         integer, intent(in) :: n, pid
         integer, intent(out) :: actual(:)
-        integer :: no, j, m, k, dt
+        integer :: no, j, m, k, dt, e
         integer, allocatable :: oact(:)
         character(len=63), allocatable :: on(:)
         type(sref_t) :: sr
@@ -1265,17 +1355,30 @@ contains
         do j = 1, no
             if (procs(pid)%odt(j) == 0) then
                 actual(procs(pid)%ofirst(j)) = oact(j)
-                if (procs(pid)%dptr_dt(procs(pid)%ofirst(j)) > 0 .and. oact(j) /= 0) then
-                    ! A pointer to a derived type: its handle.
+                e = procs(pid)%ofirst(j)
+                if (procs(pid)%dptr_dt(e) > 0 .and. oact(j) /= 0) then
+                    ! A pointer to a derived type, or a CLASS dummy: a handle.
                     k = dt_handle(oact(j), dt)
                     call locate(oact(j))
+                    if (k == 0 .and. procs(pid)%dcls(e)) then
+                        if (.not. is_struct(oact(j), dt)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'// &
+                                                                     procs(pid)%name//'" must be of '// &
+                                                                     dt_name(procs(pid)%dptr_dt(e)))
+                        k = heap_copy(oact(j), dt, procs(pid)%dintent(e) /= INTENT_IN)
+                    end if
                     if (k == 0) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
-                                           '" is a pointer to '//dt_name(procs(pid)%dptr_dt(procs(pid)%ofirst(j)))// &
+                                           '" is a pointer to '//dt_name(procs(pid)%dptr_dt(e))// &
                                            ', so it must be such a pointer')
-                    if (dt /= procs(pid)%dptr_dt(procs(pid)%ofirst(j))) &
+                    if (procs(pid)%dcls(e)) then
+                        if (.not. extends_type(dt, procs(pid)%dptr_dt(e))) &
+                            call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                       '" must be of '//dt_name(procs(pid)%dptr_dt(e))//' or an extension of it, not '// &
+                                       dt_name(dt))
+                    else if (dt /= procs(pid)%dptr_dt(e)) then
                         call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
-                                   '" must be a pointer to '//dt_name(procs(pid)%dptr_dt(procs(pid)%ofirst(j))))
-                    actual(procs(pid)%ofirst(j)) = k
+                                   '" must be a pointer to '//dt_name(procs(pid)%dptr_dt(e)))
+                    end if
+                    actual(e) = k
                 end if
                 cycle
             end if
@@ -1341,7 +1444,8 @@ contains
                 ! The pointer (a structure) and its handle, which is the dummy.
                 syms(id)%ty = TY_DT
                 syms(id)%dt = procs(pid)%dptr_dt(i)
-                syms(id)%is_pointer = .true.
+                syms(id)%is_pointer = .not. procs(pid)%dcls(i)
+                syms(id)%is_class = procs(pid)%dcls(i)
                 k = add_symbol(procs(pid)%dname(i)%s//'$h', TY_I8, procs(pid)%dstore(i), .false.)
                 syms(k)%ptr_dt = procs(pid)%dptr_dt(i)
                 syms(k)%intent_in = procs(pid)%dintent(i) == INTENT_IN
@@ -1491,6 +1595,7 @@ contains
                 id = add_symbol(full, lf%ty, st, .false.)
                 syms(id)%cdeferred = lf%deferred
                 syms(id)%ptr_dt = lf%ptr_dt
+                syms(id)%is_class = lf%is_class
                 if (lf%init_slot /= 0) then
                     pc = emit(mov_op(lf%ty), st, lf%init_slot, 0, 0, 0, at_line, at_col)
                 else
@@ -1730,7 +1835,7 @@ contains
     recursive function gen_user_call(n, pid) result(v)
         integer, intent(in) :: n, pid
         type(val_t) :: v
-        integer :: nd, i, k, pc, t
+        integer :: nd, i, k, pc, t, mark
         integer, allocatable :: actual(:), how(:), idx_of(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
@@ -1746,6 +1851,7 @@ contains
         nd = procs(pid)%nd
         allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd))
         idx_of = 0
+        mark = ncopyback
         call expand_actuals(n, pid, actual)
         how = 0
         do i = 1, nd
@@ -1814,17 +1920,13 @@ contains
                 end if
             end if
         end do
-        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
-        if (procs(pid)%entry == 0) then
-            if (procs(pid)%npending == size(procs(pid)%pending)) call grow_pending(pid)
-            procs(pid)%npending = procs(pid)%npending + 1
-            procs(pid)%pending(procs(pid)%npending) = pc
-        end if
+        call emit_call(n, pid, actual)
         call add_edge(cur_proc, pid)
         do i = 1, nd
             if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
             if (how(i) == -4) pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
         end do
+        call finish_copies(mark)
         if (procs(pid)%rty == TY_DT) then
             last_hidden = hidden_struct(procs(pid)%rdt)
             do i = 1, dtypes(procs(pid)%rdt)%nleaf
@@ -1920,6 +2022,133 @@ contains
                        'ALLOCATABLE array variable')
         end subroutine alloc_error
     end function alloc_actual
+
+    ! The CALL of pid for call node n (actual: the expanded actual arguments):
+    ! through a dispatch table for a type-bound call on a polymorphic object.
+    recursive subroutine emit_call(n, pid, actual)
+        integer, intent(in) :: n, pid
+        integer, intent(in) :: actual(:)
+        integer :: pc, d, t, h
+        type(val_t) :: tid
+        if (nodes(n)%branches > 0) then
+            d = nodes(n)%branches
+            h = actual(procs(pid)%ofirst(dispatches(d)%pass))
+            t = new_node(N_CALL, at_line, at_col)
+            nodes(t)%name = tid_name(dispatches(d)%dt)
+            call add_kid(t, h)
+            tid = gen_expr(t)
+            call locate(n)
+            pc = emit(OP_DISPATCH, 0, dispatches(d)%table, tid%slot, 0, 0, at_line, at_col)
+            return
+        end if
+        if (procs(pid)%abstract_iface) call error('"'//procs(pid)%name//'" is an abstract interface, not a procedure')
+        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%entry == 0) then
+            if (procs(pid)%npending == size(procs(pid)%pending)) call grow_pending(pid)
+            procs(pid)%npending = procs(pid)%npending + 1
+            procs(pid)%pending(procs(pid)%npending) = pc
+        end if
+    end subroutine emit_call
+
+    ! The dispatch tables, once every procedure is compiled: for each type
+    ! that extends the declared one, its procedure for the binding (through a
+    ! stub when that is not the declared type's procedure).
+    subroutine build_dispatch()
+        integer :: d, t, b, id, pid, base
+        type(dtab_t), allocatable :: tmp(:)
+        if (ndispatch == 0) return
+        allocate (prog%type_names(ndtypes))
+        do t = 1, ndtypes
+            prog%type_names(t)%s = dt_name(t)
+        end do
+        do d = 1, ndispatch
+            base = dispatches(d)%base
+            allocate (prog%dtabs(dispatches(d)%table)%pc(ndtypes))
+            prog%dtabs(dispatches(d)%table)%pc = 0
+            prog%dtabs(dispatches(d)%table)%what = 'binding "'//dispatches(d)%binding//'" of '// &
+                                                   dt_name(dispatches(d)%dt)
+            do t = 1, ndtypes
+                if (.not. extends_type(t, dispatches(d)%dt)) cycle
+                if (dtypes(t)%abstract) cycle
+                b = find_binding(t, dispatches(d)%binding)
+                if (b == 0) cycle
+                if (dtypes(t)%binds(b)%deferred) cycle
+                id = find_in_scope(dtypes(t)%binds(b)%scope, dtypes(t)%binds(b)%proc)
+                if (id == 0) cycle
+                pid = syms(id)%proc
+                if (pid == 0) cycle
+                if (pid == base) then
+                    prog%dtabs(dispatches(d)%table)%pc(t) = procs(base)%entry
+                else
+                    prog%dtabs(dispatches(d)%table)%pc(t) = stub(base, pid)
+                end if
+            end do
+        end do
+        if (allocated(tmp)) continue
+    end subroutine build_dispatch
+
+    ! Code that calls override pid with the arguments set for base (the
+    ! same interface): the arguments are moved in, and the results out.
+    integer function stub(base, pid) result(entry)
+        integer, intent(in) :: base, pid
+        integer :: i, pc, m
+        integer, allocatable :: tmp(:, :)
+        do i = 1, nstubs
+            if (stubs(1, i) == base .and. stubs(2, i) == pid) then
+                entry = stubs(3, i)
+                return
+            end if
+        end do
+        call locate(procs(pid)%node)
+        if (procs(base)%nd /= procs(pid)%nd .or. (procs(base)%is_sub .neqv. procs(pid)%is_sub)) &
+            call error('"'//procs(pid)%name//'" overrides "'//procs(base)%name//'" but has a different interface')
+        entry = prog%nc + 1
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                pc = emit(OP_MOVX, procs(pid)%xstore(i), procs(base)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                          at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), procs(base)%xstore(i), 0, 0, 0, at_line, at_col)
+            end if
+            if (procs(pid)%dopt(i) .and. procs(base)%dopt(i)) &
+                pc = emit(OP_MOVX, procs(pid)%xpres(i), procs(base)%xpres(i), BANK_LOGICAL, 0, 0, at_line, at_col)
+        end do
+        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dintent(i) /= INTENT_IN) &
+                    pc = emit(OP_MOVX, procs(base)%xstore(i), procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                              at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(base)%xstore(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            end if
+        end do
+        if (.not. procs(pid)%is_sub) then
+            if (procs(pid)%rty == TY_DT) then
+                do m = 1, dtypes(procs(pid)%rdt)%nleaf
+                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0) then
+                        pc = emit(OP_MOVX, procs(base)%xrl(m), procs(pid)%xrl(m), &
+                                  bank_of(dtypes(procs(pid)%rdt)%leaves(m)%ty), 0, 0, at_line, at_col)
+                    else
+                        pc = emit(OP_AMOVE, procs(base)%xrl(m), procs(pid)%xrl(m), 0, 0, 0, at_line, at_col)
+                    end if
+                end do
+            else if (procs(pid)%rrank == 0) then
+                pc = emit(OP_MOVX, procs(base)%xrstore, procs(pid)%xrstore, bank_of(procs(pid)%rty), 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(base)%xrstore, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+        if (.not. allocated(stubs)) allocate (stubs(3, 16))
+        if (nstubs == size(stubs, 2)) then
+            allocate (tmp(3, 2*nstubs))
+            tmp(:, 1:nstubs) = stubs(:, 1:nstubs)
+            call move_alloc(tmp, stubs)
+        end if
+        nstubs = nstubs + 1
+        stubs(:, nstubs) = [base, pid, entry]
+    end function stub
 
     ! An absent OPTIONAL argument: its presence flag is false and the dummy
     ! is undefined (a scalar) or unallocated (an array).
@@ -2342,10 +2571,22 @@ contains
     ! not. Interface bodies describe external procedures.
     subroutine declare_interface(s)
         integer, intent(in) :: s
-        integer :: i, k, gid, id, j
+        integer :: i, k, gid, id, j, saved
         type(generic_t), allocatable :: tmp(:)
         type(name_t), allocatable :: ntmp(:)
         integer, allocatable :: ptmp(:)
+        if (nodes(s)%op == 1) then
+            ! An abstract interface: a procedure without a body, called only
+            ! through dispatch for a DEFERRED binding.
+            saved = cur_scope
+            do i = 1, nkids(s)
+                call declare_function(kid(s, i), saved)
+                procs(nprocs)%abstract_iface = .true.
+                cur_scope = saved
+                unit_scope = saved
+            end do
+            return
+        end if
         call check_interface(s)
         if (nodes(s)%name == '') return
         call locate(s)
@@ -3352,6 +3593,8 @@ contains
             call gen_goto(s)
         case (N_BLOCK)
             call gen_block_construct(s)
+        case (N_SELECT_TYPE)
+            call gen_select_type(s)
         case (N_PTR_ASSIGN)
             if (in_pure()) call check_pure_pointer(nodes(s)%a)
             call gen_ptr_assign(nodes(s)%a, nodes(s)%b)
@@ -3439,6 +3682,138 @@ contains
         end do
         blk_depth = blk_depth - 1
     end subroutine gen_block
+
+    ! ------------------------------------------------------------ SELECT TYPE
+    ! The dynamic type of the selector's object selects a block: TYPE IS for
+    ! that type, else CLASS IS for the most extended type it extends, else
+    ! CLASS DEFAULT. In the block the associate name (or the selector's
+    ! name) is the object, with the guard's type.
+    recursive subroutine gen_select_type(s)
+        integer, intent(in) :: s
+        integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt
+        integer :: ends(512), nend, jumps(512), njump
+        integer, allocatable :: order(:)
+        logical :: poly, used(256)
+        type(val_t) :: tid, c, cv
+        character(:), allocatable :: an
+        call locate(s)
+        h = dt_handle(nodes(s)%a, sdt, poly)
+        if (h == 0 .or. .not. poly) call error_at(nodes(s)%a, 'the selector of SELECT TYPE must be polymorphic (CLASS)')
+        if (nkids(s) > size(used)) call error('too many guards in SELECT TYPE')
+        an = ''
+        if (nodes(s)%c /= 0) then
+            an = nodes(nodes(s)%c)%name
+        else if (nodes(nodes(s)%a)%kind == N_NAME) then
+            an = nodes(nodes(s)%a)%name
+        end if
+        ! The handle, fixed now, and the dynamic type.
+        hid = hidden_handle()
+        call emit_assignment(name_node_of(hid), h)
+        t = new_node(N_CALL, at_line, at_col)
+        nodes(t)%name = tid_name(sdt)
+        call add_kid(t, name_node_of(hid))
+        tid = gen_expr(t)
+        call locate(s)
+        c = temp(TY_L)
+        nend = 0
+        do i = 1, nkids(s)
+            g = kid(s, i)
+            if (nodes(g)%op == 3) cycle
+            gt = find_type(nodes(g)%name)
+            if (.not. extends_type(gt, sdt)) call error_at(g, dt_name(gt)//' does not extend '//dt_name(sdt))
+            do k = 1, i - 1
+                if (nodes(kid(s, k))%op == nodes(g)%op .and. nodes(kid(s, k))%name == nodes(g)%name) &
+                    call error_at(g, 'this type guard is given twice')
+            end do
+        end do
+        ! The order of the tests: TYPE IS, then CLASS IS from the most extended.
+        allocate (order(nkids(s)))
+        ndone = 0
+        used = .false.
+        do i = 1, nkids(s)
+            if (nodes(kid(s, i))%op == 1) then
+                ndone = ndone + 1
+                order(ndone) = i
+                used(i) = .true.
+            end if
+        end do
+        do
+            best = 0
+            bd = -1
+            do i = 1, nkids(s)
+                if (used(i) .or. nodes(kid(s, i))%op /= 2) cycle
+                depth = 0
+                t = find_type(nodes(kid(s, i))%name)
+                do while (dtypes(t)%parent /= 0)
+                    depth = depth + 1
+                    t = dtypes(t)%parent
+                end do
+                if (depth > bd) then
+                    bd = depth
+                    best = i
+                end if
+            end do
+            if (best == 0) exit
+            ndone = ndone + 1
+            order(ndone) = best
+            used(best) = .true.
+        end do
+        do i = 1, nkids(s)
+            if (.not. used(i)) then
+                ndone = ndone + 1
+                order(ndone) = i
+            end if
+        end do
+        do k = 1, ndone
+            g = kid(s, order(k))
+            call locate(g)
+            njump = 0
+            jskip = 0
+            if (nodes(g)%op /= 3) then
+                gt = find_type(nodes(g)%name)
+                do t = 1, ndtypes
+                    if (nodes(g)%op == 1 .and. t /= gt) cycle
+                    if (nodes(g)%op == 2 .and. .not. extends_type(t, gt)) cycle
+                    cv = constant_int(int(t, i8), TY_I8)
+                    pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
+                    njump = njump + 1
+                    jumps(njump) = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+                end do
+                jskip = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                do i = 1, njump
+                    call patch_target(jumps(i), prog%nc + 1)
+                end do
+            else
+                gt = sdt
+            end if
+            ! The block, with the associate name of the guard's type.
+            an_node = cur_scope
+            cur_scope = push_scope(an_node)
+            if (len(an) > 0) call guard_name(an, gt, nodes(g)%op /= 1, hid)
+            call gen_block(g)
+            cur_scope = an_node
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+        end do
+        do i = 1, nend
+            call patch_target(ends(i), prog%nc + 1)
+        end do
+    contains
+        subroutine guard_name(name, t, is_poly, hsym)
+            character(*), intent(in) :: name
+            integer, intent(in) :: t, hsym
+            logical, intent(in) :: is_poly
+            integer :: id2
+            id2 = add_symbol(name, TY_DT, syms(hsym)%slot, .false.)
+            syms(id2)%dt = t
+            syms(id2)%ptr_dt = t
+            syms(id2)%is_class = is_poly
+            id2 = add_symbol(name//'$h', TY_I8, syms(hsym)%slot, .false.)
+            syms(id2)%ptr_dt = t
+            syms(id2)%intent_in = .true.
+        end subroutine guard_name
+    end subroutine gen_select_type
 
     ! ------------------------------------------------------------ pointers
     ! A POINTER entity: an array entry with no storage of its own until it is
@@ -4056,6 +4431,9 @@ contains
         type(sref_t) :: tr
         t = nodes(s)%a
         call locate(t)
+        if (nodes(t)%kind == N_CALL .and. nodes(t)%ival == -3) then
+            if (assign_polymorphic(t, nodes(s)%b)) return
+        end if
         if (is_struct(t, dt)) then
             if (nodes(nodes(s)%b)%kind == N_ARRAY_CONS) then
                 call assign_struct_constructor(t, nodes(s)%b, dt)
@@ -4192,7 +4570,24 @@ contains
         dt = ndtypes
         dtypes(dt)%name = nodes(n)%name
         dtypes(dt)%scope = cur_scope
-        allocate (dtypes(dt)%comps(8), dtypes(dt)%leaves(16), dtypes(dt)%binds(max(nkids(n), 1)))
+        dtypes(dt)%root = dt
+        dtypes(dt)%abstract = nodes(n)%op == 1
+        allocate (dtypes(dt)%comps(8), dtypes(dt)%leaves(16))
+        if (nodes(n)%a /= 0) then
+            ! EXTENDS(parent): the parent component first, then the parent's bindings.
+            pdt = find_type(nodes(nodes(n)%a)%name)
+            dtypes(dt)%parent = pdt
+            dtypes(dt)%root = dtypes(pdt)%root
+            lo = 1
+            ext = 0
+            call add_component(dt, dtypes(pdt)%name, TY_DT, pdt, 0, lo, ext, -1, 0, .false., .false., .false., .false.)
+            allocate (dtypes(dt)%binds(max(nkids(n) + dtypes(pdt)%nbind, 1)))
+            dtypes(dt)%binds(1:dtypes(pdt)%nbind) = dtypes(pdt)%binds(1:dtypes(pdt)%nbind)
+            dtypes(dt)%binds(1:dtypes(pdt)%nbind)%inherited = .true.
+            dtypes(dt)%nbind = dtypes(pdt)%nbind
+        else
+            allocate (dtypes(dt)%binds(max(nkids(n), 1)))
+        end if
         do i = 1, nkids(n)
             d = kid(n, i)
             call locate(d)
@@ -4233,6 +4628,7 @@ contains
                     call add_component(dt, cname, TY_I8, 0, 0, lo, ext, -1, slot, .false., .false., .false., .false.)
                     dtypes(dt)%comps(dtypes(dt)%ncomp)%ptr_dt = pdt
                     dtypes(dt)%leaves(dtypes(dt)%nleaf)%ptr_dt = pdt
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%is_class = iand(attrs, DECL_CLASS) /= 0
                 end do
                 cycle
             end if
@@ -4265,6 +4661,10 @@ contains
                 do k = 1, dtypes(dt)%ncomp
                     if (dtypes(dt)%comps(k)%name == cname) call error('component "'//cname//'" is declared twice')
                 end do
+                if (dtypes(dt)%parent /= 0) then
+                    if (component_path_len(dtypes(dt)%parent, cname) > 0) &
+                        call error('component "'//cname//'" is already a component of the parent type')
+                end if
                 shape = nodes(e)%b
                 if (shape == 0) shape = nodes(d)%b
                 lo = 1
@@ -4304,7 +4704,9 @@ contains
             end do
         end do
         call locate(n)
-        if (dtypes(dt)%nleaf == 0) call error('a type must have at least one component')
+        if (dtypes(dt)%nleaf == 0 .and. .not. dtypes(dt)%abstract) call error('a type must have at least one component')
+        if (dtypes(dt)%nleaf == 0) call add_component(dt, '$empty', TY_L, 0, 0, lo, ext, -1, 0, &
+                                                      .false., .false., .false., .false.)
         sid = add_symbol(nodes(n)%name, TY_NONE, 0, .false.)
         syms(sid)%is_type = .true.
         syms(sid)%dt = dt
@@ -4324,21 +4726,134 @@ contains
     ! in an array of structures: then pointers to the type are not supported).
     subroutine make_heap(dt)
         integer, intent(in) :: dt
-        integer :: m, sh, rg
+        integer :: m, sh, rg, root, arr, id, lid, pid, plid
         logical :: saved_static
+        character(:), allocatable :: pname
         do m = 1, dtypes(dt)%nleaf
             if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%pointer) return
         end do
         sh = new_node(N_SHAPE, at_line, at_col)
         rg = new_node(N_RANGE, at_line, at_col)
         call add_kid(sh, rg)
+        if (dtypes(dt)%parent /= 0) then
+            if (dtypes(dtypes(dt)%parent)%heap == 0) return
+        end if
         saved_static = static_decl
         static_decl = .true.
         call declare_dt_var('$heap#'//int_str(int(dt, i8)), dt, sh, .true.)
         static_decl = saved_static
         dtypes(dt)%heap = lookup('$heap#'//int_str(int(dt, i8)))
-        dtypes(dt)%heap_count = new_slot(BANK_INT, '', .true., ival=0_i8)
+        root = dtypes(dt)%root
+        if (dt == root) then
+            dtypes(dt)%heap_count = new_slot(BANK_INT, '', .true., ival=0_i8)
+            ! The dynamic type of each object.
+            arr = new_array('$tid#'//int_str(int(dt, i8)), 1)
+            call set_array_type(arr, TY_I8)
+            prog%arrays(arr)%is_allocatable = .true.
+            id = add_symbol('$tid#'//int_str(int(dt, i8)), TY_I8, 0, .false.)
+            syms(id)%rank = 1
+            syms(id)%arr = arr
+            dtypes(dt)%tid_arr = id
+            allocate (dtypes(dt)%cols(16))
+            call add_col(arr)
+        else
+            dtypes(dt)%heap_count = dtypes(root)%heap_count
+        end if
+        ! Inherited leaves share the parent's arrays; the others are new
+        ! columns of the hierarchy.
+        pname = ''
+        if (dtypes(dt)%parent /= 0) pname = dtypes(dt)%comps(1)%name//'%'
+        do m = 1, dtypes(dt)%nleaf
+            lid = find_in_scope(cur_scope, '$heap#'//int_str(int(dt, i8))//'%'//dtypes(dt)%leaves(m)%path)
+            if (len(pname) > 0) then
+                if (index(dtypes(dt)%leaves(m)%path, pname) == 1) then
+                    pid = dtypes(dtypes(dt)%parent)%heap
+                    plid = find_in_scope(syms(pid)%scope, syms(pid)%name//'%'// &
+                                         dtypes(dt)%leaves(m)%path(len(pname) + 1:))
+                    syms(lid)%arr = syms(plid)%arr
+                    cycle
+                end if
+            end if
+            call add_col(syms(lid)%arr)
+        end do
+    contains
+        subroutine add_col(a)
+            integer, intent(in) :: a
+            integer, allocatable :: tmp(:)
+            if (dtypes(root)%ncols == size(dtypes(root)%cols)) then
+                allocate (tmp(2*dtypes(root)%ncols))
+                tmp(1:dtypes(root)%ncols) = dtypes(root)%cols(1:dtypes(root)%ncols)
+                call move_alloc(tmp, dtypes(root)%cols)
+            end if
+            dtypes(root)%ncols = dtypes(root)%ncols + 1
+            dtypes(root)%cols(dtypes(root)%ncols) = a
+        end subroutine add_col
     end subroutine make_heap
+
+    ! The dynamic-type array of the hierarchy of dt, visible in the current scope.
+    function tid_name(dt) result(nm)
+        integer, intent(in) :: dt
+        character(:), allocatable :: nm
+        integer :: hid, aid, sc
+        hid = dtypes(dtypes(dt)%root)%tid_arr
+        nm = syms(hid)%name
+        if (lookup(nm) /= 0) return
+        aid = add_symbol(nm, TY_I8, 0, .false.)
+        sc = syms(aid)%scope
+        syms(aid) = syms(hid)
+        syms(aid)%scope = sc
+        syms(aid)%access = 0
+    end function tid_name
+
+    ! Whether type t is type base or an extension of it.
+    logical function extends_type(t, base) result(yes)
+        integer, intent(in) :: t, base
+        integer :: u
+        yes = .false.
+        u = t
+        do while (u /= 0)
+            if (u == base) then
+                yes = .true.
+                return
+            end if
+            u = dtypes(u)%parent
+        end do
+    end function extends_type
+
+    ! A new object of type dt: its handle goes to the variable of symbol hsym.
+    recursive subroutine new_object(hsym, dt)
+        integer, intent(in) :: hsym, dt
+        integer :: pc, c, root, t, z
+        character(:), allocatable :: hn
+        hn = heap_name(dt)
+        root = dtypes(dt)%root
+        pc = emit(OP_HALLOC, syms(hsym)%slot, root, dtypes(dt)%heap_count, 0, 0, at_line, at_col)
+        do c = 1, dtypes(root)%ncols
+            pc = emit(OP_HEAP_GROW, 0, dtypes(root)%cols(c), dtypes(dt)%heap_count, 0, 0, at_line, at_col)
+        end do
+        t = new_node(N_CALL, at_line, at_col)
+        nodes(t)%name = tid_name(dt)
+        z = new_node(N_NAME, at_line, at_col)
+        nodes(z)%name = syms(hsym)%name
+        call add_kid(t, z)
+        z = new_node(N_INT, at_line, at_col)
+        nodes(z)%name = int_str(int(dt, i8))
+        nodes(z)%ival = dt
+        call emit_assignment(t, z)
+    end subroutine new_object
+
+    ! A hidden INTEGER(8) variable, for a handle.
+    integer function hidden_handle() result(hid)
+        nhidden = nhidden + 1
+        hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+    end function hidden_handle
+
+    function name_node_of(hid) result(e)
+        integer, intent(in) :: hid
+        integer :: e
+        e = new_node(N_NAME, at_line, at_col)
+        nodes(e)%name = syms(hid)%name
+    end function name_node_of
 
     ! The heap of dt, visible in the current scope under its hidden name.
     function heap_name(dt) result(nm)
@@ -4372,26 +4887,34 @@ contains
     end subroutine alias_heap
 
     ! The object designated by pointer handle node h: the heap element.
-    integer function heap_element(dt, h) result(e)
+    integer function heap_element(dt, h, poly) result(e)
         integer, intent(in) :: dt, h
+        logical, intent(in), optional :: poly
         e = new_node(N_CALL, nodes(h)%line, nodes(h)%col)
         nodes(e)%name = heap_name(dt)
         nodes(e)%ival = -2
+        ! -3 marks a polymorphic object, whose type-bound calls are dispatched.
+        if (present(poly)) then
+            if (poly) nodes(e)%ival = -3
+        end if
         call add_kid(e, h)
     end function heap_element
 
     ! If n designates a pointer to a derived type (the pointer, a handle leaf
     ! or a dereferenced pointer), the node of its handle; else 0. dt is its type.
-    integer function dt_handle(n, dt) result(h)
+    integer function dt_handle(n, dt, poly) result(h)
         integer, intent(in) :: n
         integer, intent(out) :: dt
+        logical, intent(out), optional :: poly
         integer :: id
         h = 0
         dt = 0
-        if (nodes(n)%kind == N_CALL .and. nodes(n)%ival == -2) then
+        if (present(poly)) poly = .false.
+        if (nodes(n)%kind == N_CALL .and. nodes(n)%ival <= -2) then
             h = kid(n, 1)
             id = lookup(nodes(n)%name)
             dt = syms(id)%dt
+            if (present(poly)) poly = nodes(n)%ival == -3
             return
         end if
         if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) return
@@ -4399,6 +4922,7 @@ contains
         if (id == 0) return
         if (syms(id)%ptr_dt == 0) return
         dt = syms(id)%ptr_dt
+        if (present(poly)) poly = syms(id)%is_class
         if (syms(id)%ty == TY_DT) then
             h = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
             nodes(h)%name = syms(id)%name//'$h'
@@ -4411,10 +4935,11 @@ contains
     integer function dt_deref(n) result(r)
         integer, intent(in) :: n
         integer :: h, dt
+        logical :: poly
         r = n
-        if (nodes(n)%kind == N_CALL .and. nodes(n)%ival == -2) return
-        h = dt_handle(n, dt)
-        if (h /= 0) r = heap_element(dt, h)
+        if (nodes(n)%kind == N_CALL .and. nodes(n)%ival <= -2) return
+        h = dt_handle(n, dt, poly)
+        if (h /= 0) r = heap_element(dt, h, poly)
     end function dt_deref
 
     ! TYPE(t), POINTER variable: its handle, an INTEGER (0 when null).
@@ -4424,8 +4949,8 @@ contains
         integer :: slot, id, pc
         if (nodes(e)%b /= 0) call error_at(e, 'arrays of pointers to derived types are not supported yet')
         if (nodes(e)%a /= 0 .and. nodes(e)%ival /= 1) call error_at(e, 'a pointer is initialized with "=> null()"')
-        if (dtypes(dt)%heap == 0) call error_at(e, 'pointers to '//dt_name(dt)//' are not supported yet, since '// &
-                                                'it has ALLOCATABLE or POINTER components')
+        if (dtypes(dt)%heap == 0) call error_at(e, 'pointers and CLASS variables of '//dt_name(dt)// &
+                                                ' are not supported yet, since it has ALLOCATABLE or POINTER components')
         if (nodes(e)%a /= 0) then
             slot = new_slot(BANK_INT, name, .true., ival=0_i8)
             if (.not. static_decl) pc = emit(OP_MOVI, slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, &
@@ -4461,7 +4986,12 @@ contains
                                               'only to objects allocated through pointers')
             call error('the target of a pointer to '//dt_name(dt)//' must be such a pointer or null()')
         end if
-        if (vdt /= dt) call error('a pointer to '//dt_name(dt)//' cannot point to a '//dt_name(vdt))
+        if (syms(id)%is_class) then
+            if (.not. extends_type(vdt, dt)) call error('a CLASS('//dtypes(dt)%name//') pointer cannot point to a '// &
+                                                        dt_name(vdt))
+        else if (vdt /= dt) then
+            call error('a pointer to '//dt_name(dt)//' cannot point to a '//dt_name(vdt))
+        end if
         call emit_assignment(h, hv)
     end subroutine gen_dt_ptr_assign
 
@@ -4469,27 +4999,16 @@ contains
     ! heap, with the type's default values.
     recursive subroutine heap_new(h, dt)
         integer, intent(in) :: h, dt
-        integer :: m, pc, cnt, one, el
+        integer :: m, one, el
         type(sref_t) :: sr
         logical :: found
-        type(val_t) :: v1
-        character(:), allocatable :: hn
         call locate(h)
-        hn = heap_name(dt)
-        v1 = constant_int(1_i8, TY_I8)
-        cnt = dtypes(dt)%heap_count
-        pc = emit(OP_IADD, cnt, cnt, v1%slot, 0, 8, at_line, at_col)
-        do m = 1, dtypes(dt)%nleaf
-            el = lookup(hn//'%'//dtypes(dt)%leaves(m)%path)
-            pc = emit(OP_HEAP_GROW, 0, syms(el)%arr, cnt, 0, 0, at_line, at_col)
-        end do
-        ! The handle is the new count.
-        nhidden = nhidden + 1
-        one = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, cnt, .false.)
-        el = new_node(N_NAME, nodes(h)%line, nodes(h)%col)
-        nodes(el)%name = syms(one)%name
+        if (dtypes(dt)%abstract) call error('cannot allocate an object of ABSTRACT '//dt_name(dt))
+        one = hidden_handle()
+        call new_object(one, dt)
+        el = name_node_of(one)
         call emit_assignment(h, el)
-        el = heap_element(dt, el)
+        el = heap_element(dt, name_node_of(one))
         call resolve(el, sr, found)
         do m = 1, dtypes(dt)%nleaf
             if (dtypes(dt)%leaves(m)%init_slot /= 0) &
@@ -4501,7 +5020,14 @@ contains
         integer, intent(in) :: dt, d
         integer :: k
         do k = 1, dtypes(dt)%nbind
-            if (dtypes(dt)%binds(k)%name == nodes(d)%name) call error('binding "'//nodes(d)%name//'" is given twice')
+            if (dtypes(dt)%binds(k)%name == nodes(d)%name) then
+                if (.not. dtypes(dt)%binds(k)%inherited) call error('binding "'//nodes(d)%name//'" is given twice')
+                ! Overriding the parent's binding.
+                if (iand(int(nodes(d)%ival), 2) /= 0) &
+                    call error('binding "'//nodes(d)%name//'" of the parent type cannot become DEFERRED')
+                call set_binding(dt, k, d)
+                return
+            end if
         end do
         do k = 1, dtypes(dt)%ncomp
             if (dtypes(dt)%comps(k)%name == nodes(d)%name) &
@@ -4509,13 +5035,43 @@ contains
         end do
         dtypes(dt)%nbind = dtypes(dt)%nbind + 1
         k = dtypes(dt)%nbind
+        call set_binding(dt, k, d)
+    end subroutine add_binding
+
+    subroutine set_binding(dt, k, d)
+        integer, intent(in) :: dt, k, d
         dtypes(dt)%binds(k)%name = nodes(d)%name
         dtypes(dt)%binds(k)%proc = nodes(d)%name
         if (nodes(d)%a /= 0) dtypes(dt)%binds(k)%proc = nodes(nodes(d)%a)%name
+        dtypes(dt)%binds(k)%deferred = iand(int(nodes(d)%ival), 2) /= 0
+        if (dtypes(dt)%binds(k)%deferred) then
+            if (.not. dtypes(dt)%abstract) call error('a type with a DEFERRED binding must be ABSTRACT')
+            dtypes(dt)%binds(k)%proc = nodes(nodes(d)%c)%name
+        end if
         dtypes(dt)%binds(k)%pass_arg = ''
         if (nodes(d)%b /= 0) dtypes(dt)%binds(k)%pass_arg = nodes(nodes(d)%b)%name
-        dtypes(dt)%binds(k)%nopass = nodes(d)%ival == 1
-    end subroutine add_binding
+        dtypes(dt)%binds(k)%nopass = iand(int(nodes(d)%ival), 1) /= 0
+        dtypes(dt)%binds(k)%inherited = .false.
+        dtypes(dt)%binds(k)%scope = cur_scope
+    end subroutine set_binding
+
+    ! Through how many parent components component name of type dt is
+    ! reached (1 for its own, 0 if it has none of that name).
+    recursive integer function component_path_len(dt, name) result(n)
+        integer, intent(in) :: dt
+        character(*), intent(in) :: name
+        integer :: k
+        n = 0
+        do k = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(k)%name == name) then
+                n = 1
+                return
+            end if
+        end do
+        if (dtypes(dt)%parent == 0) return
+        n = component_path_len(dtypes(dt)%parent, name)
+        if (n > 0) n = n + 1
+    end function component_path_len
 
     integer function find_binding(dt, name) result(k)
         integer, intent(in) :: dt
@@ -4536,18 +5092,23 @@ contains
         logical, intent(in) :: stmt
         type(sref_t) :: parent
         logical :: found
-        integer :: dt, b, id, pid, aid, sc, j, i, npos, kw, obj
+        integer :: dt, b, id, pid, aid, sc, j, i, npos, kw, obj, k, dt0
         integer, allocatable :: args(:)
         character(:), allocatable :: alias
+        logical :: poly, goto_ok
+        goto_ok = .false.
         call resolve(nodes(comp)%a, parent, found)
         dt = parent%dt
+        dt0 = dt
         b = find_binding(dt, nodes(comp)%name)
         call locate(comp)
         if (struct_rank(parent) > 0) &
             call error('type-bound procedures of arrays of objects are not supported yet; call it for each element')
-        id = find_in_scope(dtypes(dt)%scope, dtypes(dt)%binds(b)%proc)
+        id = find_in_scope(dtypes(dt)%binds(b)%scope, dtypes(dt)%binds(b)%proc)
+        if (dtypes(dt)%binds(b)%scope == 0) id = find_in_scope(dtypes(dt)%scope, dtypes(dt)%binds(b)%proc)
         pid = 0
         if (id > 0) pid = syms(id)%proc
+
         if (pid == 0) call error('procedure "'//dtypes(dt)%binds(b)%proc//'", bound to "'//nodes(comp)%name// &
                                  '" of '//dt_name(dt)//', is not a procedure of the module that defines the type')
         alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
@@ -4585,9 +5146,30 @@ contains
         end if
         if (procs(pid)%ono < j) call error('procedure "'//procs(pid)%name//'", bound to "'//nodes(comp)%name// &
                                            '", needs an argument for the object, or NOPASS')
-        if (procs(pid)%odt(j) /= dt .or. procs(pid)%orank(j) /= 0) &
+        poly = .false.
+        if (procs(pid)%dptr_dt(procs(pid)%ofirst(j)) > 0) then
+            ! A CLASS dummy: the object's handle, for any extension.
+            if (.not. extends_type(dt, procs(pid)%dptr_dt(procs(pid)%ofirst(j)))) &
+                call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                           '" must be of '//dt_name(procs(pid)%dptr_dt(procs(pid)%ofirst(j))))
+            if (nodes(obj)%kind == N_CALL) poly = nodes(obj)%ival == -3
+            goto_ok = .true.
+        end if
+        ! An inherited binding gets the parent part of the object.
+        do while (.not. goto_ok .and. procs(pid)%odt(j) /= dt .and. dtypes(dt)%parent /= 0)
+            k = new_node(N_COMPONENT, nodes(obj)%line, nodes(obj)%col)
+            nodes(k)%name = dtypes(dt)%comps(1)%name
+            nodes(k)%a = obj
+            obj = k
+            dt = dtypes(dt)%parent
+        end do
+        if (.not. goto_ok .and. (procs(pid)%odt(j) /= dt .or. procs(pid)%orank(j) /= 0)) &
             call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                        '" must be a scalar of '//dt_name(dt))
+        if (poly) call new_dispatch(n, dt0, nodes(comp)%name, pid, j)
+        if (.not. poly .and. dtypes(dt0)%binds(b)%deferred) &
+            call error('binding "'//nodes(comp)%name//'" of '//dt_name(dt0)//' is DEFERRED, so it needs an object of '// &
+                       'a type that gives it')
         if (.not. procs(pid)%oclass(j)) &
             call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                        '" must be declared CLASS('//dtypes(dt)%name//'), not TYPE('//dtypes(dt)%name//')')
@@ -4616,6 +5198,35 @@ contains
         if (stmt .and. .not. procs(pid)%is_sub) &
             call error('"'//nodes(comp)%name//'" is a function binding; use it in an expression, not with CALL')
     end subroutine rewrite_binding_call
+
+    ! The type-bound call n on a polymorphic object of declared type dt goes
+    ! through a dispatch table (filled once every procedure is compiled).
+    subroutine new_dispatch(n, dt, binding, base, pass)
+        integer, intent(in) :: n, dt, base, pass
+        character(*), intent(in) :: binding
+        type(dispatch_t), allocatable :: tmp(:)
+        type(dtab_t), allocatable :: ttmp(:)
+        if (.not. allocated(dispatches)) allocate (dispatches(16))
+        if (ndispatch == size(dispatches)) then
+            allocate (tmp(2*ndispatch))
+            tmp(1:ndispatch) = dispatches(1:ndispatch)
+            call move_alloc(tmp, dispatches)
+        end if
+        if (.not. allocated(prog%dtabs)) allocate (prog%dtabs(16))
+        if (prog%ndtabs == size(prog%dtabs)) then
+            allocate (ttmp(2*prog%ndtabs))
+            ttmp(1:prog%ndtabs) = prog%dtabs(1:prog%ndtabs)
+            call move_alloc(ttmp, prog%dtabs)
+        end if
+        prog%ndtabs = prog%ndtabs + 1
+        ndispatch = ndispatch + 1
+        dispatches(ndispatch)%table = prog%ndtabs
+        dispatches(ndispatch)%dt = dt
+        dispatches(ndispatch)%base = base
+        dispatches(ndispatch)%pass = pass
+        dispatches(ndispatch)%binding = binding
+        nodes(n)%branches = ndispatch
+    end subroutine new_dispatch
 
     ! Whether N_COMPONENT n names a binding (not a component) of its parent's type.
     recursive logical function is_binding_ref(n) result(yes)
@@ -4705,20 +5316,39 @@ contains
     ! TYPE(t) declarations of variables.
     subroutine declare_dt(s)
         integer, intent(in) :: s
-        integer :: dt, i, e, shape, attrs
+        integer :: dt, i, e, shape, attrs, id, pc
         character(:), allocatable :: name
         call locate(s)
         dt = find_type(nodes(s)%name)
         attrs = int(nodes(s)%ival)
         if (iand(attrs, DECL_PARAMETER) /= 0) call error('PARAMETERs of derived type are not supported yet')
-        if (iand(attrs, DECL_POINTER) /= 0) then
+        if (iand(attrs, DECL_POINTER) /= 0 .or. &
+            (iand(attrs, DECL_CLASS) /= 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0)) then
             do i = 1, nkids(s)
                 e = kid(s, i)
                 call locate(e)
                 if (is_dummy_or_result(nodes(e)%name)) cycle
                 if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
                 static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0
+                if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                    ! A polymorphic allocatable: a handle that starts unallocated (0).
+                    if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) &
+                        call error('arrays of CLASS variables are not supported yet')
+                    nodes(e)%a = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+                    nodes(nodes(e)%a)%name = 'null'
+                    nodes(e)%ival = 1
+                    static_decl = .true.
+                end if
                 call declare_dtptr(e, nodes(e)%name, dt)
+                id = lookup(nodes(e)%name)
+                syms(id)%is_class = iand(attrs, DECL_CLASS) /= 0
+                syms(id)%is_pointer = iand(attrs, DECL_POINTER) /= 0
+                syms(id)%is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
+                if (cur_proc > 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                    ! Unallocated on each entry.
+                    pc = emit(OP_MOVI, syms(id)%slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, &
+                              at_line, at_col)
+                end if
                 call set_access(nodes(e)%name, attrs)
             end do
             return
@@ -4844,6 +5474,7 @@ contains
             end if
             id = add_symbol(full, lf%ty, slot, .false.)
             syms(id)%ptr_dt = lf%ptr_dt
+            syms(id)%is_class = lf%is_class
             return
         end if
         lo(1:lf%rank) = lf%lo(1:lf%rank)
@@ -4880,6 +5511,7 @@ contains
         syms(id)%arr = arr
         syms(id)%is_alloc = is_alloc
         syms(id)%ptr_dt = lf%ptr_dt
+        syms(id)%is_class = lf%is_class
     end subroutine make_leaf
 
     subroutine copy_initial(slot, from, ty)
@@ -4942,6 +5574,20 @@ contains
             c = 0
             do k = 1, dtypes(dt)%ncomp
                 if (dtypes(dt)%comps(k)%name == nodes(n)%name) c = k
+            end do
+            ! An inherited component: through the parent component(s).
+            do while (c == 0 .and. dtypes(dt)%parent /= 0)
+                if (component_path_len(dt, nodes(n)%name) == 0) exit
+                if (parent%nlev == size(parent%lev_node)) call error_at(n, 'components are nested too deeply')
+                parent%nlev = parent%nlev + 1
+                parent%path = parent%path//'%'//dtypes(dt)%comps(1)%name
+                parent%lev_rank(parent%nlev) = 0
+                parent%lev_node(parent%nlev) = 0
+                dt = dtypes(dt)%parent
+                parent%dt = dt
+                do k = 1, dtypes(dt)%ncomp
+                    if (dtypes(dt)%comps(k)%name == nodes(n)%name) c = k
+                end do
             end do
             if (c == 0) call error_at(n, dt_name(dt)//' has no component "'//nodes(n)%name//'"')
             sr = parent
@@ -5061,6 +5707,15 @@ contains
         ! Their statements are canonicalized as they are compiled, once the
         ! construct's own names exist.
         if (nodes(n)%kind == N_BLOCK) return
+        if (nodes(n)%kind == N_SELECT_TYPE) then
+            ! The selector, but not the blocks, whose names come later.
+            keep_pointers = .true.
+            call canon_tree(nodes(n)%a)
+            r = canon_leaf(nodes(n)%a)
+            nodes(n)%a = r
+            keep_pointers = .false.
+            return
+        end if
         if (nodes(n)%kind == N_PTR_ASSIGN .or. nodes(n)%kind == N_NULLIFY .or. nodes(n)%kind == N_ALLOCATE .or. &
             nodes(n)%kind == N_DEALLOCATE .or. (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'associated')) then
             ! The pointers themselves, not their targets.
@@ -5201,7 +5856,7 @@ contains
             end if
         end if
         r = dt_deref(r)
-        if (nodes(r)%kind /= N_CALL .or. nodes(r)%ival /= -2) r = a
+        if (nodes(r)%kind /= N_CALL .or. nodes(r)%ival > -2) r = a
     end function struct_parent
 
     ! A use of scalar pointer n becomes a reference to its element, marked
@@ -5335,6 +5990,33 @@ contains
         nodes(a)%b = v
         call gen_assign(a)
     end subroutine emit_assignment
+
+    ! x = v for a CLASS allocatable x (t, its dereferenced object): x gets a new
+    ! object of v's type. False when x is not such a variable.
+    recursive logical function assign_polymorphic(t, v) result(done)
+        integer, intent(in) :: t, v
+        integer :: h, id, vdt, pc, hd, ddt
+        type(val_t) :: old
+        done = .false.
+        h = kid(t, 1)
+        if (nodes(h)%kind /= N_NAME) return
+        id = lookup(nodes(h)%name)
+        if (id == 0) return
+        id = lookup(nodes(h)%name(1:len(nodes(h)%name) - 2))
+        if (id == 0) return
+        if (.not. syms(id)%is_alloc) return
+        hd = dt_handle(v, ddt)
+        if (hd /= 0) call error('assigning a polymorphic value to a CLASS variable is not supported yet')
+        if (.not. is_struct(v, vdt)) call error('cannot assign a value that is not of derived type to "'// &
+                                                syms(id)%name//'"')
+        if (.not. extends_type(vdt, syms(id)%dt)) call error(dt_name(vdt)//' does not extend '//dt_name(syms(id)%dt))
+        call locate(t)
+        old = gen_expr(h)
+        pc = emit(OP_HFREE, 0, dtypes(vdt)%root, old%slot, 0, 0, at_line, at_col)
+        call heap_new(h, vdt)
+        call emit_assignment(heap_element(vdt, h), v)
+        done = .true.
+    end function assign_polymorphic
 
     ! t = [s1, s2, (s(i), i = 1, n), ...] for a rank-1 array t of derived
     ! type: element by element, after allocating t to the right size when it
@@ -5577,6 +6259,13 @@ contains
         if (nodes(src)%kind == N_CALL) then
             id = lookup(nodes(src)%name)
             if (syms(id)%is_type) then
+                ! (ival = -9: the parent part of an extension's constructor.)
+                if (dtypes(dt)%abstract .and. nodes(src)%ival /= -9) &
+                    call error('an ABSTRACT type has no structure constructor')
+                if (dtypes(dt)%parent /= 0) then
+                    call assign_extended_constructor(tr, src, dt)
+                    return
+                end if
                 ! A structure constructor: components by position or keyword.
                 allocate (actual(dtypes(dt)%ncomp), cn(dtypes(dt)%ncomp))
                 do c = 1, dtypes(dt)%ncomp
@@ -5631,6 +6320,125 @@ contains
             call assign_leaf(leaf_node(tr, m), leaf_node(sr, m), dtypes(dt)%leaves(m))
         end do
     end subroutine assign_struct
+
+    ! t(...) for an extended type t: the components in order are those of the
+    ! parent type (given by position or keyword, or all at once by the
+    ! parent's name as a keyword) and then t's own; this assigns the parent
+    ! component from a constructor of the parent and the rest as usual.
+    recursive subroutine assign_extended_constructor(tr, src, dt)
+        type(sref_t), intent(in) :: tr
+        integer, intent(in) :: src, dt
+        integer :: pdt, np, i, a, npos, pc_node, own, whole
+        type(sref_t) :: sub
+        character(:), allocatable :: pname
+        pdt = dtypes(dt)%parent
+        pname = dtypes(dt)%comps(1)%name
+        np = ctor_count(pdt)
+        pc_node = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+        nodes(pc_node)%name = dtypes(pdt)%name
+        nodes(pc_node)%ival = -9
+        own = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+        nodes(own)%name = nodes(src)%name
+        whole = 0
+        npos = 0
+        do i = 1, nkids(src)
+            a = kid(src, i)
+            if (nodes(a)%kind == N_KWARG) then
+                if (nodes(a)%name == pname) then
+                    whole = nodes(a)%a
+                else if (in_ctor(pdt, nodes(a)%name)) then
+                    call add_kid(pc_node, a)
+                else
+                    call add_kid(own, a)
+                end if
+            else
+                npos = npos + 1
+                if (npos <= np) then
+                    call add_kid(pc_node, a)
+                else
+                    call add_kid(own, a)
+                end if
+            end if
+        end do
+        if (whole /= 0 .and. nkids(pc_node) > 0) &
+            call error_at(src, 'the parent component "'//pname//'" is given both whole and by its components')
+        sub = tr
+        sub%nlev = sub%nlev + 1
+        sub%path = tr%path//'%'//pname
+        sub%lev_rank(sub%nlev) = 0
+        sub%lev_node(sub%nlev) = 0
+        sub%dt = pdt
+        sub%substring = 0
+        if (whole /= 0) then
+            call assign_struct(sub, whole)
+        else
+            if (lookup(dtypes(pdt)%name) == 0) call error_at(src, 'type "'//dtypes(pdt)%name//'" is not visible here')
+            call assign_struct(sub, pc_node)
+        end if
+        ! The own components: a constructor of t without the parent's.
+        call own_components(tr, own, dt)
+    contains
+        logical function in_ctor(t, name)
+            integer, intent(in) :: t
+            character(*), intent(in) :: name
+            in_ctor = component_path_len(t, name) > 0 .or. name == dtypes(t)%name
+        end function in_ctor
+    end subroutine assign_extended_constructor
+
+    ! The number of components in the constructor order of type t.
+    recursive integer function ctor_count(t) result(n)
+        integer, intent(in) :: t
+        n = dtypes(t)%ncomp
+        if (dtypes(t)%parent /= 0) n = n - 1 + ctor_count(dtypes(t)%parent)
+    end function ctor_count
+
+    ! The components of t other than its parent component, from the
+    ! arguments of constructor node own (by position from the first own one).
+    recursive subroutine own_components(tr, own, dt)
+        type(sref_t), intent(in) :: tr
+        integer, intent(in) :: own, dt
+        integer :: c, m, v, no
+        integer, allocatable :: actual(:)
+        character(len=63), allocatable :: cn(:)
+        type(sref_t) :: sub
+        no = dtypes(dt)%ncomp - 1
+        allocate (actual(max(no, 1)), cn(max(no, 1)))
+        actual = 0
+        do c = 2, dtypes(dt)%ncomp
+            cn(c - 1) = dtypes(dt)%comps(c)%name
+        end do
+        if (no > 0) call match_args(own, cn(1:no), actual(1:no), constructor=.true.)
+        if (no == 0 .and. nkids(own) > 0) call error_at(own, 'too many arguments to type('//dtypes(dt)%name//')')
+        do c = 2, dtypes(dt)%ncomp
+            sub = tr
+            sub%nlev = sub%nlev + 1
+            sub%path = tr%path//'%'//dtypes(dt)%comps(c)%name
+            sub%lev_rank(sub%nlev) = dtypes(dt)%comps(c)%rank
+            sub%lev_node(sub%nlev) = 0
+            sub%dt = dtypes(dt)%comps(c)%dt
+            sub%substring = 0
+            v = actual(c - 1)
+            if (v == 0) then
+                do m = dtypes(dt)%comps(c)%leaf0, dtypes(dt)%comps(c)%leaf0 + dtypes(dt)%comps(c)%nleaf - 1
+                    if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%deferred .or. &
+                        dtypes(dt)%leaves(m)%pointer) then
+                        call clear_leaf(leaf_node(tr, m), dtypes(dt)%leaves(m))
+                        cycle
+                    end if
+                    if (dtypes(dt)%leaves(m)%init_slot == 0) &
+                        call error_at(own, 'component "'//dtypes(dt)%comps(c)%name//'" of '//dt_name(dt)// &
+                                      ' has no default value, so the constructor must give it')
+                    call emit_assignment(leaf_node(tr, m), constant_node(dtypes(dt)%leaves(m)))
+                end do
+            else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%pointer) then
+                call gen_ptr_assign(leaf_node(sub, 0), v)
+            else if (sub%dt == 0) then
+                call emit_assignment(leaf_node(sub, 0), v)
+            else
+                call assign_struct(sub, v)
+            end if
+        end do
+    end subroutine own_components
 
     ! Assign one leaf of a structure. An ALLOCATABLE component takes the
     ! allocation status of the source (and a deferred-length one its length).
@@ -5966,7 +6774,7 @@ contains
     ! temporary and back.
     recursive subroutine gen_sub_call(s, pid)
         integer, intent(in) :: s, pid
-        integer :: nd, i, j, k, id, pc, t
+        integer :: nd, i, j, k, id, pc, t, mark
         integer, allocatable :: actual(:), how(:), target(:), idx(:)
         type(val_t), allocatable :: vals(:)
         type(subs_t), allocatable :: ss(:)
@@ -5981,6 +6789,7 @@ contains
         call check_external_interface(s, pid)
         nd = procs(pid)%nd
         allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))
+        mark = ncopyback
         call expand_actuals(s, pid, actual)
         how = 0
         target = 0
@@ -6132,12 +6941,7 @@ contains
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
         end do
-        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
-        if (procs(pid)%entry == 0) then
-            if (procs(pid)%npending == size(procs(pid)%pending)) call grow_pending(pid)
-            procs(pid)%npending = procs(pid)%npending + 1
-            procs(pid)%pending(procs(pid)%npending) = pc
-        end if
+        call emit_call(s, pid, actual)
         call add_edge(cur_proc, pid)
         do i = 1, nd
             select case (how(i))
@@ -6157,6 +6961,7 @@ contains
                 pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             end select
         end do
+        call finish_copies(mark)
     contains
         subroutine not_variable()
             call error('argument "'//dname//'" of "'//sname//'" is INTENT('//intent_word(i)// &
@@ -8739,9 +9544,10 @@ contains
     ! ------------------------------------------------------------ arrays: ALLOCATE
     recursive subroutine gen_allocate(s)
         integer, intent(in) :: s
-        integer :: i, k, stat, id, dm, spec, pc, sid
+        integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2
         type(val_t) :: lo, hi
         stat = 0
+        source = 0
         do i = 1, nkids(s)
             k = kid(s, i)
             if (nodes(k)%kind /= N_KWARG) cycle
@@ -8755,7 +9561,10 @@ contains
                     call error('STAT= needs an INTEGER variable')
                 call check_not_intent_in(sid)
                 stat = syms(sid)%slot
-            case ('errmsg', 'source', 'mold')
+            case ('source')
+                if (nodes(s)%kind /= N_ALLOCATE) call error('SOURCE= is only for ALLOCATE')
+                source = nodes(k)%a
+            case ('errmsg', 'mold')
                 call error(upper(nodes(k)%name)//'= is not supported yet')
             case default
                 call error('unknown option '//upper(nodes(k)%name)//'=')
@@ -8768,10 +9577,30 @@ contains
             sid = dt_handle(k, dm)
             if (sid /= 0) then
                 if (nodes(s)%kind == N_ALLOCATE) then
-                    call heap_new(sid, dm)
+                    adt = dm
+                    if (nodes(s)%name /= '') then
+                        adt = find_type(nodes(s)%name)
+                        if (.not. extends_type(adt, dm)) call error(dt_name(adt)//' does not extend '//dt_name(dm))
+                    end if
+                    if (source /= 0) then
+                        if (.not. is_struct(source, sdt2)) call error('SOURCE= must be of derived type here')
+                        if (nodes(s)%name == '') adt = sdt2
+                        if (.not. extends_type(adt, dm)) call error(dt_name(adt)//' does not extend '//dt_name(dm))
+                    end if
+                    if (adt /= dm) then
+                        ! An object of another (extended) type: only CLASS may hold it.
+                        id = lookup(nodes(k)%name)
+                        if (id > 0) then
+                            if (.not. syms(id)%is_class) call error('"'//syms(id)%name//'" is not polymorphic (CLASS)')
+                        end if
+                    end if
+                    call heap_new(sid, adt)
+                    if (source /= 0) call emit_assignment(heap_element(adt, sid), source)
                 else
-                    ! The object stays in the heap; the pointer becomes null.
-                    lo = constant_int(0_i8, TY_I8)
+                    ! The object is freed (for reuse); the pointer becomes null.
+                    lo = gen_expr(sid)
+                    call locate(k)
+                    pc = emit(OP_HFREE, 0, dtypes(dm)%root, lo%slot, 0, 0, at_line, at_col)
                     spec = new_node(N_INT, nodes(k)%line, nodes(k)%col)
                     nodes(spec)%name = '0'
                     call emit_assignment(sid, spec)
@@ -8912,8 +9741,8 @@ contains
     recursive function gen_array_intrinsic_scalar(n) result(v)
         integer, intent(in) :: n
         type(val_t) :: v
-        integer :: actual(6), pc, id, first
-        type(val_t) :: bi, one
+        integer :: actual(6), pc, id, first, h, hdt
+        type(val_t) :: bi, one, x, y
         character(:), allocatable :: name
         name = nodes(n)%name
         call array_args(n, actual)
@@ -8924,6 +9753,16 @@ contains
             if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
             v = array_inquiry(name, actual(1), actual(2))
         case ('allocated')
+            h = dt_handle(actual(1), hdt)
+            if (h /= 0) then
+                ! A CLASS allocatable: its handle is not 0.
+                x = gen_expr(h)
+                call locate(n)
+                y = constant_int(0_i8, x%ty)
+                v = temp(TY_L)
+                pc = emit(OP_INE, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                return
+            end if
             if (nodes(actual(1))%kind /= N_NAME) call error('the argument of ALLOCATED must be the name of an array')
             id = lookup(nodes(actual(1))%name)
             if (id == 0) call error('"'//nodes(actual(1))%name//'" is not declared')

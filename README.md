@@ -161,11 +161,24 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `pass(arg)` and `nopass`, called as `x%area()` and `call x%scale(2.0)`,
   also on array elements and nested components, and from other modules even
   when the procedure itself is PRIVATE. The passed-object dummy is declared
-  `class(t)`; CLASS is accepted for dummy arguments, and without EXTENDS it
-  means the same as TYPE.
+  `class(t)`.
+
+- Type extension: `type, extends(shape) :: circle`, with the parent's
+  components (`c%x`, and `c%shape` as a whole), constructors in component
+  order (`circle(1., 2., 'disk', 2.5)`, or `circle(shape=s, r=2.5)`),
+  inherited and overriding bindings, several levels deep.
+- Polymorphism: `class(shape)` dummies, `class(shape), allocatable` and
+  `class(shape), pointer` variables and pointer components. A type-bound
+  call on a polymorphic object calls the procedure of its dynamic type.
+  `allocate (circle :: s)`, `allocate (s, source=circle(...))`, assignment
+  of a value of an extension (`s = circle(...)`), ABSTRACT types with
+  DEFERRED bindings and ABSTRACT INTERFACEs (with IMPORT), and SELECT TYPE
+  with TYPE IS, CLASS IS and CLASS DEFAULT (and an associate name).
+  A non-polymorphic object passed to a CLASS dummy is copied in and out.
 
 Not yet: ALLOCATABLE array components in arrays of structures, allocatable
-scalar components, `extends` and polymorphism, GENERIC
+scalar components, CLASS(*), arrays of polymorphic objects, CLASS
+allocatable components, assigning one polymorphic value to another, GENERIC
 and FINAL bindings, parameterized types,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.

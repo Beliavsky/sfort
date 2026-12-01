@@ -105,6 +105,13 @@ module sf_vm
     integer, allocatable :: call_stack(:)
     integer :: csp = 0
 
+    ! Freed objects of each hierarchy of types (by root type), to be reused.
+    type :: free_t
+        integer(i8), allocatable :: h(:)
+        integer :: n = 0
+    end type free_t
+    type(free_t), allocatable :: free_lists(:)
+
     ! Saved frames of recursive procedures, and how many activations of each
     ! frame are in progress.
     type :: saved_frame_t
@@ -183,6 +190,7 @@ contains
         fdepth = 0
         if (.not. allocated(fstack)) allocate (fstack(64))
         nfs = 0
+        if (allocated(free_lists)) deallocate (free_lists)
         printing = .false.
         reading = .false.
         nprint = 0
@@ -441,6 +449,18 @@ contains
                 call pointer_op(op, d, a, b, c, k)
             case (OP_HEAP_GROW)
                 call heap_grow(a, geti(b))
+            case (OP_HALLOC, OP_HFREE)
+                call heap_alloc(op, d, a, b)
+            case (OP_DISPATCH)
+                ! a = dispatch table, b = slot with the dynamic type
+                x = geti(b)
+                if (x < 1 .or. x > size(prog%dtabs(a)%pc)) call fail('internal error: bad dynamic type')
+                if (prog%dtabs(a)%pc(x) == 0) call fail(prog%dtabs(a)%what//' has no procedure for '// &
+                                                          prog%type_names(x)%s)
+                if (csp == size(call_stack)) call grow_call_stack()
+                csp = csp + 1
+                call_stack(csp) = pc
+                pc = prog%dtabs(a)%pc(x) - 1
             case (OP_ASSIGN_ALLOC)
                 call assign_alloc(d, a)
             case (OP_CDEFINED)
@@ -1312,6 +1332,44 @@ contains
         end function same_storage
     end subroutine pointer_op
 
+    ! OP_HALLOC: slot d gets a new object of the hierarchy of root type a, a
+    ! freed one or the next (count slot b); OP_HFREE: object ib(b) is freed.
+    subroutine heap_alloc(op, d, a, b)
+        !GCC$ ATTRIBUTES NOINLINE :: heap_alloc
+        integer, intent(in) :: op, d, a, b
+        type(free_t), allocatable :: tmp(:)
+        integer(i8), allocatable :: htmp(:)
+        integer :: i
+        if (.not. allocated(free_lists)) allocate (free_lists(max(a, 8)))
+        if (a > size(free_lists)) then
+            allocate (tmp(2*a))
+            do i = 1, size(free_lists)
+                call move_alloc(free_lists(i)%h, tmp(i)%h)
+                tmp(i)%n = free_lists(i)%n
+            end do
+            call move_alloc(tmp, free_lists)
+        end if
+        if (op == OP_HFREE) then
+            if (geti(b) <= 0) return
+            if (.not. allocated(free_lists(a)%h)) allocate (free_lists(a)%h(16))
+            if (free_lists(a)%n == size(free_lists(a)%h)) then
+                allocate (htmp(2*free_lists(a)%n))
+                htmp(1:free_lists(a)%n) = free_lists(a)%h(1:free_lists(a)%n)
+                call move_alloc(htmp, free_lists(a)%h)
+            end if
+            free_lists(a)%n = free_lists(a)%n + 1
+            free_lists(a)%h(free_lists(a)%n) = geti(b)
+            return
+        end if
+        if (free_lists(a)%n > 0) then
+            call seti(d, free_lists(a)%h(free_lists(a)%n))
+            free_lists(a)%n = free_lists(a)%n - 1
+        else
+            call seti(b, geti(b) + 1)
+            call seti(d, ib(b))
+        end if
+    end subroutine heap_alloc
+
     ! Leaf array a of a heap of objects grows to hold count objects (its last
     ! dimension), keeping their values and defined flags; storage grows by
     ! doubling.
@@ -1327,6 +1385,9 @@ contains
         logical, pointer, contiguous :: ltmp(:)
         type(string_t), pointer, contiguous :: stmp(:)
         r = arrs(a)%rank
+        if (arrs(a)%alloc) then
+            if (arrs(a)%ext(r) >= count) return
+        end if
         per = 1
         do dm = 1, r - 1
             per = per*prog%arrays(a)%ext(dm)

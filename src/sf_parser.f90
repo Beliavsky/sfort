@@ -21,7 +21,7 @@ module sf_parser
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
-                          S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18
+                          S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18, S_GUARD = 19
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
@@ -475,6 +475,15 @@ contains
         case ('elsewhere'); block_end = S_ELSEWHERE
         case ('case')
             if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
+        case ('type')
+            if (is_word(1, 'is') .and. is_op(2, '(')) block_end = S_GUARD
+        case ('class')
+            if ((is_word(1, 'is') .and. is_op(2, '(')) .or. (is_word(1, 'default') .and. tk(2) /= T_NAME)) &
+                block_end = S_GUARD
+        case ('typeis', 'classis')
+            if (is_op(1, '(')) block_end = S_GUARD
+        case ('classdefault')
+            block_end = S_GUARD
         case ('endmodule'); block_end = S_END_MODULE
         case ('contains'); if (tk(1) == T_EOS) block_end = S_CONTAINS
         case ('enddo'); block_end = S_END_DO
@@ -644,7 +653,7 @@ contains
             cname = tx(0)
             p = p + 2
             if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase') .or. &
-                       is_word(0, 'block') .or. is_word(0, 'associate'))) &
+                       is_word(0, 'block') .or. is_word(0, 'associate') .or. is_word(0, 'selecttype'))) &
                 call error_here('construct names are only supported on DO, SELECT CASE, BLOCK and ASSOCIATE '// &
                                 'constructs')
         end if
@@ -694,8 +703,12 @@ contains
             s = parse_if()
         case ('do')
             s = parse_do(cname)
-        case ('select', 'selectcase')
-            s = parse_select(cname)
+        case ('select', 'selectcase', 'selecttype')
+            if (kw == 'selecttype') then
+                s = parse_select_type(cname, line, col)
+            else
+                s = parse_select(cname)
+            end if
         case ('where')
             s = parse_where()
         case ('exit', 'cycle')
@@ -756,6 +769,14 @@ contains
                 s = new_node(N_DEALLOCATE, line, col)
             end if
             call expect_op('(')
+            nodes(s)%name = ''
+            if (kw == 'allocate' .and. tk(0) == T_NAME .and. is_op(1, '::')) then
+                nodes(s)%name = tx(0)
+                p = p + 2
+            else if (kw == 'allocate' .and. tk(0) == T_NAME .and. is_op(1, '(')) then
+                if (is_op(after_parens(1), '::')) &
+                    call error_here('ALLOCATE with an intrinsic type-spec is not supported yet')
+            end if
             call parse_args(s)
             call expect_eos()
         case ('module')
@@ -774,9 +795,19 @@ contains
         case ('interface')
             s = parse_interface()
         case ('abstract')
-            call error_here('abstract interfaces are not supported yet')
+            if (.not. is_word(1, 'interface')) call error_here('expected INTERFACE after ABSTRACT')
+            p = p + 1
+            s = parse_interface()
+            nodes(s)%op = 1
         case ('goto', 'go')
             s = parse_goto()
+        case ('import')
+            ! In an interface body: the host's entities are visible anyway.
+            do while (tk(0) /= T_EOS)
+                p = p + 1
+            end do
+            call expect_eos()
+            s = 0
         case ('nullify')
             p = p + 1
             s = new_node(N_NULLIFY, line, col)
@@ -1793,6 +1824,87 @@ contains
 
     ! [name:] SELECT CASE (expr), then CASE (values) [name] or CASE DEFAULT
     ! [name] blocks, then END SELECT [name].
+    ! SELECT TYPE ([name =>] selector), then TYPE IS (t), CLASS IS (t) and
+    ! CLASS DEFAULT blocks, then END SELECT.
+    recursive integer function parse_select_type(cname, line, col) result(s)
+        character(*), intent(in) :: cname
+        integer, intent(in) :: line, col
+        integer :: sel, g, stop_at, an
+        p = p + 1
+        s = new_node(N_SELECT_TYPE, line, col)
+        nodes(s)%name = cname
+        call expect_op('(')
+        if (tk(0) == T_NAME .and. is_op(1, '=>')) then
+            an = new_node(N_NAME, cur_line(), cur_col())
+            nodes(an)%name = tx(0)
+            nodes(s)%c = an
+            p = p + 2
+        end if
+        sel = parse_expr()
+        nodes(s)%a = sel
+        call expect_op(')')
+        call expect_eos()
+        call skip_eos()
+        stop_at = block_end()
+        if (stop_at /= S_GUARD .and. stop_at /= S_END_SELECT) &
+            call error_here('only TYPE IS, CLASS IS and CLASS DEFAULT can follow SELECT TYPE')
+        do while (stop_at == S_GUARD)
+            g = new_node(N_TYPE_GUARD, cur_line(), cur_col())
+            select case (tx(0))
+            case ('typeis')
+                nodes(g)%op = 1
+                p = p + 1
+            case ('classis')
+                nodes(g)%op = 2
+                p = p + 1
+            case ('classdefault')
+                nodes(g)%op = 3
+                p = p + 1
+            case ('type')
+                nodes(g)%op = 1
+                p = p + 2
+            case default
+                if (is_word(1, 'default')) then
+                    nodes(g)%op = 3
+                else
+                    nodes(g)%op = 2
+                end if
+                p = p + 2
+            end select
+            nodes(g)%name = ''
+            if (nodes(g)%op /= 3) then
+                call expect_op('(')
+                if (tk(0) /= T_NAME) call error_here('expected a type name'//found())
+                select case (tx(0))
+                case ('integer', 'real', 'logical', 'character', 'complex', 'double', 'doubleprecision')
+                    call error_here('intrinsic types in TYPE IS need CLASS(*), which is not supported yet')
+                end select
+                nodes(g)%name = expect_name('a type name')
+                call expect_op(')')
+            end if
+            if (tk(0) == T_NAME) then
+                if (tx(0) /= cname) call error_here('this construct name does not match SELECT TYPE')
+                p = p + 1
+            end if
+            call expect_eos()
+            call add_kid(s, g)
+            call parse_block(g, stop_at)
+            if (stop_at /= S_GUARD .and. stop_at /= S_END_SELECT) call stray_end(stop_at, 'SELECT', line, col)
+        end do
+        if (is_word(0, 'endselect')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= cname) call error_here('END SELECT name "'//tx(0)//'" does not match the construct')
+            p = p + 1
+        else if (cname /= '') then
+            call error_here('END SELECT for construct "'//cname//'" requires its name')
+        end if
+        call expect_eos()
+    end function parse_select_type
+
     integer function parse_select(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, sel, c, items, item, stop_at
@@ -1800,9 +1912,12 @@ contains
         col = cur_col()
         if (is_word(0, 'select')) then
             p = p + 1
+            if (is_word(0, 'type')) then
+                s = parse_select_type(cname, line, col)
+                return
+            end if
             if (.not. is_word(0, 'case')) then
-                if (is_word(0, 'type') .or. is_word(0, 'rank')) &
-                    call error_here('SELECT '//upper_kw(tx(0))//' is not supported yet')
+                if (is_word(0, 'rank')) call error_here('SELECT RANK is not supported yet')
                 call error_here('expected CASE after SELECT'//found())
             end if
         end if
@@ -2674,7 +2789,13 @@ contains
             case ('public'); nodes(s)%ival = 2
             case ('private'); nodes(s)%ival = 1
             case ('extends')
-                call error_here('type extension (EXTENDS) is not supported yet')
+                call expect_op('(')
+                d = new_node(N_NAME, cur_line(), cur_col())
+                nodes(d)%name = expect_name('a parent type')
+                nodes(s)%a = d
+                call expect_op(')')
+            case ('abstract')
+                nodes(s)%op = 1
             case default
                 call error_here('the '//upper_kw(attr)//' attribute of a type is not supported yet')
             end select
@@ -2720,7 +2841,7 @@ contains
     ! PROCEDURE [, PASS[(arg)] | NOPASS | PUBLIC | PRIVATE | NON_OVERRIDABLE] [::] b [=> p], ...
     subroutine parse_bindings(t)
         integer, intent(in) :: t
-        integer :: b, nm, flags, pass_arg
+        integer :: b, nm, flags, pass_arg, iface
         character(:), allocatable :: attr
         do
             call skip_eos()
@@ -2743,7 +2864,13 @@ contains
                 call error_here('expected a PROCEDURE binding'//found())
             end select
             p = p + 1
-            if (is_op(0, '(')) call error_here('PROCEDURE(interface) bindings (DEFERRED) are not supported yet')
+            iface = 0
+            if (is_op(0, '(')) then
+                p = p + 1
+                iface = new_node(N_NAME, cur_line(), cur_col())
+                nodes(iface)%name = expect_name('an interface name')
+                call expect_op(')')
+            end if
             flags = 0
             pass_arg = 0
             do while (is_op(0, ','))
@@ -2762,7 +2889,8 @@ contains
                 case ('public', 'private', 'non_overridable')
                     continue
                 case ('deferred')
-                    call error_here('DEFERRED bindings are not supported yet')
+                    if (iface == 0) call error_here('a DEFERRED binding needs an interface, as in PROCEDURE(name)')
+                    flags = ior(flags, 2)
                 case default
                     call error_here('the '//upper_kw(attr)//' binding attribute is not supported')
                 end select
@@ -2773,6 +2901,9 @@ contains
                 nodes(b)%name = expect_name('a binding name')
                 nodes(b)%ival = flags
                 nodes(b)%b = pass_arg
+                nodes(b)%c = iface
+                if (iface /= 0 .and. iand(flags, 2) == 0) &
+                    call error_here('PROCEDURE(interface) bindings must be DEFERRED')
                 if (is_op(0, '=>')) then
                     p = p + 1
                     nm = new_node(N_NAME, cur_line(), cur_col())

@@ -16,7 +16,7 @@ module sf_bytecode
     use sf_format, only: format_t
     implicit none
     private
-    public :: frame_t, new_frame
+    public :: frame_t, new_frame, dtab_t
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
               new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
               BANK_CHAR, BANK_COMPLEX, MAX_RANK
@@ -74,6 +74,10 @@ module sf_bytecode
         OP_PASSOC_TEST = 209, OP_PDEALLOC = 242, &
         ! heaps of objects of a derived type: a leaf array grows to ib(b) objects
         OP_HEAP_GROW = 243, &
+        ! objects of a hierarchy of types: a new object (d = handle slot, a =
+        ! the root type, b = the count slot), free one (b = handle slot), and
+        ! a call through dispatch table a by the dynamic type in slot b
+        OP_HALLOC = 244, OP_HFREE = 245, OP_DISPATCH = 246, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
         OP_FRAME_SAVE = 214, OP_FRAME_RESTORE = 215, OP_AMOVE = 216, OP_ASSIGN_ALLOC = 217, OP_CDEFINED = 218, &
@@ -155,6 +159,13 @@ module sf_bytecode
         integer :: zlo = 1, zhi = 0
     end type frame_t
 
+    ! A dispatch table: the entry for each dynamic type (by type number; 0 for
+    ! none), and what it is for, for the error message.
+    type :: dtab_t
+        integer, allocatable :: pc(:)
+        character(:), allocatable :: what
+    end type dtab_t
+
     type :: program_t
         integer :: nc = 0
         integer, allocatable :: op(:), d(:), a(:), b(:), c(:), k(:), line(:), col(:)
@@ -185,6 +196,10 @@ module sf_bytecode
         integer :: nopt = 0
         type(frame_t), allocatable :: frames(:)
         integer :: nframes = 0
+        type(dtab_t), allocatable :: dtabs(:)
+        integer :: ndtabs = 0
+        ! Names of the derived types (by number), for messages.
+        type(string_t), allocatable :: type_names(:)
     end type program_t
 
     type(program_t), target :: prog
