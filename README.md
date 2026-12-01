@@ -192,9 +192,28 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `type is (character(*))`). An actual passed to a CLASS(*) dummy is
   copied in and out.
 
-Not yet: ALLOCATABLE array components in arrays of structures, arrays of
-polymorphic objects (and of CLASS(*)), CLASS(*) function results, FINAL
-bindings, parameterized types,
+- Arrays of polymorphic objects: `class(shape), allocatable :: s(:)`, with
+  `allocate (circle :: s(n))`, `allocate (s(0:1), source=square(...))`,
+  `s(i)%area()` dispatched, `select type (x => s(i))`, SIZE, LBOUND, UBOUND
+  and ALLOCATED, and `class(shape), intent(in) :: list(:)` dummies, which
+  take a CLASS array or an array of a type (copied in and out).
+- ALLOCATABLE scalars of derived type, `type(t), allocatable :: x`, with
+  ALLOCATE (STAT=, SOURCE=), DEALLOCATE, ALLOCATED and assignment, which
+  allocates.
+- FINAL subroutines: `final :: release, release_all`, for scalars, arrays
+  (the FINAL subroutine of the array's rank, or an ELEMENTAL one) and
+  polymorphic objects (by dynamic type). As in gfortran, an object is
+  finalized by DEALLOCATE, when its procedure returns (locals, the last
+  declared first) or its BLOCK ends, on entry as an INTENT(OUT) argument,
+  as the target of an assignment, and after the statement that used it as
+  a function result; its type's FINAL subroutine runs first, then those of
+  its components, then its parent's. Variables of the main program are not
+  finalized. Recursive types (a list whose nodes own the next one) work.
+
+Not yet: ALLOCATABLE array components in arrays of structures, CLASS arrays
+of rank above 1, assignment to a whole CLASS array, SELECT TYPE of a whole
+CLASS array, arrays of CLASS(*), CLASS(*) function results, parameterized
+types,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
 
@@ -380,11 +399,14 @@ one may not.
 - Locals may be scalars, automatic arrays (`tmp(size(x))`) and allocatable
   arrays. They are undefined at every entry, so a function that relies on a
   value from an earlier call is caught.
-- `elemental` functions apply element by element to array arguments.
+- `elemental` functions apply element by element to array arguments, and
+  `elemental` subroutines are called for each element of their array
+  arguments (of rank 1, for now).
 - `call s(...)`, with keyword arguments. An `intent(out)` or `intent(inout)`
   argument must be a variable, an array element or an array section; whole
   arrays are passed without copying. An `intent(out)` argument is undefined
-  on entry, so reading it before setting it is caught. Passing one variable
+  on entry (a structure takes its default values), so reading it before
+  setting it is caught. Passing one variable
   twice when an argument can change it is an error.
 - Procedures can call each other in any order. A procedure that calls
   itself, directly or through others, must be declared `recursive`
@@ -405,7 +427,7 @@ one may not.
 - A pure procedure may read module variables but not change them.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines, FORMAT statements, assigned GO TO, procedure arguments,
+subroutines with arrays of rank above 1, FORMAT statements, assigned GO TO, procedure arguments,
 generic interfaces.
 
 ### Not yet supported

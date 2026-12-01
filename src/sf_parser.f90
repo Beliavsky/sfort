@@ -215,8 +215,6 @@ contains
         if (is_sub) then
             what = 'SUBROUTINE'
             if (base /= 0) call die(line, col, 'a subroutine has no type', EXIT_SOURCE_ERROR)
-            if (iand(flags, FN_ELEMENTAL) /= 0) &
-                call die(line, col, 'ELEMENTAL subroutines are not supported yet', EXIT_SOURCE_ERROR)
             if (impure .and. iand(flags, FN_PURE) /= 0) &
                 call die(line, col, 'a subroutine cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
         else
@@ -2907,7 +2905,22 @@ contains
                 call add_kid(t, b)
                 cycle
             case ('final')
-                call error_here('FINAL procedures are not supported yet')
+                ! FINAL [::] name, ...
+                p = p + 1
+                if (is_op(0, '::')) p = p + 1
+                b = new_node(N_BINDING, cur_line(), cur_col())
+                nodes(b)%name = '$final'
+                nodes(b)%ival = 8
+                do
+                    nm = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(nm)%name = expect_name('a final subroutine name')
+                    call add_kid(b, nm)
+                    if (.not. is_op(0, ',')) exit
+                    p = p + 1
+                end do
+                call expect_eos()
+                call add_kid(t, b)
+                cycle
             case ('procedure')
                 continue
             case default

@@ -101,6 +101,9 @@ module sf_bytecode
         OP_ZADD = 250, OP_ZSUB = 251, OP_ZMUL = 252, OP_ZDIV = 253, OP_ZPOW = 254, OP_ZPOWI = 255, &
         OP_ZNEG = 256, OP_ZEQ = 257, OP_ZNE = 258, OP_ZCMPLX = 259, OP_ZCVT_I = 260, OP_ZCVT_Z = 261, &
         OP_ZREAL = 262, OP_ZIMAG = 263, OP_ZABS = 264, OP_ZCONJG = 265, OP_ZFUNC = 266, OP_MOVZ = 267, &
+        ! d (logical) = whether the handle in slot a is 0, to be allocated; if
+        ! not, STAT= slot b gets 5014 or (b = 0) the error is message c
+        OP_HCHECK = 268, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

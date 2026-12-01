@@ -479,6 +479,14 @@ contains
                 case (BANK_CHAR); cdf(a) = .false.
                 case default; ldf(a) = .false.
                 end select
+            case (OP_HCHECK)
+                if (geti(a) == 0) then
+                    call setl(d, .true.)
+                else
+                    if (b == 0) call fail(prog%strings(c)%s)
+                    call seti(b, 5014_i8)
+                    call setl(d, .false.)
+                end if
             case (OP_RESULT_DEF)
                 ! a = result slot (b = bank) or array (b = 0); c = message string
                 call check_result(a, b, c)
@@ -816,7 +824,7 @@ contains
             ! a = array, b = STAT= slot or 0
             if (arrs(a)%alloc) then
                 if (b == 0) call fail('array "'//aname(a)//'" is already allocated')
-                call seti(b, 1_i8)
+                call seti(b, 5014_i8)
             else
                 call arr_allocate(a, pend_lo, max(pend_hi - pend_lo + 1, 0_i8), .true., b)
             end if

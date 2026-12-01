@@ -267,6 +267,33 @@ scalar pointer to the wrapper's component, so `v = v + 1` changes the
 value held. Copies (`OP_ANY_CLONE`) and frees (`OP_ANY_FREE`) find the
 hierarchy from the type at run time.
 
+A CLASS array is an array of handles, one object per element (all of one
+dynamic type, as Fortran requires), with an alias `s$h` for the handles
+themselves: `s(i)` is the object of handle `s(i)`, while the whole array
+`s` is an INTEGER(8) array, so SIZE, bounds, ALLOCATED and passing it to a
+CLASS array dummy (which is such an array too) need nothing new. ALLOCATE
+allocates the handles and then a new object for each in a loop (the same
+loops free them). An array of a type passed to a CLASS array dummy is
+copied into new objects, and back after the call. A `type(t), allocatable`
+scalar is a handle like a CLASS allocatable, without polymorphism.
+
+Finalization is compiled where it happens. For an object of type t the
+compiler emits the CALL of t's FINAL subroutine (of the object's rank, or
+elemental), then the finalization of its components and its parent; for a
+polymorphic object it tests the dynamic type against each finalizable type
+that extends the declared one. The locals of a procedure (or BLOCK) are
+listed as they are declared and finalized at every RETURN (and at the
+BLOCK's end); a function result is the hidden structure the caller copies
+it into, finalized after the statement. When the finalization of an object
+of type t needs that of another object of type t (a recursive type), it
+calls an out-of-line copy compiled once, which keeps the handles on a
+stack of its own, so that it can call itself.
+
+An ELEMENTAL subroutine called with arrays is called in a loop over the
+first array's elements; other arrays are indexed at the same offset from
+their lower bounds, and an array expression is first stored in a hidden
+array.
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the

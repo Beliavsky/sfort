@@ -53,7 +53,7 @@ Done:
 
 To do:
 
-- ELEMENTAL subroutines.
+- ELEMENTAL subroutines with array arguments of rank above 1.
 - SAVE locals in recursive procedures; procedure
   arguments; FORMAT statements.
 - A traceback of calls in runtime error messages.
@@ -97,7 +97,8 @@ To do:
   dynamic dispatch, SELECT TYPE, ABSTRACT types and DEFERRED bindings,
   GENERIC bindings (including operators and assignment), copies of
   polymorphic objects, ALLOCATABLE scalar components of derived type and
-  CLASS, and CLASS(*) with intrinsic type guards.
+  CLASS, CLASS(*) with intrinsic type guards, arrays of polymorphic objects
+  (rank 1), ALLOCATABLE scalars of derived type, and FINAL subroutines.
 
 - Pointers: to scalars, arrays (and contiguous sections) and derived types
   (linked lists and trees), pointer components and dummies.
@@ -128,9 +129,10 @@ To do:
 
 ## Later
 
-- Derived types: allocatable components in arrays of structures, arrays of
-  polymorphic objects, CLASS(*) arrays and function results, FINAL
-  bindings, parameterized types.
+- Derived types: allocatable components in arrays of structures, CLASS
+  arrays of rank above 1 (and their assignment and SELECT TYPE), CLASS(*)
+  arrays and function results, FINAL subroutines of rank 1 for CLASS
+  arrays, parameterized types.
 - Pointers: non-contiguous section targets, bounds remapping, pointer
   results, procedure pointers.
 - FORMAT statements (deferred: a format string does the same job, and the

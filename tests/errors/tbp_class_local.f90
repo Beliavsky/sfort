@@ -10,4 +10,4 @@ program p
     class(t) :: x
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: tbp_class_local.f90:10:17: error: CLASS is supported only for dummy arguments yet; declare "x" with TYPE
+! EXPECT-STDERR: tbp_class_local.f90:10:17: error: CLASS variable "x" must be a dummy argument, ALLOCATABLE or a POINTER
