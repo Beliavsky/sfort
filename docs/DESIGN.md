@@ -294,6 +294,22 @@ first array's elements; other arrays are indexed at the same offset from
 their lower bounds, and an array expression is first stored in a hidden
 array.
 
+## Procedure arguments and pointers
+
+A dummy procedure, procedure pointer or procedure pointer component holds
+the number of a procedure (0 for none) in an INTEGER(8) slot. A call through
+it sets the arguments of its interface (an abstract interface, the procedure
+named in PROCEDURE(...), or an interface block, which becomes a procedure
+without a body) and then calls through a table of that interface
+(`OP_CALLP`), indexed by the procedure's number. The tables are filled when
+everything is compiled: for each procedure ever passed or pointed to whose
+interface matches, its entry, or a stub that moves the arguments from the
+interface's storage to its own and the results back (as for dynamic
+dispatch). Interfaces are compared when a procedure is passed or pointed
+to, as gfortran does. A call `obj%f(x)` of a component is rewritten into a
+call of its interface with `obj` first (unless NOPASS), made through the
+component's value.
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the

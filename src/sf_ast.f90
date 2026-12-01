@@ -31,14 +31,14 @@ module sf_ast
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
                                   BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8, &
-                                  BASE_IMPLICIT = 9
+                                  BASE_IMPLICIT = 9, BASE_PROCEDURE = 10
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
                                   DECL_PUBLIC = 64, DECL_OPTIONAL = 128, DECL_LEN_STAR = 256, &
                                   DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048, &
                                   DECL_CLASS = 4096, DECL_EXTERNAL = 8192, DECL_POINTER = 16384, &
-                                  DECL_TARGET = 32768
+                                  DECL_TARGET = 32768, DECL_NOPASS = 65536, DECL_PASS = 131072
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
 

@@ -54,8 +54,9 @@ Done:
 To do:
 
 - ELEMENTAL subroutines with array arguments of rank above 1.
-- SAVE locals in recursive procedures; procedure
-  arguments; FORMAT statements.
+- SAVE locals in recursive procedures; dummy procedures with implicit
+  interfaces (EXTERNAL) and intrinsic procedures as actual arguments;
+  FORMAT statements.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters (done)
@@ -134,7 +135,7 @@ To do:
   arrays and function results, FINAL subroutines of rank 1 for CLASS
   arrays, parameterized types.
 - Pointers: non-contiguous section targets, bounds remapping, pointer
-  results, procedure pointers.
+  results (and procedure pointer results).
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).
 - A code generator from the same bytecode or IR, making sfort a compiler.

@@ -240,7 +240,7 @@ sections of arrays of structures.
 Not yet: pointers to non-contiguous sections (with strides), bounds
 remapping (`p(1:n) => t`), pointer function results, pointers to
 derived-type variables (only to objects allocated through pointers), arrays
-of pointers to derived types, procedure pointers. DEALLOCATE of an object
+of pointers to derived types. DEALLOCATE of an object
 of derived type does not free its memory.
 
 ### Input
@@ -427,10 +427,25 @@ one may not.
 - A local variable with SAVE, or with an initial value, in an impure
   procedure keeps its value between calls.
 - A pure procedure may read module variables but not change them.
+- Procedure arguments: a dummy declared `procedure(iface) :: f` (with an
+  abstract interface or a procedure as the interface) or in an interface
+  block takes a module, internal or other procedure, or another dummy
+  procedure or procedure pointer, whose interface must match (as gfortran
+  checks). OPTIONAL dummy procedures and `present` work.
+- Procedure pointers: `procedure(iface), pointer :: p => null()`, `p => f`,
+  `p => q`, calls `p(x)` and `call p(x)`, `associated(p)`,
+  `associated(p, f)`, NULLIFY, module procedure pointers, and pointer
+  dummies (`procedure(iface), pointer, intent(out) :: p`). Calling a null
+  pointer is a runtime error.
+- Procedure pointer components: `procedure(iface), pointer, nopass :: f`,
+  and PASS ones (the default), whose first argument is the object
+  (`class(t)`): `obj%f(x)`, `obj%f => g`, ASSOCIATED and NULLIFY, copied
+  with the structure.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines with arrays of rank above 1, FORMAT statements, assigned GO TO, procedure arguments,
-generic interfaces.
+subroutines with arrays of rank above 1, FORMAT statements, assigned GO TO,
+dummy procedures with implicit interfaces (EXTERNAL), intrinsic procedures
+as actual arguments, PASS(name), procedure pointer function results.
 
 ### Not yet supported
 

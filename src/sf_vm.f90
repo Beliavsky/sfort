@@ -479,6 +479,15 @@ contains
                 case (BANK_CHAR); cdf(a) = .false.
                 case default; ldf(a) = .false.
                 end select
+            case (OP_CALLP)
+                x = geti(a)
+                if (x <= 0) call fail(prog%strings(c)%s)
+                if (prog%ptabs(b)%pc(x) == 0) call fail('the procedure called through '//prog%ptabs(b)%what// &
+                                                         ' does not have its interface')
+                if (csp == size(call_stack)) call grow_call_stack()
+                csp = csp + 1
+                call_stack(csp) = pc
+                pc = prog%ptabs(b)%pc(x) - 1
             case (OP_HCHECK)
                 if (geti(a) == 0) then
                     call setl(d, .true.)

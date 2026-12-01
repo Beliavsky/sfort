@@ -104,6 +104,9 @@ module sf_bytecode
         ! d (logical) = whether the handle in slot a is 0, to be allocated; if
         ! not, STAT= slot b gets 5014 or (b = 0) the error is message c
         OP_HCHECK = 268, &
+        ! a call through a procedure dummy or pointer: a = the slot with the
+        ! procedure's number, b = the table of the interface, c = message
+        OP_CALLP = 269, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -212,6 +215,9 @@ module sf_bytecode
         integer :: nframes = 0
         type(dtab_t), allocatable :: dtabs(:)
         integer :: ndtabs = 0
+        ! Tables of entries by procedure number, one per interface called
+        ! through a procedure dummy or pointer.
+        type(dtab_t), allocatable :: ptabs(:)
         ! Names of the derived types (by number), for messages.
         type(string_t), allocatable :: type_names(:)
         ! The arrays of each hierarchy of types (by root type), for copies.

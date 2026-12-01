@@ -83,6 +83,12 @@ module sf_compiler
         ! A polymorphic (CLASS) entity, which is a handle too; is_any for
         ! CLASS(*), whose value is its dynamic type * ANY_SHIFT + its object.
         logical :: is_class = .false., is_any = .false.
+        ! A procedure dummy or pointer: the slot with the number of the
+        ! procedure (0 for none); proc is the procedure giving its interface.
+        integer :: pslot = 0
+        ! The leaf of a procedure pointer component: its entry in the table of
+        ! their interfaces.
+        integer :: ppc_iface = 0
         ! A module variable (global); PROTECTED in its module, or an imported
         ! PROTECTED variable (which cannot be changed here).
         logical :: is_global = .false., protected_decl = .false., is_protected = .false.
@@ -135,6 +141,10 @@ module sf_compiler
         ! CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
         logical, allocatable :: dcls(:), dany(:)
+        ! A dummy procedure: the procedure giving its interface (0 for other
+        ! dummies), and whether it is a procedure pointer.
+        integer, allocatable :: dproc(:)
+        logical, allocatable :: dprocptr(:)
         ! Dummies as declared that are CLASS(t).
         logical, allocatable :: oclass(:)
         ! Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
@@ -172,6 +182,10 @@ module sf_compiler
         ! owned for an ALLOCATABLE component, which assignment copies deeply.
         integer :: ptr_dt = 0
         logical :: is_class = .false., owned = .false., is_any = .false.
+        ! A procedure pointer component: its entry in the table of their
+        ! interfaces, and whether the object is not passed (NOPASS).
+        integer :: pproc = 0
+        logical :: nopass = .false.
     end type leaf_t
 
     type :: comp_t
@@ -358,6 +372,14 @@ module sf_compiler
     integer :: wrapper(0:TY_C8) = 0
     ! While set, an assignment to a CLASS(*) entity stores the value itself.
     logical :: raw_any = .false.
+    ! Calls through procedure dummies and pointers: the interface of each
+    ! table, and the procedures that may be called through them.
+    integer :: nptab = 0, nptarget = 0
+    integer, allocatable :: ptab_iface(:), ptargets(:)
+    ! The interfaces of procedure pointer components.
+    type(name_t), allocatable :: ppc_names(:)
+    integer, allocatable :: ppc_scopes(:), ppc_pids(:)
+
     ! Set for one assignment into an object (not a new allocation).
     logical :: into_object = .false.
 
@@ -449,6 +471,7 @@ contains
         call check_recursion()
         call check_finals()
         call build_dispatch()
+        call build_ptabs()
     end subroutine compile_program
 
     integer function push_scope(parent) result(sc)
@@ -798,6 +821,7 @@ contains
         syms(nid)%ptr_dt = s0%ptr_dt
         syms(nid)%is_class = s0%is_class
         syms(nid)%is_any = s0%is_any
+        syms(nid)%pslot = s0%pslot
         ! A structure variable brings its components, under the local name.
         if (s0%ty == TY_DT .and. .not. s0%is_type .and. s0%proc == 0) then
             do m = 1, dtypes(s0%dt)%nleaf
@@ -860,7 +884,10 @@ contains
         integer :: sdt
         integer, allocatable :: ddt(:)
         type(proc_t), allocatable :: tmp(:)
+        integer, allocatable :: pproc(:)
+        logical, allocatable :: pptr(:)
         call locate(f)
+        call declare_dummy_interfaces(f, msc)
         fname = nodes(f)%name
         gen_keep = 0
         id = find_in_scope(msc, fname)
@@ -912,8 +939,10 @@ contains
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
         procs(pid)%oclass = .false.
-        allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd), ddt(nd))
+        allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd), ddt(nd), pproc(nd), pptr(nd))
         ddt = 0
+        pproc = 0
+        pptr = .false.
         procs(pid)%dty = TY_NONE
         procs(pid)%drank = 0
         dlo = 1
@@ -930,6 +959,21 @@ contains
         do i = 1, nd
             if (procs(pid)%dname(i)%s == procs(pid)%rname) &
                 call error_at(kid(args, i), 'the result "'//procs(pid)%rname//'" cannot also be a dummy argument')
+        end do
+        ! Dummies described by an interface block: procedures.
+        do k = 1, nkids(f)
+            s = kid(f, k)
+            if (nodes(s)%kind /= N_INTERFACE) cycle
+            do i = 1, nkids(s)
+                e = kid(s, i)
+                if (nodes(e)%kind /= N_NAME .or. nodes(e)%branches <= 0) cycle
+                do j = 1, nd
+                    if (procs(pid)%dname(j)%s == nodes(e)%name) then
+                        pproc(j) = nodes(e)%branches
+                        procs(pid)%dty(j) = TY_I8
+                    end if
+                end do
+            end do
         end do
         procs(pid)%rty = TY_NONE
         if (nodes(f)%c == BASE_DERIVED) then
@@ -975,6 +1019,10 @@ contains
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
             call locate(s)
+            if (nodes(s)%op == BASE_PROCEDURE) then
+                call procedure_dummies(s)
+                cycle
+            end if
             sdt = 0
             any_decl = .false.
             if (nodes(s)%op == BASE_DERIVED .and. nodes(s)%name == '*') then
@@ -1001,6 +1049,10 @@ contains
                 do a = 1, nd
                     if (procs(pid)%dname(a)%s == nm) j = a
                 end do
+                if (j > 0 .and. iand(attrs, DECL_EXTERNAL) /= 0) &
+                    call error('dummy procedure "'//nm//'" needs an explicit interface: declare it with '// &
+                               'PROCEDURE(interface) or in an interface block (implicit interfaces are not '// &
+                               'supported yet)')
                 if (j > 0) then
                     if (iand(attrs, DECL_INTENT_IN) /= 0) then
                         procs(pid)%dintent(j) = INTENT_IN
@@ -1161,6 +1213,13 @@ contains
         end if
         call expand_dummies(pid, ddt, dlo)
         nd = procs(pid)%nd
+        allocate (procs(pid)%dproc(nd), procs(pid)%dprocptr(nd))
+        procs(pid)%dproc = 0
+        procs(pid)%dprocptr = .false.
+        do j = 1, procs(pid)%ono
+            procs(pid)%dproc(procs(pid)%ofirst(j)) = pproc(j)
+            procs(pid)%dprocptr(procs(pid)%ofirst(j)) = pptr(j)
+        end do
         ! Storage for the arguments and the result.
         do j = 1, nd
             ty = procs(pid)%dty(j)
@@ -1223,7 +1282,222 @@ contains
             call error('the bounds of dummy array "'//nm//'" must all be assumed, as in '//nm// &
                        '(:), or all given, as in '//nm//'(n) or '//nm//'(*)')
         end subroutine assumed_only
+
+        ! PROCEDURE(iface) declarations of dummies.
+        subroutine procedure_dummies(d)
+            integer, intent(in) :: d
+            integer :: ii, jj, ee, ipid, at
+            at = int(nodes(d)%ival)
+            do ii = 1, nkids(d)
+                ee = kid(d, ii)
+                call locate(ee)
+                jj = 0
+                do a = 1, nd
+                    if (procs(pid)%dname(a)%s == nodes(ee)%name) jj = a
+                end do
+                if (jj == 0) then
+                    if (nodes(ee)%name == procs(pid)%rname) &
+                        call error('procedure pointer results are not supported yet')
+                    cycle
+                end if
+                if (procs(pid)%dty(jj) /= TY_NONE) call error('"'//nodes(ee)%name//'" is already declared')
+                ipid = interface_proc(nodes(d)%name)
+                if (iand(at, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0 .and. &
+                    iand(at, DECL_POINTER) == 0) &
+                    call error('dummy procedure "'//nodes(ee)%name//'" cannot have INTENT, unless it is a POINTER')
+                if (nodes(ee)%b /= 0 .or. nodes(d)%b /= 0) call error('a procedure cannot be an array')
+                if (procs(pid)%elemental) call error('ELEMENTAL procedures cannot have dummy procedures')
+                pproc(jj) = ipid
+                pptr(jj) = iand(at, DECL_POINTER) /= 0
+                procs(pid)%dty(jj) = TY_I8
+                if (iand(at, DECL_OPTIONAL) /= 0) procs(pid)%dopt(jj) = .true.
+                if (iand(at, DECL_INTENT_IN) /= 0) procs(pid)%dintent(jj) = INTENT_IN
+                if (iand(at, DECL_INTENT_OUT) /= 0) procs(pid)%dintent(jj) = INTENT_OUT
+                if (iand(at, DECL_INTENT_INOUT) /= 0) procs(pid)%dintent(jj) = INTENT_INOUT
+                if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(jj) == 0) procs(pid)%dintent(jj) = INTENT_IN
+            end do
+        end subroutine procedure_dummies
     end subroutine declare_function
+
+    ! The procedure whose interface PROCEDURE(name) gives.
+    integer function interface_proc(name) result(ipid)
+        character(*), intent(in) :: name
+        integer :: id
+        if (len(name) == 0) call error('PROCEDURE() without an interface is not supported yet')
+        id = lookup(name)
+        ipid = 0
+        if (id > 0) ipid = syms(id)%proc
+        if (ipid == 0) call error('"'//name//'" is not an interface or a procedure with an explicit interface')
+    end function interface_proc
+
+    ! The interface blocks of procedure f that describe its dummy procedures:
+    ! each becomes a procedure without a body (in a scope of its own), and
+    ! its node is marked with it, so that it is not taken as describing an
+    ! external procedure.
+    recursive subroutine declare_dummy_interfaces(f, msc)
+        integer, intent(in) :: f, msc
+        integer :: k, s, i, e, j, args, sc, saved, usaved
+        logical :: is_dummy
+        args = nodes(f)%a
+        do k = 1, nkids(f)
+            s = kid(f, k)
+            if (nodes(s)%kind /= N_INTERFACE) cycle
+            if (nodes(s)%op == 1 .or. nodes(s)%name /= '') cycle
+            do i = 1, nkids(s)
+                e = kid(s, i)
+                if (nodes(e)%kind /= N_FUNCTION) cycle
+                is_dummy = .false.
+                do j = 1, nkids(args)
+                    if (nodes(kid(args, j))%name == nodes(e)%name) is_dummy = .true.
+                end do
+                if (.not. is_dummy) cycle
+                saved = cur_scope
+                usaved = unit_scope
+                sc = push_scope(msc)
+                call declare_function(e, sc)
+                procs(nprocs)%abstract_iface = .true.
+                cur_scope = saved
+                unit_scope = usaved
+                nodes(e)%kind = N_NAME
+                nodes(e)%branches = nprocs
+            end do
+        end do
+    end subroutine declare_dummy_interfaces
+
+    ! Whether the interfaces of procedures a and b agree (arguments and result).
+    logical function same_interface(a, b) result(yes)
+        integer, intent(in) :: a, b
+        integer :: i
+        yes = .false.
+        if (procs(a)%is_sub .neqv. procs(b)%is_sub) return
+        if (procs(a)%nd /= procs(b)%nd) return
+        do i = 1, procs(a)%nd
+            if (procs(a)%dty(i) /= procs(b)%dty(i) .or. procs(a)%drank(i) /= procs(b)%drank(i)) return
+            if (procs(a)%dproc(i) /= 0 .neqv. procs(b)%dproc(i) /= 0) return
+        end do
+        if (.not. procs(a)%is_sub) then
+            if (procs(a)%rty /= procs(b)%rty .or. procs(a)%rrank /= procs(b)%rrank) return
+            if (procs(a)%rty == TY_DT .and. procs(a)%rdt /= procs(b)%rdt) return
+        end if
+        yes = .true.
+    end function same_interface
+
+    ! The table of interface pid, for calls through dummies and pointers.
+    integer function ptab_of(pid) result(t)
+        integer, intent(in) :: pid
+        integer, allocatable :: tmp(:)
+        do t = 1, nptab
+            if (ptab_iface(t) == pid) return
+        end do
+        if (.not. allocated(ptab_iface)) allocate (ptab_iface(8))
+        if (nptab == size(ptab_iface)) then
+            allocate (tmp(2*nptab))
+            tmp(1:nptab) = ptab_iface(1:nptab)
+            call move_alloc(tmp, ptab_iface)
+        end if
+        nptab = nptab + 1
+        ptab_iface(nptab) = pid
+        t = nptab
+    end function ptab_of
+
+    ! Procedure pid may be called through dummies and pointers.
+    subroutine add_ptarget(pid)
+        integer, intent(in) :: pid
+        integer, allocatable :: tmp(:)
+        if (nptarget > 0) then
+            if (any(ptargets(1:nptarget) == pid)) return
+        end if
+        if (.not. allocated(ptargets)) allocate (ptargets(8))
+        if (nptarget == size(ptargets)) then
+            allocate (tmp(2*nptarget))
+            tmp(1:nptarget) = ptargets(1:nptarget)
+            call move_alloc(tmp, ptargets)
+        end if
+        nptarget = nptarget + 1
+        ptargets(nptarget) = pid
+    end subroutine add_ptarget
+
+    ! The value of procedure k (a name, a procedure dummy or pointer, or
+    ! null()) given where the interface of ipid is expected: a node of the
+    ! procedure's number (or of the variable holding it).
+    recursive integer function proc_value(k, ipid, what) result(v)
+        integer, intent(in) :: k, ipid
+        character(*), intent(in) :: what
+        integer :: id, t
+        call locate(k)
+        if (nodes(k)%kind == N_CALL .and. nodes(k)%name == 'null' .and. nkids(k) == 0) then
+            v = i8_value(0)
+            return
+        end if
+        if (nodes(k)%kind /= N_NAME) call error(what//' must be a procedure')
+        id = lookup(nodes(k)%name)
+        if (id == 0) call error('"'//nodes(k)%name//'" is not declared')
+        if (syms(id)%pslot > 0) then
+            if (.not. same_interface(syms(id)%proc, ipid)) &
+                call error('the interface of "'//nodes(k)%name//'" does not match that of '//what)
+            v = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+            nodes(v)%name = nodes(k)%name//'$pv'
+            return
+        end if
+        if (syms(id)%gen > 0 .and. syms(id)%proc == 0) &
+            call error('generic "'//nodes(k)%name//'" cannot be passed as a procedure; pass a specific one')
+        t = syms(id)%proc
+        if (t == 0) call error(what//' must be a procedure, not "'//nodes(k)%name//'"')
+        if (procs(t)%abstract_iface) call error('"'//nodes(k)%name//'" is an interface, not a procedure')
+        if (procs(t)%elemental .and. .not. procs(ipid)%elemental) then
+            if (.not. same_interface(t, ipid)) continue
+        end if
+        if (.not. same_interface(t, ipid)) &
+            call error('the interface of "'//nodes(k)%name//'" does not match that of '//what)
+        call add_ptarget(t)
+        v = i8_value(t)
+    contains
+        ! A hidden INTEGER(8) variable holding n.
+        integer function i8_value(nv) result(r)
+            integer, intent(in) :: nv
+            integer :: hid, pc
+            type(val_t) :: c
+            hid = hidden_handle()
+            c = constant_int(int(nv, i8), TY_I8)
+            pc = emit(OP_MOVI, syms(hid)%slot, c%slot, 0, 0, 0, at_line, at_col)
+            r = name_node_of(hid)
+        end function i8_value
+    end function proc_value
+
+    ! PROCEDURE(iface), POINTER :: names [=> null()]: procedure pointers.
+    subroutine declare_procvar(s)
+        integer, intent(in) :: s
+        integer :: i, e, ipid, attrs, slot, id, k, pc
+        attrs = int(nodes(s)%ival)
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            call locate(e)
+            if (is_dummy_or_result(nodes(e)%name)) cycle
+            if (iand(attrs, DECL_POINTER) == 0) &
+                call error('PROCEDURE(...) declares procedure pointers and dummy procedures here; "'// &
+                           nodes(e)%name//'" needs the POINTER attribute')
+            if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) call error('a procedure pointer cannot be an array')
+            if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
+            ipid = interface_proc(nodes(s)%name)
+            if (nodes(e)%a /= 0) then
+                slot = new_slot(BANK_INT, nodes(e)%name, .true., ival=0_i8)
+                if (cur_proc > 0 .and. iand(attrs, DECL_SAVE) == 0) &
+                    pc = emit(OP_MOVI, slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, at_line, at_col)
+            else
+                slot = new_slot(BANK_INT, nodes(e)%name, .false.)
+                if (cur_proc > 0 .and. iand(attrs, DECL_SAVE) == 0) &
+                    pc = emit(OP_UNDEF, 0, slot, BANK_INT, 0, 0, at_line, at_col)
+            end if
+            id = add_symbol(nodes(e)%name, procs(ipid)%rty, 0, .false.)
+            syms(id)%proc = ipid
+            syms(id)%pslot = slot
+            syms(id)%rank = procs(ipid)%rrank
+            syms(id)%is_pointer = .true.
+            k = add_symbol(nodes(e)%name//'$pv', TY_I8, slot, .false.)
+            call set_access(nodes(e)%name, attrs)
+            call set_protected(nodes(e)%name, attrs)
+        end do
+    end subroutine declare_procvar
 
     ! Whether a shape is assumed, as (:, :) or (0:).
     logical function is_assumed_shape(shape) result(yes)
@@ -1460,6 +1734,17 @@ contains
             if (procs(pid)%odt(j) == 0) then
                 actual(procs(pid)%ofirst(j)) = oact(j)
                 e = procs(pid)%ofirst(j)
+                if (procs(pid)%dproc(e) > 0 .and. oact(j) /= 0) then
+                    ! A dummy procedure: the number of the procedure.
+                    actual(e) = proc_value(oact(j), procs(pid)%dproc(e), 'argument "'//procs(pid)%oname(j)%s// &
+                                           '" of "'//procs(pid)%name//'"')
+                    if (procs(pid)%dprocptr(e) .and. procs(pid)%dintent(e) /= INTENT_IN) then
+                        if (nodes(actual(e))%kind /= N_NAME) &
+                            call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                       '" must be a procedure pointer')
+                    end if
+                    cycle
+                end if
                 if (procs(pid)%dany(e) .and. oact(j) /= 0) then
                     if (.not. is_any_node(oact(j))) actual(e) = any_copy(oact(j), procs(pid)%dintent(e) /= INTENT_IN)
                     cycle
@@ -1575,6 +1860,18 @@ contains
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
             syms(id)%ptr_dt = procs(pid)%dptr_dt(i)
             syms(id)%is_any = procs(pid)%dany(i)
+            if (procs(pid)%dproc(i) > 0) then
+                ! A dummy procedure: calls go through its value.
+                k = add_symbol(procs(pid)%dname(i)%s//'$pv', TY_I8, procs(pid)%dstore(i), .false.)
+                syms(k)%intent_in = procs(pid)%dintent(i) == INTENT_IN .or. .not. procs(pid)%dprocptr(i)
+                syms(k)%pres = procs(pid)%dpres(i)
+                syms(id)%ty = procs(procs(pid)%dproc(i))%rty
+                syms(id)%proc = procs(pid)%dproc(i)
+                syms(id)%pslot = procs(pid)%dstore(i)
+                syms(id)%rank = procs(procs(pid)%dproc(i))%rrank
+                syms(id)%slot = 0
+                syms(id)%is_pointer = procs(pid)%dprocptr(i)
+            end if
             if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) > 0) then
                 ! A CLASS array: its handles, and their alias.
                 syms(id)%is_class = procs(pid)%dcls(i)
@@ -1784,6 +2081,7 @@ contains
                 syms(id)%ptr_dt = lf%ptr_dt
                 syms(id)%is_class = lf%is_class
                 syms(id)%is_any = lf%is_any
+                syms(id)%ppc_iface = lf%pproc
                 if (lf%init_slot /= 0) then
                     pc = emit(mov_op(lf%ty), st, lf%init_slot, 0, 0, 0, at_line, at_col)
                 else
@@ -2233,6 +2531,25 @@ contains
             pc = emit(OP_DISPATCH, 0, dispatches(d)%table, tid%slot, 0, 0, at_line, at_col)
             return
         end if
+        if (nodes(n)%branches == -5) then
+            ! Through a procedure pointer component (its value is node c).
+            tid = gen_expr(nodes(n)%c)
+            call locate(n)
+            d = new_string('a procedure pointer component is called but is not associated with a procedure')
+            pc = emit(OP_CALLP, 0, tid%slot, ptab_of(pid), d, 0, at_line, at_col)
+            return
+        end if
+        if (nodes(n)%kind == N_CALL .or. (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0)) then
+            h = lookup(nodes(n)%name)
+            if (h > 0) then
+                if (syms(h)%pslot > 0) then
+                    ! Through a procedure dummy or pointer.
+                    d = new_string('procedure "'//nodes(n)%name//'" is called but is not associated with a procedure')
+                    pc = emit(OP_CALLP, 0, syms(h)%pslot, ptab_of(pid), d, 0, at_line, at_col)
+                    return
+                end if
+            end if
+        end if
         if (procs(pid)%abstract_iface) call error('"'//procs(pid)%name//'" is an abstract interface, not a procedure')
         pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
         if (procs(pid)%entry == 0) then
@@ -2293,6 +2610,29 @@ contains
         end do
         if (allocated(tmp)) continue
     end subroutine build_dispatch
+
+    ! The tables for calls through procedure dummies and pointers: for each
+    ! interface, the entry of each procedure that may be called through it
+    ! (its own, or a stub that moves the arguments).
+    subroutine build_ptabs()
+        integer :: t, k, tp
+        if (nptab == 0) return
+        allocate (prog%ptabs(nptab))
+        do t = 1, nptab
+            allocate (prog%ptabs(t)%pc(max(nprocs, 1)))
+            prog%ptabs(t)%pc = 0
+            prog%ptabs(t)%what = 'interface "'//procs(ptab_iface(t))%name//'"'
+            do k = 1, nptarget
+                tp = ptargets(k)
+                if (.not. same_interface(ptab_iface(t), tp)) cycle
+                if (tp == ptab_iface(t)) then
+                    prog%ptabs(t)%pc(tp) = procs(tp)%entry
+                else
+                    prog%ptabs(t)%pc(tp) = stub(ptab_iface(t), tp)
+                end if
+            end do
+        end do
+    end subroutine build_ptabs
 
     ! Code that calls override pid with the arguments set for base (the
     ! same interface): the arguments are moved in, and the results out.
@@ -3352,7 +3692,10 @@ contains
         if (id > 0) pid = syms(id)%proc
         if (pid == 0) then
             if (iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) then
-                if (is_dummy_or_result(name)) call error('procedure arguments are not supported yet')
+                if (is_dummy_or_result(name)) call error('dummy procedure "'//name//'" needs an explicit '// &
+                                                         'interface: declare it with PROCEDURE(interface) or in '// &
+                                                         'an interface block (implicit interfaces are not '// &
+                                                         'supported yet)')
                 call error('"'//name//'" is declared EXTERNAL, but there is no such external function in this file')
             end if
             return
@@ -3456,7 +3799,13 @@ contains
             call declare_dt(s)
             return
         end if
+        if (nodes(s)%op == BASE_PROCEDURE) then
+            call declare_procvar(s)
+            return
+        end if
         base = nodes(s)%op
+        ! EXTERNAL name, without a type: nothing to declare here.
+        if (base == BASE_IMPLICIT .and. iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) return
         if (base == BASE_IMPLICIT) then
             call implicit_decl(s, base, k)
             if (base == BASE_DERIVED) return
@@ -4244,6 +4593,35 @@ contains
         integer :: id, vid, pc, idx, r, hd, hdt
         type(subs_t) :: ss
         call locate(t)
+        if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) then
+            id = lookup(nodes(t)%name)
+            if (id > 0) then
+                if (syms(id)%ppc_iface > 0) then
+                    ! A procedure pointer component (its leaf).
+                    call emit_assignment(t, proc_value(v, ppc_proc(syms(id)%ppc_iface), &
+                                                       '"'//nodes(t)%name//'"'))
+                    return
+                end if
+            end if
+        end if
+        if (nodes(t)%kind == N_NAME) then
+            id = lookup(nodes(t)%name)
+            if (id > 0) then
+                if (syms(id)%pslot > 0) then
+                    ! A procedure pointer: the number of the procedure.
+                    if (.not. syms(id)%is_pointer) call error('"'//nodes(t)%name//'" is not a procedure pointer')
+                    if (syms(lookup(nodes(t)%name//'$pv'))%intent_in) &
+                        call error('cannot change the association of INTENT(IN) pointer "'//nodes(t)%name//'"')
+                    if (syms(id)%is_protected) &
+                        call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
+                    vid = proc_value(v, syms(id)%proc, '"'//nodes(t)%name//'"')
+                    hd = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+                    nodes(hd)%name = nodes(t)%name//'$pv'
+                    call emit_assignment(hd, vid)
+                    return
+                end if
+            end if
+        end if
         hd = dt_handle(t, hdt)
         if (hd /= 0) then
             call gen_dt_ptr_assign(hd, hdt, v)
@@ -4322,6 +4700,17 @@ contains
         do i = 1, nkids(s)
             call locate(kid(s, i))
             h = dt_handle(kid(s, i), hdt)
+            if (nodes(kid(s, i))%kind == N_NAME .or. nodes(kid(s, i))%kind == N_CALL) then
+                id = lookup(nodes(kid(s, i))%name)
+                if (id > 0) then
+                    if (syms(id)%pslot > 0 .or. syms(id)%ppc_iface > 0) then
+                        z = new_node(N_CALL, nodes(kid(s, i))%line, nodes(kid(s, i))%col)
+                        nodes(z)%name = 'null'
+                        call gen_ptr_assign(kid(s, i), z)
+                        cycle
+                    end if
+                end if
+            end if
             if (h /= 0) then
                 z = new_node(N_INT, nodes(kid(s, i))%line, nodes(kid(s, i))%col)
                 nodes(z)%name = '0'
@@ -4344,6 +4733,50 @@ contains
         if (nkids(n) < 1 .or. nkids(n) > 2) call error_at(n, 'ASSOCIATED requires 1 or 2 arguments')
         p = kid(n, 1)
         if (nodes(p)%kind == N_KWARG) p = nodes(p)%a
+        if (nodes(p)%kind == N_COMPONENT) then
+            call canon_tree(p)
+            p = canon_leaf(p)
+        end if
+        if (nodes(p)%kind == N_NAME .or. nodes(p)%kind == N_CALL) then
+            id = lookup(nodes(p)%name)
+            if (id > 0) then
+                if (syms(id)%pslot > 0 .or. syms(id)%ppc_iface > 0) then
+                    ! A procedure pointer: its number is not 0, or that of the target.
+                    if (syms(id)%pslot > 0) then
+                        h = new_node(N_NAME, nodes(p)%line, nodes(p)%col)
+                        nodes(h)%name = nodes(p)%name//'$pv'
+                    else
+                        h = p
+                    end if
+                    x = gen_expr(h)
+                    call locate(n)
+                    if (nkids(n) == 2) then
+                        t = kid(n, 2)
+                        if (nodes(t)%kind == N_KWARG) t = nodes(t)%a
+                        if (syms(id)%pslot > 0) then
+                            y = gen_expr(proc_value(t, syms(id)%proc, 'the target in ASSOCIATED'))
+                        else
+                            y = gen_expr(proc_value(t, ppc_proc(syms(id)%ppc_iface), 'the target in ASSOCIATED'))
+                        end if
+                        call locate(n)
+                        c = temp(TY_L)
+                        z = constant_int(0_i8, TY_I8)
+                        v = temp(TY_L)
+                        pc = emit(OP_IEQ, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                        pc = emit(OP_INE, c%slot, x%slot, z%slot, 0, 0, at_line, at_col)
+                        idx = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+                        y = logical_const(.false.)
+                        pc = emit(OP_MOVL, v%slot, y%slot, 0, 0, 0, at_line, at_col)
+                        call patch_target(idx, prog%nc + 1)
+                    else
+                        z = constant_int(0_i8, TY_I8)
+                        v = temp(TY_L)
+                        pc = emit(OP_INE, v%slot, x%slot, z%slot, 0, 0, at_line, at_col)
+                    end if
+                    return
+                end if
+            end if
+        end if
         h = dt_handle(p, hdt)
         if (is_any_node(p)) h = p
         if (h /= 0) then
@@ -5022,6 +5455,24 @@ contains
             cdt = 0
             clen = -1
             deferred = .false.
+            if (nodes(d)%op == BASE_PROCEDURE) then
+                ! A procedure pointer component: the number of its procedure.
+                if (.not. is_ptr) call error('a PROCEDURE component must be a POINTER')
+                do j = 1, nkids(d)
+                    e = kid(d, j)
+                    call locate(e)
+                    if (nodes(e)%b /= 0 .or. nodes(d)%b /= 0) call error('a procedure pointer cannot be an array')
+                    lo = 1
+                    ext = 0
+                    slot = 0
+                    if (nodes(e)%a /= 0) slot = new_slot(BANK_INT, '', .true., ival=0_i8)
+                    call add_component(dt, nodes(e)%name, TY_I8, 0, 0, lo, ext, -1, slot, .false., .false., &
+                                       .false., .false.)
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%pproc = new_ppc(nodes(d)%name)
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%nopass = iand(attrs, DECL_NOPASS) /= 0
+                end do
+                cycle
+            end if
             if (nodes(d)%op == BASE_DERIVED .and. nodes(d)%name == '*') then
                 ! CLASS(*), ALLOCATABLE or POINTER component: its value.
                 if (.not. (is_alloc .or. is_ptr)) call error('a CLASS(*) component must be ALLOCATABLE or a POINTER')
@@ -6757,6 +7208,117 @@ contains
     end subroutine new_dispatch
 
     ! Whether N_COMPONENT n names a binding (not a component) of its parent's type.
+    ! The interfaces of procedure pointer components, found when first used
+    ! (an interface may come after the type, and refer to it).
+    integer function new_ppc(name) result(k)
+        character(*), intent(in) :: name
+        type(name_t), allocatable :: ntmp(:)
+        integer, allocatable :: itmp(:)
+        if (len(name) == 0) call error('PROCEDURE() without an interface is not supported yet')
+        if (.not. allocated(ppc_names)) allocate (ppc_names(0), ppc_scopes(0), ppc_pids(0))
+        ntmp = [ppc_names, name_t(name)]
+        call move_alloc(ntmp, ppc_names)
+        itmp = [ppc_scopes, cur_scope]
+        call move_alloc(itmp, ppc_scopes)
+        itmp = [ppc_pids, 0]
+        call move_alloc(itmp, ppc_pids)
+        k = size(ppc_names)
+    end function new_ppc
+
+    integer function ppc_proc(k) result(pid)
+        integer, intent(in) :: k
+        integer :: saved, id
+        if (ppc_pids(k) == 0) then
+            saved = cur_scope
+            cur_scope = ppc_scopes(k)
+            id = lookup(ppc_names(k)%s)
+            cur_scope = saved
+            if (id > 0) ppc_pids(k) = syms(id)%proc
+            if (ppc_pids(k) == 0) call error('"'//ppc_names(k)%s//'" is not an interface or a procedure with '// &
+                                             'an explicit interface')
+        end if
+        pid = ppc_pids(k)
+    end function ppc_proc
+
+    ! The leaf (of type dt) of procedure pointer component n, or 0.
+    recursive integer function ppc_leaf(n, dt) result(m)
+        integer, intent(in) :: n
+        integer, intent(out) :: dt
+        type(sref_t) :: parent
+        logical :: found
+        integer :: k
+        m = 0
+        dt = 0
+        if (nodes(n)%kind /= N_COMPONENT) return
+        call resolve(nodes(n)%a, parent, found)
+        if (.not. found .or. parent%dt == 0) return
+        dt = parent%dt
+        do k = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(k)%name == nodes(n)%name) then
+                if (dtypes(dt)%comps(k)%ty /= TY_I8 .or. dtypes(dt)%comps(k)%dt /= 0) return
+                if (dtypes(dt)%leaves(dtypes(dt)%comps(k)%leaf0)%pproc > 0) m = dtypes(dt)%comps(k)%leaf0
+                return
+            end if
+        end do
+    end function ppc_leaf
+
+    ! A call obj%p(args) of procedure pointer component p (comp, a copy of
+    ! the reference): n becomes a call of p's interface, with obj as the
+    ! first argument unless p is NOPASS, made through p's value (c). False
+    ! if p is not such a component.
+    recursive logical function ppc_call(n, comp) result(yes)
+        integer, intent(in) :: n, comp
+        integer :: m, dt, ipid, v, i, kind0, line, col
+        integer, allocatable :: args(:)
+        yes = .false.
+        m = ppc_leaf(comp, dt)
+        if (m == 0) return
+        yes = .true.
+        ipid = ppc_proc(dtypes(dt)%leaves(m)%pproc)
+        kind0 = nodes(n)%kind
+        line = nodes(n)%line
+        col = nodes(n)%col
+        allocate (args(nkids(comp)))
+        do i = 1, nkids(comp)
+            args(i) = kid(comp, i)
+        end do
+        ! The value: the component itself, without arguments.
+        v = new_node(N_COMPONENT, line, col)
+        nodes(v)%name = nodes(comp)%name
+        nodes(v)%a = nodes(comp)%a
+        if (kind0 == N_CALL_STMT) then
+            nodes(n)%a = 0
+        else
+            nodes(n)%kind = N_CALL
+            nodes(n)%a = 0
+            nodes(n)%b = 0
+            nodes(n)%ival = 0
+        end if
+        nodes(n)%name = proc_alias(ipid)
+        nodes(n)%nk = 0
+        if (.not. dtypes(dt)%leaves(m)%nopass) then
+            ! The object is passed as the first argument, which must be of its type.
+            call locate(n)
+            if (procs(ipid)%ono == 0) call error('the interface of procedure pointer component "'//nodes(comp)%name// &
+                                                 '" has no argument for the object; declare the component NOPASS')
+            if (procs(ipid)%dptr_dt(procs(ipid)%ofirst(1)) == 0 .or. .not. procs(ipid)%oclass(1)) &
+                call error('the first argument of the interface of procedure pointer component "'// &
+                           nodes(comp)%name//'" must be CLASS('//dtypes(dt)%name//'), or the component NOPASS')
+            call add_kid(n, nodes(comp)%a)
+        end if
+        do i = 1, size(args)
+            call add_kid(n, args(i))
+        end do
+        nodes(n)%c = v
+        nodes(n)%branches = -5
+        if (procs(ipid)%is_sub .neqv. kind0 == N_CALL_STMT) then
+            call locate(n)
+            if (kind0 == N_CALL_STMT) call error('"'//nodes(comp)%name//'" points to a function; use it in an '// &
+                                                 'expression, not with CALL')
+            call error('"'//nodes(comp)%name//'" points to a subroutine; call it with CALL')
+        end if
+    end function ppc_call
+
     recursive logical function is_binding_ref(n) result(yes)
         integer, intent(in) :: n
         type(sref_t) :: parent
@@ -7018,6 +7580,7 @@ contains
             syms(id)%ptr_dt = lf%ptr_dt
             syms(id)%is_class = lf%is_class
             syms(id)%is_any = lf%is_any
+            syms(id)%ppc_iface = lf%pproc
             return
         end if
         lo(1:lf%rank) = lf%lo(1:lf%rank)
@@ -7056,6 +7619,7 @@ contains
         syms(id)%ptr_dt = lf%ptr_dt
         syms(id)%is_class = lf%is_class
         syms(id)%is_any = lf%is_any
+        syms(id)%ppc_iface = lf%pproc
     end subroutine make_leaf
 
     subroutine copy_initial(slot, from, ty)
@@ -7282,6 +7846,10 @@ contains
             comp = nodes(n)%a
             call canon_tree(nodes(comp)%a)
             nodes(comp)%a = struct_parent(nodes(comp)%a)
+            if (ppc_call(n, comp)) then
+                call canon_tree(n)
+                return
+            end if
             if (.not. is_binding_ref(comp)) &
                 call error_at(comp, '"'//nodes(comp)%name//'" is not a type-bound procedure of the object')
             call rewrite_binding_call(n, comp, .true.)
@@ -7290,6 +7858,14 @@ contains
             ! binding can be told from a component.
             call canon_tree(nodes(n)%a)
             nodes(n)%a = struct_parent(nodes(n)%a)
+            if (nkids(n) > 0 .or. nodes(n)%ival == -6) then
+                comp = new_node(N_COMPONENT, nodes(n)%line, nodes(n)%col)
+                nodes(comp) = nodes(n)
+                if (ppc_call(n, comp)) then
+                    call canon_tree(n)
+                    return
+                end if
+            end if
         end if
         if (is_binding_ref(n)) then
             comp = new_node(N_COMPONENT, nodes(n)%line, nodes(n)%col)

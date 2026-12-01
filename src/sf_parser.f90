@@ -695,6 +695,10 @@ contains
         case ('class')
             if (.not. is_op(1, '(')) call error_here('expected ( after CLASS')
             s = parse_declaration()
+        case ('procedure')
+            ! PROCEDURE(interface) [, attributes] :: names
+            if (.not. is_op(1, '(')) call error_here('expected ( after PROCEDURE')
+            s = parse_declaration()
         case ('if')
             s = parse_if()
         case ('do')
@@ -1442,7 +1446,16 @@ contains
                 ! Marks a declaration as giving the type of an external function.
                 do j = 1, nkids(s)
                     k = find_decl(nodes(kid(s, j))%name)
-                    if (k /= 0) nodes(k)%ival = ior(nodes(k)%ival, int(DECL_EXTERNAL, i8))
+                    if (k == 0) then
+                        ! No type: an attribute-only declaration (of a subroutine).
+                        k = new_node(N_DECL, nodes(kid(s, j))%line, nodes(kid(s, j))%col)
+                        nodes(k)%op = BASE_IMPLICIT
+                        m = new_node(N_ENTITY, nodes(kid(s, j))%line, nodes(kid(s, j))%col)
+                        nodes(m)%name = nodes(kid(s, j))%name
+                        call add_kid(k, m)
+                        call push(out, no, k)
+                    end if
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_EXTERNAL, i8))
                 end do
                 cycle
             end if
@@ -1623,6 +1636,17 @@ contains
         col = cur_col()
         kind_expr = 0
         is_class = tx(0) == 'class'
+        base = 0
+        if (tx(0) == 'procedure') then
+            base = BASE_PROCEDURE
+            p = p + 1
+            call expect_op('(')
+            tname = ''
+            if (.not. is_op(0, ')')) tname = expect_name('an interface name')
+            call expect_op(')')
+            p = p - 1
+        end if
+        if (base /= BASE_PROCEDURE) then
         select case (tx(0))
         case ('integer'); base = BASE_INTEGER
         case ('real'); base = BASE_REAL
@@ -1633,7 +1657,8 @@ contains
         case ('doublecomplex'); base = BASE_DCOMPLEX
         case default; base = BASE_DOUBLE
         end select
-        tname = ''
+        end if
+        if (base /= BASE_PROCEDURE) tname = ''
         if (base == BASE_DERIVED) then
             p = p + 1
             call expect_op('(')
@@ -1661,7 +1686,7 @@ contains
         len_flags = 0
         if (base == BASE_CHARACTER) then
             call parse_char_selector(kind_expr, len_expr, len_flags)
-        else if (base == BASE_DERIVED) then
+        else if (base == BASE_DERIVED .or. base == BASE_PROCEDURE) then
             continue
         else if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX) then
             if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
@@ -1723,6 +1748,13 @@ contains
                 attrs = ior(attrs, DECL_POINTER)
             case ('external')
                 attrs = ior(attrs, DECL_EXTERNAL)
+            case ('nopass')
+                if (base /= BASE_PROCEDURE) call error_here('NOPASS is only for procedure pointer components')
+                attrs = ior(attrs, DECL_NOPASS)
+            case ('pass')
+                if (base /= BASE_PROCEDURE) call error_here('PASS is only for procedure pointer components')
+                if (is_op(0, '(')) call error_here('PASS(name) for procedure pointer components is not supported yet')
+                attrs = ior(attrs, DECL_PASS)
             case default
                 call error_here('the '//upper_kw(attr)//' attribute is not supported yet')
             end select
@@ -1735,7 +1767,7 @@ contains
         nodes(s)%b = dims
         nodes(s)%c = len_expr
         nodes(s)%ival = attrs
-        if (base == BASE_DERIVED) nodes(s)%name = tname
+        if (base == BASE_DERIVED .or. base == BASE_PROCEDURE) nodes(s)%name = tname
         do
             if (tk(0) /= T_NAME) call error_here('expected a variable name'//found())
             e = new_node(N_ENTITY, cur_line(), cur_col())
@@ -2783,6 +2815,8 @@ contains
             if (is_op(0, '(')) then
                 p = p + 1
                 call parse_args(cpt)
+                ! An empty argument list: a call, as of a procedure pointer.
+                if (nkids(cpt) == 0) nodes(cpt)%ival = -6
             end if
             e = cpt
             if (is_op(0, '(')) then
