@@ -157,6 +157,18 @@ count once, as the standard requires; `OP_DO_TEST` skips a zero-trip loop; and
 `.and.` and `.or.` are compiled with short-circuit jumps, which the standard
 permits.
 
+## Attribute and DATA statements
+
+The parser normalizes each specification part before the compiler sees it:
+type declarations are split into one per entity, and an attribute statement
+(DIMENSION, PARAMETER, SAVE, ...) sets the attribute on that entity's
+declaration and moves the declaration to the statement, so that a shape or
+value may use constants defined in between. A name with attributes but no
+type gets a declaration whose type is implicit (an error under IMPLICIT
+NONE). Variables named in DATA statements are marked SAVE, so they have
+static storage, and DATA then writes their initial values into that storage
+at compile time.
+
 ## Constant expressions run on the VM
 
 PARAMETER values, initializers, kind selectors and constant intrinsic arguments

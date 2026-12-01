@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -27,7 +27,8 @@ module sf_ast
                                   OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
-                                  BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8
+                                  BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8, &
+                                  BASE_IMPLICIT = 9
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
@@ -38,6 +39,13 @@ module sf_ast
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
+    !   N_DATA: kids = N_DATA_SET (a = N_ARGLIST of objects, b = N_ARGLIST of
+    !           values, each an expression or an N_KWARG with a = repeat count and
+    !           b = value).
+    !   N_ATTR: an attribute statement (name = DIMENSION, PARAMETER, SAVE, ...;
+    !           ival = DECL_ bits for INTENT), kids = N_ENTITY. The parser merges
+    !           them into the declarations (see normalize_spec), so the compiler
+    !           never sees one. BASE_IMPLICIT in an N_DECL: no type was declared.
     !   N_BINDING: a type-bound procedure: name = binding, a = N_NAME of the
     !           procedure (0 for the binding's name), b = N_NAME of the PASS
     !           argument or 0, ival = 1 for NOPASS.

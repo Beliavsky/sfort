@@ -3,7 +3,7 @@
 ! Note: helpers that create nodes may reallocate the node array, so results are
 ! always stored in a local before being written into another node.
 module sf_parser
-    use sf_base, only: die, EXIT_SOURCE_ERROR
+    use sf_base, only: die, EXIT_SOURCE_ERROR, i8
     use sf_lexer
     use sf_ast
     implicit none
@@ -67,6 +67,7 @@ contains
         nodes(m)%name = mname
         call expect_eos()
         call parse_block(m, stop_at)
+        call normalize_spec(m, 0)
         if (stop_at == S_CONTAINS) then
             p = p + 1
             call expect_eos()
@@ -230,6 +231,7 @@ contains
         end if
         call expect_eos()
         call parse_block(f, stop_at)
+        call normalize_spec(f, args)
         select case (stop_at)
         case (S_END)
         case (S_END_FUNCTION)
@@ -351,6 +353,7 @@ contains
         end if
         nodes(root)%name = pname
         call parse_block(root, stop_at)
+        call normalize_spec(root, 0)
         if (stop_at == S_CONTAINS) then
             call parse_internals(root)
             stop_at = block_end()
@@ -624,10 +627,14 @@ contains
             s = parse_read()
         case ('open', 'close', 'inquire', 'rewind', 'backspace', 'endfile', 'flush')
             s = parse_io_control(kw)
+        case ('dimension', 'allocatable', 'parameter', 'save', 'intrinsic', 'target', 'optional', 'intent')
+            s = parse_attr_stmt(kw)
+        case ('data')
+            s = parse_data()
         case ('contains', 'interface', &
-              'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
+              'goto', 'go', &
               'forall', 'block', 'associate', 'format', &
-              'common', 'equivalence', 'external', 'intrinsic', &
+              'common', 'equivalence', 'external', &
               'nullify', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case default
@@ -878,6 +885,346 @@ contains
         nodes(s)%a = target
         nodes(s)%b = value
     end function parse_assignment
+
+    ! DATA objects /values/ [[,] objects /values/] ... A value is [r*]c with c
+    ! an optionally signed constant (a literal, a named constant or (re, im)).
+    integer function parse_data() result(s)
+        integer :: set, objs, vals, e, v, r
+        s = new_node(N_DATA, cur_line(), cur_col())
+        p = p + 1
+        do
+            set = new_node(N_DATA_SET, cur_line(), cur_col())
+            objs = new_node(N_ARGLIST, cur_line(), cur_col())
+            vals = new_node(N_ARGLIST, cur_line(), cur_col())
+            nodes(set)%a = objs
+            nodes(set)%b = vals
+            do
+                e = parse_primary()
+                call add_kid(objs, e)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op('/')
+            do
+                if ((tk(0) == T_INT .or. tk(0) == T_NAME) .and. is_op(1, '*')) then
+                    v = new_node(N_KWARG, cur_line(), cur_col())
+                    r = parse_primary()
+                    nodes(v)%a = r
+                    p = p + 1
+                    r = data_constant()
+                    nodes(v)%b = r
+                else
+                    v = data_constant()
+                end if
+                call add_kid(vals, v)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op('/')
+            call add_kid(s, set)
+            if (tk(0) == T_EOS) exit
+            if (is_op(0, ',')) p = p + 1
+        end do
+        call expect_eos()
+    contains
+        integer function data_constant() result(c)
+            integer :: x
+            if (is_op(0, '-') .or. is_op(0, '+')) then
+                c = new_node(N_UNARY, cur_line(), cur_col())
+                nodes(c)%op = merge(OP_NEG, OP_PLUS, is_op(0, '-'))
+                p = p + 1
+                x = parse_primary()
+                nodes(c)%a = x
+            else
+                c = parse_primary()
+            end if
+        end function data_constant
+    end function parse_data
+
+    ! DIMENSION, ALLOCATABLE, PARAMETER, SAVE, INTRINSIC, TARGET, OPTIONAL or
+    ! INTENT statement.
+    integer function parse_attr_stmt(kw) result(s)
+        character(*), intent(in) :: kw
+        integer :: e, v, sh
+        s = new_node(N_ATTR, cur_line(), cur_col())
+        nodes(s)%name = kw
+        p = p + 1
+        select case (kw)
+        case ('parameter')
+            call expect_op('(')
+            do
+                e = new_node(N_ENTITY, cur_line(), cur_col())
+                nodes(e)%name = expect_name('a constant name')
+                call expect_op('=')
+                v = parse_expr()
+                nodes(e)%a = v
+                call add_kid(s, e)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op(')')
+            call expect_eos()
+            return
+        case ('intent')
+            call expect_op('(')
+            if (is_word(0, 'in') .and. is_word(1, 'out')) then
+                nodes(s)%ival = DECL_INTENT_INOUT
+                p = p + 1
+            else if (is_word(0, 'in')) then
+                nodes(s)%ival = DECL_INTENT_IN
+            else if (is_word(0, 'out')) then
+                nodes(s)%ival = DECL_INTENT_OUT
+            else if (is_word(0, 'inout')) then
+                nodes(s)%ival = DECL_INTENT_INOUT
+            else
+                call error_here('expected IN, OUT or INOUT'//found())
+            end if
+            p = p + 1
+            call expect_op(')')
+        case ('save')
+            if (tk(0) == T_EOS) then
+                p = p + 1
+                return
+            end if
+        end select
+        if (is_op(0, '::')) p = p + 1
+        do
+            if (kw == 'save' .and. is_op(0, '/')) call error_here('COMMON blocks are not supported')
+            e = new_node(N_ENTITY, cur_line(), cur_col())
+            nodes(e)%name = expect_name('a name')
+            if (is_op(0, '(')) then
+                if (kw /= 'dimension' .and. kw /= 'allocatable' .and. kw /= 'target') &
+                    call error_here('a shape is not allowed in a '//upper_kw(kw)//' statement')
+                sh = parse_shape()
+                nodes(e)%b = sh
+            else if (kw == 'dimension') then
+                call error_here('DIMENSION needs a shape for "'//nodes(e)%name//'"')
+            end if
+            call add_kid(s, e)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_eos()
+    end function parse_attr_stmt
+
+    ! Merge the attribute statements of the specification part of unit into
+    ! its type declarations: each declaration is split into one per entity,
+    ! attribute statements set the entity's attributes and move its
+    ! declaration to the statement (so that a PARAMETER value or a DIMENSION
+    ! may use constants defined before it). A name with no type
+    ! declaration gets a BASE_IMPLICIT one. nd dummies (from args) keep SAVE off.
+    subroutine normalize_spec(unit, args)
+        integer, intent(in) :: unit, args
+        integer, allocatable :: list(:), out(:)
+        integer :: n, i, j, k, s, e, d, nl, no, spec_end, m
+        logical :: save_all
+        n = nkids(unit)
+        if (n == 0) return
+        spec_end = n + 1
+        do i = 1, n
+            select case (nodes(kid(unit, i))%kind)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA)
+            case default
+                spec_end = i
+                exit
+            end select
+        end do
+        call data_saves()
+        if (.not. any_attr()) return
+        allocate (list(4*n + 4), out(4*n + 4))
+        nl = 0
+        do i = 1, spec_end - 1
+            s = kid(unit, i)
+            if (nodes(s)%kind == N_DECL .and. nkids(s) > 1) then
+                do j = 1, nkids(s)
+                    d = new_node(N_DECL, nodes(s)%line, nodes(s)%col)
+                    nodes(d) = nodes(s)
+                    nodes(d)%nk = 0
+                    deallocate (nodes(d)%kids)
+                    call add_kid(d, kid(s, j))
+                    call push(list, nl, d)
+                end do
+            else
+                call push(list, nl, s)
+            end if
+        end do
+        no = 0
+        save_all = .false.
+        do i = 1, nl
+            s = list(i)
+            if (nodes(s)%kind /= N_ATTR) then
+                call push(out, no, s)
+                cycle
+            end if
+            if (nodes(s)%name == 'save' .and. nkids(s) == 0) then
+                save_all = .true.
+                cycle
+            end if
+            if (nodes(s)%name == 'intrinsic') cycle
+            do j = 1, nkids(s)
+                e = kid(s, j)
+                k = find_decl(nodes(e)%name)
+                if (k == 0) then
+                    k = new_node(N_DECL, nodes(e)%line, nodes(e)%col)
+                    nodes(k)%op = BASE_IMPLICIT
+                    m = new_node(N_ENTITY, nodes(e)%line, nodes(e)%col)
+                    nodes(m)%name = nodes(e)%name
+                    call add_kid(k, m)
+                    call push(out, no, k)
+                end if
+                d = kid(k, 1)
+                select case (nodes(s)%name)
+                case ('parameter')
+                    if (nodes(d)%a /= 0) call die(nodes(e)%line, nodes(e)%col, '"'//nodes(e)%name// &
+                                                  '" already has a value', EXIT_SOURCE_ERROR)
+                    nodes(d)%a = nodes(e)%a
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_PARAMETER, i8))
+                case ('dimension')
+                    if (nodes(d)%b /= 0 .or. nodes(k)%b /= 0) call die(nodes(e)%line, nodes(e)%col, &
+                                                                       'the shape of "'//nodes(e)%name//'" is given twice', &
+                                                                       EXIT_SOURCE_ERROR)
+                    nodes(d)%b = nodes(e)%b
+                case ('allocatable')
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_ALLOCATABLE, i8))
+                    if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
+                case ('target')
+                    if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
+                case ('save')
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
+                case ('optional')
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_OPTIONAL, i8))
+                case ('intent')
+                    if (iand(nodes(k)%ival, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) &
+                        call die(nodes(e)%line, nodes(e)%col, 'the INTENT of "'//nodes(e)%name//'" is given twice', &
+                                 EXIT_SOURCE_ERROR)
+                    nodes(k)%ival = ior(nodes(k)%ival, nodes(s)%ival)
+                end select
+                ! A declaration seen already moves here, after the constants its
+                ! value or shape may use.
+                if (in_out(k)) then
+                    call remove(out, no, k)
+                    call push(out, no, k)
+                end if
+            end do
+        end do
+        if (save_all) then
+            do i = 1, no
+                s = out(i)
+                if (nodes(s)%kind /= N_DECL) cycle
+                if (iand(nodes(s)%ival, int(DECL_PARAMETER, i8)) /= 0) cycle
+                if (is_arg(nodes(kid(s, 1))%name)) cycle
+                nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
+            end do
+        end if
+        do i = spec_end, n
+            call push(out, no, kid(unit, i))
+        end do
+        nodes(unit)%kids = out(1:no)
+        nodes(unit)%nk = no
+    contains
+        ! A variable given a value by DATA is SAVEd, as by an initializer.
+        subroutine data_saves()
+            integer :: q, t, w, x
+            ! DATA may also appear among the executable statements.
+            do q = 1, n
+                t = kid(unit, q)
+                if (nodes(t)%kind /= N_DATA) cycle
+                do w = 1, nkids(t)
+                    do x = 1, nkids(nodes(kid(t, w))%a)
+                        call save_object(kid(nodes(kid(t, w))%a, x))
+                    end do
+                end do
+            end do
+        end subroutine data_saves
+
+        recursive subroutine save_object(o)
+            integer, intent(in) :: o
+            integer :: q, t, y
+            if (nodes(o)%kind == N_IMPLIED_DO) then
+                do q = 1, nkids(o)
+                    call save_object(kid(o, q))
+                end do
+                return
+            end if
+            do q = 1, spec_end - 1
+                t = kid(unit, q)
+                if (nodes(t)%kind /= N_DECL) cycle
+                do y = 1, nkids(t)
+                    if (nodes(kid(t, y))%name == nodes(o)%name) nodes(t)%ival = ior(nodes(t)%ival, int(DECL_SAVE, i8))
+                end do
+            end do
+        end subroutine save_object
+
+        logical function any_attr()
+            integer :: q
+            any_attr = .false.
+            do q = 1, spec_end - 1
+                if (nodes(kid(unit, q))%kind == N_ATTR) any_attr = .true.
+            end do
+        end function any_attr
+
+        subroutine push(a, na, v)
+            integer, allocatable, intent(inout) :: a(:)
+            integer, intent(inout) :: na
+            integer, intent(in) :: v
+            integer, allocatable :: t(:)
+            if (na == size(a)) then
+                allocate (t(2*na))
+                t(1:na) = a(1:na)
+                call move_alloc(t, a)
+            end if
+            na = na + 1
+            a(na) = v
+        end subroutine push
+
+        subroutine remove(a, na, v)
+            integer, intent(inout) :: a(:)
+            integer, intent(inout) :: na
+            integer, intent(in) :: v
+            integer :: q
+            do q = 1, na
+                if (a(q) == v) then
+                    a(q:na - 1) = a(q + 1:na)
+                    na = na - 1
+                    return
+                end if
+            end do
+        end subroutine remove
+
+        ! The single-entity declaration of name, among those seen or to come.
+        integer function find_decl(name) result(dd)
+            character(*), intent(in) :: name
+            integer :: q
+            do q = 1, no
+                dd = out(q)
+                if (nodes(dd)%kind == N_DECL) then
+                    if (nodes(kid(dd, 1))%name == name) return
+                end if
+            end do
+            do q = i + 1, nl
+                dd = list(q)
+                if (nodes(dd)%kind == N_DECL) then
+                    if (nodes(kid(dd, 1))%name == name) return
+                end if
+            end do
+            dd = 0
+        end function find_decl
+
+        logical function in_out(dd)
+            integer, intent(in) :: dd
+            in_out = any(out(1:no) == dd)
+        end function in_out
+
+        logical function is_arg(name)
+            character(*), intent(in) :: name
+            integer :: q
+            is_arg = .false.
+            if (args == 0) return
+            do q = 1, nkids(args)
+                if (nodes(kid(args, q))%name == name) is_arg = .true.
+            end do
+        end function is_arg
+    end subroutine normalize_spec
 
     integer function parse_declaration() result(s)
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags

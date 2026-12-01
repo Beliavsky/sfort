@@ -92,6 +92,9 @@ To do:
 - Internal procedures of the main program and of module procedures, with
   host association; TYPE(t) and CHARACTER function prefixes.
 
+- Attribute statements (DIMENSION, ALLOCATABLE, PARAMETER, SAVE, INTENT,
+  OPTIONAL, TARGET, INTRINSIC) and DATA statements.
+
 - ALLOCATABLE dummy arguments and MOVE_ALLOC; ALLOCATABLE and deferred-length
   CHARACTER components; type-bound procedures with CLASS(t) dummies.
 

@@ -46,6 +46,17 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   kind selectors given by constant expressions
   (`kind(1.0d0)`, `selected_real_kind(15)`, named constants), PARAMETER
   constants and initializers.
+- Attribute statements: `dimension a(n)`, `allocatable :: b(:)`,
+  `parameter (n = 10, pi = 3.14159)`, `save` (alone, for every local, or with
+  a list), `intent(in) :: x`, `optional`, `target` and `intrinsic`. They may
+  come before or after the type declaration and are merged into it, so
+  `real :: x` followed by `dimension x(n)` declares an array whose shape uses
+  constants defined in between.
+- DATA statements: `data i, j /1, 2/, x /3*0.5/`, `data counts /n*0/`,
+  `data (grid(k, k), k = 1, 3) /3*1.0/`, for scalars, whole arrays, array
+  elements with constant subscripts and implied-DO lists, also in procedures
+  (where the variables keep their values, as with SAVE) and among the
+  executable statements. Elements not given a value are zero, as in gfortran.
 - Expressions with full Fortran precedence and mixed-kind rules: arithmetic,
   `**` (integer, real-to-integer and real powers), relational operators in both
   spellings, `.not.`, `.and.`, `.or.`, `.eqv.`, `.neqv.`. Literals with
@@ -295,7 +306,7 @@ one may not.
 - A pure procedure may read module variables but not change them.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines, the SAVE statement, external procedures (outside modules).
+subroutines, external procedures (outside modules).
 
 ### Not yet supported
 

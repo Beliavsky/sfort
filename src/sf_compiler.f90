@@ -331,6 +331,8 @@ contains
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 seen_decl = .true.
                 call compile_typedef(s)
+            case (N_DATA)
+                call gen_data(s)
             case (N_CONTAINS)
                 exit
             case default
@@ -441,6 +443,8 @@ contains
             case (N_DECL)
                 seen_decl = .true.
                 call declare(s)
+            case (N_DATA)
+                call gen_data(s)
             case (N_FUNCTION)
                 first_fn = i
                 exit
@@ -743,12 +747,13 @@ contains
             case (N_USE); call import_use(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
+            case (N_DATA, N_TYPEDEF, N_ACCESS); cycle
             case default; exit
             end select
         end do
         do k = 1, nkids(f)
             s = kid(f, k)
-            if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE) cycle
+            if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -757,6 +762,10 @@ contains
             if (nodes(s)%op == BASE_DERIVED) then
                 sdt = find_type(nodes(s)%name)
                 ty = TY_DT
+            else if (nodes(s)%op == BASE_IMPLICIT) then
+                ! Attributes only, as in "intent(in) n": the dummy's implicit type, if allowed.
+                ty = TY_NONE
+                if (.not. scopes(sc)%implicit_none) ty = implicit_type(nodes(kid(s, 1))%name)
             else
                 ty = base_type(nodes(s)%op, nodes(s)%a)
             end if
@@ -1150,6 +1159,8 @@ contains
             case (N_TYPEDEF)
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 call compile_typedef(s)
+            case (N_DATA)
+                call gen_data(s)
             case (N_CONTAINS)
                 exit
             case default
@@ -1971,6 +1982,174 @@ contains
         end if
     end function implicit_type
 
+    ! DATA: initial values of variables, array elements (constant subscripts)
+    ! and implied-DO lists of them, set in the static storage at compile time.
+    subroutine gen_data(s)
+        integer, intent(in) :: s
+        integer :: i, j, objs, vals, nv, iv, left
+        integer, allocatable :: vnode(:)
+        integer(i8), allocatable :: vrep(:)
+        do i = 1, nkids(s)
+            objs = nodes(kid(s, i))%a
+            vals = nodes(kid(s, i))%b
+            nv = nkids(vals)
+            allocate (vnode(nv), vrep(nv))
+            do j = 1, nv
+                if (nodes(kid(vals, j))%kind == N_KWARG) then
+                    vrep(j) = const_int(nodes(kid(vals, j))%a)
+                    if (vrep(j) < 1) call error_at(kid(vals, j), 'a DATA repeat count must be positive')
+                    vnode(j) = nodes(kid(vals, j))%b
+                else
+                    vrep(j) = 1
+                    vnode(j) = kid(vals, j)
+                end if
+            end do
+            iv = 1
+            left = int(vrep(1))
+            do j = 1, nkids(objs)
+                call data_object(kid(objs, j))
+            end do
+            if (iv <= nv) call error_at(vnode(iv), 'DATA has more values than variables')
+            deallocate (vnode, vrep)
+        end do
+    contains
+        ! The next value, as a constant slot of type ty.
+        integer function next_value(ty, name, at) result(slot)
+            integer, intent(in) :: ty, at
+            character(*), intent(in) :: name
+            if (iv > nv) call error_at(at, 'DATA has fewer values than variables')
+            slot = const_value(vnode(iv), ty, name)
+            left = left - 1
+            if (left == 0) then
+                iv = iv + 1
+                if (iv <= nv) left = int(vrep(iv))
+            end if
+        end function next_value
+
+        recursive subroutine data_object(o)
+            integer, intent(in) :: o
+            integer :: id, sl, arr, k, dm, saved_scope, cid
+            integer(i8) :: n, lin, sub, lo, hi, st, ival
+            call locate(o)
+            select case (nodes(o)%kind)
+            case (N_IMPLIED_DO)
+                lo = const_int(nodes(o)%b)
+                hi = const_int(nodes(o)%c)
+                st = 1
+                if (nodes(o)%d /= 0) st = const_int(nodes(o)%d)
+                if (st == 0) call error_at(o, 'the step of an implied DO cannot be zero')
+                ival = lo
+                do while ((st > 0 .and. ival <= hi) .or. (st < 0 .and. ival >= hi))
+                    ! The DO variable is a named constant while the items are expanded.
+                    saved_scope = cur_scope
+                    cur_scope = push_scope(saved_scope)
+                    cid = add_symbol(nodes(nodes(o)%a)%name, TY_I8, &
+                                     new_slot(BANK_INT, nodes(nodes(o)%a)%name, .true., ival=ival), .true.)
+                    do k = 1, nkids(o)
+                        call data_object(kid(o, k))
+                    end do
+                    cur_scope = saved_scope
+                    ival = ival + st
+                end do
+                return
+            case (N_NAME, N_CALL)
+                continue
+            case default
+                call error('a DATA object must be a variable, an array element or an implied DO')
+            end select
+            id = lookup(nodes(o)%name)
+            if (id == 0) call error('"'//nodes(o)%name//'" is not declared')
+            if (syms(id)%is_param) call error('cannot give PARAMETER "'//syms(id)%name//'" a value with DATA')
+            if (syms(id)%proc > 0 .or. syms(id)%is_type) call error('"'//syms(id)%name//'" is not a variable')
+            if (syms(id)%ty == TY_DT) call error('DATA for variables of derived type is not supported yet')
+            if (syms(id)%is_alloc) call error('an ALLOCATABLE array cannot be given values with DATA')
+            if (syms(id)%rank == 0) then
+                if (nodes(o)%kind == N_CALL) call error('substrings in DATA are not supported yet')
+                sl = next_value(syms(id)%ty, syms(id)%name, o)
+                if (syms(id)%ty == TY_STR .and. .not. syms(id)%cdeferred) &
+                    prog%cinit(sl)%s = fit_text(prog%cinit(sl)%s, len(prog%cinit(syms(id)%slot)%s))
+                call copy_initial(syms(id)%slot, sl, syms(id)%ty)
+                return
+            end if
+            arr = syms(id)%arr
+            if (.not. prog%arrays(arr)%is_static) call error('"'//syms(id)%name//'" cannot be given values with DATA')
+            n = product(prog%arrays(arr)%ext(1:syms(id)%rank))
+            call ensure_init(arr, n, syms(id)%ty)
+            if (nodes(o)%kind == N_NAME) then
+                do lin = 1, n
+                    call set_element(arr, lin, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+                end do
+                return
+            end if
+            if (nkids(o) /= syms(id)%rank) call error('"'//syms(id)%name//'" needs '// &
+                                                     int_str(int(syms(id)%rank, i8))//' subscripts')
+            lin = 0
+            sub = 1
+            do dm = 1, syms(id)%rank
+                if (nodes(kid(o, dm))%kind == N_RANGE) call error('array sections in DATA are not supported yet')
+                ival = const_int(kid(o, dm))
+                call locate(o)
+                lo = prog%arrays(arr)%lo(dm)
+                if (ival < lo .or. ival > lo + prog%arrays(arr)%ext(dm) - 1) &
+                    call error('subscript '//int_str(ival)//' of "'//syms(id)%name//'" is out of bounds in DATA')
+                lin = lin + (ival - lo)*sub
+                sub = sub*prog%arrays(arr)%ext(dm)
+            end do
+            call set_element(arr, lin + 1, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+        end subroutine data_object
+
+        subroutine ensure_init(arr, n, ty)
+            integer, intent(in) :: arr, ty
+            integer(i8), intent(in) :: n
+            integer(i8) :: q
+            if (prog%arrays(arr)%has_init) return
+            prog%arrays(arr)%has_init = .true.
+            select case (bank_of(ty))
+            case (BANK_INT); allocate (prog%arrays(arr)%iv(n)); prog%arrays(arr)%iv = 0
+            case (BANK_REAL); allocate (prog%arrays(arr)%rv(n)); prog%arrays(arr)%rv = 0
+            case (BANK_COMPLEX); allocate (prog%arrays(arr)%zv(n)); prog%arrays(arr)%zv = 0
+            case (BANK_CHAR)
+                allocate (prog%arrays(arr)%sv(n))
+                do q = 1, n
+                    prog%arrays(arr)%sv(q)%s = repeat(' ', max(prog%arrays(arr)%clen, 0))
+                end do
+            case default; allocate (prog%arrays(arr)%lv(n)); prog%arrays(arr)%lv = .false.
+            end select
+        end subroutine ensure_init
+
+        subroutine set_element(arr, lin, sl, ty)
+            integer, intent(in) :: arr, sl, ty
+            integer(i8), intent(in) :: lin
+            select case (bank_of(ty))
+            case (BANK_INT); prog%arrays(arr)%iv(lin) = prog%iinit(sl)
+            case (BANK_REAL); prog%arrays(arr)%rv(lin) = prog%rinit(sl)
+            case (BANK_COMPLEX); prog%arrays(arr)%zv(lin) = prog%zinit(sl)
+            case (BANK_CHAR); prog%arrays(arr)%sv(lin)%s = fit_text(prog%cinit(sl)%s, prog%arrays(arr)%clen)
+            case default; prog%arrays(arr)%lv(lin) = prog%linit(sl)
+            end select
+        end subroutine set_element
+    end subroutine gen_data
+
+    ! A name given attributes (DIMENSION, PARAMETER, ...) but no type: the
+    ! implicit type, unless IMPLICIT NONE is in effect.
+    subroutine implicit_decl(s, base, k)
+        integer, intent(in) :: s
+        integer, intent(out) :: base, k
+        integer :: ty
+        character(:), allocatable :: name
+        name = nodes(kid(s, 1))%name
+        call locate(kid(s, 1))
+        if (scopes(cur_scope)%implicit_none) &
+            call error('"'//name//'" has no type; declare it with a type'//implicit_hint())
+        ty = implicit_type(name)
+        k = 4
+        if (is_int(ty)) then
+            base = BASE_INTEGER
+        else
+            base = BASE_REAL
+        end if
+    end subroutine implicit_decl
+
     ! ------------------------------------------------------------ declarations
     subroutine declare(s)
         integer, intent(in) :: s
@@ -1982,12 +2161,17 @@ contains
             return
         end if
         base = nodes(s)%op
+        if (base == BASE_IMPLICIT) then
+            call implicit_decl(s, base, k)
+            if (base == BASE_DERIVED) return
+        end if
         select case (base)
         case (BASE_DOUBLE, BASE_DCOMPLEX); k = 8
         case (BASE_CHARACTER); k = 1
         case default; k = 4
         end select
         if (nodes(s)%a /= 0) k = int(const_int(nodes(s)%a))
+        if (nodes(s)%op == BASE_IMPLICIT) k = merge(8, 4, base == BASE_DOUBLE)
         call locate(s)
         select case (base)
         case (BASE_CHARACTER)
@@ -2403,6 +2587,9 @@ contains
         case (N_IOCTL)
             if (in_pure()) call error(upper(nodes(s)%name)//' is not allowed in '//unit_name())
             call gen_ioctl(s)
+        case (N_DATA)
+            ! Initial values, set at compile time wherever the statement is.
+            call gen_data(s)
         case (N_STOP)
             if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
             call gen_stop(s)
