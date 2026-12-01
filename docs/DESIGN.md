@@ -310,6 +310,13 @@ to, as gfortran does. A call `obj%f(x)` of a component is rewritten into a
 call of its interface with `obj` first (unless NOPASS), made through the
 component's value.
 
+A dummy procedure with an implicit interface (EXTERNAL, or only called) has
+a placeholder interface that agrees with any procedure. Each call through
+it makes an interface from the call's arguments (types, kinds, ranks; the
+result type from the dummy's declaration), shared by calls of the same
+form, and the tables give a stub for each procedure whose interface matches
+it; calling one that does not match is a runtime error.
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the

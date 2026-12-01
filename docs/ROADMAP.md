@@ -54,9 +54,8 @@ Done:
 To do:
 
 - ELEMENTAL subroutines with array arguments of rank above 1.
-- SAVE locals in recursive procedures; dummy procedures with implicit
-  interfaces (EXTERNAL) and intrinsic procedures as actual arguments;
-  FORMAT statements.
+- SAVE locals in recursive procedures; intrinsic procedures as actual
+  arguments; FORMAT statements.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters (done)

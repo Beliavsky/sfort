@@ -145,6 +145,12 @@ module sf_compiler
         ! dummies), and whether it is a procedure pointer.
         integer, allocatable :: dproc(:)
         logical, allocatable :: dprocptr(:)
+        ! The result type of a dummy procedure with an implicit interface
+        ! (TY_NONE for a subroutine, or not known).
+        integer, allocatable :: dprocty(:)
+        ! The placeholder interface of dummy procedures with implicit
+        ! interfaces; or one made from a call through such a dummy.
+        logical :: implicit_iface = .false., made_iface = .false.
         ! Dummies as declared that are CLASS(t).
         logical, allocatable :: oclass(:)
         ! Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
@@ -376,6 +382,11 @@ module sf_compiler
     ! table, and the procedures that may be called through them.
     integer :: nptab = 0, nptarget = 0
     integer, allocatable :: ptab_iface(:), ptargets(:)
+    ! The placeholder interface of dummy procedures with implicit interfaces,
+    ! and the interfaces made from calls through them (by signature).
+    integer :: implicit_pid = 0
+    type(name_t), allocatable :: made_keys(:)
+    integer, allocatable :: made_pids(:)
     ! The interfaces of procedure pointer components.
     type(name_t), allocatable :: ppc_names(:)
     integer, allocatable :: ppc_scopes(:), ppc_pids(:)
@@ -884,7 +895,7 @@ contains
         integer :: sdt
         integer, allocatable :: ddt(:)
         type(proc_t), allocatable :: tmp(:)
-        integer, allocatable :: pproc(:)
+        integer, allocatable :: pproc(:), pty(:)
         logical, allocatable :: pptr(:)
         call locate(f)
         call declare_dummy_interfaces(f, msc)
@@ -939,10 +950,11 @@ contains
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
         procs(pid)%oclass = .false.
-        allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd), ddt(nd), pproc(nd), pptr(nd))
+        allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd), ddt(nd), pproc(nd), pptr(nd), pty(nd))
         ddt = 0
         pproc = 0
         pptr = .false.
+        pty = TY_NONE
         procs(pid)%dty = TY_NONE
         procs(pid)%drank = 0
         dlo = 1
@@ -1049,10 +1061,23 @@ contains
                 do a = 1, nd
                     if (procs(pid)%dname(a)%s == nm) j = a
                 end do
-                if (j > 0 .and. iand(attrs, DECL_EXTERNAL) /= 0) &
-                    call error('dummy procedure "'//nm//'" needs an explicit interface: declare it with '// &
-                               'PROCEDURE(interface) or in an interface block (implicit interfaces are not '// &
-                               'supported yet)')
+                if (j > 0 .and. iand(attrs, DECL_EXTERNAL) /= 0) then
+                    ! A dummy procedure with an implicit interface (a function of
+                    ! type ty, or a subroutine or function of unknown type).
+                    if (procs(pid)%dty(j) /= TY_NONE) call error('"'//nm//'" is already declared')
+                    if (shape /= 0) call error('a procedure cannot be an array')
+                    pproc(j) = implicit_proc()
+                    pty(j) = ty
+                    if (nodes(s)%op == BASE_IMPLICIT) then
+                        pty(j) = TY_NONE
+                        if (.not. scopes(sc)%implicit_none .and. called_in(f, nm, .false.)) pty(j) = implicit_type(nm)
+                    end if
+                    if (ty == TY_DT .or. ty == TY_STR) &
+                        call error('dummy functions of derived type or CHARACTER with implicit interfaces are not '// &
+                                   'supported yet')
+                    procs(pid)%dty(j) = TY_I8
+                    cycle
+                end if
                 if (j > 0) then
                     if (iand(attrs, DECL_INTENT_IN) /= 0) then
                         procs(pid)%dintent(j) = INTENT_IN
@@ -1191,6 +1216,19 @@ contains
                     call error('"'//nm//'" is not a dummy argument, so it cannot be OPTIONAL')
             end do
         end do
+        ! Dummies without a type that are called (with CALL, or as functions
+        ! when typing is implicit): procedures with implicit interfaces.
+        do j = 1, nd
+            if (procs(pid)%dty(j) /= TY_NONE) cycle
+            if (called_in(f, procs(pid)%dname(j)%s, .true.)) then
+                pproc(j) = implicit_proc()
+                procs(pid)%dty(j) = TY_I8
+            else if (.not. scopes(sc)%implicit_none .and. called_in(f, procs(pid)%dname(j)%s, .false.)) then
+                pproc(j) = implicit_proc()
+                pty(j) = implicit_type(procs(pid)%dname(j)%s)
+                procs(pid)%dty(j) = TY_I8
+            end if
+        end do
         do j = 1, nd
             if (procs(pid)%dty(j) == TY_NONE) then
                 if (scopes(sc)%implicit_none) &
@@ -1213,12 +1251,14 @@ contains
         end if
         call expand_dummies(pid, ddt, dlo)
         nd = procs(pid)%nd
-        allocate (procs(pid)%dproc(nd), procs(pid)%dprocptr(nd))
+        allocate (procs(pid)%dproc(nd), procs(pid)%dprocptr(nd), procs(pid)%dprocty(nd))
         procs(pid)%dproc = 0
         procs(pid)%dprocptr = .false.
+        procs(pid)%dprocty = TY_NONE
         do j = 1, procs(pid)%ono
             procs(pid)%dproc(procs(pid)%ofirst(j)) = pproc(j)
             procs(pid)%dprocptr(procs(pid)%ofirst(j)) = pptr(j)
+            procs(pid)%dprocty(procs(pid)%ofirst(j)) = pty(j)
         end do
         ! Storage for the arguments and the result.
         do j = 1, nd
@@ -1330,6 +1370,201 @@ contains
         if (ipid == 0) call error('"'//name//'" is not an interface or a procedure with an explicit interface')
     end function interface_proc
 
+    ! A procedure node without a body: name, subroutine or function, its
+    ! dummies (names x1, x2, ...) declared by type ty(k), derived type
+    ! dt(k) and rank r(k), and its result type rty (for a function).
+    recursive integer function made_proc(name, is_sub, ty, dt, r, rty) result(pid)
+        character(*), intent(in) :: name
+        logical, intent(in) :: is_sub
+        integer, intent(in) :: ty(:), dt(:), r(:), rty
+        integer :: f, args, k, nm, saved, usaved, sc
+        f = new_node(N_FUNCTION, at_line, at_col)
+        nodes(f)%name = name
+        if (is_sub) nodes(f)%op = 1
+        args = new_node(N_ARGLIST, at_line, at_col)
+        nodes(f)%a = args
+        do k = 1, size(ty)
+            nm = new_node(N_NAME, at_line, at_col)
+            nodes(nm)%name = 'x'//int_str(int(k, i8))
+            call add_kid(args, nm)
+            call add_kid(f, made_decl('x'//int_str(int(k, i8)), ty(k), dt(k), r(k)))
+        end do
+        if (.not. is_sub) call add_kid(f, made_decl(name, rty, 0, 0))
+        saved = cur_scope
+        usaved = unit_scope
+        sc = push_scope(saved)
+        call declare_function(f, sc)
+        pid = nprocs
+        procs(pid)%abstract_iface = .true.
+        cur_scope = saved
+        unit_scope = usaved
+    contains
+        integer function made_decl(ename, ety, edt, er) result(d)
+            character(*), intent(in) :: ename
+            integer, intent(in) :: ety, edt, er
+            integer :: e, kn, sh, dm, rg
+            d = new_node(N_DECL, at_line, at_col)
+            kn = 0
+            select case (ety)
+            case (TY_I4, TY_I8)
+                nodes(d)%op = BASE_INTEGER
+                kn = merge(4, 8, ety == TY_I4)
+            case (TY_R4, TY_R8)
+                nodes(d)%op = BASE_REAL
+                kn = merge(4, 8, ety == TY_R4)
+            case (TY_C4, TY_C8)
+                nodes(d)%op = BASE_COMPLEX
+                kn = merge(4, 8, ety == TY_C4)
+            case (TY_L)
+                nodes(d)%op = BASE_LOGICAL
+            case (TY_STR)
+                nodes(d)%op = BASE_CHARACTER
+                nodes(d)%ival = DECL_LEN_STAR
+            case (TY_DT)
+                nodes(d)%op = BASE_DERIVED
+                nodes(d)%name = dtypes(edt)%name
+            case default
+                call error('this argument cannot be passed through an implicit interface')
+            end select
+            if (kn /= 0) then
+                nodes(d)%a = new_node(N_INT, at_line, at_col)
+                nodes(nodes(d)%a)%name = int_str(int(kn, i8))
+                nodes(nodes(d)%a)%ival = kn
+            end if
+            e = new_node(N_ENTITY, at_line, at_col)
+            nodes(e)%name = ename
+            if (er > 0) then
+                sh = new_node(N_SHAPE, at_line, at_col)
+                do dm = 1, er
+                    rg = new_node(N_RANGE, at_line, at_col)
+                    call add_kid(sh, rg)
+                end do
+                nodes(e)%b = sh
+            end if
+            call add_kid(d, e)
+        end function made_decl
+    end function made_proc
+
+    ! The placeholder interface of dummy procedures with implicit interfaces.
+    recursive integer function implicit_proc() result(pid)
+        integer, allocatable :: none(:)
+        integer :: keep_l, keep_c
+        if (implicit_pid == 0) then
+            allocate (none(0))
+            keep_l = at_line
+            keep_c = at_col
+            implicit_pid = made_proc('$implicit', .true., none, none, none, TY_NONE)
+            procs(implicit_pid)%implicit_iface = .true.
+            at_line = keep_l
+            at_col = keep_c
+        end if
+        pid = implicit_pid
+    end function implicit_proc
+
+    ! Whether name is called in the statements of procedure f: with CALL
+    ! (calls), or as a function (otherwise).
+    recursive logical function called_in(f, name, calls) result(yes)
+        integer, intent(in) :: f
+        character(*), intent(in) :: name
+        logical, intent(in) :: calls
+        logical, allocatable :: seen(:)
+        allocate (seen(size(nodes)))
+        seen = .false.
+        yes = walk(f)
+    contains
+        recursive logical function walk(n) result(found)
+            integer, intent(in) :: n
+            integer :: i
+            found = .false.
+            ! (Some fields hold numbers, not nodes; each node is seen once.)
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (calls) then
+                if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0 .and. nodes(n)%name == name) found = .true.
+            else
+                if (nodes(n)%kind == N_CALL .and. nodes(n)%name == name .and. nkids(n) > 0) found = .true.
+            end if
+            if (found) return
+            if (nodes(n)%kind == N_DECL .or. nodes(n)%kind == N_ARGLIST) return
+            if (walk(nodes(n)%a)) found = .true.
+            if (.not. found .and. walk(nodes(n)%b)) found = .true.
+            if (.not. found .and. walk(nodes(n)%c)) found = .true.
+            if (.not. found .and. walk(nodes(n)%d)) found = .true.
+            do i = 1, nkids(n)
+                if (found) exit
+                if (walk(kid(n, i))) found = .true.
+            end do
+        end function walk
+    end function called_in
+
+    ! A call n (function or CALL) through dummy procedure id with an implicit
+    ! interface: an interface is made from its arguments, and n becomes a
+    ! call of it through the dummy's value.
+    recursive subroutine implicit_call(n, id)
+        integer, intent(in) :: n, id
+        integer :: k, a, sdt, ipid, i, v
+        integer, allocatable :: ty(:), dt(:), r(:)
+        character(:), allocatable :: key, what
+        logical :: is_sub
+        type(name_t), allocatable :: ktmp(:)
+        integer, allocatable :: itmp(:)
+        call locate(n)
+        is_sub = nodes(n)%kind == N_CALL_STMT
+        what = 'dummy procedure "'//syms(id)%name//'"'
+        if (.not. is_sub .and. syms(id)%ty == TY_NONE) &
+            call error('"'//syms(id)%name//'" is used as a function, but it has no type; declare it, as in '// &
+                       'real, external :: '//syms(id)%name)
+        if (is_sub .and. syms(id)%ty /= TY_NONE) &
+            call error('"'//syms(id)%name//'" is declared as a function; use it in an expression, not with CALL')
+        allocate (ty(nkids(n)), dt(nkids(n)), r(nkids(n)))
+        key = merge('S', 'F', is_sub)//int_str(int(syms(id)%ty, i8))//':'//syms(id)%name
+        do k = 1, nkids(n)
+            a = kid(n, k)
+            if (nodes(a)%kind == N_KWARG) call error_at(a, 'keyword arguments need an explicit interface')
+            if (nodes(a)%kind == N_NAME) then
+                i = lookup(nodes(a)%name)
+                if (i > 0) then
+                    if (syms(i)%proc > 0 .or. syms(i)%pslot > 0) &
+                        call error_at(a, 'passing a procedure through an implicit interface is not supported yet')
+                end if
+            end if
+            dt(k) = 0
+            if (is_struct(a, sdt)) then
+                ty(k) = TY_DT
+                dt(k) = sdt
+            else
+                ty(k) = value_type(a)
+            end if
+            r(k) = rank_of(a)
+            key = key//','//int_str(int(ty(k), i8))//'/'//int_str(int(dt(k), i8))//'/'//int_str(int(r(k), i8))
+        end do
+        ipid = 0
+        if (allocated(made_keys)) then
+            do i = 1, size(made_keys)
+                if (made_keys(i)%s == key) ipid = made_pids(i)
+            end do
+        else
+            allocate (made_keys(0), made_pids(0))
+        end if
+        if (ipid == 0) then
+            ipid = made_proc('$ifc'//int_str(int(size(made_keys) + 1, i8)), is_sub, ty, dt, r, syms(id)%ty)
+            procs(ipid)%made_iface = .true.
+            procs(ipid)%rname = syms(id)%name
+            ktmp = [made_keys, name_t(key)]
+            call move_alloc(ktmp, made_keys)
+            itmp = [made_pids, ipid]
+            call move_alloc(itmp, made_pids)
+            call locate(n)
+        end if
+        v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+        nodes(v)%name = syms(id)%name//'$pv'
+        nodes(n)%name = proc_alias(ipid)
+        nodes(n)%c = v
+        nodes(n)%branches = -5
+        if (len(what) < 0) continue
+    end subroutine implicit_call
+
     ! The interface blocks of procedure f that describe its dummy procedures:
     ! each becomes a procedure without a body (in a scope of its own), and
     ! its node is marked with it, so that it is not taken as describing an
@@ -1368,6 +1603,9 @@ contains
     logical function same_interface(a, b) result(yes)
         integer, intent(in) :: a, b
         integer :: i
+        ! An implicit interface agrees with any procedure.
+        yes = .true.
+        if (procs(a)%implicit_iface .or. procs(b)%implicit_iface) return
         yes = .false.
         if (procs(a)%is_sub .neqv. procs(b)%is_sub) return
         if (procs(a)%nd /= procs(b)%nd) return
@@ -1866,6 +2104,7 @@ contains
                 syms(k)%intent_in = procs(pid)%dintent(i) == INTENT_IN .or. .not. procs(pid)%dprocptr(i)
                 syms(k)%pres = procs(pid)%dpres(i)
                 syms(id)%ty = procs(procs(pid)%dproc(i))%rty
+                if (procs(procs(pid)%dproc(i))%implicit_iface) syms(id)%ty = procs(pid)%dprocty(i)
                 syms(id)%proc = procs(pid)%dproc(i)
                 syms(id)%pslot = procs(pid)%dstore(i)
                 syms(id)%rank = procs(procs(pid)%dproc(i))%rrank
@@ -2621,7 +2860,13 @@ contains
         do t = 1, nptab
             allocate (prog%ptabs(t)%pc(max(nprocs, 1)))
             prog%ptabs(t)%pc = 0
-            prog%ptabs(t)%what = 'interface "'//procs(ptab_iface(t))%name//'"'
+            if (procs(ptab_iface(t))%made_iface) then
+                prog%ptabs(t)%what = 'the procedure passed as "'//procs(ptab_iface(t))%rname// &
+                                     '" does not match the arguments of this call'
+            else
+                prog%ptabs(t)%what = 'the procedure called through interface "'//procs(ptab_iface(t))%name// &
+                                     '" does not have its interface'
+            end if
             do k = 1, nptarget
                 tp = ptargets(k)
                 if (.not. same_interface(ptab_iface(t), tp)) cycle
@@ -7913,6 +8158,13 @@ contains
             r = canon_leaf(k)
             nodes(n)%kids(i) = r
         end do
+        if (implicit_pid > 0 .and. (nodes(n)%kind == N_CALL .or. &
+                                    (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0))) then
+            i = lookup(nodes(n)%name)
+            if (i > 0) then
+                if (syms(i)%pslot > 0 .and. syms(i)%proc == implicit_pid) call implicit_call(n, i)
+            end if
+        end if
         if (ngenerics > 0 .or. ntgens_total > 0) call resolve_generic_use(n)
     end subroutine canon_tree
 

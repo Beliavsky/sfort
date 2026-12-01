@@ -432,6 +432,11 @@ one may not.
   block takes a module, internal or other procedure, or another dummy
   procedure or procedure pointer, whose interface must match (as gfortran
   checks). OPTIONAL dummy procedures and `present` work.
+- Dummy procedures with implicit interfaces, as in older code: declared
+  `external f` or `real, external :: f`, or (for a subroutine) only called
+  with `call f(...)`; with `--implicit-typing`, a dummy used as `f(x)` is a
+  function of its implicit type. Any procedure may be passed; a call whose
+  arguments do not match the procedure passed is a runtime error.
 - Procedure pointers: `procedure(iface), pointer :: p => null()`, `p => f`,
   `p => q`, calls `p(x)` and `call p(x)`, `associated(p)`,
   `associated(p, f)`, NULLIFY, module procedure pointers, and pointer
@@ -444,8 +449,9 @@ one may not.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
 subroutines with arrays of rank above 1, FORMAT statements, assigned GO TO,
-dummy procedures with implicit interfaces (EXTERNAL), intrinsic procedures
-as actual arguments, PASS(name), procedure pointer function results.
+intrinsic procedures as actual arguments, procedures passed through an
+implicit interface, dummy functions of derived type or CHARACTER with
+implicit interfaces, PASS(name), procedure pointer function results.
 
 ### Not yet supported
 
