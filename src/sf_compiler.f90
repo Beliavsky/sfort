@@ -64,6 +64,9 @@ module sf_compiler
         ! A variable of derived type dt (ty = TY_DT), or the name of a type.
         integer :: dt = 0
         logical :: is_type = .false.
+        ! A module variable (global); PROTECTED in its module, or an imported
+        ! PROTECTED variable (which cannot be changed here).
+        logical :: is_global = .false., protected_decl = .false., is_protected = .false.
         ! In a module: access given by an attribute (1 public, 2 private,
         ! 0 none), and the result once the module is complete.
         integer :: access = 0
@@ -205,6 +208,9 @@ module sf_compiler
     integer :: env_scope = 0
     ! Compiling the specification part of a module.
     logical :: in_module = .false.
+    ! The entity being declared has static storage: in a module or the main
+    ! program, or a SAVE local of a procedure (kept from call to call).
+    logical :: static_decl = .false.
     type(dtype_t), allocatable :: dtypes(:)
     integer :: ndtypes = 0
     ! Hidden variables (structure temporaries, constants) and the last
@@ -345,8 +351,6 @@ contains
                 seen_decl = .true.
                 call compile_typedef(s)
             case (N_DECL)
-                if (iand(int(nodes(s)%ival), DECL_PARAMETER) == 0) &
-                    call error('module variables are not supported yet; a module may declare PARAMETER constants')
                 seen_decl = .true.
                 call declare(s)
             case (N_FUNCTION)
@@ -459,6 +463,8 @@ contains
             do id = 1, nsyms
                 if (syms(id)%scope /= msc) cycle
                 if (syms(id)%is_private) cycle
+                ! Components come with their structure; hidden names stay hidden.
+                if (index(syms(id)%name, '%') > 0 .or. syms(id)%name(1:1) == '$') cycle
                 local = syms(id)%name
                 do k = 1, nkids(u)
                     j = kid(u, k)
@@ -469,11 +475,11 @@ contains
         end if
     end subroutine import_use
 
-    subroutine import_symbol(id, local)
+    recursive subroutine import_symbol(id, local)
         integer, intent(in) :: id
         character(*), intent(in) :: local
         type(sym_t) :: s0
-        integer :: old, nid
+        integer :: old, nid, m, lid
         s0 = syms(id)
         old = find_in_scope(cur_scope, local)
         if (old > 0) then
@@ -488,6 +494,16 @@ contains
         syms(nid)%proc = s0%proc
         syms(nid)%dt = s0%dt
         syms(nid)%is_type = s0%is_type
+        syms(nid)%is_global = s0%is_global
+        syms(nid)%cdeferred = s0%cdeferred
+        syms(nid)%is_protected = s0%protected_decl .or. s0%is_protected
+        ! A structure variable brings its components, under the local name.
+        if (s0%ty == TY_DT .and. .not. s0%is_type .and. s0%proc == 0) then
+            do m = 1, dtypes(s0%dt)%nleaf
+                lid = find_in_scope(s0%scope, s0%name//'%'//dtypes(s0%dt)%leaves(m)%path)
+                if (lid > 0) call import_symbol(lid, local//'%'//dtypes(s0%dt)%leaves(m)%path)
+            end do
+        end if
     end subroutine import_symbol
 
     ! The intrinsic module ISO_FORTRAN_ENV, created on first use.
@@ -1529,6 +1545,7 @@ contains
         syms(id)%scope = cur_scope
         syms(id)%is_param = is_param
         syms(id)%active_do = .false.
+        syms(id)%is_global = in_module .and. cur_proc == 0
     end function add_symbol
 
     ! Resolve a variable reference, applying implicit typing when allowed.
@@ -1622,14 +1639,19 @@ contains
             if (id > 0) then
                 if (syms(id)%scope == cur_scope) call error('"'//name//'" is already declared')
             end if
-            if (cur_proc > 0 .and. .not. is_param .and. nodes(e)%a /= 0) &
-                call error('local variable "'//name//'" of pure function "'//procs(cur_proc)%name// &
-                           '" cannot have an initializer, which would give it the SAVE attribute')
+            ! A local with an initializer or SAVE keeps its value between calls
+            ! (only in an impure procedure).
+            static_decl = cur_proc == 0 .or. is_param .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0 .or. &
+                          nodes(e)%a /= 0
+            if (in_pure() .and. .not. is_param .and. (nodes(e)%a /= 0 .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0)) &
+                call error('local variable "'//name//'" of '//unit_name()//' cannot have an initializer or SAVE, '// &
+                           'which would keep its value between calls')
             shape = nodes(e)%b
             if (shape == 0) shape = nodes(s)%b
             if (shape /= 0) then
                 call declare_array(e, name, ty, shape, is_param, is_alloc)
                 call set_access(name, int(nodes(s)%ival))
+                call set_protected(name, int(nodes(s)%ival))
                 cycle
             end if
             if (ty == TY_STR .and. len_is_star .and. .not. is_param) &
@@ -1644,7 +1666,7 @@ contains
                     prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, decl_clen)
             else if (ty == TY_STR) then
                 slot = new_slot(BANK_CHAR, name, .false., sval=repeat(' ', max(decl_clen, 0)))
-                if (cur_proc > 0) then
+                if (.not. static_decl) then
                     if (decl_len_node /= 0) then
                         call init_length(slot, decl_len_node)
                     else
@@ -1654,11 +1676,12 @@ contains
             else
                 slot = new_slot(bank_of(ty), name, .false.)
                 ! Locals of a function are undefined on every entry.
-                if (cur_proc > 0) pc = emit(OP_UNDEF, 0, slot, bank_of(ty), 0, 0, at_line, at_col)
+                if (.not. static_decl) pc = emit(OP_UNDEF, 0, slot, bank_of(ty), 0, 0, at_line, at_col)
             end if
             id = add_symbol(name, ty, slot, is_param)
             syms(id)%cdeferred = ty == TY_STR .and. len_is_colon
             call set_access(name, int(nodes(s)%ival))
+            call set_protected(name, int(nodes(s)%ival))
         end do
     end subroutine declare
 
@@ -1682,7 +1705,7 @@ contains
             ! Checked per entity: only PARAMETERs and dummy arguments may have it.
             decl_clen = -1
         else if (nodes(s)%c /= 0) then
-            if (cur_proc > 0 .and. .not. is_param) then
+            if (cur_proc > 0 .and. .not. is_param .and. iand(int(nodes(s)%ival), DECL_SAVE) == 0) then
                 decl_clen = -1
                 decl_len_node = nodes(s)%c
             else
@@ -1715,6 +1738,26 @@ contains
             r = s(1:n)
         end if
     end function fit_text
+
+    ! A PROTECTED attribute: the variable (and, for a structure, its
+    ! components) cannot be changed outside its module.
+    subroutine set_protected(name, attrs)
+        character(*), intent(in) :: name
+        integer, intent(in) :: attrs
+        integer :: id, m, dt, lid
+        if (iand(attrs, DECL_PROTECTED) == 0) return
+        if (.not. in_module) call error('the PROTECTED attribute is only allowed in a module')
+        id = find_in_scope(cur_scope, name)
+        if (syms(id)%is_param) call error('a PARAMETER cannot be PROTECTED')
+        syms(id)%protected_decl = .true.
+        if (syms(id)%ty == TY_DT) then
+            dt = syms(id)%dt
+            do m = 1, dtypes(dt)%nleaf
+                lid = find_in_scope(cur_scope, name//'%'//dtypes(dt)%leaves(m)%path)
+                if (lid > 0) syms(lid)%protected_decl = .true.
+            end do
+        end if
+    end subroutine set_protected
 
     ! A PUBLIC or PRIVATE attribute, valid only in a module.
     subroutine set_access(name, attrs)
@@ -1769,13 +1812,13 @@ contains
             if (nodes(e)%a /= 0) call error('ALLOCATABLE array "'//name//'" cannot have an initializer')
             if (is_param) call error('a PARAMETER cannot be ALLOCATABLE')
             prog%arrays(arr)%is_allocatable = .true.
-            if (cur_proc > 0) call emit_afree(arr)
+            if (.not. static_decl) call emit_afree(arr)
         else if (ndeferred > 0) then
             call error('array "'//name//'" with a deferred shape (:) must be ALLOCATABLE')
         else if (nimplied > 0) then
             if (.not. is_param) call error('implied-shape array "'//name//'" must be a PARAMETER')
             if (nimplied /= r) call error('every bound of implied-shape array "'//name//'" must be "*"')
-        else if (cur_proc > 0 .and. .not. is_param) then
+        else if (.not. static_decl) then
             ! A local array of a function: allocated on entry, so its bounds
             ! may depend on the arguments.
             call allocate_automatic(arr, shape, name)
@@ -2287,8 +2330,12 @@ contains
                                             'not supported yet; assign it in the executable part')
             shape = nodes(e)%b
             if (shape == 0) shape = nodes(s)%b
+            static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0
+            if (in_pure() .and. iand(attrs, DECL_SAVE) /= 0) &
+                call error('local variable "'//name//'" of '//unit_name()//' cannot have SAVE')
             call declare_dt_var(name, dt, shape, iand(attrs, DECL_ALLOCATABLE) /= 0)
             call set_access(name, attrs)
+            call set_protected(name, attrs)
         end do
     end subroutine declare_dt
 
@@ -2339,12 +2386,12 @@ contains
                 slot = new_slot(bank_of(lf%ty), full, .false.)
             end if
             if (lf%init_slot /= 0) then
-                if (cur_proc == 0) then
+                if (static_decl) then
                     call copy_initial(slot, lf%init_slot, lf%ty)
                 else
                     pc = emit(mov_op(lf%ty), slot, lf%init_slot, 0, 0, 0, at_line, at_col)
                 end if
-            else if (cur_proc > 0) then
+            else if (.not. static_decl) then
                 pc = emit(OP_UNDEF, 0, slot, bank_of(lf%ty), 0, 0, at_line, at_col)
             end if
             id = add_symbol(full, lf%ty, slot, .false.)
@@ -2359,8 +2406,8 @@ contains
         if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
         if (is_alloc) then
             prog%arrays(arr)%is_allocatable = .true.
-            if (cur_proc > 0) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
-        else if (cur_proc == 0) then
+            if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        else if (static_decl) then
             prog%arrays(arr)%is_static = .true.
             prog%arrays(arr)%lo(1:total) = lo(1:total)
             prog%arrays(arr)%ext(1:total) = ext(1:total)
@@ -2678,6 +2725,7 @@ contains
         character(:), allocatable :: name
         nhidden = nhidden + 1
         name = '$s'//int_str(int(nhidden, i8))
+        static_decl = cur_proc == 0
         call declare_dt_var(name, dt, 0, .false.)
     end function hidden_struct
 
@@ -3044,6 +3092,7 @@ contains
                 if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &
                                                    '" to INTENT('//intent_word(i)//') argument "'//dname// &
                                                    '" inside its loop')
+                call check_not_intent_in(id)
                 if (rank_of(k) /= procs(pid)%drank(i)) then
                     if (procs(pid)%drank(i) == 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
                     call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
@@ -3149,9 +3198,15 @@ contains
         end function intent_word
     end subroutine gen_sub_call
 
+    ! Variable id may be changed here: not an INTENT(IN) argument, not a
+    ! module variable in a pure procedure, not a PROTECTED one outside its module.
     subroutine check_not_intent_in(id)
         integer, intent(in) :: id
         if (syms(id)%intent_in) call error('cannot assign to INTENT(IN) argument "'//syms(id)%name//'"')
+        if (syms(id)%is_protected) &
+            call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
+        if (syms(id)%is_global .and. in_pure()) &
+            call error(unit_name()//' cannot change the module variable "'//syms(id)%name//'"')
     end subroutine check_not_intent_in
 
     ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by
@@ -3620,6 +3675,7 @@ contains
         if (.not. is_int(syms(id)%ty)) call error('the DO variable must be INTEGER, not '//type_name(syms(id)%ty))
         if (syms(id)%is_param) call error('PARAMETER "'//syms(id)%name//'" cannot be a DO variable')
         if (syms(id)%intent_in) call error('INTENT(IN) argument "'//syms(id)%name//'" cannot be a DO variable')
+        call check_not_intent_in(id)
         if (syms(id)%active_do) call error('"'//syms(id)%name//'" is already the variable of an enclosing DO')
         k = kind_of(syms(id)%ty)
         start = numeric_operand(nodes(s)%b, 'DO start')
@@ -3797,6 +3853,7 @@ contains
             id = variable(nodes(nodes(s)%c)%name)
             if (syms(id)%rank > 0 .or. .not. is_int(syms(id)%ty) .or. syms(id)%is_param .or. syms(id)%intent_in &
                 .or. syms(id)%proc > 0) call error('IOSTAT= needs an INTEGER variable')
+            call check_not_intent_in(id)
             ios = syms(id)%slot
         end if
         call locate(s)
@@ -5142,6 +5199,7 @@ contains
             vty = syms(id)%ty
             if (syms(id)%is_param) call error('PARAMETER "'//vname//'" cannot be an implied-DO variable')
             if (syms(id)%active_do) call error('"'//vname//'" is already the variable of an enclosing DO')
+            call check_not_intent_in(id)
         else
             id = lookup(vname)
             if (id > 0) then
@@ -5211,6 +5269,7 @@ contains
                 if (syms(sid)%rank > 0 .or. .not. is_int(syms(sid)%ty) .or. syms(sid)%is_param .or. &
                     syms(sid)%intent_in .or. syms(sid)%proc > 0) &
                     call error('STAT= needs an INTEGER variable')
+                call check_not_intent_in(sid)
                 stat = syms(sid)%slot
             case ('errmsg', 'source', 'mold')
                 call error(upper(nodes(k)%name)//'= is not supported yet')
@@ -5268,6 +5327,7 @@ contains
             tid = lookup(nodes(e)%name)
             if (tid == 0) call error('"'//nodes(e)%name//'" is not declared')
             if (.not. syms(tid)%is_alloc) call error('"'//nodes(e)%name//'" is not an ALLOCATABLE array')
+            call check_not_intent_in(tid)
         end function alloc_target
 
         function bound_value(e) result(v)

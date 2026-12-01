@@ -162,7 +162,10 @@ print, stop, call `random_number` and call other impure procedures; a pure
 one may not.
 
 - Modules come before the program in the same file. They may contain
-  PARAMETER constants and, after `contains`, functions and subroutines.
+  constants, variables (scalars, arrays, allocatable arrays, CHARACTER and
+  derived types, with initial values) and, after `contains`, functions and
+  subroutines. Module variables keep their values for the whole run. A
+  `protected` variable can be changed only in its own module.
   `private` and `public` statements (alone, to set the default, or with a
   list of names) and attributes control what a USE imports. `use m`,
   `use m, only: a, b => c` and `use, intrinsic :: iso_fortran_env` (`int32`,
@@ -191,8 +194,12 @@ one may not.
   another procedure's optional `intent(in)` argument; using it otherwise is a
   runtime error.
 
-Not yet: recursive procedures, elemental subroutines, module variables,
-internal procedures.
+- A local variable with SAVE, or with an initial value, in an impure
+  procedure keeps its value between calls.
+- A pure procedure may read module variables but not change them.
+
+Not yet: recursive procedures, elemental subroutines, internal procedures,
+the SAVE statement.
 
 ### Not yet supported
 

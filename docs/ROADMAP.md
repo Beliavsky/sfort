@@ -48,12 +48,12 @@ Done:
 - Subroutines, pure or impure, with INTENT(OUT) and INTENT(INOUT) arguments.
 - PUBLIC and PRIVATE statements and attributes in modules.
 - Impure functions and subroutines; OPTIONAL arguments and PRESENT.
+- Module variables, PROTECTED, and SAVE locals.
 
 To do:
 
 - ELEMENTAL subroutines.
-- RECURSIVE procedures (needing frames), module variables, internal
-  procedures.
+- RECURSIVE procedures (needing frames), internal procedures.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters (done)

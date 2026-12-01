@@ -32,7 +32,7 @@ module sf_ast
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
                                   DECL_PUBLIC = 64, DECL_OPTIONAL = 128, DECL_LEN_STAR = 256, &
-                                  DECL_LEN_COLON = 512
+                                  DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2
 

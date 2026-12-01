@@ -851,6 +851,10 @@ contains
                 continue          ! there are no pointers yet, so TARGET has no effect
             case ('optional')
                 attrs = ior(attrs, DECL_OPTIONAL)
+            case ('protected')
+                attrs = ior(attrs, DECL_PROTECTED)
+            case ('save')
+                attrs = ior(attrs, DECL_SAVE)
             case ('intent')
                 call expect_op('(')
                 if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
