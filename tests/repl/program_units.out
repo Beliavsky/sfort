@@ -1,0 +1,36 @@
+12.5663710
+-0.500000000
+42
+hello world           5
+ tick           1
+ tick           2
+(the buffer was edited; "." runs it from the start)
+   1  module geom
+   2    implicit none
+   3    real, parameter :: pi = 3.14159265
+   4  contains
+   5    real function area(r)
+   6      real, intent(in) :: r
+   7      area = pi * r * r
+   8    end function area
+   9  end module geom
+  10  use geom
+  11  type :: point
+  12    real :: x = 0, y = 0
+  13  type(point) :: p
+  14  character(len=:), allocatable :: s
+  15  p = point(1.5, -2.0)
+  16  s = 'hello'
+  17  call tick()
+  18  call tick()
+  19  function twice(v) result(w)
+  20    integer, intent(in) :: v
+  21    integer :: w
+  22    w = 2 * v
+  23  end function twice
+  24  subroutine tick()
+  25    integer, save :: calls = 0
+  26    calls = calls + 1
+  27    print *, 'tick', calls
+  28  end subroutine tick
+(running the edited buffer from the start)

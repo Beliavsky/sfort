@@ -6,12 +6,21 @@ module sf_base
     implicit none
     private
     public :: i4, i8, sp, dp, lower, int_str, die, quit, source_name, set_source_name, &
-              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR
+              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     integer, parameter :: EXIT_SOURCE_ERROR = 1, EXIT_RUNTIME_ERROR = 2
 
     character(:), allocatable :: source_name
+
+    ! Called (once) when the process ends normally, as by STOP; not after an
+    ! error, which sets failing. The REPL saves its state here.
+    abstract interface
+        subroutine hook_proc()
+        end subroutine hook_proc
+    end interface
+    procedure(hook_proc), pointer :: exit_hook => null()
+    logical :: failing = .false.
 
     interface
         subroutine c_exit(status) bind(c, name='exit')
@@ -50,6 +59,12 @@ contains
     ! C exit() avoids the STOP message that a nonzero Fortran STOP code prints.
     subroutine quit(code)
         integer, intent(in) :: code
+        procedure(hook_proc), pointer :: h
+        if (associated(exit_hook) .and. .not. failing) then
+            h => exit_hook
+            exit_hook => null()
+            call h()
+        end if
         flush (output_unit)
         flush (error_unit)
         call c_exit(int(code, c_int))
@@ -65,6 +80,7 @@ contains
         else
             where = '<input>'
         end if
+        failing = .true.
         flush (output_unit)
         write (error_unit, '(a)') where//':'//int_str(int(line, i8))//':'// &
             int_str(int(col, i8))//': error: '//msg

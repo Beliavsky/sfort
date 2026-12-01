@@ -4,28 +4,54 @@ module sf_driver
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
     use sf_parser, only: parse_source
-    use sf_compiler, only: compile_program, implicit_typing
-    use sf_vm, only: vm_run
+    use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage
+    use sf_vm, only: vm_run, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
+                     repl_show
+    use sf_bytecode, only: string_t
+    use sf_format, only: strip_output
+    use sf_repl, only: repl_main
     implicit none
     private
     public :: run_command_line, SFORT_VERSION
 
     character(*), parameter :: SFORT_VERSION = '0.1.0'
 
+    ! A REPL step: where to save the state when the program stops.
+    character(:), allocatable :: step_state_out
+
 contains
 
     subroutine run_command_line()
         integer :: i, n, length
-        character(:), allocatable :: arg, path, src
-        logical :: check_only
+        character(:), allocatable :: arg, path, src, prompt
+        logical :: check_only, nologo
         check_only = .false.
+        nologo = .false.
+        prompt = '> '
         path = ''
         n = command_argument_count()
-        do i = 1, n
+        i = 0
+        do while (i < n)
+            i = i + 1
             call get_command_argument(i, length=length)
             allocate (character(length) :: arg)
             call get_command_argument(i, arg)
             select case (arg)
+            case ('--repl-step')
+                call repl_step(i + 1, n)
+            case ('--nologo')
+                nologo = .true.
+            case ('--prompt')
+                if (i == n) then
+                    write (error_unit, '(a)') 'sfort: --prompt needs the prompt text'
+                    call quit(EXIT_SOURCE_ERROR)
+                end if
+                i = i + 1
+                deallocate (arg)
+                call get_command_argument(i, length=length)
+                allocate (character(length) :: arg)
+                call get_command_argument(i, arg)
+                prompt = arg
             case ('--help', '-h')
                 call usage()
                 call quit(0)
@@ -50,8 +76,8 @@ contains
             deallocate (arg)
         end do
         if (path == '') then
-            call usage()
-            call quit(EXIT_SOURCE_ERROR)
+            ! No source file: the interactive REPL.
+            call repl_main(implicit_typing, nologo, prompt)
         end if
         call set_source_name(path)
         call read_source(path, src)
@@ -63,11 +89,63 @@ contains
 
     subroutine usage()
         write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] source.f90'
+        write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text]   (the REPL)'
         write (output_unit, '(a)') '  --check            compile only; report errors without running'
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
         write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'
     end subroutine usage
+
+    ! A step of the REPL, in a child process: arguments k.. are the program
+    ! file, the state to restore and the state to save ('-' for none), the
+    ! line from which statements run, the mode (run, query, vars, shapes or
+    ! sizes) and, for vars, the names to show.
+    subroutine repl_step(k, n)
+        integer, intent(in) :: k, n
+        character(:), allocatable :: a(:), src, mode
+        type(string_t), allocatable :: names(:)
+        integer :: i, skip, ios, what
+        if (n - k + 1 < 5) then
+            write (error_unit, '(a)') 'sfort: --repl-step needs 5 arguments'
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+        allocate (character(4096) :: a(n - k + 1))
+        do i = k, n
+            call get_command_argument(i, a(i - k + 1))
+        end do
+        read (a(4), *, iostat=ios) skip
+        mode = trim(a(5))
+        call set_source_name('repl')
+        call read_source(trim(a(1)), src)
+        repl_skip_line = skip
+        call compile_program(parse_source(src))
+        call repl_storage(repl_names, repl_isarr, repl_bank, repl_id, repl_kind)
+        if (trim(a(2)) /= '-') repl_restore_file = trim(a(2))
+        if (mode == 'run' .or. mode == 'query') then
+            strip_output = mode == 'query'
+            if (trim(a(3)) /= '-') then
+                step_state_out = trim(a(3))
+                exit_hook => save_step
+            end if
+            call vm_run(1, .false.)
+            call quit(0)
+        end if
+        ! Showing values: nothing runs.
+        call vm_run(1, .false.)
+        allocate (names(n - k + 1 - 5))
+        do i = 1, size(names)
+            names(i)%s = trim(a(5 + i))
+        end do
+        what = 0
+        if (mode == 'shapes') what = 1
+        if (mode == 'sizes') what = 2
+        call repl_show(names, what)
+        call quit(0)
+    end subroutine repl_step
+
+    subroutine save_step()
+        call repl_save(step_state_out)
+    end subroutine save_step
 
     ! Read the whole file, dropping a UTF-8 byte-order mark and CR characters.
     subroutine read_source(path, src)

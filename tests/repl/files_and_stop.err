@@ -1,0 +1,3 @@
+"session.f90" exists; choose another name
+error: undeclared variable "total" (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing) 
+STOP bye

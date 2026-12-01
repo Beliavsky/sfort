@@ -34,6 +34,56 @@ sfort --implicit-typing program.f90  # allow implicit typing
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
 2 for a runtime error. Errors are reported as `file:line:col: error: message`.
 
+## The REPL
+
+`sfort` without a source file starts an interactive session:
+
+```text
+> integer :: n
+> n = 5
+> n*n
+25
+> print *, 'once'
+ once
+> n = n + 1
+> real :: x(3)
+> x = [1.0, 2.0, 3.0] * n
+> sum(x)
+36.0000000
+> x(4) = 1
+error: index 4 is outside the bounds 1:3 of array "x"
+> x
+6.00000000       12.0000000       18.0000000
+> .quit!
+```
+
+Enter declarations, statements, constructs (over several lines, with a `...`
+prompt), procedures and modules; they make up `program repl_session` (with
+procedures after `contains`, and modules before it). A statement runs when it
+is entered, and the values persist: earlier statements are not run again, so
+their output and random numbers are not repeated. An expression on its own line
+shows its value without being added to the buffer. A line that does not
+compile, or that fails when it runs, is rejected with sfort's message and the
+session is left as it was. SAVE variables, CLASS and ALLOCATABLE objects,
+derived types and the random number generator are kept between lines.
+
+| Command | Purpose |
+| --- | --- |
+| `.` or `.run` | Run the whole buffer from the start |
+| `.list` / `.list -n` | Show the buffer, numbered / the whole program |
+| `.del n[:m]`, `.ins n text`, `.rep n text` | Edit lines (then `.` reruns) |
+| `.vars [names]`, `.shapes`, `.sizes` | Show variables, array shapes and sizes |
+| `.save [file]` / `.load file` | Save the program (never replacing a file) / load one |
+| `.clear` | Empty the buffer and forget the values |
+| `.quit` / `.quit!` | Save to an unused `main*.f90` and leave / leave |
+
+Options: `--nologo`, `--prompt text` and `--implicit-typing`. Each step runs in
+a child sfort process (so an error never ends the session), which compiles the
+buffer, restores the values kept from the previous step, runs the new
+statements and saves the values again. Open files and pointer associations to
+arrays are not kept between lines, and a READ from standard input should not
+be used at the prompt.
+
 ## What is supported
 
 - A main program, with or without a `program` statement.
@@ -490,6 +540,8 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
 - `tests/errors/` holds programs sfort must reject or stop with an error. Each
   file ends with `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments giving the
   expected exit status and first line of the error.
+- `tests/repl/` holds REPL sessions: `name.in` is the input, and the session's
+  standard output and error must equal `name.out` and `name.err`.
 
 CI runs the suite on Linux, Windows and macOS.
 

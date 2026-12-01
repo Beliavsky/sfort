@@ -34,7 +34,7 @@ module sf_compiler
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program, implicit_typing
+    public :: compile_program, implicit_typing, repl_skip_line, repl_storage
 
     ! Implicit typing is off unless --implicit-typing is given: every scope
     ! starts as if it said IMPLICIT NONE.
@@ -376,6 +376,11 @@ module sf_compiler
 
     ! The types that hold intrinsic values in CLASS(*), by TY_ code.
     integer :: wrapper(0:TY_C8) = 0
+    ! REPL: the statements of the main program before this line are compiled
+    ! but jumped over (they ran in earlier steps); 0 for none. The scope of
+    ! the main program.
+    integer :: repl_skip_line = 0, main_scope = 0
+
     ! While set, an assignment to a CLASS(*) entity stores the value itself.
     logical :: raw_any = .false.
     ! Calls through procedure dummies and pointers: the interface of each
@@ -485,6 +490,92 @@ contains
         call build_ptabs()
     end subroutine compile_program
 
+    ! REPL: the storage to keep from one step to the next, after compiling: the
+    ! variables of the main program, of modules and of procedures (by
+    ! qualified name), the heaps of derived types and their object counts.
+    subroutine repl_storage(names, isarr, banks, ids, kinds)
+        type(string_t), allocatable, intent(out) :: names(:)
+        logical, allocatable, intent(out) :: isarr(:)
+        integer, allocatable, intent(out) :: banks(:), ids(:), kinds(:)
+        integer :: i, n, sc, k, dt
+        character(:), allocatable :: label, nm
+        allocate (names(nsyms + ndtypes), isarr(nsyms + ndtypes), banks(nsyms + ndtypes), ids(nsyms + ndtypes), &
+                  kinds(nsyms + ndtypes))
+        n = 0
+        do i = 1, nsyms
+            if (syms(i)%is_param .or. syms(i)%is_type .or. syms(i)%proc > 0 .or. syms(i)%gen > 0) cycle
+            if (syms(i)%slot == 0 .and. syms(i)%arr == 0) cycle
+            nm = syms(i)%name
+            if (nm(1:1) == '$') then
+                if (index(nm, '$heap#') /= 1 .and. index(nm, '$tid#') /= 1) cycle
+            end if
+            sc = syms(i)%scope
+            label = scope_label(sc)
+            if (label == '-') cycle
+            n = n + 1
+            names(n)%s = label//nm
+            if (syms(i)%arr > 0 .and. (syms(i)%rank > 0 .or. syms(i)%slot == 0)) then
+                isarr(n) = .true.
+                ids(n) = syms(i)%arr
+                banks(n) = prog%arrays(syms(i)%arr)%bank
+                kinds(n) = prog%arrays(syms(i)%arr)%kind
+            else
+                ! (A structure's storage is its leaves; a handle's is its $h.)
+                if (syms(i)%ty == TY_DT .or. syms(i)%ty == TY_NONE) then
+                    n = n - 1
+                    cycle
+                end if
+                isarr(n) = .false.
+                ids(n) = syms(i)%slot
+                banks(n) = bank_of(syms(i)%ty)
+                kinds(n) = kind_of(syms(i)%ty)
+            end if
+            ! The same storage under another name (as by USE) is kept once.
+            do k = 1, n - 1
+                if ((isarr(k) .eqv. isarr(n)) .and. banks(k) == banks(n) .and. ids(k) == ids(n)) then
+                    n = n - 1
+                    exit
+                end if
+            end do
+        end do
+        do dt = 1, ndtypes
+            if (dtypes(dt)%heap_count == 0 .or. dtypes(dt)%root /= dt) cycle
+            n = n + 1
+            names(n)%s = 'count '//dtypes(dt)%name
+            isarr(n) = .false.
+            ids(n) = dtypes(dt)%heap_count
+            banks(n) = BANK_INT
+            kinds(n) = 8
+        end do
+        names = names(1:n)
+        isarr = isarr(1:n)
+        banks = banks(1:n)
+        ids = ids(1:n)
+        kinds = kinds(1:n)
+    contains
+        function scope_label(s0) result(l)
+            integer, intent(in) :: s0
+            character(:), allocatable :: l
+            integer :: j
+            ! The main program's variables keep their own names.
+            l = ''
+            if (s0 == main_scope) return
+            do j = 1, nmods
+                if (mods(j)%scope == s0) then
+                    l = mods(j)%name//'::'
+                    return
+                end if
+            end do
+            do j = 1, nprocs
+                if (procs(j)%body_scope == s0) then
+                    l = procs(j)%name//'::'
+                    return
+                end if
+            end do
+            l = '-'
+        end function scope_label
+    end subroutine repl_storage
+
     integer function push_scope(parent) result(sc)
         integer, intent(in) :: parent
         type(scope_t), allocatable :: tmp(:)
@@ -506,10 +597,12 @@ contains
 
     subroutine compile_main(root)
         integer, intent(in) :: root
-        integer :: i, s, pc, msc
+        integer :: i, s, pc, msc, jskip
         logical :: in_spec, seen_decl
         cur_scope = push_scope(ext_scope)
         unit_scope = cur_scope
+        main_scope = cur_scope
+        jskip = 0
         cur_proc = 0
         call begin_labels()
         in_spec = .true.
@@ -545,12 +638,21 @@ contains
                 msc = cur_scope
                 if (in_spec) call declare_internals(root, msc)
                 in_spec = .false.
+                if (repl_skip_line > 0) then
+                    if (nodes(s)%line < repl_skip_line .and. jskip == 0) then
+                        jskip = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                    else if (nodes(s)%line >= repl_skip_line .and. jskip > 0) then
+                        call patch_target(jskip, prog%nc + 1)
+                        jskip = -1
+                    end if
+                end if
                 call gen_stmt(s)
             end select
         end do
         msc = cur_scope
         if (in_spec) call declare_internals(root, msc)
         call locate(root)
+        if (jskip > 0) call patch_target(jskip, prog%nc + 1)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
         call resolve_labels()
         call compile_internals(root)
@@ -5647,6 +5749,7 @@ contains
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
         logical :: is_alloc, deferred, is_ptr, owned
         integer :: pdt
+        type(val_t) :: fv
         type(dtype_t), allocatable :: tmp(:)
         character(:), allocatable :: cname
         call locate(n)
@@ -5845,8 +5948,11 @@ contains
         end do
         call locate(n)
         if (dtypes(dt)%nleaf == 0 .and. .not. dtypes(dt)%abstract) call error('a type must have at least one component')
-        if (dtypes(dt)%nleaf == 0) call add_component(dt, '$empty', TY_L, 0, 0, lo, ext, -1, 0, &
-                                                      .false., .false., .false., .false.)
+        if (dtypes(dt)%nleaf == 0) then
+            ! (With a default value, so that constructors need not give it.)
+            fv = logical_const(.false.)
+            call add_component(dt, '$empty', TY_L, 0, 0, lo, ext, -1, fv%slot, .false., .false., .false., .false.)
+        end if
         sid = add_symbol(nodes(n)%name, TY_NONE, 0, .false.)
         syms(sid)%is_type = .true.
         syms(sid)%dt = dt
@@ -8786,7 +8892,12 @@ contains
     ! The number of components in the constructor order of type t.
     recursive integer function ctor_count(t) result(n)
         integer, intent(in) :: t
-        n = dtypes(t)%ncomp
+        integer :: c
+        ! (The placeholder of a type without components is not one.)
+        n = 0
+        do c = 1, dtypes(t)%ncomp
+            if (dtypes(t)%comps(c)%name /= '$empty') n = n + 1
+        end do
         if (dtypes(t)%parent /= 0) n = n - 1 + ctor_count(dtypes(t)%parent)
     end function ctor_count
 

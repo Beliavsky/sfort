@@ -1,0 +1,38 @@
+module geom
+  implicit none
+  real, parameter :: pi = 3.14159265
+contains
+  real function area(r)
+    real, intent(in) :: r
+    area = pi * r * r
+  end function area
+end module geom
+use geom
+area(2.0)
+type :: point
+  real :: x = 0, y = 0
+end type point
+type(point) :: p
+p = point(1.5, -2.0)
+p%x + p%y
+function twice(v) result(w)
+  integer, intent(in) :: v
+  integer :: w
+  w = 2 * v
+end function twice
+twice(21)
+character(len=:), allocatable :: s
+s = 'hello'
+s // ' world', len(s)
+subroutine tick()
+  integer, save :: calls = 0
+  calls = calls + 1
+  print *, 'tick', calls
+end subroutine tick
+call tick()
+call tick()
+.del 13
+.list
+.
+p%x
+.quit!

@@ -1,0 +1,2 @@
+line 15: error: only component declarations can appear in a type definition 
+the buffer was edited: run it with "." before showing values

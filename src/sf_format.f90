@@ -71,6 +71,8 @@ module sf_format
     logical :: capturing = .false., dest_advance = .true.
     ! The first error writing a record: the host's IOSTAT and message.
     integer, public :: out_ios = 0
+    ! REPL queries: records on standard output lose their leading blanks.
+    logical, public :: strip_output = .false.
     character(:), allocatable, public :: out_msg
     integer :: nrecords = 0
     character(:), allocatable :: fmt_record
@@ -1102,7 +1104,9 @@ contains
         character(len=512) :: msg
         integer :: ios
         msg = ''
-        if (advancing) then
+        if (strip_output .and. unit == 6 .and. advancing) then
+            write (unit, '(a)', iostat=ios, iomsg=msg) trim(adjustl(text))
+        else if (advancing) then
             write (unit, '(a)', iostat=ios, iomsg=msg) text
         else
             write (unit, '(a)', advance='no', iostat=ios, iomsg=msg) text

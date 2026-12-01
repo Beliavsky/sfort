@@ -1,0 +1,21 @@
+integer :: i, j, total
+total = 0; j = 3
+do 10 i = 1, j
+  total = total + i
+10 continue
+select case (total)
+case (6)
+  print *, 'six'
+case default
+  print *, 'other'
+end select
+.save session.f90
+.save session.f90
+.clear
+total
+.load session.f90
+.
+total
+stop 'bye'
+total
+.quit

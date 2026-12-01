@@ -127,6 +127,16 @@ To do:
 - Derived types with scalar, constant-shape array and nested components,
   default values, constructors, structure arguments and results.
 
+## REPL (started)
+
+- Done: the buffer and its commands, steps run in a child process, values kept
+  between steps by name (scalars, arrays, derived types, CLASS objects, SAVE
+  variables, the random number generator), bare expressions, procedures and
+  modules in the buffer, `.vars`, `.shapes`, `.sizes`.
+- To do: open files and pointer associations kept between steps, READ from
+  the terminal at the prompt, `let`/`const` conveniences as in ofort, timing
+  commands, running the buffer with other compilers.
+
 ## Later
 
 - Derived types: allocatable components in arrays of structures, CLASS

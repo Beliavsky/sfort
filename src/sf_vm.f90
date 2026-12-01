@@ -29,6 +29,7 @@ module sf_vm
     implicit none
     private
     public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t
+    public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show
 
     type :: arr_t
         integer :: bank = 0, kind = 0, rank = 0
@@ -132,6 +133,14 @@ module sf_vm
     ! and for IOMSG= and NAME= whether the variable has deferred length.
     integer :: io_slot(IO_NSPEC) = 0, io_flag(IO_NSPEC) = 0
 
+    ! The REPL: the storage kept from one step to the next (names, whether an
+    ! array, bank, slot or array number), and the file to restore it from
+    ! when the program starts.
+    type(string_t), allocatable :: repl_names(:)
+    logical, allocatable :: repl_isarr(:)
+    integer, allocatable :: repl_bank(:), repl_id(:), repl_kind(:)
+    character(:), allocatable :: repl_restore_file
+
     ! Bounds given by OP_ADIM for the next OP_ALLOC.
     integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
 
@@ -183,6 +192,7 @@ contains
         end if
 
         call init_arrays(const_eval)
+        if (.not. const_eval .and. allocated(repl_restore_file)) call repl_restore(repl_restore_file)
         if (.not. allocated(call_stack)) allocate (call_stack(256))
         csp = 0
         if (allocated(fdepth)) deallocate (fdepth)
@@ -3785,6 +3795,352 @@ contains
     end subroutine complex_op
 
     ! ------------------------------------------------------------ errors
+    ! ---------------------------------------------------------------- REPL state
+    ! The kept storage is written to file path: for each entry its name, then
+    ! a scalar's definition and value, or an array's allocation, bounds,
+    ! values and definition; then the state of the random number generator.
+    subroutine repl_save(path)
+        character(*), intent(in) :: path
+        integer :: u, k, id, r, nseed
+        integer(i8) :: i
+        integer, allocatable :: seed(:)
+        ! Written in full under another name first, so that a step that fails
+        ! while saving leaves no state.
+        open (newunit=u, file=path//'.part', access='stream', form='unformatted', status='replace', &
+              action='write')
+        write (u) 'SFREPL01', size(repl_names)
+        do k = 1, size(repl_names)
+            write (u) len(repl_names(k)%s), repl_names(k)%s, repl_isarr(k), repl_bank(k)
+            id = repl_id(k)
+            if (.not. repl_isarr(k)) then
+                select case (repl_bank(k))
+                case (BANK_INT); write (u) idf(id), ib(id)
+                case (BANK_REAL); write (u) rdf(id), rb(id)
+                case (BANK_COMPLEX); write (u) zdf(id), zb(id)
+                case (BANK_CHAR); write (u) cdf(id), len(cb(id)%s), cb(id)%s
+                case default; write (u) ldf(id), lb(id)
+                end select
+                cycle
+            end if
+            write (u) arrs(id)%alloc .and. arrs(id)%owner
+            if (.not. (arrs(id)%alloc .and. arrs(id)%owner)) cycle
+            r = arrs(id)%rank
+            write (u) r, arrs(id)%lo(1:r), arrs(id)%ext(1:r), arrs(id)%n, arrs(id)%ndef, arrs(id)%tracked, &
+                arrs(id)%clen
+            select case (arrs(id)%bank)
+            case (BANK_INT); write (u) arrs(id)%iv(1:arrs(id)%n)
+            case (BANK_REAL); write (u) arrs(id)%rv(1:arrs(id)%n)
+            case (BANK_COMPLEX); write (u) arrs(id)%zv(1:arrs(id)%n)
+            case (BANK_CHAR)
+                do i = 1, arrs(id)%n
+                    if (.not. allocated(arrs(id)%sv(i)%s)) arrs(id)%sv(i)%s = ''
+                    write (u) len(arrs(id)%sv(i)%s), arrs(id)%sv(i)%s
+                end do
+            case default; write (u) arrs(id)%lv(1:arrs(id)%n)
+            end select
+            if (arrs(id)%ndef < arrs(id)%n) write (u) arrs(id)%def(1:arrs(id)%n)
+        end do
+        call random_seed(size=nseed)
+        allocate (seed(nseed))
+        call random_seed(get=seed)
+        write (u) nseed, seed
+        close (u)
+        call rename(path//'.part', path, k)
+    end subroutine repl_save
+
+    ! The kept storage is restored from file path, by name: an entry whose
+    ! name is gone, or whose kind changed, is dropped.
+    subroutine repl_restore(path)
+        character(*), intent(in) :: path
+        integer :: u, ios, k, n, ln, j, id, bank, r, nseed, clen
+        integer(i8) :: i, nel, ndef, lo(MAX_RANK), ext(MAX_RANK), iv
+        character(8) :: magic
+        character(:), allocatable :: name, sv
+        logical :: isarr, def, alloc, tracked, keep, lv
+        real(dp) :: rv
+        complex(dp) :: zv
+        integer(i8), allocatable :: ia(:)
+        real(dp), allocatable :: ra(:)
+        complex(dp), allocatable :: za(:)
+        logical, allocatable :: la(:), da(:)
+        type(string_t), allocatable :: sa(:)
+        integer, allocatable :: seed(:)
+        open (newunit=u, file=path, access='stream', form='unformatted', status='old', action='read', iostat=ios)
+        if (ios /= 0) return
+        read (u) magic, n
+        do k = 1, n
+            read (u) ln
+            allocate (character(ln) :: name)
+            read (u) name, isarr, bank
+            id = 0
+            do j = 1, size(repl_names)
+                if (repl_names(j)%s == name) then
+                    if ((repl_isarr(j) .eqv. isarr) .and. repl_bank(j) == bank) id = repl_id(j)
+                end if
+            end do
+            if (.not. isarr) then
+                select case (bank)
+                case (BANK_INT)
+                    read (u) def, iv
+                    if (id > 0) then
+                        ib(id) = iv; idf(id) = def
+                    end if
+                case (BANK_REAL)
+                    read (u) def, rv
+                    if (id > 0) then
+                        rb(id) = rv; rdf(id) = def
+                    end if
+                case (BANK_COMPLEX)
+                    read (u) def, zv
+                    if (id > 0) then
+                        zb(id) = zv; zdf(id) = def
+                    end if
+                case (BANK_CHAR)
+                    read (u) def, ln
+                    allocate (character(ln) :: sv)
+                    read (u) sv
+                    if (id > 0) then
+                        cb(id)%s = sv; cdf(id) = def
+                    end if
+                    deallocate (sv)
+                case default
+                    read (u) def, lv
+                    if (id > 0) then
+                        lb(id) = lv; ldf(id) = def
+                    end if
+                end select
+                deallocate (name)
+                cycle
+            end if
+            read (u) alloc
+            if (.not. alloc) then
+                if (id > 0) then
+                    if (arrs(id)%alloc .and. .not. prog%arrays(id)%is_static) call arr_free(id)
+                end if
+                deallocate (name)
+                cycle
+            end if
+            read (u) r
+            read (u) lo(1:r), ext(1:r), nel, ndef, tracked, clen
+            select case (bank)
+            case (BANK_INT)
+                allocate (ia(nel))
+                read (u) ia
+            case (BANK_REAL)
+                allocate (ra(nel))
+                read (u) ra
+            case (BANK_COMPLEX)
+                allocate (za(nel))
+                read (u) za
+            case (BANK_CHAR)
+                allocate (sa(nel))
+                do i = 1, nel
+                    read (u) ln
+                    allocate (character(ln) :: sa(i)%s)
+                    read (u) sa(i)%s
+                end do
+            case default
+                allocate (la(nel))
+                read (u) la
+            end select
+            allocate (da(nel))
+            da = .true.
+            if (ndef < nel) read (u) da
+            keep = id > 0
+            if (keep) keep = arrs(id)%rank == r
+            if (keep .and. prog%arrays(id)%is_static) keep = all(arrs(id)%ext(1:r) == ext(1:r))
+            if (keep) then
+                if (.not. prog%arrays(id)%is_static .or. .not. arrs(id)%alloc) &
+                    call arr_allocate(id, lo(1:r), ext(1:r), tracked)
+                arrs(id)%lo(1:r) = lo(1:r)
+                select case (bank)
+                case (BANK_INT); arrs(id)%iv(1:nel) = ia
+                case (BANK_REAL); arrs(id)%rv(1:nel) = ra
+                case (BANK_COMPLEX); arrs(id)%zv(1:nel) = za
+                case (BANK_CHAR)
+                    do i = 1, nel
+                        arrs(id)%sv(i)%s = sa(i)%s
+                    end do
+                case default; arrs(id)%lv(1:nel) = la
+                end select
+                if (arrs(id)%clen < 0) arrs(id)%clen = clen
+                if (ndef >= nel) then
+                    if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
+                    arrs(id)%ndef = arrs(id)%n
+                else
+                    if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
+                    allocate (arrs(id)%def(nel))
+                    arrs(id)%def = da
+                    arrs(id)%ndef = ndef
+                    arrs(id)%tracked = .true.
+                end if
+            end if
+            if (allocated(ia)) deallocate (ia)
+            if (allocated(ra)) deallocate (ra)
+            if (allocated(za)) deallocate (za)
+            if (allocated(la)) deallocate (la)
+            if (allocated(sa)) deallocate (sa)
+            deallocate (da, name)
+        end do
+        read (u, iostat=ios) nseed
+        if (ios == 0) then
+            allocate (seed(nseed))
+            read (u, iostat=ios) seed
+            if (ios == 0) call random_seed(put=seed)
+        end if
+        close (u)
+    end subroutine repl_restore
+
+    ! .vars: each kept variable named in names (all when names is empty) is
+    ! shown, as "name = value", from the restored state.
+    subroutine repl_show(shown, what)
+        type(string_t), intent(in) :: shown(:)
+        integer, intent(in) :: what
+        integer :: k, id, r
+        character(:), allocatable :: line, dims
+        integer(i8) :: i
+        do k = 1, size(repl_names)
+            if (size(shown) > 0) then
+                if (.not. any_named(repl_names(k)%s)) cycle
+            else
+                ! The variables of the session itself: not internal storage,
+                ! nor that of modules and procedures.
+                if (index(repl_names(k)%s, '$') > 0 .or. index(repl_names(k)%s, '::') > 0 .or. &
+                    index(repl_names(k)%s, 'count ') == 1) cycle
+            end if
+            id = repl_id(k)
+            if (.not. repl_isarr(k)) then
+                if (what /= 0) then
+                    ! Only a scalar asked for by name.
+                    if (size(shown) > 0) write (output_unit, '(a)') repl_names(k)%s//': scalar'
+                    cycle
+                end if
+                line = repl_names(k)%s//' = '//scalar_text(repl_bank(k), id, repl_kind(k))
+                write (output_unit, '(a)') line
+                cycle
+            end if
+            if (.not. arrs(id)%alloc) then
+                write (output_unit, '(a)') repl_names(k)%s//': not allocated'
+                cycle
+            end if
+            r = arrs(id)%rank
+            dims = ''
+            do i = 1, r
+                if (i > 1) dims = dims//', '
+                if (arrs(id)%lo(i) == 1) then
+                    dims = dims//itoa(arrs(id)%ext(i))
+                else
+                    dims = dims//itoa(arrs(id)%lo(i))//':'//itoa(arrs(id)%lo(i) + arrs(id)%ext(i) - 1)
+                end if
+            end do
+            if (what == 1) then
+                write (output_unit, '(a)') repl_names(k)%s//': shape ('//dims//')'
+                cycle
+            else if (what == 2) then
+                write (output_unit, '(a)') repl_names(k)%s//': size '//itoa(arrs(id)%n)
+                cycle
+            end if
+            line = repl_names(k)%s//'('//dims//') ='
+            do i = 1, min(arrs(id)%n, 10_i8)
+                line = line//' '//element_text(id, i)
+            end do
+            if (arrs(id)%n > 10) line = line//' ...'
+            write (output_unit, '(a)') line
+        end do
+    contains
+        logical function any_named(nm) result(yes)
+            character(*), intent(in) :: nm
+            integer :: j
+            yes = .false.
+            do j = 1, size(shown)
+                if (shown(j)%s == nm) yes = .true.
+            end do
+        end function any_named
+
+        function itoa(v) result(s)
+            integer(i8), intent(in) :: v
+            character(:), allocatable :: s
+            character(24) :: buf
+            write (buf, '(i0)') v
+            s = trim(buf)
+        end function itoa
+
+        function scalar_text(bk, sl, kd) result(s)
+            integer, intent(in) :: bk, sl, kd
+            character(:), allocatable :: s
+            character(64) :: buf
+            select case (bk)
+            case (BANK_INT)
+                if (.not. idf(sl)) then
+                    s = '<undefined>'
+                else
+                    s = itoa(ib(sl))
+                end if
+            case (BANK_REAL)
+                if (.not. rdf(sl)) then
+                    s = '<undefined>'
+                else
+                    if (kd == 4) then
+                        write (buf, '(g0)') real(rb(sl), kind(1.0))
+                    else
+                        write (buf, '(g0)') rb(sl)
+                    end if
+                    s = trim(buf)
+                end if
+            case (BANK_COMPLEX)
+                if (.not. zdf(sl)) then
+                    s = '<undefined>'
+                else if (kd == 4) then
+                    write (buf, '("(",g0,",",g0,")")') real(zb(sl)%re, kind(1.0)), real(zb(sl)%im, kind(1.0))
+                    s = trim(buf)
+                else
+                    write (buf, '("(",g0,",",g0,")")') zb(sl)%re, zb(sl)%im
+                    s = trim(buf)
+                end if
+            case (BANK_CHAR)
+                if (.not. cdf(sl)) then
+                    s = '<undefined>'
+                else
+                    s = '"'//cb(sl)%s//'"'
+                end if
+            case default
+                if (.not. ldf(sl)) then
+                    s = '<undefined>'
+                else
+                    s = merge('T', 'F', lb(sl))
+                end if
+            end select
+        end function scalar_text
+
+        function element_text(a, e) result(s)
+            integer, intent(in) :: a
+            integer(i8), intent(in) :: e
+            character(:), allocatable :: s
+            character(64) :: buf
+            if (arrs(a)%ndef < arrs(a)%n) then
+                if (.not. arrs(a)%def(e)) then
+                    s = '<undefined>'
+                    return
+                end if
+            end if
+            select case (arrs(a)%bank)
+            case (BANK_INT); s = itoa(arrs(a)%iv(e))
+            case (BANK_REAL)
+                if (arrs(a)%kind == 4) then
+                    write (buf, '(g0)') real(arrs(a)%rv(e), kind(1.0))
+                else
+                    write (buf, '(g0)') arrs(a)%rv(e)
+                end if
+                s = trim(buf)
+            case (BANK_COMPLEX)
+                write (buf, '("(",g0,",",g0,")")') arrs(a)%zv(e)%re, arrs(a)%zv(e)%im
+                s = trim(buf)
+            case (BANK_CHAR); s = '"'//arrs(a)%sv(e)%s//'"'
+            case default; s = merge('T', 'F', arrs(a)%lv(e))
+            end select
+        end function element_text
+    end subroutine repl_show
+
     subroutine fail(msg)
         character(*), intent(in) :: msg
         if (constant_mode) then
@@ -4025,6 +4381,7 @@ contains
         if (is_error) then
             word = 'ERROR STOP'
             code = 1
+            failing = .true.
         else
             word = 'STOP'
             code = 0

@@ -1,0 +1,6 @@
+! SFORT-OPTIONS: --implicit-typing
+x = 3
+n = 2*x
+n
+.vars
+.quit!

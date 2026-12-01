@@ -498,6 +498,24 @@ end of file has been read are remembered, so that a further READ fails with
 IOSTAT 5001 as in gfortran. For IOMSG=, conversion errors take the message of
 the host's own internal READ (with the item number of the statement).
 
+## The REPL
+
+The compiler stops the process at the first error and keeps global tables, so
+the REPL (`sf_repl`) runs each step in a child process: `sfort --repl-step
+program state-in state-out line mode`. The child compiles the generated
+program; the main program's statements before `line` are compiled but jumped
+over (one JMP at the first of them, patched to the first new one). Before
+the program runs, the VM restores the kept values from state-in: the compiler
+lists the persistent storage (variables of the main program, modules and
+procedures, by qualified name; heap arrays and object counts), and values are
+matched by name, so declarations added later, which move every slot, do not
+matter. At the end (or at STOP, through an exit hook; not after an error), the
+VM writes state-out in full under a temporary name and then renames it, so
+the REPL takes a step as done exactly when the new state exists. Bare
+expressions run as a final `print *` that is not kept, with list-directed
+records losing their leading blank. Error positions in the generated program
+are mapped back to the numbers of `.list`.
+
 ## STOP and exit status
 
 | Statement | Standard error | Exit status |

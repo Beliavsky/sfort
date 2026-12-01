@@ -11,6 +11,9 @@ tests/errors/*.f90    Programs sfort must reject or stop with an error. Each fil
                       EXPECT-STDERR is compared with the first line sfort writes
                       to standard error. sfort runs with the test's directory as
                       its working directory, so messages name the bare file.
+tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
+                      --prompt ''"; its standard output and error must equal
+                      name.out and name.err (an absent .err means none).
 
 Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-v]
 """
@@ -123,6 +126,36 @@ def error_tests(args, sfort):
     return count, failures
 
 
+def repl_tests(args, sfort, workdir):
+    failures = []
+    files = sorted(glob.glob(os.path.join(HERE, "repl", "*.in")))
+    count = 0
+    for path in files:
+        name = os.path.basename(path)
+        if args.k and args.k not in name:
+            continue
+        count += 1
+        base = path[:-3]
+        session = open(path, "rb").read()
+        expected_out = normalize(open(base + ".out", "rb").read()) if os.path.exists(base + ".out") else b""
+        expected_err = normalize(open(base + ".err", "rb").read()) if os.path.exists(base + ".err") else b""
+        rc, out, err = run([sfort, "--nologo", "--prompt", ""] + sfort_options(path), workdir, session)
+        out = normalize(out)
+        err = normalize(err)
+        if rc != 0 or out != expected_out or err != expected_err:
+            detail = "exit status {}\n".format(rc)
+            if out != expected_out:
+                detail += "stdout:\n" + out.decode(errors="replace") + "expected:\n" + \
+                    expected_out.decode(errors="replace")
+            if err != expected_err:
+                detail += "stderr:\n" + err.decode(errors="replace") + "expected:\n" + \
+                    expected_err.decode(errors="replace")
+            failures.append((name, detail))
+        elif args.v:
+            print("PASS", name)
+    return count, failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sfort", help="sfort executable (default: newest under build/)")
@@ -134,12 +167,15 @@ def main():
     with tempfile.TemporaryDirectory() as workdir:
         n1, f1 = program_tests(args, sfort, workdir)
     n2, f2 = error_tests(args, sfort)
-    for name, detail in f1 + f2:
+    with tempfile.TemporaryDirectory() as workdir:
+        n3, f3 = repl_tests(args, sfort, workdir)
+    for name, detail in f1 + f2 + f3:
         print("FAIL", name)
         print("  " + detail.replace("\n", "\n  ").rstrip())
-    total = n1 + n2
-    failed = len(f1) + len(f2)
-    print("{} passed, {} failed ({} program tests, {} error tests)".format(total - failed, failed, n1, n2))
+    total = n1 + n2 + n3
+    failed = len(f1) + len(f2) + len(f3)
+    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions)".format(
+        total - failed, failed, n1, n2, n3))
     sys.exit(1 if failed else 0)
 
 
