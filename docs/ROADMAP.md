@@ -54,7 +54,8 @@ Done:
 To do:
 
 - ELEMENTAL subroutines.
-- SAVE locals in recursive procedures; external procedures.
+- SAVE locals in recursive procedures; statement labels (labeled DO, GO TO);
+  generic interfaces; procedure arguments.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters (done)
@@ -91,6 +92,9 @@ To do:
 
 - Internal procedures of the main program and of module procedures, with
   host association; TYPE(t) and CHARACTER function prefixes.
+
+- External procedures and interface blocks; explicit-shape and assumed-size
+  dummy arrays with sequence association; arguments without INTENT.
 
 - Attribute statements (DIMENSION, ALLOCATABLE, PARAMETER, SAVE, INTENT,
   OPTIONAL, TARGET, INTRINSIC) and DATA statements.

@@ -17,7 +17,7 @@ module sf_ast
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52, N_INTERFACE = 53
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -34,11 +34,13 @@ module sf_ast
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
                                   DECL_PUBLIC = 64, DECL_OPTIONAL = 128, DECL_LEN_STAR = 256, &
                                   DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048, &
-                                  DECL_CLASS = 4096
+                                  DECL_CLASS = 4096, DECL_EXTERNAL = 8192
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
+    !   N_INTERFACE: an interface block; kids = N_FUNCTION interface bodies.
+    !   N_FILE kids may also be N_FUNCTION: external procedures.
     !   N_DATA: kids = N_DATA_SET (a = N_ARGLIST of objects, b = N_ARGLIST of
     !           values, each an expression or an N_KWARG with a = repeat count and
     !           b = value).

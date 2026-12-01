@@ -68,6 +68,8 @@ module sf_compiler
         ! A variable of derived type dt (ty = TY_DT), or the name of a type.
         integer :: dt = 0
         logical :: is_type = .false.
+        ! An external procedure with an explicit interface (block) in this scope.
+        logical :: iface = .false.
         ! A module variable (global); PROTECTED in its module, or an imported
         ! PROTECTED variable (which cannot be changed here).
         logical :: is_global = .false., protected_decl = .false., is_protected = .false.
@@ -116,6 +118,8 @@ module sf_compiler
         logical, allocatable :: dalloc(:), ddefer(:)
         ! Dummies as declared that are CLASS(t).
         logical, allocatable :: oclass(:)
+        ! Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
+        integer, allocatable :: dshape(:)
         ! The scope of the body, and for an internal procedure its host (0 for
         ! the main program).
         integer :: body_scope = 0, host = -1
@@ -233,6 +237,8 @@ module sf_compiler
     ! Function being compiled (0 = the main program) and the scope of the
     ! current program unit, which receives implicitly typed variables.
     integer :: cur_proc = 0, unit_scope = 0
+    ! The scope of the external procedures, the parent of every program unit's.
+    integer :: ext_scope = 0
     ! Calls between functions: caller, callee and the source position.
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
@@ -269,14 +275,35 @@ contains
         allocate (procs(16), mods(8), edges(4, 64))
         nscopes = 0
         start = emit(OP_JMP, 0, 0, 0, 0, 0, 1, 1)
+        ! External procedures are in a scope that encloses all program units.
+        ext_scope = push_scope(0)
         main = 0
+        ! Module specifications and signatures, then those of the external
+        ! procedures (which may use modules), then all the bodies.
         do i = 1, nkids(root)
             u = kid(root, i)
             if (nodes(u)%kind == N_MODULE) then
-                call compile_module(u)
-            else
+                call compile_module(u, .false.)
+            else if (nodes(u)%kind == N_PROGRAM) then
                 main = u
             end if
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_FUNCTION) then
+                cur_scope = ext_scope
+                unit_scope = ext_scope
+                cur_proc = 0
+                call declare_function(u, ext_scope)
+            end if
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_MODULE) call compile_module(u, .true.)
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_FUNCTION) call compile_function(find_proc(u))
         end do
         call patch_target(start, prog%nc + 1)
         call compile_main(main)
@@ -306,7 +333,7 @@ contains
         integer, intent(in) :: root
         integer :: i, s, pc, msc
         logical :: in_spec, seen_decl
-        cur_scope = push_scope(0)
+        cur_scope = push_scope(ext_scope)
         unit_scope = cur_scope
         cur_proc = 0
         in_spec = .true.
@@ -333,6 +360,8 @@ contains
                 call compile_typedef(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_INTERFACE)
+                call check_interface(s)
             case (N_CONTAINS)
                 exit
             case default
@@ -393,15 +422,32 @@ contains
     end function internal_part
 
     ! ------------------------------------------------------------ modules
-    subroutine compile_module(m)
+    ! A module: with bodies false its specification part and the signatures of
+    ! its procedures; with bodies true, the bodies of its procedures.
+    subroutine compile_module(m, bodies)
         integer, intent(in) :: m
+        logical, intent(in) :: bodies
         integer :: i, s, sc, first_fn
         type(module_t), allocatable :: tmp(:)
         logical :: seen_decl, default_private, seen_default
+        if (bodies) then
+            do i = 1, nmods
+                if (mods(i)%name == nodes(m)%name) sc = mods(i)%scope
+            end do
+            do i = 1, nkids(m)
+                if (nodes(kid(m, i))%kind /= N_FUNCTION) cycle
+                cur_scope = sc
+                unit_scope = sc
+                call compile_function(find_proc(kid(m, i)))
+            end do
+            cur_scope = sc
+            unit_scope = sc
+            return
+        end if
         do i = 1, nmods
             if (mods(i)%name == nodes(m)%name) call error_at(m, 'module "'//nodes(m)%name//'" is defined twice')
         end do
-        sc = push_scope(0)
+        sc = push_scope(ext_scope)
         cur_scope = sc
         unit_scope = sc
         cur_proc = 0
@@ -445,6 +491,8 @@ contains
                 call declare(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_INTERFACE)
+                call check_interface(s)
             case (N_FUNCTION)
                 first_fn = i
                 exit
@@ -458,9 +506,6 @@ contains
             call declare_function(kid(m, i), sc)
         end do
         call resolve_access(m, sc, first_fn - 1, default_private)
-        do i = first_fn, nkids(m)
-            call compile_function(find_proc(kid(m, i)))
-        end do
         cur_scope = sc
         unit_scope = sc
     end subroutine compile_module
@@ -662,6 +707,7 @@ contains
         call locate(f)
         fname = nodes(f)%name
         if (find_in_scope(msc, fname) > 0) then
+            if (msc == ext_scope) call error('external procedure "'//fname//'" is defined twice')
             if (in_module_scope(msc)) call error('"'//fname//'" is already declared in this module')
             call error('internal procedure "'//fname//'" has the name of an entity of its host, '// &
                        'declared there or made accessible by USE')
@@ -692,7 +738,8 @@ contains
         procs(pid)%dintent = 0
         procs(pid)%dopt = .false.
         procs(pid)%dpres = 0
-        allocate (procs(pid)%dalloc(nd), procs(pid)%ddefer(nd), procs(pid)%oclass(nd))
+        allocate (procs(pid)%dalloc(nd), procs(pid)%ddefer(nd), procs(pid)%oclass(nd), procs(pid)%dshape(nd))
+        procs(pid)%dshape = 0
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
         procs(pid)%oclass = .false.
@@ -747,13 +794,14 @@ contains
             case (N_USE); call import_use(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
-            case (N_DATA, N_TYPEDEF, N_ACCESS); cycle
+            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE); cycle
             case default; exit
             end select
         end do
         do k = 1, nkids(f)
             s = kid(f, k)
-            if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA) cycle
+            if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
+                nodes(s)%kind == N_INTERFACE) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -787,15 +835,18 @@ contains
                     else if (iand(attrs, DECL_INTENT_INOUT) /= 0) then
                         procs(pid)%dintent(j) = INTENT_INOUT
                     end if
-                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) /= INTENT_IN) &
+                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) /= INTENT_IN .and. &
+                        procs(pid)%dintent(j) /= 0) &
                         call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN), '// &
                                    'since a function may not change its arguments')
+                    ! Without INTENT, a function argument is INTENT(IN).
+                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) procs(pid)%dintent(j) = INTENT_IN
                     if (iand(attrs, DECL_OPTIONAL) /= 0) then
                         if (procs(pid)%elemental) call error('OPTIONAL arguments of ELEMENTAL procedures are not supported yet')
                         procs(pid)%dopt(j) = .true.
                     end if
-                    if (procs(pid)%dintent(j) == 0) &
-                        call error('dummy argument "'//nm//'" of '//what//' needs INTENT(IN), INTENT(OUT) or INTENT(INOUT)')
+                    if (procs(pid)%dintent(j) == 0 .and. procs(pid)%dalloc(j)) &
+                        call error('ALLOCATABLE dummy argument "'//nm//'" of '//what//' needs an INTENT')
                     if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         if (shape == 0 .and. ty /= TY_STR) call error('ALLOCATABLE scalar arguments are not supported yet')
                         if (shape == 0) call error('ALLOCATABLE CHARACTER scalar arguments are not supported yet')
@@ -812,14 +863,29 @@ contains
                         call error('OPTIONAL arguments of derived type are not supported yet')
                     if (shape /= 0) then
                         procs(pid)%drank(j) = nkids(shape)
-                        do dm = 1, nkids(shape)
-                            spec = kid(shape, dm)
-                            if (procs(pid)%dalloc(j) .and. nodes(spec)%a /= 0) &
-                                call error('ALLOCATABLE dummy array "'//nm//'" must have a deferred shape, such as (:)')
-                            if (nodes(spec)%kind /= N_RANGE) call assumed_only()
-                            if (nodes(spec)%b /= 0 .or. nodes(spec)%c /= 0 .or. nodes(spec)%ival /= 0) call assumed_only()
-                            if (nodes(spec)%a /= 0) dlo(dm, j) = const_int(nodes(spec)%a)
-                        end do
+                        if (is_assumed_shape(shape)) then
+                            do dm = 1, nkids(shape)
+                                spec = kid(shape, dm)
+                                if (procs(pid)%dalloc(j) .and. nodes(spec)%a /= 0) call error( &
+                                    'ALLOCATABLE dummy array "'//nm//'" must have a deferred shape, such as (:)')
+                                if (nodes(spec)%a /= 0) dlo(dm, j) = const_int(nodes(spec)%a)
+                            end do
+                        else
+                            ! Explicit shape, as in x(n) or x(0:n), or assumed size, as in x(*).
+                            if (procs(pid)%dalloc(j)) call error('ALLOCATABLE dummy array "'//nm// &
+                                                                 '" must have a deferred shape, such as (:)')
+                            if (sdt /= 0) call error('explicit-shape dummy arrays of derived type are not supported yet')
+                            if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures must be scalars')
+                            do dm = 1, nkids(shape)
+                                spec = kid(shape, dm)
+                                if (nodes(spec)%kind == N_RANGE) then
+                                    if (nodes(spec)%ival == 1 .and. dm < nkids(shape)) &
+                                        call error('only the last bound of "'//nm//'" can be *')
+                                    if (nodes(spec)%ival == 0 .and. nodes(spec)%b == 0) call assumed_only()
+                                end if
+                            end do
+                            procs(pid)%dshape(j) = shape
+                        end if
                     end if
                 else if (nm == procs(pid)%rname) then
                     if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
@@ -858,8 +924,9 @@ contains
             if (procs(pid)%dty(j) == TY_NONE) then
                 if (scopes(sc)%implicit_none) &
                     call error_at(kid(args, j), 'dummy argument "'//procs(pid)%dname(j)%s//'" has no type')
-                call error_at(kid(args, j), 'dummy argument "'//procs(pid)%dname(j)%s// &
-                              '" must be declared, with its INTENT')
+                ! Implicitly typed, without INTENT.
+                procs(pid)%dty(j) = implicit_type(procs(pid)%dname(j)%s)
+                if (.not. procs(pid)%is_sub) procs(pid)%dintent(j) = INTENT_IN
             end if
         end do
         call locate(f)
@@ -928,9 +995,25 @@ contains
         syms(id)%rank = procs(pid)%rrank
     contains
         subroutine assumed_only()
-            call error('dummy array "'//nm//'" must have assumed shape, such as '//nm//'(:)')
+            call error('the bounds of dummy array "'//nm//'" must all be assumed, as in '//nm// &
+                       '(:), or all given, as in '//nm//'(n) or '//nm//'(*)')
         end subroutine assumed_only
     end subroutine declare_function
+
+    ! Whether a shape is assumed, as (:, :) or (0:).
+    logical function is_assumed_shape(shape) result(yes)
+        integer, intent(in) :: shape
+        integer :: dm, spec
+        yes = .true.
+        do dm = 1, nkids(shape)
+            spec = kid(shape, dm)
+            if (nodes(spec)%kind /= N_RANGE) then
+                yes = .false.
+            else if (nodes(spec)%b /= 0 .or. nodes(spec)%c /= 0 .or. nodes(spec)%ival /= 0) then
+                yes = .false.
+            end if
+        end do
+    end function is_assumed_shape
 
     ! Replace the dummies of pid by expanded ones: a derived-type dummy
     ! becomes one dummy per leaf, named p%x. The dummies as declared are kept
@@ -943,6 +1026,7 @@ contains
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
         logical, allocatable :: nopt(:), nalloc(:), ndefer(:)
+        integer, allocatable :: nshape(:)
         integer(i8), allocatable :: nlo(:, :)
         no = procs(pid)%nd
         procs(pid)%ono = no
@@ -962,7 +1046,8 @@ contains
             end if
         end do
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
-                  nalloc(ne), ndefer(ne))
+                  nalloc(ne), ndefer(ne), nshape(ne))
+        nshape = 0
         nlo = 1
         k = 0
         do j = 1, no
@@ -976,6 +1061,7 @@ contains
                 nopt(k) = procs(pid)%dopt(j)
                 nalloc(k) = procs(pid)%dalloc(j)
                 ndefer(k) = procs(pid)%ddefer(j)
+                nshape(k) = procs(pid)%dshape(j)
                 nlo(:, k) = dlo(:, j)
             else
                 do m = 1, dtypes(dt)%nleaf
@@ -1005,6 +1091,7 @@ contains
         call move_alloc(nopt, procs(pid)%dopt)
         call move_alloc(nalloc, procs(pid)%dalloc)
         call move_alloc(ndefer, procs(pid)%ddefer)
+        call move_alloc(nshape, procs(pid)%dshape)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
     end subroutine expand_dummies
@@ -1028,6 +1115,19 @@ contains
 
     ! Matched actual arguments of a call of pid, expanded like its dummies:
     ! a structure argument gives a reference to each of its leaves.
+    ! Whether structure designator k is a variable (not a constructor or result).
+    logical function struct_variable(k) result(yes)
+        integer, intent(in) :: k
+        integer :: id
+        yes = .true.
+        if (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL) then
+            id = lookup(nodes(k)%name)
+            if (id > 0) then
+                yes = .not. (syms(id)%is_type .or. syms(id)%proc > 0 .or. syms(id)%intent_in)
+            end if
+        end if
+    end function struct_variable
+
     recursive subroutine expand_actuals(n, pid, actual)
         integer, intent(in) :: n, pid
         integer, intent(out) :: actual(:)
@@ -1058,6 +1158,8 @@ contains
             if (dt /= procs(pid)%odt(j)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                                                     '" must be '//dt_name(procs(pid)%odt(j))//', not '//dt_name(dt))
             if (procs(pid)%ointent(j) == INTENT_IN) then
+                call struct_ref(k, sr)
+            else if (procs(pid)%ointent(j) == 0 .and. .not. struct_variable(k)) then
                 call struct_ref(k, sr)
             else
                 call struct_ref_var(k, sr)
@@ -1102,7 +1204,7 @@ contains
             syms(id)%is_alloc = procs(pid)%dalloc(i)
             syms(id)%cdeferred = procs(pid)%ddefer(i)
             ! An INTENT(OUT) argument is undefined (or unallocated) on entry.
-            if (procs(pid)%dintent(i) == INTENT_OUT) then
+            if (procs(pid)%dintent(i) == INTENT_OUT .and. procs(pid)%dshape(i) == 0) then
                 if (procs(pid)%dalloc(i)) then
                     pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 else if (procs(pid)%drank(i) == 0) then
@@ -1116,6 +1218,11 @@ contains
                     pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 end if
             end if
+        end do
+        ! Explicit-shape and assumed-size dummies take their declared bounds,
+        ! which may use the other arguments.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
         end do
         ! Derived-type dummies: a symbol for the structure, whose leaves are above.
         do i = 1, procs(pid)%ono
@@ -1161,6 +1268,8 @@ contains
                 call compile_typedef(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_INTERFACE)
+                call check_interface(s)
             case (N_CONTAINS)
                 exit
             case default
@@ -1184,6 +1293,39 @@ contains
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
     end subroutine compile_function
+
+    recursive subroutine emit_rebound(arr, shape)
+        integer, intent(in) :: arr, shape
+        integer :: dm, spec, pc, star
+        type(val_t) :: lo, hi
+        star = 0
+        do dm = 1, nkids(shape)
+            spec = kid(shape, dm)
+            call locate(spec)
+            if (nodes(spec)%kind == N_RANGE) then
+                lo = constant_int(1_i8, TY_I8)
+                if (nodes(spec)%a /= 0) lo = bound_expr(nodes(spec)%a)
+                if (nodes(spec)%ival == 1) then
+                    star = 1
+                    hi = lo
+                else
+                    hi = bound_expr(nodes(spec)%b)
+                end if
+            else
+                lo = constant_int(1_i8, TY_I8)
+                hi = bound_expr(spec)
+            end if
+            pc = emit(OP_ADIM, 0, dm, lo%slot, hi%slot, 0, at_line, at_col)
+        end do
+        pc = emit(OP_REBOUND, arr, 0, 0, 0, star, at_line, at_col)
+    contains
+        recursive function bound_expr(e) result(v)
+            integer, intent(in) :: e
+            type(val_t) :: v
+            v = gen_expr(e)
+            if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
+        end function bound_expr
+    end subroutine emit_rebound
 
     ! Symbols for a derived-type result and its leaves, which become undefined
     ! (or take their default values) on entry.
@@ -1435,7 +1577,7 @@ contains
         integer, intent(in) :: n, pid
         type(val_t) :: v
         integer :: nd, i, k, pc, t
-        integer, allocatable :: actual(:), how(:)
+        integer, allocatable :: actual(:), how(:), idx_of(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: fname, dname
@@ -1443,10 +1585,13 @@ contains
         fname = procs(pid)%name
         if (procs(pid)%is_sub) call error('"'//fname//'" is a subroutine; call it with CALL')
         if (const_mode) call error('function "'//fname//'" cannot be used in a constant expression')
+        call check_external_type(n, pid)
+        call check_external_interface(n, pid)
         if (in_pure() .and. .not. procs(pid)%pure) &
             call error('"'//fname//'" is not pure, so '//unit_name()//' cannot call it')
         nd = procs(pid)%nd
-        allocate (actual(nd), vals(nd), dn(nd), how(nd))
+        allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd))
+        idx_of = 0
         call expand_actuals(n, pid, actual)
         how = 0
         do i = 1, nd
@@ -1475,6 +1620,15 @@ contains
                 if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
                     call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
                 vals(i) = gen_expr(k)
+            else if (procs(pid)%dshape(i) /= 0) then
+                ! Sequence association: any array, or an array element to start from.
+                if (rank_of(k) == 0) then
+                    how(i) = -4
+                    vals(i) = val_t(element_start(k, idx_of(i)), 0)
+                    vals(i)%ty = syms(lookup(nodes(k)%name))%ty
+                else
+                    vals(i) = gen_array(k, TY_NONE)
+                end if
             else
                 if (rank_of(k) /= procs(pid)%drank(i)) &
                     call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be an array of rank '// &
@@ -1494,6 +1648,9 @@ contains
             else if (how(i) == -3) then
                 call pass_present(pid, i)
                 pc = emit(OP_AMOVE, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+            else if (how(i) == -4) then
+                call pass_present(pid, i)
+                pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
             else
                 call pass_present(pid, i)
                 if (procs(pid)%drank(i) == 0) then
@@ -1512,6 +1669,7 @@ contains
         call add_edge(cur_proc, pid)
         do i = 1, nd
             if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            if (how(i) == -4) pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
         end do
         if (procs(pid)%rty == TY_DT) then
             last_hidden = hidden_struct(procs(pid)%rdt)
@@ -1537,6 +1695,40 @@ contains
             v = val_t(t, procs(pid)%rty)
         end if
     end function gen_user_call
+
+    ! An array element k = a(i, j) passed to an explicit-shape or assumed-size
+    ! dummy: the array, with the element's 0-based index in slot idx.
+    recursive integer function element_start(k, idx) result(arr)
+        integer, intent(in) :: k
+        integer, intent(out) :: idx
+        integer :: id
+        call locate(k)
+        id = 0
+        if (nodes(k)%kind == N_CALL) id = lookup(nodes(k)%name)
+        if (id == 0) call error('an array dummy argument needs an array or an array element')
+        if (syms(id)%rank == 0 .or. syms(id)%proc > 0) &
+            call error('an array dummy argument needs an array or an array element')
+        idx = gen_index(k, id)
+        arr = syms(id)%arr
+    end function element_start
+
+    ! Whether actual argument k is a variable that a call may define.
+    logical function definable_actual(k) result(yes)
+        integer, intent(in) :: k
+        integer :: id
+        yes = .false.
+        if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) then
+            yes = nodes(k)%kind == N_NAME .and. .not. scopes(cur_scope)%implicit_none
+            return
+        end if
+        if (syms(id)%proc > 0 .or. syms(id)%is_param .or. syms(id)%intent_in .or. syms(id)%active_do) return
+        if (syms(id)%is_type .or. syms(id)%ty == TY_NONE) return
+        if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) return
+        if (syms(id)%is_global .and. in_pure()) return
+        yes = .true.
+    end function definable_actual
 
     ! The array passed to ALLOCATABLE dummy i of pid: an ALLOCATABLE array
     ! variable (or component) of the same type and rank. Its descriptor is
@@ -1982,6 +2174,30 @@ contains
         end if
     end function implicit_type
 
+    ! An interface block: each body must describe an external procedure
+    ! defined in this file, which is what calls use.
+    subroutine check_interface(s)
+        integer, intent(in) :: s
+        integer :: i, f, id, pid
+        character(:), allocatable :: what
+        do i = 1, nkids(s)
+            f = kid(s, i)
+            call locate(f)
+            what = trim(merge('subroutine', 'function  ', nodes(f)%op == 1))
+            id = find_in_scope(ext_scope, nodes(f)%name)
+            pid = 0
+            if (id > 0) pid = syms(id)%proc
+            if (pid == 0) call error('the interface describes '//what//' "'//nodes(f)%name// &
+                                     '", but there is no such external procedure in this file')
+            if (procs(pid)%is_sub .neqv. nodes(f)%op == 1) &
+                call error('"'//nodes(f)%name//'" is a '//kind_word(pid)//', but its interface describes a '//what)
+            call declare_external_here(id, .true.)
+            if (nkids(nodes(f)%a) /= procs(pid)%ono) &
+                call error('the interface of "'//nodes(f)%name//'" has '//int_str(int(nkids(nodes(f)%a), i8))// &
+                           ' arguments, but the '//kind_word(pid)//' has '//int_str(int(procs(pid)%ono, i8)))
+        end do
+    end subroutine check_interface
+
     ! DATA: initial values of variables, array elements (constant subscripts)
     ! and implied-DO lists of them, set in the static storage at compile time.
     subroutine gen_data(s)
@@ -2130,6 +2346,92 @@ contains
         end subroutine set_element
     end subroutine gen_data
 
+    ! Whether entity e of declaration s (of type ty) declares the type of an
+    ! external function, as in "real :: f" or "real, external :: f", rather
+    ! than a variable. The type must agree with the function's.
+    logical function external_type_decl(s, e, ty) result(yes)
+        integer, intent(in) :: s, e, ty
+        integer :: id, pid
+        character(:), allocatable :: name
+        yes = .false.
+        name = nodes(e)%name
+        id = find_in_scope(ext_scope, name)
+        pid = 0
+        if (id > 0) pid = syms(id)%proc
+        if (pid == 0) then
+            if (iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) then
+                if (is_dummy_or_result(name)) call error('procedure arguments are not supported yet')
+                call error('"'//name//'" is declared EXTERNAL, but there is no such external function in this file')
+            end if
+            return
+        end if
+        if (lookup(name) /= id) return
+        if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
+        if (procs(pid)%is_sub) call error('"'//name//'" is an external subroutine, so it has no type')
+        if (procs(pid)%rty /= ty) call error('external function "'//name//'" returns '//type_name(procs(pid)%rty)// &
+                                             ', not '//type_name(ty))
+        call declare_external_here(id, .false.)
+        yes = .true.
+    end function external_type_decl
+
+    ! The external procedure of symbol id is declared in the current scope
+    ! (by a type declaration or an interface), which gives a function its type.
+    subroutine declare_external_here(id, iface)
+        integer, intent(in) :: id
+        logical, intent(in) :: iface
+        integer :: aid, sc
+        aid = find_in_scope(cur_scope, syms(id)%name)
+        if (aid == 0) then
+            aid = add_symbol(syms(id)%name, syms(id)%ty, 0, .false.)
+            sc = syms(aid)%scope
+            syms(aid) = syms(id)
+            syms(aid)%scope = sc
+        end if
+        if (iface) syms(aid)%iface = .true.
+    end subroutine declare_external_here
+
+    ! A call of an external procedure that needs an explicit interface
+    ! (assumed-shape, ALLOCATABLE or OPTIONAL arguments, an array or
+    ! deferred-length result, keyword arguments) without one in scope.
+    subroutine check_external_interface(n, pid)
+        integer, intent(in) :: n, pid
+        integer :: id, i
+        character(:), allocatable :: why
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (syms(id)%iface .or. procs(pid)%scope /= ext_scope) return
+        if (syms(id)%proc /= pid) return
+        why = ''
+        if (any(procs(pid)%drank(1:procs(pid)%nd) > 0 .and. procs(pid)%dshape(1:procs(pid)%nd) == 0)) &
+            why = 'it has an assumed-shape array argument'
+        if (any(procs(pid)%dopt(1:procs(pid)%nd))) why = 'it has an OPTIONAL argument'
+        if (any(procs(pid)%dalloc(1:procs(pid)%nd))) why = 'it has an ALLOCATABLE argument'
+        if (procs(pid)%rrank > 0) why = 'its result is an array'
+        if (procs(pid)%rcdeferred) why = 'its result has deferred length'
+        do i = 1, nkids(n)
+            if (nodes(kid(n, i))%kind == N_KWARG) why = 'it is called with a keyword argument'
+        end do
+        if (len(why) > 0) call error_at(n, 'calling '//kind_word(pid)//' "'//procs(pid)%name// &
+                                        '" needs an interface block, since '//why)
+    end subroutine check_external_interface
+
+    ! A call of external function pid where only the external scope declares
+    ! it: as in Fortran, its type must be known here, so it must be declared
+    ! (or have its implicit type).
+    subroutine check_external_type(n, pid)
+        integer, intent(in) :: n, pid
+        integer :: id
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (syms(id)%scope /= ext_scope .or. procs(pid)%is_sub) return
+        if (scopes(cur_scope)%implicit_none) &
+            call error_at(n, 'external function "'//procs(pid)%name//'" has no type here; declare it, as in '// &
+                          lower(type_name(procs(pid)%rty))//' :: '//procs(pid)%name//', or give an interface block')
+        if (implicit_type(procs(pid)%name) /= procs(pid)%rty) &
+            call error_at(n, 'external function "'//procs(pid)%name//'" returns '//type_name(procs(pid)%rty)// &
+                          ', but its implicit type here is '//type_name(implicit_type(procs(pid)%name)))
+    end subroutine check_external_type
+
     ! A name given attributes (DIMENSION, PARAMETER, ...) but no type: the
     ! implicit type, unless IMPLICIT NONE is in effect.
     subroutine implicit_decl(s, base, k)
@@ -2199,6 +2501,7 @@ contains
             name = nodes(e)%name
             ! A function's arguments and result were declared with its signature.
             if (is_dummy_or_result(name)) cycle
+            if (external_type_decl(s, e, ty)) cycle
             if (iand(int(nodes(s)%ival), DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                 call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
             if (iand(int(nodes(s)%ival), DECL_OPTIONAL) /= 0) &
@@ -3885,10 +4188,13 @@ contains
         type(subs_t), allocatable :: ss(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: sname, dname
+        logical :: in_only, goto_check
+        goto_check = .false.
         call locate(s)
         sname = procs(pid)%name
         if (in_pure() .and. .not. procs(pid)%pure) &
             call error('"'//sname//'" is not pure, so '//unit_name()//' cannot call it')
+        call check_external_interface(s, pid)
         nd = procs(pid)%nd
         allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))
         call expand_actuals(s, pid, actual)
@@ -3918,10 +4224,22 @@ contains
                 vals(i) = val_t(target(i), procs(pid)%dty(i))
                 cycle
             end if
-            if (procs(pid)%dintent(i) == INTENT_IN) then
+            ! An argument without INTENT is passed in and out when the actual
+            ! argument is a variable, and only in otherwise.
+            in_only = procs(pid)%dintent(i) == INTENT_IN
+            if (procs(pid)%dintent(i) == 0) in_only = .not. definable_actual(k)
+            if (in_only) then
                 if (procs(pid)%drank(i) == 0) then
                     if (rank_of(k) > 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
                     vals(i) = gen_expr(k)
+                else if (procs(pid)%dshape(i) /= 0) then
+                    if (rank_of(k) == 0) then
+                        how(i) = 6
+                        target(i) = element_start(k, idx(i))
+                        vals(i) = val_t(target(i), syms(lookup(nodes(k)%name))%ty)
+                    else
+                        vals(i) = gen_array(k, TY_NONE)
+                    end if
                 else
                     if (rank_of(k) /= procs(pid)%drank(i)) &
                         call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
@@ -3944,13 +4262,24 @@ contains
                                                    '" to INTENT('//intent_word(i)//') argument "'//dname// &
                                                    '" inside its loop')
                 call check_not_intent_in(id)
-                if (rank_of(k) /= procs(pid)%drank(i)) then
+                if (procs(pid)%dshape(i) /= 0 .and. rank_of(k) == 0 .and. nodes(k)%kind == N_CALL) then
+                    ! An array element: the dummy array starts there.
+                    how(i) = 6
+                    target(i) = element_start(k, idx(i))
+                    vals(i)%ty = syms(id)%ty
+                    vals(i)%slot = target(i)
+                    goto_check = .true.
+                else if (procs(pid)%dshape(i) /= 0 .and. rank_of(k) > 0) then
+                    continue
+                else if (rank_of(k) /= procs(pid)%drank(i)) then
                     if (procs(pid)%drank(i) == 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
                     call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
                                int_str(int(procs(pid)%drank(i), i8)))
                 end if
-                vals(i)%ty = syms(id)%ty
-                if (procs(pid)%drank(i) == 0) then
+                if (.not. goto_check) vals(i)%ty = syms(id)%ty
+                if (goto_check) then
+                    goto_check = .false.
+                else if (procs(pid)%drank(i) == 0) then
                     if (nodes(k)%kind == N_NAME) then
                         how(i) = 1
                         target(i) = syms(id)%slot
@@ -3966,7 +4295,7 @@ contains
                     how(i) = 4
                     target(i) = syms(id)%arr
                     ss(i) = eval_subscripts(k, id)
-                    t = new_temp_array(procs(pid)%drank(i), syms(id)%ty)
+                    t = new_temp_array(rank_of(k), syms(id)%ty)
                     call locate(k)
                     call emit_section(target(i), ss(i))
                     pc = emit(OP_SEC_GETX, t, 0, 0, 0, 0, at_line, at_col)
@@ -4004,15 +4333,17 @@ contains
                 end if
             case (1)
                 ! A CHARACTER argument is always copied in, since it brings its length.
-                if (procs(pid)%dintent(i) == INTENT_INOUT .or. vals(i)%ty == TY_STR) &
+                if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR) &
                     pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
-                if (procs(pid)%dintent(i) == INTENT_INOUT .or. vals(i)%ty == TY_STR) &
+                if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR) &
                     pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case (5)
                 pc = emit(OP_AMOVE, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
+            case (6)
+                pc = emit(OP_BIND_AT, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
@@ -4038,6 +4369,8 @@ contains
                 pc = emit(OP_SEC_SETX, 0, vals(i)%slot, 0, 0, 0, at_line, at_col)
             case (5)
                 pc = emit(OP_AMOVE, target(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            case (6)
+                pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             end select
         end do
     contains

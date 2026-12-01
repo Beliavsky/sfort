@@ -243,14 +243,30 @@ array elements or components.
 
 ### Modules and procedures
 
-Procedures are module procedures or internal procedures (after `contains`
-in the main program or in a module procedure). Every dummy argument needs an explicit
-INTENT. Functions take only `intent(in)` arguments, so a function cannot
-change its arguments; subroutines may also have `intent(out)` and
-`intent(inout)` ones. A procedure that is not `pure` (or `elemental`) may
+Procedures are module procedures, internal procedures (after `contains`
+in the main program or in a module procedure) and external procedures
+(outside any module or program, before or after the program). Functions
+take only `intent(in)` arguments, so a function cannot change its
+arguments; subroutines may also have `intent(out)` and `intent(inout)`
+ones. An argument without INTENT is INTENT(IN) for a function; for a
+subroutine it is passed in and out when the actual argument is a variable,
+and only in otherwise. A procedure that is not `pure` (or `elemental`) may
 print, stop, call `random_number` and call other impure procedures; a pure
 one may not.
 
+- External procedures are called by name from any program unit, as with an
+  implicit interface; they may USE modules, and module procedures may call
+  them. As in Fortran, a calling scope must give an external function's type
+  (`real :: f`, `real, external :: f`, or its implicit type), and an
+  INTERFACE block is required to call one with assumed-shape, OPTIONAL or
+  ALLOCATABLE arguments, an array result or keyword arguments. Interface
+  bodies are checked against the procedure's definition, which must be in
+  the same file. `external` statements and attributes are accepted.
+- Explicit-shape and assumed-size dummy arrays, `x(n)`, `a(n, m)`, `k(0:n-1)`,
+  `x(*)`, `a(n, *)`, with bounds that may use the other arguments. As in
+  Fortran, the actual argument may have another rank or be an array element
+  where the dummy starts (`call zero(v(6), 5)`); a dummy that needs more
+  elements than the actual has is a runtime error.
 - Modules come before the program in the same file. They may contain
   constants, variables (scalars, arrays, allocatable arrays, CHARACTER and
   derived types, with initial values) and, after `contains`, functions and
@@ -306,7 +322,8 @@ one may not.
 - A pure procedure may read module variables but not change them.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines, external procedures (outside modules).
+subroutines, labeled DO loops and other statement labels, procedure
+arguments, generic interfaces.
 
 ### Not yet supported
 

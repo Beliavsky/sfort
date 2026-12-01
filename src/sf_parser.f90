@@ -20,7 +20,8 @@ module sf_parser
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
-                          S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15
+                          S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
+                          S_END_INTERFACE = 16
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
@@ -38,6 +39,12 @@ contains
         do
             call skip_eos()
             if (tk(0) == T_EOF) exit
+            if (starts_procedure()) then
+                ! An external procedure.
+                u = parse_function()
+                call add_kid(root, u)
+                cycle
+            end if
             if (have_program) then
                 if (is_word(0, 'module')) call error_here('modules must come before the main program')
                 call error_here('only one main program is supported; text follows END PROGRAM')
@@ -45,10 +52,7 @@ contains
             if (is_word(0, 'module') .and. tk(1) == T_NAME .and. .not. is_word(1, 'procedure')) then
                 u = parse_module()
             else
-                select case (tx(0))
-                case ('function', 'pure', 'elemental', 'impure', 'recursive', 'subroutine')
-                    call error_here('procedures must be in a module, before the main program')
-                end select
+                if (is_word(0, 'block') .and. is_word(1, 'data')) call error_here('BLOCK DATA is not supported')
                 u = parse_program()
                 have_program = .true.
             end if
@@ -56,6 +60,29 @@ contains
         end do
         if (.not. have_program) call error_here('the file has no main program')
     end function parse_source
+
+    ! Whether the statement here starts a function or subroutine: prefixes
+    ! (types, PURE, RECURSIVE, ...) then FUNCTION or SUBROUTINE and a name.
+    logical function starts_procedure()
+        integer :: j
+        starts_procedure = .false.
+        if (tk(0) /= T_NAME) return
+        select case (tx(0))
+        case ('function', 'subroutine', 'pure', 'elemental', 'impure', 'recursive', 'non_recursive', 'integer', &
+              'real', 'logical', 'double', 'doubleprecision', 'complex', 'doublecomplex', 'character', 'type')
+        case default
+            return
+        end select
+        j = 0
+        do while (tk(j) /= T_EOS .and. tk(j) /= T_EOF)
+            if (is_op(j, '::') .or. is_op(j, '=')) return
+            if ((is_word(j, 'function') .or. is_word(j, 'subroutine')) .and. tk(j + 1) == T_NAME) then
+                starts_procedure = .true.
+                return
+            end if
+            j = j + 1
+        end do
+    end function starts_procedure
 
     ! MODULE name, specification statements, [CONTAINS functions], END MODULE.
     integer function parse_module() result(m)
@@ -423,6 +450,8 @@ contains
                 block_end = S_END_TYPE
             else if (is_word(1, 'where')) then
                 block_end = S_END_WHERE
+            else if (is_word(1, 'interface')) then
+                block_end = S_END_INTERFACE
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
@@ -432,6 +461,7 @@ contains
         case ('endselect'); block_end = S_END_SELECT
         case ('endtype'); block_end = S_END_TYPE
         case ('endwhere'); block_end = S_END_WHERE
+        case ('endinterface'); block_end = S_END_INTERFACE
         case ('elsewhere'); block_end = S_ELSEWHERE
         case ('case')
             if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
@@ -475,6 +505,7 @@ contains
         case (S_END_TYPE); call error_here('END TYPE without a matching TYPE')
         case (S_ELSEWHERE); call error_here('ELSEWHERE without a matching WHERE')
         case (S_END_WHERE); call error_here('END WHERE without a matching WHERE')
+        case (S_END_INTERFACE); call error_here('END INTERFACE without a matching INTERFACE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
             call error_here('CONTAINS without a matching program or procedure')
@@ -621,20 +652,27 @@ contains
             call expect_op('(')
             call parse_args(s)
             call expect_eos()
-        case ('module', 'function', 'subroutine', 'pure', 'elemental', 'recursive', 'impure')
-            call error_here('procedures must be in a module, before the main program')
+        case ('module')
+            call error_here('a module cannot be inside a program or procedure')
+        case ('function', 'subroutine', 'pure', 'elemental', 'recursive', 'impure')
+            call error_here('a procedure in a program must come after CONTAINS')
         case ('read')
             s = parse_read()
         case ('open', 'close', 'inquire', 'rewind', 'backspace', 'endfile', 'flush')
             s = parse_io_control(kw)
-        case ('dimension', 'allocatable', 'parameter', 'save', 'intrinsic', 'target', 'optional', 'intent')
+        case ('dimension', 'allocatable', 'parameter', 'save', 'intrinsic', 'target', 'optional', 'intent', &
+              'external')
             s = parse_attr_stmt(kw)
         case ('data')
             s = parse_data()
-        case ('contains', 'interface', &
+        case ('interface')
+            s = parse_interface()
+        case ('abstract')
+            call error_here('abstract interfaces are not supported yet')
+        case ('contains', &
               'goto', 'go', &
               'forall', 'block', 'associate', 'format', &
-              'common', 'equivalence', 'external', &
+              'common', 'equivalence', &
               'nullify', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case default
@@ -886,6 +924,33 @@ contains
         nodes(s)%b = value
     end function parse_assignment
 
+    ! INTERFACE, interface bodies (functions and subroutines with only their
+    ! specification part), END INTERFACE. Generic interfaces are not supported.
+    recursive integer function parse_interface() result(s)
+        integer :: f
+        s = new_node(N_INTERFACE, cur_line(), cur_col())
+        p = p + 1
+        if (tk(0) /= T_EOS) call error_here('generic interfaces (INTERFACE name) are not supported yet')
+        call expect_eos()
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END INTERFACE')
+            if (block_end() == S_END_INTERFACE) exit
+            if (is_word(0, 'module') .and. is_word(1, 'procedure')) &
+                call error_here('MODULE PROCEDURE in an interface (a generic interface) is not supported yet')
+            if (is_word(0, 'procedure')) call error_here('PROCEDURE in an interface is not supported yet')
+            if (.not. starts_procedure()) call error_here('expected a FUNCTION or SUBROUTINE interface body'//found())
+            f = parse_function()
+            call add_kid(s, f)
+        end do
+        if (is_word(0, 'endinterface')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        call expect_eos()
+    end function parse_interface
+
     ! DATA objects /values/ [[,] objects /values/] ... A value is [r*]c with c
     ! an optionally signed constant (a literal, a named constant or (re, im)).
     integer function parse_data() result(s)
@@ -1023,7 +1088,7 @@ contains
         spec_end = n + 1
         do i = 1, n
             select case (nodes(kid(unit, i))%kind)
-            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE)
             case default
                 spec_end = i
                 exit
@@ -1061,6 +1126,14 @@ contains
                 cycle
             end if
             if (nodes(s)%name == 'intrinsic') cycle
+            if (nodes(s)%name == 'external') then
+                ! Marks a declaration as giving the type of an external function.
+                do j = 1, nkids(s)
+                    k = find_decl(nodes(kid(s, j))%name)
+                    if (k /= 0) nodes(k)%ival = ior(nodes(k)%ival, int(DECL_EXTERNAL, i8))
+                end do
+                cycle
+            end if
             do j = 1, nkids(s)
                 e = kid(s, j)
                 k = find_decl(nodes(e)%name)
@@ -1325,6 +1398,8 @@ contains
                 attrs = ior(attrs, DECL_PUBLIC)
             case ('pointer')
                 call error_here('pointers are not supported yet')
+            case ('external')
+                attrs = ior(attrs, DECL_EXTERNAL)
             case default
                 call error_here('the '//upper_kw(attr)//' attribute is not supported yet')
             end select

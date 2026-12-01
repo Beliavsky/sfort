@@ -64,6 +64,8 @@ module sf_bytecode
         OP_AFREE = 194, OP_BIND = 195, OP_TAKE = 196, OP_AUNDEF = 197, OP_UNBIND = 198, &
         ! arrays: more transformational intrinsics
         OP_ACON_PAD = 199, OP_SPREAD = 189, OP_CSHIFT = 179, OP_EOSHIFT = 169, &
+        ! explicit-shape and assumed-size dummy arrays (sequence association)
+        OP_BIND_AT = 200, OP_UNBIND_AT = 201, OP_REBOUND = 202, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
         OP_FRAME_SAVE = 214, OP_FRAME_RESTORE = 215, OP_AMOVE = 216, OP_ASSIGN_ALLOC = 217, OP_CDEFINED = 218, &

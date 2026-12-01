@@ -114,6 +114,21 @@ which are reported as recursion.
 An elemental function is treated like an elemental intrinsic: in an array
 expression it is called once per element inside the element loop.
 
+External procedures are declared in a scope that encloses every program
+unit, so a call finds them by name. Module specifications and signatures
+are compiled first, then the external procedures' signatures (which may
+use modules), then all bodies, so any procedure may call any other. A
+declaration or interface body naming an external procedure adds a copy of
+its symbol to the declaring scope; a function called without such a copy
+must have the right implicit type, and an interface block (the copy's
+`iface` flag) is required where Fortran requires an explicit interface.
+
+An explicit-shape or assumed-size dummy array is bound to its actual's
+storage like an assumed-shape one (from an element on, with `OP_BIND_AT`,
+when the actual is an array element), and `OP_REBOUND` then gives it its
+declared bounds, checking that it needs no more elements than the actual
+has. The dummy shares the actual's defined flags and never frees them.
+
 Internal procedures are compiled like module procedures, with the host's
 scope as the parent of theirs, so host association is ordinary name lookup.
 Their signatures are declared in the host's scope when the host's executable

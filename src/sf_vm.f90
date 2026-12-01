@@ -426,6 +426,12 @@ contains
                 call frame_restore(a)
             case (OP_AMOVE)
                 call amove(d, a)
+            case (OP_BIND_AT)
+                call bind_at(d, a, b)
+            case (OP_UNBIND_AT)
+                call unbind_at(d, a)
+            case (OP_REBOUND)
+                call rebound(d, k)
             case (OP_ASSIGN_ALLOC)
                 call assign_alloc(d, a)
             case (OP_CDEFINED)
@@ -1133,12 +1139,97 @@ contains
         arrs(a)%ndef = 0
     end subroutine take
 
+    ! Dummy d shares the storage of array a from element ib(s) + 1 (0-based
+    ! index ib(s)) on: an array element passed to an explicit-shape or
+    ! assumed-size dummy array. It is rank 1 until OP_REBOUND.
+    subroutine bind_at(d, a, s)
+        !GCC$ ATTRIBUTES NOINLINE :: bind_at
+        integer, intent(in) :: d, a, s
+        integer(i8) :: off, n
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (arrs(d)%alloc) call arr_free(d)
+        off = geti(s) + 1
+        n = arrs(a)%n - off + 1
+        select case (arrs(a)%bank)
+        case (BANK_INT); arrs(d)%iv => arrs(a)%iv(off:arrs(a)%n)
+        case (BANK_REAL); arrs(d)%rv => arrs(a)%rv(off:arrs(a)%n)
+        case (BANK_COMPLEX); arrs(d)%zv => arrs(a)%zv(off:arrs(a)%n)
+        case (BANK_CHAR); arrs(d)%sv => arrs(a)%sv(off:arrs(a)%n)
+        case default; arrs(d)%lv => arrs(a)%lv(off:arrs(a)%n)
+        end select
+        nullify (arrs(d)%def)
+        arrs(d)%ndef = n
+        if (associated(arrs(a)%def)) then
+            arrs(d)%def => arrs(a)%def(off:arrs(a)%n)
+            arrs(d)%ndef = count(arrs(d)%def)
+        end if
+        arrs(d)%clen = arrs(a)%clen
+        arrs(d)%owner = .false.
+        arrs(d)%tracked = arrs(a)%tracked
+        arrs(d)%n = n
+        arrs(d)%lo = 1
+        arrs(d)%ext = 0
+        arrs(d)%ext(1) = n
+        arrs(d)%mult = 0
+        arrs(d)%mult(1) = 1
+        arrs(d)%alloc = .true.
+    end subroutine bind_at
+
+    subroutine unbind_at(d, a)
+        integer, intent(in) :: d, a
+        if (associated(arrs(a)%def)) arrs(a)%ndef = count(arrs(a)%def(1:arrs(a)%n))
+        nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%sv, arrs(d)%zv, arrs(d)%def)
+        arrs(d)%owner = .true.
+        arrs(d)%alloc = .false.
+        arrs(d)%n = 0
+        arrs(d)%ndef = 0
+    end subroutine unbind_at
+
+    ! An explicit-shape or assumed-size dummy d, bound to its actual argument,
+    ! takes the bounds given by OP_ADIM (the last extent being the rest of
+    ! the actual's elements when k = 1), which may not need more elements
+    ! than the actual has.
+    subroutine rebound(d, k)
+        !GCC$ ATTRIBUTES NOINLINE :: rebound
+        integer, intent(in) :: d, k
+        integer(i8) :: avail, n, ext(MAX_RANK)
+        integer :: r, dm
+        if (.not. arrs(d)%alloc) return
+        r = arrs(d)%rank
+        avail = arrs(d)%n
+        ext = 0
+        do dm = 1, r
+            ext(dm) = max(pend_hi(dm) - pend_lo(dm) + 1, 0_i8)
+        end do
+        if (k == 1) then
+            n = product(ext(1:r - 1))
+            ext(r) = 0
+            if (n > 0) ext(r) = avail/n
+        end if
+        n = 1
+        do dm = 1, r
+            arrs(d)%mult(dm) = n
+            n = n*ext(dm)
+        end do
+        if (n > avail) call fail('dummy array "'//aname(d)//'" has '//int_str(n)//' elements, more than the '// &
+                                 int_str(avail)//' of its actual argument')
+        arrs(d)%lo(1:r) = pend_lo(1:r)
+        arrs(d)%ext(1:r) = ext(1:r)
+        arrs(d)%n = n
+        if (associated(arrs(d)%def)) then
+            arrs(d)%ndef = count(arrs(d)%def(1:n))
+        else
+            arrs(d)%ndef = n
+        end if
+    end subroutine rebound
+
     ! After a call: actual a takes back the defined flags of dummy d, which
     ! shared its storage and may have defined or undefined elements.
     subroutine unbind(d, a)
         integer, intent(in) :: d, a
         arrs(a)%def => arrs(d)%def
         arrs(a)%ndef = arrs(d)%ndef
+        if (associated(arrs(a)%def) .and. arrs(d)%n /= arrs(a)%n) arrs(a)%ndef = count(arrs(a)%def(1:arrs(a)%n))
         nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%sv, arrs(d)%zv, arrs(d)%def)
         arrs(d)%owner = .true.
         arrs(d)%alloc = .false.
@@ -1320,13 +1411,20 @@ contains
         if (arrs(id)%def(i)) return
         arrs(id)%def(i) = .true.
         arrs(id)%ndef = arrs(id)%ndef + 1
-        if (arrs(id)%ndef == arrs(id)%n) deallocate (arrs(id)%def)
+        ! A dummy sharing its actual's storage keeps the shared flags.
+        if (arrs(id)%ndef == arrs(id)%n .and. arrs(id)%owner) deallocate (arrs(id)%def)
     end subroutine mark_defined
 
     subroutine mark_all_defined(id)
         integer, intent(in) :: id
         arrs(id)%ndef = arrs(id)%n
-        if (associated(arrs(id)%def)) deallocate (arrs(id)%def)
+        if (associated(arrs(id)%def)) then
+            if (arrs(id)%owner) then
+                deallocate (arrs(id)%def)
+            else
+                arrs(id)%def(1:arrs(id)%n) = .true.
+            end if
+        end if
     end subroutine mark_all_defined
 
     ! Stop if any element of array id is undefined.
