@@ -116,7 +116,10 @@ contains
                 impure = .true.
                 p = p + 1
             case ('recursive')
-                call error_here('recursive procedures are not supported yet')
+                flags = ior(flags, FN_RECURSIVE)
+                p = p + 1
+            case ('non_recursive')
+                p = p + 1
             case ('subroutine')
                 is_sub = .true.
                 p = p + 1

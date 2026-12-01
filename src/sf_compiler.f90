@@ -101,6 +101,13 @@ module sf_compiler
         ! A derived-type result: its type and the storage of its leaves.
         integer :: rdt = 0
         integer, allocatable :: rl_store(:)
+        ! Storage that callers use: arguments, presence flags and result. For a
+        ! recursive procedure it is separate from the storage of the body
+        ! (dstore, dpres, rstore, rl_store), which belongs to its frame.
+        integer, allocatable :: xstore(:), xpres(:), xrl(:)
+        integer :: xrstore = 0
+        logical :: recursive = .false.
+        integer :: frame = 0
         ! A CHARACTER result: deferred length, or a length expression
         ! evaluated on entry (0 when the length is constant).
         logical :: rcdeferred = .false.
@@ -574,6 +581,9 @@ contains
         procs(pid)%scope = msc
         procs(pid)%elemental = iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0
         procs(pid)%is_sub = nodes(f)%op == 1
+        procs(pid)%recursive = iand(int(nodes(f)%ival), FN_RECURSIVE) /= 0
+        if (procs(pid)%recursive .and. iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0) &
+            call error('ELEMENTAL procedures cannot be RECURSIVE')
         procs(pid)%pure = iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) /= 0
         what = 'function "'//fname//'"'
         if (procs(pid)%is_sub) what = 'subroutine "'//fname//'"'
@@ -772,6 +782,11 @@ contains
             prog%arrays(a)%is_allocatable = procs(pid)%ralloc
             procs(pid)%rstore = a
         end if
+        ! The storage that callers bind to.
+        procs(pid)%xstore = procs(pid)%dstore
+        procs(pid)%xpres = procs(pid)%dpres
+        procs(pid)%xrstore = procs(pid)%rstore
+        if (allocated(procs(pid)%rl_store)) procs(pid)%xrl = procs(pid)%rl_store
         cur_scope = msc
         unit_scope = msc
         id = add_symbol(fname, procs(pid)%rty, 0, .false.)
@@ -930,6 +945,7 @@ contains
         cur_scope = sc
         unit_scope = sc
         call locate(f)
+        if (procs(pid)%recursive) call open_frame(pid)
         do i = 1, procs(pid)%nd
             ty = procs(pid)%dty(i)
             if (procs(pid)%drank(i) == 0) then
@@ -1005,6 +1021,7 @@ contains
         if (in_spec) call allocate_result(pid)
         call locate(f)
         call emit_return()
+        if (procs(pid)%recursive) call close_frame(pid)
         cur_proc = 0
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
@@ -1096,6 +1113,7 @@ contains
         integer :: pc, msg
         character(:), allocatable :: what
         if (procs(cur_proc)%is_sub .or. procs(cur_proc)%rty == TY_DT) then
+            if (procs(cur_proc)%recursive) call frame_epilogue(cur_proc)
             pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
             return
         end if
@@ -1111,8 +1129,122 @@ contains
         else
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, 0, msg, 0, at_line, at_col)
         end if
+        if (procs(cur_proc)%recursive) call frame_epilogue(cur_proc)
         pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
     end subroutine emit_return
+
+    ! A recursive procedure: its frame is all the slots and arrays created
+    ! from here to the end of its compilation, starting with storage for its
+    ! arguments and result separate from what callers use. On entry the frame
+    ! of an active call is saved and the arguments are moved in.
+    subroutine open_frame(pid)
+        integer, intent(in) :: pid
+        integer :: fid, i, st, pc, a, m
+        fid = new_frame()
+        procs(pid)%frame = fid
+        prog%frames(fid)%ilo = prog%ni + 1
+        prog%frames(fid)%rlo = prog%nr + 1
+        prog%frames(fid)%llo = prog%nl + 1
+        prog%frames(fid)%clo = prog%ncs + 1
+        prog%frames(fid)%alo = prog%narr + 1
+        do i = 1, procs(pid)%nd
+            st = procs(pid)%xstore(i)
+            if (procs(pid)%drank(i) == 0) then
+                procs(pid)%dstore(i) = new_slot(bank_of(procs(pid)%dty(i)), procs(pid)%dname(i)%s, .false.)
+            else
+                a = new_array(procs(pid)%dname(i)%s, procs(pid)%drank(i))
+                prog%arrays(a)%bank = prog%arrays(st)%bank
+                prog%arrays(a)%kind = prog%arrays(st)%kind
+                prog%arrays(a)%clen = prog%arrays(st)%clen
+                prog%arrays(a)%lo = prog%arrays(st)%lo
+                procs(pid)%dstore(i) = a
+            end if
+            if (procs(pid)%dopt(i)) then
+                procs(pid)%dpres(i) = new_slot(BANK_LOGICAL, '', .false.)
+                if (procs(pid)%drank(i) == 0) then
+                    call add_optional(bank_of(procs(pid)%dty(i)), procs(pid)%dstore(i), procs(pid)%dpres(i))
+                else
+                    call add_optional(0, procs(pid)%dstore(i), procs(pid)%dpres(i))
+                end if
+            end if
+        end do
+        if (.not. procs(pid)%is_sub) then
+            if (procs(pid)%rty == TY_DT) then
+                do m = 1, dtypes(procs(pid)%rdt)%nleaf
+                    procs(pid)%rl_store(m) = leaf_storage(procs(pid)%rname//'%'// &
+                                                          dtypes(procs(pid)%rdt)%leaves(m)%path, &
+                                                          dtypes(procs(pid)%rdt)%leaves(m))
+                end do
+            else if (procs(pid)%rrank == 0) then
+                st = procs(pid)%xrstore
+                procs(pid)%rstore = new_slot(bank_of(procs(pid)%rty), procs(pid)%rname, .false.)
+                if (procs(pid)%rty == TY_STR) prog%cinit(procs(pid)%rstore)%s = prog%cinit(st)%s
+            else
+                st = procs(pid)%xrstore
+                a = new_array(procs(pid)%rname, procs(pid)%rrank)
+                prog%arrays(a)%bank = prog%arrays(st)%bank
+                prog%arrays(a)%kind = prog%arrays(st)%kind
+                prog%arrays(a)%clen = prog%arrays(st)%clen
+                prog%arrays(a)%is_allocatable = prog%arrays(st)%is_allocatable
+                procs(pid)%rstore = a
+            end if
+        end if
+        pc = emit(OP_FRAME_SAVE, 0, fid, 0, 0, 0, at_line, at_col)
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                pc = emit(OP_MOVX, procs(pid)%dstore(i), procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                          at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%dstore(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            end if
+            if (procs(pid)%dopt(i)) pc = emit(OP_MOVX, procs(pid)%dpres(i), procs(pid)%xpres(i), BANK_LOGICAL, 0, 0, &
+                                              at_line, at_col)
+        end do
+    end subroutine open_frame
+
+    ! Before returning from a recursive procedure: move the result and the
+    ! arguments back to the callers' storage, then restore the saved frame.
+    subroutine frame_epilogue(pid)
+        integer, intent(in) :: pid
+        integer :: i, m, pc
+        if (.not. procs(pid)%is_sub) then
+            if (procs(pid)%rty == TY_DT) then
+                do m = 1, dtypes(procs(pid)%rdt)%nleaf
+                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0) then
+                        pc = emit(OP_MOVX, procs(pid)%xrl(m), procs(pid)%rl_store(m), &
+                                  bank_of(dtypes(procs(pid)%rdt)%leaves(m)%ty), 0, 0, at_line, at_col)
+                    else
+                        pc = emit(OP_AMOVE, procs(pid)%xrl(m), procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
+                    end if
+                end do
+            else if (procs(pid)%rrank == 0) then
+                pc = emit(OP_MOVX, procs(pid)%xrstore, procs(pid)%rstore, bank_of(procs(pid)%rty), 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%xrstore, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dintent(i) /= INTENT_IN) &
+                    pc = emit(OP_MOVX, procs(pid)%xstore(i), procs(pid)%dstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                              at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+            end if
+        end do
+        pc = emit(OP_FRAME_RESTORE, 0, procs(pid)%frame, 0, 0, 0, at_line, at_col)
+    end subroutine frame_epilogue
+
+    subroutine close_frame(pid)
+        integer, intent(in) :: pid
+        integer :: fid
+        fid = procs(pid)%frame
+        prog%frames(fid)%ihi = prog%ni
+        prog%frames(fid)%rhi = prog%nr
+        prog%frames(fid)%lhi = prog%nl
+        prog%frames(fid)%chi = prog%ncs
+        prog%frames(fid)%ahi = prog%narr
+    end subroutine close_frame
 
     ! Rank of a reference to function pid: an elemental function has the rank
     ! of its array arguments.
@@ -1190,9 +1322,9 @@ contains
             else
                 call pass_present(pid, i)
                 if (procs(pid)%drank(i) == 0) then
-                    pc = emit(mov_op(vals(i)%ty), procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    pc = emit(mov_op(vals(i)%ty), procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 else
-                    pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 end if
             end if
         end do
@@ -1208,18 +1340,18 @@ contains
             do i = 1, dtypes(procs(pid)%rdt)%nleaf
                 t = lookup(last_hidden//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
                 if (syms(t)%rank == 0) then
-                    pc = emit(mov_op(syms(t)%ty), syms(t)%slot, procs(pid)%rl_store(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(mov_op(syms(t)%ty), syms(t)%slot, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
                 else
-                    pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%rl_store(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
                 end if
             end do
             v = val_t(0, TY_DT)
         else if (procs(pid)%rrank == 0) then
             v = temp(procs(pid)%rty)
-            pc = emit(mov_op(v%ty), v%slot, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
+            pc = emit(mov_op(v%ty), v%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
         else
             t = new_temp_array(procs(pid)%rrank, procs(pid)%rty)
-            pc = emit(OP_TAKE, t, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_TAKE, t, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
             v = val_t(t, procs(pid)%rty)
         end if
     end function gen_user_call
@@ -1231,11 +1363,11 @@ contains
         integer :: pc
         type(val_t) :: f
         f = logical_const(.false.)
-        pc = emit(OP_MOVL, procs(pid)%dpres(i), f%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_MOVL, procs(pid)%xpres(i), f%slot, 0, 0, 0, at_line, at_col)
         if (procs(pid)%drank(i) == 0) then
-            pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(procs(pid)%dty(i)), 0, 0, at_line, at_col)
+            pc = emit(OP_UNDEF, 0, procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, at_line, at_col)
         else
-            pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+            pc = emit(OP_AFREE, 0, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
         end if
     end subroutine pass_absent
 
@@ -1245,7 +1377,7 @@ contains
         type(val_t) :: t
         if (.not. procs(pid)%dopt(i)) return
         t = logical_const(.true.)
-        pc = emit(OP_MOVL, procs(pid)%dpres(i), t%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_MOVL, procs(pid)%xpres(i), t%slot, 0, 0, 0, at_line, at_col)
     end subroutine pass_present
 
     ! Actual k is an OPTIONAL dummy of the current procedure, passed on to
@@ -1277,16 +1409,16 @@ contains
         integer, intent(in) :: pid, i, k
         integer :: id, pc, jf, jend
         id = lookup(nodes(k)%name)
-        pc = emit(OP_MOVL, procs(pid)%dpres(i), syms(id)%pres, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_MOVL, procs(pid)%xpres(i), syms(id)%pres, 0, 0, 0, at_line, at_col)
         if (procs(pid)%drank(i) == 0) then
             ! The value and whether it is defined; an absent value is undefined.
-            pc = emit(OP_MOVX, procs(pid)%dstore(i), syms(id)%slot, bank_of(syms(id)%ty), 0, 0, at_line, at_col)
+            pc = emit(OP_MOVX, procs(pid)%xstore(i), syms(id)%slot, bank_of(syms(id)%ty), 0, 0, at_line, at_col)
         else
             jf = emit(OP_JMPF, 0, syms(id)%pres, 0, 0, 0, at_line, at_col)
-            pc = emit(OP_BIND, procs(pid)%dstore(i), syms(id)%arr, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_BIND, procs(pid)%xstore(i), syms(id)%arr, 0, 0, 0, at_line, at_col)
             jend = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
             call patch_target(jf, prog%nc + 1)
-            pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+            pc = emit(OP_AFREE, 0, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
             call patch_target(jend, prog%nc + 1)
         end if
     end subroutine pass_optional
@@ -1338,13 +1470,14 @@ contains
         do e = 1, nedges
             seen = .false.
             p = edges(1, e)
+            if (procs(p)%recursive) cycle
             if (reaches(edges(2, e), p, seen)) then
                 if (edges(2, e) == p) then
                     call die(edges(3, e), edges(4, e), kind_word(p)//' "'//procs(p)%name// &
-                             '" calls itself; recursive procedures are not supported yet', EXIT_SOURCE_ERROR)
+                             '" calls itself, so it must be declared RECURSIVE', EXIT_SOURCE_ERROR)
                 end if
                 call die(edges(3, e), edges(4, e), kind_word(p)//' "'//procs(p)%name//'" calls itself through "'// &
-                         procs(edges(2, e))%name//'"; recursive procedures are not supported yet', EXIT_SOURCE_ERROR)
+                         procs(edges(2, e))%name//'", so it must be declared RECURSIVE', EXIT_SOURCE_ERROR)
             end if
         end do
     end subroutine check_recursion
@@ -1643,6 +1776,11 @@ contains
             ! (only in an impure procedure).
             static_decl = cur_proc == 0 .or. is_param .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0 .or. &
                           nodes(e)%a /= 0
+            if (cur_proc > 0 .and. .not. is_param .and. static_decl) then
+                if (procs(cur_proc)%recursive) &
+                    call error('local variable "'//name//'" of recursive '//kind_word(cur_proc)//' "'// &
+                               procs(cur_proc)%name//'" cannot have an initializer or SAVE yet')
+            end if
             if (in_pure() .and. .not. is_param .and. (nodes(e)%a /= 0 .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0)) &
                 call error('local variable "'//name//'" of '//unit_name()//' cannot have an initializer or SAVE, '// &
                            'which would keep its value between calls')
@@ -3149,21 +3287,21 @@ contains
                 call pass_optional(pid, i, actual(i))
             case (0)
                 if (procs(pid)%drank(i) == 0) then
-                    pc = emit(mov_op(vals(i)%ty), procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    pc = emit(mov_op(vals(i)%ty), procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 else
-                    pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 end if
             case (1)
                 ! A CHARACTER argument is always copied in, since it brings its length.
                 if (procs(pid)%dintent(i) == INTENT_INOUT .or. vals(i)%ty == TY_STR) &
-                    pc = emit(OP_MOVX, procs(pid)%dstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
+                    pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
                 if (procs(pid)%dintent(i) == INTENT_INOUT .or. vals(i)%ty == TY_STR) &
-                    pc = emit(OP_ALOADX, procs(pid)%dstore(i), target(i), idx(i), 0, 0, at_line, at_col)
+                    pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
-                pc = emit(OP_BIND, procs(pid)%dstore(i), target(i), 0, 0, 0, at_line, at_col)
+                pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case default
-                pc = emit(OP_BIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
         end do
         pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
@@ -3176,13 +3314,13 @@ contains
         do i = 1, nd
             select case (how(i))
             case (1)
-                pc = emit(OP_MOVX, target(i), procs(pid)%dstore(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
+                pc = emit(OP_MOVX, target(i), procs(pid)%xstore(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
-                pc = emit(OP_ASTOREX, 0, target(i), idx(i), procs(pid)%dstore(i), 0, at_line, at_col)
+                pc = emit(OP_ASTOREX, 0, target(i), idx(i), procs(pid)%xstore(i), 0, at_line, at_col)
             case (3)
-                pc = emit(OP_UNBIND, procs(pid)%dstore(i), target(i), 0, 0, 0, at_line, at_col)
+                pc = emit(OP_UNBIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case (4)
-                pc = emit(OP_UNBIND, procs(pid)%dstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                pc = emit(OP_UNBIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 call emit_section(target(i), ss(i))
                 pc = emit(OP_SEC_SETX, 0, vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select

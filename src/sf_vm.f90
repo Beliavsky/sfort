@@ -93,6 +93,20 @@ module sf_vm
     integer, allocatable :: call_stack(:)
     integer :: csp = 0
 
+    ! Saved frames of recursive procedures, and how many activations of each
+    ! frame are in progress.
+    type :: saved_frame_t
+        logical :: saved = .false.
+        integer(i8), allocatable :: iv(:)
+        real(dp), allocatable :: rv(:)
+        logical, allocatable :: lv(:), idf(:), rdf(:), ldf(:), cdf(:)
+        type(string_t), allocatable :: cv(:)
+        type(arr_t), allocatable :: av(:)
+    end type saved_frame_t
+    type(saved_frame_t), allocatable :: fstack(:)
+    integer :: nfs = 0
+    integer, allocatable :: fdepth(:)
+
     ! Bounds given by OP_ADIM for the next OP_ALLOC.
     integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
 
@@ -140,6 +154,11 @@ contains
         call init_arrays(const_eval)
         if (.not. allocated(call_stack)) allocate (call_stack(256))
         csp = 0
+        if (allocated(fdepth)) deallocate (fdepth)
+        allocate (fdepth(max(prog%nframes, 1)))
+        fdepth = 0
+        if (.not. allocated(fstack)) allocate (fstack(64))
+        nfs = 0
         printing = .false.
         reading = .false.
         nprint = 0
@@ -369,13 +388,19 @@ contains
                 call call_intrinsic(c, d, k)
             case (OP_CALL)
                 ! a = entry
-                if (csp == size(call_stack)) call fail('function calls are nested too deeply')
+                if (csp == size(call_stack)) call grow_call_stack()
                 csp = csp + 1
                 call_stack(csp) = pc
                 pc = a - 1
             case (OP_RET)
                 pc = call_stack(csp)
                 csp = csp - 1
+            case (OP_FRAME_SAVE)
+                call frame_save(a)
+            case (OP_FRAME_RESTORE)
+                call frame_restore(a)
+            case (OP_AMOVE)
+                call amove(d, a)
             case (OP_UNDEF)
                 ! a = slot, b = bank: the slot becomes undefined (a local on entry)
                 select case (b)
@@ -1962,6 +1987,113 @@ contains
         arrs(d)%n = n + m
         arrs(d)%ndef = n + m
     end subroutine acon_append
+
+    ! ------------------------------------------------------------ recursion
+    subroutine grow_call_stack()
+        integer, allocatable :: tmp(:)
+        if (size(call_stack) >= 1000000) call fail('procedure calls are nested more than a million deep (endless recursion?)')
+        allocate (tmp(2*size(call_stack)))
+        tmp(1:csp) = call_stack(1:csp)
+        call move_alloc(tmp, call_stack)
+    end subroutine grow_call_stack
+
+    ! On entry to a recursive procedure: if it is already active, save its
+    ! frame and give its arrays fresh, empty entries.
+    subroutine frame_save(f)
+        !GCC$ ATTRIBUTES NOINLINE :: frame_save
+        integer, intent(in) :: f
+        type(saved_frame_t), allocatable :: tmp(:)
+        integer :: k, i
+        if (nfs == size(fstack)) then
+            allocate (tmp(2*nfs))
+            do k = 1, nfs
+                call move_frame(fstack(k), tmp(k))
+            end do
+            call move_alloc(tmp, fstack)
+        end if
+        nfs = nfs + 1
+        fstack(nfs)%saved = fdepth(f) > 0
+        if (fstack(nfs)%saved) then
+            associate (fr => prog%frames(f))
+                fstack(nfs)%iv = ib(fr%ilo:fr%ihi)
+                fstack(nfs)%idf = idf(fr%ilo:fr%ihi)
+                fstack(nfs)%rv = rb(fr%rlo:fr%rhi)
+                fstack(nfs)%rdf = rdf(fr%rlo:fr%rhi)
+                fstack(nfs)%lv = lb(fr%llo:fr%lhi)
+                fstack(nfs)%ldf = ldf(fr%llo:fr%lhi)
+                fstack(nfs)%cv = cb(fr%clo:fr%chi)
+                fstack(nfs)%cdf = cdf(fr%clo:fr%chi)
+                fstack(nfs)%av = arrs(fr%alo:fr%ahi)
+                do i = fr%alo, fr%ahi
+                    call reset_entry(i)
+                end do
+            end associate
+        end if
+        fdepth(f) = fdepth(f) + 1
+    end subroutine frame_save
+
+    ! On return: free the arrays of the finished activation and restore the
+    ! frame saved on entry, if any.
+    subroutine frame_restore(f)
+        !GCC$ ATTRIBUTES NOINLINE :: frame_restore
+        integer, intent(in) :: f
+        integer :: i
+        fdepth(f) = fdepth(f) - 1
+        if (fstack(nfs)%saved) then
+            associate (fr => prog%frames(f))
+                ib(fr%ilo:fr%ihi) = fstack(nfs)%iv
+                idf(fr%ilo:fr%ihi) = fstack(nfs)%idf
+                rb(fr%rlo:fr%rhi) = fstack(nfs)%rv
+                rdf(fr%rlo:fr%rhi) = fstack(nfs)%rdf
+                lb(fr%llo:fr%lhi) = fstack(nfs)%lv
+                ldf(fr%llo:fr%lhi) = fstack(nfs)%ldf
+                cb(fr%clo:fr%chi) = fstack(nfs)%cv
+                cdf(fr%clo:fr%chi) = fstack(nfs)%cdf
+                do i = fr%alo, fr%ahi
+                    if (arrs(i)%alloc) call arr_free(i)
+                end do
+                arrs(fr%alo:fr%ahi) = fstack(nfs)%av
+            end associate
+            deallocate (fstack(nfs)%iv, fstack(nfs)%idf, fstack(nfs)%rv, fstack(nfs)%rdf, fstack(nfs)%lv, &
+                        fstack(nfs)%ldf, fstack(nfs)%cv, fstack(nfs)%cdf, fstack(nfs)%av)
+        end if
+        nfs = nfs - 1
+    end subroutine frame_restore
+
+    subroutine move_frame(a, b)
+        type(saved_frame_t), intent(inout) :: a, b
+        b%saved = a%saved
+        if (allocated(a%iv)) call move_alloc(a%iv, b%iv)
+        if (allocated(a%rv)) call move_alloc(a%rv, b%rv)
+        if (allocated(a%lv)) call move_alloc(a%lv, b%lv)
+        if (allocated(a%cv)) call move_alloc(a%cv, b%cv)
+        if (allocated(a%idf)) call move_alloc(a%idf, b%idf)
+        if (allocated(a%rdf)) call move_alloc(a%rdf, b%rdf)
+        if (allocated(a%ldf)) call move_alloc(a%ldf, b%ldf)
+        if (allocated(a%cdf)) call move_alloc(a%cdf, b%cdf)
+        if (allocated(a%av)) call move_alloc(a%av, b%av)
+    end subroutine move_frame
+
+    ! Array entry i becomes empty (its storage is kept elsewhere).
+    subroutine reset_entry(i)
+        integer, intent(in) :: i
+        nullify (arrs(i)%iv, arrs(i)%rv, arrs(i)%lv, arrs(i)%sv, arrs(i)%def)
+        arrs(i)%alloc = .false.
+        arrs(i)%owner = .true.
+        arrs(i)%tracked = .false.
+        arrs(i)%n = 0
+        arrs(i)%ndef = 0
+        arrs(i)%clen = prog%arrays(i)%clen
+    end subroutine reset_entry
+
+    ! Array entry d takes over entry a (storage, bounds and defined flags);
+    ! a becomes empty.
+    subroutine amove(d, a)
+        integer, intent(in) :: d, a
+        if (arrs(d)%alloc) call arr_free(d)
+        arrs(d) = arrs(a)
+        call reset_entry(a)
+    end subroutine amove
 
     ! ------------------------------------------------------------ input
     subroutine read_op(op, d, a, b, c, k)

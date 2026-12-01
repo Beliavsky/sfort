@@ -107,6 +107,17 @@ which are reported as recursion.
 An elemental function is treated like an elemental intrinsic: in an array
 expression it is called once per element inside the element loop.
 
+A RECURSIVE procedure has a frame: every slot and array created while its
+body is compiled, including storage for its arguments and result that is
+separate from the storage callers use. On entry, if the procedure is already
+active, its frame is saved on a stack (`OP_FRAME_SAVE`) and its arrays get
+empty entries; the arguments are then moved in (arrays by pointer). Before
+returning it moves the result and the INTENT(OUT) and INTENT(INOUT) arguments
+back to the callers' storage and restores the saved frame
+(`OP_FRAME_RESTORE`), so the calling activation finds its locals and
+temporaries unchanged. Procedures that are not recursive keep fixed storage
+and pay nothing for this.
+
 Subroutines use the same storage and calls. For an INTENT(OUT) or
 INTENT(INOUT) argument the actual must be a variable. A scalar variable or
 array element is copied into the dummy (for INOUT) and back after the call,

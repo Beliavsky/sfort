@@ -34,7 +34,7 @@ module sf_ast
                                   DECL_PUBLIC = 64, DECL_OPTIONAL = 128, DECL_LEN_STAR = 256, &
                                   DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048
     ! Function prefix bits (N_FUNCTION ival)
-    integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2
+    integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4
 
     ! Field use by kind:
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.

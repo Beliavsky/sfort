@@ -14,4 +14,4 @@ end module m
 program p
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: function_recurse2.f90:6:13: error: function "f" calls itself through "g"; recursive procedures are not supported yet
+! EXPECT-STDERR: function_recurse2.f90:6:13: error: function "f" calls itself through "g", so it must be declared RECURSIVE

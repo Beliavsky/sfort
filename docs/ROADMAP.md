@@ -49,11 +49,12 @@ Done:
 - PUBLIC and PRIVATE statements and attributes in modules.
 - Impure functions and subroutines; OPTIONAL arguments and PRESENT.
 - Module variables, PROTECTED, and SAVE locals.
+- RECURSIVE procedures, with frames saved and restored on recursive calls.
 
 To do:
 
 - ELEMENTAL subroutines.
-- RECURSIVE procedures (needing frames), internal procedures.
+- Internal procedures; SAVE locals in recursive procedures.
 - A traceback of calls in runtime error messages.
 
 ## Milestone 4: characters (done)

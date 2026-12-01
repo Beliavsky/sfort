@@ -16,6 +16,7 @@ module sf_bytecode
     use sf_format, only: format_t
     implicit none
     private
+    public :: frame_t, new_frame
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
               new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
               BANK_CHAR, MAX_RANK
@@ -65,6 +66,7 @@ module sf_bytecode
         OP_ACON_PAD = 199, OP_SPREAD = 189, OP_CSHIFT = 179, OP_EOSHIFT = 169, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
+        OP_FRAME_SAVE = 214, OP_FRAME_RESTORE = 215, OP_AMOVE = 216, &
         ! CHARACTER
         OP_CMOV = 220, OP_CSET = 221, OP_CINIT = 222, OP_CCAT = 223, OP_CCMP = 224, &
         OP_SUBSTR = 225, OP_CSETSUB = 226, OP_CFUNC = 227, OP_ALEN = 228, OP_ACLEN = 229, &
@@ -113,6 +115,12 @@ module sf_bytecode
         character(:), allocatable :: s
     end type string_t
 
+    ! The frame of a recursive procedure: the slots of each bank and the arrays
+    ! it uses (index ranges lo:hi), saved and restored around a recursive call.
+    type :: frame_t
+        integer :: ilo = 1, ihi = 0, rlo = 1, rhi = 0, llo = 1, lhi = 0, clo = 1, chi = 0, alo = 1, ahi = 0
+    end type frame_t
+
     type :: program_t
         integer :: nc = 0
         integer, allocatable :: op(:), d(:), a(:), b(:), c(:), k(:), line(:), col(:)
@@ -136,6 +144,8 @@ module sf_bytecode
         ! number, and presence slot, for diagnosing use of an absent one.
         integer, allocatable :: opt_bank(:), opt_store(:), opt_pres(:)
         integer :: nopt = 0
+        type(frame_t), allocatable :: frames(:)
+        integer :: nframes = 0
     end type program_t
 
     type(program_t), target :: prog
@@ -190,6 +200,18 @@ contains
             prog%c(pc) = target
         end select
     end subroutine patch_target
+
+    integer function new_frame() result(id)
+        type(frame_t), allocatable :: tmp(:)
+        if (.not. allocated(prog%frames)) allocate (prog%frames(4))
+        if (prog%nframes == size(prog%frames)) then
+            allocate (tmp(2*prog%nframes))
+            tmp(1:prog%nframes) = prog%frames(1:prog%nframes)
+            call move_alloc(tmp, prog%frames)
+        end if
+        prog%nframes = prog%nframes + 1
+        id = prog%nframes
+    end function new_frame
 
     subroutine add_optional(bank, store, pres)
         integer, intent(in) :: bank, store, pres

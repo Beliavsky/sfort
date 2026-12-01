@@ -188,8 +188,10 @@ one may not.
   arrays are passed without copying. An `intent(out)` argument is undefined
   on entry, so reading it before setting it is caught. Passing one variable
   twice when an argument can change it is an error.
-- Procedures can call each other in any order; recursion is reported as an
-  error. A function called in an output list may not itself print, as in
+- Procedures can call each other in any order. A procedure that calls
+  itself, directly or through others, must be declared `recursive`
+  (otherwise this is reported at compile time); recursion may nest up to a
+  million calls deep. A function called in an output list may not itself print, as in
   Fortran (gfortran reports "Recursive I/O not allowed"). In a pure procedure (every function, and `pure` subroutines),
   PRINT, STOP (other than ERROR STOP), assignment to an `intent(in)`
   argument and calls of impure procedures are errors.
@@ -202,8 +204,8 @@ one may not.
   procedure keeps its value between calls.
 - A pure procedure may read module variables but not change them.
 
-Not yet: recursive procedures, elemental subroutines, internal procedures,
-the SAVE statement.
+Not yet: SAVE or initialized locals in recursive procedures, elemental
+subroutines, internal procedures, the SAVE statement.
 
 ### Not yet supported
 

@@ -9,4 +9,4 @@ end module m
 program p
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: subroutine_recursion.f90:6:20: error: subroutine "s" calls itself; recursive procedures are not supported yet
+! EXPECT-STDERR: subroutine_recursion.f90:6:20: error: subroutine "s" calls itself, so it must be declared RECURSIVE
