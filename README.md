@@ -64,6 +64,13 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 - Assignment, block IF / ELSE IF / ELSE, logical IF, counted DO (with any step,
   including zero-trip and negative), DO WHILE, bare DO, named DO constructs,
   EXIT, CYCLE, CONTINUE, STOP and ERROR STOP with codes or messages.
+- Statement labels: labeled DO loops (`do 10 i = 1, n` ... `10 continue`,
+  ending on any statement, loops sharing one terminal statement, and
+  `10 end do`), `go to 10`, computed `go to (10, 20, 30) k`, arithmetic
+  `if (x) 10, 20, 30`, labels on END DO (which continues the loop), END IF,
+  END SELECT and END, and `end=`, `err=` and `eor=` in READ and WRITE. A
+  branch into a DO, IF or SELECT CASE block from outside it is an error, as
+  the standard says.
 - SELECT CASE on INTEGER, CHARACTER or LOGICAL expressions, with values,
   ranges (`lo:hi`, `:hi`, `lo:`), lists, CASE DEFAULT and construct names.
   Case values must be constants, and overlapping cases are reported at
@@ -322,8 +329,8 @@ one may not.
 - A pure procedure may read module variables but not change them.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines, labeled DO loops and other statement labels, procedure
-arguments, generic interfaces.
+subroutines, FORMAT statements, assigned GO TO, procedure arguments,
+generic interfaces.
 
 ### Not yet supported
 

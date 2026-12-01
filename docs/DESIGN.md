@@ -184,6 +184,20 @@ NONE). Variables named in DATA statements are marked SAVE, so they have
 static storage, and DATA then writes their initial values into that storage
 at compile time.
 
+## Statement labels
+
+The parser attaches each label to its statement; a label on END DO, END IF,
+END SELECT or END becomes a labeled CONTINUE at the end of the loop body,
+after the construct, or at the end of the unit, and a labeled DO takes the
+statements up to its terminal one as its body. The compiler records where
+each label is and leaves GO TO jumps to be patched at the end of the program
+unit. Every block (each `gen_block` call: a DO body, an IF arm, a CASE) has
+an id, and a label or branch records the path of block ids around it; a
+branch is allowed only when the label's path is a prefix of the branch's,
+that is, into the same block or an enclosing one. END=, ERR= and EOR= read
+the status into a hidden IOSTAT variable and branch on it; a condition with
+no label still stops the program (`OP_IORAISE`).
+
 ## Constant expressions run on the VM
 
 PARAMETER values, initializers, kind selectors and constant intrinsic arguments

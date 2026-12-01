@@ -96,7 +96,7 @@ module sf_vm
     ! Set by OP_READ_OPTS for the next READ: ADVANCE='NO' and the SIZE= slot.
     logical :: rd_noadv = .false., rd_eor = .false.
     integer :: rd_size = 0, rd_iomsg = 0, wr_iomsg = 0, next_wr_iomsg = 0
-    character(:), allocatable :: rd_gmsg
+    character(:), allocatable :: rd_gmsg, rd_msg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
     ! Return addresses of active function calls. Functions are not recursive,
@@ -432,6 +432,8 @@ contains
                 call unbind_at(d, a)
             case (OP_REBOUND)
                 call rebound(d, k)
+            case (OP_IORAISE)
+                call fail(rd_msg)
             case (OP_ASSIGN_ALLOC)
                 call assign_alloc(d, a)
             case (OP_CDEFINED)
@@ -2675,6 +2677,7 @@ contains
         character(*), intent(in) :: msg
         ! The message for IOMSG=, as gfortran gives it (msg when absent).
         character(*), intent(in), optional :: gmsg
+        rd_msg = msg
         if (present(gmsg)) then
             rd_gmsg = gmsg
         else

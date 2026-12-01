@@ -26,6 +26,10 @@ module sf_parser
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
 
+    ! The label of an END IF or END SELECT just parsed, for a CONTINUE after
+    ! the construct; the label that ended a labeled DO, for loops sharing it.
+    integer :: block_end_label = 0, shared_end = 0
+
 contains
 
     integer function parse_source(src) result(root)
@@ -514,19 +518,111 @@ contains
     end subroutine stray_end
 
     ! Parse statements into parent until a block-ending statement; report which.
-    subroutine parse_block(parent, stop_at)
+    recursive subroutine parse_block(parent, stop_at)
         integer, intent(in) :: parent
         integer, intent(out) :: stop_at
-        integer :: s
+        integer :: s, lbl
         do
             call skip_eos()
             if (tk(0) == T_EOF) call error_here('unexpected end of file')
+            lbl = read_label()
             stop_at = block_end()
-            if (stop_at /= S_NONE) return
+            if (stop_at /= S_NONE) then
+                block_end_label = 0
+                select case (stop_at)
+                case (S_END_DO, S_END, S_END_PROGRAM, S_END_FUNCTION, S_END_SUBROUTINE)
+                    ! Branching to END DO continues the loop; to END, ends the unit.
+                    if (lbl /= 0) call add_stmt(parent, 0, lbl)
+                case (S_END_IF, S_END_SELECT)
+                    block_end_label = lbl
+                case default
+                    if (lbl /= 0) call error_here('a label on this statement is not supported')
+                end select
+                return
+            end if
             s = parse_statement()
-            if (s /= 0) call add_kid(parent, s)
+            call add_stmt(parent, s, lbl)
         end do
     end subroutine parse_block
+
+    ! A statement label at the start of a statement, or 0.
+    integer function read_label() result(lbl)
+        integer :: ios
+        lbl = 0
+        if (tk(0) /= T_INT) return
+        if (tk(1) == T_EOS) call error_here('a statement label must be followed by a statement')
+        call text_int(tx(0), lbl, ios)
+        if (ios /= 0 .or. lbl < 1 .or. lbl > 99999 .or. len(tx(0)) > 5) &
+            call error_here('a statement label must be 1 to 99999, with at most 5 digits')
+        p = p + 1
+    end function read_label
+
+    ! Add statement s (0 for a CONTINUE) with label lbl to parent; after an IF
+    ! or SELECT CASE construct whose END had a label, add a labeled CONTINUE.
+    subroutine add_stmt(parent, s, lbl)
+        integer, intent(in) :: parent, s, lbl
+        integer :: t, c
+        t = s
+        if (t == 0 .and. lbl /= 0) t = new_node(N_CONTINUE, cur_line(), cur_col())
+        if (t == 0) return
+        if (lbl /= 0) nodes(t)%label = lbl
+        call add_kid(parent, t)
+        if ((nodes(t)%kind == N_IF .or. nodes(t)%kind == N_SELECT) .and. block_end_label /= 0) then
+            c = new_node(N_CONTINUE, nodes(t)%line, nodes(t)%col)
+            nodes(c)%label = block_end_label
+            call add_kid(parent, c)
+        end if
+        block_end_label = 0
+    end subroutine add_stmt
+
+    ! The body of DO n ..., up to and including the statement labeled n (or
+    ! "n END DO"); loops may share that statement.
+    recursive subroutine parse_labeled_body(s, target, line, col)
+        integer, intent(in) :: s, target, line, col
+        integer :: lbl, st, b
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call die(line, col, 'no statement has the label '//int_text(target)// &
+                                         ' that ends this DO loop', EXIT_SOURCE_ERROR)
+            lbl = read_label()
+            b = block_end()
+            if (b /= S_NONE) then
+                if (b == S_END_DO .and. lbl == target) then
+                    call add_stmt(s, 0, lbl)
+                    if (is_word(0, 'enddo')) then
+                        p = p + 1
+                    else
+                        p = p + 2
+                    end if
+                    call expect_eos()
+                    return
+                end if
+                call die(line, col, 'no statement has the label '//int_text(target)//' that ends this DO loop', &
+                         EXIT_SOURCE_ERROR)
+            end if
+            shared_end = 0
+            st = parse_statement()
+            call add_stmt(s, st, lbl)
+            if (lbl == target .or. shared_end == target) then
+                shared_end = target
+                return
+            end if
+        end do
+    end subroutine parse_labeled_body
+
+    subroutine text_int(text, v, ios)
+        character(*), intent(in) :: text
+        integer, intent(out) :: v, ios
+        read (text, *, iostat=ios) v
+    end subroutine text_int
+
+    function int_text(v) result(t)
+        integer, intent(in) :: v
+        character(:), allocatable :: t
+        character(12) :: buf
+        write (buf, '(i0)') v
+        t = trim(buf)
+    end function int_text
 
     ! ---------------------------------------------------------------- statements
     integer function parse_statement() result(s)
@@ -669,8 +765,11 @@ contains
             s = parse_interface()
         case ('abstract')
             call error_here('abstract interfaces are not supported yet')
+        case ('goto', 'go')
+            s = parse_goto()
+        case ('assign')
+            call error_here('ASSIGN and assigned GO TO are not supported')
         case ('contains', &
-              'goto', 'go', &
               'forall', 'block', 'associate', 'format', &
               'common', 'equivalence', &
               'nullify', 'namelist', 'entry')
@@ -923,6 +1022,65 @@ contains
         nodes(s)%a = target
         nodes(s)%b = value
     end function parse_assignment
+
+    ! GO TO label, or GO TO (l1, l2, ...) [,] expr.
+    integer function parse_goto() result(s)
+        integer :: e, l
+        s = new_node(N_GOTO, cur_line(), cur_col())
+        if (is_word(0, 'go')) then
+            p = p + 1
+            if (.not. is_word(0, 'to')) call error_here('expected TO after GO')
+        end if
+        p = p + 1
+        if (tk(0) == T_INT) then
+            nodes(s)%ival = label_value()
+        else if (is_op(0, '(')) then
+            nodes(s)%op = 1
+            p = p + 1
+            do
+                l = new_node(N_INT, cur_line(), cur_col())
+                nodes(l)%ival = label_value()
+                call add_kid(s, l)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op(')')
+            if (is_op(0, ',')) p = p + 1
+            e = parse_expr()
+            nodes(s)%a = e
+        else
+            call error_here('assigned GO TO is not supported; expected a label after GO TO'//found())
+        end if
+        call expect_eos()
+    end function parse_goto
+
+    ! END=, ERR= or EOR= label of a READ or WRITE statement s.
+    subroutine add_branch(s)
+        integer, intent(in) :: s
+        integer :: k, b
+        if (nodes(s)%branches == 0) then
+            b = new_node(N_ARGLIST, cur_line(), cur_col())
+            nodes(s)%branches = b
+        end if
+        k = new_node(N_KWARG, cur_line(), cur_col())
+        nodes(k)%name = tx(0)
+        p = p + 2
+        nodes(k)%ival = label_value()
+        do b = 1, nkids(nodes(s)%branches)
+            if (nodes(kid(nodes(s)%branches, b))%name == nodes(k)%name) &
+                call error_here(upper_kw(nodes(k)%name)//'= is given twice')
+        end do
+        call add_kid(nodes(s)%branches, k)
+    end subroutine add_branch
+
+    ! A label in a GO TO, arithmetic IF or END=, ERR=, EOR= specifier.
+    integer function label_value() result(lbl)
+        integer :: ios
+        if (tk(0) /= T_INT) call error_here('expected a statement label'//found())
+        call text_int(tx(0), lbl, ios)
+        if (ios /= 0 .or. lbl < 1 .or. lbl > 99999) call error_here('a statement label must be 1 to 99999')
+        p = p + 1
+    end function label_value
 
     ! INTERFACE, interface bodies (functions and subroutines with only their
     ! specification part), END INTERFACE. Generic interfaces are not supported.
@@ -1617,7 +1775,7 @@ contains
         end do
     end function parse_where
 
-    integer function parse_if() result(s)
+    recursive integer function parse_if() result(s)
         integer :: cond, arm, line, col, stop_at, action
         line = cur_line()
         col = cur_col()
@@ -1625,6 +1783,19 @@ contains
         call expect_op('(')
         cond = parse_expr()
         call expect_op(')')
+        if (tk(0) == T_INT) then
+            ! Arithmetic IF: IF (e) negative, zero, positive.
+            s = new_node(N_ARITH_IF, line, col)
+            nodes(s)%a = cond
+            do arm = 1, 3
+                action = new_node(N_INT, cur_line(), cur_col())
+                nodes(action)%ival = label_value()
+                call add_kid(s, action)
+                if (arm < 3) call expect_op(',')
+            end do
+            call expect_eos()
+            return
+        end if
         s = new_node(N_IF, line, col)
         arm = new_node(N_ARM, line, col)
         nodes(arm)%a = cond
@@ -1687,13 +1858,17 @@ contains
         end do
     end function parse_if
 
-    integer function parse_do(cname) result(s)
+    recursive integer function parse_do(cname) result(s)
         character(*), intent(in) :: cname
-        integer :: line, col, var, e, stop_at
+        integer :: line, col, var, e, stop_at, target, ios
         line = cur_line()
         col = cur_col()
         p = p + 1
-        if (tk(0) == T_INT) call error_here('labeled DO loops are not supported yet')
+        target = 0
+        if (tk(0) == T_INT) then
+            call text_int(tx(0), target, ios)
+            p = p + 1
+        end if
         if (is_op(0, ',')) p = p + 1
         if (tk(0) == T_EOS) then
             s = new_node(N_DO_FOREVER, line, col)
@@ -1724,6 +1899,10 @@ contains
         end if
         nodes(s)%name = cname
         call expect_eos()
+        if (target /= 0) then
+            call parse_labeled_body(s, target, line, col)
+            return
+        end if
         call parse_block(s, stop_at)
         if (stop_at == S_END_PROGRAM) call stray_end(stop_at, 'DO', line, col)
         if (stop_at /= S_END_DO) call stray_end(stop_at)
@@ -1827,8 +2006,7 @@ contains
                     v = parse_expr()
                     nodes(s)%op = v
                 case ('end', 'err', 'eor')
-                    call error_here(upper_kw(tx(0))//'= needs a statement label, which is not supported; '// &
-                                    'use IOSTAT= instead')
+                    call add_branch(s)
                 case default
                     call error_here(upper_kw(tx(0))//'= is not supported yet in READ')
                 end select
@@ -1901,7 +2079,7 @@ contains
                     v = parse_expr()
                     nodes(s)%op = v
                 case ('err')
-                    call error_here('ERR= needs a statement label, which is not supported; use IOSTAT= instead')
+                    call add_branch(s)
                 case default
                     call error_here(upper_kw(tx(0))//'= is not supported yet in WRITE')
                 end select

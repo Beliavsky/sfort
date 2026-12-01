@@ -239,6 +239,18 @@ module sf_compiler
     integer :: cur_proc = 0, unit_scope = 0
     ! The scope of the external procedures, the parent of every program unit's.
     integer :: ext_scope = 0
+
+    ! Statement labels of the program unit being compiled, and GO TOs waiting
+    ! for them. path is the nesting of blocks (gen_block calls) where the
+    ! label or branch is: a branch may go only to its own block or an
+    ! enclosing one.
+    type :: label_t
+        integer :: num = 0, pc = 0, depth = 0, line = 0, col = 0
+        integer, allocatable :: path(:)
+    end type label_t
+    type(label_t), allocatable :: labels(:), branches(:)
+    integer :: nlabels = 0, nbranches = 0
+    integer :: blk_stack(512), blk_depth = 0, blk_count = 0
     ! Calls between functions: caller, callee and the source position.
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
@@ -336,6 +348,7 @@ contains
         cur_scope = push_scope(ext_scope)
         unit_scope = cur_scope
         cur_proc = 0
+        call begin_labels()
         in_spec = .true.
         seen_decl = .false.
         do i = 1, nkids(root)
@@ -376,6 +389,7 @@ contains
         if (in_spec) call declare_internals(root, msc)
         call locate(root)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+        call resolve_labels()
         call compile_internals(root)
         cur_scope = msc
         unit_scope = msc
@@ -1179,6 +1193,7 @@ contains
         logical :: in_spec
         f = procs(pid)%node
         cur_proc = pid
+        call begin_labels()
         procs(pid)%entry = prog%nc + 1
         do i = 1, procs(pid)%npending
             call patch_target(procs(pid)%pending(i), procs(pid)%entry)
@@ -1288,6 +1303,7 @@ contains
         call locate(f)
         call emit_return()
         if (procs(pid)%recursive) call close_frame(pid)
+        call resolve_labels()
         call compile_internals(f)
         cur_proc = 0
         cur_scope = procs(pid)%scope
@@ -2857,9 +2873,12 @@ contains
         integer, intent(in) :: s
         integer :: id
         call locate(s)
+        if (nodes(s)%label /= 0) call define_label(s)
         call canon_tree(s)
         call grow_prep()
         select case (nodes(s)%kind)
+        case (N_GOTO, N_ARITH_IF)
+            call gen_goto(s)
         case (N_ASSIGN)
             call gen_assign(s)
         case (N_IF)
@@ -2931,10 +2950,172 @@ contains
     recursive subroutine gen_block(parent)
         integer, intent(in) :: parent
         integer :: i
+        if (blk_depth == size(blk_stack)) call error('blocks are nested too deeply')
+        blk_count = blk_count + 1
+        blk_depth = blk_depth + 1
+        blk_stack(blk_depth) = blk_count
         do i = 1, nkids(parent)
             call gen_stmt(kid(parent, i))
         end do
+        blk_depth = blk_depth - 1
     end subroutine gen_block
+
+    ! ------------------------------------------------------------ statement labels
+    subroutine begin_labels()
+        if (.not. allocated(labels)) allocate (labels(16), branches(16))
+        nlabels = 0
+        nbranches = 0
+        blk_depth = 0
+    end subroutine begin_labels
+
+    subroutine define_label(s)
+        integer, intent(in) :: s
+        integer :: i
+        type(label_t), allocatable :: tmp(:)
+        do i = 1, nlabels
+            if (labels(i)%num == nodes(s)%label) &
+                call error_at(s, 'label '//int_str(int(nodes(s)%label, i8))//' is defined twice')
+        end do
+        if (nlabels == size(labels)) then
+            allocate (tmp(2*nlabels))
+            tmp(1:nlabels) = labels(1:nlabels)
+            call move_alloc(tmp, labels)
+        end if
+        nlabels = nlabels + 1
+        labels(nlabels) = here(nodes(s)%label, prog%nc + 1, s)
+    end subroutine define_label
+
+    function here(num, pc, n) result(l)
+        integer, intent(in) :: num, pc, n
+        type(label_t) :: l
+        l%num = num
+        l%pc = pc
+        l%depth = blk_depth
+        l%path = blk_stack(1:blk_depth)
+        l%line = nodes(n)%line
+        l%col = nodes(n)%col
+    end function here
+
+    ! The jump instruction at pc goes to label num (patched when the unit ends).
+    subroutine branch_to(num, pc, n)
+        integer, intent(in) :: num, pc, n
+        type(label_t), allocatable :: tmp(:)
+        if (nbranches == size(branches)) then
+            allocate (tmp(2*nbranches))
+            tmp(1:nbranches) = branches(1:nbranches)
+            call move_alloc(tmp, branches)
+        end if
+        nbranches = nbranches + 1
+        branches(nbranches) = here(num, pc, n)
+    end subroutine branch_to
+
+    subroutine resolve_labels()
+        integer :: b, i, j
+        do b = 1, nbranches
+            j = 0
+            do i = 1, nlabels
+                if (labels(i)%num == branches(b)%num) j = i
+            end do
+            if (j == 0) call die(branches(b)%line, branches(b)%col, 'no statement has the label '// &
+                                 int_str(int(branches(b)%num, i8)), EXIT_SOURCE_ERROR)
+            if (labels(j)%depth > branches(b)%depth) call into_block()
+            if (any(labels(j)%path(1:labels(j)%depth) /= branches(b)%path(1:labels(j)%depth))) call into_block()
+            call patch_target(branches(b)%pc, labels(j)%pc)
+        end do
+        nlabels = 0
+        nbranches = 0
+    contains
+        subroutine into_block()
+            call die(branches(b)%line, branches(b)%col, 'the branch to label '//int_str(int(branches(b)%num, i8))// &
+                     ' goes into a DO, IF or SELECT CASE block from outside it', EXIT_SOURCE_ERROR)
+        end subroutine into_block
+    end subroutine resolve_labels
+
+    ! GO TO, computed GO TO and arithmetic IF.
+    recursive subroutine gen_goto(s)
+        integer, intent(in) :: s
+        integer :: pc, i
+        type(val_t) :: v, c, z
+        call locate(s)
+        if (nodes(s)%kind == N_ARITH_IF) then
+            if (rank_of(nodes(s)%a) > 0) call error_at(nodes(s)%a, 'the expression of an arithmetic IF must be a scalar')
+            v = gen_expr(nodes(s)%a)
+            if (.not. (is_int(v%ty) .or. is_real(v%ty))) &
+                call error_at(nodes(s)%a, 'the expression of an arithmetic IF must be INTEGER or REAL')
+            call locate(s)
+            z = convert(constant_int(0_i8, TY_I4), v%ty)
+            c = temp(TY_L)
+            pc = emit(compare_op(OP_LT, is_int(v%ty)), c%slot, v%slot, z%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+            call branch_to(int(nodes(kid(s, 1))%ival), pc, s)
+            pc = emit(compare_op(OP_EQ, is_int(v%ty)), c%slot, v%slot, z%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+            call branch_to(int(nodes(kid(s, 2))%ival), pc, s)
+            pc = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call branch_to(int(nodes(kid(s, 3))%ival), pc, s)
+            return
+        end if
+        if (nodes(s)%op == 0) then
+            pc = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call branch_to(int(nodes(s)%ival), pc, s)
+            return
+        end if
+        ! Computed GO TO: the k-th label, or the next statement if k is out of range.
+        if (rank_of(nodes(s)%a) > 0) call error_at(nodes(s)%a, 'the expression of a computed GO TO must be a scalar')
+        v = gen_expr(nodes(s)%a)
+        if (.not. is_int(v%ty)) call error_at(nodes(s)%a, 'the expression of a computed GO TO must be INTEGER')
+        call locate(s)
+        c = temp(TY_L)
+        do i = 1, nkids(s)
+            z = convert(constant_int(int(i, i8), TY_I8), v%ty)
+            pc = emit(OP_IEQ, c%slot, v%slot, z%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+            call branch_to(int(nodes(kid(s, i))%ival), pc, s)
+        end do
+    end subroutine gen_goto
+
+    ! After a READ or WRITE with END=, ERR= or EOR=: branch on the status in
+    ! slot ios. Without IOSTAT= (user is false), a condition with no label
+    ! stops the program as it would have.
+    subroutine gen_io_branches(s, ios, user, reading)
+        integer, intent(in) :: s, ios
+        logical, intent(in) :: user, reading
+        integer :: lend, lerr, leor, i, pc, j
+        type(val_t) :: c, z
+        lend = 0
+        lerr = 0
+        leor = 0
+        do i = 1, nkids(nodes(s)%branches)
+            select case (nodes(kid(nodes(s)%branches, i))%name)
+            case ('end'); lend = int(nodes(kid(nodes(s)%branches, i))%ival)
+            case ('err'); lerr = int(nodes(kid(nodes(s)%branches, i))%ival)
+            case default; leor = int(nodes(kid(nodes(s)%branches, i))%ival)
+            end select
+        end do
+        if (leor /= 0) then
+            if (nodes(s)%d == 0) call error_at(s, 'EOR= needs ADVANCE="NO"')
+        end if
+        c = temp(TY_L)
+        call test(OP_IEQ, -1_i8, lend)
+        call test(OP_IEQ, -2_i8, leor)
+        call test(OP_IGT, 0_i8, lerr)
+    contains
+        subroutine test(op, value, lbl)
+            integer, intent(in) :: op, lbl
+            integer(i8), intent(in) :: value
+            if (lbl == 0 .and. (user .or. .not. reading)) return
+            z = constant_int(value, TY_I4)
+            pc = emit(op, c%slot, ios, z%slot, 0, 0, at_line, at_col)
+            if (lbl /= 0) then
+                pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+                call branch_to(lbl, pc, s)
+            else
+                j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+                pc = emit(OP_IORAISE, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(j, prog%nc + 1)
+            end if
+        end subroutine test
+    end subroutine gen_io_branches
 
     recursive subroutine gen_assign(s)
         integer, intent(in) :: s
@@ -5165,6 +5346,7 @@ contains
         end if
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
+        if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
         if (nodes(s)%d /= 0) then
             call locate(nodes(s)%d)
             if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
@@ -5192,6 +5374,7 @@ contains
         else
             pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
         end if
+        if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .false.)
     end subroutine gen_print
 
     recursive subroutine gen_read(s)
@@ -5246,6 +5429,8 @@ contains
         end if
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
+        ! Branch labels need the status, in a hidden variable without IOSTAT=.
+        if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
         noadv = 0
         if (nodes(s)%d /= 0) then
             call locate(nodes(s)%d)
@@ -5271,6 +5456,7 @@ contains
         call read_items(s)
         call locate(s)
         pc = emit(OP_READ_END, 0, 0, 0, 0, 0, at_line, at_col)
+        if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .true.)
     end subroutine gen_read
 
     ! A unit or similar value that is a constant: a literal or a named constant.
