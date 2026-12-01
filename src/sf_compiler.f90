@@ -36,7 +36,8 @@ module sf_compiler
     private
     public :: compile_program
 
-    integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6
+    integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
+                          TY_DT = 7
 
     type :: val_t
         integer :: slot = 0, ty = TY_NONE
@@ -60,6 +61,9 @@ module sf_compiler
         ! A CHARACTER scalar of deferred length (len=:), which takes the length
         ! of each value assigned; otherwise values are padded or truncated.
         logical :: cdeferred = .false.
+        ! A variable of derived type dt (ty = TY_DT), or the name of a type.
+        integer :: dt = 0
+        logical :: is_type = .false.
         ! In a module: access given by an attribute (1 public, 2 private,
         ! 0 none), and the result once the module is complete.
         integer :: access = 0
@@ -85,6 +89,15 @@ module sf_compiler
         logical, allocatable :: dopt(:)
         integer, allocatable :: dpres(:)
         integer :: rty = 0, rrank = 0, rstore = 0, rshape = 0
+        ! Dummies as declared (a derived-type dummy is expanded above into one
+        ! dummy per leaf): names, types (0 or a derived type), ranks, intents,
+        ! and the first expanded dummy of each.
+        integer :: ono = 0
+        type(name_t), allocatable :: oname(:)
+        integer, allocatable :: odt(:), orank(:), ointent(:), ofirst(:)
+        ! A derived-type result: its type and the storage of its leaves.
+        integer :: rdt = 0
+        integer, allocatable :: rl_store(:)
         ! A CHARACTER result: deferred length, or a length expression
         ! evaluated on entry (0 when the length is constant).
         logical :: rcdeferred = .false.
@@ -95,6 +108,39 @@ module sf_compiler
         integer, allocatable :: pending(:)
         integer :: npending = 0
     end type proc_t
+
+    ! A leaf of a derived type: an intrinsic-type component, with nested
+    ! types expanded; its dimensions are its own followed by those of the
+    ! enclosing components.
+    type :: leaf_t
+        character(:), allocatable :: path
+        integer :: ty = 0, clen = -1, rank = 0
+        integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
+        ! A constant slot with the default value, or 0.
+        integer :: init_slot = 0
+    end type leaf_t
+
+    type :: comp_t
+        character(:), allocatable :: name
+        integer :: ty = 0, dt = 0, rank = 0, leaf0 = 0, nleaf = 0
+        integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
+    end type comp_t
+
+    type :: dtype_t
+        character(:), allocatable :: name
+        type(comp_t), allocatable :: comps(:)
+        type(leaf_t), allocatable :: leaves(:)
+        integer :: ncomp = 0, nleaf = 0
+    end type dtype_t
+
+    ! A designator of derived type or of a leaf: the hidden variable's path,
+    ! and per level (variable, component, component, ...) the node with its
+    ! subscripts (0 for none) and its rank.
+    type :: sref_t
+        character(:), allocatable :: path
+        integer :: dt = 0, nlev = 0, base = 0, leaf_ty = 0, substring = 0
+        integer :: lev_node(16) = 0, lev_rank(16) = 0
+    end type sref_t
 
     type :: module_t
         character(:), allocatable :: name
@@ -159,6 +205,12 @@ module sf_compiler
     integer :: env_scope = 0
     ! Compiling the specification part of a module.
     logical :: in_module = .false.
+    type(dtype_t), allocatable :: dtypes(:)
+    integer :: ndtypes = 0
+    ! Hidden variables (structure temporaries, constants) and the last
+    ! structure function result fetched.
+    integer :: nhidden = 0
+    character(:), allocatable :: last_hidden
     ! Length of the CHARACTER entities of the declaration being processed:
     ! a constant (>= 0), or -1 (deferred, assumed or computed on entry).
     integer :: decl_clen = 1
@@ -234,6 +286,10 @@ contains
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 seen_decl = .true.
                 call declare(s)
+            case (N_TYPEDEF)
+                if (.not. in_spec) call error('type definitions must come before executable statements')
+                seen_decl = .true.
+                call compile_typedef(s)
             case default
                 in_spec = .false.
                 call gen_stmt(s)
@@ -285,6 +341,9 @@ contains
                 if (seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 scopes(sc)%implicit_none = .true.
                 seen_decl = .true.
+            case (N_TYPEDEF)
+                seen_decl = .true.
+                call compile_typedef(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) == 0) &
                     call error('module variables are not supported yet; a module may declare PARAMETER constants')
@@ -418,7 +477,8 @@ contains
         s0 = syms(id)
         old = find_in_scope(cur_scope, local)
         if (old > 0) then
-            if (syms(old)%proc == s0%proc .and. syms(old)%slot == s0%slot .and. syms(old)%arr == s0%arr) return
+            if (syms(old)%proc == s0%proc .and. syms(old)%slot == s0%slot .and. syms(old)%arr == s0%arr .and. &
+                syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type)) return
             call error('"'//local//'" is already declared')
         end if
         nid = add_symbol(local, s0%ty, s0%slot, s0%is_param)
@@ -426,6 +486,8 @@ contains
         syms(nid)%arr = s0%arr
         syms(nid)%is_alloc = s0%is_alloc
         syms(nid)%proc = s0%proc
+        syms(nid)%dt = s0%dt
+        syms(nid)%is_type = s0%is_type
     end subroutine import_symbol
 
     ! The intrinsic module ISO_FORTRAN_ENV, created on first use.
@@ -458,6 +520,11 @@ contains
         is_dummy_or_result = .false.
         if (cur_proc == 0) return
         if (.not. procs(cur_proc)%is_sub .and. name == procs(cur_proc)%rname) is_dummy_or_result = .true.
+        if (allocated(procs(cur_proc)%oname)) then
+            do j = 1, procs(cur_proc)%ono
+                if (name == procs(cur_proc)%oname(j)%s) is_dummy_or_result = .true.
+            end do
+        end if
         do j = 1, procs(cur_proc)%nd
             if (name == procs(cur_proc)%dname(j)%s) is_dummy_or_result = .true.
         end do
@@ -471,6 +538,8 @@ contains
         integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
+        integer :: sdt
+        integer, allocatable :: ddt(:)
         type(proc_t), allocatable :: tmp(:)
         call locate(f)
         fname = nodes(f)%name
@@ -498,7 +567,8 @@ contains
         procs(pid)%dintent = 0
         procs(pid)%dopt = .false.
         procs(pid)%dpres = 0
-        allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd))
+        allocate (procs(pid)%pending(16), dlo(MAX_RANK, nd), ddt(nd))
+        ddt = 0
         procs(pid)%dty = TY_NONE
         procs(pid)%drank = 0
         dlo = 1
@@ -541,7 +611,13 @@ contains
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
             call locate(s)
-            ty = base_type(nodes(s)%op, nodes(s)%a)
+            sdt = 0
+            if (nodes(s)%op == BASE_DERIVED) then
+                sdt = find_type(nodes(s)%name)
+                ty = TY_DT
+            else
+                ty = base_type(nodes(s)%op, nodes(s)%a)
+            end if
             do i = 1, nkids(s)
                 e = kid(s, i)
                 call locate(e)
@@ -573,6 +649,9 @@ contains
                     if (nodes(e)%a /= 0) call error('a dummy argument cannot have an initializer')
                     if (procs(pid)%dty(j) /= TY_NONE) call error('"'//nm//'" is already declared')
                     procs(pid)%dty(j) = ty
+                    ddt(j) = sdt
+                    if (sdt /= 0 .and. iand(attrs, DECL_OPTIONAL) /= 0) &
+                        call error('OPTIONAL arguments of derived type are not supported yet')
                     if (shape /= 0) then
                         procs(pid)%drank(j) = nkids(shape)
                         do dm = 1, nkids(shape)
@@ -588,6 +667,8 @@ contains
                     if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
                     if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
                     procs(pid)%rty = ty
+                    procs(pid)%rdt = sdt
+                    if (sdt /= 0 .and. shape /= 0) call error('array results of derived type are not supported yet')
                     if (shape /= 0) then
                         procs(pid)%rrank = nkids(shape)
                         procs(pid)%ralloc = iand(attrs, DECL_ALLOCATABLE) /= 0
@@ -629,7 +710,11 @@ contains
         if (procs(pid)%elemental) then
             if (any(procs(pid)%drank > 0) .or. procs(pid)%rrank > 0) &
                 call error('the arguments and result of ELEMENTAL function "'//fname//'" must be scalars')
+            if (any(ddt > 0) .or. procs(pid)%rdt > 0) &
+                call error('ELEMENTAL procedures with arguments of derived type are not supported yet')
         end if
+        call expand_dummies(pid, ddt, dlo)
+        nd = procs(pid)%nd
         ! Storage for the arguments and the result.
         do j = 1, nd
             ty = procs(pid)%dty(j)
@@ -653,6 +738,14 @@ contains
         ty = procs(pid)%rty
         if (procs(pid)%is_sub) then
             procs(pid)%rstore = 0
+        else if (ty == TY_DT) then
+            ! The result's leaves; arrays are allocated on entry.
+            procs(pid)%rstore = 0
+            allocate (procs(pid)%rl_store(dtypes(procs(pid)%rdt)%nleaf))
+            do j = 1, dtypes(procs(pid)%rdt)%nleaf
+                procs(pid)%rl_store(j) = leaf_storage(procs(pid)%rname//'%'//dtypes(procs(pid)%rdt)%leaves(j)%path, &
+                                                      dtypes(procs(pid)%rdt)%leaves(j))
+            end do
         else if (procs(pid)%rrank == 0) then
             procs(pid)%rstore = new_slot(bank_of(ty), procs(pid)%rname, .false.)
             if (ty == TY_STR .and. .not. procs(pid)%rcdeferred .and. procs(pid)%rlen_node == 0) &
@@ -673,6 +766,138 @@ contains
             call error('dummy array "'//nm//'" must have assumed shape, such as '//nm//'(:)')
         end subroutine assumed_only
     end subroutine declare_function
+
+    ! Replace the dummies of pid by expanded ones: a derived-type dummy
+    ! becomes one dummy per leaf, named p%x. The dummies as declared are kept
+    ! for matching actual arguments.
+    subroutine expand_dummies(pid, ddt, dlo)
+        integer, intent(in) :: pid
+        integer, intent(in) :: ddt(:)
+        integer(i8), intent(inout), allocatable :: dlo(:, :)
+        integer :: no, ne, j, m, k, dt, r
+        type(name_t), allocatable :: nname(:)
+        integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
+        logical, allocatable :: nopt(:)
+        integer(i8), allocatable :: nlo(:, :)
+        no = procs(pid)%nd
+        procs(pid)%ono = no
+        allocate (procs(pid)%oname(no), procs(pid)%odt(no), procs(pid)%orank(no), procs(pid)%ointent(no), &
+                  procs(pid)%ofirst(no))
+        ne = 0
+        do j = 1, no
+            procs(pid)%oname(j)%s = procs(pid)%dname(j)%s
+            procs(pid)%odt(j) = ddt(j)
+            procs(pid)%orank(j) = procs(pid)%drank(j)
+            procs(pid)%ointent(j) = procs(pid)%dintent(j)
+            procs(pid)%ofirst(j) = ne + 1
+            if (ddt(j) == 0) then
+                ne = ne + 1
+            else
+                ne = ne + dtypes(ddt(j))%nleaf
+            end if
+        end do
+        allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne))
+        nlo = 1
+        k = 0
+        do j = 1, no
+            dt = ddt(j)
+            if (dt == 0) then
+                k = k + 1
+                nname(k)%s = procs(pid)%dname(j)%s
+                nty(k) = procs(pid)%dty(j)
+                nrank(k) = procs(pid)%drank(j)
+                nintent(k) = procs(pid)%dintent(j)
+                nopt(k) = procs(pid)%dopt(j)
+                nlo(:, k) = dlo(:, j)
+            else
+                do m = 1, dtypes(dt)%nleaf
+                    k = k + 1
+                    r = dtypes(dt)%leaves(m)%rank
+                    nname(k)%s = procs(pid)%dname(j)%s//'%'//dtypes(dt)%leaves(m)%path
+                    nty(k) = dtypes(dt)%leaves(m)%ty
+                    nrank(k) = r + procs(pid)%drank(j)
+                    if (nrank(k) > MAX_RANK) call error('argument "'//nname(k)%s//'" would have too many dimensions')
+                    nintent(k) = procs(pid)%dintent(j)
+                    nopt(k) = .false.
+                    nlo(1:r, k) = dtypes(dt)%leaves(m)%lo(1:r)
+                    nlo(r + 1:nrank(k), k) = dlo(1:procs(pid)%drank(j), j)
+                end do
+            end if
+        end do
+        npres = 0
+        nstore = 0
+        call move_alloc(nname, procs(pid)%dname)
+        call move_alloc(nty, procs(pid)%dty)
+        call move_alloc(nrank, procs(pid)%drank)
+        call move_alloc(nintent, procs(pid)%dintent)
+        call move_alloc(npres, procs(pid)%dpres)
+        call move_alloc(nstore, procs(pid)%dstore)
+        call move_alloc(nopt, procs(pid)%dopt)
+        call move_alloc(nlo, dlo)
+        procs(pid)%nd = ne
+    end subroutine expand_dummies
+
+    ! Storage for a leaf of a function result: a slot, or an array allocated on entry.
+    integer function leaf_storage(full, lf) result(st)
+        character(*), intent(in) :: full
+        type(leaf_t), intent(in) :: lf
+        if (lf%rank == 0) then
+            if (lf%ty == TY_STR) then
+                st = new_slot(BANK_CHAR, full, .false., sval=repeat(' ', max(lf%clen, 0)))
+            else
+                st = new_slot(bank_of(lf%ty), full, .false.)
+            end if
+        else
+            st = new_array(full, lf%rank)
+            call set_array_type(st, lf%ty)
+            if (lf%ty == TY_STR) prog%arrays(st)%clen = lf%clen
+        end if
+    end function leaf_storage
+
+    ! Matched actual arguments of a call of pid, expanded like its dummies:
+    ! a structure argument gives a reference to each of its leaves.
+    recursive subroutine expand_actuals(n, pid, actual)
+        integer, intent(in) :: n, pid
+        integer, intent(out) :: actual(:)
+        integer :: no, j, m, k, dt
+        integer, allocatable :: oact(:)
+        character(len=63), allocatable :: on(:)
+        type(sref_t) :: sr
+        character(:), allocatable :: what
+        no = procs(pid)%ono
+        allocate (oact(no), on(no))
+        do j = 1, no
+            on(j) = procs(pid)%oname(j)%s
+        end do
+        call match_args(n, on, oact, user=.true.)
+        actual = 0
+        what = trim(merge('subroutine', 'function  ', procs(pid)%is_sub))
+        do j = 1, no
+            if (procs(pid)%odt(j) == 0) then
+                actual(procs(pid)%ofirst(j)) = oact(j)
+                cycle
+            end if
+            k = oact(j)
+            if (k == 0) call error_at(n, what//' "'//procs(pid)%name//'" requires the argument "'// &
+                                      procs(pid)%oname(j)%s//'"')
+            call locate(k)
+            if (.not. is_struct(k, dt)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                                   '" must be '//dt_name(procs(pid)%odt(j)))
+            if (dt /= procs(pid)%odt(j)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                                    '" must be '//dt_name(procs(pid)%odt(j))//', not '//dt_name(dt))
+            if (procs(pid)%ointent(j) == INTENT_IN) then
+                call struct_ref(k, sr)
+            else
+                call struct_ref_var(k, sr)
+            end if
+            if (struct_rank(sr) /= procs(pid)%orank(j)) &
+                call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name//'" must have rank '// &
+                           int_str(int(procs(pid)%orank(j), i8)))
+            do m = 1, dtypes(dt)%nleaf
+                actual(procs(pid)%ofirst(j) + m - 1) = leaf_node(sr, m)
+            end do
+        end do
+    end subroutine expand_actuals
 
     subroutine compile_function(pid)
         integer, intent(in) :: pid
@@ -714,9 +939,19 @@ contains
                 end if
             end if
         end do
+        ! Derived-type dummies: a symbol for the structure, whose leaves are above.
+        do i = 1, procs(pid)%ono
+            if (procs(pid)%odt(i) == 0) cycle
+            id = add_symbol(procs(pid)%oname(i)%s, TY_DT, 0, .false.)
+            syms(id)%dt = procs(pid)%odt(i)
+            syms(id)%rank = procs(pid)%orank(i)
+            syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN
+        end do
         ty = procs(pid)%rty
         if (procs(pid)%is_sub) then
             continue
+        else if (ty == TY_DT) then
+            call declare_result_leaves(pid)
         else if (procs(pid)%rrank == 0) then
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
             syms(id)%cdeferred = procs(pid)%rcdeferred
@@ -742,6 +977,9 @@ contains
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 call declare(s)
+            case (N_TYPEDEF)
+                if (.not. in_spec) call error('type definitions must come before executable statements')
+                call compile_typedef(s)
             case default
                 if (in_spec) call allocate_result(pid)
                 in_spec = .false.
@@ -755,6 +993,37 @@ contains
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
     end subroutine compile_function
+
+    ! Symbols for a derived-type result and its leaves, which become undefined
+    ! (or take their default values) on entry.
+    subroutine declare_result_leaves(pid)
+        integer, intent(in) :: pid
+        integer :: dt, m, id, st, pc
+        type(leaf_t) :: lf
+        character(:), allocatable :: full
+        dt = procs(pid)%rdt
+        id = add_symbol(procs(pid)%rname, TY_DT, 0, .false.)
+        syms(id)%dt = dt
+        do m = 1, dtypes(dt)%nleaf
+            lf = dtypes(dt)%leaves(m)
+            full = procs(pid)%rname//'%'//lf%path
+            st = procs(pid)%rl_store(m)
+            if (lf%rank == 0) then
+                id = add_symbol(full, lf%ty, st, .false.)
+                if (lf%init_slot /= 0) then
+                    pc = emit(mov_op(lf%ty), st, lf%init_slot, 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_UNDEF, 0, st, bank_of(lf%ty), 0, 0, at_line, at_col)
+                end if
+            else
+                id = add_symbol(full, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank
+                syms(id)%arr = st
+                call allocate_constant(st, lf%lo, lf%ext, lf%rank)
+                if (lf%init_slot /= 0) pc = emit(OP_AFILL, 0, st, lf%init_slot, 0, 0, at_line, at_col)
+            end if
+        end do
+    end subroutine declare_result_leaves
 
     ! An explicit-shape array result is allocated on entry, after the
     ! declarations, since its bounds may use the arguments.
@@ -810,7 +1079,7 @@ contains
     subroutine emit_return()
         integer :: pc, msg
         character(:), allocatable :: what
-        if (procs(cur_proc)%is_sub) then
+        if (procs(cur_proc)%is_sub .or. procs(cur_proc)%rty == TY_DT) then
             pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
             return
         end if
@@ -863,10 +1132,7 @@ contains
             call error('"'//fname//'" is not pure, so '//unit_name()//' cannot call it')
         nd = procs(pid)%nd
         allocate (actual(nd), vals(nd), dn(nd), how(nd))
-        do i = 1, nd
-            dn(i) = procs(pid)%dname(i)%s
-        end do
-        call match_args(n, dn, actual, user=.true.)
+        call expand_actuals(n, pid, actual)
         how = 0
         do i = 1, nd
             k = actual(i)
@@ -921,7 +1187,18 @@ contains
             procs(pid)%pending(procs(pid)%npending) = pc
         end if
         call add_edge(cur_proc, pid)
-        if (procs(pid)%rrank == 0) then
+        if (procs(pid)%rty == TY_DT) then
+            last_hidden = hidden_struct(procs(pid)%rdt)
+            do i = 1, dtypes(procs(pid)%rdt)%nleaf
+                t = lookup(last_hidden//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
+                if (syms(t)%rank == 0) then
+                    pc = emit(mov_op(syms(t)%ty), syms(t)%slot, procs(pid)%rl_store(i), 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%rl_store(i), 0, 0, 0, at_line, at_col)
+                end if
+            end do
+            v = val_t(0, TY_DT)
+        else if (procs(pid)%rrank == 0) then
             v = temp(procs(pid)%rty)
             pc = emit(mov_op(v%ty), v%slot, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
         else
@@ -1105,6 +1382,7 @@ contains
         case (TY_R8); s = 'REAL(8)'
         case (TY_L); s = 'LOGICAL'
         case (TY_STR); s = 'CHARACTER'
+        case (TY_DT); s = 'derived type'
         case default; s = 'untyped'
         end select
     end function type_name
@@ -1301,6 +1579,10 @@ contains
         integer :: base, k, ty, i, e, id, slot, shape, pc
         logical :: is_param, is_alloc
         character(:), allocatable :: name
+        if (nodes(s)%op == BASE_DERIVED) then
+            call declare_dt(s)
+            return
+        end if
         base = nodes(s)%op
         select case (base)
         case (BASE_DOUBLE); k = 8
@@ -1649,6 +1931,8 @@ contains
         integer, intent(in) :: s
         integer :: id
         call locate(s)
+        call canon_tree(s)
+        call grow_prep()
         select case (nodes(s)%kind)
         case (N_ASSIGN)
             call gen_assign(s)
@@ -1719,10 +2003,16 @@ contains
 
     recursive subroutine gen_assign(s)
         integer, intent(in) :: s
-        integer :: id, pc, t
+        integer :: id, pc, t, dt
         type(val_t) :: v
+        type(sref_t) :: tr
         t = nodes(s)%a
         call locate(t)
+        if (is_struct(t, dt)) then
+            call struct_ref_var(t, tr)
+            call assign_struct(tr, nodes(s)%b)
+            return
+        end if
         if (nodes(t)%kind == N_SUBSTR .or. nodes(t)%kind == N_CALL) then
             if (nodes(t)%kind == N_SUBSTR .or. is_char_scalar(t)) then
                 v = gen_expr(nodes(s)%b)
@@ -1768,6 +2058,836 @@ contains
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
     end subroutine gen_assign
+
+    ! ------------------------------------------------------------ derived types
+    ! A derived type is flattened into leaves: one per intrinsic-type
+    ! component, with nested types expanded (paths such as "q%x"). A variable
+    ! p of the type is a set of hidden variables named "p%x", "p%q%x", ...;
+    ! an array of the type has one array per leaf, whose first dimensions are
+    ! those of the component and whose last are those of the variable. A
+    ! component reference such as pts(i)%v(j) is rewritten to an ordinary
+    ! reference to the leaf variable, pts%v(j, i), before a statement is
+    ! compiled, so all array and scalar machinery applies to components.
+
+    integer function find_type(name) result(dt)
+        character(*), intent(in) :: name
+        integer :: id
+        id = lookup(name)
+        dt = 0
+        if (id > 0) then
+            if (syms(id)%is_type) dt = syms(id)%dt
+        end if
+        if (dt == 0) call error('"'//name//'" is not a derived type')
+    end function find_type
+
+    function dt_name(dt) result(s)
+        integer, intent(in) :: dt
+        character(:), allocatable :: s
+        s = 'type('//dtypes(dt)%name//')'
+    end function dt_name
+
+    ! Constant bounds of a shape node into lo and ext; deferred (:) when
+    ! allowed. ndef returns the number of deferred dimensions.
+    subroutine constant_shape(shape, name, lo, ext, ndef)
+        integer, intent(in) :: shape
+        character(*), intent(in) :: name
+        integer(i8), intent(out) :: lo(MAX_RANK), ext(MAX_RANK)
+        integer, intent(out) :: ndef
+        integer :: dm, spec
+        integer(i8) :: l, h
+        lo = 1
+        ext = 0
+        ndef = 0
+        do dm = 1, nkids(shape)
+            spec = kid(shape, dm)
+            if (nodes(spec)%kind == N_RANGE) then
+                if (nodes(spec)%ival /= 0) call error_at(spec, 'array "'//name//'" cannot have an implied shape here')
+                if (nodes(spec)%b == 0) then
+                    if (nodes(spec)%a /= 0) call error_at(spec, '"'//name//'" cannot have an assumed shape here')
+                    ndef = ndef + 1
+                    cycle
+                end if
+                l = const_int(nodes(spec)%a)
+                h = const_int(nodes(spec)%b)
+            else
+                l = 1
+                h = const_int(spec)
+            end if
+            lo(dm) = l
+            ext(dm) = max(h - l + 1, 0_i8)
+        end do
+        call locate(shape)
+    end subroutine constant_shape
+
+    subroutine compile_typedef(n)
+        integer, intent(in) :: n
+        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
+        type(dtype_t), allocatable :: tmp(:)
+        character(:), allocatable :: cname
+        call locate(n)
+        if (find_in_scope(cur_scope, nodes(n)%name) > 0) call error('"'//nodes(n)%name//'" is already declared')
+        if (.not. allocated(dtypes)) allocate (dtypes(8))
+        if (ndtypes == size(dtypes)) then
+            allocate (tmp(2*ndtypes))
+            tmp(1:ndtypes) = dtypes(1:ndtypes)
+            call move_alloc(tmp, dtypes)
+        end if
+        ndtypes = ndtypes + 1
+        dt = ndtypes
+        dtypes(dt)%name = nodes(n)%name
+        allocate (dtypes(dt)%comps(8), dtypes(dt)%leaves(16))
+        do i = 1, nkids(n)
+            d = kid(n, i)
+            call locate(d)
+            attrs = int(nodes(d)%ival)
+            if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('ALLOCATABLE components are not supported yet')
+            if (iand(attrs, DECL_PARAMETER) /= 0) call error('a component cannot be a PARAMETER')
+            if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_OPTIONAL) /= 0) &
+                call error('INTENT and OPTIONAL are only for dummy arguments')
+            if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) /= 0) call error('PUBLIC and PRIVATE components are not supported yet')
+            cdt = 0
+            clen = -1
+            if (nodes(d)%op == BASE_DERIVED) then
+                if (nodes(d)%name == nodes(n)%name) &
+                    call error('a type cannot contain a component of its own type (that needs pointers)')
+                cdt = find_type(nodes(d)%name)
+                if (cdt == dt) call error('a type cannot contain a component of its own type')
+                ty = TY_DT
+            else
+                ty = base_type(nodes(d)%op, nodes(d)%a)
+                if (ty == TY_STR) then
+                    if (iand(attrs, DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &
+                        call error('a CHARACTER component must have a constant length')
+                    clen = 1
+                    if (nodes(d)%c /= 0) then
+                        len8 = const_int(nodes(d)%c)
+                        clen = int(max(len8, 0_i8))
+                    end if
+                end if
+            end if
+            do j = 1, nkids(d)
+                e = kid(d, j)
+                call locate(e)
+                cname = nodes(e)%name
+                do k = 1, dtypes(dt)%ncomp
+                    if (dtypes(dt)%comps(k)%name == cname) call error('component "'//cname//'" is declared twice')
+                end do
+                shape = nodes(e)%b
+                if (shape == 0) shape = nodes(d)%b
+                lo = 1
+                ext = 0
+                ndef = 0
+                if (shape /= 0) then
+                    call constant_shape(shape, cname, lo, ext, ndef)
+                    if (ndef > 0) call error('component "'//cname//'" needs constant bounds')
+                end if
+                slot = 0
+                if (nodes(e)%a /= 0) then
+                    if (cdt /= 0) call error('a default value for a derived-type component is not supported yet')
+                    if (rank_of(nodes(e)%a) > 0) call error('the default value of a component must be a scalar')
+                    slot = const_value(nodes(e)%a, ty, cname)
+                    if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, clen)
+                end if
+                call add_component(dt, cname, ty, cdt, nkids_or_zero(shape), lo, ext, clen, slot)
+            end do
+        end do
+        call locate(n)
+        if (dtypes(dt)%nleaf == 0) call error('a type must have at least one component')
+        sid = add_symbol(nodes(n)%name, TY_NONE, 0, .false.)
+        syms(sid)%is_type = .true.
+        syms(sid)%dt = dt
+        if (nodes(n)%ival == 1) syms(sid)%access = 2
+        if (nodes(n)%ival == 2) syms(sid)%access = 1
+    contains
+        integer function nkids_or_zero(sh)
+            integer, intent(in) :: sh
+            nkids_or_zero = 0
+            if (sh /= 0) nkids_or_zero = nkids(sh)
+        end function nkids_or_zero
+    end subroutine compile_typedef
+
+    subroutine add_component(dt, cname, ty, cdt, crank, lo, ext, clen, init_slot)
+        integer, intent(in) :: dt, ty, cdt, crank, clen, init_slot
+        character(*), intent(in) :: cname
+        integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
+        type(comp_t), allocatable :: ctmp(:)
+        type(leaf_t) :: lf
+        integer :: c, m, r
+        if (dtypes(dt)%ncomp == size(dtypes(dt)%comps)) then
+            allocate (ctmp(2*dtypes(dt)%ncomp))
+            ctmp(1:dtypes(dt)%ncomp) = dtypes(dt)%comps(1:dtypes(dt)%ncomp)
+            call move_alloc(ctmp, dtypes(dt)%comps)
+        end if
+        if (crank > MAX_RANK) call error('component "'//cname//'" has too many dimensions')
+        dtypes(dt)%ncomp = dtypes(dt)%ncomp + 1
+        c = dtypes(dt)%ncomp
+        dtypes(dt)%comps(c)%name = cname
+        dtypes(dt)%comps(c)%ty = ty
+        dtypes(dt)%comps(c)%dt = cdt
+        dtypes(dt)%comps(c)%rank = crank
+        dtypes(dt)%comps(c)%lo = lo
+        dtypes(dt)%comps(c)%ext = ext
+        dtypes(dt)%comps(c)%leaf0 = dtypes(dt)%nleaf + 1
+        if (cdt == 0) then
+            lf%path = cname
+            lf%ty = ty
+            lf%clen = clen
+            lf%rank = crank
+            lf%lo = lo
+            lf%ext = ext
+            lf%init_slot = init_slot
+            call push_leaf_def(dt, lf)
+        else
+            do m = 1, dtypes(cdt)%nleaf
+                lf = dtypes(cdt)%leaves(m)
+                r = lf%rank
+                if (r + crank > MAX_RANK) call error('component "'//cname//'" has too many dimensions')
+                lf%path = cname//'%'//dtypes(cdt)%leaves(m)%path
+                lf%lo(r + 1:r + crank) = lo(1:crank)
+                lf%ext(r + 1:r + crank) = ext(1:crank)
+                lf%rank = r + crank
+                call push_leaf_def(dt, lf)
+            end do
+        end if
+        dtypes(dt)%comps(c)%nleaf = dtypes(dt)%nleaf - dtypes(dt)%comps(c)%leaf0 + 1
+    end subroutine add_component
+
+    subroutine push_leaf_def(dt, lf)
+        integer, intent(in) :: dt
+        type(leaf_t), intent(in) :: lf
+        type(leaf_t), allocatable :: ltmp(:)
+        if (dtypes(dt)%nleaf == size(dtypes(dt)%leaves)) then
+            allocate (ltmp(2*dtypes(dt)%nleaf))
+            ltmp(1:dtypes(dt)%nleaf) = dtypes(dt)%leaves(1:dtypes(dt)%nleaf)
+            call move_alloc(ltmp, dtypes(dt)%leaves)
+        end if
+        dtypes(dt)%nleaf = dtypes(dt)%nleaf + 1
+        dtypes(dt)%leaves(dtypes(dt)%nleaf) = lf
+    end subroutine push_leaf_def
+
+    ! TYPE(t) declarations of variables.
+    subroutine declare_dt(s)
+        integer, intent(in) :: s
+        integer :: dt, i, e, shape, attrs
+        character(:), allocatable :: name
+        call locate(s)
+        dt = find_type(nodes(s)%name)
+        attrs = int(nodes(s)%ival)
+        if (iand(attrs, DECL_PARAMETER) /= 0) call error('PARAMETERs of derived type are not supported yet')
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            call locate(e)
+            name = nodes(e)%name
+            if (is_dummy_or_result(name)) cycle
+            if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
+                call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
+            if (find_in_scope(cur_scope, name) > 0) call error('"'//name//'" is already declared')
+            if (nodes(e)%a /= 0) call error('initializing a derived-type variable in its declaration is '// &
+                                            'not supported yet; assign it in the executable part')
+            shape = nodes(e)%b
+            if (shape == 0) shape = nodes(s)%b
+            call declare_dt_var(name, dt, shape, iand(attrs, DECL_ALLOCATABLE) /= 0)
+            call set_access(name, attrs)
+        end do
+    end subroutine declare_dt
+
+    ! A variable of type dt: its symbol and one hidden variable per leaf.
+    subroutine declare_dt_var(name, dt, shape, is_alloc)
+        character(*), intent(in) :: name
+        integer, intent(in) :: dt, shape
+        logical, intent(in) :: is_alloc
+        integer :: r, ndef, id, m
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK)
+        r = 0
+        lo = 1
+        ext = 0
+        ndef = 0
+        if (shape /= 0) then
+            r = nkids(shape)
+            call constant_shape(shape, name, lo, ext, ndef)
+            if (is_alloc .and. ndef /= r) call error('ALLOCATABLE array "'//name//'" must have a deferred shape, such as (:)')
+            if (.not. is_alloc .and. ndef > 0) call error('array "'//name//'" with a deferred shape (:) must be ALLOCATABLE')
+        else if (is_alloc) then
+            call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
+        end if
+        id = add_symbol(name, TY_DT, 0, .false.)
+        syms(id)%dt = dt
+        syms(id)%rank = r
+        syms(id)%is_alloc = is_alloc
+        do m = 1, dtypes(dt)%nleaf
+            call make_leaf(name//'%'//dtypes(dt)%leaves(m)%path, dtypes(dt)%leaves(m), r, lo, ext, is_alloc)
+        end do
+    end subroutine declare_dt_var
+
+    ! The hidden variable for leaf lf of a variable of rank r with bounds
+    ! olo, oext. Default values are set at startup (or on entry, in a procedure).
+    subroutine make_leaf(full, lf, r, olo, oext, is_alloc)
+        character(*), intent(in) :: full
+        type(leaf_t), intent(in) :: lf
+        integer, intent(in) :: r
+        integer(i8), intent(in) :: olo(MAX_RANK), oext(MAX_RANK)
+        logical, intent(in) :: is_alloc
+        integer :: total, slot, arr, id, pc
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), n
+        total = lf%rank + r
+        if (total > MAX_RANK) call error('"'//full//'" would have more than 15 dimensions')
+        if (total == 0) then
+            if (lf%ty == TY_STR) then
+                slot = new_slot(BANK_CHAR, full, .false., sval=repeat(' ', max(lf%clen, 0)))
+            else
+                slot = new_slot(bank_of(lf%ty), full, .false.)
+            end if
+            if (lf%init_slot /= 0) then
+                if (cur_proc == 0) then
+                    call copy_initial(slot, lf%init_slot, lf%ty)
+                else
+                    pc = emit(mov_op(lf%ty), slot, lf%init_slot, 0, 0, 0, at_line, at_col)
+                end if
+            else if (cur_proc > 0) then
+                pc = emit(OP_UNDEF, 0, slot, bank_of(lf%ty), 0, 0, at_line, at_col)
+            end if
+            id = add_symbol(full, lf%ty, slot, .false.)
+            return
+        end if
+        lo(1:lf%rank) = lf%lo(1:lf%rank)
+        ext(1:lf%rank) = lf%ext(1:lf%rank)
+        lo(lf%rank + 1:total) = olo(1:r)
+        ext(lf%rank + 1:total) = oext(1:r)
+        arr = new_array(full, total)
+        call set_array_type(arr, lf%ty)
+        if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
+        if (is_alloc) then
+            prog%arrays(arr)%is_allocatable = .true.
+            if (cur_proc > 0) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        else if (cur_proc == 0) then
+            prog%arrays(arr)%is_static = .true.
+            prog%arrays(arr)%lo(1:total) = lo(1:total)
+            prog%arrays(arr)%ext(1:total) = ext(1:total)
+            if (lf%init_slot /= 0) then
+                n = product(ext(1:total))
+                prog%arrays(arr)%has_init = .true.
+                select case (bank_of(lf%ty))
+                case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), 1, int(n))
+                case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), 1, int(n))
+                case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), 1, int(n))
+                case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), 1, int(n))
+                end select
+            end if
+        else
+            call allocate_constant(arr, lo, ext, total)
+            if (lf%init_slot /= 0) pc = emit(OP_AFILL, 0, arr, lf%init_slot, 0, 0, at_line, at_col)
+        end if
+        id = add_symbol(full, lf%ty, 0, .false.)
+        syms(id)%rank = total
+        syms(id)%arr = arr
+        syms(id)%is_alloc = is_alloc
+    end subroutine make_leaf
+
+    subroutine copy_initial(slot, from, ty)
+        integer, intent(in) :: slot, from, ty
+        select case (bank_of(ty))
+        case (BANK_INT); prog%iinit(slot) = prog%iinit(from); prog%idef(slot) = .true.
+        case (BANK_REAL); prog%rinit(slot) = prog%rinit(from); prog%rdef(slot) = .true.
+        case (BANK_CHAR); prog%cinit(slot)%s = prog%cinit(from)%s; prog%cdef(slot) = .true.
+        case default; prog%linit(slot) = prog%linit(from); prog%ldef(slot) = .true.
+        end select
+    end subroutine copy_initial
+
+    ! Allocate array arr with constant bounds, at this point in the code.
+    subroutine allocate_constant(arr, lo, ext, r)
+        integer, intent(in) :: arr, r
+        integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
+        integer :: dm, pc
+        type(val_t) :: l, h
+        pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        do dm = 1, r
+            l = constant_int(lo(dm), TY_I8)
+            h = constant_int(lo(dm) + ext(dm) - 1, TY_I8)
+            pc = emit(OP_ADIM, 0, dm, l%slot, h%slot, 0, at_line, at_col)
+        end do
+        pc = emit(OP_ALLOC, 0, arr, 0, 0, 0, at_line, at_col)
+    end subroutine allocate_constant
+
+    ! ------------------------------------------------------------ derived types: references
+    ! Resolve designator n (a variable of derived type, an element of one, or
+    ! a component reference) into sr. On return sr%dt is the type when the
+    ! designator is a structure, or 0 when it is a leaf (sr%leaf_ty etc.).
+    recursive subroutine resolve(n, sr, found)
+        integer, intent(in) :: n
+        type(sref_t), intent(out) :: sr
+        logical, intent(out) :: found
+        integer :: id, c, dt, k
+        type(sref_t) :: parent
+        logical :: pfound
+        found = .false.
+        sr%dt = 0
+        select case (nodes(n)%kind)
+        case (N_NAME, N_CALL)
+            id = lookup(nodes(n)%name)
+            if (id == 0) return
+            if (syms(id)%ty /= TY_DT .or. syms(id)%proc > 0) return
+            found = .true.
+            sr%dt = syms(id)%dt
+            sr%path = nodes(n)%name
+            sr%nlev = 1
+            sr%lev_rank(1) = syms(id)%rank
+            sr%lev_node(1) = 0
+            if (nodes(n)%kind == N_CALL) sr%lev_node(1) = n
+            sr%base = id
+        case (N_COMPONENT)
+            call resolve(nodes(n)%a, parent, pfound)
+            if (.not. pfound .or. parent%dt == 0) &
+                call error_at(n, 'only a variable of derived type has components, such as "%'//nodes(n)%name//'"')
+            dt = parent%dt
+            c = 0
+            do k = 1, dtypes(dt)%ncomp
+                if (dtypes(dt)%comps(k)%name == nodes(n)%name) c = k
+            end do
+            if (c == 0) call error_at(n, dt_name(dt)//' has no component "'//nodes(n)%name//'"')
+            sr = parent
+            found = .true.
+            if (sr%nlev == size(sr%lev_node)) call error_at(n, 'components are nested too deeply')
+            sr%nlev = sr%nlev + 1
+            sr%path = sr%path//'%'//nodes(n)%name
+            sr%lev_rank(sr%nlev) = dtypes(dt)%comps(c)%rank
+            sr%lev_node(sr%nlev) = 0
+            if (nkids(n) > 0) sr%lev_node(sr%nlev) = n
+            sr%dt = dtypes(dt)%comps(c)%dt
+            sr%leaf_ty = dtypes(dt)%comps(c)%ty
+            ! A CHARACTER scalar component with one range is a substring: p%name(1:3).
+            sr%substring = 0
+            if (sr%dt == 0 .and. sr%leaf_ty == TY_STR .and. dtypes(dt)%comps(c)%rank == 0 .and. nkids(n) == 1) then
+                if (nodes(kid(n, 1))%kind == N_RANGE) then
+                    sr%substring = kid(n, 1)
+                    sr%lev_node(sr%nlev) = 0
+                end if
+            end if
+        end select
+    end subroutine resolve
+
+    ! Reference to leaf m of structure sr (or, with m = 0, to the leaf sr
+    ! itself): the hidden variable with subscripts for every dimension.
+    function leaf_node(sr, m) result(e)
+        type(sref_t), intent(in) :: sr
+        integer, intent(in) :: m
+        integer :: e, lev, j, inner, sub
+        logical :: explicit
+        character(:), allocatable :: full
+        full = sr%path
+        inner = 0
+        if (m > 0) then
+            full = full//'%'//dtypes(sr%dt)%leaves(m)%path
+            inner = dtypes(sr%dt)%leaves(m)%rank
+        end if
+        explicit = .false.
+        do lev = 1, sr%nlev
+            if (sr%lev_node(lev) /= 0) then
+                explicit = .true.
+                if (nkids(sr%lev_node(lev)) /= sr%lev_rank(lev)) &
+                    call error_at(sr%lev_node(lev), 'this has rank '//int_str(int(sr%lev_rank(lev), i8))// &
+                                  ', but '//int_str(int(nkids(sr%lev_node(lev)), i8))//' subscripts are given')
+            end if
+        end do
+        if (.not. explicit) then
+            e = new_node(N_NAME, at_line, at_col)
+            nodes(e)%name = full
+        else
+            e = new_node(N_CALL, at_line, at_col)
+            nodes(e)%name = full
+            do j = 1, inner
+                sub = new_node(N_RANGE, at_line, at_col)
+                call add_kid(e, sub)
+            end do
+            do lev = sr%nlev, 1, -1
+                if (sr%lev_node(lev) /= 0) then
+                    do j = 1, nkids(sr%lev_node(lev))
+                        call add_kid(e, kid(sr%lev_node(lev), j))
+                    end do
+                else
+                    do j = 1, sr%lev_rank(lev)
+                        sub = new_node(N_RANGE, at_line, at_col)
+                        call add_kid(e, sub)
+                    end do
+                end if
+            end do
+        end if
+        if (m == 0 .and. sr%substring /= 0) then
+            if (nodes(e)%kind == N_NAME) then
+                nodes(e)%kind = N_CALL
+                call add_kid(e, sr%substring)
+            else
+                sub = new_node(N_SUBSTR, at_line, at_col)
+                nodes(sub)%a = e
+                nodes(sub)%b = sr%substring
+                e = sub
+            end if
+        end if
+    end function leaf_node
+
+    ! Rank of the structure designated by sr (its outer, non-component dimensions).
+    integer function struct_rank(sr) result(r)
+        type(sref_t), intent(in) :: sr
+        integer :: lev, j, k
+        r = 0
+        do lev = 1, sr%nlev
+            if (sr%lev_node(lev) == 0) then
+                r = r + sr%lev_rank(lev)
+            else
+                do j = 1, nkids(sr%lev_node(lev))
+                    k = kid(sr%lev_node(lev), j)
+                    if (nodes(k)%kind == N_RANGE) then
+                        r = r + 1
+                    else if (rank_of(k) > 0) then
+                        r = r + 1
+                    end if
+                end do
+            end if
+        end do
+    end function struct_rank
+
+    ! Rewrite component references in the tree of statement s into references
+    ! to leaf variables; references to whole structures are left as they are.
+    recursive subroutine canon_tree(n)
+        integer, intent(in) :: n
+        integer :: i, k, r
+        if (n == 0) return
+        if (nodes(n)%kind == N_COMPONENT) then
+            if (nodes(n)%c /= 0) return
+            call canon_tree(nodes(n)%a)
+            do i = 1, nkids(n)
+                call canon_tree(kid(n, i))
+            end do
+            return
+        end if
+        if (nodes(n)%a /= 0) then
+            call canon_tree(nodes(n)%a)
+            r = canon_leaf(nodes(n)%a)
+            nodes(n)%a = r
+        end if
+        if (nodes(n)%b /= 0) then
+            call canon_tree(nodes(n)%b)
+            r = canon_leaf(nodes(n)%b)
+            nodes(n)%b = r
+        end if
+        if (nodes(n)%c /= 0) then
+            call canon_tree(nodes(n)%c)
+            r = canon_leaf(nodes(n)%c)
+            nodes(n)%c = r
+        end if
+        if (nodes(n)%d /= 0) then
+            call canon_tree(nodes(n)%d)
+            r = canon_leaf(nodes(n)%d)
+            nodes(n)%d = r
+        end if
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            call canon_tree(k)
+            r = canon_leaf(k)
+            nodes(n)%kids(i) = r
+        end do
+    end subroutine canon_tree
+
+    integer function canon_leaf(n) result(r)
+        integer, intent(in) :: n
+        type(sref_t) :: sr
+        logical :: found
+        r = n
+        if (nodes(n)%kind /= N_COMPONENT) return
+        if (nodes(n)%c /= 0) then
+            r = nodes(n)%c
+            return
+        end if
+        call locate(n)
+        call resolve(n, sr, found)
+        if (sr%dt /= 0) return
+        r = leaf_node(sr, 0)
+        nodes(n)%c = r
+    end function canon_leaf
+
+    ! Node n is a value of derived type: a variable, element, component,
+    ! constructor or function result. dt is its type.
+    recursive logical function is_struct(n, dt) result(yes)
+        integer, intent(in) :: n
+        integer, intent(out) :: dt
+        type(sref_t) :: sr
+        logical :: found
+        integer :: id
+        yes = .false.
+        dt = 0
+        select case (nodes(n)%kind)
+        case (N_NAME, N_CALL, N_COMPONENT)
+            if (nodes(n)%kind == N_CALL) then
+                id = lookup(nodes(n)%name)
+                if (id > 0) then
+                    if (syms(id)%is_type) then
+                        yes = .true.
+                        dt = syms(id)%dt
+                        return
+                    end if
+                    if (syms(id)%proc > 0) then
+                        if (procs(syms(id)%proc)%rty == TY_DT) then
+                            yes = .true.
+                            dt = procs(syms(id)%proc)%rdt
+                        end if
+                        return
+                    end if
+                end if
+            end if
+            call resolve(n, sr, found)
+            if (found .and. sr%dt /= 0) then
+                yes = .true.
+                dt = sr%dt
+            end if
+        end select
+    end function is_struct
+
+    ! A designator for the structure value n: n itself when it is a variable
+    ! or part of one, otherwise a hidden variable holding the value.
+    recursive subroutine struct_ref(n, sr)
+        integer, intent(in) :: n
+        type(sref_t), intent(out) :: sr
+        logical :: found
+        integer :: dt, nm
+        character(:), allocatable :: name
+        type(val_t) :: v
+        integer :: id
+        call resolve(n, sr, found)
+        if (found .and. sr%dt /= 0) return
+        if (.not. is_struct(n, dt)) call error_at(n, 'a value of derived type is required here')
+        id = 0
+        if (nodes(n)%kind == N_CALL) id = lookup(nodes(n)%name)
+        if (id > 0) then
+            if (syms(id)%proc > 0) then
+                v = gen_user_call(n, syms(id)%proc)
+                nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                nodes(nm)%name = last_hidden
+                call resolve(nm, sr, found)
+                return
+            end if
+        end if
+        name = hidden_struct(dt)
+        nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+        nodes(nm)%name = name
+        call resolve(nm, sr, found)
+        call assign_struct(sr, n)
+    end subroutine struct_ref
+
+    function hidden_struct(dt) result(name)
+        integer, intent(in) :: dt
+        character(:), allocatable :: name
+        nhidden = nhidden + 1
+        name = '$s'//int_str(int(nhidden, i8))
+        call declare_dt_var(name, dt, 0, .false.)
+    end function hidden_struct
+
+    subroutine emit_assignment(t, v)
+        integer, intent(in) :: t, v
+        integer :: a
+        a = new_node(N_ASSIGN, nodes(t)%line, nodes(t)%col)
+        nodes(a)%a = t
+        nodes(a)%b = v
+        call gen_assign(a)
+    end subroutine emit_assignment
+
+    ! Assign structure value src to the structure designated by tr.
+    recursive subroutine assign_struct(tr, src)
+        type(sref_t), intent(in) :: tr
+        integer, intent(in) :: src
+        type(sref_t) :: sr, sub
+        logical :: found
+        integer :: dt, id, m, c, v
+        integer, allocatable :: actual(:)
+        character(len=63), allocatable :: cn(:)
+        call locate(src)
+        if (.not. is_struct(src, dt)) call error('cannot assign a value that is not of derived type to a '// &
+                                                 dt_name(tr%dt)//' variable')
+        if (dt /= tr%dt) call error('cannot assign a '//dt_name(dt)//' value to a '//dt_name(tr%dt)//' variable')
+        if (nodes(src)%kind == N_CALL) then
+            id = lookup(nodes(src)%name)
+            if (syms(id)%is_type) then
+                ! A structure constructor: components by position or keyword.
+                allocate (actual(dtypes(dt)%ncomp), cn(dtypes(dt)%ncomp))
+                do c = 1, dtypes(dt)%ncomp
+                    cn(c) = dtypes(dt)%comps(c)%name
+                end do
+                call match_args(src, cn, actual, constructor=.true.)
+                do c = 1, dtypes(dt)%ncomp
+                    sub = tr
+                    sub%nlev = sub%nlev + 1
+                    sub%path = tr%path//'%'//dtypes(dt)%comps(c)%name
+                    sub%lev_rank(sub%nlev) = dtypes(dt)%comps(c)%rank
+                    sub%lev_node(sub%nlev) = 0
+                    sub%dt = dtypes(dt)%comps(c)%dt
+                    sub%substring = 0
+                    v = actual(c)
+                    if (v == 0) then
+                        ! The default value of each leaf of the component.
+                        do m = dtypes(dt)%comps(c)%leaf0, dtypes(dt)%comps(c)%leaf0 + dtypes(dt)%comps(c)%nleaf - 1
+                            if (dtypes(dt)%leaves(m)%init_slot == 0) &
+                                call error_at(src, 'component "'//dtypes(dt)%comps(c)%name//'" of '//dt_name(dt)// &
+                                              ' has no default value, so the constructor must give it')
+                            call emit_assignment(leaf_node(tr, m), constant_node(dtypes(dt)%leaves(m)))
+                        end do
+                    else if (sub%dt == 0) then
+                        call emit_assignment(leaf_node(sub, 0), v)
+                    else
+                        call assign_struct(sub, v)
+                    end if
+                end do
+                return
+            end if
+            if (syms(id)%proc > 0) then
+                ! A function result: copied into a hidden variable, then assigned.
+                call struct_ref(src, sr)
+                do m = 1, dtypes(dt)%nleaf
+                    call emit_assignment(leaf_node(tr, m), leaf_node(sr, m))
+                end do
+                return
+            end if
+        end if
+        call resolve(src, sr, found)
+        do m = 1, dtypes(dt)%nleaf
+            call emit_assignment(leaf_node(tr, m), leaf_node(sr, m))
+        end do
+    end subroutine assign_struct
+
+    ! A reference to the default value of leaf lf, as a hidden named constant.
+    function constant_node(lf) result(e)
+        type(leaf_t), intent(in) :: lf
+        integer :: e, id
+        nhidden = nhidden + 1
+        id = add_symbol('$c'//int_str(int(nhidden, i8)), lf%ty, lf%init_slot, .true.)
+        e = new_node(N_NAME, at_line, at_col)
+        nodes(e)%name = syms(id)%name
+    end function constant_node
+
+    ! A leaf of a scalar component of array variable id, to stand for it in
+    ! SIZE, LBOUND, UBOUND, SHAPE and ALLOCATED.
+    integer function proxy_leaf(id) result(lid)
+        integer, intent(in) :: id
+        integer :: m, dt
+        dt = syms(id)%dt
+        do m = 1, dtypes(dt)%nleaf
+            if (dtypes(dt)%leaves(m)%rank == 0) then
+                lid = lookup(syms(id)%name//'%'//dtypes(dt)%leaves(m)%path)
+                return
+            end if
+        end do
+        lid = 0
+        call error('inquiries about an array of a type whose components are all arrays are not supported yet')
+    end function proxy_leaf
+
+    ! PRINT or READ of a structure: its leaves, in order.
+    recursive subroutine struct_items(n, reading)
+        integer, intent(in) :: n
+        logical, intent(in) :: reading
+        type(sref_t) :: sr
+        integer :: m, e
+        if (reading) then
+            call struct_ref_var(n, sr)
+        else
+            call struct_ref(n, sr)
+        end if
+        if (struct_rank(sr) > 0) call error_at(n, 'an array of derived type cannot be an input or output item yet; '// &
+                                               'use its elements in a DO loop')
+        call struct_items_ref(sr, reading)
+        if (m < 0 .or. e < 0) continue
+    end subroutine struct_items
+
+    ! The components of structure sr in order; a component that is an array
+    ! of structures is taken element by element, as Fortran requires.
+    recursive subroutine struct_items_ref(sr, reading)
+        type(sref_t), intent(in) :: sr
+        logical, intent(in) :: reading
+        type(sref_t) :: sub
+        integer :: c, dt, cdt, crank, e, dm, args, x, total, k
+        integer(i8) :: pos(MAX_RANK)
+        dt = sr%dt
+        do c = 1, dtypes(dt)%ncomp
+            cdt = dtypes(dt)%comps(c)%dt
+            crank = dtypes(dt)%comps(c)%rank
+            sub = sr
+            sub%nlev = sr%nlev + 1
+            sub%path = sr%path//'%'//dtypes(dt)%comps(c)%name
+            sub%lev_rank(sub%nlev) = crank
+            sub%lev_node(sub%nlev) = 0
+            sub%dt = cdt
+            sub%substring = 0
+            if (cdt == 0) then
+                e = leaf_node(sub, 0)
+                if (reading) then
+                    call read_target(e)
+                else
+                    call print_one(e)
+                end if
+            else if (crank == 0) then
+                call struct_items_ref(sub, reading)
+            else
+                total = int(product(dtypes(dt)%comps(c)%ext(1:crank)))
+                if (total > 10000) call error('this structure has too many elements to be an input or output item')
+                pos = 0
+                do k = 1, total
+                    args = new_node(N_ARGLIST, at_line, at_col)
+                    do dm = 1, crank
+                        x = int_node(dtypes(dt)%comps(c)%lo(dm) + pos(dm))
+                        call add_kid(args, x)
+                    end do
+                    sub%lev_node(sub%nlev) = args
+                    call struct_items_ref(sub, reading)
+                    do dm = 1, crank
+                        pos(dm) = pos(dm) + 1
+                        if (pos(dm) < dtypes(dt)%comps(c)%ext(dm)) exit
+                        pos(dm) = 0
+                    end do
+                end do
+            end if
+        end do
+    end subroutine struct_items_ref
+
+    ! A node with the INTEGER constant v.
+    integer function int_node(v) result(e)
+        integer(i8), intent(in) :: v
+        integer :: lit
+        lit = new_node(N_INT, at_line, at_col)
+        nodes(lit)%name = int_str(abs(v))
+        e = lit
+        if (v < 0) then
+            e = new_node(N_UNARY, at_line, at_col)
+            nodes(e)%op = OP_NEG
+            nodes(e)%a = lit
+        end if
+    end function int_node
+
+    ! A structure that is a variable (for READ and INTENT(OUT) arguments).
+    recursive subroutine struct_ref_var(n, sr)
+        integer, intent(in) :: n
+        type(sref_t), intent(out) :: sr
+        logical :: found
+        call resolve(n, sr, found)
+        if (.not. found .or. sr%dt == 0) call error_at(n, 'a variable of derived type is required here')
+    end subroutine struct_ref_var
+
+    ! The preparation table covers every node, including those made while compiling.
+    subroutine grow_prep()
+        integer, allocatable :: t1(:), t2(:), t3(:), t4(:)
+        integer :: n
+        n = size(prep_loop)
+        if (n >= size(nodes)) return
+        allocate (t1(size(nodes)), t2(size(nodes)), t3(size(nodes)), t4(size(nodes)))
+        t1 = 0
+        t2 = 0
+        t3 = 0
+        t4 = 0
+        t1(1:n) = prep_loop
+        t2(1:n) = prep_kind
+        t3(1:n) = prep_slot
+        t4(1:n) = prep_ty
+        call move_alloc(t1, prep_loop)
+        call move_alloc(t2, prep_kind)
+        call move_alloc(t3, prep_slot)
+        call move_alloc(t4, prep_ty)
+    end subroutine grow_prep
 
     ! Node t (N_CALL) is a substring of a CHARACTER scalar, as in s(i:j).
     logical function is_char_scalar(t)
@@ -1878,10 +2998,7 @@ contains
             call error('"'//sname//'" is not pure, so '//unit_name()//' cannot call it')
         nd = procs(pid)%nd
         allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))
-        do i = 1, nd
-            dn(i) = procs(pid)%dname(i)%s
-        end do
-        call match_args(s, dn, actual, user=.true.)
+        call expand_actuals(s, pid, actual)
         how = 0
         target = 0
         idx = 0
@@ -2697,6 +3814,8 @@ contains
             if (nodes(item)%kind == N_IMPLIED_DO) then
                 t = TY_NONE
                 call gen_implied_do(item, 3, 0, t, .false.)
+            else if (is_struct(item, t)) then
+                call struct_items(item, .true.)
             else
                 call read_target(item)
             end if
@@ -2784,14 +3903,26 @@ contains
 
     recursive subroutine print_items(parent)
         integer, intent(in) :: parent
-        integer :: i, item, pc, t
-        type(val_t) :: v
+        integer :: i, item, t
         do i = 1, nkids(parent)
             item = kid(parent, i)
             if (nodes(item)%kind == N_IMPLIED_DO) then
                 t = TY_NONE
                 call gen_implied_do(item, 1, 0, t, .false.)
-            else if (rank_of(item) > 0) then
+            else if (is_struct(item, t)) then
+                call struct_items(item, .false.)
+            else
+                call print_one(item)
+            end if
+        end do
+    end subroutine print_items
+
+    recursive subroutine print_one(item)
+        integer, intent(in) :: item
+        integer :: pc
+        type(val_t) :: v
+        do
+            if (rank_of(item) > 0) then
                 v = gen_array(item, TY_NONE)
                 call locate(item)
                 pc = emit(OP_PRINT_ARRAY, 0, v%slot, 0, 0, 0, at_line, at_col)
@@ -2809,8 +3940,9 @@ contains
                     pc = emit(OP_PRINT_STR, 0, v%slot, 0, 0, 0, at_line, at_col)
                 end select
             end if
+            exit
         end do
-    end subroutine print_items
+    end subroutine print_one
 
     recursive subroutine gen_stop(s)
         integer, intent(in) :: s
@@ -2840,7 +3972,7 @@ contains
         type(val_t) :: v
         integer :: id, pc
         call locate(n)
-        if (cur_loop /= 0) then
+        if (cur_loop /= 0 .and. n <= size(prep_loop)) then
             if (prep_loop(n) == cur_loop) then
                 if (prep_kind(n) == 1) then
                     v = val_t(prep_slot(n), prep_ty(n))
@@ -2864,6 +3996,9 @@ contains
             v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
         case (N_NAME)
             id = named(n)
+            if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
+                call error('the structure "'//syms(id)%name//'" cannot be used here; refer to one of its components')
+            if (syms(id)%is_type) call error('"'//syms(id)%name//'" is a type, not a variable')
             if (syms(id)%proc > 0) then
                 if (procs(syms(id)%proc)%is_sub) call error('"'//syms(id)%name//'" is a subroutine; call it with CALL')
                 call error('"'//syms(id)%name//'" is a function; call it with arguments, as in '// &
@@ -2878,7 +4013,14 @@ contains
         case (N_CALL)
             id = lookup(nodes(n)%name)
             if (id > 0) then
+                if (syms(id)%is_type) call error('a structure constructor such as '//nodes(n)%name// &
+                                                 '(...) can only be assigned, passed as an argument or printed')
+                if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
+                    call error('the structure "'//nodes(n)%name//'" cannot be used here; refer to one of its components')
                 if (syms(id)%proc > 0) then
+                    if (procs(syms(id)%proc)%rty == TY_DT) &
+                        call error('the result of "'//nodes(n)%name//'" is a structure; it can only be assigned, '// &
+                                   'passed as an argument or printed')
                     ! Inside an element loop an elemental function is called per element.
                     if (rank_of(n) > 0 .and. (cur_loop == 0 .or. .not. procs(syms(id)%proc)%elemental)) &
                         call error('the result of "'//nodes(n)%name// &
@@ -2912,6 +4054,8 @@ contains
             if (rank_of(nodes(n)%a) > 0) call error('substrings of array sections are not supported yet')
             v = gen_element(nodes(n)%a, named(nodes(n)%a))
             v = substring_of(v, nodes(n)%b)
+        case (N_COMPONENT)
+            call error('the structure component "'//nodes(n)%name//'" cannot be used here; refer to one of its components')
         case (N_ARRAY_CONS)
             call error('an array constructor cannot be used here; a scalar is required')
         case (N_IMPLIED_DO)
@@ -3244,15 +4388,16 @@ contains
 
     ! Match the arguments of call n to the dummy names, by position or keyword.
     ! actual(i) is the expression node for dummies(i), or 0.
-    subroutine match_args(n, dummies, actual, user)
+    subroutine match_args(n, dummies, actual, user, constructor)
         integer, intent(in) :: n
         character(*), intent(in) :: dummies(:)
         integer, intent(out) :: actual(:)
-        logical, intent(in), optional :: user
+        logical, intent(in), optional :: user, constructor
         integer :: i, j, arg, pos
         character(:), allocatable :: fname
         fname = upper(nodes(n)%name)
         if (present(user)) fname = 'function "'//nodes(n)%name//'"'
+        if (present(constructor)) fname = 'type('//nodes(n)%name//')'
         actual = 0
         pos = 0
         do i = 1, nkids(n)
@@ -3260,6 +4405,7 @@ contains
             if (nodes(arg)%kind == N_KWARG) then
                 j = findloc(dummies, nodes(arg)%name, 1)
                 if (j == 0) then
+                    if (present(constructor)) call error_at(arg, fname//' has no component "'//nodes(arg)%name//'"')
                     if (present(user)) call error_at(arg, fname//' has no argument named "'//nodes(arg)%name//'"')
                     call error_at(arg, fname//' has no argument named '//upper(nodes(arg)%name))
                 end if
@@ -3340,6 +4486,7 @@ contains
         case (N_CALL)
             id = lookup(nodes(n)%name)
             if (id > 0) then
+                if (syms(id)%is_type) return
                 if (syms(id)%proc > 0) then
                     r = user_call_rank(n, syms(id)%proc)
                     return
@@ -3475,6 +4622,7 @@ contains
     subroutine record_prep(n, lid, what, v)
         integer, intent(in) :: n, lid, what
         type(val_t), intent(in) :: v
+        call grow_prep()
         prep_loop(n) = lid
         prep_kind(n) = what
         prep_slot(n) = v%slot
@@ -4080,6 +5228,10 @@ contains
                 if (nodes(k)%kind /= N_CALL) call error('expected an array to allocate')
                 id = alloc_target(k)
                 call check_subscript_count(k, id)
+                if (syms(id)%ty == TY_DT) then
+                    call allocate_dt(k, id, stat)
+                    cycle
+                end if
                 do dm = 1, nkids(k)
                     spec = kid(k, dm)
                     if (nodes(spec)%kind == N_RANGE) then
@@ -4100,6 +5252,13 @@ contains
             else
                 if (nodes(k)%kind /= N_NAME) call error('DEALLOCATE takes array names, without subscripts')
                 id = alloc_target(k)
+                if (syms(id)%ty == TY_DT) then
+                    do dm = 1, dtypes(syms(id)%dt)%nleaf
+                        sid = lookup(syms(id)%name//'%'//dtypes(syms(id)%dt)%leaves(dm)%path)
+                        pc = emit(OP_DEALLOC, 0, syms(sid)%arr, stat, 0, 0, at_line, at_col)
+                    end do
+                    cycle
+                end if
                 pc = emit(OP_DEALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
             end if
         end do
@@ -4117,6 +5276,44 @@ contains
             v = gen_expr(e)
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
         end function bound_value
+
+        ! ALLOCATE of an array of derived type: every leaf, with the leaf's own
+        ! dimensions first, then the bounds given.
+        subroutine allocate_dt(k, id, stat)
+            integer, intent(in) :: k, id, stat
+            integer :: dm, spec, m, lid, ipc, r, nb
+            type(val_t) :: lo(MAX_RANK), hi(MAX_RANK), l, h
+            type(leaf_t) :: lf
+            nb = nkids(k)
+            do dm = 1, nb
+                spec = kid(k, dm)
+                if (nodes(spec)%kind == N_RANGE) then
+                    if (nodes(spec)%a == 0 .or. nodes(spec)%b == 0 .or. nodes(spec)%c /= 0) &
+                        call error_at(spec, 'an ALLOCATE bound must have the form hi or lo:hi')
+                    lo(dm) = bound_value(nodes(spec)%a)
+                    hi(dm) = bound_value(nodes(spec)%b)
+                else
+                    lo(dm) = constant_int(1_i8, TY_I8)
+                    hi(dm) = bound_value(spec)
+                end if
+            end do
+            call locate(k)
+            do m = 1, dtypes(syms(id)%dt)%nleaf
+                lf = dtypes(syms(id)%dt)%leaves(m)
+                lid = lookup(syms(id)%name//'%'//lf%path)
+                r = lf%rank
+                do dm = 1, r
+                    l = constant_int(lf%lo(dm), TY_I8)
+                    h = constant_int(lf%lo(dm) + lf%ext(dm) - 1, TY_I8)
+                    ipc = emit(OP_ADIM, 0, dm, l%slot, h%slot, 0, at_line, at_col)
+                end do
+                do dm = 1, nb
+                    ipc = emit(OP_ADIM, 0, r + dm, lo(dm)%slot, hi(dm)%slot, 0, at_line, at_col)
+                end do
+                ipc = emit(OP_ALLOC, 0, syms(lid)%arr, stat, 0, 0, at_line, at_col)
+                if (lf%init_slot /= 0) ipc = emit(OP_AFILL, 0, syms(lid)%arr, lf%init_slot, 0, 0, at_line, at_col)
+            end do
+        end subroutine allocate_dt
     end subroutine gen_allocate
 
     ! ------------------------------------------------------------ arrays: intrinsics
@@ -4140,6 +5337,7 @@ contains
             id = lookup(nodes(actual(1))%name)
             if (id == 0) call error('"'//nodes(actual(1))%name//'" is not declared')
             if (.not. syms(id)%is_alloc) call error('"'//nodes(actual(1))%name//'" is not an ALLOCATABLE array')
+            if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
             v = temp(TY_L)
             pc = emit(OP_ALLOCATED, v%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
         case ('sum', 'product', 'maxval', 'minval')
@@ -4182,6 +5380,7 @@ contains
         logical :: static
         if (nodes(arg)%kind == N_NAME) then
             id = named(arg)
+            if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
             a = syms(id)%arr
             static = prog%arrays(a)%is_static
         else
@@ -4444,7 +5643,7 @@ contains
     recursive function gen_array_intrinsic_array(n) result(av)
         integer, intent(in) :: n
         type(val_t) :: av
-        integer :: actual(5), pc, a, t, which, rt, first, ct
+        integer :: actual(5), pc, a, t, which, rt, first, ct, id
         type(val_t) :: src, dv, bi, x, y, shp
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -4459,7 +5658,9 @@ contains
             end if
             if (rank_of(actual(1)) == 0) call error('the argument of '//upper(name)//' must be an array')
             if (nodes(actual(1))%kind == N_NAME) then
-                a = syms(named(actual(1)))%arr
+                id = named(actual(1))
+                if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
+                a = syms(id)%arr
             else
                 src = gen_array(actual(1), TY_NONE)
                 a = src%slot

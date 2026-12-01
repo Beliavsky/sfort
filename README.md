@@ -11,8 +11,8 @@ It is a fresh start that reuses lessons, and selectively code, from
 `docs/REWRITE-ROADMAP.md` for the reasoning.
 
 **Status: an early prototype.** Supported so far: a main program with
-INTEGER, REAL, LOGICAL and CHARACTER scalars and arrays, and modules of
-procedures.
+INTEGER, REAL, LOGICAL and CHARACTER scalars and arrays, derived types, and
+modules of procedures.
 
 ## Build and run
 
@@ -95,6 +95,25 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   `dim`), `maxloc`, `minloc` (with `mask`, and `dim` for rank 1),
   `dot_product`, `matmul`, `transpose` and `reshape`.
 - `random_number` fills an array, an element or a section.
+
+### Derived types
+
+- Type definitions in modules, programs and procedures, with components of
+  intrinsic type (including CHARACTER of constant length), constant-shape
+  array components, components of other derived types, and constant default
+  values. `public` and `private` apply to type names.
+- Scalars and arrays of derived type, including allocatable arrays;
+  component references at any depth (`tri%v(2)%x`, `pts(:)%x`, `p%name(1:3)`),
+  which work wherever a variable does, including array expressions such as
+  `sum(ps%mass * ps%pos(1))`.
+- Structure assignment, structure constructors with keyword components and
+  defaults (`point(y=1.0, x=0.0)`), structure arguments (all intents, scalars
+  and assumed-shape arrays) and function results, PRINT and READ of a
+  structure.
+
+Not yet: allocatable and pointer components, type-bound procedures,
+`extends`, parameterized types, defined operators and assignment, input and
+output of whole arrays of structures.
 
 ### Input
 

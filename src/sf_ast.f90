@@ -10,14 +10,14 @@ module sf_ast
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
                                   N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
                                   N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13, &
-                                  N_SUBSTR = 14
+                                  N_SUBSTR = 14, N_COMPONENT = 15
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
                                   N_DO_FOREVER = 29, N_EXIT = 30, N_CYCLE = 31, N_PRINT = 32, &
                                   N_STOP = 33, N_CONTINUE = 34, N_CALL_STMT = 35, N_ALLOCATE = 36, &
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
-                                  N_SELECT = 41, N_CASE = 42, N_READ = 43
+                                  N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -27,7 +27,7 @@ module sf_ast
                                   OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
-                                  BASE_CHARACTER = 5
+                                  BASE_CHARACTER = 5, BASE_DERIVED = 6
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
@@ -47,6 +47,10 @@ module sf_ast
     !   N_IMPLIED_DO: a = N_NAME variable, b = start, c = end, d = step (0 = 1), kids = items.
     !   N_SHAPE: kids = bound specs (an expression for hi, or N_RANGE).
     !   N_SUBSTR: a = designator (an array element), b = N_RANGE of the substring.
+    !   N_COMPONENT: a%name(kids): a = the parent designator, name = component,
+    !           kids = subscripts of the component (none for a whole component),
+    !           c = the equivalent reference to a flattened variable (set by the compiler).
+    !   N_TYPEDEF: name, ival = 1 PRIVATE / 2 PUBLIC / 0, kids = N_DECL components.
     !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
     !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
     !           entities, none for the module's default.
@@ -64,7 +68,8 @@ module sf_ast
     !   N_USE: name = module, ival = 1 for ONLY, op = 1 for INTRINSIC, kids = N_NAME
     !           (name = local name, a = N_NAME of the module's name for a rename, or 0).
     !   N_PROGRAM: name, kids = statements.
-    !   N_DECL: op = base type, a = kind expression (0 = default), b = DIMENSION shape or 0,
+    !   N_DECL: op = base type (name = the type's name for BASE_DERIVED),
+    !           a = kind expression (0 = default), b = DIMENSION shape or 0,
     !           c = CHARACTER length expression (0 = 1, or see DECL_LEN_STAR and DECL_LEN_COLON),
     !           ival = DECL_PARAMETER and DECL_ALLOCATABLE bits,
     !           kids = N_ENTITY (name, a = initializer or 0, b = N_SHAPE or 0).

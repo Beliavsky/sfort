@@ -20,7 +20,7 @@ module sf_parser
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
-                          S_END_SELECT = 12
+                          S_END_SELECT = 12, S_END_TYPE = 13
 
 contains
 
@@ -350,6 +350,8 @@ contains
                 block_end = S_END_MODULE
             else if (is_word(1, 'select')) then
                 block_end = S_END_SELECT
+            else if (is_word(1, 'type')) then
+                block_end = S_END_TYPE
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
@@ -357,6 +359,7 @@ contains
         case ('endfunction'); block_end = S_END_FUNCTION
         case ('endsubroutine'); block_end = S_END_SUBROUTINE
         case ('endselect'); block_end = S_END_SELECT
+        case ('endtype'); block_end = S_END_TYPE
         case ('case')
             if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
         case ('endmodule'); block_end = S_END_MODULE
@@ -394,6 +397,7 @@ contains
         case (S_END_SUBROUTINE); call error_here('END SUBROUTINE without a matching SUBROUTINE')
         case (S_CASE); call error_here('CASE without a matching SELECT CASE')
         case (S_END_SELECT); call error_here('END SELECT without a matching SELECT CASE')
+        case (S_END_TYPE); call error_here('END TYPE without a matching TYPE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
             call error_here('internal procedures (CONTAINS in a program) are not supported yet; put functions in a module')
@@ -435,10 +439,18 @@ contains
             s = parse_assignment()
             return
         end if
-        if (is_op(1, '(')) then
-            ! name(...) = or name(...)(i:j) =
-            j = after_parens(1)
-            if (is_op(j, '(')) j = after_parens(j)
+        if (is_op(1, '(') .or. is_op(1, '%')) then
+            ! name(...) =, name(...)(i:j) =, name%comp(...)%comp = ...
+            j = 1
+            do
+                if (is_op(j, '(')) then
+                    j = after_parens(j)
+                else if (is_op(j, '%') .and. tk(j + 1) == T_NAME) then
+                    j = j + 2
+                else
+                    exit
+                end if
+            end do
             if (is_op(j, '=')) then
                 s = parse_assignment()
                 return
@@ -454,7 +466,13 @@ contains
             s = new_node(N_IMPLICIT_NONE, line, col)
         case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'character')
             s = parse_declaration()
-        case ('complex', 'type', 'class')
+        case ('type')
+            if (is_op(1, '(')) then
+                s = parse_declaration()
+            else
+                s = parse_type_def()
+            end if
+        case ('complex', 'class')
             call error_here(upper_kw(kw)//' declarations are not supported yet')
         case ('if')
             s = parse_if()
@@ -757,7 +775,7 @@ contains
         integer :: target, value, line, col
         line = cur_line()
         col = cur_col()
-        if (is_op(1, '(')) then
+        if (is_op(1, '(') .or. is_op(1, '%')) then
             target = parse_primary()
         else
             target = new_node(N_NAME, line, col)
@@ -775,7 +793,7 @@ contains
     integer function parse_declaration() result(s)
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags
         logical :: has_colons
-        character(:), allocatable :: attr
+        character(:), allocatable :: attr, tname
         line = cur_line()
         col = cur_col()
         kind_expr = 0
@@ -784,8 +802,17 @@ contains
         case ('real'); base = BASE_REAL
         case ('logical'); base = BASE_LOGICAL
         case ('character'); base = BASE_CHARACTER
+        case ('type'); base = BASE_DERIVED
         case default; base = BASE_DOUBLE
         end select
+        tname = ''
+        if (base == BASE_DERIVED) then
+            p = p + 1
+            call expect_op('(')
+            tname = expect_name('a type name')
+            call expect_op(')')
+            p = p - 1
+        end if
         if (is_word(0, 'double')) then
             p = p + 1
             if (.not. is_word(0, 'precision')) call error_here('expected PRECISION after DOUBLE')
@@ -795,6 +822,8 @@ contains
         len_flags = 0
         if (base == BASE_CHARACTER) then
             call parse_char_selector(kind_expr, len_expr, len_flags)
+        else if (base == BASE_DERIVED) then
+            continue
         else if (base /= BASE_DOUBLE) then
             if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
             if (is_op(0, '(')) then
@@ -860,6 +889,7 @@ contains
         nodes(s)%b = dims
         nodes(s)%c = len_expr
         nodes(s)%ival = attrs
+        if (base == BASE_DERIVED) nodes(s)%name = tname
         do
             if (tk(0) /= T_NAME) call error_here('expected a variable name'//found())
             e = new_node(N_ENTITY, cur_line(), cur_col())
@@ -1489,6 +1519,7 @@ contains
                 nodes(e)%name = tx(0)
                 p = p + 2
                 call parse_args(e)
+                call parse_components(e)
                 if (is_op(0, '(')) then
                     ! A substring of an array element, as in names(i)(1:3).
                     sub = new_node(N_SUBSTR, cur_line(), cur_col())
@@ -1504,6 +1535,7 @@ contains
                 e = new_node(N_NAME, l, c)
                 nodes(e)%name = tx(0)
                 p = p + 1
+                call parse_components(e)
             end if
         case default
             if (is_op(0, '(') .and. is_op(1, '/')) then
@@ -1527,6 +1559,88 @@ contains
             end if
         end select
     end function parse_primary
+
+    ! Component selectors after a designator: %name or %name(subscripts),
+    ! any number of times; e becomes the last N_COMPONENT.
+    recursive subroutine parse_components(e)
+        integer, intent(inout) :: e
+        integer :: cpt, sub, r
+        do while (is_op(0, '%'))
+            p = p + 1
+            cpt = new_node(N_COMPONENT, cur_line(), cur_col())
+            nodes(cpt)%name = expect_name('a component name')
+            nodes(cpt)%a = e
+            if (is_op(0, '(')) then
+                p = p + 1
+                call parse_args(cpt)
+            end if
+            e = cpt
+            if (is_op(0, '(')) then
+                ! A substring of a CHARACTER component element: p%names(i)(1:3)
+                sub = new_node(N_SUBSTR, cur_line(), cur_col())
+                nodes(sub)%a = e
+                p = p + 1
+                r = parse_subscript()
+                if (nodes(r)%kind /= N_RANGE) call error_here('expected a substring range, as in (i:j)')
+                nodes(sub)%b = r
+                call expect_op(')')
+                e = sub
+                return
+            end if
+        end do
+    end subroutine parse_components
+
+    ! TYPE [, attributes] [::] name, component declarations, END TYPE [name].
+    integer function parse_type_def() result(s)
+        integer :: line, col, d, stop_at
+        character(:), allocatable :: tname, attr
+        line = cur_line()
+        col = cur_col()
+        s = new_node(N_TYPEDEF, line, col)
+        p = p + 1
+        do while (is_op(0, ','))
+            p = p + 1
+            attr = expect_name('a type attribute')
+            select case (attr)
+            case ('public'); nodes(s)%ival = 2
+            case ('private'); nodes(s)%ival = 1
+            case ('extends')
+                call error_here('type extension (EXTENDS) is not supported yet')
+            case default
+                call error_here('the '//upper_kw(attr)//' attribute of a type is not supported yet')
+            end select
+        end do
+        if (is_op(0, '::')) p = p + 1
+        tname = expect_name('a type name')
+        if (is_op(0, '(')) call error_here('parameterized derived types are not supported yet')
+        nodes(s)%name = tname
+        call expect_eos()
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END TYPE')
+            if (is_word(0, 'contains')) call error_here('type-bound procedures are not supported yet')
+            stop_at = block_end()
+            if (stop_at == S_END_TYPE) exit
+            if (stop_at /= S_NONE) call die(line, col, 'this TYPE has no matching END TYPE', EXIT_SOURCE_ERROR)
+            if (is_word(0, 'private') .or. is_word(0, 'sequence')) &
+                call error_here(upper_kw(tx(0))//' statements in a type definition are not supported yet')
+            d = parse_statement()
+            if (nodes(d)%kind /= N_DECL) &
+                call die(nodes(d)%line, nodes(d)%col, 'only component declarations can appear in a type definition', &
+                         EXIT_SOURCE_ERROR)
+            call add_kid(s, d)
+        end do
+        if (is_word(0, 'endtype')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= tname) call error_here('END TYPE name "'//tx(0)//'" does not match "'//tname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+    end function parse_type_def
 
     ! Array constructor after "[" or "(/"; closer is "]" or "/".
     recursive integer function parse_constructor(l, c, closer) result(e)

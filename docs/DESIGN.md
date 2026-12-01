@@ -186,6 +186,20 @@ For REAL values, the value is first rounded to d significant digits (9 or 17):
 The digits come from one correctly rounded internal `ES` write of the host
 compiler, which is then laid out in fixed or exponent form.
 
+## Derived types
+
+A derived type is flattened into leaves, one per component of intrinsic type,
+with nested types expanded (paths such as `v%x`). A variable `p` of the type
+is a set of hidden variables named `p%x`, `p%v%x`, ...; an array of the type
+has one array per leaf, whose first dimensions are the component's and whose
+last are the variable's, so `pts(i)%v(j)` is element `(j, i)` of the array
+`pts%v`. Before a statement is compiled, each component reference is
+rewritten into an ordinary reference to its leaf variable, so subscripts,
+sections, array expressions, checks, arguments and I/O need no special code.
+Structure assignment, constructors and arguments work leaf by leaf; a
+structure argument is passed as its leaves, so array components share storage
+like any array argument.
+
 ## Characters
 
 A CHARACTER slot holds a string together with its length. A variable of

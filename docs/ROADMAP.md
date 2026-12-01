@@ -84,9 +84,13 @@ To do:
 
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
+- Derived types with scalar, constant-shape array and nested components,
+  default values, constructors, structure arguments and results.
+
 ## Later
 
-- Derived types, pointers, file I/O, WHERE, BLOCK and ASSOCIATE.
+- Derived types: allocatable components, type-bound procedures, EXTENDS.
+- Pointers, file I/O, WHERE, BLOCK and ASSOCIATE.
 - A code generator from the same bytecode or IR, making sfort a compiler.
 
 ## Test corpus
