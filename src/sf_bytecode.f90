@@ -61,6 +61,8 @@ module sf_bytecode
         OP_ACON_BEGIN = 190, OP_ACON_PUSH = 191, OP_ACON_APPEND = 192, OP_ACON_END = 193, &
         ! arrays: procedure arguments and results
         OP_AFREE = 194, OP_BIND = 195, OP_TAKE = 196, OP_AUNDEF = 197, OP_UNBIND = 198, &
+        ! arrays: more transformational intrinsics
+        OP_ACON_PAD = 199, OP_SPREAD = 189, OP_CSHIFT = 179, OP_EOSHIFT = 169, &
         ! procedures
         OP_CALL = 210, OP_RET = 211, OP_UNDEF = 212, OP_RESULT_DEF = 213, &
         ! CHARACTER

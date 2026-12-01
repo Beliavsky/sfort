@@ -1987,6 +1987,8 @@ contains
             call gen_loop(s)
         case (N_SELECT)
             call gen_select(s)
+        case (N_WHERE)
+            call gen_where(s)
         case (N_EXIT, N_CYCLE)
             call gen_exit_cycle(s)
         case (N_READ)
@@ -3643,6 +3645,142 @@ contains
         end subroutine grow_seen
     end subroutine gen_select
 
+    ! WHERE: each mask is evaluated once into a LOGICAL array when its block is
+    ! reached; the block's assignments are then made only where the control
+    ! mask (this mask and not any earlier one) is true.
+    recursive subroutine gen_where(s)
+        integer, intent(in) :: s
+        integer :: i, j, arm, st, rem, cur, mk, r
+        type(val_t) :: mv
+        rem = 0
+        r = 0
+        do i = 1, nkids(s)
+            arm = kid(s, i)
+            call locate(arm)
+            if (nodes(arm)%a /= 0) then
+                if (rank_of(nodes(arm)%a) == 0) call error_at(nodes(arm)%a, 'a WHERE mask must be an array')
+                if (r == 0) r = rank_of(nodes(arm)%a)
+                if (rank_of(nodes(arm)%a) /= r) call error_at(nodes(arm)%a, 'the masks of a WHERE construct must conform')
+                mv = gen_array(nodes(arm)%a, TY_NONE)
+                call locate(arm)
+                if (mv%ty /= TY_L) call error('a WHERE mask must be LOGICAL, not '//type_name(mv%ty))
+                mk = mask_combine(0, mv%slot, .false., r)
+                if (rem == 0) then
+                    cur = mk
+                else
+                    cur = mask_combine(rem, mk, .false., r)
+                end if
+                if (i < nkids(s)) rem = mask_combine(rem, mk, .true., r)
+            else
+                cur = rem
+            end if
+            do j = 1, nkids(arm)
+                st = kid(arm, j)
+                call locate(st)
+                if (nodes(st)%kind == N_WHERE) call error('nested WHERE constructs are not supported yet')
+                if (nodes(st)%kind /= N_ASSIGN) call error('only assignments can appear in a WHERE construct')
+                call masked_assign(st, cur, r)
+            end do
+        end do
+    end subroutine gen_where
+
+    ! A new LOGICAL array: rem .and. mk (rem = 0: just mk), with mk negated
+    ! when negate is true.
+    integer function mask_combine(rem, mk, negate, r) result(t)
+        integer, intent(in) :: rem, mk, r
+        logical, intent(in) :: negate
+        integer :: pc, j
+        type(loop_t) :: lp
+        type(val_t) :: x, y, z, f
+        if (rem /= 0) pc = emit(OP_CONFORM, 0, rem, mk, 0, 0, at_line, at_col)
+        t = new_temp_array(r, TY_L)
+        pc = emit(OP_SHAPE_LIKE, t, mk, 0, 0, 0, at_line, at_col)
+        call loop_open(mk, 0, lp)
+        y = temp(TY_L)
+        pc = emit(OP_ALOAD, y%slot, mk, cur_idx, 0, 0, at_line, at_col)
+        if (negate) then
+            z = temp(TY_L)
+            pc = emit(OP_LNOT, z%slot, y%slot, 0, 0, 0, at_line, at_col)
+            y = z
+        end if
+        if (rem /= 0) then
+            x = temp(TY_L)
+            pc = emit(OP_ALOAD, x%slot, rem, cur_idx, 0, 0, at_line, at_col)
+            z = temp(TY_L)
+            f = logical_const(.false.)
+            pc = emit(OP_MOVL, z%slot, f%slot, 0, 0, 0, at_line, at_col)
+            j = emit(OP_JMPF, 0, x%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_MOVL, z%slot, y%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(j, prog%nc + 1)
+            y = z
+        end if
+        pc = emit(OP_ASTORE, 0, t, cur_idx, y%slot, 0, at_line, at_col)
+        call loop_close(lp)
+    end function mask_combine
+
+    ! target = rhs where mask (a LOGICAL array) is true.
+    recursive subroutine masked_assign(st, mask, r)
+        integer, intent(in) :: st, mask, r
+        integer :: t, rhs, id, arr, lid, base, pc, j, i, saved_loop, saved_idx, tmp
+        type(loop_t) :: lp
+        type(val_t) :: m, v
+        type(subs_t) :: ss
+        logical :: section
+        t = nodes(st)%a
+        rhs = nodes(st)%b
+        call locate(t)
+        if (nodes(t)%kind /= N_NAME .and. nodes(t)%kind /= N_CALL) call error('a WHERE assignment must be to an array')
+        id = lookup(nodes(t)%name)
+        if (nodes(t)%kind == N_NAME) id = variable(nodes(t)%name)
+        if (id == 0) call error('a WHERE assignment must be to an array')
+        if (syms(id)%rank == 0 .or. syms(id)%proc > 0 .or. rank_of(t) == 0) &
+            call error('a WHERE assignment must be to an array')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+        call check_not_intent_in(id)
+        if (rank_of(t) /= r) call error('the target of a WHERE assignment must conform to the mask')
+        if (rank_of(rhs) > 0 .and. rank_of(rhs) /= r) call error('this array does not conform to the WHERE mask')
+        section = nodes(t)%kind == N_CALL
+        arr = syms(id)%arr
+        if (section) then
+            ss = eval_subscripts(t, id)
+            tmp = new_temp_array(r, syms(id)%ty)
+            call locate(t)
+            call emit_section(arr, ss)
+            pc = emit(OP_SEC_GETX, tmp, 0, 0, 0, 0, at_line, at_col)
+            arr = tmp
+        end if
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(rhs, lid)
+        call locate(t)
+        pc = emit(OP_CONFORM, 0, mask, arr, 0, 0, at_line, at_col)
+        do i = base + 1, nleaves
+            pc = emit(OP_CONFORM, 0, mask, leaves(i), 0, 0, at_line, at_col)
+        end do
+        call loop_open(mask, lid, lp)
+        m = temp(TY_L)
+        pc = emit(OP_ALOAD, m%slot, mask, cur_idx, 0, 0, at_line, at_col)
+        j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        v = gen_expr(rhs)
+        call locate(t)
+        call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
+        v = convert(v, syms(id)%ty)
+        pc = emit(OP_ASTORE, 0, arr, cur_idx, v%slot, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+        if (section) then
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_SETX, 0, arr, 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine masked_assign
+
     subroutine push_construct(name)
         character(*), intent(in) :: name
         if (depth == size(cstack)) call error('DO constructs are nested too deeply')
@@ -4425,7 +4563,7 @@ contains
               'sinh', 'cosh', 'tanh', 'aint', 'anint', 'mod', 'modulo', 'sign', 'dim', 'min', 'max', &
               'int', 'nint', 'floor', 'ceiling', 'real', 'dble', 'float', 'sngl', &
               'len_trim', 'adjustl', 'adjustr', 'index', 'scan', 'verify', 'achar', 'char', 'iachar', &
-              'ichar', 'lge', 'lgt', 'lle', 'llt')
+              'ichar', 'lge', 'lgt', 'lle', 'llt', 'merge')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -4436,7 +4574,8 @@ contains
         character(*), intent(in) :: name
         select case (name)
         case ('size', 'lbound', 'ubound', 'shape', 'allocated', 'sum', 'product', 'maxval', 'minval', &
-              'count', 'any', 'all', 'dot_product', 'maxloc', 'minloc', 'matmul', 'transpose', 'reshape')
+              'count', 'any', 'all', 'dot_product', 'maxloc', 'minloc', 'matmul', 'transpose', 'reshape', &
+              'pack', 'unpack', 'spread', 'cshift', 'eoshift', 'findloc')
             is_array_intrinsic = .true.
         case default
             is_array_intrinsic = .false.
@@ -4482,8 +4621,8 @@ contains
     ! Arguments of an array intrinsic, in the order of its dummy arguments.
     recursive subroutine array_args(n, actual)
         integer, intent(in) :: n
-        integer, intent(out) :: actual(5)
-        character(len=8) :: d(5)
+        integer, intent(out) :: actual(6)
+        character(len=8) :: d(6)
         integer :: nd, nreq, i
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -4496,9 +4635,15 @@ contains
         case ('count'); d(1:3) = [character(8) :: 'mask', 'dim', 'kind']; nd = 3; nreq = 1
         case ('any', 'all'); d(1:2) = [character(8) :: 'mask', 'dim']; nd = 2; nreq = 1
         case ('dot_product'); d(1:2) = [character(8) :: 'vector_a', 'vector_b']; nd = 2; nreq = 2
-        case ('maxloc', 'minloc'); d = [character(8) :: 'array', 'dim', 'mask', 'kind', 'back']; nd = 5; nreq = 1
+        case ('maxloc', 'minloc'); d(1:5) = [character(8) :: 'array', 'dim', 'mask', 'kind', 'back']; nd = 5; nreq = 1
         case ('matmul'); d(1:2) = [character(8) :: 'matrix_a', 'matrix_b']; nd = 2; nreq = 2
         case ('transpose'); d(1) = 'matrix'; nd = 1; nreq = 1
+        case ('pack'); d(1:3) = [character(8) :: 'array', 'mask', 'vector']; nd = 3; nreq = 2
+        case ('unpack'); d(1:3) = [character(8) :: 'vector', 'mask', 'field']; nd = 3; nreq = 3
+        case ('spread'); d(1:3) = [character(8) :: 'source', 'dim', 'ncopies']; nd = 3; nreq = 3
+        case ('cshift'); d(1:3) = [character(8) :: 'array', 'shift', 'dim']; nd = 3; nreq = 2
+        case ('eoshift'); d(1:4) = [character(8) :: 'array', 'shift', 'boundary', 'dim']; nd = 4; nreq = 2
+        case ('findloc'); d = [character(8) :: 'array', 'value', 'dim', 'mask', 'kind', 'back']; nd = 6; nreq = 2
         case default; d(1:4) = [character(8) :: 'source', 'shape', 'pad', 'order']; nd = 4; nreq = 2
         end select
         actual = 0
@@ -4515,6 +4660,16 @@ contains
                     if (rank_of(actual(2)) > 0) then
                         actual(3) = actual(2)
                         actual(2) = 0
+                    end if
+                end if
+            end if
+        case ('findloc')
+            ! FINDLOC(array, value, mask) as well as FINDLOC(array, value, dim, mask).
+            if (actual(3) /= 0 .and. actual(4) == 0 .and. nkids(n) >= 3) then
+                if (actual(3) == kid(n, 3)) then
+                    if (rank_of(actual(3)) > 0) then
+                        actual(4) = actual(3)
+                        actual(3) = 0
                     end if
                 end if
             end if
@@ -4575,14 +4730,17 @@ contains
 
     recursive integer function intrinsic_rank(n) result(r)
         integer, intent(in) :: n
-        integer :: actual(5), i, k, ra, rb
+        integer :: actual(6), i, k, ra, rb
         character(:), allocatable :: name
         name = nodes(n)%name
         r = 0
         if (is_elemental(name)) then
             do i = 1, nkids(n)
                 k = kid(n, i)
-                if (nodes(k)%kind == N_KWARG) cycle
+                if (nodes(k)%kind == N_KWARG) then
+                    if (nodes(k)%name == 'kind') cycle
+                    k = nodes(k)%a
+                end if
                 r = conform_rank(r, rank_of(k), n)
             end do
             return
@@ -4609,6 +4767,17 @@ contains
             r = 2
         case ('reshape')
             r = static_size(actual(2))
+        case ('pack')
+            r = 1
+        case ('unpack')
+            r = rank_of(actual(2))
+        case ('spread')
+            r = rank_of(actual(1)) + 1
+        case ('cshift', 'eoshift')
+            r = rank_of(actual(1))
+        case ('findloc')
+            r = 1
+            if (actual(3) /= 0) r = max(rank_of(actual(1)) - 1, 0)
         end select
     end function intrinsic_rank
 
@@ -4616,7 +4785,7 @@ contains
     ! known at compile time because it gives the rank of the result.
     recursive integer function static_size(n) result(r)
         integer, intent(in) :: n
-        integer :: i, id, actual(5)
+        integer :: i, id, actual(6)
         r = -1
         select case (nodes(n)%kind)
         case (N_ARRAY_CONS)
@@ -4718,7 +4887,7 @@ contains
                 k = kid(n, i)
                 if (nodes(k)%kind /= N_KWARG) then
                     call prepare(k, lid)
-                else if (user) then
+                else if (user .or. nodes(k)%name /= 'kind') then
                     call prepare(nodes(k)%a, lid)
                 end if
             end do
@@ -5381,7 +5550,7 @@ contains
     recursive function gen_array_intrinsic_scalar(n) result(v)
         integer, intent(in) :: n
         type(val_t) :: v
-        integer :: actual(5), pc, id, first
+        integer :: actual(6), pc, id, first
         type(val_t) :: bi, one
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -5407,11 +5576,16 @@ contains
             if (actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             if (actual(2) /= 0) call check_dim_one(actual(2))
             v = gen_reduction(name, actual(1), 0)
-        case ('maxloc', 'minloc')
-            if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
-            if (actual(5) /= 0) call error('BACK= is not supported yet for '//upper(name))
-            call check_dim_one(actual(2))
-            call gen_location(name, actual(1), actual(3), bi, first)
+        case ('maxloc', 'minloc', 'findloc')
+            if (name == 'findloc') then
+                if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
+                call check_dim_one(actual(3))
+                call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
+            else
+                if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
+                call check_dim_one(actual(2))
+                call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
+            end if
             call locate(n)
             v = temp(TY_I4)
             one = constant_int(1_i8, TY_I4)
@@ -5587,14 +5761,16 @@ contains
 
     ! Scan for MAXLOC or MINLOC: bi receives the 0-based linear index of the
     ! first extreme element, or -1; first is the array giving the shape.
-    recursive subroutine gen_location(name, src, mask, bi, first)
+    recursive subroutine gen_location(name, src, mask, bi, first, value, back_node)
         character(*), intent(in) :: name
         integer, intent(in) :: src, mask
         type(val_t), intent(out) :: bi
         integer, intent(out) :: first
-        integer :: lid, base, jskip, jt, js, pc, saved_loop, saved_idx
+        integer, intent(in), optional :: value, back_node
+        integer :: lid, base, jskip, jt, js, pc, saved_loop, saved_idx, op, ct
+        logical :: back
         type(loop_t) :: lp
-        type(val_t) :: e, m, c, found, best, f, minus1
+        type(val_t) :: e, m, c, found, best, f, minus1, vv, x, y
         call locate(src)
         if (rank_of(src) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
         saved_loop = cur_loop
@@ -5612,6 +5788,20 @@ contains
         call locate(src)
         call emit_conforms(base)
         first = leaves(base + 1)
+        ! BACK=.true.: the last position rather than the first (a constant).
+        back = .false.
+        if (present(back_node)) then
+            if (back_node /= 0) then
+                vv = val_t(const_value(back_node, TY_L, 'BACK'), TY_L)
+                back = prog%linit(vv%slot)
+                call locate(src)
+            end if
+        end if
+        if (name == 'findloc') then
+            if (rank_of(value) > 0) call error_at(value, 'the VALUE argument of FINDLOC must be a scalar')
+            vv = gen_expr(value)
+            call locate(src)
+        end if
         found = temp(TY_L)
         f = logical_const(.false.)
         pc = emit(OP_MOVL, found%slot, f%slot, 0, 0, 0, at_line, at_col)
@@ -5627,13 +5817,47 @@ contains
         end if
         e = gen_expr(src)
         call locate(src)
+        if (name == 'findloc') then
+            ! A match takes the position: the first one, or with BACK the last.
+            c = temp(TY_L)
+            if (e%ty == TY_STR .and. vv%ty == TY_STR) then
+                pc = emit(OP_CCMP, c%slot, e%slot, vv%slot, 1, 0, at_line, at_col)
+            else if (e%ty == TY_L .and. vv%ty == TY_L) then
+                pc = emit(OP_LEQV, c%slot, e%slot, vv%slot, 0, 0, at_line, at_col)
+            else if (is_numeric(e%ty) .and. is_numeric(vv%ty)) then
+                ct = common_type(e%ty, vv%ty)
+                x = convert(e, ct)
+                y = convert(vv, ct)
+                pc = emit(compare_op(OP_EQ, is_int(ct)), c%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            else
+                call error('the VALUE argument of FINDLOC must have the type of its ARRAY argument')
+            end if
+            js = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            jt = 0
+            if (.not. back) jt = emit(OP_JMPT, 0, found%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_MOVI, bi%slot, cur_idx, 0, 0, 0, at_line, at_col)
+            f = logical_const(.true.)
+            pc = emit(OP_MOVL, found%slot, f%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(js, prog%nc + 1)
+            if (jt /= 0) call patch_target(jt, prog%nc + 1)
+            if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+            call loop_close(lp)
+            nleaves = base
+            cur_loop = saved_loop
+            cur_idx = saved_idx
+            return
+        end if
         if (.not. is_numeric(e%ty)) &
             call error('the argument of '//upper(name)//' must be numeric, not '//type_name(e%ty))
         best = temp(e%ty)
         jt = emit(OP_JMPF, 0, found%slot, 0, 0, 0, at_line, at_col)
         c = temp(TY_L)
-        pc = emit(compare_op(merge(OP_GT, OP_LT, name == 'maxloc'), is_int(e%ty)), c%slot, e%slot, best%slot, 0, 0, &
-                  at_line, at_col)
+        if (name == 'maxloc') then
+            op = merge(OP_GE, OP_GT, back)
+        else
+            op = merge(OP_LE, OP_LT, back)
+        end if
+        pc = emit(compare_op(op, is_int(e%ty)), c%slot, e%slot, best%slot, 0, 0, at_line, at_col)
         js = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
         call patch_target(jt, prog%nc + 1)
         pc = emit(mov_op(e%ty), best%slot, e%slot, 0, 0, 0, at_line, at_col)
@@ -5699,11 +5923,180 @@ contains
         cur_idx = saved_idx
     end function gen_dot_product
 
+    function identity(ty, v) result(c)
+        integer, intent(in) :: ty, v
+        type(val_t) :: c
+        if (is_int(ty)) then
+            c = constant_int(int(v, i8), ty)
+        else
+            c = constant_real(real(v, dp), ty)
+        end if
+    end function identity
+
+    ! MERGE(a, fill, mask) for array a (already evaluated) and constant fill.
+    recursive function masked_values(a, mask, fill) result(r)
+        type(val_t), intent(in) :: a, fill
+        integer, intent(in) :: mask
+        type(val_t) :: r
+        integer :: e, na, nf, ida, idf
+        nhidden = nhidden + 1
+        ida = add_symbol('$a'//int_str(int(nhidden, i8)), a%ty, 0, .false.)
+        syms(ida)%rank = prog%arrays(a%slot)%rank
+        syms(ida)%arr = a%slot
+        idf = add_symbol('$f'//int_str(int(nhidden, i8)), fill%ty, fill%slot, .true.)
+        na = new_node(N_NAME, at_line, at_col)
+        nodes(na)%name = syms(ida)%name
+        nf = new_node(N_NAME, at_line, at_col)
+        nodes(nf)%name = syms(idf)%name
+        e = new_node(N_CALL, at_line, at_col)
+        nodes(e)%name = 'merge'
+        call add_kid(e, na)
+        call add_kid(e, nf)
+        call add_kid(e, mask)
+        r = gen_array(e, TY_NONE)
+    end function masked_values
+
+    ! PACK: the elements of array where mask is true, then (with vector) the
+    ! rest of vector.
+    recursive function gen_pack(n, src, mask, vector) result(av)
+        integer, intent(in) :: n, src, mask, vector
+        type(val_t) :: av
+        integer :: lid, base, t, pc, j, saved_loop, saved_idx
+        type(loop_t) :: lp
+        type(val_t) :: m, e, vv
+        call locate(n)
+        if (rank_of(src) == 0) call error('the ARRAY argument of PACK must be an array')
+        if (rank_of(mask) > 0 .and. rank_of(mask) /= rank_of(src)) &
+            call error('the MASK argument of PACK must conform to its ARRAY argument')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(src, lid)
+        call prepare(mask, lid)
+        call locate(n)
+        call emit_conforms(base)
+        t = new_temp_array(1, TY_NONE)
+        pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
+        call loop_open(leaves(base + 1), lid, lp)
+        m = gen_expr(mask)
+        call locate(n)
+        if (m%ty /= TY_L) call error('the MASK argument of PACK must be LOGICAL')
+        j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        e = gen_expr(src)
+        call locate(n)
+        pc = emit(OP_ACON_PUSH, t, e%slot, 0, 0, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+        pc = emit(OP_ACON_END, t, 0, 0, 0, 0, at_line, at_col)
+        call set_array_type(t, e%ty)
+        if (vector /= 0) then
+            if (rank_of(vector) /= 1) call error('the VECTOR argument of PACK must be a rank-1 array')
+            vv = gen_array(vector, e%ty)
+            call locate(n)
+            pc = emit(OP_ACON_PAD, t, vv%slot, 0, 0, 0, at_line, at_col)
+        end if
+        av = val_t(t, e%ty)
+    end function gen_pack
+
+    ! UNPACK: an array of the shape of mask, taking the next element of
+    ! vector where mask is true and the element of field elsewhere.
+    recursive function gen_unpack(n, vector, mask, field) result(av)
+        integer, intent(in) :: n, vector, mask, field
+        type(val_t) :: av
+        integer :: lid, base, t, pc, jf, jend, saved_loop, saved_idx, kslot, kidx, i
+        type(loop_t) :: lp
+        type(val_t) :: vec, mk, mm, x, f, one
+        call locate(n)
+        if (rank_of(vector) /= 1) call error('the VECTOR argument of UNPACK must be a rank-1 array')
+        if (rank_of(mask) == 0) call error('the MASK argument of UNPACK must be an array')
+        vec = gen_array(vector, TY_NONE)
+        mk = gen_array(mask, TY_NONE)
+        call locate(n)
+        if (mk%ty /= TY_L) call error('the MASK argument of UNPACK must be LOGICAL')
+        if (rank_of(field) > 0 .and. rank_of(field) /= rank_of(mask)) &
+            call error('the FIELD argument of UNPACK must conform to its MASK argument')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(field, lid)
+        call locate(n)
+        do i = base + 1, nleaves
+            pc = emit(OP_CONFORM, 0, mk%slot, leaves(i), 0, 0, at_line, at_col)
+        end do
+        t = new_temp_array(rank_of(mask), vec%ty)
+        pc = emit(OP_SHAPE_LIKE, t, mk%slot, 0, 0, 0, at_line, at_col)
+        ! k counts the vector elements used, from 1.
+        kslot = new_slot(BANK_INT, '', .false.)
+        one = constant_int(1_i8, TY_I8)
+        pc = emit(OP_MOVI, kslot, one%slot, 0, 0, 0, at_line, at_col)
+        call loop_open(mk%slot, lid, lp)
+        mm = temp(TY_L)
+        pc = emit(OP_ALOAD, mm%slot, mk%slot, cur_idx, 0, 0, at_line, at_col)
+        jf = emit(OP_JMPF, 0, mm%slot, 0, 0, 0, at_line, at_col)
+        kidx = new_slot(BANK_INT, '', .false.)
+        pc = emit(OP_SUBSCRIPT, kidx, vec%slot, kslot, 1, 0, at_line, at_col)
+        x = temp(vec%ty)
+        pc = emit(OP_ALOAD, x%slot, vec%slot, kidx, 0, 0, at_line, at_col)
+        pc = emit(OP_ASTORE, 0, t, cur_idx, x%slot, 0, at_line, at_col)
+        pc = emit(OP_IADD, kslot, kslot, one%slot, 0, 8, at_line, at_col)
+        jend = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        call patch_target(jf, prog%nc + 1)
+        f = gen_expr(field)
+        call locate(n)
+        call check_assignable(f%ty, vec%ty, 'UNPACK')
+        f = convert(f, vec%ty)
+        pc = emit(OP_ASTORE, 0, t, cur_idx, f%slot, 0, at_line, at_col)
+        call patch_target(jend, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+        av = val_t(t, vec%ty)
+    end function gen_unpack
+
+    ! SPREAD of a scalar: a rank-1 array of ncopies copies.
+    recursive function spread_scalar(n, source, dimn, ncopies) result(av)
+        integer, intent(in) :: n, source, dimn, ncopies
+        type(val_t) :: av
+        integer :: t, pc, test, body, next
+        type(val_t) :: v, nc, one, trips, cnt
+        v = gen_expr(source)
+        nc = gen_expr(ncopies)
+        call locate(n)
+        if (.not. is_int(nc%ty)) call error('the NCOPIES argument of SPREAD must be INTEGER')
+        if (const_int(dimn) /= 1) call error('DIM must be 1 for SPREAD of a scalar')
+        call locate(n)
+        nc = convert(nc, TY_I8)
+        t = new_temp_array(1, v%ty)
+        pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
+        one = constant_int(1_i8, TY_I8)
+        trips = temp(TY_I8)
+        cnt = temp(TY_I8)
+        pc = emit(OP_DO_TRIP, trips%slot, one%slot, nc%slot, one%slot, 8, at_line, at_col)
+        pc = emit(OP_MOVI, cnt%slot, one%slot, 0, 0, 0, at_line, at_col)
+        test = emit(OP_DO_TEST, 0, trips%slot, 0, 0, 0, at_line, at_col)
+        body = prog%nc + 1
+        pc = emit(OP_ACON_PUSH, t, v%slot, 0, 0, 0, at_line, at_col)
+        next = emit(OP_DO_NEXT, body, trips%slot, cnt%slot, one%slot, 8, at_line, at_col)
+        call patch_target(test, prog%nc + 1)
+        pc = emit(OP_ACON_END, t, 0, 0, 0, 0, at_line, at_col)
+        av = val_t(t, v%ty)
+    end function spread_scalar
+
     ! Array intrinsics whose result is an array.
     recursive function gen_array_intrinsic_array(n) result(av)
         integer, intent(in) :: n
         type(val_t) :: av
-        integer :: actual(5), pc, a, t, which, rt, first, ct, id
+        integer :: actual(6), pc, a, t, which, rt, first, ct, id
         type(val_t) :: src, dv, bi, x, y, shp
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -5736,10 +6129,20 @@ contains
             av = val_t(t, TY_I4)
         case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all')
             if (name == 'count' .and. actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
-            if (name /= 'count' .and. actual(3) /= 0) &
-                call error('MASK= together with DIM= is not supported yet for '//upper(name))
             src = gen_array(actual(1), TY_NONE)
             call locate(n)
+            if (name /= 'count' .and. actual(3) /= 0) then
+                ! Masked-out elements become the identity of the reduction.
+                if (.not. is_numeric(src%ty)) &
+                    call error('the argument of '//upper(name)//' must be numeric, not '//type_name(src%ty))
+                select case (name)
+                case ('sum'); src = masked_values(src, actual(3), identity(src%ty, 0))
+                case ('product'); src = masked_values(src, actual(3), identity(src%ty, 1))
+                case ('maxval'); src = masked_values(src, actual(3), extreme(src%ty, .true.))
+                case default; src = masked_values(src, actual(3), extreme(src%ty, .false.))
+                end select
+                call locate(n)
+            end if
             select case (name)
             case ('sum', 'product', 'maxval', 'minval')
                 if (.not. is_numeric(src%ty)) &
@@ -5767,11 +6170,16 @@ contains
             t = new_temp_array(rank_of(actual(1)) - 1, rt)
             pc = emit(OP_REDUCE_DIM, t, src%slot, dv%slot, which, 0, at_line, at_col)
             av = val_t(t, rt)
-        case ('maxloc', 'minloc')
-            if (actual(2) /= 0) call error('DIM= for '//upper(name)//' is only supported for rank-1 arrays')
-            if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
-            if (actual(5) /= 0) call error('BACK= is not supported yet for '//upper(name))
-            call gen_location(name, actual(1), actual(3), bi, first)
+        case ('maxloc', 'minloc', 'findloc')
+            if (name == 'findloc') then
+                if (actual(3) /= 0) call error('DIM= for FINDLOC is only supported for rank-1 arrays')
+                if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
+                call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
+            else
+                if (actual(2) /= 0) call error('DIM= for '//upper(name)//' is only supported for rank-1 arrays')
+                if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
+                call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
+            end if
             call locate(n)
             t = new_temp_array(1, TY_I4)
             pc = emit(OP_LIN_TO_SUB, t, bi%slot, first, 0, 0, at_line, at_col)
@@ -5787,6 +6195,56 @@ contains
             t = new_temp_array(rank_of(n), ct)
             pc = emit(OP_MATMUL, t, x%slot, y%slot, 0, 0, at_line, at_col)
             av = val_t(t, ct)
+        case ('pack')
+            av = gen_pack(n, actual(1), actual(2), actual(3))
+        case ('unpack')
+            av = gen_unpack(n, actual(1), actual(2), actual(3))
+        case ('spread')
+            if (rank_of(actual(1)) == 0) then
+                av = spread_scalar(n, actual(1), actual(2), actual(3))
+            else
+                src = gen_array(actual(1), TY_NONE)
+                dv = gen_expr(actual(2))
+                y = gen_expr(actual(3))
+                call locate(n)
+                if (.not. is_int(dv%ty) .or. .not. is_int(y%ty)) call error('DIM and NCOPIES of SPREAD must be INTEGER')
+                t = new_temp_array(rank_of(actual(1)) + 1, src%ty)
+                pc = emit(OP_SPREAD, t, src%slot, dv%slot, y%slot, 0, at_line, at_col)
+                av = val_t(t, src%ty)
+            end if
+        case ('cshift', 'eoshift')
+            if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
+            if (rank_of(actual(2)) > 0) call error('an array SHIFT for '//upper(name)//' is not supported yet')
+            src = gen_array(actual(1), TY_NONE)
+            y = gen_expr(actual(2))
+            call locate(n)
+            if (.not. is_int(y%ty)) call error('the SHIFT argument of '//upper(name)//' must be INTEGER')
+            which = 0
+            a = 0
+            if (name == 'cshift') then
+                if (actual(3) /= 0) then
+                    dv = gen_expr(actual(3))
+                    which = dv%slot
+                end if
+            else
+                if (actual(4) /= 0) then
+                    dv = gen_expr(actual(4))
+                    which = dv%slot
+                end if
+                if (actual(3) /= 0) then
+                    if (rank_of(actual(3)) > 0) call error('an array BOUNDARY for EOSHIFT is not supported yet')
+                    x = gen_expr(actual(3))
+                    call locate(n)
+                    if ((x%ty == TY_STR) .neqv. (src%ty == TY_STR) .or. (x%ty == TY_L) .neqv. (src%ty == TY_L)) &
+                        call error('the BOUNDARY argument of EOSHIFT must have the type of its ARRAY argument')
+                    x = convert(x, src%ty)
+                    a = x%slot
+                end if
+            end if
+            call locate(n)
+            t = new_temp_array(rank_of(actual(1)), src%ty)
+            pc = emit(merge(OP_CSHIFT, OP_EOSHIFT, name == 'cshift'), t, src%slot, y%slot, which, a, at_line, at_col)
+            av = val_t(t, src%ty)
         case ('transpose')
             if (rank_of(actual(1)) /= 2) call error('the argument of TRANSPOSE must be a rank-2 array')
             src = gen_array(actual(1), TY_NONE)
@@ -5824,6 +6282,10 @@ contains
         if (id > 0) call error('"'//name//'" is a scalar variable, not an array or a function')
         if (is_char_intrinsic(name)) then
             v = gen_char_intrinsic(n)
+            return
+        end if
+        if (name == 'merge') then
+            v = gen_merge(n)
             return
         end if
         if (name == 'present') then
@@ -6090,6 +6552,29 @@ contains
         end function selected_real_kind_value
 
     end function gen_call
+
+    ! MERGE(tsource, fsource, mask): both values are evaluated, then one is chosen.
+    recursive function gen_merge(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        integer :: actual(3), pc, j
+        type(val_t) :: x, y, m
+        call match_args(n, [character(7) :: 'tsource', 'fsource', 'mask'], actual)
+        call locate(n)
+        if (any(actual == 0)) call error('MERGE requires the TSOURCE, FSOURCE and MASK arguments')
+        x = gen_expr(actual(1))
+        y = gen_expr(actual(2))
+        m = gen_expr(actual(3))
+        call locate(n)
+        if (m%ty /= TY_L) call error('the MASK argument of MERGE must be LOGICAL, not '//type_name(m%ty))
+        if (x%ty /= y%ty) call error('the TSOURCE and FSOURCE arguments of MERGE must have the same type and kind, not '// &
+                                     type_name(x%ty)//' and '//type_name(y%ty))
+        v = temp(x%ty)
+        pc = emit(mov_op(v%ty), v%slot, y%slot, 0, 0, 0, at_line, at_col)
+        j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(mov_op(v%ty), v%slot, x%slot, 0, 0, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+    end function gen_merge
 
     logical function is_char_intrinsic(name)
         character(*), intent(in) :: name

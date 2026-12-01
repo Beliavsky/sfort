@@ -31,10 +31,10 @@ Done:
 
 To do:
 
-- `where` and `forall`.
-- `merge`, `pack`, `unpack`, `spread`, `cshift`, `eoshift`, `findloc`.
-- `dim` with `mask`; `pad` and `order` for `reshape`; `back` for `maxloc`
-  and `minloc`; `kind` arguments.
+- FORALL and nested WHERE.
+- Array SHIFT for `cshift` and `eoshift`; `dim` for `maxloc`, `minloc` and
+  `findloc` on higher ranks; `pad` and `order` for `reshape`; `kind`
+  arguments.
 - Fused instructions for common element loops, to speed up array code.
 
 ## Milestone 3: procedures (started)

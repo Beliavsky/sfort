@@ -755,6 +755,12 @@ contains
             call bind(d, a)
         case (OP_TAKE)
             call take(d, a)
+        case (OP_ACON_PAD)
+            call acon_pad(d, a)
+        case (OP_SPREAD)
+            call spread_op(d, a, b, c)
+        case (OP_CSHIFT, OP_EOSHIFT)
+            call shift_op(op, d, a, b, c, k)
         case (OP_AUNDEF)
             ! a = INTENT(OUT) dummy array: every element becomes undefined
             if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -1740,6 +1746,138 @@ contains
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
     end subroutine reshape_op
+
+    ! Element di of array d becomes element si of array s (1-based).
+    subroutine copy_one(d, di, s, si)
+        integer, intent(in) :: d, s
+        integer(i8), intent(in) :: di, si
+        select case (arrs(d)%bank)
+        case (BANK_INT); arrs(d)%iv(di) = arrs(s)%iv(si)
+        case (BANK_REAL); arrs(d)%rv(di) = arrs(s)%rv(si)
+        case (BANK_CHAR); arrs(d)%sv(di)%s = arrs(s)%sv(si)%s
+        case default; arrs(d)%lv(di) = arrs(s)%lv(si)
+        end select
+    end subroutine copy_one
+
+    ! PACK with VECTOR: the result is padded with the remaining elements of v.
+    subroutine acon_pad(d, v)
+        integer, intent(in) :: d, v
+        integer(i8) :: n, i
+        if (.not. arrs(v)%alloc) call not_allocated(v)
+        call require_defined(v)
+        n = arrs(d)%n
+        if (arrs(v)%n < n) call fail('the VECTOR argument of PACK has '//int_str(arrs(v)%n)// &
+                                     ' elements, fewer than the '//int_str(n)//' selected')
+        call acon_reserve(d, arrs(v)%n)
+        do i = n + 1, arrs(v)%n
+            call copy_one(d, i, v, i)
+        end do
+        arrs(d)%n = arrs(v)%n
+        arrs(d)%ndef = arrs(v)%n
+        arrs(d)%ext(1) = arrs(v)%n
+    end subroutine acon_pad
+
+    ! SPREAD(a, dim, ncopies): a new dimension dim of extent ncopies.
+    subroutine spread_op(d, a, sdim, scopies)
+        integer, intent(in) :: d, a, sdim, scopies
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lstride, nouter, ncop, il, ih, j, x
+        integer :: r, dm, k
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        r = arrs(a)%rank
+        x = geti(sdim)
+        if (x < 1 .or. x > r + 1) call fail('DIM='//int_str(x)//' is out of range for SPREAD of an array of rank '// &
+                                           int_str(int(r, i8)))
+        dm = int(x)
+        ncop = max(geti(scopies), 0_i8)
+        one = 1
+        ext = 0
+        k = 0
+        do j = 1, r + 1
+            if (j == dm) then
+                ext(j) = ncop
+            else
+                k = k + 1
+                ext(j) = arrs(a)%ext(k)
+            end if
+        end do
+        call arr_allocate(d, one, ext, .false.)
+        lstride = 1
+        do k = 1, dm - 1
+            lstride = lstride*arrs(a)%ext(k)
+        end do
+        nouter = 1
+        do k = dm, r
+            nouter = nouter*arrs(a)%ext(k)
+        end do
+        do ih = 0, nouter - 1
+            do j = 0, ncop - 1
+                do il = 0, lstride - 1
+                    call copy_one(d, il + lstride*(j + ncop*ih) + 1, a, il + lstride*ih + 1)
+                end do
+            end do
+        end do
+    end subroutine spread_op
+
+    ! CSHIFT or EOSHIFT of array a by the scalar shift in slot ss along the
+    ! dimension in slot sd (0 = 1); EOSHIFT fills with slot sb (0 = zero,
+    ! blanks or .false.).
+    subroutine shift_op(op, d, a, ss, sd, sb)
+        integer, intent(in) :: op, d, a, ss, sd, sb
+        integer(i8) :: one(MAX_RANK), lstride, e, nouter, il, ih, j, src, dst, sh, t
+        integer :: dm, k
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        dm = 1
+        if (sd /= 0) dm = dim_arg(a, sd)
+        sh = geti(ss)
+        one = 1
+        call arr_allocate(d, one, arrs(a)%ext, .false.)
+        lstride = arrs(a)%mult(dm)
+        e = arrs(a)%ext(dm)
+        nouter = 1
+        do k = dm + 1, arrs(a)%rank
+            nouter = nouter*arrs(a)%ext(k)
+        end do
+        do ih = 0, nouter - 1
+            do j = 0, e - 1
+                do il = 0, lstride - 1
+                    dst = il + lstride*(j + e*ih) + 1
+                    t = j + sh
+                    if (op == OP_CSHIFT) then
+                        t = modulo(t, e)
+                    else if (t < 0 .or. t >= e) then
+                        call set_boundary(d, dst, sb, a)
+                        cycle
+                    end if
+                    src = il + lstride*(t + e*ih) + 1
+                    call copy_one(d, dst, a, src)
+                end do
+            end do
+        end do
+    end subroutine shift_op
+
+    subroutine set_boundary(d, i, sb, a)
+        integer, intent(in) :: d, sb, a
+        integer(i8), intent(in) :: i
+        select case (arrs(d)%bank)
+        case (BANK_INT)
+            arrs(d)%iv(i) = 0
+            if (sb /= 0) arrs(d)%iv(i) = geti(sb)
+        case (BANK_REAL)
+            arrs(d)%rv(i) = 0
+            if (sb /= 0) arrs(d)%rv(i) = getr(sb)
+        case (BANK_CHAR)
+            if (sb /= 0) then
+                arrs(d)%sv(i)%s = fit(getc(sb), len(arrs(a)%sv(1)%s))
+            else
+                arrs(d)%sv(i)%s = repeat(' ', len(arrs(a)%sv(1)%s))
+            end if
+        case default
+            arrs(d)%lv(i) = .false.
+            if (sb /= 0) arrs(d)%lv(i) = getl(sb)
+        end select
+    end subroutine set_boundary
 
     ! ------------------------------------------------------------ array constructors
     subroutine acon_begin(d)

@@ -20,7 +20,7 @@ module sf_parser
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
-                          S_END_SELECT = 12, S_END_TYPE = 13
+                          S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15
 
 contains
 
@@ -352,6 +352,8 @@ contains
                 block_end = S_END_SELECT
             else if (is_word(1, 'type')) then
                 block_end = S_END_TYPE
+            else if (is_word(1, 'where')) then
+                block_end = S_END_WHERE
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
@@ -360,6 +362,8 @@ contains
         case ('endsubroutine'); block_end = S_END_SUBROUTINE
         case ('endselect'); block_end = S_END_SELECT
         case ('endtype'); block_end = S_END_TYPE
+        case ('endwhere'); block_end = S_END_WHERE
+        case ('elsewhere'); block_end = S_ELSEWHERE
         case ('case')
             if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
         case ('endmodule'); block_end = S_END_MODULE
@@ -368,7 +372,9 @@ contains
         case ('endif'); block_end = S_END_IF
         case ('elseif'); block_end = S_ELSE_IF
         case ('else')
-            if (is_word(1, 'if')) then
+            if (is_word(1, 'where')) then
+                block_end = S_ELSEWHERE
+            else if (is_word(1, 'if')) then
                 block_end = S_ELSE_IF
             else
                 block_end = S_ELSE
@@ -398,6 +404,8 @@ contains
         case (S_CASE); call error_here('CASE without a matching SELECT CASE')
         case (S_END_SELECT); call error_here('END SELECT without a matching SELECT CASE')
         case (S_END_TYPE); call error_here('END TYPE without a matching TYPE')
+        case (S_ELSEWHERE); call error_here('ELSEWHERE without a matching WHERE')
+        case (S_END_WHERE); call error_here('END WHERE without a matching WHERE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_CONTAINS)
             call error_here('internal procedures (CONTAINS in a program) are not supported yet; put functions in a module')
@@ -480,6 +488,8 @@ contains
             s = parse_do(cname)
         case ('select', 'selectcase')
             s = parse_select(cname)
+        case ('where')
+            s = parse_where()
         case ('exit', 'cycle')
             p = p + 1
             if (kw == 'exit') then
@@ -546,7 +556,7 @@ contains
             s = parse_read()
         case ('contains', 'interface', 'open', &
               'close', 'goto', 'go', 'dimension', 'allocatable', 'parameter', 'data', 'save', &
-              'where', 'forall', 'block', 'associate', 'format', &
+              'forall', 'block', 'associate', 'format', &
               'common', 'equivalence', 'external', 'intrinsic', &
               'nullify', 'inquire', 'rewind', 'backspace', 'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
@@ -1042,6 +1052,61 @@ contains
             p = p + 1
         end subroutine construct_name_check
     end function parse_select
+
+    ! WHERE (mask) assignment, or the construct WHERE (mask) ... [ELSEWHERE
+    ! (mask) ...] [ELSEWHERE ...] END WHERE.
+    integer function parse_where() result(s)
+        integer :: line, col, mask, arm, stop_at, st
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        call expect_op('(')
+        mask = parse_expr()
+        call expect_op(')')
+        s = new_node(N_WHERE, line, col)
+        arm = new_node(N_ARM, line, col)
+        nodes(arm)%a = mask
+        call add_kid(s, arm)
+        if (tk(0) /= T_EOS) then
+            st = parse_statement()
+            if (nodes(st)%kind /= N_ASSIGN) call die(nodes(st)%line, nodes(st)%col, &
+                                                     'a WHERE statement must contain an assignment', EXIT_SOURCE_ERROR)
+            call add_kid(arm, st)
+            return
+        end if
+        p = p + 1
+        do
+            call parse_block(arm, stop_at)
+            select case (stop_at)
+            case (S_END_WHERE)
+                if (is_word(0, 'endwhere')) then
+                    p = p + 1
+                else
+                    p = p + 2
+                end if
+                call expect_eos()
+                exit
+            case (S_ELSEWHERE)
+                if (nodes(arm)%a == 0) call error_here('ELSEWHERE after a plain ELSEWHERE')
+                if (is_word(0, 'elsewhere')) then
+                    p = p + 1
+                else
+                    p = p + 2
+                end if
+                arm = new_node(N_ARM, cur_line(), cur_col())
+                if (is_op(0, '(')) then
+                    p = p + 1
+                    mask = parse_expr()
+                    nodes(arm)%a = mask
+                    call expect_op(')')
+                end if
+                call expect_eos()
+                call add_kid(s, arm)
+            case default
+                call stray_end(stop_at, 'WHERE', line, col)
+            end select
+        end do
+    end function parse_where
 
     integer function parse_if() result(s)
         integer :: cond, arm, line, col, stop_at, action

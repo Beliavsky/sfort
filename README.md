@@ -91,9 +91,13 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
   constant expressions, as in `size(p)` or `p(2)`.
 - `print` of arrays and of implied-DO lists such as `(x(i), i = 1, n)`.
 - Array intrinsics: `size`, `lbound`, `ubound`, `shape`, `sum`, `product`,
-  `maxval`, `minval` (with `dim` or `mask`), `count`, `any`, `all` (with
-  `dim`), `maxloc`, `minloc` (with `mask`, and `dim` for rank 1),
-  `dot_product`, `matmul`, `transpose` and `reshape`.
+  `maxval`, `minval` (with `dim` and `mask`), `count`, `any`, `all` (with
+  `dim`), `maxloc`, `minloc`, `findloc` (with `mask` and `back`, and `dim`
+  for rank 1), `dot_product`, `matmul`, `transpose`, `reshape`, `merge`,
+  `pack` (with `vector`), `unpack`, `spread`, `cshift` and `eoshift` (with a
+  scalar shift).
+- WHERE statements and constructs with ELSEWHERE (mask) and ELSEWHERE; each
+  mask is evaluated once, before the assignments it controls.
 - `random_number` fills an array, an element or a section.
 
 ### Derived types
@@ -203,9 +207,9 @@ the SAVE statement.
 
 ### Not yet supported
 
-Arrays: `where`, `forall`, `merge`, `pack`, `spread`, `cshift` and the other
-array intrinsics; `dim` and `mask` together; `pad` and `order` for `reshape`;
-`back` for `maxloc` and `minloc`.
+Arrays: FORALL, nested WHERE, array shifts for `cshift` and `eoshift`, `dim`
+for `maxloc`, `minloc` and `findloc` on arrays of rank 2 or more, `pad` and
+`order` for `reshape`.
 
 Everything else is rejected with a message such as `CHARACTER declarations
 are not supported yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
