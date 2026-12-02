@@ -4,6 +4,9 @@
 tests/programs/*.f90  Valid programs. gfortran is the oracle: sfort's standard
                       output and exit status must match the gfortran-compiled
                       program exactly (line endings are normalized to LF).
+                      Where older gfortran versions get a test wrong, name.out
+                      holds the correct output (from a newer gfortran), and
+                      sfort must print it and exit with status 0.
 tests/errors/*.f90    Programs sfort must reject or stop with an error. Each file
                       states its expectations in comments:
                           ! EXPECT-EXIT: 2
@@ -14,7 +17,9 @@ tests/errors/*.f90    Programs sfort must reject or stop with an error. Each fil
 tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       order. Without an EXPECT file the output must match
                       gfortran's; with one ("EXIT: n" and "STDERR: first line")
-                      sfort must stop that way.
+                      sfort must stop that way. sfort also runs with
+                      "@ORDER" (ORDER as a list of files), which must give the
+                      same result. An ARGS file replaces sfort's arguments.
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
                       name.out and name.err (an absent .err means none);
@@ -71,17 +76,23 @@ def program_tests(args, sfort, workdir):
         name = os.path.basename(path)
         if args.k and args.k not in name:
             continue
-        exe = os.path.join(workdir, name[:-4] + ".exe")
-        rc, out, err = run([args.gfortran, "-o", exe, path], workdir)
-        if rc != 0:
-            failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
-            continue
         # A program that reads standard input gets name.in, if present.
         stdin_data = b""
         if os.path.exists(path[:-4] + ".in"):
             with open(path[:-4] + ".in", "rb") as f:
                 stdin_data = f.read()
-        g_rc, g_out, _ = run([exe], workdir, stdin_data)
+        if os.path.exists(path[:-4] + ".out"):
+            # Output recorded from a gfortran without the bug that older
+            # versions have here (the test's first comment says which).
+            g_rc = 0
+            g_out = open(path[:-4] + ".out", "rb").read()
+        else:
+            exe = os.path.join(workdir, name[:-4] + ".exe")
+            rc, out, err = run([args.gfortran, "-o", exe, path], workdir)
+            if rc != 0:
+                failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
+                continue
+            g_rc, g_out, _ = run([exe], workdir, stdin_data)
         s_rc, s_out, s_err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path), stdin_data)
         if s_rc != g_rc or normalize(s_out) != normalize(g_out):
             detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
@@ -140,8 +151,19 @@ def multi_tests(args, sfort, workdir):
         if args.k and args.k not in name:
             continue
         count += 1
-        files = open(os.path.join(d, "ORDER"), encoding="utf-8").read().split()
-        s_rc, s_out, s_err = run([sfort] + files, d)
+        order = os.path.join(d, "ORDER")
+        files = open(order, encoding="utf-8").read().split() if os.path.exists(order) else []
+        args_file = os.path.join(d, "ARGS")
+        if os.path.exists(args_file):
+            s_rc, s_out, s_err = run([sfort] + open(args_file, encoding="utf-8").read().split(), d)
+        else:
+            s_rc, s_out, s_err = run([sfort] + files, d)
+            # The same files given as a list (@ORDER) must behave the same.
+            m_rc, m_out, m_err = run([sfort, "@ORDER"], d)
+            if (m_rc, normalize(m_out), normalize(m_err)) != (s_rc, normalize(s_out), normalize(s_err)):
+                failures.append((name, "sfort @ORDER differs from sfort with the files:\n" +
+                                 normalize(m_err).decode(errors="replace")))
+                continue
         expect = os.path.join(d, "EXPECT")
         if os.path.exists(expect):
             text = open(expect, encoding="utf-8").read()

@@ -1,0 +1,21 @@
+ local
+ in local
+ fin_t           1
+ local_alloc
+ fin_t           2
+ poly_local
+ fin_u           3
+ fin_t           3
+ out
+ fin_t           4
+ in out           0
+ assign
+ fin_t           9
+ assign ctor
+ fin_t           5
+ dealloc poly
+ fin_u           7
+ fin_t           7
+ dealloc
+ fin_t           8
+ end

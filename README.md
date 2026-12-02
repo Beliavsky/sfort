@@ -32,6 +32,7 @@ or run the built executable directly:
 ```sh
 sfort program.f90                    # compile to bytecode and run
 sfort kinds.f90 stats.f90 main.f90   # a program in several files, in compilation order
+sfort @files.txt                     # the same, with the files listed in files.txt
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
@@ -41,6 +42,24 @@ sfort --implicit-typing program.f90  # allow implicit typing
 
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
 2 for a runtime error. Errors are reported as `file:line:col: error: message`.
+
+A list of source files, given as `@list.txt`, names one file a line, in
+compilation order:
+
+```text
+# The library first, then the program.
+lib/kinds.f90
+lib/stats.f90
+main.f90
+```
+
+- Blank lines and lines starting with `#` or `!` are ignored.
+- A relative path is relative to the list's directory, so
+  `sfort @project/files.txt` works from any directory.
+- Lists and files may be mixed (`sfort @lib.txt main.f90`), but a list
+  cannot name another list.
+- In PowerShell, quote the argument: `sfort '@files.txt'`. Unquoted, `@` is
+  PowerShell's splatting operator. cmd and Unix shells need no quotes.
 
 ## The REPL
 
@@ -637,13 +656,18 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
 - `tests/programs/` holds valid programs. Each is compiled with gfortran, and
   sfort's standard output and exit status must match it byte for byte. A
   program `name.f90` that reads standard input gets the file `name.in`.
+  Where older gfortran versions (such as CI's gfortran 14) get a program
+  wrong, `name.out` holds the correct output, recorded from a newer gfortran,
+  and the program's first comment says why.
 - `tests/errors/` holds programs sfort must reject or stop with an error. Each
   file ends with `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments giving the
   expected exit status and first line of the error.
 - `tests/multi/` holds programs of several files, one directory each. `ORDER`
   lists the files in compilation order. The output must match gfortran's,
   unless an `EXPECT` file gives the expected exit status and first line of
-  the error (`EXIT:` and `STDERR:` lines).
+  the error (`EXIT:` and `STDERR:` lines). Each is also run as
+  `sfort @ORDER`, which must give the same result. An `ARGS` file gives
+  sfort's arguments instead, to test lists of files.
 - `tests/repl/` holds REPL sessions: `name.in` is the input, and the session's
   standard output and error must equal `name.out` and `name.err`.
 

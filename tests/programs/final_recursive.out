@@ -1,0 +1,16 @@
+ built
+ bye           1
+ bye           2
+ bye           3
+ show          10
+ base_fin          20
+ child_fin          10   0.00000000    
+ base_fin          10
+ early return
+ base_fin          30
+ normal end
+ base_fin          30
+ after dealloc
+ child_fin          50   1.50000000    
+ base_fin          50
+           7           7           7

@@ -1,3 +1,4 @@
+! The expected output is in final_events.out (from gfortran 17): gfortran 14 does not give an INTENT(OUT) dummy its default initial value.
 module m
     implicit none
     type :: t

@@ -1,3 +1,4 @@
+! The expected output is in final_recursive.out (from gfortran 17): gfortran 14 and 15 crash compiling this (internal compiler error).
 module lists
     implicit none
     type :: node

@@ -1,3 +1,4 @@
+! The expected output is in tbp_generic_copies.out (from gfortran 17): gfortran 14 does not copy recursive allocatable components deeply.
 module vec_mod
     implicit none
     type :: vec

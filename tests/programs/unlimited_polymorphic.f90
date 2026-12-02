@@ -1,3 +1,4 @@
+! The expected output is in unlimited_polymorphic.out (from gfortran 17): the program built by gfortran 14 or 15 crashes.
 module any_mod
     implicit none
     type :: point

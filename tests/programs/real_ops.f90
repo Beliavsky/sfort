@@ -1,6 +1,6 @@
 program real_ops
   implicit none
-  real :: x, y
+  real :: x, y, w
   double precision :: u, v
   integer :: n
   x = 2.5
@@ -8,6 +8,9 @@ program real_ops
   u = 2.5d0
   v = 1.0d0 / 7.0d0
   n = 3
+  ! A variable, not 1.0: gfortran evaluates cosh(1.0) at compile time,
+  ! correctly rounded, and glibc's coshf differs from that in the last place.
+  w = 1.0
   print *, x + y, x - y, x * y, x / y, x ** 2, x ** n, x ** 0.5
   print *, u + v, u * v, u / v, u ** n, u ** (-2), 2.0d0 ** 0.5d0
   print *, x + u, n + x, n * u, n / 2, n / 2.0, n / 2.0d0
@@ -17,7 +20,7 @@ program real_ops
   print *, sqrt(2.0), sqrt(2.0d0), exp(1.0), exp(1.0d0), log(10.0), log(10.0d0)
   print *, log10(2.0d0), sin(1.0d0), cos(1.0d0), tan(1.0d0)
   print *, asin(0.5d0), acos(0.5d0), atan(1.0d0), atan2(1.0d0, -1.0d0), atan(1.0d0, 2.0d0)
-  print *, sinh(1.0), cosh(1.0), tanh(1.0), abs(-3.5d0), sign(2.0, -0.0)
+  print *, sinh(w), cosh(w), tanh(w), abs(-3.5d0), sign(2.0, -0.0)
   print *, mod(7.5, 2.0), modulo(-7.5, 2.0), mod(-7.5d0, 2.0d0), modulo(7.5d0, -2.0d0)
   print *, min(1.5, -2.5, 0.5), max(1.5d0, -2.5d0, 0.5d0)
 end program real_ops
