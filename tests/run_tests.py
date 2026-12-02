@@ -19,7 +19,8 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       gfortran's; with one ("EXIT: n" and "STDERR: first line")
                       sfort must stop that way. sfort also runs with
                       "@ORDER" (ORDER as a list of files), which must give the
-                      same result. An ARGS file replaces sfort's arguments.
+                      same result. An ARGS file replaces sfort's arguments; one with
+                      a backslash in a path runs only on Windows.
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
                       name.out and name.err (an absent .err means none);
@@ -158,7 +159,12 @@ def multi_tests(args, sfort, workdir):
         files = open(order, encoding="utf-8").read().split() if os.path.exists(order) else []
         args_file = os.path.join(d, "ARGS")
         if os.path.exists(args_file):
-            s_rc, s_out, s_err = run([sfort] + open(args_file, encoding="utf-8").read().split(), d)
+            sargs = open(args_file, encoding="utf-8").read().split()
+            # A path with a backslash is a Windows path: tested only there.
+            if any("\\" in a for a in sargs) and os.name != "nt":
+                count -= 1
+                continue
+            s_rc, s_out, s_err = run([sfort] + sargs, d)
         else:
             s_rc, s_out, s_err = run([sfort] + files, d)
             # The same files given as a list (@ORDER) must behave the same.

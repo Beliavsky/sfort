@@ -223,7 +223,7 @@ contains
         call read_source(manifest, text)
         dir = ''
         do k = len(manifest), 1, -1
-            if (manifest(k:k) == '/' .or. manifest(k:k) == '') then
+            if (manifest(k:k) == '/' .or. manifest(k:k) == '\') then
                 dir = manifest(1:k)
                 exit
             end if
@@ -272,7 +272,7 @@ contains
         end function replace_tabs
         logical function absolute(p)
             character(*), intent(in) :: p
-            absolute = p(1:1) == '/' .or. p(1:1) == ''
+            absolute = p(1:1) == '/' .or. p(1:1) == '\'
             if (len(p) >= 2) absolute = absolute .or. p(2:2) == ':'
         end function absolute
     end subroutine read_manifest
