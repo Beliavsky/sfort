@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: lib/ops.f90:6:19: error: undeclared variable "m"

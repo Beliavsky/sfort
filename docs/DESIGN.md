@@ -39,7 +39,9 @@ starts. Compiling the joined text is the same as compiling the files in
 that order, as gfortran does: modules must come before the files that use
 them. `die` in `sf_base` maps a line of the joined text back to its file
 and line, so every message, at compile time or run time, names the right
-file.
+file. An argument `@list` is replaced by the files the list names, with
+relative paths taken relative to the list's directory, so messages name
+files by those joined paths.
 
 The lexer and the expression parser cover the full free-form syntax and all
 operators, even though milestone 1 executes only part of the language. They

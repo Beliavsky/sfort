@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: files.txt:1: a list of source files cannot name another list

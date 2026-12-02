@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: cannot open the list of source files "nope.txt"

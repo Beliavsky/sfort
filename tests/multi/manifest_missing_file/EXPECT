@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: files.txt:3: cannot find source file "gone.f90"

@@ -81,7 +81,11 @@ contains
                     write (error_unit, '(a)') 'sfort: unknown option "'//arg//'"; see --help'
                     call quit(EXIT_SOURCE_ERROR)
                 end if
-                paths = [paths, string_t(arg)]
+                if (arg(1:1) == '@') then
+                    call read_manifest(arg(2:), paths)
+                else
+                    paths = [paths, string_t(arg)]
+                end if
             end select
             deallocate (arg)
         end do
@@ -120,8 +124,9 @@ contains
     end subroutine dump_bytecode
 
     subroutine usage()
-        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90 ...'
+        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90|@list.txt ...'
         write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text]   (the REPL)'
+        write (output_unit, '(a)') '  @list.txt          read the source files, in compilation order, from list.txt'
         write (output_unit, '(a)') '  --check            compile only; report errors without running'
         write (output_unit, '(a)') '  --dump             write the bytecode to standard error (for developing sfort)'
         write (output_unit, '(a)') '  --no-native        interpret modules marked !$sfort native instead of compiling them'
@@ -196,6 +201,81 @@ contains
         end if
         if (step_state_out /= '-') call repl_save(step_state_out)
     end subroutine save_step
+
+    ! @manifest: a file listing source files in compilation order, one a line,
+    ! appended to paths. Blank lines and lines starting with # or ! are
+    ! ignored; a relative path is relative to the manifest's directory.
+    subroutine read_manifest(manifest, paths)
+        character(*), intent(in) :: manifest
+        type(string_t), allocatable, intent(inout) :: paths(:)
+        character(:), allocatable :: text, dir, item
+        integer :: i, j, k, line, found
+        logical :: exists
+        if (len(manifest) == 0) then
+            write (error_unit, '(a)') 'sfort: "@" must be followed by the name of a file listing the sources'
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+        inquire (file=manifest, exist=exists)
+        if (.not. exists) then
+            write (error_unit, '(a)') 'sfort: cannot open the list of source files "'//manifest//'"'
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+        call read_source(manifest, text)
+        dir = ''
+        do k = len(manifest), 1, -1
+            if (manifest(k:k) == '/' .or. manifest(k:k) == '\') then
+                dir = manifest(1:k)
+                exit
+            end if
+        end do
+        found = 0
+        line = 0
+        i = 1
+        do while (i <= len(text))
+            j = index(text(i:), achar(10))
+            if (j == 0) then
+                j = len(text) + 1
+            else
+                j = i + j - 1
+            end if
+            line = line + 1
+            item = trim(adjustl(replace_tabs(text(i:j - 1))))
+            i = j + 1
+            if (len(item) == 0) cycle
+            if (item(1:1) == '#' .or. item(1:1) == '!') cycle
+            if (item(1:1) == '@') then
+                write (error_unit, '(a,i0,a)') manifest//':', line, ': a list of source files cannot name another list'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            if (.not. absolute(item)) item = dir//item
+            inquire (file=item, exist=exists)
+            if (.not. exists) then
+                write (error_unit, '(a,i0,a)') manifest//':', line, ': cannot find source file "'//item//'"'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            paths = [paths, string_t(item)]
+            found = found + 1
+        end do
+        if (found == 0) then
+            write (error_unit, '(a)') 'sfort: "'//manifest//'" lists no source files'
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+    contains
+        function replace_tabs(t) result(r)
+            character(*), intent(in) :: t
+            character(len(t)) :: r
+            integer :: m
+            r = t
+            do m = 1, len(r)
+                if (r(m:m) == achar(9)) r(m:m) = ' '
+            end do
+        end function replace_tabs
+        logical function absolute(p)
+            character(*), intent(in) :: p
+            absolute = p(1:1) == '/' .or. p(1:1) == '\'
+            if (len(p) >= 2) absolute = absolute .or. p(2:2) == ':'
+        end function absolute
+    end subroutine read_manifest
 
     ! The program is the source files in the order given, as one text; the
     ! lines where each starts are recorded so that messages name the file.
