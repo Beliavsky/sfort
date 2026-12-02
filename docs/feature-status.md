@@ -39,7 +39,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Free source form (`.f90`, `.f95`, `.f03`, `.f08`) | F90 | ✅ | Every file is read as free form, whatever its extension | hello_arith |
 | Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | ❌ |  | unsupported_fixed_real |
 | Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error | unsupported_cpp |
-| INCLUDE lines | F90 | ❌ |  | unsupported_include_main |
+| INCLUDE lines | F90 | ✅ | Nested; looked for beside the including file, then beside the main source file (as gfortran does), then in the current directory; messages name the included file and line | include_lines, include_missing, include_compile_error, include_runtime_error, include_cycle, include_after_error |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected | implicit_typing, implicit_dummy_legacy, unsupported_implicit |
 | `IMPLICIT NONE` | F90 | ✅ | The default: every scope is IMPLICIT NONE unless `--implicit-typing` is given | syntax_forms |
 | `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ❌ |  | unsupported_implicit_none_ext |
@@ -49,7 +49,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | One-word keywords (`ENDIF`, `ELSEIF`, `SELECTCASE`, `DOUBLEPRECISION`, ...) | Mixed | ✅ |  | feature_one_word |
 | BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected | unsupported_boz3 |
 | `ENDFILE` and `FLUSH` statements | Mixed | ✅ |  | feature_endfile_flush |
-| Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | 🟡 | Names on SELECT CASE, BLOCK and ASSOCIATE (and DO); not on IF | block_associate, select_case, unsupported_named_if |
+| Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | ✅ |  | named_constructs, block_associate, select_case, if_name_mismatch, if_name_missing_end |
 | Case-insensitive names | F90 | ✅ |  | feature_case_names |
 | Declarations without `::` | F77 or earlier | ✅ |  | f77_style, feature_decl_no_colons |
 | DIMENSION attribute | F90 | ✅ |  | arrays_basic |
@@ -100,7 +100,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Labelled DO (`do 10 i = ...`) | F77 or earlier | ✅ | Including loops sharing a terminal statement | f77_labels, labels |
 | SELECT CASE | F90 | ✅ | INTEGER, CHARACTER and LOGICAL selectors; overlapping cases are a compile-time error | select_case |
 | BLOCK construct | F2008 | ✅ |  | block_associate |
-| EXIT from a named BLOCK, IF, SELECT CASE or ASSOCIATE | F2008 | 🟡 | From BLOCK and ASSOCIATE; not from IF or SELECT CASE | block_associate, feature_exit_named_if, unsupported_exit_select |
+| EXIT from a named BLOCK, IF, SELECT CASE or ASSOCIATE | F2008 | ✅ | Also from SELECT TYPE; CYCLE needs a DO | named_constructs, block_associate, cycle_named_if, exit_named_if_outside |
 | ASSOCIATE | F2003 | ✅ | A name for a variable is an alias; for an element, section or substring, a copy made on entry and copied back | block_associate |
 | SELECT TYPE | F2003 | ✅ | TYPE IS, CLASS IS, CLASS DEFAULT, intrinsic types for CLASS(*) | abstract_select_type, unlimited_polymorphic |
 | SELECT RANK | F2018 | ❌ |  | unsupported_select_rank |

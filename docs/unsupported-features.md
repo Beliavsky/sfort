@@ -11,12 +11,10 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | ❌ |  |
 | Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error |
-| INCLUDE lines | F90 | ❌ |  |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
 | `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ❌ |  |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected |
-| Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | 🟡 | Names on SELECT CASE, BLOCK and ASSOCIATE (and DO); not on IF |
 | INTENT | F90 | 🟡 | Every dummy argument of a function must be INTENT(IN) (or have no INTENT), so a function cannot change its arguments |
 | Declaration initialization | F90 | 🟡 | Not for derived-type variables (assign them in the executable part) |
 | SAVE | F77 or earlier | 🟡 | Not in recursive procedures |
@@ -49,7 +47,6 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | DO CONCURRENT | Mixed | ❌ |  |
-| EXIT from a named BLOCK, IF, SELECT CASE or ASSOCIATE | F2008 | 🟡 | From BLOCK and ASSOCIATE; not from IF or SELECT CASE |
 | SELECT RANK | F2018 | ❌ |  |
 | Assigned GOTO, arithmetic IF | F77 or earlier | 🟡 | Arithmetic IF; not ASSIGN or assigned GO TO |
 

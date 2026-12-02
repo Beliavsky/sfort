@@ -779,9 +779,10 @@ contains
             cname = tx(0)
             p = p + 2
             if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase') .or. &
-                       is_word(0, 'block') .or. is_word(0, 'associate') .or. is_word(0, 'selecttype'))) &
-                call error_here('construct names are only supported on DO, SELECT CASE, BLOCK and ASSOCIATE '// &
-                                'constructs')
+                       is_word(0, 'block') .or. is_word(0, 'associate') .or. is_word(0, 'selecttype') .or. &
+                       is_word(0, 'if'))) &
+                call error_here('a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, BLOCK or '// &
+                                'ASSOCIATE'//found())
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
         if (is_op(1, '=') .or. is_op(1, '=>')) then
@@ -831,7 +832,7 @@ contains
             if (.not. is_op(1, '(')) call error_here('expected ( after PROCEDURE')
             s = parse_declaration()
         case ('if')
-            s = parse_if()
+            s = parse_if(cname)
         case ('do')
             s = parse_do(cname)
         case ('select', 'selectcase', 'selecttype')
@@ -960,7 +961,7 @@ contains
         case ('format')
             call error_here('a FORMAT statement needs a statement label, as in 10 format (i5)')
         case ('include')
-            call error_here('INCLUDE lines are not supported yet')
+            call error_here("an INCLUDE line has the form INCLUDE 'file', alone on its line")
         case ('enum', 'enumeration')
             call error_here('enumerations (ENUM) are not supported yet')
         case default
@@ -2228,7 +2229,8 @@ contains
         end do
     end function parse_where
 
-    recursive integer function parse_if() result(s)
+    recursive integer function parse_if(cname) result(s)
+        character(*), intent(in) :: cname
         integer :: cond, arm, line, col, stop_at, action
         line = cur_line()
         col = cur_col()
@@ -2236,6 +2238,8 @@ contains
         call expect_op('(')
         cond = parse_expr()
         call expect_op(')')
+        if (cname /= '' .and. .not. (is_word(0, 'then') .and. tk(1) == T_EOS)) &
+            call error_here('only an IF construct (IF (...) THEN) can have a construct name')
         if (tk(0) == T_INT) then
             ! Arithmetic IF: IF (e) negative, zero, positive.
             s = new_node(N_ARITH_IF, line, col)
@@ -2250,6 +2254,7 @@ contains
             return
         end if
         s = new_node(N_IF, line, col)
+        nodes(s)%name = cname
         arm = new_node(N_ARM, line, col)
         nodes(arm)%a = cond
         call add_kid(s, arm)
@@ -2279,6 +2284,7 @@ contains
                 else
                     p = p + 2
                 end if
+                call construct_name_after('END IF', .true.)
                 call expect_eos()
                 exit
             case (S_ELSE_IF)
@@ -2295,11 +2301,13 @@ contains
                 call expect_op(')')
                 if (.not. is_word(0, 'then')) call error_here('expected THEN'//found())
                 p = p + 1
+                call construct_name_after('ELSE IF', .false.)
                 call expect_eos()
                 call add_kid(s, arm)
             case (S_ELSE)
                 if (nodes(arm)%a == 0) call error_here('a second ELSE in one IF construct')
                 p = p + 1
+                call construct_name_after('ELSE', .false.)
                 call expect_eos()
                 arm = new_node(N_ARM, cur_line(), cur_col())
                 call add_kid(s, arm)
@@ -2309,6 +2317,20 @@ contains
                 call stray_end(stop_at)
             end select
         end do
+    contains
+        ! The optional construct name after ELSE, ELSE IF ... THEN or END IF,
+        ! which must be the IF construct's; END IF of a named IF needs it.
+        subroutine construct_name_after(what, required)
+            character(*), intent(in) :: what
+            logical, intent(in) :: required
+            if (tk(0) == T_NAME) then
+                if (cname == '') call error_here(what//' has a name, but its IF construct has none')
+                if (tx(0) /= cname) call error_here(what//' name "'//tx(0)//'" does not match "'//cname//'"')
+                p = p + 1
+            else if (required .and. cname /= '') then
+                call error_here(what//' for construct "'//cname//'" requires its name')
+            end if
+        end subroutine construct_name_after
     end function parse_if
 
     recursive integer function parse_do(cname) result(s)

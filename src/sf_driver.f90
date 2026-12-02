@@ -223,7 +223,7 @@ contains
         call read_source(manifest, text)
         dir = ''
         do k = len(manifest), 1, -1
-            if (manifest(k:k) == '/' .or. manifest(k:k) == '\') then
+            if (manifest(k:k) == '/' .or. manifest(k:k) == '') then
                 dir = manifest(1:k)
                 exit
             end if
@@ -272,7 +272,7 @@ contains
         end function replace_tabs
         logical function absolute(p)
             character(*), intent(in) :: p
-            absolute = p(1:1) == '/' .or. p(1:1) == '\'
+            absolute = p(1:1) == '/' .or. p(1:1) == ''
             if (len(p) >= 2) absolute = absolute .or. p(2:2) == ':'
         end function absolute
     end subroutine read_manifest
@@ -282,27 +282,127 @@ contains
     subroutine read_sources(paths, src)
         type(string_t), intent(in) :: paths(:)
         character(:), allocatable, intent(out) :: src
-        character(:), allocatable :: one
         integer :: k, line
         src = ''
         line = 1
         call set_source_name(paths(1)%s)
         do k = 1, size(paths)
-            call read_source(paths(k)%s, one)
-            call add_source_file(paths(k)%s, line)
-            line = line + count_lines(one)
-            src = src//one
+            call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)])
         end do
-    contains
-        integer function count_lines(t) result(c)
-            character(*), intent(in) :: t
-            integer :: i
-            c = 0
-            do i = 1, len(t)
-                if (t(i:i) == achar(10)) c = c + 1
-            end do
-        end function count_lines
     end subroutine read_sources
+
+    ! Append the text of file path to src, line being the line of the text
+    ! where it starts; INCLUDE lines are replaced by the files they name.
+    ! stack holds the files being included, to catch one that includes itself.
+    recursive subroutine add_file(path, src, line, stack)
+        character(*), intent(in) :: path
+        character(:), allocatable, intent(inout) :: src
+        integer, intent(inout) :: line
+        type(string_t), intent(in) :: stack(:)
+        character(:), allocatable :: text, name, full
+        integer :: i, j, local, chunk, col, k
+        logical :: exists
+        call read_source(path, text)
+        call add_source_file(path, line, 1)
+        local = 0
+        chunk = 1
+        i = 1
+        do while (i <= len(text))
+            j = index(text(i:), achar(10))
+            if (j == 0) j = len(text) - i + 2
+            j = i + j - 1
+            local = local + 1
+            if (include_line(text(i:j - 1), name, col)) then
+                src = src//text(chunk:i - 1)
+                full = included_path(name, path, stack(1)%s)
+                inquire (file=full, exist=exists)
+                if (.not. exists) call die(line, col, 'cannot find the INCLUDE file "'//name//'"', EXIT_SOURCE_ERROR)
+                do k = 1, size(stack)
+                    if (stack(k)%s == full) call die(line, col, 'the INCLUDE file "'//name//'" includes itself', &
+                                                     EXIT_SOURCE_ERROR)
+                end do
+                if (size(stack) > 64) call die(line, col, 'INCLUDE files are nested too deeply', EXIT_SOURCE_ERROR)
+                call add_file(full, src, line, [stack, string_t(full)])
+                call add_source_file(path, line, local + 1)
+                chunk = j + 1
+            else
+                line = line + 1
+            end if
+            i = j + 1
+        end do
+        src = src//text(chunk:)
+    end subroutine add_file
+
+    ! Whether s is an INCLUDE line, INCLUDE 'name' (or "name") alone on the
+    ! line, perhaps with a comment; col is the column of INCLUDE.
+    logical function include_line(s, name, col) result(yes)
+        character(*), intent(in) :: s
+        character(:), allocatable, intent(out) :: name
+        integer, intent(out) :: col
+        character(:), allocatable :: rest
+        character(1) :: q
+        integer :: i
+        yes = .false.
+        name = ''
+        col = verify(s, ' '//achar(9))
+        if (col == 0) return
+        if (len(s) - col + 1 < 8) return
+        if (lower(s(col:col + 6)) /= 'include') return
+        rest = adjustl(s(col + 7:))
+        if (len_trim(rest) == 0) return
+        q = rest(1:1)
+        if (q /= "'" .and. q /= '"') return
+        i = 2
+        do
+            if (i > len(rest)) return
+            if (rest(i:i) == q) then
+                if (i < len(rest)) then
+                    if (rest(i + 1:i + 1) == q) then
+                        name = name//q
+                        i = i + 2
+                        cycle
+                    end if
+                end if
+                exit
+            end if
+            name = name//rest(i:i)
+            i = i + 1
+        end do
+        rest = adjustl(rest(i + 1:))
+        if (len_trim(rest) > 0) then
+            if (rest(1:1) /= '!') return
+        end if
+        yes = len(name) > 0
+    end function include_line
+
+    ! The file an INCLUDE names: in the directory of the including file, then
+    ! in that of the source file given to sfort (where gfortran looks), then
+    ! as given (relative to the current directory).
+    function included_path(name, from, main) result(p)
+        character(*), intent(in) :: name, from, main
+        character(:), allocatable :: p
+        p = in_dir_of(from)
+        if (p == name) p = in_dir_of(main)
+    contains
+        function in_dir_of(f) result(q)
+            character(*), intent(in) :: f
+            character(:), allocatable :: q
+            integer :: k
+            logical :: exists
+            q = name
+            if (name(1:1) == '/' .or. name(1:1) == '\') return
+            if (len(name) >= 2) then
+                if (name(2:2) == ':') return
+            end if
+            do k = len(f), 1, -1
+                if (f(k:k) == '/' .or. f(k:k) == '\') then
+                    inquire (file=f(1:k)//name, exist=exists)
+                    if (exists) q = f(1:k)//name
+                    return
+                end if
+            end do
+        end function in_dir_of
+    end function included_path
 
     ! Read the whole file, dropping a UTF-8 byte-order mark and CR characters.
     subroutine read_source(path, src)

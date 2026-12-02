@@ -451,7 +451,9 @@ contains
         case (N_BLOCK)
             call gen_block_construct(s)
         case (N_SELECT_TYPE)
+            call named_construct(.true.)
             call gen_select_type(s)
+            call named_construct(.false.)
         case (N_PTR_ASSIGN)
             if (in_pure()) call check_pure_pointer(nodes(s)%a)
             call gen_ptr_assign(nodes(s)%a, nodes(s)%b)
@@ -462,13 +464,17 @@ contains
         case (N_ASSIGN)
             call gen_assign(s)
         case (N_IF)
+            call named_construct(.true.)
             call gen_if(s)
+            call named_construct(.false.)
         case (N_DO)
             call gen_do(s)
         case (N_DO_WHILE, N_DO_FOREVER)
             call gen_loop(s)
         case (N_SELECT)
+            call named_construct(.true.)
             call gen_select(s)
+            call named_construct(.false.)
         case (N_WHERE)
             call gen_where(s)
         case (N_EXIT, N_CYCLE)
@@ -529,6 +535,18 @@ contains
         case default
             call error('internal error: unexpected statement node')
         end select
+    contains
+        ! A named IF, SELECT CASE or SELECT TYPE construct can be left with
+        ! EXIT name: it is on the construct stack while its body is compiled.
+        subroutine named_construct(start)
+            logical, intent(in) :: start
+            if (nodes(s)%name == '') return
+            if (start) then
+                call push_construct(nodes(s)%name, .false.)
+            else
+                call pop_construct(0, prog%nc + 1)
+            end if
+        end subroutine named_construct
     end subroutine gen_stmt1
 
     module recursive subroutine gen_block(parent)

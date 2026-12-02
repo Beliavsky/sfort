@@ -15,9 +15,12 @@ module sf_base
 
     ! A program of several source files is compiled as one text: the name of
     ! each file and the line of that text where it starts.
+    ! A run of lines of the program text from one file: its first line in the
+    ! text is line local of the file. A file has several runs when it
+    ! INCLUDEs others, or is resumed after them.
     type :: source_file_t
         character(:), allocatable :: name
-        integer :: first = 1
+        integer :: first = 1, local = 1
     end type source_file_t
     type(source_file_t), allocatable :: source_files(:)
 
@@ -44,9 +47,10 @@ contains
         source_name = name
     end subroutine set_source_name
 
-    subroutine add_source_file(name, first)
+    subroutine add_source_file(name, first, local)
         character(*), intent(in) :: name
         integer, intent(in) :: first
+        integer, intent(in), optional :: local
         type(source_file_t), allocatable :: tmp(:)
         integer :: n
         if (.not. allocated(source_files)) allocate (source_files(0))
@@ -55,6 +59,8 @@ contains
         tmp(1:n) = source_files
         tmp(n + 1)%name = name
         tmp(n + 1)%first = first
+        tmp(n + 1)%local = 1
+        if (present(local)) tmp(n + 1)%local = local
         call move_alloc(tmp, source_files)
     end subroutine add_source_file
 
@@ -109,7 +115,7 @@ contains
             do k = size(source_files), 1, -1
                 if (line >= source_files(k)%first) then
                     where = source_files(k)%name
-                    at = line - source_files(k)%first + 1
+                    at = line - source_files(k)%first + source_files(k)%local
                     exit
                 end if
             end do

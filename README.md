@@ -208,6 +208,10 @@ Limits:
 ## What is supported
 
 - A main program, with or without a `program` statement.
+- INCLUDE lines, `include 'file'`, nested to any depth. The file is looked
+  for in the directory of the file that includes it, then in that of the
+  source file given to sfort (where gfortran looks), then in the current
+  directory. Messages name the included file and its line.
 - `implicit none` is the default: every variable must be declared, and the
   error for an undeclared one says so. `--implicit-typing` restores the
   classic rule (I–N integer, otherwise REAL) for scopes without
@@ -233,15 +237,18 @@ Limits:
   spellings, `.not.`, `.and.`, `.or.`, `.eqv.`, `.neqv.`. Literals with
   `d` exponents and kind suffixes such as `1.0_dp` and `7_8`.
 - Assignment, block IF / ELSE IF / ELSE, logical IF, counted DO (with any step,
-  including zero-trip and negative), DO WHILE, bare DO, named DO constructs,
-  EXIT, CYCLE, CONTINUE, STOP and ERROR STOP with codes or messages.
+  including zero-trip and negative), DO WHILE, bare DO, EXIT, CYCLE,
+  CONTINUE, STOP and ERROR STOP with codes or messages.
+- Construct names on IF, DO, SELECT CASE, SELECT TYPE, BLOCK and ASSOCIATE
+  constructs (`check: if (...) then` ... `end if check`). `exit name` leaves
+  any of them; an unnamed EXIT leaves the innermost DO loop, and CYCLE
+  needs a DO.
 - BLOCK constructs with their own declarations (which may shadow outer
   names; locals are undefined on each entry and allocatable ones are
   deallocated on leaving), and ASSOCIATE: a name for a variable or component
   is an alias; for an array element, section or substring it is a copy made
   with the subscripts evaluated on entry and copied back on leaving; for an
-  expression it is a value that cannot be changed. Both may be named and left
-  with `exit name`; an unnamed EXIT still leaves the enclosing DO loop.
+  expression it is a value that cannot be changed.
 - Statement labels: labeled DO loops (`do 10 i = 1, n` ... `10 continue`,
   ending on any statement, loops sharing one terminal statement, and
   `10 end do`), `go to 10`, computed `go to (10, 20, 30) k`, arithmetic
@@ -250,7 +257,7 @@ Limits:
   branch into a DO, IF or SELECT CASE block from outside it is an error, as
   the standard says.
 - SELECT CASE on INTEGER, CHARACTER or LOGICAL expressions, with values,
-  ranges (`lo:hi`, `:hi`, `lo:`), lists, CASE DEFAULT and construct names.
+  ranges (`lo:hi`, `:hi`, `lo:`), lists and CASE DEFAULT.
   Case values must be constants, and overlapping cases are reported at
   compile time.
 - `print *` and `write (*,*)`, laid out exactly as gfortran's list-directed

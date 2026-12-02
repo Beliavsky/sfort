@@ -39,7 +39,10 @@ starts. Compiling the joined text is the same as compiling the files in
 that order, as gfortran does: modules must come before the files that use
 them. `die` in `sf_base` maps a line of the joined text back to its file
 and line, so every message, at compile time or run time, names the right
-file. An argument `@list` is replaced by the files the list names, with
+file. INCLUDE lines are expanded at the same time: the included file's text
+replaces the line, and the table gets a run for it and another for the rest
+of the including file, each recording the line of its file where it
+starts. An argument `@list` is replaced by the files the list names, with
 relative paths taken relative to the list's directory, so messages name
 files by those joined paths.
 
