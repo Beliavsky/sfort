@@ -165,6 +165,219 @@ contains
         depth = depth - 1
     end subroutine pop_construct
 
+    ! FORALL. Each statement of the body is done for all the index values in
+    ! turn. An assignment whose target array the right side, the mask and the
+    ! target's subscripts do not use gives the same result as nested DO loops,
+    ! so it is compiled as those (a DO for each index, an IF for the mask).
+    ! Otherwise every value and target element is computed first (pass one)
+    ! and the assignments follow (pass two), as the standard requires. The
+    ! index variables are local to the FORALL. Functions in a FORALL are pure,
+    ! so they cannot change the target; one reading it through host or module
+    ! association while it is assigned is not detected.
+    module recursive subroutine gen_forall(s)
+        integer, intent(in) :: s
+        integer :: saved, sc, h, i, j, sp, id, st
+        saved = cur_scope
+        sc = push_scope(saved)
+        cur_scope = sc
+        h = nodes(s)%a
+        do i = 1, nkids(h)
+            sp = kid(h, i)
+            call locate(sp)
+            if (find_in_scope(sc, nodes(sp)%name) > 0) &
+                call error('FORALL index "'//nodes(sp)%name//'" is given twice')
+            do j = 1, nkids(h)
+                if (refers_to(nodes(sp)%a, nodes(kid(h, j))%name) .or. refers_to(nodes(sp)%b, nodes(kid(h, j))%name) &
+                    .or. refers_to(nodes(sp)%c, nodes(kid(h, j))%name)) &
+                    call error('the bounds of FORALL index "'//nodes(sp)%name//'" cannot use the index "'// &
+                               nodes(kid(h, j))%name//'" of the same FORALL')
+            end do
+            id = add_symbol(nodes(sp)%name, TY_I4, new_slot(BANK_INT, nodes(sp)%name, .false.), .false.)
+        end do
+        do i = 1, nkids(s)
+            st = kid(s, i)
+            call locate(st)
+            select case (nodes(st)%kind)
+            case (N_ASSIGN)
+                call forall_assignment(st)
+            case (N_FORALL)
+                if (depends_inside(st)) call error('a nested FORALL whose assignments use their own targets is '// &
+                                                   'not supported yet')
+                call gen_stmt(loop_nest(s, st))
+            case (N_PTR_ASSIGN)
+                call error('pointer assignment in a FORALL is not supported yet')
+            case (N_WHERE)
+                call error('WHERE in a FORALL is not supported yet')
+            case default
+                call error('only assignments and FORALL can be in a FORALL construct')
+            end select
+        end do
+        cur_scope = saved
+    contains
+        recursive subroutine forall_assignment(st)
+            integer, intent(in) :: st
+            integer :: lhs, base, tid, tv, tx, pc, push
+            type(loop_t) :: lp
+            type(val_t) :: v, x
+            lhs = nodes(st)%a
+            if (.not. depends(st, nodes(s)%b)) then
+                call gen_stmt(loop_nest(s, st))
+                return
+            end if
+            ! Pass one saves each value and its element of the target.
+            base = lhs
+            tid = 0
+            if (nodes(lhs)%kind == N_CALL) tid = lookup(nodes(lhs)%name)
+            if (tid > 0) then
+                if (syms(tid)%rank == 0 .or. syms(tid)%proc > 0 .or. syms(tid)%ty == TY_DT .or. &
+                    rank_of(lhs) > 0) tid = 0
+            end if
+            call locate(st)
+            if (tid == 0) call error('a FORALL assignment whose right side or mask uses its target is only '// &
+                                     'supported yet for an element of an array of intrinsic type, such as a(i)')
+            tv = new_temp_array(1, syms(tid)%ty)
+            tx = new_temp_array(1, TY_I8)
+            pc = emit(OP_ACON_BEGIN, tv, 0, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_ACON_BEGIN, tx, 0, 0, 0, 0, at_line, at_col)
+            push = new_node(N_FORALL_PUSH, nodes(st)%line, nodes(st)%col)
+            nodes(push)%a = lhs
+            nodes(push)%b = nodes(st)%b
+            nodes(push)%ival = tv
+            nodes(push)%op = tx
+            call gen_stmt(loop_nest(s, push))
+            call locate(st)
+            pc = emit(OP_ACON_END, tv, 0, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_ACON_END, tx, 0, 0, 0, 0, at_line, at_col)
+            ! Pass two assigns them.
+            v = temp(syms(tid)%ty)
+            x = temp(TY_I8)
+            call loop_open(tv, 0, lp)
+            pc = emit(OP_ALOAD, v%slot, tv, cur_idx, 0, 0, at_line, at_col)
+            pc = emit(OP_ALOAD, x%slot, tx, cur_idx, 0, 0, at_line, at_col)
+            call check_not_intent_in(tid)
+            pc = emit(OP_ASTORE, 0, syms(tid)%arr, x%slot, v%slot, 0, at_line, at_col)
+            call loop_close(lp)
+        end subroutine forall_assignment
+    end subroutine gen_forall
+
+    ! Pass one of a FORALL assignment done in two passes: the value and the
+    ! element of the target, pushed onto arrays ival and op of node s.
+    module recursive subroutine gen_forall_push(s)
+        integer, intent(in) :: s
+        integer :: id, idx, pc
+        type(val_t) :: v
+        id = lookup(nodes(nodes(s)%a)%name)
+        v = gen_expr(nodes(s)%b)
+        call locate(s)
+        if (syms(id)%ty == TY_STR .neqv. v%ty == TY_STR) &
+            call error('cannot assign a '//type_name(v%ty)//' value to a '//type_name(syms(id)%ty)//' array')
+        if (v%ty /= TY_STR) v = convert(v, syms(id)%ty)
+        idx = gen_index(nodes(s)%a, id)
+        pc = emit(OP_ACON_PUSH, int(nodes(s)%ival), v%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_ACON_PUSH, nodes(s)%op, idx, 0, 0, 0, at_line, at_col)
+    end subroutine gen_forall_push
+
+    ! Statement st inside nested DO loops over the indices of FORALL f (in
+    ! order, the first outermost), under an IF for its mask.
+    module recursive integer function loop_nest(f, st) result(top)
+        integer, intent(in) :: f, st
+        integer :: h, i, sp, d, v, arm
+        top = st
+        if (nodes(f)%b /= 0) then
+            arm = new_node(N_ARM, nodes(f)%line, nodes(f)%col)
+            nodes(arm)%a = nodes(f)%b
+            call add_kid(arm, top)
+            top = new_node(N_IF, nodes(f)%line, nodes(f)%col)
+            call add_kid(top, arm)
+        end if
+        h = nodes(f)%a
+        do i = nkids(h), 1, -1
+            sp = kid(h, i)
+            v = new_node(N_NAME, nodes(sp)%line, nodes(sp)%col)
+            nodes(v)%name = nodes(sp)%name
+            d = new_node(N_DO, nodes(sp)%line, nodes(sp)%col)
+            nodes(d)%a = v
+            nodes(d)%b = nodes(sp)%a
+            nodes(d)%c = nodes(sp)%b
+            nodes(d)%d = nodes(sp)%c
+            call add_kid(d, top)
+            top = d
+        end do
+    end function loop_nest
+
+    ! Whether assignment st in a FORALL with mask m uses its target array in
+    ! its value, the mask or the target's subscripts.
+    module recursive logical function depends(st, m) result(yes)
+        integer, intent(in) :: st, m
+        integer :: lhs, i
+        character(:), allocatable :: name
+        lhs = nodes(st)%a
+        name = base_name(lhs)
+        yes = refers_to(nodes(st)%b, name) .or. refers_to(m, name)
+        if (yes) return
+        do i = 1, nkids(lhs)
+            if (refers_to(kid(lhs, i), name)) yes = .true.
+        end do
+        if (nodes(lhs)%kind == N_COMPONENT) yes = yes .or. refers_to(nodes(lhs)%a, name, .true.)
+    end function depends
+
+    ! Whether some assignment inside FORALL f (or one nested in it) depends
+    ! on its target.
+    module recursive logical function depends_inside(f) result(yes)
+        integer, intent(in) :: f
+        integer :: i, st
+        yes = .false.
+        do i = 1, nkids(f)
+            st = kid(f, i)
+            if (nodes(st)%kind == N_ASSIGN) then
+                if (depends(st, nodes(f)%b)) yes = .true.
+            else if (nodes(st)%kind == N_FORALL) then
+                if (depends_inside(st)) yes = .true.
+            end if
+        end do
+    end function depends_inside
+
+    ! The variable that reference n names: a for a, a(i), a(i)%b.
+    module recursive function base_name(n) result(name)
+        integer, intent(in) :: n
+        character(:), allocatable :: name
+        if (nodes(n)%kind == N_COMPONENT .or. nodes(n)%kind == N_SUBSTR) then
+            name = base_name(nodes(n)%a)
+        else
+            name = nodes(n)%name
+        end if
+    end function base_name
+
+    ! Whether expression n (0 for none) refers to variable name; with
+    ! subscripts_only, only in the subscripts of a reference to it.
+    module recursive logical function refers_to(n, name, subscripts_only) result(yes)
+        integer, intent(in) :: n
+        character(*), intent(in) :: name
+        logical, intent(in), optional :: subscripts_only
+        integer :: i
+        yes = .false.
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_NAME)
+            yes = nodes(n)%name == name .and. .not. present(subscripts_only)
+            return
+        case (N_INT, N_REAL, N_LOGIC, N_STR)
+            return
+        case (N_CALL)
+            if (nodes(n)%name == name .and. .not. present(subscripts_only)) yes = .true.
+        case (N_COMPONENT, N_SUBSTR)
+            if (refers_to(nodes(n)%a, name, subscripts_only)) yes = .true.
+        case (N_UNARY, N_BINARY, N_RANGE, N_KWARG, N_IMPLIED_DO, N_ARRAY_CONS)
+            if (refers_to(nodes(n)%a, name)) yes = .true.
+            if (refers_to(nodes(n)%b, name)) yes = .true.
+            if (refers_to(nodes(n)%c, name)) yes = .true.
+            if (refers_to(nodes(n)%d, name)) yes = .true.
+        end select
+        do i = 1, nkids(n)
+            if (refers_to(kid(n, i), name)) yes = .true.
+        end do
+    end function refers_to
+
     module recursive subroutine gen_do(s)
         integer, intent(in) :: s
         integer :: id, k, pc, test, body, next, var
@@ -314,6 +527,13 @@ contains
                 end if
             end if
         end if
+        if (nodes(s)%name == 'unformatted') then
+            call locate(s)
+            if (internal) call error('an internal WRITE needs a format')
+            if (un == 0) call error('an unformatted WRITE needs a unit number, not *')
+            if (nodes(s)%d /= 0) call error('ADVANCE= is not allowed in an unformatted WRITE')
+            bits = ior(bits, PB_UNFORMATTED)
+        end if
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
         if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
@@ -396,6 +616,14 @@ contains
                     usl = uv%slot
                 end if
             end if
+        end if
+        if (nodes(s)%name == 'unformatted') then
+            call locate(s)
+            if (src /= 0) call error('an internal READ needs a format')
+            if (usl == 0) call error('an unformatted READ needs a unit number, not *')
+            if (nodes(s)%d /= 0) call error('ADVANCE= is not allowed in an unformatted READ')
+            ! (Format number -1: unformatted.)
+            fid = -1
         end if
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
@@ -834,6 +1062,12 @@ contains
                 v = gen_call(n)
             end if
         case (N_SUBSTR)
+            if (nodes(nodes(n)%a)%kind == N_STR) then
+                ! A substring of a constant, "abc"(i:j).
+                v = gen_expr(nodes(n)%a)
+                v = substring_of(v, nodes(n)%b)
+                return
+            end if
             ! a(k)(i:j)
             id = lookup(nodes(nodes(n)%a)%name)
             if (id == 0) call error('"'//nodes(nodes(n)%a)%name//'" is not an array')

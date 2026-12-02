@@ -87,16 +87,32 @@ module sf_vm
 
     ! Output statements interrupted by an internal WRITE in a function.
     type :: print_state_t
-        character(:), allocatable :: rec
+        character(:), allocatable :: rec, ubuf
         integer :: rlen = 0, out_unit = 6, wr_iostat = 0, wr_iomsg = 0
+        integer(i8) :: ulen = 0
         logical :: out_advance = .true.
         logical :: first_item = .true., prev_string = .false., formatted = .false., capture = .false.
+        logical :: unformatted = .false.
     end type print_state_t
     type(print_state_t) :: print_stack(16)
     integer :: nprint = 0
 
     ! The READ statement being executed: formatted or list-directed, the
     ! IOSTAT= slot (0 if none), the status so far, and the item number.
+    ! An unformatted WRITE: the bytes of its items so far (ulen of ubuf).
+    logical :: unformatted = .false.
+    character(:), allocatable :: ubuf
+    integer(i8) :: ulen = 0
+    ! An unformatted READ: from a stream (item by item), or from the record
+    ! rd_rec of a sequential file, of which rd_rpos bytes are used.
+    logical :: rd_unf = .false., rd_stream = .false.
+    character(:), allocatable :: rd_rec
+    integer(i8) :: rd_rpos = 0
+    ! Units of sequential unformatted files: opened as streams, with the
+    ! records and their length markers written and read by sfort, as
+    ! gfortran lays them out (a 4-byte length before and after each record).
+    integer, allocatable :: seq_units(:)
+
     logical :: reading = .false., rd_formatted = .false., rd_failed = .false.
     integer :: rd_iostat = 0, rd_code = 0, rd_item = 0, rd_unit = 5
     logical :: rd_nested = .false.
@@ -726,11 +742,329 @@ contains
         end if
     end subroutine seed_array
 
+    ! ------------------------------------------------------------ unformatted I/O
+    ! Item of an unformatted WRITE: its bytes as gfortran writes them, at the
+    ! kind of the item (a LOGICAL is 4 bytes, 1 or 0).
+    subroutine unf_item(op, a, k)
+        integer, intent(in) :: op, a, k
+        integer(i8) :: n
+        complex(dp) :: z
+        select case (op)
+        case (OP_PRINT_INT); call add_int(geti(a), k)
+        case (OP_PRINT_REAL); call add_real(getr(a), k)
+        case (OP_PRINT_LOGICAL); call add_int(merge(1_i8, 0_i8, getl(a)), 4)
+        case (OP_PRINT_COMPLEX)
+            z = getz(a)
+            call add_real(real(z, dp), k)
+            call add_real(aimag(z), k)
+        case (OP_PRINT_STR); call ub_add(getc(a))
+        case default
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call require_defined(a)
+            n = arrs(a)%n
+            if (n == 0) return
+            select case (arrs(a)%bank)
+            case (BANK_INT)
+                if (arrs(a)%kind == 4) then
+                    call ub_add(transfer(int(arrs(a)%iv(1:n), i4), repeat(' ', int(4*n))))
+                else
+                    call ub_add(transfer(arrs(a)%iv(1:n), repeat(' ', int(8*n))))
+                end if
+            case (BANK_REAL)
+                if (arrs(a)%kind == 4) then
+                    call ub_add(transfer(real(arrs(a)%rv(1:n), sp), repeat(' ', int(4*n))))
+                else
+                    call ub_add(transfer(arrs(a)%rv(1:n), repeat(' ', int(8*n))))
+                end if
+            case (BANK_COMPLEX)
+                if (arrs(a)%kind == 4) then
+                    call ub_add(transfer(cmplx(arrs(a)%zv(1:n), kind=sp), repeat(' ', int(8*n))))
+                else
+                    call ub_add(transfer(arrs(a)%zv(1:n), repeat(' ', int(16*n))))
+                end if
+            case (BANK_CHAR)
+                block
+                    integer(i8) :: i
+                    do i = 1, n
+                        call ub_add(arrs(a)%sv(i)%s)
+                    end do
+                end block
+            case default
+                call ub_add(transfer(merge(1_i4, 0_i4, arrs(a)%lv(1:n)), repeat(' ', int(4*n))))
+            end select
+        end select
+    contains
+        subroutine add_int(x, kk)
+            integer(i8), intent(in) :: x
+            integer, intent(in) :: kk
+            if (kk == 4) then
+                call ub_add(transfer(int(x, i4), '1234'))
+            else
+                call ub_add(transfer(x, '12345678'))
+            end if
+        end subroutine add_int
+        subroutine add_real(x, kk)
+            real(dp), intent(in) :: x
+            integer, intent(in) :: kk
+            if (kk == 4) then
+                call ub_add(transfer(real(x, sp), '1234'))
+            else
+                call ub_add(transfer(x, '12345678'))
+            end if
+        end subroutine add_real
+    end subroutine unf_item
+
+    ! Append s to the bytes of the unformatted WRITE, growing the buffer.
+    subroutine ub_add(s)
+        character(*), intent(in) :: s
+        character(:), allocatable :: big
+        integer(i8) :: need
+        need = ulen + len(s, i8)
+        if (.not. allocated(ubuf)) allocate (character(max(need, 256_i8)) :: ubuf)
+        if (need > len(ubuf, i8)) then
+            allocate (character(max(need, 2*len(ubuf, i8))) :: big)
+            big(1:ulen) = ubuf(1:ulen)
+            call move_alloc(big, ubuf)
+        end if
+        ubuf(ulen + 1:need) = s
+        ulen = need
+    end subroutine ub_add
+
+    ! Write the bytes of the unformatted WRITE to unit u: as one record, with
+    ! its length markers, for a sequential file; as they are on a stream.
+    subroutine unf_write(u)
+        integer, intent(in) :: u
+        integer(i4) :: m
+        integer :: p, sz
+        character(512) :: msg
+        msg = ''
+        if (.not. allocated(ubuf)) allocate (character(256) :: ubuf)
+        if (is_seq_unit(u)) then
+            if (ulen > huge(m)) call fail('records longer than 2147483647 bytes are not supported')
+            m = int(ulen, i4)
+            write (u, iostat=out_ios, iomsg=msg) m, ubuf(1:ulen), m
+            ! The record written is the last one of the file.
+            if (out_ios == 0) then
+                inquire (unit=u, pos=p, size=sz)
+                if (p - 1 < sz) endfile (u)
+            end if
+        else
+            write (u, iostat=out_ios, iomsg=msg) ubuf(1:ulen)
+        end if
+        if (out_ios /= 0) out_msg = trim(msg)
+    end subroutine unf_write
+
+    ! The start of an unformatted READ: the record of a sequential file is
+    ! read whole; a stream is read item by item.
+    subroutine unf_read_begin()
+        integer(i4) :: m, m2
+        integer :: ios
+        character(512) :: msg
+        rd_stream = .not. is_seq_unit(rd_unit)
+        rd_rpos = 0
+        if (rd_stream) return
+        msg = ''
+        read (rd_unit, iostat=ios, iomsg=msg) m
+        if (ios == 0 .and. m < 0) call fail('unformatted records longer than 2147483647 bytes are not supported')
+        if (ios == 0) then
+            if (allocated(rd_rec)) deallocate (rd_rec)
+            allocate (character(m) :: rd_rec)
+            read (rd_unit, iostat=ios, iomsg=msg) rd_rec, m2
+        end if
+        if (ios < 0) then
+            call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+        else if (ios > 0) then
+            call read_error(ios, trim(msg))
+        end if
+    end subroutine unf_read_begin
+
+    ! The next n bytes of the unformatted READ, or .false. after an error.
+    logical function unf_bytes(n, b) result(ok)
+        integer(i8), intent(in) :: n
+        character(:), allocatable, intent(out) :: b
+        integer :: ios
+        character(512) :: msg
+        ok = .false.
+        allocate (character(n) :: b)
+        if (rd_failed) return
+        if (rd_stream) then
+            msg = ''
+            read (rd_unit, iostat=ios, iomsg=msg) b
+            if (ios < 0) then
+                call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                return
+            else if (ios > 0) then
+                call read_error(ios, trim(msg))
+                return
+            end if
+        else
+            if (rd_rpos + n > len(rd_rec, i8)) then
+                call read_error(5016, 'I/O past end of record on unformatted file')
+                return
+            end if
+            b = rd_rec(rd_rpos + 1:rd_rpos + n)
+            rd_rpos = rd_rpos + n
+        end if
+        ok = .true.
+    end function unf_bytes
+
+    ! An item of an unformatted READ, or its end.
+    subroutine unf_read_op(op, d, a, k)
+        integer, intent(in) :: op, d, a, k
+        character(:), allocatable :: b
+        integer(i8) :: n, i, w
+        integer :: p, sz
+        logical :: short
+        select case (op)
+        case (OP_READ_INT)
+            if (.not. unf_bytes(int(k, i8), b)) return
+            if (k == 4) then
+                call seti(d, int(transfer(b, 0_i4), i8))
+            else
+                call seti(d, transfer(b, 0_i8))
+            end if
+        case (OP_READ_REAL)
+            if (.not. unf_bytes(int(k, i8), b)) return
+            if (k == 4) then
+                call setr(d, real(transfer(b, 0.0_sp), dp), 4)
+            else
+                call setr(d, transfer(b, 0.0_dp), 8)
+            end if
+        case (OP_READ_LOG)
+            if (.not. unf_bytes(4_i8, b)) return
+            call setl(d, transfer(b, 0_i4) /= 0)
+        case (OP_READ_COMPLEX)
+            if (.not. unf_bytes(int(2*k, i8), b)) return
+            if (k == 4) then
+                call setz(d, cmplx(transfer(b, (0.0_sp, 0.0_sp)), kind=dp), 4)
+            else
+                call setz(d, transfer(b, (0.0_dp, 0.0_dp)), 8)
+            end if
+        case (OP_READ_CHAR)
+            if (.not. unf_bytes(len(cb(d)%s, i8), b)) return
+            cb(d)%s = b
+            cdf(d) = .true.
+        case (OP_READ_ARRAY)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            n = arrs(a)%n
+            if (n == 0) return
+            select case (arrs(a)%bank)
+            case (BANK_INT, BANK_REAL, BANK_LOGICAL)
+                w = arrs(a)%kind
+                if (arrs(a)%bank == BANK_LOGICAL) w = 4
+                ! On a stream, as in gfortran, the elements before the end of
+                ! the file are read, then the end of file is reported.
+                short = .false.
+                if (rd_stream) then
+                    inquire (unit=rd_unit, pos=p, size=sz)
+                    if (sz >= 0 .and. int(sz - p + 1, i8) < w*n) then
+                        n = max(int(sz - p + 1, i8), 0_i8)/w
+                        short = .true.
+                    end if
+                end if
+                if (n == 0) then
+                    if (short) call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                    return
+                end if
+                if (.not. unf_bytes(w*n, b)) return
+                select case (arrs(a)%bank)
+                case (BANK_INT)
+                    if (w == 4) then
+                        arrs(a)%iv(1:n) = transfer(b, 0_i4, n)
+                    else
+                        arrs(a)%iv(1:n) = transfer(b, 0_i8, n)
+                    end if
+                case (BANK_REAL)
+                    if (w == 4) then
+                        arrs(a)%rv(1:n) = transfer(b, 0.0_sp, n)
+                    else
+                        arrs(a)%rv(1:n) = transfer(b, 0.0_dp, n)
+                    end if
+                case default
+                    arrs(a)%lv(1:n) = transfer(b, 0_i4, n) /= 0
+                end select
+                if (short) then
+                    do i = 1, n
+                        call mark_defined(a, i)
+                    end do
+                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                    return
+                end if
+            case (BANK_COMPLEX)
+                if (.not. unf_bytes(2*arrs(a)%kind*n, b)) return
+                if (arrs(a)%kind == 4) then
+                    arrs(a)%zv(1:n) = cmplx(transfer(b, (0.0_sp, 0.0_sp), n), kind=dp)
+                else
+                    arrs(a)%zv(1:n) = transfer(b, (0.0_dp, 0.0_dp), n)
+                end if
+            case default
+                do i = 1, n
+                    if (.not. unf_bytes(len(arrs(a)%sv(i)%s, i8), b)) return
+                    arrs(a)%sv(i)%s = b
+                end do
+            end select
+            call mark_all_defined(a)
+        case (OP_READ_END)
+            ! The rest of a sequential record is skipped.
+            if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, i8))
+            if (rd_iomsg /= 0 .and. rd_code /= 0) call set_message(rd_iomsg, rd_gmsg)
+            rd_iomsg = 0
+            rd_unf = .false.
+            reading = .false.
+            if (rd_nested) call pop_print()
+        end select
+    end subroutine unf_read_op
+
+    logical function is_seq_unit(u)
+        integer, intent(in) :: u
+        is_seq_unit = .false.
+        if (allocated(seq_units)) is_seq_unit = any(seq_units == u)
+    end function is_seq_unit
+
+    subroutine seq_unit_add(u)
+        integer, intent(in) :: u
+        if (.not. allocated(seq_units)) allocate (seq_units(0))
+        if (.not. any(seq_units == u)) seq_units = [seq_units, u]
+    end subroutine seq_unit_add
+
+    subroutine seq_unit_remove(u)
+        integer, intent(in) :: u
+        if (allocated(seq_units)) seq_units = pack(seq_units, seq_units /= u)
+    end subroutine seq_unit_remove
+
+    ! BACKSPACE of a sequential unformatted file: back over the record that
+    ! ends here, by its trailing length.
+    subroutine seq_backspace(u, ios, msg)
+        integer, intent(in) :: u
+        integer, intent(out) :: ios
+        character(*), intent(inout) :: msg
+        integer :: p
+        integer(i4) :: m
+        ios = 0
+        inquire (unit=u, pos=p)
+        if (p <= 1) return
+        read (u, pos=p - 4, iostat=ios, iomsg=msg) m
+        if (ios /= 0) return
+        read (u, pos=p - 8 - m, iostat=ios, iomsg=msg)
+    end subroutine seq_backspace
+
     ! Output instructions other than PRINT_END, kept out of the dispatch loop.
     subroutine print_end(d)
         !GCC$ ATTRIBUTES NOINLINE :: print_end
         integer, intent(in) :: d
         printing = .false.
+        if (unformatted) then
+            unformatted = .false.
+            call unf_write(out_unit)
+            if (wr_iostat /= 0) then
+                call seti(wr_iostat, int(out_ios, i8))
+            else if (out_ios /= 0) then
+                call fail(out_msg)
+            end if
+            if (wr_iomsg /= 0 .and. out_ios /= 0) call set_message(wr_iomsg, out_msg)
+            if (nprint > 0) call pop_print()
+            return
+        end if
         if (formatted) then
             call fmt_end()
             if (len(fmt_error) > 0) call fail(fmt_error)
@@ -784,6 +1118,12 @@ contains
         print_stack(nprint)%prev_string = prev_string
         print_stack(nprint)%formatted = formatted
         print_stack(nprint)%capture = capture
+        print_stack(nprint)%unformatted = unformatted
+        if (unformatted) then
+            print_stack(nprint)%ubuf = ubuf(1:ulen)
+            print_stack(nprint)%ulen = ulen
+        end if
+        unformatted = .false.
         if (formatted) call fmt_push()
         printing = .false.
         formatted = .false.
@@ -807,6 +1147,11 @@ contains
         prev_string = print_stack(nprint)%prev_string
         formatted = print_stack(nprint)%formatted
         capture = print_stack(nprint)%capture
+        unformatted = print_stack(nprint)%unformatted
+        if (unformatted) then
+            ubuf = print_stack(nprint)%ubuf
+            ulen = print_stack(nprint)%ulen
+        end if
         if (formatted) call fmt_pop()
         nprint = nprint - 1
         printing = .true.
@@ -818,6 +1163,10 @@ contains
         integer(i8) :: i
         character(:), allocatable :: msg
         integer :: at
+        if (unformatted .and. op /= OP_PRINT_BEGIN) then
+            call unf_item(op, a, k)
+            return
+        end if
         if (formatted .and. op /= OP_PRINT_BEGIN) then
             select case (op)
             case (OP_PRINT_INT); call fmt_int(geti(a), k)
@@ -876,6 +1225,8 @@ contains
             wr_iomsg = next_wr_iomsg
             next_wr_iomsg = 0
             if (.not. capture) out_ios = 0
+            unformatted = iand(c, PB_UNFORMATTED) /= 0
+            if (unformatted) ulen = 0
             formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
                 call fmt_begin(prog%formats(a), out_unit, capture, out_advance)
@@ -2987,9 +3338,9 @@ contains
         !GCC$ ATTRIBUTES NOINLINE :: io_control
         integer, intent(in) :: what
         character(len=1024) :: msg, nm
-        character(:), allocatable :: file, status, action, position
+        character(:), allocatable :: file, status, action, position, form, access, host_access
         integer :: u, ios, num
-        logical :: ex, op
+        logical :: ex, op, seq
         ios = 0
         msg = ''
         u = 0
@@ -3000,14 +3351,17 @@ contains
         end select
         select case (what)
         case (IOC_OPEN)
-            if (io_slot(IO_FORM) /= 0) then
-                if (lower(trim(adjustl(getc(io_slot(IO_FORM))))) /= 'formatted') &
-                    call fail('only FORM="FORMATTED" files are supported yet')
-            end if
-            if (io_slot(IO_ACCESS) /= 0) then
-                if (lower(trim(adjustl(getc(io_slot(IO_ACCESS))))) /= 'sequential') &
-                    call fail('only ACCESS="SEQUENTIAL" files are supported yet')
-            end if
+            ! FORM= and ACCESS= are passed on. A sequential unformatted file is
+            ! opened as a stream, whose records sfort writes and reads.
+            access = 'sequential'
+            if (io_slot(IO_ACCESS) /= 0) access = lower(trim(adjustl(getc(io_slot(IO_ACCESS)))))
+            if (access == 'direct') call fail('ACCESS="DIRECT" files are not supported yet')
+            form = merge('unformatted', 'formatted  ', access == 'stream')
+            if (io_slot(IO_FORM) /= 0) form = lower(trim(adjustl(getc(io_slot(IO_FORM)))))
+            form = trim(form)
+            seq = form == 'unformatted' .and. access == 'sequential'
+            host_access = access
+            if (seq) host_access = 'stream'
             if (io_slot(IO_NEWUNIT) == 0) call check_preconnected(u, 'open')
             status = 'unknown'
             if (io_slot(IO_STATUS) /= 0) status = getc(io_slot(IO_STATUS))
@@ -3017,13 +3371,17 @@ contains
             if (io_slot(IO_ACTION) /= 0) action = getc(io_slot(IO_ACTION))
             if (io_slot(IO_NEWUNIT) /= 0) then
                 if (allocated(file) .and. allocated(action)) then
-                    open (newunit=u, file=file, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                    open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
+                          access=host_access, iostat=ios, iomsg=msg)
                 else if (allocated(file)) then
-                    open (newunit=u, file=file, status=status, position=position, iostat=ios, iomsg=msg)
+                    open (newunit=u, file=file, status=status, position=position, form=form, access=host_access, &
+                          iostat=ios, iomsg=msg)
                 else if (allocated(action)) then
-                    open (newunit=u, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                    open (newunit=u, status=status, action=action, position=position, form=form, &
+                          access=host_access, iostat=ios, iomsg=msg)
                 else
-                    open (newunit=u, status=status, position=position, iostat=ios, iomsg=msg)
+                    open (newunit=u, status=status, position=position, form=form, access=host_access, &
+                          iostat=ios, iomsg=msg)
                 end if
                 if (ios == 0) then
                     call seti(io_slot(IO_NEWUNIT), int(u, i8))
@@ -3031,17 +3389,26 @@ contains
                 end if
             else
                 if (allocated(file) .and. allocated(action)) then
-                    open (unit=u, file=file, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                    open (unit=u, file=file, status=status, action=action, position=position, form=form, &
+                          access=host_access, iostat=ios, iomsg=msg)
                 else if (allocated(file)) then
-                    open (unit=u, file=file, status=status, position=position, iostat=ios, iomsg=msg)
+                    open (unit=u, file=file, status=status, position=position, form=form, access=host_access, &
+                          iostat=ios, iomsg=msg)
                 else if (allocated(action)) then
-                    open (unit=u, status=status, action=action, position=position, iostat=ios, iomsg=msg)
+                    open (unit=u, status=status, action=action, position=position, form=form, &
+                          access=host_access, iostat=ios, iomsg=msg)
                 else
-                    open (unit=u, status=status, position=position, iostat=ios, iomsg=msg)
+                    open (unit=u, status=status, position=position, form=form, access=host_access, &
+                          iostat=ios, iomsg=msg)
                 end if
+            end if
+            if (ios == 0) then
+                call seq_unit_remove(u)
+                if (seq) call seq_unit_add(u)
             end if
         case (IOC_CLOSE)
             call check_preconnected(u, 'close')
+            call seq_unit_remove(u)
             if (io_slot(IO_STATUS) /= 0) then
                 close (u, status=getc(io_slot(IO_STATUS)), iostat=ios, iomsg=msg)
             else
@@ -3069,7 +3436,11 @@ contains
         case (IOC_REWIND)
             rewind (u, iostat=ios, iomsg=msg)
         case (IOC_BACKSPACE)
-            backspace (u, iostat=ios, iomsg=msg)
+            if (is_seq_unit(u)) then
+                call seq_backspace(u, ios, msg)
+            else
+                backspace (u, iostat=ios, iomsg=msg)
+            end if
         case (IOC_ENDFILE)
             endfile (u, iostat=ios, iomsg=msg)
         case default
@@ -3140,6 +3511,10 @@ contains
         character(:), allocatable :: msg, text
         integer :: at
         integer(i8) :: i
+        if (rd_unf .and. op /= OP_READ_BEGIN .and. op /= OP_READ_OPTS) then
+            call unf_read_op(op, d, a, k)
+            return
+        end if
         select case (op)
         case (OP_READ_BEGIN)
             ! a = format number or b = CHARACTER slot with the format (neither
@@ -3170,6 +3545,11 @@ contains
             if (d /= 0) rd_unit = int(geti(d))
             if (rd_unit == 6 .or. rd_unit == 0) call fail('cannot read from unit '//int_str(int(rd_unit, i8))// &
                                                        ', which is for output')
+            rd_unf = a == -1
+            if (rd_unf) then
+                call unf_read_begin()
+                return
+            end if
             call in_begin(c /= 0, text, rd_unit)
             rd_formatted = a /= 0 .or. b /= 0
             if (a /= 0) then

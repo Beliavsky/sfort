@@ -56,7 +56,7 @@ supported); the notes say what is missing.
 | Assumed-rank dummies `x(..)` | F2018 | ❌ |  |
 | TRANSFER | F90 | ❌ |  |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE |
-| FORALL | F95 | ❌ |  |
+| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; not an assignment to a section that its right side uses, or WHERE inside |
 
 ## ALLOCATABLE and POINTER
 
@@ -118,8 +118,7 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | Not RECL=, DELIM=, PAD=, BLANK= and other OPEN specifiers |
 | INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | 🟡 | EXIST=, OPENED=, NUMBER=, NAME=; not ACTION=, FORM= and others |
-| Unformatted stream access | F2003 | ❌ |  |
-| Unformatted sequential and direct access | F77 or earlier | ❌ |  |
+| Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access |
 | NAMELIST | Mixed | ❌ |  |
 | Defined derived-type I/O | F2003 | ❌ |  |
 

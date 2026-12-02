@@ -1763,6 +1763,37 @@ module sf_compiler
             integer, intent(in) :: cycle_target, exit_target
         end subroutine pop_construct
 
+        module recursive subroutine gen_forall(s)
+            integer, intent(in) :: s
+        end subroutine gen_forall
+
+        module recursive subroutine gen_forall_push(s)
+            integer, intent(in) :: s
+        end subroutine gen_forall_push
+
+        module recursive integer function loop_nest(f, st) result(top)
+            integer, intent(in) :: f, st
+        end function loop_nest
+
+        module recursive logical function depends(st, m) result(yes)
+            integer, intent(in) :: st, m
+        end function depends
+
+        module recursive logical function depends_inside(f) result(yes)
+            integer, intent(in) :: f
+        end function depends_inside
+
+        module recursive function base_name(n) result(name)
+            integer, intent(in) :: n
+            character(:), allocatable :: name
+        end function base_name
+
+        module recursive logical function refers_to(n, name, subscripts_only) result(yes)
+            integer, intent(in) :: n
+            character(*), intent(in) :: name
+            logical, intent(in), optional :: subscripts_only
+        end function refers_to
+
         module recursive subroutine gen_do(s)
             integer, intent(in) :: s
         end subroutine gen_do

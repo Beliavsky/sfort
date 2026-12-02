@@ -1099,7 +1099,6 @@ contains
                     ! Without INTENT, a function argument is INTENT(IN).
                     if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) procs(pid)%dintent(j) = INTENT_IN
                     if (iand(attrs, DECL_OPTIONAL) /= 0) then
-                        if (procs(pid)%elemental) call error('OPTIONAL arguments of ELEMENTAL procedures are not supported yet')
                         procs(pid)%dopt(j) = .true.
                     end if
                     if (procs(pid)%dintent(j) == 0 .and. procs(pid)%dalloc(j)) &
@@ -1117,7 +1116,6 @@ contains
                     if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         if (shape == 0 .and. ty /= TY_STR) call error('ALLOCATABLE scalar arguments are not supported yet')
                         if (shape == 0) call error('ALLOCATABLE CHARACTER scalar arguments are not supported yet')
-                        if (procs(pid)%dopt(j)) call error('OPTIONAL ALLOCATABLE arguments are not supported yet')
                         if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures cannot be ALLOCATABLE')
                         procs(pid)%dalloc(j) = .true.
                     end if
@@ -1150,8 +1148,6 @@ contains
                         procs(pid)%dptr_dt(j) = sdt
                         procs(pid)%dcls(j) = iand(attrs, DECL_CLASS) /= 0
                     end if
-                    if (sdt /= 0 .and. iand(attrs, DECL_OPTIONAL) /= 0) &
-                        call error('OPTIONAL arguments of derived type are not supported yet')
                     if (procs(pid)%dpointer(j) .and. shape == 0) then
                         ! A scalar pointer: an array of one element.
                         procs(pid)%drank(j) = 1
@@ -1827,7 +1823,8 @@ contains
                     nrank(k) = r + procs(pid)%drank(j)
                     if (nrank(k) > MAX_RANK) call error('argument "'//nname(k)%s//'" would have too many dimensions')
                     nintent(k) = procs(pid)%dintent(j)
-                    nopt(k) = .false.
+                    ! The leaves of an OPTIONAL structure are OPTIONAL.
+                    nopt(k) = procs(pid)%dopt(j)
                     nalloc(k) = dtypes(dt)%leaves(m)%alloc
                     ndefer(k) = dtypes(dt)%leaves(m)%deferred
                     npointer(k) = dtypes(dt)%leaves(m)%pointer
@@ -2047,6 +2044,8 @@ contains
                 cycle
             end if
             k = oact(j)
+            ! An absent OPTIONAL structure: its leaves are absent.
+            if (k == 0 .and. procs(pid)%dopt(procs(pid)%ofirst(j))) cycle
             if (k == 0) call error_at(n, what//' "'//procs(pid)%name//'" requires the argument "'// &
                                       procs(pid)%oname(j)%s//'"')
             call locate(k)

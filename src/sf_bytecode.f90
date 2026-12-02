@@ -127,7 +127,9 @@ module sf_bytecode
                                   IOC_BACKSPACE = 5, IOC_ENDFILE = 6, IOC_FLUSH = 7
     ! Field c of OP_PRINT_BEGIN: bits for an internal WRITE, a unit given by
     ! the slot in k (otherwise k is the unit), and ADVANCE='NO'.
-    integer, parameter, public :: PB_INTERNAL = 1, PB_UNIT_SLOT = 2, PB_NO_ADVANCE = 4
+    ! PB_UNFORMATTED: an unformatted WRITE (an unformatted READ has format
+    ! number -1 in OP_READ_BEGIN).
+    integer, parameter, public :: PB_INTERNAL = 1, PB_UNIT_SLOT = 2, PB_NO_ADVANCE = 4, PB_UNFORMATTED = 8
 
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &

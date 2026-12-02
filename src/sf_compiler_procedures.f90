@@ -107,6 +107,8 @@ contains
             syms(id)%dt = procs(pid)%odt(i)
             syms(id)%rank = procs(pid)%orank(i)
             syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN
+            ! An OPTIONAL structure is present when its leaves are.
+            syms(id)%pres = procs(pid)%dpres(procs(pid)%ofirst(i))
         end do
         ! INTENT(OUT) structures of types with finalization: finalized, then
         ! undefined.

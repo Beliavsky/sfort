@@ -129,7 +129,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Vector subscripts | F90 | ✅ |  | arrays_basic |
 | Whole-array arithmetic and elemental intrinsics | F90 | ✅ | REAL array expressions and reductions run as vector loops | arrays_basic, vector_loops |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE | array_features, unsupported_nested_where |
-| FORALL | F95 | ❌ |  | unsupported_forall |
+| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; not an assignment to a section that its right side uses, or WHERE inside | forall, feature_forall, forall_dependent_section, forall_where_inside, forall_bounds_use_index |
 | Empty arrays | F90 | ✅ |  | arrays_edge, feature_empty_arrays |
 | `SIZE`, `SHAPE`, `LBOUND`, `UBOUND` | F90 | ✅ |  | arrays_intrinsics |
 
@@ -138,7 +138,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
 | ALLOCATABLE arrays with runtime bounds | F90 | ✅ |  | arrays_allocatable |
-| ALLOCATABLE dummy arguments | F2003 | ✅ |  | allocatable_components, class_arrays2 |
+| ALLOCATABLE dummy arguments | F2003 | ✅ |  | allocatable_components, class_arrays2, optional_allocatable |
 | ALLOCATABLE function results | F2003 | ✅ |  | feature_alloc_result |
 | ALLOCATABLE scalars | F2003 | 🟡 | Of derived type; not of intrinsic type | allocatable_scalars_dt, unsupported_alloc_int_scalar |
 | Reallocation on assignment | F2003 | ✅ |  | arrays_allocatable |
@@ -157,7 +157,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
 | Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
-| Substrings | F77 or earlier | ✅ |  | character_basics |
+| Substrings | F77 or earlier | ✅ |  | character_basics, substring_constant |
 | Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ |  | character_basics |
 | Deferred-length CHARACTER arrays | F2003 | 🟡 | Assignment allocates them; ALLOCATE with a type-spec does not work yet | feature_deferred_char_arr2, unsupported_deferred_char_array |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
@@ -213,7 +213,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Modules or procedures after the main program in the same file | Mixed | 🟡 | External procedures may come after the main program; modules must come before it | external_procedures, unsupported_module_after_program |
 | Calls without an argument list (`call s`, `subroutine s`) | F77 or earlier | ✅ |  | feature_call_no_args |
 | Named (keyword) arguments | F90 | ✅ |  | subroutines |
-| OPTIONAL and PRESENT | F90 | ✅ |  | optional_args |
+| OPTIONAL and PRESENT | F90 | ✅ |  | optional_args, optional_allocatable, optional_derived, elemental_optional |
 | PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only | elemental_subroutines, impure_elemental, unsupported_elemental_rank2 |
 | RECURSIVE | F90 | ✅ | A procedure that calls itself without RECURSIVE is a compile-time error | recursion |
 | Internal procedures with host association | F90 | ✅ |  | internal_procedures, internal_procedures2 |
@@ -252,8 +252,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | Not RECL=, DELIM=, PAD=, BLANK= and other OPEN specifiers | file_io, io_messages, unsupported_open_specs |
 | List-directed WRITE to a file, and WRITE to unit 0 (standard error) | F77 or earlier | ✅ |  | file_io |
 | INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | 🟡 | EXIST=, OPENED=, NUMBER=, NAME=; not ACTION=, FORM= and others | file_io, unsupported_inquire_more |
-| Unformatted stream access | F2003 | ❌ |  | unsupported_stream |
-| Unformatted sequential and direct access | F77 or earlier | ❌ |  | unsupported_unformatted, unsupported_direct |
+| Unformatted stream access | F2003 | ✅ | Files as gfortran writes them | unformatted_io, feature_stream |
+| Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access | unformatted_io, feature_unformatted, unformatted_record_short, direct_access_open |
 | NAMELIST | Mixed | ❌ |  | unsupported_namelist |
 | Defined derived-type I/O | F2003 | ❌ |  | unsupported_dtio |
 

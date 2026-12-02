@@ -7,5 +7,3 @@ read (u) k
 close (u, status='delete')
 print *, k
 end program p
-! EXPECT-EXIT: 1
-! EXPECT-STDERR: unsupported_stream.f90:4:9: error: unformatted WRITE is not supported yet; give a format such as *

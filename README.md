@@ -326,6 +326,12 @@ Limits:
   scalar shift).
 - WHERE statements and constructs with ELSEWHERE (mask) and ELSEWHERE; each
   mask is evaluated once, before the assignments it controls.
+- FORALL statements and constructs (`forall (i = 1:n, j = 1:m, mask) ...`),
+  with strides, masks, nested FORALL and construct names. Each assignment is
+  done for all index values, with every value computed before any is
+  assigned. The index variables are local to the FORALL. Not yet: an
+  assignment to an array section that its right side also uses, WHERE or
+  pointer assignment inside a FORALL, and a type in the header.
 - `random_number` fills an array, an element or a section.
 
 ### Derived types
@@ -476,9 +482,14 @@ of derived type does not free its memory.
 
 - `open` with `unit=` (or the unit first, without the keyword) or
   `newunit=`, `file=`, `status=` (`old`, `new`, `replace`, `scratch`,
-  `unknown`), `action=`, `position=` (`asis`, `rewind`, `append`), and
-  `form='formatted'` and `access='sequential'`, which are the only kinds of
-  file supported; `close` with `status='keep'` or `'delete'`.
+  `unknown`), `action=`, `position=` (`asis`, `rewind`, `append`),
+  `form=` (`formatted`, `unformatted`) and `access=` (`sequential`,
+  `stream`); `close` with `status='keep'` or `'delete'`.
+- Unformatted I/O, `write (u) items` and `read (u) items`, on stream files
+  and sequential files. The files are laid out as gfortran writes them: a
+  sequential record has its length in 4 bytes before and after it, so files
+  written by sfort and by gfortran programs can be read by either. Reading
+  past the end of a record is an error (IOSTAT 5016), as in gfortran.
 - `read (u, fmt) items` and `write (u, fmt) items` on any unit, list-directed
   or formatted, with `iostat=` and `iomsg=`.
 - Non-advancing I/O with an explicit format: `write (..., advance='no')`, and
@@ -499,7 +510,7 @@ of derived type does not free its memory.
 - A function called in an output list may do I/O on another unit, such as
   writing to a log file; on the same unit it is an error.
 
-Not yet: unformatted, direct-access and stream files, `recl=`, `pad=`,
+Not yet: direct-access files, `recl=`, `pad=`,
 `delim=` and other OPEN specifiers, `pad='no'`, specifier variables that are
 array elements or components.
 
@@ -531,7 +542,8 @@ array elements or components.
   `character(len=:), allocatable` (deferred length), which takes the length of
   each value assigned. Lengths may depend on arguments in procedures, as in
   `character(len=len(s)) :: t`. Assignment pads with blanks or truncates.
-- Substrings `s(i:j)`, `s(:j)`, `a(k)(i:j)`, in expressions and as targets;
+- Substrings `s(i:j)`, `s(:j)`, `a(k)(i:j)`, in expressions and as targets,
+  and of constants, as in `'0123456789'(d:d)`;
   concatenation `//`; comparisons, with the shorter operand padded with blanks.
 - `len`, `len_trim`, `trim`, `adjustl`, `adjustr`, `index`, `scan`, `verify`
   (with `back`), `repeat`, `achar`, `char`, `iachar`, `ichar`, `lge`, `lgt`,
@@ -631,9 +643,10 @@ one may not.
   (other than ERROR STOP), assignment to an `intent(in)` argument and calls
   of impure procedures are errors.
 
-- `optional` arguments and `present`. An absent argument can be passed on to
-  another procedure's optional `intent(in)` argument; using it otherwise is a
-  runtime error.
+- `optional` arguments and `present`, also for ALLOCATABLE arrays, derived
+  types and the arguments of ELEMENTAL procedures. An absent argument can be
+  passed on to another procedure's optional argument; using it otherwise is
+  a runtime error.
 
 - A local variable with SAVE, or with an initial value, in an impure
   procedure keeps its value between calls.
@@ -666,11 +679,11 @@ implicit interfaces, PASS(name), procedure pointer function results.
 
 ### Not yet supported
 
-Arrays: FORALL, nested WHERE, array shifts for `cshift` and `eoshift`, `dim`
+Arrays: nested WHERE, array shifts for `cshift` and `eoshift`, `dim`
 for `maxloc`, `minloc` and `findloc` on arrays of rank 2 or more, `pad` and
 `order` for `reshape`.
 
-Everything else is rejected with a message such as `FORALL statements are
+Everything else is rejected with a message such as `COMMON statements are
 not supported yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
 `selected_real_kind` never return gfortran's 1, 2, 10 or 16.
 

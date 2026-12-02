@@ -21,7 +21,8 @@ module sf_parser
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
-                          S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18, S_GUARD = 19
+                          S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18, S_GUARD = 19, &
+                          S_END_FORALL = 20
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
@@ -476,6 +477,8 @@ contains
                 block_end = S_END_BLOCK
             else if (is_word(1, 'associate')) then
                 block_end = S_END_ASSOCIATE
+            else if (is_word(1, 'forall')) then
+                block_end = S_END_FORALL
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
@@ -488,6 +491,7 @@ contains
         case ('endinterface'); block_end = S_END_INTERFACE
         case ('endblock'); block_end = S_END_BLOCK
         case ('endassociate'); block_end = S_END_ASSOCIATE
+        case ('endforall'); block_end = S_END_FORALL
         case ('elsewhere'); block_end = S_ELSEWHERE
         case ('case')
             if (is_op(1, '(') .or. is_word(1, 'default')) block_end = S_CASE
@@ -780,9 +784,9 @@ contains
             p = p + 2
             if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase') .or. &
                        is_word(0, 'block') .or. is_word(0, 'associate') .or. is_word(0, 'selecttype') .or. &
-                       is_word(0, 'if'))) &
-                call error_here('a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, BLOCK or '// &
-                                'ASSOCIATE'//found())
+                       is_word(0, 'if') .or. is_word(0, 'forall'))) &
+                call error_here('a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, BLOCK, '// &
+                                'ASSOCIATE or FORALL'//found())
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
         if (is_op(1, '=') .or. is_op(1, '=>')) then
@@ -954,10 +958,11 @@ contains
         case ('assign')
             call error_here('ASSIGN and assigned GO TO are not supported')
         case ('contains', &
-              'forall', &
               'common', 'equivalence', &
               'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
+        case ('forall')
+            s = parse_forall(cname)
         case ('format')
             call error_here('a FORMAT statement needs a statement label, as in 10 format (i5)')
         case ('include')
@@ -2333,6 +2338,75 @@ contains
         end subroutine construct_name_after
     end function parse_if
 
+    ! FORALL (i = lo:hi[:stride], ... [, mask]) assignment, or the construct
+    ! of that header, statements and END FORALL [name].
+    recursive integer function parse_forall(cname) result(s)
+        character(*), intent(in) :: cname
+        integer :: line, col, h, sp, e, stop_at, st
+        line = cur_line()
+        col = cur_col()
+        s = new_node(N_FORALL, line, col)
+        nodes(s)%name = cname
+        p = p + 1
+        call expect_op('(')
+        if (is_op(1, '::') .or. (is_word(0, 'integer') .and. is_op(1, '('))) &
+            call error_here('a type in a FORALL header, as in FORALL (INTEGER :: i = 1:n), is not supported yet')
+        h = new_node(N_FORALL_SPEC, cur_line(), cur_col())
+        nodes(s)%a = h
+        do
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                sp = new_node(N_FORALL_SPEC, cur_line(), cur_col())
+                nodes(sp)%name = tx(0)
+                p = p + 2
+                e = parse_expr()
+                nodes(sp)%a = e
+                call expect_op(':')
+                e = parse_expr()
+                nodes(sp)%b = e
+                if (is_op(0, ':')) then
+                    p = p + 1
+                    e = parse_expr()
+                    nodes(sp)%c = e
+                end if
+                call add_kid(h, sp)
+            else
+                if (nkids(h) == 0) call error_here('expected an index, as in FORALL (i = 1:n)'//found())
+                e = parse_expr()
+                nodes(s)%b = e
+                exit
+            end if
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+        if (tk(0) /= T_EOS) then
+            ! The FORALL statement: one assignment.
+            if (cname /= '') call error_here('only a FORALL construct can have a name')
+            st = parse_statement()
+            if (nodes(st)%kind /= N_ASSIGN .and. nodes(st)%kind /= N_PTR_ASSIGN) &
+                call die(nodes(st)%line, nodes(st)%col, 'a FORALL statement must be followed by an assignment', &
+                         EXIT_SOURCE_ERROR)
+            call add_kid(s, st)
+            return
+        end if
+        p = p + 1
+        call parse_block(s, stop_at)
+        if (stop_at /= S_END_FORALL) call stray_end(stop_at)
+        if (is_word(0, 'endforall')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (cname == '') call error_here('END FORALL has a name, but its FORALL has none')
+            if (tx(0) /= cname) call error_here('END FORALL name "'//tx(0)//'" does not match "'//cname//'"')
+            p = p + 1
+        else if (cname /= '') then
+            call error_here('END FORALL for construct "'//cname//'" requires its name')
+        end if
+        call expect_eos()
+    end function parse_forall
+
     recursive integer function parse_do(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, var, e, stop_at, target, ios
@@ -2504,7 +2578,8 @@ contains
             if (.not. is_op(0, ',')) exit
             p = p + 1
         end do
-        if (.not. have_fmt) call error_here('unformatted READ is not supported yet; give a format such as *')
+        ! Without a format: an unformatted READ.
+        if (.not. have_fmt) nodes(s)%name = 'unformatted'
         call expect_op(')')
         if (tk(0) == T_EOS) then
             p = p + 1
@@ -2578,7 +2653,8 @@ contains
             p = p + 1
         end do
         if (.not. have_unit) call error_here('WRITE needs a unit, as in write (*, *)')
-        if (.not. have_fmt) call error_here('unformatted WRITE is not supported yet; give a format such as *')
+        ! Without a format: an unformatted WRITE.
+        if (.not. have_fmt) nodes(s)%name = 'unformatted'
         call expect_op(')')
         if (tk(0) == T_EOS) then
             p = p + 1
@@ -2903,7 +2979,17 @@ contains
             e = new_node(N_STR, l, c)
             nodes(e)%name = tx(0)
             p = p + 1
-            if (tk(0) == T_OP .and. is_op(0, '(')) call error_here('substrings are not supported yet')
+            if (tk(0) == T_OP .and. is_op(0, '(')) then
+                ! A substring of a constant, as in "0123456789"(d:d).
+                sub = new_node(N_SUBSTR, cur_line(), cur_col())
+                nodes(sub)%a = e
+                p = p + 1
+                r = parse_subscript()
+                if (nodes(r)%kind /= N_RANGE) call error_here('expected a substring range, as in (i:j)')
+                nodes(sub)%b = r
+                call expect_op(')')
+                e = sub
+            end if
         case (T_NAME)
             if (is_op(1, '(')) then
                 e = new_node(N_CALL, l, c)

@@ -284,6 +284,26 @@ subscripts. Both constructs are pushed on the construct stack as non-loops,
 so only a named EXIT leaves them. `canon_tree` stops at them, since their
 statements may refer to names that exist only once the construct is entered.
 
+## FORALL
+
+A FORALL is compiled from nodes the compiler already handles. The index
+variables are declared in a new scope, as for BLOCK, so they do not touch
+variables of the same names outside. Each statement of the body is then
+done for all index values in turn:
+
+- An assignment whose target array is not used by its right side, the mask
+  or the target's subscripts gives the same result as nested DO loops, so it
+  becomes those loops (one DO per index, the first outermost) with an IF for
+  the mask around it.
+- Otherwise pass one runs the same loops and saves each value and the
+  linear index of its target element in two arrays, built with the array
+  constructor instructions; pass two assigns them. This is how the standard
+  defines FORALL: every value is computed before any is assigned.
+
+Functions called in a FORALL must be pure, so they cannot change the
+target. One that reads it through host or module association while it is
+being assigned is not detected.
+
 ## Pointers
 
 An array pointer is an array-table entry whose descriptor aliases its
@@ -592,6 +612,18 @@ condition, which ends the statement after that item is stored. Units whose
 end of file has been read are remembered, so that a further READ fails with
 IOSTAT 5001 as in gfortran. For IOMSG=, conversion errors take the message of
 the host's own internal READ (with the item number of the statement).
+
+### Unformatted files
+
+An unformatted WRITE collects the bytes of its items, each at its kind, in a
+buffer, and writes the buffer with one host WRITE at the end of the
+statement. On a stream file that is all. A sequential unformatted file is
+opened as a stream instead, and sfort writes each record with its length in
+4 bytes before and after it, as gfortran does, so the files are the same.
+This lets an unformatted READ read a whole record and hand its bytes to the
+items one by one, which the host's sequential READ, item by item, could not.
+BACKSPACE steps back over a record by its trailing length, and a WRITE
+truncates the file after the record it writes, as for a sequential file.
 
 ## Native modules
 

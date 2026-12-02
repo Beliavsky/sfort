@@ -19,7 +19,8 @@ module sf_ast
                                   N_DEALLOCATE = 37, N_RETURN = 38, N_USE = 39, N_ACCESS = 40, &
                                   N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52, N_INTERFACE = 53, N_GOTO = 54, N_ARITH_IF = 55, &
                                   N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59, &
-                                  N_SELECT_TYPE = 60, N_TYPE_GUARD = 61
+                                  N_SELECT_TYPE = 60, N_TYPE_GUARD = 61, N_FORALL = 62, N_FORALL_SPEC = 63, &
+                                  N_FORALL_PUSH = 64
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -131,13 +132,19 @@ module sf_ast
     !   N_ASSIGN: a = target (N_NAME, or N_CALL for a subscripted array), b = value.
     !   N_IF: kids = N_ARM (a = condition, 0 for ELSE; kids = statements).
     !   N_DO: name = construct name, a = N_NAME variable, b = start, c = end, d = step (0 = 1).
+    !   N_FORALL: name = construct name, a = N_FORALL_SPEC whose kids are the
+    !     index specifications (N_FORALL_SPEC: name, a = start, b = end, c =
+    !     stride or 0), b = mask or 0, kids = the statements.
+    !   N_FORALL_PUSH (made by the compiler): a = target element, b = value;
+    !     both are saved for a FORALL assignment done in two passes.
     !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.
     !   Loop bodies are kids.  N_EXIT/N_CYCLE: name = construct name or ''.
     !   N_CALL_STMT: name = subroutine, kids = arguments (N_KWARG for keywords).
     !   N_PRINT: kids = items, a = format expression (N_STR for a literal) or 0 for
     !           list-directed output, b = unit expression or 0 for standard output,
     !           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0,
-    !           op = IOMSG= variable or 0.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    !           op = IOMSG= variable or 0; name = 'unformatted' for an unformatted
+    !           WRITE or READ.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0
