@@ -131,6 +131,8 @@ module sf_ast
     !           kids = N_ENTITY (name, a = initializer or 0, b = N_SHAPE or 0).
     !   N_ASSIGN: a = target (N_NAME, or N_CALL for a subscripted array), b = value.
     !   N_IF: kids = N_ARM (a = condition, 0 for ELSE; kids = statements).
+    !   N_UNARY: op, a = operand; ival = 1 for a variable in parentheses, (x),
+    !     which is its value.
     !   N_DO: name = construct name, a = N_NAME variable, b = start, c = end, d = step (0 = 1).
     !   N_FORALL: name = construct name, a = N_FORALL_SPEC whose kids are the
     !     index specifications (N_FORALL_SPEC: name, a = start, b = end, c =

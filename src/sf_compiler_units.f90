@@ -17,6 +17,7 @@ contains
         allocate (scopes(16))
         allocate (procs(16), mods(8), edges(4, 64))
         nscopes = 0
+        call mark_recursive_cycles(root)
         start = emit(OP_JMP, 0, 0, 0, 0, 0, 1, 1)
         ! External procedures are in a scope that encloses all program units.
         ext_scope = push_scope(0)
@@ -1204,7 +1205,15 @@ contains
                     if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
                     procs(pid)%rty = ty
                     procs(pid)%rdt = sdt
-                    if (sdt /= 0 .and. shape /= 0) call error('array results of derived type are not supported yet')
+                    if (sdt /= 0 .and. shape /= 0) then
+                        do dm = 1, dtypes(sdt)%nleaf
+                            if (dtypes(sdt)%leaves(dm)%alloc .or. dtypes(sdt)%leaves(dm)%pointer .or. &
+                                dtypes(sdt)%leaves(dm)%deferred .or. dtypes(sdt)%leaves(dm)%ptr_dt /= 0 .or. &
+                                dtypes(sdt)%leaves(dm)%ragged) &
+                                call error('array results of a type with ALLOCATABLE or POINTER components are '// &
+                                           'not supported yet')
+                        end do
+                    end if
                     if (shape /= 0) then
                         procs(pid)%rrank = nkids(shape)
                         procs(pid)%ralloc = iand(attrs, DECL_ALLOCATABLE) /= 0
@@ -1260,8 +1269,6 @@ contains
         if (procs(pid)%elemental) then
             if (any(procs(pid)%drank > 0) .or. procs(pid)%rrank > 0) &
                 call error('the arguments and result of ELEMENTAL function "'//fname//'" must be scalars')
-            if (procs(pid)%rdt > 0 .and. .not. procs(pid)%is_sub) &
-                call error('ELEMENTAL functions with a result of derived type are not supported yet')
         end if
         call expand_dummies(pid, ddt, dlo)
         nd = procs(pid)%nd
@@ -1303,7 +1310,7 @@ contains
             allocate (procs(pid)%rl_store(dtypes(procs(pid)%rdt)%nleaf))
             do j = 1, dtypes(procs(pid)%rdt)%nleaf
                 procs(pid)%rl_store(j) = leaf_storage(procs(pid)%rname//'%'//dtypes(procs(pid)%rdt)%leaves(j)%path, &
-                                                      dtypes(procs(pid)%rdt)%leaves(j))
+                                                      dtypes(procs(pid)%rdt)%leaves(j), procs(pid)%rrank)
             end do
         else if (procs(pid)%rrank == 0) then
             procs(pid)%rstore = new_slot(bank_of(ty), procs(pid)%rname, .false.)
@@ -1837,7 +1844,8 @@ contains
                     nintent(k) = procs(pid)%dintent(j)
                     ! The leaves of an OPTIONAL structure are OPTIONAL.
                     nopt(k) = procs(pid)%dopt(j)
-                    nalloc(k) = dtypes(dt)%leaves(m)%alloc
+                    ! (The leaves of an ALLOCATABLE structure array are ALLOCATABLE.)
+                    nalloc(k) = dtypes(dt)%leaves(m)%alloc .or. procs(pid)%dalloc(j)
                     if (dtypes(dt)%leaves(m)%ragged) then
                         if (procs(pid)%drank(j) > 0) call error('arrays of structures whose components have '// &
                                                                 'ALLOCATABLE components of their own are not '// &
@@ -1890,9 +1898,20 @@ contains
     end subroutine expand_dummies
 
     ! Storage for a leaf of a function result: a slot, or an array allocated on entry.
-    module integer function leaf_storage(full, lf) result(st)
+    module integer function leaf_storage(full, lf, extra) result(st)
         character(*), intent(in) :: full
         type(leaf_t), intent(in) :: lf
+        ! The rank of an array result of the type, whose leaves are arrays.
+        integer, intent(in), optional :: extra
+        if (present(extra)) then
+            if (extra > 0) then
+                st = new_array(full, lf%rank + extra)
+                call set_array_type(st, lf%ty)
+                if (lf%ty == TY_STR) prog%arrays(st)%clen = lf%clen
+                prog%arrays(st)%is_allocatable = .true.
+                return
+            end if
+        end if
         if (lf%rank == 0) then
             if (lf%ty == TY_STR) then
                 st = new_slot(BANK_CHAR, full, .false., sval=repeat(' ', max(lf%clen, 0)))
@@ -2077,6 +2096,10 @@ contains
                 cycle
             end if
             k = oact(j)
+            if (k /= 0 .and. procs(pid)%elemental .and. cur_loop /= 0 .and. procs(pid)%orank(j) == 0) then
+                ! In an element loop, an array of structures gives its element.
+                if (rank_of(k) > 0) k = loop_element(k)
+            end if
             ! An absent OPTIONAL structure: its leaves are absent.
             if (k == 0 .and. procs(pid)%dopt(procs(pid)%ofirst(j))) cycle
             if (k == 0) call error_at(n, what//' "'//procs(pid)%name//'" requires the argument "'// &
@@ -2101,5 +2124,435 @@ contains
             end do
         end do
     end subroutine expand_actuals
+
+    ! The element, in the current element loop, of array of structures k: a
+    ! whole array variable of rank 1, as k(lbound(k, 1) + index).
+    module recursive integer function loop_element(k) result(e)
+        integer, intent(in) :: k
+        integer :: id, ix, lb, one, add, i, a, kw, dim
+        call locate(k)
+        if (nodes(k)%kind == N_COMPONENT) then
+            ! A component x%c of an array of structures x: x(i)%c.
+            if (nkids(k) /= 0 .or. rank_of(nodes(k)%a) == 0) &
+                call error('a structure component passed to an elemental procedure must be of the form '// &
+                           'x%c for an array x yet')
+            e = new_node(N_COMPONENT, nodes(k)%line, nodes(k)%col)
+            nodes(e)%name = nodes(k)%name
+            nodes(e)%a = loop_element(nodes(k)%a)
+            return
+        end if
+        if (nodes(k)%kind == N_CALL) then
+            id = lookup(nodes(k)%name)
+            if (id > 0) then
+                if (syms(id)%proc > 0) then
+                    if (procs(syms(id)%proc)%elemental) then
+                        ! An elemental call: the call with the elements of its array arguments.
+                        e = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+                        nodes(e)%name = nodes(k)%name
+                        do i = 1, nkids(k)
+                            a = kid(k, i)
+                            if (nodes(a)%kind == N_KWARG) then
+                                kw = new_node(N_KWARG, nodes(a)%line, nodes(a)%col)
+                                nodes(kw)%name = nodes(a)%name
+                                if (rank_of(nodes(a)%a) > 0) then
+                                    nodes(kw)%a = loop_element(nodes(a)%a)
+                                else
+                                    nodes(kw)%a = nodes(a)%a
+                                end if
+                                call add_kid(e, kw)
+                            else if (rank_of(a) > 0) then
+                                call add_kid(e, loop_element(a))
+                            else
+                                call add_kid(e, a)
+                            end if
+                        end do
+                        return
+                    end if
+                end if
+            end if
+        end if
+        if (nodes(k)%kind == N_CALL) then
+            ! A section v(..., lo:hi:st, ...) of rank 1 (one subscript a range
+            ! or vector, the others scalars): element v(..., lo + index * st, ...).
+            id = lookup(nodes(k)%name)
+            if (id == 0) call error('an array of structures passed to an elemental procedure '// &
+                                    'must be an array or a section of rank 1 yet')
+            dim = 0
+            do i = 1, nkids(k)
+                if (nodes(kid(k, i))%kind == N_RANGE .or. rank_of(kid(k, i)) > 0) then
+                    if (dim /= 0) call error('an array of structures passed to an elemental procedure '// &
+                                             'must be an array or a section of rank 1 yet')
+                    dim = i
+                end if
+            end do
+            if (dim == 0 .or. rank_of(k) /= 1) call error('an array of structures passed to an elemental '// &
+                                                          'procedure must be an array or a section of rank 1 yet')
+            a = kid(k, dim)
+            if (nodes(a)%kind /= N_RANGE) then
+                ! A vector subscript v(iv): element v(iv(...)).
+                add = loop_element(a)
+            else
+                nhidden = nhidden + 1
+                i = add_symbol('$ix'//int_str(int(nhidden, i8)), TY_I8, cur_idx, .false.)
+                ix = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+                nodes(ix)%name = syms(i)%name
+                if (nodes(a)%a /= 0) then
+                    lb = nodes(a)%a
+                else
+                    lb = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+                    nodes(lb)%name = 'lbound'
+                    kw = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+                    nodes(kw)%name = nodes(k)%name
+                    call add_kid(lb, kw)
+                    one = new_node(N_INT, nodes(k)%line, nodes(k)%col)
+                    nodes(one)%name = int_str(int(dim, i8))
+                    nodes(one)%ival = dim
+                    call add_kid(lb, one)
+                end if
+                if (nodes(a)%c /= 0) then
+                    add = new_node(N_BINARY, nodes(k)%line, nodes(k)%col)
+                    nodes(add)%op = OP_MUL
+                    nodes(add)%a = ix
+                    nodes(add)%b = nodes(a)%c
+                    ix = add
+                end if
+                add = new_node(N_BINARY, nodes(k)%line, nodes(k)%col)
+                nodes(add)%op = OP_ADD
+                nodes(add)%a = lb
+                nodes(add)%b = ix
+            end if
+            e = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+            nodes(e)%name = nodes(k)%name
+            do i = 1, nkids(k)
+                if (i == dim) then
+                    call add_kid(e, add)
+                else
+                    call add_kid(e, kid(k, i))
+                end if
+            end do
+            return
+        end if
+        if (nodes(k)%kind /= N_NAME) call error('an array of structures passed to an elemental procedure must be '// &
+                                                'a whole array variable yet')
+        id = lookup(nodes(k)%name)
+        if (syms(id)%rank /= 1) call error('an array of structures passed to an elemental procedure must have '// &
+                                           'rank 1 yet')
+        nhidden = nhidden + 1
+        id = add_symbol('$ix'//int_str(int(nhidden, i8)), TY_I8, cur_idx, .false.)
+        ix = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+        nodes(ix)%name = syms(id)%name
+        lb = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+        nodes(lb)%name = 'lbound'
+        call add_kid(lb, k)
+        one = new_node(N_INT, nodes(k)%line, nodes(k)%col)
+        nodes(one)%name = '1'
+        nodes(one)%ival = 1
+        call add_kid(lb, one)
+        add = new_node(N_BINARY, nodes(k)%line, nodes(k)%col)
+        nodes(add)%op = OP_ADD
+        nodes(add)%a = lb
+        nodes(add)%b = ix
+        e = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+        nodes(e)%name = nodes(k)%name
+        call add_kid(e, add)
+    end function loop_element
+
+    ! Before compiling: a procedure that may call itself, directly or through
+    ! others, is compiled as RECURSIVE (as Fortran 2018 makes procedures by
+    ! default, and as gfortran runs them). The calls are found by name in the
+    ! syntax tree, generously: a name, a component name or an operator may
+    ! refer to every procedure, generic or binding of that name. (An ELEMENTAL
+    ! procedure cannot be RECURSIVE; a cycle through one is still reported.)
+    module subroutine mark_recursive_cycles(root)
+        integer, intent(in) :: root
+        ! The graph: vertices 1..np are procedures, then names; adjacency lists.
+        integer, allocatable :: pnode(:), head(:), nxt(:), dst(:)
+        integer :: np, ne, nv
+        ! Names: open-addressing hash table of name numbers.
+        type(string_t), allocatable :: names(:)
+        integer, allocatable :: table(:)
+        integer :: nnames, i, cur
+        ! The walk that last visited each node.
+        integer, allocatable :: seen(:)
+        allocate (pnode(64), names(256), table(4096), head(0), nxt(1024), dst(1024))
+        allocate (seen(size(nodes)))
+        seen = -1
+        np = 0
+        nnames = 0
+        ne = 0
+        table = 0
+        ! Pass 1: the procedures.
+        call find_procs(root, .false.)
+        ! Pass 2: the edges.
+        nv = np
+        call grow_head()
+        do i = 1, np
+            ! Name of the procedure -> the procedure.
+            call add_edge(np + name_id(nodes(pnode(i))%name), i)
+        end do
+        cur = 0
+        call walk(root)
+        seen = -1
+        do i = 1, np
+            cur = i
+            call walk_body(pnode(i))
+        end do
+        call mark()
+    contains
+        recursive subroutine find_procs(n, in_interface)
+            integer, intent(in) :: n
+            logical, intent(in) :: in_interface
+            integer :: k
+            integer, allocatable :: tmp(:)
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_FILE, N_MODULE, N_PROGRAM, N_CONTAINS)
+                do k = 1, nkids(n)
+                    call find_procs(kid(n, k), .false.)
+                end do
+            case (N_FUNCTION)
+                if (in_interface) return
+                if (np == size(pnode)) then
+                    allocate (tmp(2*np))
+                    tmp(1:np) = pnode
+                    call move_alloc(tmp, pnode)
+                end if
+                np = np + 1
+                pnode(np) = n
+                do k = 1, nkids(n)
+                    if (nodes(kid(n, k))%kind == N_CONTAINS) call find_procs(kid(n, k), .false.)
+                end do
+            end select
+        end subroutine find_procs
+
+        integer function name_id(text) result(id)
+            character(*), intent(in) :: text
+            integer :: h, k
+            type(string_t), allocatable :: tmp(:)
+            h = 0
+            do k = 1, len(text)
+                h = modulo(h*31 + ichar(text(k:k)), size(table))
+            end do
+            do
+                if (table(h + 1) == 0) exit
+                if (names(table(h + 1))%s == text) then
+                    id = table(h + 1)
+                    return
+                end if
+                h = modulo(h + 1, size(table))
+            end do
+            if (nnames == size(names)) then
+                allocate (tmp(2*nnames))
+                tmp(1:nnames) = names
+                call move_alloc(tmp, names)
+            end if
+            nnames = nnames + 1
+            names(nnames)%s = text
+            table(h + 1) = nnames
+            id = nnames
+            if (2*nnames > size(table)) call rehash()
+            nv = max(nv, np + nnames)
+            call grow_head()
+        end function name_id
+
+        subroutine rehash()
+            integer :: k, h, j
+            deallocate (table)
+            allocate (table(4*size(names)))
+            table = 0
+            do k = 1, nnames
+                h = 0
+                do j = 1, len(names(k)%s)
+                    h = modulo(h*31 + ichar(names(k)%s(j:j)), size(table))
+                end do
+                do while (table(h + 1) /= 0)
+                    h = modulo(h + 1, size(table))
+                end do
+                table(h + 1) = k
+            end do
+        end subroutine rehash
+
+        subroutine grow_head()
+            integer, allocatable :: tmp(:)
+            if (size(head) >= nv) return
+            allocate (tmp(max(2*size(head), nv, 64)))
+            tmp = 0
+            tmp(1:size(head)) = head
+            call move_alloc(tmp, head)
+        end subroutine grow_head
+
+        subroutine add_edge(a, b)
+            integer, intent(in) :: a, b
+            integer, allocatable :: tmp(:)
+            if (ne == size(dst)) then
+                allocate (tmp(2*ne))
+                tmp(1:ne) = dst
+                call move_alloc(tmp, dst)
+                allocate (tmp(2*ne))
+                tmp(1:ne) = nxt
+                call move_alloc(tmp, nxt)
+            end if
+            call grow_head()
+            ne = ne + 1
+            dst(ne) = b
+            nxt(ne) = head(a)
+            head(a) = ne
+        end subroutine add_edge
+
+        ! Generic names, bindings and operators: name -> the names it stands for.
+        recursive subroutine walk(n)
+            integer, intent(in) :: n
+            integer :: k, g, c
+            if (n <= 0 .or. n > size(nodes)) return
+            if (seen(n) == 0) return
+            seen(n) = 0
+            select case (nodes(n)%kind)
+            case (N_INTERFACE)
+                if (nodes(n)%name /= '') then
+                    g = np + name_id(nodes(n)%name)
+                    do k = 1, nkids(n)
+                        c = kid(n, k)
+                        if (nodes(c)%kind == N_NAME .or. nodes(c)%kind == N_FUNCTION) &
+                            call add_edge(g, np + name_id(nodes(c)%name))
+                    end do
+                end if
+                return
+            case (N_BINDING)
+                g = np + name_id(nodes(n)%name)
+                if (nodes(n)%a > 0) call add_edge(g, np + name_id(nodes(nodes(n)%a)%name))
+                do k = 1, nkids(n)
+                    call add_edge(g, np + name_id(nodes(kid(n, k))%name))
+                end do
+                return
+            end select
+            call walk(nodes(n)%a)
+            call walk(nodes(n)%b)
+            ! (The c of a function or type is not a node.)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call walk(nodes(n)%c)
+            call walk(nodes(n)%d)
+            do k = 1, nkids(n)
+                call walk(kid(n, k))
+            end do
+        end subroutine walk
+
+        ! The names procedure cur may call: in its statements, not in those of
+        ! its internal procedures (procedures of their own).
+        recursive subroutine walk_body(n)
+            integer, intent(in) :: n
+            integer :: k
+            do k = 1, nkids(n)
+                select case (nodes(kid(n, k))%kind)
+                case (N_CONTAINS, N_INTERFACE, N_TYPEDEF)
+                case default
+                    call refs(kid(n, k))
+                end select
+            end do
+        end subroutine walk_body
+
+        recursive subroutine refs(n)
+            integer, intent(in) :: n
+            integer :: k
+            if (n <= 0 .or. n > size(nodes)) return
+            if (seen(n) == cur) return
+            seen(n) = cur
+            select case (nodes(n)%kind)
+            case (N_NAME, N_CALL, N_CALL_STMT, N_COMPONENT)
+                if (nodes(n)%name /= '') call add_edge(cur, np + name_id(nodes(n)%name))
+            case (N_BINARY)
+                if (nodes(n)%op == OP_DEFINED) then
+                    call add_edge(cur, np + name_id('operator('//nodes(n)%name//')'))
+                else
+                    call add_edge(cur, np + name_id('operator('//op_symbol_of(nodes(n)%op, .false.)//')'))
+                end if
+            case (N_UNARY)
+                if (nodes(n)%op == OP_DEFINED) then
+                    call add_edge(cur, np + name_id('operator('//nodes(n)%name//')'))
+                else
+                    call add_edge(cur, np + name_id('operator('//op_symbol_of(nodes(n)%op, .true.)//')'))
+                end if
+            case (N_ASSIGN)
+                call add_edge(cur, np + name_id('assignment(=)'))
+            case (N_FUNCTION, N_CONTAINS, N_INTERFACE, N_TYPEDEF)
+                return
+            end select
+            call refs(nodes(n)%a)
+            call refs(nodes(n)%b)
+            call refs(nodes(n)%c)
+            call refs(nodes(n)%d)
+            do k = 1, nkids(n)
+                call refs(kid(n, k))
+            end do
+        end subroutine refs
+
+        ! Strongly connected components (Tarjan, without recursion): a
+        ! procedure in one with other procedures is on a cycle through them.
+        ! (A procedure that calls only itself is not made RECURSIVE: gfortran
+        ! rejects that too.)
+        subroutine mark()
+            integer, allocatable :: idx(:), low(:), stk(:), comp(:), csize(:), cs(:), ce(:)
+            logical, allocatable :: on(:)
+            integer :: counter, sp, csp, v, w, e, ncomp, root_v, f
+            allocate (idx(nv), low(nv), stk(nv), comp(nv), on(nv), cs(nv), ce(nv), csize(nv))
+            idx = 0
+            on = .false.
+            counter = 0
+            sp = 0
+            ncomp = 0
+            csize = 0
+            do root_v = 1, nv
+                if (idx(root_v) /= 0) cycle
+                csp = 1
+                cs(1) = root_v
+                counter = counter + 1
+                idx(root_v) = counter
+                low(root_v) = counter
+                sp = sp + 1
+                stk(sp) = root_v
+                on(root_v) = .true.
+                ce(1) = head(root_v)
+                do while (csp > 0)
+                    v = cs(csp)
+                    e = ce(csp)
+                    if (e /= 0) then
+                        ce(csp) = nxt(e)
+                        w = dst(e)
+                        if (idx(w) == 0) then
+                            counter = counter + 1
+                            idx(w) = counter
+                            low(w) = counter
+                            sp = sp + 1
+                            stk(sp) = w
+                            on(w) = .true.
+                            csp = csp + 1
+                            cs(csp) = w
+                            ce(csp) = head(w)
+                        else if (on(w)) then
+                            low(v) = min(low(v), idx(w))
+                        end if
+                    else
+                        if (low(v) == idx(v)) then
+                            ncomp = ncomp + 1
+                            do
+                                w = stk(sp)
+                                sp = sp - 1
+                                on(w) = .false.
+                                comp(w) = ncomp
+                                if (w <= np) csize(ncomp) = csize(ncomp) + 1
+                                if (w == v) exit
+                            end do
+                        end if
+                        csp = csp - 1
+                        if (csp > 0) low(cs(csp)) = min(low(cs(csp)), low(v))
+                    end if
+                end do
+            end do
+            do v = 1, np
+                if (csize(comp(v)) < 2) cycle
+                f = pnode(v)
+                if (iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0) cycle
+                nodes(f)%ival = ior(nodes(f)%ival, int(FN_RECURSIVE, kind(nodes(f)%ival)))
+            end do
+        end subroutine mark
+    end subroutine mark_recursive_cycles
 
 end submodule sf_compiler_units

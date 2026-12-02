@@ -8,6 +8,7 @@ contains
     ! ------------------------------------------------------------ declarations
     module subroutine declare(s)
         integer, intent(in) :: s
+        logical :: keep
         integer :: base, k, ty, i, e, id, slot, shape, pc
         logical :: is_param, is_alloc
         character(:), allocatable :: name
@@ -73,17 +74,17 @@ contains
             ! (only in an impure procedure).
             static_decl = cur_proc == 0 .or. is_param .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0 .or. &
                           nodes(e)%a /= 0
-            if (cur_proc > 0 .and. .not. is_param .and. static_decl) then
-                if (procs(cur_proc)%recursive) &
-                    call error('local variable "'//name//'" of recursive '//kind_word(cur_proc)//' "'// &
-                               procs(cur_proc)%name//'" cannot have an initializer or SAVE yet')
-            end if
+            ! A SAVE variable of a recursive procedure is shared by its
+            ! activations: its frame keeps it.
+            keep = .false.
+            if (cur_proc > 0 .and. .not. is_param .and. static_decl) keep = procs(cur_proc)%recursive
             if (in_pure() .and. .not. is_param .and. (nodes(e)%a /= 0 .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0)) &
                 call error('local variable "'//name//'" of '//unit_name()//' cannot have an initializer or SAVE, '// &
                            'which would keep its value between calls')
             shape = nodes(e)%b
             if (shape == 0) shape = nodes(s)%b
             if (iand(int(nodes(s)%ival), DECL_POINTER) /= 0) then
+                if (keep) call error('a SAVE pointer of a recursive procedure is not supported yet')
                 if (in_pure() .and. static_decl .and. cur_proc > 0) &
                     call error('local variable "'//name//'" of '//unit_name()//' cannot have an initializer or SAVE')
                 call declare_pointer(e, name, ty, shape, decl_clen, int(nodes(s)%ival))
@@ -93,6 +94,7 @@ contains
             end if
             if (shape /= 0) then
                 call declare_array(e, name, ty, shape, is_param, is_alloc)
+                if (keep) call frame_keep(0, syms(find_in_scope(cur_scope, name))%arr)
                 call set_access(name, int(nodes(s)%ival))
                 call set_protected(name, int(nodes(s)%ival))
                 cycle
@@ -123,6 +125,7 @@ contains
             end if
             id = add_symbol(name, ty, slot, is_param)
             syms(id)%cdeferred = ty == TY_STR .and. len_is_colon
+            if (keep) call frame_keep(bank_of(ty), slot)
             call set_access(name, int(nodes(s)%ival))
             call set_protected(name, int(nodes(s)%ival))
         end do
@@ -207,6 +210,18 @@ contains
             end do
         end if
     end subroutine set_protected
+
+    ! A SAVE variable (bank, slot; or 0, array) of the recursive procedure being
+    ! compiled: its frame keeps it when an activation returns.
+    module subroutine frame_keep(bank, at)
+        integer, intent(in) :: bank, at
+        integer :: f
+        f = procs(cur_proc)%frame
+        if (f == 0) return
+        if (.not. allocated(prog%frames(f)%keep_at)) allocate (prog%frames(f)%keep_at(0), prog%frames(f)%keep_bank(0))
+        prog%frames(f)%keep_at = [prog%frames(f)%keep_at, at]
+        prog%frames(f)%keep_bank = [prog%frames(f)%keep_bank, bank]
+    end subroutine frame_keep
 
     ! A PUBLIC or PRIVATE attribute, valid only in a module.
     module subroutine set_access(name, attrs)

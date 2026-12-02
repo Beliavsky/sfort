@@ -30,7 +30,7 @@ module sf_vm
                          in_forget
     implicit none
     private
-    public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t
+    public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t, program_name, program_args
     public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show
 
     type :: arr_t
@@ -67,6 +67,15 @@ module sf_vm
     type(string_t), allocatable, target :: cb(:)
     complex(dp), allocatable, target :: zb(:)
     logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:), zdf(:)
+
+    ! The command line of the program: its name (argument 0) and the
+    ! arguments given to sfort after "--".
+    character(:), allocatable :: program_name
+    type(string_t), allocatable :: program_args(:)
+
+    ! The results of the last EXECUTE_COMMAND_LINE.
+    integer :: exec_exit = 0, exec_cmdstat = 0
+    character(512) :: exec_msg = ''
 
     ! The clock read by the last DATE_AND_TIME, for its arguments.
     character(10) :: dt_date = '', dt_time = '', dt_zone = ''
@@ -128,6 +137,9 @@ module sf_vm
     ! Set by OP_READ_OPTS for the next READ: ADVANCE='NO' and the SIZE= slot.
     logical :: rd_noadv = .false., rd_eor = .false.
     integer :: rd_size = 0, rd_iomsg = 0, wr_iomsg = 0, next_wr_iomsg = 0
+    ! An ADVANCE= given by an expression: the slot of its value, for the next
+    ! output statement.
+    integer :: next_wr_advance = 0
     character(:), allocatable :: rd_gmsg, rd_msg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
@@ -543,7 +555,7 @@ contains
                 ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
                 call do_stop(d == 1, k, a)
             case (OP_CALL_INTRINSIC)
-                call call_intrinsic(c, d, k)
+                call call_intrinsic(c, d, k, a)
             case (OP_NATIVE)
                 call native_op(a, b)
             case (OP_CALL)
@@ -633,7 +645,9 @@ contains
             case (OP_ZADD:OP_MOVZ)
                 call complex_op(op, d, a, b, c, k)
             case (OP_WRITE_OPTS)
-                ! a = IOMSG= slot of the next output statement
+                ! a = IOMSG= slot of the next output statement, b = slot of
+                ! its ADVANCE= value when not a constant
+                next_wr_advance = b
                 next_wr_iomsg = a
             case (OP_IOSPEC)
                 io_slot(a) = b
@@ -655,9 +669,10 @@ contains
     ! The host compiler's own routines are called with arguments of the
     ! program's kinds, so results (and the random number sequence) are the same
     ! as in a program compiled by that compiler.
-    subroutine call_intrinsic(which, s, k)
+    subroutine call_intrinsic(which, s, k, a)
         !GCC$ ATTRIBUTES NOINLINE :: call_intrinsic
-        integer, intent(in) :: which, s, k
+        ! a: the slot of an input (an argument number, a variable's name).
+        integer, intent(in) :: which, s, k, a
         real(sp) :: x4
         real(dp) :: x8
         integer(i4) :: n4
@@ -688,6 +703,24 @@ contains
             idf(s) = .true.
         case (S_SEED_PUT, S_SEED_GET)
             call seed_array(which, s)
+        case (S_GETCWD:S_ENV_STATUS)
+            call command_line_op(which, s, a)
+        case (S_EXEC_RUN)
+            ! k = 1 when CMDSTAT= is given (otherwise a failure stops the program)
+            flush (output_unit)
+            exec_msg = repeat(' ', 512)
+            exec_cmdstat = 0
+            exec_exit = 0
+            call execute_command_line(getc(a), exitstat=exec_exit, cmdstat=exec_cmdstat, cmdmsg=exec_msg)
+            if (exec_cmdstat /= 0 .and. k == 0) call fail('EXECUTE_COMMAND_LINE could not run "'//getc(a)//'": '// &
+                                                          trim(exec_msg))
+        case (S_EXEC_EXIT)
+            call seti(s, int(exec_exit, i8))
+        case (S_EXEC_CMDSTAT)
+            call seti(s, int(exec_cmdstat, i8))
+        case (S_EXEC_MSG)
+            cb(s)%s = trim(exec_msg)
+            cdf(s) = .true.
         case (S_DT_NOW)
             call date_and_time(dt_date, dt_time, dt_zone, dt_values)
         case (S_DT_DATE, S_DT_TIME, S_DT_ZONE)
@@ -726,6 +759,88 @@ contains
             call fail('internal error: unknown intrinsic subroutine')
         end select
     end subroutine call_intrinsic
+
+    ! Whether the ADVANCE= value in slot s is 'NO' (it must be 'YES' or 'NO').
+    logical function advance_no(s)
+        integer, intent(in) :: s
+        character(:), allocatable :: v
+        v = lower(trim(adjustl(getc(s))))
+        if (v /= 'yes' .and. v /= 'no') call fail('ADVANCE= must be "YES" or "NO", not "'//trim(getc(s))//'"')
+        advance_no = v == 'no'
+    end function advance_no
+
+    ! GETCWD, the command line and environment variables: slot s gets the
+    ! value, length or status asked for; a is the argument number or name.
+    subroutine command_line_op(which, s, a)
+        integer, intent(in) :: which, s, a
+        character(4096) :: buf
+        character(:), allocatable :: text
+        integer :: n, st, ln
+        if (.not. allocated(program_name)) program_name = 'sfort'
+        if (.not. allocated(program_args)) allocate (program_args(0))
+        select case (which)
+        case (S_GETCWD, S_GETCWD_STATUS)
+            ! a: the length of the variable; a longer directory name fails, as
+            ! in gfortran (ERANGE), leaving it blank.
+            call getcwd(buf, st)
+            if (st == 0 .and. a /= 0) then
+                if (len_trim(buf) >= geti(a)) then
+                    buf = ''
+                    st = 34
+                end if
+            end if
+            if (which == S_GETCWD) then
+                cb(s)%s = trim(buf)
+                cdf(s) = .true.
+            else
+                call seti(s, int(st, i8))
+            end if
+        case (S_ARG_COUNT)
+            call seti(s, int(size(program_args), i8))
+        case (S_ARG_VALUE, S_ARG_LENGTH, S_ARG_STATUS)
+            n = int(geti(a))
+            st = 0
+            if (n == 0) then
+                text = program_name
+            else if (n >= 1 .and. n <= size(program_args)) then
+                text = program_args(n)%s
+            else
+                ! (The status gfortran gives.)
+                text = ''
+                st = 42
+            end if
+            select case (which)
+            case (S_ARG_VALUE); cb(s)%s = text; cdf(s) = .true.
+            case (S_ARG_LENGTH); call seti(s, int(len(text), i8))
+            case default; call seti(s, int(st, i8))
+            end select
+        case (S_CMD_VALUE, S_CMD_LENGTH, S_CMD_STATUS)
+            text = program_name
+            do n = 1, size(program_args)
+                text = text//' '//program_args(n)%s
+            end do
+            select case (which)
+            case (S_CMD_VALUE); cb(s)%s = text; cdf(s) = .true.
+            case (S_CMD_LENGTH); call seti(s, int(len(text), i8))
+            case default; call seti(s, 0_i8)
+            end select
+        case default
+            call get_environment_variable(trim(getc(a)), length=ln, status=st)
+            select case (which)
+            case (S_ENV_VALUE)
+                if (st == 0 .and. ln > 0) then
+                    allocate (character(ln) :: text)
+                    call get_environment_variable(trim(getc(a)), text)
+                else
+                    text = ''
+                end if
+                cb(s)%s = text
+                cdf(s) = .true.
+            case (S_ENV_LENGTH); call seti(s, int(ln, i8))
+            case default; call seti(s, int(st, i8))
+            end select
+        end select
+    end subroutine command_line_op
 
     ! RANDOM_SEED(PUT=) and RANDOM_SEED(GET=) with array a, of default
     ! INTEGER, which must have at least the seed's size.
@@ -1239,6 +1354,10 @@ contains
             wr_iostat = d
             wr_iomsg = next_wr_iomsg
             next_wr_iomsg = 0
+            if (next_wr_advance /= 0) then
+                out_advance = .not. advance_no(next_wr_advance)
+                next_wr_advance = 0
+            end if
             if (.not. capture) out_ios = 0
             unformatted = iand(c, PB_UNFORMATTED) /= 0
             if (unformatted) ulen = 0
@@ -3442,7 +3561,7 @@ contains
                 fstack(nfs)%zdf = zdf(fr%zlo:fr%zhi)
                 fstack(nfs)%av = arrs(fr%alo:fr%ahi)
                 do i = fr%alo, fr%ahi
-                    call reset_entry(i)
+                    if (.not. kept_array(fr, i)) call reset_entry(i)
                 end do
             end associate
         end if
@@ -3458,6 +3577,7 @@ contains
         fdepth(f) = fdepth(f) - 1
         if (fstack(nfs)%saved) then
             associate (fr => prog%frames(f))
+                call keep_values(fr, .true.)
                 ib(fr%ilo:fr%ihi) = fstack(nfs)%iv
                 idf(fr%ilo:fr%ihi) = fstack(nfs)%idf
                 rb(fr%rlo:fr%rhi) = fstack(nfs)%rv
@@ -3469,9 +3589,10 @@ contains
                 zb(fr%zlo:fr%zhi) = fstack(nfs)%zv
                 zdf(fr%zlo:fr%zhi) = fstack(nfs)%zdf
                 do i = fr%alo, fr%ahi
-                    if (arrs(i)%alloc) call arr_free(i)
+                    if (arrs(i)%alloc .and. .not. kept_array(fr, i)) call arr_free(i)
                 end do
                 arrs(fr%alo:fr%ahi) = fstack(nfs)%av
+                call keep_values(fr, .false.)
             end associate
             deallocate (fstack(nfs)%iv, fstack(nfs)%idf, fstack(nfs)%rv, fstack(nfs)%rdf, fstack(nfs)%lv, &
                         fstack(nfs)%ldf, fstack(nfs)%cv, fstack(nfs)%cdf, fstack(nfs)%av, &
@@ -3479,6 +3600,52 @@ contains
         end if
         nfs = nfs - 1
     end subroutine frame_restore
+
+    logical function kept_array(fr, i)
+        type(frame_t), intent(in) :: fr
+        integer, intent(in) :: i
+        kept_array = .false.
+        if (.not. allocated(fr%keep_at)) return
+        kept_array = any(fr%keep_bank == 0 .and. fr%keep_at == i)
+    end function kept_array
+
+    ! The SAVE variables of a frame being restored keep their current
+    ! values: taken before the restore (take) and put back after it.
+    subroutine keep_values(fr, take)
+        type(frame_t), intent(in) :: fr
+        logical, intent(in) :: take
+        integer :: k, at
+        integer(i8), allocatable, save :: iv(:)
+        real(dp), allocatable, save :: rv(:)
+        logical, allocatable, save :: lv(:), df(:)
+        type(string_t), allocatable, save :: cv(:)
+        complex(dp), allocatable, save :: zv(:)
+        type(arr_t), allocatable, save :: av(:)
+        integer :: n
+        if (.not. allocated(fr%keep_at)) return
+        n = size(fr%keep_at)
+        if (take) then
+            if (allocated(iv)) deallocate (iv, rv, lv, df, cv, zv, av)
+            allocate (iv(n), rv(n), lv(n), df(n), cv(n), zv(n), av(n))
+        end if
+        do k = 1, n
+            at = fr%keep_at(k)
+            select case (fr%keep_bank(k))
+            case (BANK_INT)
+                if (take) then; iv(k) = ib(at); df(k) = idf(at); else; ib(at) = iv(k); idf(at) = df(k); end if
+            case (BANK_REAL)
+                if (take) then; rv(k) = rb(at); df(k) = rdf(at); else; rb(at) = rv(k); rdf(at) = df(k); end if
+            case (BANK_LOGICAL)
+                if (take) then; lv(k) = lb(at); df(k) = ldf(at); else; lb(at) = lv(k); ldf(at) = df(k); end if
+            case (BANK_CHAR)
+                if (take) then; cv(k) = cb(at); df(k) = cdf(at); else; cb(at) = cv(k); cdf(at) = df(k); end if
+            case (BANK_COMPLEX)
+                if (take) then; zv(k) = zb(at); df(k) = zdf(at); else; zb(at) = zv(k); zdf(at) = df(k); end if
+            case default
+                if (take) then; av(k) = arrs(at); else; arrs(at) = av(k); end if
+            end select
+        end do
+    end subroutine keep_values
 
     subroutine move_frame(a, b)
         type(saved_frame_t), intent(inout) :: a, b
@@ -3566,7 +3733,24 @@ contains
             if (io_slot(IO_POSITION) /= 0) position = getc(io_slot(IO_POSITION))
             if (io_slot(IO_FILE) /= 0) file = getc(io_slot(IO_FILE))
             if (io_slot(IO_ACTION) /= 0) action = getc(io_slot(IO_ACTION))
-            if (io_slot(IO_NEWUNIT) /= 0) then
+            if (io_slot(IO_RECL) /= 0) then
+                ! RECL=, the maximum record length (not for a stream).
+                if (host_access == 'stream') call fail('RECL= is not allowed for a stream or a sequential '// &
+                                                       'unformatted file in sfort')
+                if (.not. allocated(file)) call fail('RECL= is supported only with FILE= yet')
+                if (.not. allocated(action)) action = 'readwrite'
+                if (io_slot(IO_NEWUNIT) /= 0) then
+                    open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
+                          access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
+                    if (ios == 0) then
+                        call seti(io_slot(IO_NEWUNIT), int(u, i8))
+                        call in_forget(u)
+                    end if
+                else
+                    open (unit=u, file=file, status=status, action=action, position=position, form=form, &
+                          access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
+                end if
+            else if (io_slot(IO_NEWUNIT) /= 0) then
                 if (allocated(file) .and. allocated(action)) then
                     open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
                           access=host_access, iostat=ios, iomsg=msg)
@@ -3629,6 +3813,7 @@ contains
                 if (io_slot(IO_OPENED) /= 0) call setl(io_slot(IO_OPENED), op)
                 if (io_slot(IO_NUMBER) /= 0) call seti(io_slot(IO_NUMBER), int(num, i8))
                 if (io_slot(IO_NAME) /= 0) call set_text(IO_NAME, trim(nm))
+                call inquire_more()
             end if
         case (IOC_REWIND)
             rewind (u, iostat=ios, iomsg=msg)
@@ -3658,6 +3843,47 @@ contains
             if (u == 0 .or. u == 5 .or. u == 6) &
                 call fail('cannot '//what//' unit '//int_str(int(u, i8))//', which is preconnected')
         end subroutine check_preconnected
+        ! The other INQUIRE specifiers, as the host's INQUIRE gives them (a
+        ! sequential unformatted file, opened as a stream, is sequential).
+        subroutine inquire_more()
+            character(32) :: c(IO_ACTION:IO_STREAM)
+            integer(i8) :: sz, ps, rl
+            logical :: seq
+            integer :: q
+            c = 'UNDEFINED'
+            sz = -1
+            ps = -1
+            rl = -1
+            if (io_slot(IO_FILE) /= 0) then
+                inquire (file=getc(io_slot(IO_FILE)), action=c(IO_ACTION), form=c(IO_FORM), access=c(IO_ACCESS), &
+                         position=c(IO_POSITION), read=c(IO_READ), write=c(IO_WRITE), readwrite=c(IO_READWRITE), &
+                         sequential=c(IO_SEQUENTIAL), direct=c(IO_DIRECT), formatted=c(IO_FORMATTED), &
+                         unformatted=c(IO_UNFORMATTED), stream=c(IO_STREAM), size=sz, iostat=ios)
+                seq = .false.
+                if (op .and. num /= -1) seq = is_seq_unit(num)
+                if (op .and. num /= -1) inquire (unit=num, pos=ps, recl=rl, iostat=ios)
+            else
+                inquire (unit=u, action=c(IO_ACTION), form=c(IO_FORM), access=c(IO_ACCESS), &
+                         position=c(IO_POSITION), read=c(IO_READ), write=c(IO_WRITE), readwrite=c(IO_READWRITE), &
+                         sequential=c(IO_SEQUENTIAL), direct=c(IO_DIRECT), formatted=c(IO_FORMATTED), &
+                         unformatted=c(IO_UNFORMATTED), stream=c(IO_STREAM), size=sz, iostat=ios)
+                if (op) inquire (unit=u, pos=ps, recl=rl, iostat=ios)
+                seq = is_seq_unit(u)
+            end if
+            if (seq) then
+                c(IO_ACCESS) = 'SEQUENTIAL'
+                c(IO_SEQUENTIAL) = 'YES'
+                c(IO_STREAM) = 'NO'
+            end if
+            do q = IO_ACTION, IO_STREAM
+                if (q == IO_IOSTAT .or. q == IO_IOMSG .or. (q >= IO_EXIST .and. q <= IO_NAME)) cycle
+                if (io_slot(q) /= 0) call set_text(q, trim(c(q)))
+            end do
+            if (io_slot(IO_SIZE) /= 0) call seti(io_slot(IO_SIZE), sz)
+            if (io_slot(IO_POS) /= 0) call seti(io_slot(IO_POS), ps)
+            if (io_slot(IO_RECL) /= 0) call seti(io_slot(IO_RECL), rl)
+        end subroutine inquire_more
+
         subroutine set_text(spec, text)
             integer, intent(in) :: spec
             character(*), intent(in) :: text
@@ -3770,8 +3996,10 @@ contains
                 end if
             end if
         case (OP_READ_OPTS)
-            ! a = 1 for ADVANCE='NO', b = SIZE= slot or 0, c = IOMSG= slot or 0
+            ! a = 1 for ADVANCE='NO', b = SIZE= slot or 0, c = IOMSG= slot or
+            ! 0, d = slot of an ADVANCE= value that is not a constant, or 0
             rd_noadv = a == 1
+            if (d /= 0) rd_noadv = advance_no(d)
             rd_size = b
             rd_iomsg = c
         case (OP_READ_INT, OP_READ_REAL, OP_READ_LOG)

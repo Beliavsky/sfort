@@ -760,7 +760,10 @@ contains
 
         name = nodes(n)%name
         id = lookup(name)
-        if (id > 0) call error('"'//name//'" is a scalar variable, not an array or a function')
+        if (id > 0) then
+            ! (A generic that extends an intrinsic falls back to the intrinsic.)
+            if (syms(id)%gen == 0) call error('"'//name//'" is a scalar variable, not an array or a function')
+        end if
         if (is_char_intrinsic(name)) then
             v = gen_char_intrinsic(n)
             return
@@ -1201,6 +1204,18 @@ contains
             pc = emit(OP_IBIT, z%slot, z%slot, 0, BI_NOT, k, at_line, at_col)
             pc = emit(OP_IBIT, z%slot, y%slot, z%slot, BI_IAND, k, at_line, at_col)
             pc = emit(OP_IBIT, v%slot, v%slot, z%slot, BI_IOR, k, at_line, at_col)
+
+        case ('isnan')
+            ! The GNU extension: whether a REAL is a NaN, which is not equal to itself.
+            call want_args(1)
+            x = real_arg(1)
+            v = temp(TY_L)
+            pc = emit(OP_RNE, v%slot, x%slot, x%slot, 0, 0, at_line, at_col)
+
+        case ('command_argument_count')
+            call want_args(0)
+            v = temp(TY_I4)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 0, S_ARG_COUNT, 4, at_line, at_col)
 
         case ('dshiftl', 'dshiftr')
             ! DSHIFTL(I, J, S) = IOR(SHIFTL(I, S), SHIFTR(J, B - S)) and

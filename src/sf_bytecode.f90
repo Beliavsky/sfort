@@ -127,7 +127,10 @@ module sf_bytecode
     ! a of OP_IOSPEC; b is the slot), and the statements (field a of OP_IOCTL).
     integer, parameter, public :: IO_UNIT = 1, IO_NEWUNIT = 2, IO_FILE = 3, IO_STATUS = 4, IO_ACTION = 5, &
                                   IO_POSITION = 6, IO_FORM = 7, IO_ACCESS = 8, IO_IOSTAT = 9, IO_IOMSG = 10, &
-                                  IO_EXIST = 11, IO_OPENED = 12, IO_NUMBER = 13, IO_NAME = 14, IO_NSPEC = 14
+                                  IO_EXIST = 11, IO_OPENED = 12, IO_NUMBER = 13, IO_NAME = 14, &
+                                  IO_READ = 15, IO_WRITE = 16, IO_READWRITE = 17, IO_SEQUENTIAL = 18, &
+                                  IO_DIRECT = 19, IO_FORMATTED = 20, IO_UNFORMATTED = 21, IO_STREAM = 22, &
+                                  IO_SIZE = 23, IO_POS = 24, IO_RECL = 25, IO_NSPEC = 25
     integer, parameter, public :: IOC_OPEN = 1, IOC_CLOSE = 2, IOC_INQUIRE = 3, IOC_REWIND = 4, &
                                   IOC_BACKSPACE = 5, IOC_ENDFILE = 6, IOC_FLUSH = 7
     ! Field c of OP_PRINT_BEGIN: bits for an internal WRITE, a unit given by
@@ -164,7 +167,11 @@ module sf_bytecode
     integer, parameter, public :: S_RANDOM_NUMBER = 1, S_RANDOM_SEED = 2, S_CPU_TIME = 3, &
                                   S_CLOCK_COUNT = 4, S_CLOCK_RATE = 5, S_CLOCK_MAX = 6, &
                                   S_SEED_SIZE = 7, S_SEED_PUT = 8, S_SEED_GET = 9, S_DT_NOW = 10, &
-                                  S_DT_DATE = 11, S_DT_TIME = 12, S_DT_ZONE = 13, S_DT_VALUES = 14
+                                  S_DT_DATE = 11, S_DT_TIME = 12, S_DT_ZONE = 13, S_DT_VALUES = 14, &
+                                  S_GETCWD = 15, S_GETCWD_STATUS = 16, S_ARG_COUNT = 17, S_ARG_VALUE = 18, &
+                                  S_ARG_LENGTH = 19, S_ARG_STATUS = 20, S_CMD_VALUE = 21, S_CMD_LENGTH = 22, &
+                                  S_CMD_STATUS = 23, S_ENV_VALUE = 24, S_ENV_LENGTH = 25, S_ENV_STATUS = 26, &
+                                  S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7
@@ -207,6 +214,10 @@ module sf_bytecode
     type :: frame_t
         integer :: ilo = 1, ihi = 0, rlo = 1, rhi = 0, llo = 1, lhi = 0, clo = 1, chi = 0, alo = 1, ahi = 0
         integer :: zlo = 1, zhi = 0
+        ! SAVE variables in the frame, shared by all activations: kept as they
+        ! are when a frame is restored (keep_bank(k) is the bank of slot
+        ! keep_at(k), or 0 for array keep_at(k)).
+        integer, allocatable :: keep_bank(:), keep_at(:)
     end type frame_t
 
     type :: int_list_t

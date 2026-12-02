@@ -220,7 +220,7 @@ contains
             type(loop_t) :: lp
             type(val_t) :: v, x
             lhs = nodes(st)%a
-            if (.not. depends(st, nodes(s)%b)) then
+            if (.not. depends(st, nodes(s)%b) .or. own_element_only(st, s)) then
                 call gen_stmt(loop_nest(s, st))
                 return
             end if
@@ -320,6 +320,73 @@ contains
         end do
         if (nodes(lhs)%kind == N_COMPONENT) yes = yes .or. refers_to(nodes(lhs)%a, name, .true.)
     end function depends
+
+    ! Whether assignment st of FORALL f targets a(i, j, ...) (or a component
+    ! of it) with distinct FORALL indices as the subscripts, and its value
+    ! and mask use a only as that same element: then each index value reads
+    ! only the element it assigns, and nested DO loops give the same result.
+    module recursive logical function own_element_only(st, f) result(yes)
+        integer, intent(in) :: st, f
+        integer :: base, i, j, h
+        character(:), allocatable :: name
+        yes = .false.
+        base = nodes(st)%a
+        do while (nodes(base)%kind == N_COMPONENT)
+            name = base_name(base)
+            do i = 1, nkids(base)
+                if (refers_to(kid(base, i), name)) return
+            end do
+            base = nodes(base)%a
+        end do
+        if (nodes(base)%kind /= N_CALL .or. nkids(base) == 0) return
+        name = nodes(base)%name
+        h = nodes(f)%a
+        do i = 1, nkids(base)
+            if (nodes(kid(base, i))%kind /= N_NAME) return
+            if (.not. any([(nodes(kid(h, j))%name == nodes(kid(base, i))%name, j = 1, nkids(h))])) return
+            do j = 1, i - 1
+                if (nodes(kid(base, j))%name == nodes(kid(base, i))%name) return
+            end do
+        end do
+        yes = .not. (other_use(nodes(st)%b) .or. other_use(nodes(f)%b))
+    contains
+        recursive logical function other_use(n) result(bad)
+            integer, intent(in) :: n
+            integer :: k
+            bad = .false.
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_NAME)
+                bad = nodes(n)%name == name
+                return
+            case (N_INT, N_REAL, N_LOGIC, N_STR)
+                return
+            case (N_CALL)
+                if (nodes(n)%name == name) then
+                    if (nkids(n) /= nkids(base)) then
+                        bad = .true.
+                        return
+                    end if
+                    do k = 1, nkids(n)
+                        if (nodes(kid(n, k))%kind /= N_NAME) then
+                            bad = .true.
+                        else if (nodes(kid(n, k))%name /= nodes(kid(base, k))%name) then
+                            bad = .true.
+                        end if
+                    end do
+                    return
+                end if
+            case (N_COMPONENT, N_SUBSTR, N_UNARY, N_BINARY, N_RANGE, N_KWARG, N_IMPLIED_DO, N_ARRAY_CONS)
+                if (other_use(nodes(n)%a)) bad = .true.
+                if (other_use(nodes(n)%b)) bad = .true.
+                if (other_use(nodes(n)%c)) bad = .true.
+                if (other_use(nodes(n)%d)) bad = .true.
+            end select
+            do k = 1, nkids(n)
+                if (other_use(kid(n, k))) bad = .true.
+            end do
+        end function other_use
+    end function own_element_only
 
     ! Whether some assignment inside FORALL f (or one nested in it) depends
     ! on its target.
@@ -481,11 +548,11 @@ contains
     ! lists and arrays need no list of values.
     module recursive subroutine gen_print(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl
+        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl, adv
         integer(i8) :: u
         logical :: internal
         type(format_t) :: fmt
-        type(val_t) :: fv, rv, uv
+        type(val_t) :: fv, rv, uv, av
         character(:), allocatable :: msg
         fid = 0
         fslot = 0
@@ -537,20 +604,30 @@ contains
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
         if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
+        adv = 0
         if (nodes(s)%d /= 0) then
             call locate(nodes(s)%d)
             if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
             if (internal) call error('ADVANCE= is not allowed in an internal WRITE')
-            select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
-            case ('no'); bits = ior(bits, PB_NO_ADVANCE)
-            case ('yes')
-            case default; call error('ADVANCE= must be "YES" or "NO"')
-            end select
+            if (nodes(nodes(s)%d)%kind == N_STR) then
+                select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
+                case ('no'); bits = ior(bits, PB_NO_ADVANCE)
+                case ('yes')
+                case default; call error('ADVANCE= must be "YES" or "NO"')
+                end select
+            else
+                ! A value known at run time.
+                av = gen_expr(nodes(s)%d)
+                call locate(nodes(s)%d)
+                if (av%ty /= TY_STR) call error('ADVANCE= must be CHARACTER')
+                adv = av%slot
+            end if
         end if
-        if (nodes(s)%op /= 0) then
-            msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
+        msl = 0
+        if (nodes(s)%op /= 0) msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
+        if (msl /= 0 .or. adv /= 0) then
             call locate(s)
-            pc = emit(OP_WRITE_OPTS, 0, msl, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_WRITE_OPTS, 0, msl, adv, 0, 0, at_line, at_col)
         end if
         call locate(s)
         pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
@@ -569,10 +646,10 @@ contains
 
     module recursive subroutine gen_read(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl
+        integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl, adv
         integer(i8) :: u
         type(format_t) :: fmt
-        type(val_t) :: fv, sv, uv
+        type(val_t) :: fv, sv, uv, av
         character(:), allocatable :: msg
         usl = 0
         fid = 0
@@ -630,26 +707,34 @@ contains
         ! Branch labels need the status, in a hidden variable without IOSTAT=.
         if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
         noadv = 0
+        adv = 0
         if (nodes(s)%d /= 0) then
             call locate(nodes(s)%d)
             if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
             if (src /= 0) call error('ADVANCE= is not allowed in an internal READ')
-            select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
-            case ('no'); noadv = 1
-            case ('yes')
-            case default; call error('ADVANCE= must be "YES" or "NO"')
-            end select
+            if (nodes(nodes(s)%d)%kind == N_STR) then
+                select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
+                case ('no'); noadv = 1
+                case ('yes')
+                case default; call error('ADVANCE= must be "YES" or "NO"')
+                end select
+            else
+                av = gen_expr(nodes(s)%d)
+                call locate(nodes(s)%d)
+                if (av%ty /= TY_STR) call error('ADVANCE= must be CHARACTER')
+                adv = av%slot
+            end if
         end if
         szl = 0
         if (nodes(s)%ival /= 0) then
             call locate(int(nodes(s)%ival))
-            if (noadv == 0) call error('SIZE= needs ADVANCE="NO"')
+            if (noadv == 0 .and. adv == 0) call error('SIZE= needs ADVANCE="NO"')
             szl = io_int_var(int(nodes(s)%ival), 'SIZE')
         end if
         msl = 0
         if (nodes(s)%op /= 0) msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
         call locate(s)
-        if (noadv == 1 .or. msl /= 0) pc = emit(OP_READ_OPTS, 0, noadv, szl, msl, 0, at_line, at_col)
+        if (noadv == 1 .or. msl /= 0 .or. adv /= 0) pc = emit(OP_READ_OPTS, adv, noadv, szl, msl, 0, at_line, at_col)
         pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
         call read_items(s)
         call locate(s)
@@ -718,22 +803,23 @@ contains
     module recursive subroutine gen_ioctl(s)
         integer, intent(in) :: s
         character(:), allocatable :: stmt, allowed, name, what
-        integer :: i, k, e, spec, code, pc, id, nsp
+        integer :: i, k, e, spec, code, pc, id, nsp, lerr, ios
         integer :: specs(IO_NSPEC), slots(IO_NSPEC), flags(IO_NSPEC)
         logical :: seen(IO_NSPEC)
-        type(val_t) :: v
+        type(val_t) :: v, okv, zv
         stmt = nodes(s)%name
         what = upper(stmt)
         select case (stmt)
         case ('open')
             code = IOC_OPEN
-            allowed = ' unit newunit file status action position form access iostat iomsg '
+            allowed = ' unit newunit file status action position form access iostat iomsg recl '
         case ('close')
             code = IOC_CLOSE
             allowed = ' unit status iostat iomsg '
         case ('inquire')
             code = IOC_INQUIRE
-            allowed = ' unit file exist opened number name iostat iomsg '
+            allowed = ' unit file exist opened number name iostat iomsg action form access position read write '// &
+                      'readwrite sequential direct formatted unformatted stream size pos recl '
         case ('rewind')
             code = IOC_REWIND
             allowed = ' unit iostat iomsg '
@@ -749,6 +835,7 @@ contains
         end select
         seen = .false.
         nsp = 0
+        lerr = 0
         do i = 1, nkids(s)
             k = kid(s, i)
             name = nodes(k)%name
@@ -770,8 +857,22 @@ contains
             case ('opened'); spec = IO_OPENED
             case ('number'); spec = IO_NUMBER
             case ('name'); spec = IO_NAME
+            case ('read'); spec = IO_READ
+            case ('write'); spec = IO_WRITE
+            case ('readwrite'); spec = IO_READWRITE
+            case ('sequential'); spec = IO_SEQUENTIAL
+            case ('direct'); spec = IO_DIRECT
+            case ('formatted'); spec = IO_FORMATTED
+            case ('unformatted'); spec = IO_UNFORMATTED
+            case ('stream'); spec = IO_STREAM
+            case ('size'); spec = IO_SIZE
+            case ('pos'); spec = IO_POS
+            case ('recl'); spec = IO_RECL
             case ('err')
-                call error('ERR= needs a statement label, which is not supported; use IOSTAT= instead')
+                ! A label to go to if the statement fails.
+                if (nodes(e)%kind /= N_INT) call error('ERR= needs a statement label')
+                read (nodes(e)%name, *) lerr
+                cycle
             end select
             if (spec == 0 .or. index(allowed, ' '//name//' ') == 0) &
                 call error(upper(name)//'= is not supported in '//what//' yet')
@@ -780,6 +881,22 @@ contains
             nsp = nsp + 1
             specs(nsp) = spec
             flags(nsp) = 0
+            ! INQUIRE gives ACTION=, FORM=, ACCESS= and POSITION= to variables.
+            if (code == IOC_INQUIRE .and. (spec == IO_ACTION .or. spec == IO_FORM .or. spec == IO_ACCESS .or. &
+                                           spec == IO_POSITION)) then
+                slots(nsp) = io_var(e, upper(name), 'a CHARACTER')
+                id = variable(nodes(e)%name)
+                if (syms(id)%cdeferred) flags(nsp) = 1
+                cycle
+            end if
+            if (code == IOC_OPEN .and. spec == IO_RECL) then
+                ! RECL= of OPEN is a value.
+                if (rank_of(e) > 0) call error_at(e, 'RECL= must be an INTEGER scalar')
+                v = gen_expr(e)
+                if (.not. is_int(v%ty)) call error_at(e, 'RECL= must be an INTEGER scalar')
+                slots(nsp) = v%slot
+                cycle
+            end if
             select case (spec)
             case (IO_UNIT)
                 if (rank_of(e) > 0) call error_at(e, 'a unit must be an INTEGER scalar')
@@ -791,7 +908,11 @@ contains
                 v = gen_expr(e)
                 if (v%ty /= TY_STR) call error_at(e, upper(name)//'= must be a CHARACTER scalar')
                 slots(nsp) = v%slot
-            case (IO_NEWUNIT, IO_IOSTAT, IO_NUMBER)
+                if (code == IOC_OPEN .and. spec == IO_ACCESS .and. nodes(e)%kind == N_STR) then
+                    if (lower(trim(adjustl(nodes(e)%name))) == 'direct') &
+                        call error_at(e, 'ACCESS="DIRECT" files are not supported yet')
+                end if
+            case (IO_NEWUNIT, IO_IOSTAT, IO_NUMBER, IO_SIZE, IO_POS, IO_RECL)
                 slots(nsp) = io_int_var(e, upper(name))
             case (IO_EXIST, IO_OPENED)
                 slots(nsp) = io_var(e, upper(name), 'a LOGICAL')
@@ -811,10 +932,30 @@ contains
         case default
             if (.not. seen(IO_UNIT)) call error(what//' needs a unit')
         end select
+        ios = 0
+        do i = 1, nsp
+            if (specs(i) == IO_IOSTAT) ios = slots(i)
+        end do
+        if (lerr /= 0 .and. ios == 0) then
+            ! ERR= without IOSTAT=: the status in a hidden variable.
+            ios = new_slot(BANK_INT, '', .false.)
+            nsp = nsp + 1
+            specs(nsp) = IO_IOSTAT
+            slots(nsp) = ios
+            flags(nsp) = 0
+        end if
         do i = 1, nsp
             pc = emit(OP_IOSPEC, 0, specs(i), slots(i), flags(i), 0, at_line, at_col)
         end do
         pc = emit(OP_IOCTL, 0, code, 0, 0, 0, at_line, at_col)
+        if (lerr /= 0) then
+            ! A positive status goes to the ERR= label.
+            okv = temp(TY_L)
+            zv = constant_int(0_i8, TY_I4)
+            pc = emit(OP_IGT, okv%slot, ios, zv%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_JMPT, 0, okv%slot, 0, 0, 0, at_line, at_col)
+            call branch_to(lerr, pc, s)
+        end if
     end subroutine gen_ioctl
 
     module recursive subroutine read_items(parent)
@@ -1216,6 +1357,12 @@ contains
             v = temp(TY_L)
             pc = emit(OP_LNOT, v%slot, x%slot, 0, 0, 0, at_line, at_col)
         case (OP_PLUS)
+            if (nodes(n)%ival == 1) then
+                ! (x): a copy of the value, of any type.
+                v = temp(x%ty)
+                pc = emit(mov_op(x%ty), v%slot, x%slot, 0, 0, 0, at_line, at_col)
+                return
+            end if
             if (.not. is_numeric(x%ty)) call error('the operand of unary + must be numeric, not '//type_name(x%ty))
             v = x
         case default

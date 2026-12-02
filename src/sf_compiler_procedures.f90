@@ -109,6 +109,7 @@ contains
             syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN
             ! An OPTIONAL structure is present when its leaves are.
             syms(id)%pres = procs(pid)%dpres(procs(pid)%ofirst(i))
+            syms(id)%is_alloc = procs(pid)%orank(i) > 0 .and. procs(pid)%dalloc(procs(pid)%ofirst(i))
             if (procs(pid)%orank(i) == 0) then
                 call add_subobjects(procs(pid)%oname(i)%s, procs(pid)%odt(i))
                 do k = 1, dtypes(procs(pid)%odt(i))%nleaf
@@ -285,6 +286,21 @@ contains
         dt = procs(pid)%rdt
         id = add_symbol(procs(pid)%rname, TY_DT, 0, .false.)
         syms(id)%dt = dt
+        if (procs(pid)%rrank > 0) then
+            ! An array result: its leaves are ALLOCATABLE arrays (an
+            ! explicit-shape one is allocated on entry).
+            syms(id)%rank = procs(pid)%rrank
+            syms(id)%is_alloc = .true.
+            do m = 1, dtypes(dt)%nleaf
+                lf = dtypes(dt)%leaves(m)
+                id = add_symbol(procs(pid)%rname//'%'//lf%path, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank + procs(pid)%rrank
+                syms(id)%arr = procs(pid)%rl_store(m)
+                syms(id)%is_alloc = .true.
+                pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
+            end do
+            return
+        end if
         do m = 1, dtypes(dt)%nleaf
             lf = dtypes(dt)%leaves(m)
             full = procs(pid)%rname//'%'//lf%path
@@ -328,7 +344,7 @@ contains
     ! declarations, since its bounds may use the arguments.
     module subroutine allocate_result(pid)
         integer, intent(in) :: pid
-        integer :: pc
+        integer :: pc, al, k, i
         type(val_t) :: lv
         if (procs(pid)%rlen_node /= 0) then
             if (procs(pid)%rrank == 0) then
@@ -340,6 +356,18 @@ contains
             end if
         end if
         if (procs(pid)%rshape == 0) return
+        if (procs(pid)%rty == TY_DT) then
+            ! ALLOCATE (result(bounds)), which allocates each leaf.
+            al = new_node(N_ALLOCATE, at_line, at_col)
+            k = new_node(N_CALL, at_line, at_col)
+            nodes(k)%name = procs(pid)%rname
+            do i = 1, nkids(procs(pid)%rshape)
+                call add_kid(k, kid(procs(pid)%rshape, i))
+            end do
+            call add_kid(al, k)
+            call gen_allocate(al)
+            return
+        end if
         call allocate_automatic(procs(pid)%rstore, procs(pid)%rshape, procs(pid)%rname)
     end subroutine allocate_result
 
@@ -441,7 +469,7 @@ contains
                 do m = 1, dtypes(procs(pid)%rdt)%nleaf
                     procs(pid)%rl_store(m) = leaf_storage(procs(pid)%rname//'%'// &
                                                           dtypes(procs(pid)%rdt)%leaves(m)%path, &
-                                                          dtypes(procs(pid)%rdt)%leaves(m))
+                                                          dtypes(procs(pid)%rdt)%leaves(m), procs(pid)%rrank)
                 end do
             else if (procs(pid)%rrank == 0) then
                 st = procs(pid)%xrstore
@@ -478,7 +506,7 @@ contains
         if (.not. procs(pid)%is_sub) then
             if (procs(pid)%rty == TY_DT) then
                 do m = 1, dtypes(procs(pid)%rdt)%nleaf
-                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0) then
+                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0 .and. procs(pid)%rrank == 0) then
                         pc = emit(OP_MOVX, procs(pid)%xrl(m), procs(pid)%rl_store(m), &
                                   bank_of(dtypes(procs(pid)%rdt)%leaves(m)%ty), 0, 0, at_line, at_col)
                     else
@@ -635,7 +663,14 @@ contains
             end do
             call finish_copies(mark)
         end if
-        if (procs(pid)%rty == TY_DT) then
+        if (procs(pid)%rty == TY_DT .and. procs(pid)%rrank > 0) then
+            last_hidden = hidden_struct(procs(pid)%rdt, procs(pid)%rrank)
+            do i = 1, dtypes(procs(pid)%rdt)%nleaf
+                t = lookup(last_hidden//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
+                pc = emit(OP_AMOVE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
+            end do
+            v = val_t(0, TY_DT)
+        else if (procs(pid)%rty == TY_DT) then
             last_hidden = hidden_struct(procs(pid)%rdt)
             if (nfinals_total > 0) then
                 if (fin_static(procs(pid)%rdt)) call pend_result(last_hidden, procs(pid)%rdt)
@@ -900,7 +935,7 @@ contains
         if (.not. procs(pid)%is_sub) then
             if (procs(pid)%rty == TY_DT) then
                 do m = 1, dtypes(procs(pid)%rdt)%nleaf
-                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0) then
+                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0 .and. procs(pid)%rrank == 0) then
                         pc = emit(OP_MOVX, procs(base)%xrl(m), procs(pid)%xrl(m), &
                                   bank_of(dtypes(procs(pid)%rdt)%leaves(m)%ty), 0, 0, at_line, at_col)
                     else

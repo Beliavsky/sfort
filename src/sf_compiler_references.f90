@@ -676,6 +676,31 @@ contains
 
     ! Node n is a value of derived type: a variable, element, component,
     ! constructor or function result. dt is its type.
+    ! Whether n is the intrinsic MERGE with a structure as its first argument.
+    module recursive logical function struct_merge(n) result(yes)
+        integer, intent(in) :: n
+        yes = struct_intrinsic(n, 'merge')
+    end function struct_merge
+
+    ! Whether n is a call of intrinsic fn (such as PACK) with a structure as
+    ! its first argument.
+    module recursive logical function struct_intrinsic(n, fn) result(yes)
+        integer, intent(in) :: n
+        character(*), intent(in) :: fn
+        integer :: d
+        yes = .false.
+        if (nodes(n)%kind /= N_CALL .or. nodes(n)%name /= fn) return
+        if (lookup(fn) > 0 .or. nkids(n) < 1) return
+        yes = is_struct(kid_value(kid(n, 1)), d)
+    end function struct_intrinsic
+
+    ! An argument node without its keyword.
+    module integer function kid_value(k) result(v)
+        integer, intent(in) :: k
+        v = k
+        if (nodes(k)%kind == N_KWARG) v = nodes(k)%a
+    end function kid_value
+
     module recursive logical function is_struct(n, dt) result(yes)
         integer, intent(in) :: n
         integer, intent(out) :: dt
@@ -684,6 +709,22 @@ contains
         integer :: id
         yes = .false.
         dt = 0
+        if (struct_merge(n) .or. struct_intrinsic(n, 'pack')) then
+            yes = is_struct(kid_value(kid(n, 1)), dt)
+            return
+        end if
+        if (nodes(n)%kind == N_UNARY) then
+            ! (x): the value of a structure.
+            if (nodes(n)%ival == 1) yes = is_struct(nodes(n)%a, dt)
+            return
+        end if
+        if (nodes(n)%kind == N_ARRAY_CONS) then
+            ! An array constructor of structures, judged by its first item.
+            if (nkids(n) == 0) return
+            if (nodes(kid(n, 1))%kind == N_IMPLIED_DO) return
+            yes = is_struct(kid(n, 1), dt)
+            return
+        end if
         select case (nodes(n)%kind)
         case (N_NAME, N_CALL, N_COMPONENT)
             if (nodes(n)%kind == N_CALL) then
@@ -728,6 +769,13 @@ contains
         if (nodes(n)%kind == N_CALL) id = lookup(nodes(n)%name)
         if (id > 0) then
             if (syms(id)%proc > 0) then
+                if (procs(syms(id)%proc)%elemental .and. rank_of(n) > 0) then
+                    ! An elemental function of arrays: its results element by element.
+                    nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                    nodes(nm)%name = elemental_results(n, syms(id)%proc)
+                    call resolve(nm, sr, found)
+                    return
+                end if
                 v = gen_user_call(n, syms(id)%proc)
                 nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
                 nodes(nm)%name = last_hidden
@@ -735,19 +783,214 @@ contains
                 return
             end if
         end if
-        name = hidden_struct(dt)
+        if (nodes(n)%kind == N_UNARY) then
+            ! (x): a copy of structure x, in a hidden variable.
+            block
+                type(sref_t) :: xs
+                integer :: m, r
+                call struct_ref(nodes(n)%a, xs)
+                r = struct_rank(xs)
+                if (r > 0) then
+                    name = hidden_struct(xs%dt, r)
+                else
+                    name = hidden_struct(xs%dt)
+                end if
+                nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                nodes(nm)%name = name
+                call resolve(nm, sr, found)
+                do m = 1, dtypes(xs%dt)%nleaf
+                    call assign_leaf(leaf_node(sr, m), leaf_node(xs, m), dtypes(xs%dt)%leaves(m))
+                end do
+            end block
+            return
+        end if
+        if (nodes(n)%kind == N_ARRAY_CONS) then
+            ! An array constructor of structures: a hidden array.
+            name = hidden_struct(dt, 1)
+            nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(nm)%name = name
+            call assign_struct_constructor(nm, n, dt)
+            call resolve(nm, sr, found)
+            return
+        end if
+        if (struct_intrinsic(n, 'pack')) then
+            name = hidden_struct(dt, 1)
+        else
+            name = hidden_struct(dt)
+        end if
         nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
         nodes(nm)%name = name
         call resolve(nm, sr, found)
         call assign_struct(sr, n)
     end subroutine struct_ref
 
-    module function hidden_struct(dt) result(name)
-        integer, intent(in) :: dt
+    ! Call n of elemental function pid, of derived type, with array arguments
+    ! (whole arrays of rank 1): a hidden array of the results, filled by
+    ! h(k) = f(x(lbound(x, 1) + k - 1), ...) for each k.
+    module recursive function elemental_results(n, pid) result(name)
+        integer, intent(in) :: n, pid
         character(:), allocatable :: name
+        integer :: i, a, arg, first, loop, asg, e, el, al, sz, one, c2, kw
+        character(:), allocatable :: kname
+        call locate(n)
+        if (rank_of(n) /= 1) call error('elemental functions of derived type are only supported yet with arrays '// &
+                                        'of rank 1')
+        first = 0
+        ! Array arguments that are not whole variables are evaluated first,
+        ! into hidden arrays (with a copy of the call that names them).
+        c2 = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(c2)%name = nodes(n)%name
+        do i = 1, nkids(n)
+            arg = kid(n, i)
+            kw = 0
+            if (nodes(arg)%kind == N_KWARG) then
+                kw = arg
+                arg = nodes(arg)%a
+            end if
+            if (rank_of(arg) > 0 .and. nodes(arg)%kind /= N_NAME) then
+                if (rank_of(arg) /= 1) call error_at(arg, 'elemental functions of derived type are only supported '// &
+                                                     'yet with arrays of rank 1')
+                arg = hidden_value(arg)
+            end if
+            if (kw /= 0) then
+                el = new_node(N_KWARG, nodes(kw)%line, nodes(kw)%col)
+                nodes(el)%name = nodes(kw)%name
+                nodes(el)%a = arg
+                call add_kid(c2, el)
+            else
+                call add_kid(c2, arg)
+            end if
+            if (rank_of(arg) > 0 .and. first == 0) first = arg
+        end do
+        name = hidden_struct(procs(pid)%rdt, 1)
+        ! ALLOCATE (h(size(x)))
+        al = new_node(N_ALLOCATE, nodes(n)%line, nodes(n)%col)
+        e = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(e)%name = name
+        sz = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(sz)%name = 'size'
+        call add_kid(sz, name_ref(nodes(first)%name))
+        call add_kid(e, sz)
+        call add_kid(al, e)
+        call gen_allocate(al)
+        ! DO k = 1, size(h): h(k) = f(...)
+        nhidden = nhidden + 1
+        kname = '$e'//int_str(int(nhidden, i8))
+        a = add_symbol(kname, TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+        loop = new_node(N_DO, nodes(n)%line, nodes(n)%col)
+        nodes(loop)%a = name_ref(kname)
+        one = int_ref(1)
+        nodes(loop)%b = one
+        sz = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(sz)%name = 'size'
+        call add_kid(sz, name_ref(name))
+        nodes(loop)%c = sz
+        e = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(e)%name = nodes(n)%name
+        do i = 1, nkids(c2)
+            arg = kid(c2, i)
+            if (nodes(arg)%kind == N_KWARG) then
+                if (rank_of(nodes(arg)%a) > 0) then
+                    el = new_node(N_KWARG, nodes(arg)%line, nodes(arg)%col)
+                    nodes(el)%name = nodes(arg)%name
+                    nodes(el)%a = element_of(nodes(arg)%a)
+                    call add_kid(e, el)
+                else
+                    call add_kid(e, arg)
+                end if
+            else if (rank_of(arg) > 0) then
+                call add_kid(e, element_of(arg))
+            else
+                call add_kid(e, arg)
+            end if
+        end do
+        el = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(el)%name = name
+        call add_kid(el, name_ref(kname))
+        asg = new_node(N_ASSIGN, nodes(n)%line, nodes(n)%col)
+        nodes(asg)%a = el
+        nodes(asg)%b = e
+        call add_kid(loop, asg)
+        call gen_stmt(loop)
+    contains
+        ! A name for the value of array expression x, held in a hidden array.
+        recursive integer function hidden_value(x) result(nm)
+            integer, intent(in) :: x
+            integer :: d, m, hid
+            type(sref_t) :: sr, hs
+            type(val_t) :: av
+            logical :: found
+            nm = new_node(N_NAME, nodes(x)%line, nodes(x)%col)
+            if (is_struct(x, d)) then
+                call struct_ref(x, sr)
+                nodes(nm)%name = hidden_struct(sr%dt, 1)
+                call resolve(nm, hs, found)
+                do m = 1, dtypes(sr%dt)%nleaf
+                    call assign_leaf(leaf_node(hs, m), leaf_node(sr, m), dtypes(sr%dt)%leaves(m))
+                end do
+            else
+                av = gen_array(x, TY_NONE)
+                nhidden = nhidden + 1
+                hid = add_symbol('$a'//int_str(int(nhidden, i8)), av%ty, 0, .false.)
+                syms(hid)%rank = prog%arrays(av%slot)%rank
+                syms(hid)%arr = av%slot
+                nodes(nm)%name = syms(hid)%name
+            end if
+        end function hidden_value
+
+        ! x(lbound(x, 1) + k - 1)
+        integer function element_of(x) result(r)
+            integer, intent(in) :: x
+            integer :: lb, plus, minus
+            lb = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
+            nodes(lb)%name = 'lbound'
+            call add_kid(lb, name_ref(nodes(x)%name))
+            call add_kid(lb, int_ref(1))
+            plus = new_node(N_BINARY, nodes(x)%line, nodes(x)%col)
+            nodes(plus)%op = OP_ADD
+            nodes(plus)%a = lb
+            nodes(plus)%b = name_ref(kname)
+            minus = new_node(N_BINARY, nodes(x)%line, nodes(x)%col)
+            nodes(minus)%op = OP_SUB
+            nodes(minus)%a = plus
+            nodes(minus)%b = int_ref(1)
+            r = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
+            nodes(r)%name = nodes(x)%name
+            call add_kid(r, minus)
+        end function element_of
+
+        integer function name_ref(nm) result(r)
+            character(*), intent(in) :: nm
+            r = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(r)%name = nm
+        end function name_ref
+
+        integer function int_ref(v) result(r)
+            integer, intent(in) :: v
+            r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(r)%name = int_str(int(v, i8))
+            nodes(r)%ival = v
+        end function int_ref
+    end function elemental_results
+
+    module function hidden_struct(dt, rank) result(name)
+        integer, intent(in) :: dt
+        ! An ALLOCATABLE array of this rank, to receive an array result.
+        integer, intent(in), optional :: rank
+        character(:), allocatable :: name
+        integer :: shp, i, rng
         nhidden = nhidden + 1
         name = '$s'//int_str(int(nhidden, i8))
         static_decl = cur_proc == 0
+        if (present(rank)) then
+            shp = new_node(N_SHAPE, at_line, at_col)
+            do i = 1, rank
+                rng = new_node(N_RANGE, at_line, at_col)
+                call add_kid(shp, rng)
+            end do
+            call declare_dt_var(name, dt, shp, .true.)
+            return
+        end if
         call declare_dt_var(name, dt, 0, .false.)
     end function hidden_struct
 
@@ -816,6 +1059,7 @@ contains
     module recursive subroutine assign_struct_constructor(t, cons, dt)
         integer, intent(in) :: t, cons, dt
         integer :: id, i, j, item, nplain, cnt, idx, al, loop, k, idt
+        character(:), allocatable :: hname
         integer(i8) :: n
         call locate(t)
         if (nodes(t)%kind /= N_NAME) call error('an array constructor of derived type can only be assigned to '// &
@@ -830,6 +1074,21 @@ contains
             call via_temporary()
             return
         end if
+        ! An array item that is not a variable (a function result, say) is
+        ! evaluated into a hidden array first.
+        do i = 1, nkids(cons)
+            item = kid(cons, i)
+            if (nodes(item)%kind == N_IMPLIED_DO .or. nodes(item)%kind == N_NAME) cycle
+            if (rank_of(item) == 0) cycle
+            if (.not. is_struct(item, idt)) cycle
+            hname = hidden_struct(idt, rank_of(item))
+            k = new_node(N_NAME, nodes(item)%line, nodes(item)%col)
+            nodes(k)%name = hname
+            call emit_assignment(k, item)
+            k = new_node(N_NAME, nodes(item)%line, nodes(item)%col)
+            nodes(k)%name = hname
+            nodes(cons)%kids(i) = k
+        end do
         nplain = 0
         do i = 1, nkids(cons)
             item = kid(cons, i)
@@ -1067,12 +1326,53 @@ contains
     module recursive subroutine assign_struct(tr, src)
         type(sref_t), intent(in) :: tr
         integer, intent(in) :: src
+        integer :: actual3(3)
         type(sref_t) :: sr, sub
         logical :: found
-        integer :: dt, id, m, c, v
+        integer :: dt, id, m, c, v, jf, je, pc
         integer, allocatable :: actual(:)
         character(len=63), allocatable :: cn(:)
+        type(val_t) :: mk
         call locate(src)
+        if (struct_merge(src)) then
+            ! MERGE(tsource, fsource, mask) of structures: one or the other.
+            call match_args(src, [character(7) :: 'tsource', 'fsource', 'mask'], actual3)
+            call locate(src)
+            if (any(actual3 == 0)) call error('MERGE requires the TSOURCE, FSOURCE and MASK arguments')
+            if (rank_of(actual3(3)) > 0) call error('MERGE of structures with an array mask is not supported yet')
+            mk = gen_condition(actual3(3))
+            jf = emit(OP_JMPF, 0, mk%slot, 0, 0, 0, at_line, at_col)
+            call assign_struct(tr, actual3(1))
+            je = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+            call assign_struct(tr, actual3(2))
+            call patch_target(je, prog%nc + 1)
+            pc = 0
+            return
+        end if
+        if (struct_intrinsic(src, 'pack')) then
+            ! PACK(array, mask, vector) of structures: leaf by leaf.
+            call match_args(src, [character(7) :: 'array', 'mask', 'vector'], actual3)
+            call locate(src)
+            if (actual3(1) == 0 .or. actual3(2) == 0) call error('PACK requires the ARRAY and MASK arguments')
+            call struct_ref(actual3(1), sr)
+            if (actual3(3) /= 0) call struct_ref(actual3(3), sub)
+            dt = sr%dt
+            if (dt /= tr%dt) call error('cannot assign a '//dt_name(dt)//' value to a '//dt_name(tr%dt)//' variable')
+            do m = 1, dtypes(dt)%nleaf
+                if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%pointer .or. &
+                    dtypes(dt)%leaves(m)%rank > 0) &
+                    call error('PACK of structures with array, ALLOCATABLE or POINTER components is not '// &
+                               'supported yet')
+                v = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+                nodes(v)%name = 'pack'
+                call add_kid(v, leaf_node(sr, m))
+                call add_kid(v, actual3(2))
+                if (actual3(3) /= 0) call add_kid(v, leaf_node(sub, m))
+                call emit_assignment(leaf_node(tr, m), v)
+            end do
+            return
+        end if
         if (.not. is_struct(src, dt)) call error('cannot assign a value that is not of derived type to a '// &
                                                  dt_name(tr%dt)//' variable')
         if (dt /= tr%dt) call error('cannot assign a '//dt_name(dt)//' value to a '//dt_name(tr%dt)//' variable')
@@ -1482,6 +1782,66 @@ contains
         end function bound_call
     end subroutine struct_array_items
 
+    ! A section a(..., lo:hi:st, ...) of an array of derived type as an I/O
+    ! item: its elements, as the implied DO ((a(..., i, ..., j, ...), i = lo, hi, st), j = ...).
+    module recursive subroutine struct_section_items(n, reading)
+        integer, intent(in) :: n
+        logical, intent(in) :: reading
+        integer :: el, inner, imp, d, k, v, t, id
+        integer :: vars(MAX_RANK)
+        el = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(el)%name = nodes(n)%name
+        vars = 0
+        do d = 1, nkids(n)
+            k = kid(n, d)
+            if (nodes(k)%kind == N_RANGE) then
+                nhidden = nhidden + 1
+                id = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+                vars(d) = id
+                v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                nodes(v)%name = syms(id)%name
+                call add_kid(el, v)
+            else
+                if (rank_of(k) > 0) call error_at(n, 'a section of an array of derived type with a vector '// &
+                                                  'subscript cannot be an input item yet')
+                call add_kid(el, k)
+            end if
+        end do
+        inner = el
+        do d = 1, nkids(n)
+            if (vars(d) == 0) cycle
+            k = kid(n, d)
+            imp = new_node(N_IMPLIED_DO, nodes(n)%line, nodes(n)%col)
+            v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(v)%name = syms(vars(d))%name
+            nodes(imp)%a = v
+            nodes(imp)%b = nodes(k)%a
+            if (nodes(imp)%b == 0) nodes(imp)%b = bound_of('lbound', d)
+            nodes(imp)%c = nodes(k)%b
+            if (nodes(imp)%c == 0) nodes(imp)%c = bound_of('ubound', d)
+            nodes(imp)%d = nodes(k)%c
+            call add_kid(imp, inner)
+            inner = imp
+        end do
+        t = TY_NONE
+        call gen_implied_do(inner, merge(3, 1, reading), 0, t, .false.)
+    contains
+        integer function bound_of(fn, dm) result(c)
+            character(*), intent(in) :: fn
+            integer, intent(in) :: dm
+            integer :: b
+            c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(c)%name = fn
+            b = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(b)%name = nodes(n)%name
+            call add_kid(c, b)
+            b = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(b)%name = int_str(int(dm, i8))
+            nodes(b)%ival = dm
+            call add_kid(c, b)
+        end function bound_of
+    end subroutine struct_section_items
+
     module recursive subroutine struct_items(n, reading)
         integer, intent(in) :: n
         logical, intent(in) :: reading
@@ -1493,8 +1853,28 @@ contains
             call struct_ref(n, sr)
         end if
         if (struct_rank(sr) > 0) then
+            if (nodes(n)%kind /= N_NAME .and. .not. reading) then
+                ! An output section (or array value): copied into a hidden array first.
+                block
+                    type(sref_t) :: hs
+                    logical :: found
+                    integer :: nm
+                    nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                    nodes(nm)%name = hidden_struct(sr%dt, struct_rank(sr))
+                    call resolve(nm, hs, found)
+                    do m = 1, dtypes(sr%dt)%nleaf
+                        call assign_leaf(leaf_node(hs, m), leaf_node(sr, m), dtypes(sr%dt)%leaves(m))
+                    end do
+                    call struct_array_items(nm, reading)
+                end block
+                return
+            end if
+            if (nodes(n)%kind == N_CALL) then
+                call struct_section_items(n, reading)
+                return
+            end if
             if (nodes(n)%kind /= N_NAME) call error_at(n, 'a section of an array of derived type cannot be an '// &
-                                                       'input or output item yet; use its elements in a DO loop')
+                                                       'input item yet; use its elements in a DO loop')
             call struct_array_items(n, reading)
             return
         end if
@@ -1961,7 +2341,7 @@ contains
         integer :: actual(5)
         character(len=10) :: dummies(5)
         integer :: ndummy, nrequired
-        type(val_t) :: v
+        type(val_t) :: v, v2
         name = nodes(s)%name
         if (name == 'move_alloc') then
             call gen_move_alloc(s)
@@ -1984,6 +2364,21 @@ contains
         case ('mvbits')
             dummies = [character(10) :: 'from', 'frompos', 'len', 'to', 'topos']
             ndummy = 5; nrequired = 5
+        case ('getcwd')
+            dummies(1:2) = [character(10) :: 'c', 'status']
+            ndummy = 2; nrequired = 1
+        case ('get_command_argument')
+            dummies(1:4) = [character(10) :: 'number', 'value', 'length', 'status']
+            ndummy = 4; nrequired = 1
+        case ('get_command')
+            dummies(1:3) = [character(10) :: 'command', 'length', 'status']
+            ndummy = 3; nrequired = 0
+        case ('get_environment_variable')
+            dummies = [character(10) :: 'name', 'value', 'length', 'status', 'trim_name']
+            ndummy = 5; nrequired = 1
+        case ('execute_command_line')
+            dummies = [character(10) :: 'command', 'wait', 'exitstat', 'cmdstat', 'cmdmsg']
+            ndummy = 5; nrequired = 1
         case default
             if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
@@ -2047,6 +2442,43 @@ contains
                 j = whole_int_array(actual(4), 'the VALUES argument of DATE_AND_TIME', .true.)
                 pc = emit(OP_CALL_INTRINSIC, j, 0, 0, S_DT_VALUES, 0, at_line, at_col)
             end if
+        case ('getcwd')
+            ! The length of the variable, which the name must fit.
+            e = new_node(N_CALL, nodes(s)%line, nodes(s)%col)
+            nodes(e)%name = 'len'
+            call add_kid(e, actual(1))
+            v = gen_expr(e)
+            call give(actual(1), TY_STR, S_GETCWD, v%slot)
+            call give(actual(2), TY_I8, S_GETCWD_STATUS, v%slot)
+        case ('get_command_argument')
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (.not. is_int(v%ty)) call error('the NUMBER argument of GET_COMMAND_ARGUMENT must be INTEGER')
+            call give(actual(2), TY_STR, S_ARG_VALUE, v%slot)
+            call give(actual(3), TY_I8, S_ARG_LENGTH, v%slot)
+            call give(actual(4), TY_I8, S_ARG_STATUS, v%slot)
+        case ('get_command')
+            call give(actual(1), TY_STR, S_CMD_VALUE, 0)
+            call give(actual(2), TY_I8, S_CMD_LENGTH, 0)
+            call give(actual(3), TY_I8, S_CMD_STATUS, 0)
+        case ('get_environment_variable')
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (v%ty /= TY_STR) call error('the NAME argument of GET_ENVIRONMENT_VARIABLE must be CHARACTER')
+            call give(actual(2), TY_STR, S_ENV_VALUE, v%slot)
+            call give(actual(3), TY_I8, S_ENV_LENGTH, v%slot)
+            call give(actual(4), TY_I8, S_ENV_STATUS, v%slot)
+        case ('execute_command_line')
+            ! (WAIT= is accepted; the command always runs to its end.)
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (v%ty /= TY_STR) call error('the COMMAND argument of EXECUTE_COMMAND_LINE must be CHARACTER')
+            if (actual(2) /= 0) v2 = gen_expr(actual(2))
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, v%slot, 0, S_EXEC_RUN, merge(1, 0, actual(4) /= 0), at_line, at_col)
+            call give(actual(3), TY_I8, S_EXEC_EXIT, 0)
+            call give(actual(4), TY_I8, S_EXEC_CMDSTAT, 0)
+            call give(actual(5), TY_STR, S_EXEC_MSG, 0)
         case ('mvbits')
             ! to = $mvbits(from, frompos, len, to, topos), an elemental function
             ! of the five arguments, assigned like any other value.
@@ -2064,6 +2496,21 @@ contains
             if (actual(2) /= 0) call set_by_call(actual(2), S_CLOCK_RATE, .false.)
             if (actual(3) /= 0) call set_by_call(actual(3), S_CLOCK_MAX, .false.)
         end select
+    contains
+        recursive subroutine give(act, ty, which, input)
+            integer, intent(in) :: act, ty, which, input
+            type(val_t) :: r
+            integer :: hid, nm, ipc
+            if (act == 0) return
+            r = temp(ty)
+            call locate(act)
+            ipc = emit(OP_CALL_INTRINSIC, r%slot, input, 0, which, 8, at_line, at_col)
+            nhidden = nhidden + 1
+            hid = add_symbol('$g'//int_str(int(nhidden, i8)), ty, r%slot, .false.)
+            nm = new_node(N_NAME, nodes(act)%line, nodes(act)%col)
+            nodes(nm)%name = syms(hid)%name
+            call emit_assignment(act, nm)
+        end subroutine give
     end subroutine gen_call_stmt
 
     ! The array of a whole rank-1 INTEGER array variable n, which an

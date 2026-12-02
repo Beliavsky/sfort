@@ -23,7 +23,7 @@ contains
               'alog', 'dlog', 'clog', 'alog10', 'dlog10', 'dsin', 'csin', 'dcos', 'ccos', 'dtan', 'dasin', &
               'dacos', 'datan', 'datan2', 'dsinh', 'dcosh', 'dtanh', 'amod', 'dmod', 'isign', 'dsign', 'idim', &
               'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &
-              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits')
+              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -155,6 +155,14 @@ contains
             r = 1
         case (N_SUBSTR)
             r = rank_of(nodes(n)%a)
+        case (N_COMPONENT)
+            ! A structure that is a component, such as x%date for an array x.
+            block
+                type(sref_t) :: sr
+                logical :: found
+                call resolve(n, sr, found)
+                if (found .and. sr%dt /= 0) r = struct_rank(sr)
+            end block
         case (N_CALL)
             id = lookup(nodes(n)%name)
             if (id > 0) then
@@ -322,10 +330,51 @@ contains
         type(val_t) :: v
         integer :: i, k
         logical :: user
+        integer :: d
         if (rank_of(n) == 0) then
+            ! (A scalar structure is passed as it is to the elemental procedure.)
+            if (is_struct(n, d)) return
             v = gen_expr(n)
             call record_prep(n, lid, 1, v)
             return
+        end if
+        if (nodes(n)%kind == N_COMPONENT) then
+            if (is_struct(n, k)) then
+                ! A structure component of an array of structures: one of its
+                ! leaves gives the shape.
+                block
+                    type(sref_t) :: sr
+                    logical :: found
+                    call resolve(n, sr, found)
+                    i = leaf_node(sr, 1)
+                    v = gen_leaf(i)
+                    call push_leaf(v%slot)
+                end block
+                return
+            end if
+        end if
+        if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) then
+            k = lookup(nodes(n)%name)
+            if (k > 0) then
+                if (syms(k)%ty == TY_DT .and. syms(k)%proc == 0 .and. .not. syms(k)%is_type .and. &
+                    syms(k)%rank > 0) then
+                    ! An array of structures (or a section of one), passed element
+                    ! by element to an elemental procedure: the same part of one
+                    ! of its leaves gives the shape.
+                    k = proxy_leaf(k)
+                    if (nodes(n)%kind == N_NAME) then
+                        call push_leaf(syms(k)%arr)
+                    else
+                        i = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                        nodes(i)%name = syms(k)%name
+                        nodes(i)%kids = nodes(n)%kids
+                        nodes(i)%nk = nodes(n)%nk
+                        v = gen_leaf(i)
+                        call push_leaf(v%slot)
+                    end if
+                    return
+                end if
+            end if
         end if
         if (is_leaf(n)) then
             v = gen_leaf(n)

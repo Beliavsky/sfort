@@ -167,8 +167,19 @@ Leaving without setting the result is a runtime error.
 
 Signatures (argument and result types and ranks) are collected for all
 functions of a module before any body is compiled, so functions can call each
-other in any order. Calls are recorded in a graph that is checked for cycles,
-which are reported as recursion.
+other in any order. Before anything is compiled, a pass over the syntax tree
+finds the procedures that may be on a cycle of calls through other
+procedures and compiles them as RECURSIVE (Fortran 2018 makes procedures
+recursive by default, and gfortran accepts such cycles). It works by name and
+errs on the generous side: a vertex for each procedure and each name, edges
+from a procedure to every name it uses (including component names and
+`operator(op)` for each operator and `assignment(=)` for each assignment),
+from a generic name or binding to its specifics, and from a name to the
+procedures of that name; a procedure in a strongly connected component with
+other procedures is on a cycle. ELEMENTAL procedures cannot be recursive and
+are left alone. During compilation calls are recorded in a graph that is
+checked for cycles, so a procedure that calls itself directly without
+RECURSIVE is still an error, as in gfortran.
 
 An elemental function is treated like an elemental intrinsic: in an array
 expression it is called once per element inside the element loop.
@@ -205,7 +216,9 @@ returning it moves the result and the INTENT(OUT) and INTENT(INOUT) arguments
 back to the callers' storage and restores the saved frame
 (`OP_FRAME_RESTORE`), so the calling activation finds its locals and
 temporaries unchanged. Procedures that are not recursive keep fixed storage
-and pay nothing for this.
+and pay nothing for this. A SAVE variable (or one with an initial value) of a
+recursive procedure is in its frame's `keep` list, so restoring a frame
+leaves it as the returning activation left it: all activations share it.
 
 Subroutines use the same storage and calls. For an INTENT(OUT) or
 INTENT(INOUT) argument the actual must be a variable. A scalar variable or
@@ -295,6 +308,10 @@ done for all index values in turn:
   or the target's subscripts gives the same result as nested DO loops, so it
   becomes those loops (one DO per index, the first outermost) with an IF for
   the mask around it.
+- So does an assignment whose target is an element `a(i, j)` (or a
+  component of one) subscripted by distinct FORALL indices, when its right
+  side and the mask use `a` only as that same element, as in
+  `x(i)%c = f(x(i)%c)`: each index value reads only what it assigns.
 - Otherwise pass one runs the same loops and saves each value and the
   linear index of its target element in two arrays, built with the array
   constructor instructions; pass two assigns them. This is how the standard
@@ -435,7 +452,9 @@ derived type or a defined operator `.name.`, and an assignment for which
 `assignment(=)` has a matching specific are rewritten into calls of the
 specific whose dummies match the actual arguments in type, kind and rank.
 The specific is called through a hidden alias, as for type-bound
-procedures, so it may be PRIVATE to its module.
+procedures, so it may be PRIVATE to its module. An interface block for a
+generic name that the scope imports makes a new generic of the scope that
+starts with the imported specifics, leaving the imported one unchanged.
 
 ## Statement labels
 
@@ -530,6 +549,20 @@ is "undefined". Structure assignment copies an allocatable leaf with
 dummy argument takes over the actual argument's array descriptor for the call
 (`OP_AMOVE`) and gives it back afterwards, so allocation in the callee is seen
 by the caller; MOVE_ALLOC is the same move.
+
+An elemental procedure of derived type called with arrays of structures
+runs in the element loop, like an elemental intrinsic: the loop's shape comes
+from one leaf of the array (the same section of it, for a section such as
+`v(2:)` or `m(i, :)`), and each call gets the element `v(lo + k*st)` (or
+`v(iv(k))` for a vector subscript, `x(k)%c` for a component `x%c`). A scalar
+structure argument is passed unchanged. An elemental function with a result
+of derived type fills a hidden array of results, one call per element, after
+evaluating array arguments that are not variables into hidden arrays.
+MERGE (with a scalar mask) and PACK of structures, array constructors of
+structures used as arguments, and `(x)` (a copy) of a structure are compiled
+leaf by leaf into hidden variables. Sections of arrays of structures are I/O
+items through an implied DO over their elements (input) or a hidden copy
+(output).
 
 A type-bound procedure call `obj%b(args)` is rewritten, before the statement
 is compiled, into a call of the bound procedure with `obj` inserted as its
@@ -626,7 +659,11 @@ to a file is the same as to standard output, while IOSTAT= values, IOMSG=
 messages, NEWUNIT= numbers, implicit `fort.N` files and the treatment of
 STATUS= and POSITION= are gfortran's. The specifiers of a file statement are
 evaluated first, passed by `OP_IOSPEC` (specifier, slot) and then run by one
-`OP_IOCTL`. An I/O statement started by a function during another one is
+`OP_IOCTL`. ERR=label on a file statement adds a hidden IOSTAT= variable
+(when the statement has none) and a jump to the label when it is positive.
+INQUIRE's character and integer specifiers are those of the host's INQUIRE,
+except that a sequential unformatted file (which sfort opens as a stream) is
+reported as sequential. An I/O statement started by a function during another one is
 allowed on a different unit: the interrupted statement's state (its record,
 format position and unit) is pushed and restored when the inner one ends.
 

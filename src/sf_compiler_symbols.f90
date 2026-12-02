@@ -279,7 +279,7 @@ contains
     ! not. Interface bodies describe external procedures.
     module subroutine declare_interface(s)
         integer, intent(in) :: s
-        integer :: i, k, gid, id, j, saved
+        integer :: i, k, gid, id, j, saved, imported
         type(generic_t), allocatable :: tmp(:)
         type(name_t), allocatable :: ntmp(:)
         integer, allocatable :: ptmp(:)
@@ -304,6 +304,15 @@ contains
         if (id > 0) gid = syms(id)%gen
         if (id > 0 .and. gid == 0) call error('"'//nodes(s)%name//'" is already declared, so it cannot be a '// &
                                               'generic name here')
+        ! A generic imported by USE is extended by a new one of this scope,
+        ! which starts with its specifics.
+        imported = 0
+        if (gid > 0) then
+            if (generics(gid)%scope /= cur_scope) then
+                imported = gid
+                gid = 0
+            end if
+        end if
         if (gid == 0) then
             if (.not. allocated(generics)) allocate (generics(8))
             if (ngenerics == size(generics)) then
@@ -319,15 +328,21 @@ contains
             generics(gid)%col = nodes(s)%col
             allocate (generics(gid)%names(0), generics(gid)%pids(0))
             ! A generic of the same name from a module is extended.
-            j = lookup(nodes(s)%name)
-            if (j > 0) then
-                if (syms(j)%gen > 0) then
-                    call resolve_generic(syms(j)%gen)
-                    generics(gid)%pids = generics(syms(j)%gen)%pids
+            if (imported > 0) then
+                call resolve_generic(imported)
+                generics(gid)%pids = generics(imported)%pids
+                syms(id)%gen = gid
+            else
+                j = lookup(nodes(s)%name)
+                if (j > 0) then
+                    if (syms(j)%gen > 0) then
+                        call resolve_generic(syms(j)%gen)
+                        generics(gid)%pids = generics(syms(j)%gen)%pids
+                    end if
                 end if
+                id = add_symbol(nodes(s)%name, TY_NONE, 0, .false.)
+                syms(id)%gen = gid
             end if
-            id = add_symbol(nodes(s)%name, TY_NONE, 0, .false.)
-            syms(id)%gen = gid
         end if
         generics(gid)%resolved = .false.
         do i = 1, nkids(s)
@@ -522,6 +537,10 @@ contains
             end do
             pid = choose_specific(syms(id)%gen, args)
             call locate(n)
+            ! A generic with the name of an intrinsic function extends it: a
+            ! call that no specific matches is the intrinsic's.
+            if (pid == 0 .and. nodes(n)%kind == N_CALL .and. &
+                index(STANDARD_FUNCTIONS, ' '//nodes(n)%name//' ') > 0) return
             if (pid == 0) call error('no specific procedure of generic "'//nodes(n)%name// &
                                      '" matches these arguments')
             nodes(n)%name = proc_alias(pid)

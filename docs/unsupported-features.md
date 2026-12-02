@@ -16,7 +16,6 @@ supported); the notes say what is missing.
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |
-| SAVE | F77 or earlier | 🟡 | Not in recursive procedures |
 | VALUE attribute | F2003 | ❌ |  |
 | CONTIGUOUS attribute | F2008 | ❌ |  |
 | VOLATILE attribute | F2003 | ❌ |  |
@@ -56,7 +55,7 @@ supported); the notes say what is missing.
 | Assumed-rank dummies `x(..)` | F2018 | ❌ |  |
 | TRANSFER | F90 | ❌ |  |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE |
-| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; not an assignment to a section that its right side uses, or WHERE inside |
+| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side uses its target only as the element assigned, as in `x(i)%c = f(x(i)%c)`; not an assignment to a section that its right side uses, or WHERE inside |
 
 ## ALLOCATABLE and POINTER
 
@@ -80,10 +79,10 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays; not elsewhere |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays and as procedure arguments; not elsewhere |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types |
-| Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays |
+| Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays. ALLOCATABLE dummy arrays of derived type; `(x)` passes a copy |
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type |
 | TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |
 | CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |
@@ -99,7 +98,7 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | External procedures, compiled separately | F77 or earlier | 🟡 | External procedures work, but all files are given to sfort together; there is no separate compilation |
 | Modules or procedures after the main program in the same file | Mixed | 🟡 | External procedures may come after the main program; modules must come before it |
-| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only |
+| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only. Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures |
 | Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments |
 | Procedure pointers | F2003 | 🟡 | Not as function results |
 | ENTRY statements | F77 or earlier | ❌ |  |
@@ -115,8 +114,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | Not RECL=, DELIM=, PAD=, BLANK= and other OPEN specifiers |
-| INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | 🟡 | EXIST=, OPENED=, NUMBER=, NAME=; not ACTION=, FORM= and others |
+| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | ERR= on these statements and INQUIRE; RECL= with FILE=; not DELIM=, PAD=, BLANK= and other OPEN specifiers |
 | Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access |
 | NAMELIST | Mixed | ❌ |  |
 | Defined derived-type I/O | F2003 | ❌ |  |
@@ -131,12 +129,10 @@ supported); the notes say what is missing.
 | `OUT_OF_RANGE` | F2023 | ❌ |  |
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only |
-| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE |
+| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) |
 | `NORM2` | F2008 | ❌ |  |
 | `STORAGE_SIZE` | F2008 | ❌ |  |
 | `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  |
-| `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ❌ |  |
-| `COMMAND_ARGUMENT_COUNT`, `GET_COMMAND`, `EXECUTE_COMMAND_LINE` | Mixed | ❌ |  |
 
 ## Parallel features
 

@@ -505,6 +505,10 @@ module sf_compiler
             integer, intent(in) :: root
         end subroutine compile_program
 
+        module subroutine mark_recursive_cycles(root)
+            integer, intent(in) :: root
+        end subroutine mark_recursive_cycles
+
         module subroutine repl_storage(names, isarr, banks, ids, kinds)
             type(string_t), allocatable, intent(out) :: names(:)
             logical, allocatable, intent(out) :: isarr(:)
@@ -677,9 +681,10 @@ module sf_compiler
             integer(i8), intent(inout), allocatable :: dlo(:, :)
         end subroutine expand_dummies
 
-        module integer function leaf_storage(full, lf) result(st)
+        module integer function leaf_storage(full, lf, extra) result(st)
             character(*), intent(in) :: full
             type(leaf_t), intent(in) :: lf
+            integer, intent(in), optional :: extra
         end function leaf_storage
 
         module recursive integer function heap_copy(k, dt, back) result(h)
@@ -1604,8 +1609,9 @@ module sf_compiler
             type(sref_t), intent(out) :: sr
         end subroutine struct_ref
 
-        module function hidden_struct(dt) result(name)
+        module function hidden_struct(dt, rank) result(name)
             integer, intent(in) :: dt
+            integer, intent(in), optional :: rank
             character(:), allocatable :: name
         end function hidden_struct
 
@@ -1650,6 +1656,41 @@ module sf_compiler
         module recursive subroutine bind_statement_windows(s)
             integer, intent(in) :: s
         end subroutine bind_statement_windows
+
+        module recursive logical function own_element_only(st, f) result(yes)
+            integer, intent(in) :: st, f
+        end function own_element_only
+
+        module recursive subroutine struct_section_items(n, reading)
+            integer, intent(in) :: n
+            logical, intent(in) :: reading
+        end subroutine struct_section_items
+
+        module recursive logical function struct_merge(n) result(yes)
+            integer, intent(in) :: n
+        end function struct_merge
+
+        module recursive logical function struct_intrinsic(n, fn) result(yes)
+            integer, intent(in) :: n
+            character(*), intent(in) :: fn
+        end function struct_intrinsic
+
+        module integer function kid_value(k) result(v)
+            integer, intent(in) :: k
+        end function kid_value
+
+        module subroutine frame_keep(bank, at)
+            integer, intent(in) :: bank, at
+        end subroutine frame_keep
+
+        module recursive function elemental_results(n, pid) result(name)
+            integer, intent(in) :: n, pid
+            character(:), allocatable :: name
+        end function elemental_results
+
+        module recursive integer function loop_element(k) result(e)
+            integer, intent(in) :: k
+        end function loop_element
 
         module recursive subroutine add_subobjects(prefix, dt)
             character(*), intent(in) :: prefix

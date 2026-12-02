@@ -157,6 +157,16 @@ To do:
 - Derived types with scalar, constant-shape array and nested components,
   default values, constructors, structure arguments and results.
 
+- Toward a 28,000-line application of 20 files (an options-trading program),
+  each blocker fixed in turn: FORALL; unformatted I/O; ALLOCATABLE
+  components in arrays of structures; ELEMENTAL procedures of derived type
+  on arrays, sections and components of structures; derived array results;
+  MERGE and PACK of structures; parenthesized arguments as copies; SAVE in
+  recursive procedures; procedures on call cycles made RECURSIVE; INQUIRE
+  specifiers, ERR= and RECL=; the command-line intrinsics and
+  EXECUTE_COMMAND_LINE; I/O of sections of arrays of structures. It now
+  compiles except for arrays of pointers to derived types.
+
 ## REPL (started)
 
 - Done: the buffer and its commands, steps run in a child process, values kept
@@ -188,8 +198,12 @@ To do:
   arrays of rank above 1 (and their assignment and SELECT TYPE), CLASS(*)
   arrays and function results, FINAL subroutines of rank 1 for CLASS
   arrays, parameterized types.
-- Pointers: non-contiguous section targets, bounds remapping, pointer
-  results (and procedure pointer results).
+- Pointers: arrays of pointers to derived types (`type(t), pointer ::
+  p(:)`, pointing to arrays and sections of structures), non-contiguous
+  section targets, bounds remapping, pointer results (and procedure pointer
+  results).
+- Compile time: a 28,000-line program takes about 40 seconds to check;
+  find and remove what grows faster than linearly.
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).
 - A code generator from the same bytecode or IR, making sfort a compiler.

@@ -38,6 +38,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -52,6 +53,40 @@ def find_sfort():
     if not found:
         sys.exit("sfort executable not found under build/; run 'fpm build' or pass --sfort")
     return max(found, key=os.path.getmtime)
+
+
+CR = chr(13)
+LF = chr(10)
+
+
+class Progress:
+    """A progress line on standard error: rewritten in place on a terminal,
+    otherwise a line every 50 tests (as in CI logs)."""
+
+    def __init__(self):
+        self.total = 0
+        self.done = 0
+        self.tty = sys.stderr.isatty()
+
+    def step(self, name):
+        self.done += 1
+        if self.tty:
+            width = 30
+            filled = width * self.done // max(self.total, 1)
+            line = "[{}{}] {}/{} {}".format("#" * filled, "." * (width - filled), self.done, self.total, name)
+            sys.stderr.write(CR + line[:79].ljust(79))
+            sys.stderr.flush()
+        elif self.done % 50 == 0 or self.done == self.total:
+            sys.stderr.write("{}/{} tests run".format(self.done, self.total) + LF)
+            sys.stderr.flush()
+
+    def finish(self):
+        if self.tty and self.done:
+            sys.stderr.write(CR + " " * 79 + CR)
+            sys.stderr.flush()
+
+
+PROGRESS = Progress()
 
 
 def run(cmd, cwd, stdin_data=b""):
@@ -80,6 +115,7 @@ def program_tests(args, sfort, workdir):
         name = os.path.basename(path)
         if args.k and args.k not in name:
             continue
+        PROGRESS.step(name)
         # A program that reads standard input gets name.in, if present.
         stdin_data = b""
         if os.path.exists(path[:-4] + ".in"):
@@ -130,6 +166,7 @@ def error_tests(args, sfort):
         if args.k and args.k not in name:
             continue
         count += 1
+        PROGRESS.step(name)
         text = open(path, encoding="utf-8").read()
         m_exit = re.search(r"^! EXPECT-EXIT: (\d+)\s*$", text, re.M)
         m_err = re.search(r"^! EXPECT-STDERR: (.*?)\s*$", text, re.M)
@@ -155,6 +192,7 @@ def multi_tests(args, sfort, workdir):
         if args.k and args.k not in name:
             continue
         count += 1
+        PROGRESS.step(name)
         order = os.path.join(d, "ORDER")
         files = open(order, encoding="utf-8").read().split() if os.path.exists(order) else []
         args_file = os.path.join(d, "ARGS")
@@ -211,6 +249,7 @@ def repl_tests(args, sfort, workdir):
         if args.k and args.k not in name:
             continue
         count += 1
+        PROGRESS.step(name)
         base = path[:-3]
         session = open(path, "rb").read()
         expected_out = normalize(open(base + ".out", "rb").read()) if os.path.exists(base + ".out") else b""
@@ -234,6 +273,15 @@ def repl_tests(args, sfort, workdir):
     return count, failures
 
 
+def count_tests(args):
+    """The number of tests that will run, for the progress line."""
+    names = [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "programs", "*.f90"))]
+    names += [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "errors", "*.f90"))]
+    names += [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "repl", "*.in"))]
+    names += ["multi/" + os.path.basename(d) for d in glob.glob(os.path.join(HERE, "multi", "*")) if os.path.isdir(d)]
+    return sum(1 for n in names if not args.k or args.k in n)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sfort", help="sfort executable (default: newest under build/)")
@@ -241,7 +289,9 @@ def main():
     parser.add_argument("-k", help="only run tests whose file name contains this text")
     parser.add_argument("-v", action="store_true", help="list passing tests too")
     args = parser.parse_args()
+    start = time.time()
     sfort = os.path.abspath(args.sfort) if args.sfort else find_sfort()
+    PROGRESS.total = count_tests(args)
     with tempfile.TemporaryDirectory() as workdir:
         n1, f1 = program_tests(args, sfort, workdir)
     n2, f2 = error_tests(args, sfort)
@@ -249,6 +299,7 @@ def main():
         n3, f3 = repl_tests(args, sfort, workdir)
     with tempfile.TemporaryDirectory() as workdir:
         n4, f4 = multi_tests(args, sfort, workdir)
+    PROGRESS.finish()
     for name, detail in f1 + f2 + f3 + f4:
         print("FAIL", name)
         print("  " + detail.replace("\n", "\n  ").rstrip())
@@ -265,6 +316,9 @@ def main():
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
         total - failed, failed, n1, n2, n3, n4, "" if args.k else ", the feature checklist"))
+    elapsed = time.time() - start
+    print("Finished at {}; elapsed time {}:{:04.1f} ({:.1f} s)".format(
+        time.strftime("%Y-%m-%d %H:%M:%S"), int(elapsed // 60), elapsed % 60, elapsed))
     sys.exit(1 if failed else 0)
 
 

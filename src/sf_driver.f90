@@ -6,7 +6,7 @@ module sf_driver
     use sf_parser, only: parse_source
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
     use sf_native, only: scan_native, native_verbose
-    use sf_vm, only: vm_run, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
+    use sf_vm, only: vm_run, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
     use sf_format, only: strip_output, discard_output
@@ -74,6 +74,19 @@ contains
                 no_native = .true.
             case ('--verbose')
                 native_verbose = .true.
+            case ('--')
+                ! The rest are the program's arguments.
+                allocate (program_args(n - i))
+                block
+                    integer :: ln, k
+                    do k = i + 1, n
+                        call get_command_argument(k, length=ln)
+                        allocate (character(ln) :: program_args(k - i)%s)
+                        call get_command_argument(k, program_args(k - i)%s)
+                    end do
+                end block
+                deallocate (arg)
+                exit
             case ('--implicit-typing')
                 implicit_typing = .true.
             case default
@@ -93,6 +106,8 @@ contains
             ! No source file: the interactive REPL.
             call repl_main(implicit_typing, nologo, prompt)
         end if
+        program_name = paths(1)%s
+        if (.not. allocated(program_args)) allocate (program_args(0))
         call read_sources(paths, src)
         call register_native(src)
         call compile_program(parse_source(src))

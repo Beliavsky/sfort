@@ -56,7 +56,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | INTENT | F90 | ✅ | Functions may have INTENT(OUT) and INTENT(INOUT) arguments, except PURE and ELEMENTAL ones; a function argument without INTENT is treated as INTENT(IN) | subroutines, feature_intent_spellings, function_out_arguments, feature_func_intent_out, function_inout_pure, function_out_constant |
 | PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type | initializers, derived_initial_values, feature_derived_init_save, dt_initial_array |
-| SAVE | F77 or earlier | 🟡 | Not in recursive procedures | module_variables, external_procedures, unsupported_save_recursive |
+| SAVE | F77 or earlier | ✅ | In a recursive procedure, a SAVE variable is shared by all activations | module_variables, external_procedures, recursive_save |
 | VALUE attribute | F2003 | ❌ |  | unsupported_value_attr |
 | PROTECTED attribute | F2003 | ✅ |  | module_variables |
 | CONTIGUOUS attribute | F2008 | ❌ |  | unsupported_contiguous |
@@ -129,7 +129,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Vector subscripts | F90 | ✅ |  | arrays_basic |
 | Whole-array arithmetic and elemental intrinsics | F90 | ✅ | REAL array expressions and reductions run as vector loops | arrays_basic, vector_loops |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE | array_features, unsupported_nested_where |
-| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; not an assignment to a section that its right side uses, or WHERE inside | forall, feature_forall, forall_dependent_section, forall_where_inside, forall_bounds_use_index |
+| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side uses its target only as the element assigned, as in `x(i)%c = f(x(i)%c)`; not an assignment to a section that its right side uses, or WHERE inside | forall, feature_forall, forall_own_element, forall_dependent_section, forall_where_inside, forall_bounds_use_index |
 | Empty arrays | F90 | ✅ |  | arrays_edge, feature_empty_arrays |
 | `SIZE`, `SHAPE`, `LBOUND`, `UBOUND` | F90 | ✅ |  | arrays_intrinsics |
 
@@ -173,7 +173,7 @@ revisions; **N/A** is compiler behavior rather than language.
 |---|---|---|---|---|
 | Scalar components and default initialization | Mixed | ✅ |  | derived_types |
 | Structure constructors, including keyword components | Mixed | ✅ |  | struct_constructors |
-| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays; not elsewhere | feature_derived_ctor_arr, unsupported_ctor_outside_assign |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays and as procedure arguments; not elsewhere | feature_derived_ctor_arr, derived_array_constructor_arg, unsupported_ctor_outside_assign |
 | Array, ALLOCATABLE and POINTER components | Mixed | ✅ |  | allocatable_components, pointers |
 | Recursive derived types (linked lists, trees) | Mixed | ✅ |  | linked_structures, final_recursive |
 | Nested derived-type components | F90 | ✅ |  | derived_types |
@@ -181,7 +181,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Scalar polymorphic ALLOCATABLE components | F2003 | ✅ |  | feature_poly_alloc_comp |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_comp |
 | Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types | allocatable_components2, unsupported_alloc_char_comp |
-| Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays | derived_types, feature_tbp_array_elem, unsupported_tbp_whole_array |
+| Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays. ALLOCATABLE dummy arrays of derived type; `(x)` passes a copy | derived_types, feature_tbp_array_elem, alloc_derived_dummy, paren_derived, unsupported_tbp_whole_array |
 | PRIVATE components and access checking | Mixed | ✅ | Also a PRIVATE statement among the components; objects with PRIVATE components cannot be I/O items outside the module, as in gfortran | private_components, feature_private_comp, private_component_read, private_component_constructor, private_component_io |
 | Type-bound procedures | F2003 | ✅ | PASS, PASS(arg) and NOPASS | type_bound, type_bound2 |
 | Scalar dynamic binding dispatch | F2003 | ✅ |  | dynamic_dispatch |
@@ -190,7 +190,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Defined operators | F90 | ✅ |  | generic_operators |
 | Defined assignment (`interface assignment(=)`) | F90 | ✅ |  | generic_operators |
 | Functions declared with a derived-type prefix (`type(t) function f()`) | F90 | ✅ |  | function_prefixes |
-| Output of a whole derived object (`print *, obj`) | F90 | ✅ |  | struct_array_io |
+| Output of a whole derived object (`print *, obj`) | F90 | ✅ | Also sections of arrays of structures, in output and input | struct_array_io, io_struct_sections_out, io_struct_sections_in |
 | Default input of a scalar derived object | F90 | ✅ |  | feature_default_input_derived |
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type | derived_initial_values, feature_derived_param, feature_derived_init_save, dt_parameter_assign, dt_initial_array |
 | Type extension (EXTENDS) | F2003 | ✅ |  | type_extension |
@@ -214,10 +214,10 @@ revisions; **N/A** is compiler behavior rather than language.
 | Calls without an argument list (`call s`, `subroutine s`) | F77 or earlier | ✅ |  | feature_call_no_args |
 | Named (keyword) arguments | F90 | ✅ |  | subroutines |
 | OPTIONAL and PRESENT | F90 | ✅ |  | optional_args, optional_allocatable, optional_derived, elemental_optional |
-| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only | elemental_subroutines, impure_elemental, unsupported_elemental_rank2 |
-| RECURSIVE | F90 | ✅ | A procedure that calls itself without RECURSIVE is a compile-time error | recursion |
+| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only. Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures | elemental_subroutines, impure_elemental, elemental_derived_args, elemental_derived_results, elemental_struct_sections, elemental_scalar_struct, elemental_component_struct, elemental_vector_subscript_struct, elemental_rank2_struct_section, elemental_results_expr_args, unsupported_elemental_rank2 |
+| RECURSIVE | F90 | ✅ | A procedure that calls itself directly without RECURSIVE is a compile-time error, as in gfortran; one on a cycle of calls through other procedures is made RECURSIVE, as Fortran 2018 makes procedures by default | recursion, implicit_recursion, function_recurse |
 | Internal procedures with host association | F90 | ✅ |  | internal_procedures, internal_procedures2 |
-| Generic interfaces | F90 | ✅ |  | generic_interfaces |
+| Generic interfaces | F90 | ✅ | A module may extend a generic name or operator it imports; a generic may extend an intrinsic such as REPEAT | generic_interfaces, generic_extend_imported, generic_extends_intrinsic |
 | Interface blocks for external procedures | F90 | ✅ |  | external_procedures |
 | Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments | procedure_arguments, implicit_dummy_procedures, unsupported_intrinsic_actual |
 | Procedure pointers | F2003 | 🟡 | Not as function results | procedure_pointers, unsupported_ptr_func |
@@ -249,9 +249,9 @@ revisions; **N/A** is compiler behavior rather than language.
 | Internal WRITE to a CHARACTER variable | Mixed | ✅ |  | character_internal_io |
 | List-directed READ | Mixed | ✅ |  | read_list |
 | Formatted READ | Mixed | ✅ |  | read_formatted |
-| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | Not RECL=, DELIM=, PAD=, BLANK= and other OPEN specifiers | file_io, io_messages, unsupported_open_specs |
+| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | ERR= on these statements and INQUIRE; RECL= with FILE=; not DELIM=, PAD=, BLANK= and other OPEN specifiers | file_io, io_messages, io_err_label, open_recl, unsupported_open_specs |
 | List-directed WRITE to a file, and WRITE to unit 0 (standard error) | F77 or earlier | ✅ |  | file_io |
-| INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | 🟡 | EXIST=, OPENED=, NUMBER=, NAME=; not ACTION=, FORM= and others | file_io, unsupported_inquire_more |
+| INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | ✅ | EXIST=, OPENED=, NUMBER=, NAME=, ACTION=, FORM=, ACCESS=, POSITION=, READ=, WRITE=, READWRITE=, SEQUENTIAL=, DIRECT=, FORMATTED=, UNFORMATTED=, STREAM=, SIZE=, POS=, RECL= | file_io, inquire_specifiers |
 | Unformatted stream access | F2003 | ✅ | Files as gfortran writes them | unformatted_io, feature_stream |
 | Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access | unformatted_io, feature_unformatted, unformatted_record_short, direct_access_open |
 | NAMELIST | Mixed | ❌ |  | unsupported_namelist |
@@ -282,8 +282,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  | unsupported_iany |
 | `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ✅ | With DIM= and MASK= | arrays_intrinsics |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only | arrays_intrinsics, unsupported_locations |
-| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE | arrays_intrinsics, unsupported_transforms |
-| `MERGE` | F90 | ✅ |  | arrays_intrinsics |
+| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) | arrays_intrinsics, pack_derived, unsupported_transforms |
+| `MERGE` | F90 | ✅ | Of structures too, with a scalar mask | arrays_intrinsics, merge_derived |
 | `DOT_PRODUCT` | F90 | ✅ |  | arrays_intrinsics |
 | `MATMUL` | F90 | ✅ |  | arrays_intrinsics |
 | `NORM2` | F2008 | ❌ |  | unsupported_norm2 |
@@ -291,8 +291,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  | unsupported_is_contiguous |
 | `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | ✅ | The host compiler's generator, so a seed given with PUT= gives the numbers gfortran gives | random_array, intrinsic_subroutines2, feature_random_seed_args, random_seed_put_short, random_seed_two_args |
 | `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | ✅ |  | intrinsic_subroutines, intrinsic_subroutines2, feature_date_and_time, date_and_time_values_short |
-| `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ❌ |  | unsupported_get_command_argument |
-| `COMMAND_ARGUMENT_COUNT`, `GET_COMMAND`, `EXECUTE_COMMAND_LINE` | Mixed | ❌ |  | unsupported_command_args, unsupported_execute_command_line |
+| `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ✅ | Also the GNU extensions `GETCWD` and `ISNAN` | command_line_intrinsics, isnan_extension |
+| `COMMAND_ARGUMENT_COUNT`, `GET_COMMAND`, `EXECUTE_COMMAND_LINE` | Mixed | ✅ | Program arguments follow `--` on sfort's command line. EXECUTE_COMMAND_LINE always waits for the command | command_line_intrinsics, execute_command_line |
 
 ## Parallel features
 

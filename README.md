@@ -41,6 +41,7 @@ sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
 sfort --verbose program.f90          # report how native modules are built or loaded
 sfort --implicit-typing program.f90  # allow implicit typing
+sfort program.f90 -- a b c           # pass arguments a, b, c to the program
 ```
 
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
@@ -301,6 +302,12 @@ Limits:
   numbers as in gfortran. Without one, gfortran seeds its generator
   differently on each run, so random values are not reproducible, under sfort
   or under gfortran.
+- The command line and environment: `command_argument_count()`,
+  `get_command_argument`, `get_command`, `get_environment_variable`, the GNU
+  extension `getcwd`, and `execute_command_line` (which always waits for the
+  command). The program's arguments are those after `--` on sfort's command
+  line, and its name (argument 0) is that of the first source file. The GNU
+  extension `isnan` is also supported.
 
 ### Arrays
 
@@ -323,13 +330,16 @@ Limits:
   `dim`), `maxloc`, `minloc`, `findloc` (with `mask` and `back`, and `dim`
   for rank 1), `dot_product`, `matmul`, `transpose`, `reshape`, `merge`,
   `pack` (with `vector`), `unpack`, `spread`, `cshift` and `eoshift` (with a
-  scalar shift).
+  scalar shift). `merge` (with a scalar mask) and `pack` also take
+  structures.
 - WHERE statements and constructs with ELSEWHERE (mask) and ELSEWHERE; each
   mask is evaluated once, before the assignments it controls.
 - FORALL statements and constructs (`forall (i = 1:n, j = 1:m, mask) ...`),
   with strides, masks, nested FORALL and construct names. Each assignment is
   done for all index values, with every value computed before any is
-  assigned. The index variables are local to the FORALL. Not yet: an
+  assigned (or, when the right side uses its target only as the element
+  being assigned, as in `x(i)%c = f(x(i)%c)`, element by element). The
+  index variables are local to the FORALL. Not yet: an
   assignment to an array section that its right side also uses, WHERE or
   pointer assignment inside a FORALL, and a type in the header.
 - `random_number` fills an array, an element or a section.
@@ -510,15 +520,19 @@ of derived type does not free its memory.
   3 in list input", ...). Reading again after the end of a file is an error
   (IOSTAT 5001) until REWIND or BACKSPACE, as in gfortran.
 - `inquire` by `file=` or unit, with `exist=`, `opened=`, `number=`,
-  `name=`; `rewind`, `backspace`, `endfile` and `flush`, as in `rewind (u)`
-  or `rewind u`. All of these take `iostat=` and `iomsg=`.
+  `name=`, `action=`, `form=`, `access=`, `position=`, `read=`, `write=`,
+  `readwrite=`, `sequential=`, `direct=`, `formatted=`, `unformatted=`,
+  `stream=`, `size=`, `pos=` and `recl=`; `rewind`, `backspace`, `endfile`
+  and `flush`, as in `rewind (u)` or `rewind u`. All of these and OPEN and
+  CLOSE take `iostat=`, `iomsg=` and `err=label`. OPEN takes `recl=` (with
+  `file=`).
 - Units are those of the host's runtime library, so IOSTAT= values, IOMSG=
   messages, NEWUNIT= numbers and the files written are exactly gfortran's.
   As in gfortran, writing to a unit that is not open creates `fort.N`.
 - A function called in an output list may do I/O on another unit, such as
   writing to a log file; on the same unit it is an error.
 
-Not yet: direct-access files, `recl=`, `pad=`,
+Not yet: direct-access files, `pad=`,
 `delim=` and other OPEN specifiers, `pad='no'`, specifier variables that are
 array elements or components.
 
@@ -587,7 +601,9 @@ one may not.
 - Generic interfaces: `interface norm` with `module procedure` lists or
   interface bodies (for external procedures), also with the same name as
   one of its procedures, extended by a second interface block or merged
-  from several modules. A call is resolved at compile time to the specific
+  from several modules. A module may extend a generic name or operator that
+  it imports, and a generic name may extend an intrinsic (`interface
+  repeat` adds specifics to REPEAT). A call is resolved at compile time to the specific
   whose arguments match in type, kind and rank (keyword and optional
   arguments included; an elemental specific takes arrays). Defined
   operators: `interface operator(+)` (and the other intrinsic operators,
@@ -632,7 +648,11 @@ one may not.
   value from an earlier call is caught.
 - `elemental` functions apply element by element to array arguments, and
   `elemental` subroutines are called for each element of their array
-  arguments (of rank 1, for now). An elemental procedure is pure unless it
+  arguments (of rank 1, for now). Elemental procedures may have arguments
+  and results of derived type: arrays of structures, their sections of rank
+  1 (`v(2:)`, `m(i, :)`, `v(idx)`), components such as `x%date`, and scalar
+  structures alongside them, as in `all(v(2:) > v(:n-1))` with a defined
+  elemental `>`. An elemental procedure is pure unless it
   is `impure elemental`, which may do I/O and change module variables; it
   is called for the elements in order.
 - `call s(...)`, with keyword arguments. An `intent(out)` or `intent(inout)`
@@ -642,9 +662,10 @@ one may not.
   setting it is caught. Passing one variable
   twice when an argument can change it is an error.
 - Procedures can call each other in any order. A procedure that calls
-  itself, directly or through others, must be declared `recursive`
-  (otherwise this is reported at compile time); recursion may nest up to a
-  million calls deep. A function called in an output list may not itself
+  itself directly must be declared `recursive` (otherwise this is reported
+  at compile time, as gfortran does); one that may call itself through
+  others is compiled as recursive, as Fortran 2018 makes procedures by
+  default. Recursion may nest up to a million calls deep. A function called in an output list may not itself
   do I/O on the same unit, as in Fortran (gfortran reports "Recursive I/O not
   allowed"). In a `pure` or (non-impure) `elemental` procedure,
   PRINT, READ and WRITE on units, OPEN and the other file statements, STOP
@@ -657,7 +678,10 @@ one may not.
   a runtime error.
 
 - A local variable with SAVE, or with an initial value, in an impure
-  procedure keeps its value between calls.
+  procedure keeps its value between calls; in a recursive procedure it is
+  shared by all the active calls.
+- `(x)` as an actual argument passes a copy of `x`'s value (of any type,
+  structures included), so `call s((x), x)` is allowed.
 - A pure procedure may read module variables but not change them.
 - Procedure arguments: a dummy declared `procedure(iface) :: f` (with an
   abstract interface or a procedure as the interface) or in an interface

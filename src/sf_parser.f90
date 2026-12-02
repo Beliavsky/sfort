@@ -3044,6 +3044,16 @@ contains
                     end if
                 else
                     call expect_op(')')
+                    ! A variable in parentheses is a value, not the variable:
+                    ! (x) passed as an argument is a copy.
+                    select case (nodes(e)%kind)
+                    case (N_NAME, N_CALL, N_COMPONENT, N_SUBSTR)
+                        re = e
+                        e = new_node(N_UNARY, l, c)
+                        nodes(e)%op = OP_PLUS
+                        nodes(e)%a = re
+                        nodes(e)%ival = 1
+                    end select
                 end if
             else if (is_op(0, '[')) then
                 p = p + 1
