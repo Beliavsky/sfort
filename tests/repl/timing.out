@@ -1,0 +1,16 @@
+ start
+ start
+compile 0.000750 s, run 0.000030 s
+ start
+run over 3 runs: mean 0.000029 s, min 0.000022 s, max 0.000034 s (compile 0.000810 s)
+compile 0.000821 s, run 0.029129 s
+compile 0.000845 s, run 0.020506 s
+5000050000.0000000
+70711.031671161472
+compile 0.001104 s, run 0.000244 s
+   1  integer :: i
+   2  real(8) :: s
+   3  s = 0
+   4  print *, 'start'
+   5  do i = 1, 1000000; end do
+   6  s = sum([(real(i, 8), i = 1, 100000)])

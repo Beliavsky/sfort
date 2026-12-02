@@ -7,8 +7,8 @@ module sf_driver
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage
     use sf_vm, only: vm_run, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
-    use sf_bytecode, only: string_t
-    use sf_format, only: strip_output
+    use sf_bytecode, only: string_t, prog
+    use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
     implicit none
     private
@@ -16,16 +16,19 @@ module sf_driver
 
     character(*), parameter :: SFORT_VERSION = '0.1.0'
 
-    ! A REPL step: where to save the state when the program stops.
-    character(:), allocatable :: step_state_out
+    ! A REPL step: where to save the state when the program stops; where to
+    ! write the compile and run times ('' for nowhere), and the clock.
+    character(:), allocatable :: step_state_out, step_time_file
+    integer(i8) :: clock_rate = 1, clock_start = 0, clock_compiled = 0
 
 contains
 
     subroutine run_command_line()
         integer :: i, n, length
         character(:), allocatable :: arg, path, src, prompt
-        logical :: check_only, nologo
+        logical :: check_only, nologo, dump
         check_only = .false.
+        dump = .false.
         nologo = .false.
         prompt = '> '
         path = ''
@@ -60,6 +63,8 @@ contains
                 call quit(0)
             case ('--check')
                 check_only = .true.
+            case ('--dump')
+                dump = .true.
             case ('--implicit-typing')
                 implicit_typing = .true.
             case default
@@ -82,15 +87,26 @@ contains
         call set_source_name(path)
         call read_source(path, src)
         call compile_program(parse_source(src))
+        if (dump) call dump_bytecode()
         if (check_only) call quit(0)
         call vm_run(1, .false.)
         call quit(0)
     end subroutine run_command_line
 
+    ! --dump: the bytecode, one instruction a line (for developing sfort).
+    subroutine dump_bytecode()
+        integer :: i
+        do i = 1, prog%nc
+            write (error_unit, '(i6,a,i4,5i8,a,i0)') i, ':', prog%op(i), prog%d(i), prog%a(i), prog%b(i), &
+                prog%c(i), prog%k(i), '  line ', prog%line(i)
+        end do
+    end subroutine dump_bytecode
+
     subroutine usage()
         write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] source.f90'
         write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text]   (the REPL)'
         write (output_unit, '(a)') '  --check            compile only; report errors without running'
+        write (output_unit, '(a)') '  --dump             write the bytecode to standard error (for developing sfort)'
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
         write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'
@@ -115,18 +131,22 @@ contains
         end do
         read (a(4), *, iostat=ios) skip
         mode = trim(a(5))
+        step_time_file = ''
+        if (mode /= 'vars' .and. mode /= 'shapes' .and. mode /= 'sizes' .and. size(a) >= 6) &
+            step_time_file = trim(a(6))
+        call system_clock(clock_start, clock_rate)
         call set_source_name('repl')
         call read_source(trim(a(1)), src)
         repl_skip_line = skip
         call compile_program(parse_source(src))
         call repl_storage(repl_names, repl_isarr, repl_bank, repl_id, repl_kind)
         if (trim(a(2)) /= '-') repl_restore_file = trim(a(2))
-        if (mode == 'run' .or. mode == 'query') then
+        if (mode == 'run' .or. mode == 'quiet' .or. mode == 'query') then
             strip_output = mode == 'query'
-            if (trim(a(3)) /= '-') then
-                step_state_out = trim(a(3))
-                exit_hook => save_step
-            end if
+            discard_output = mode == 'quiet'
+            step_state_out = trim(a(3))
+            exit_hook => save_step
+            call system_clock(clock_compiled)
             call vm_run(1, .false.)
             call quit(0)
         end if
@@ -143,8 +163,18 @@ contains
         call quit(0)
     end subroutine repl_step
 
+    ! At the end of a step (normal, or STOP): the times, then the state.
     subroutine save_step()
-        call repl_save(step_state_out)
+        integer(i8) :: clock_end
+        integer :: u
+        call system_clock(clock_end)
+        if (len(step_time_file) > 0) then
+            open (newunit=u, file=step_time_file, status='replace', action='write')
+            write (u, '(es24.16, 1x, es24.16)') real(clock_compiled - clock_start, dp)/real(clock_rate, dp), &
+                real(clock_end - clock_compiled, dp)/real(clock_rate, dp)
+            close (u)
+        end if
+        if (step_state_out /= '-') call repl_save(step_state_out)
     end subroutine save_step
 
     ! Read the whole file, dropping a UTF-8 byte-order mark and CR characters.

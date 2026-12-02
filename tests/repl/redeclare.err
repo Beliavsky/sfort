@@ -1,0 +1,2 @@
+error: variable "b" is used before it is defined 
+error: cannot initialize INTEGER(4) "n" with a CHARACTER value 

@@ -1,0 +1,2 @@
+usage: .time [n], or .time statement
+.time takes a count, or one executable statement or expression

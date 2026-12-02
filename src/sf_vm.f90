@@ -150,6 +150,36 @@ module sf_vm
     integer :: sec_kind(MAX_RANK), sec_vec(MAX_RANK)
     integer(i8) :: sec_first(MAX_RANK), sec_step(MAX_RANK), sec_cnt(MAX_RANK)
 
+    ! Vector loops: an element loop (OP_ALOOP_INIT ... OP_ALOOP_NEXT) whose body
+    ! is REAL arithmetic on the elements is run a block of elements at a time,
+    ! each operation over the whole block, when every array it reads is
+    ! completely defined. The operations and their order of rounding are those
+    ! of the bytecode, so the results are the same. vplan_of(pc) is the plan
+    ! of the loop starting at pc: 0 not yet made, -1 none.
+    integer, parameter :: VCH = 512, VEC_MIN = 16
+    integer, parameter :: V_LOAD = 1, V_STORE = 2, V_BIN = 3, V_POWI = 4, V_UN = 5, V_CVTI = 6, V_RAND = 7, &
+                          V_ACC = 8, V_MINMAX = 9, V_MOV = 10
+    ! An operation: what (V_*), the opcode, kind and field c of the bytecode,
+    ! and its operands: columns of the work block, or an array (V_LOAD,
+    ! V_STORE), an INTEGER slot (b of V_POWI, a of V_CVTI) or a REAL slot
+    ! (the accumulator d of V_ACC and V_MINMAX).
+    type :: vins_t
+        integer :: what = 0, op = 0, k = 0, c = 0, d = 0, a = 0, b = 0
+    end type vins_t
+    type :: vplan_t
+        type(vins_t), allocatable :: ins(:)
+        ! The REAL slot of each column; whether it is an input (read, never
+        ! written, so the same for every element).
+        integer, allocatable :: col_slot(:)
+        logical, allocatable :: col_in(:)
+        ! INTEGER slots read, accumulators and LOGICAL temporaries.
+        integer, allocatable :: ints(:), accs(:), logs(:)
+    end type vplan_t
+    integer, allocatable :: vplan_of(:)
+    type(vplan_t), allocatable :: vplans(:)
+    integer :: nvplans = 0
+    real(dp), allocatable :: vwork(:, :)
+
 contains
 
     subroutine vm_run(start, const_eval)
@@ -158,6 +188,7 @@ contains
         integer(i8) :: x, y, r
         real(dp) :: u, w
         integer :: op, d, a, b, c, k
+        integer, allocatable :: code(:, :)
 
         constant_mode = const_eval
         if (allocated(ib)) deallocate (ib, idf)
@@ -192,6 +223,9 @@ contains
         end if
 
         call init_arrays(const_eval)
+        if (allocated(vplan_of)) deallocate (vplan_of)
+        allocate (vplan_of(prog%nc))
+        vplan_of = 0
         if (.not. const_eval .and. allocated(repl_restore_file)) call repl_restore(repl_restore_file)
         if (.not. allocated(call_stack)) allocate (call_stack(256))
         csp = 0
@@ -208,11 +242,19 @@ contains
         if (.not. allocated(rec)) allocate (character(256) :: rec)
         first_item = .true.
         prev_string = .false.
+        ! The instructions, packed for the dispatch loop.
+        allocate (code(0:5, prog%nc))
+        code(0, :) = prog%op(1:prog%nc)
+        code(1, :) = prog%d(1:prog%nc)
+        code(2, :) = prog%a(1:prog%nc)
+        code(3, :) = prog%b(1:prog%nc)
+        code(4, :) = prog%c(1:prog%nc)
+        code(5, :) = prog%k(1:prog%nc)
         pc = start - 1
         do
             pc = pc + 1
-            op = prog%op(pc)
-            d = prog%d(pc); a = prog%a(pc); b = prog%b(pc); c = prog%c(pc); k = prog%k(pc)
+            op = code(0, pc)
+            d = code(1, pc); a = code(2, pc); b = code(3, pc); c = code(4, pc); k = code(5, pc)
             select case (op)
             case (OP_HALT)
                 return
@@ -410,6 +452,13 @@ contains
             case (OP_DO_NEXT)
                 ! a = trip count, b = DO variable, c = step; jump to d while trips remain
                 ib(a) = ib(a) - 1
+                if (ib(a) > 0) then
+                    ! Trips remain, so the next value is within the loop's range:
+                    ! it cannot overflow. The variable and step are defined.
+                    ib(b) = ib(b) + ib(c)
+                    pc = d - 1
+                    cycle
+                end if
                 x = geti(b); y = geti(c)
                 if (add_overflows(x, y, k)) then
                     ! Only possible after the last iteration; the final value is not representable.
@@ -778,7 +827,11 @@ contains
             if (.not. arrs(a)%alloc) call not_allocated(a)
             ib(d) = 0; idf(d) = .true.
             ib(b) = arrs(a)%n; idf(b) = .true.
-            if (arrs(a)%n == 0) pc = c - 1
+            if (arrs(a)%n == 0) then
+                pc = c - 1
+            else if (arrs(a)%n >= VEC_MIN) then
+                if (vector_loop(pc, d, b, c, arrs(a)%n)) pc = c - 1
+            end if
         case (OP_ALOOP_NEXT)
             ! d = body target, a = index slot, b = count slot
             ib(a) = ib(a) + 1
@@ -4370,6 +4423,416 @@ contains
         case default; r = anint(x)
         end select
     end function real_func8
+
+    ! ------------------------------------------------------------ vector loops
+    ! Run the element loop starting at p (index slot idx, count slot cnt,
+    ! exit target c, n elements) as a vector loop if it has a plan and its
+    ! arrays and inputs are defined; false to run it element by element.
+    logical function vector_loop(p, idx, cnt, c, n) result(done)
+        !GCC$ ATTRIBUTES NOINLINE :: vector_loop
+        integer, intent(in) :: p, idx, cnt, c
+        integer(i8), intent(in) :: n
+        integer :: id, j, ncol, what, op, k, d, a, b
+        integer(i8) :: base, m, e, i
+        real(dp) :: r, u, w
+        real(sp) :: s4(VCH)
+        integer(i8) :: x
+        done = .false.
+        if (p > size(vplan_of)) return
+        if (vplan_of(p) == 0) vplan_of(p) = make_vplan(p, idx, c)
+        id = vplan_of(p)
+        if (id < 0) return
+        associate (pl => vplans(id))
+            ! Every array read must be completely defined, and every array
+            ! written must be written whole; inputs must be defined.
+            do j = 1, size(pl%ins)
+                a = pl%ins(j)%a
+                select case (pl%ins(j)%what)
+                case (V_LOAD)
+                    if (.not. arrs(a)%alloc .or. arrs(a)%bank /= BANK_REAL .or. arrs(a)%n < n) return
+                    if (arrs(a)%tracked .and. arrs(a)%ndef < arrs(a)%n) return
+                case (V_STORE)
+                    if (.not. arrs(a)%alloc .or. arrs(a)%bank /= BANK_REAL .or. arrs(a)%n /= n) return
+                end select
+            end do
+            ncol = size(pl%col_slot)
+            do j = 1, ncol
+                if (pl%col_in(j)) then
+                    if (.not. rdf(pl%col_slot(j))) return
+                end if
+            end do
+            do j = 1, size(pl%ints)
+                if (.not. idf(pl%ints(j))) return
+            end do
+            do j = 1, size(pl%accs)
+                if (.not. rdf(pl%accs(j))) return
+            end do
+            if (allocated(vwork)) then
+                if (size(vwork, 2) < ncol) deallocate (vwork)
+            end if
+            if (.not. allocated(vwork)) allocate (vwork(VCH, max(ncol, 8)))
+            do j = 1, ncol
+                if (pl%col_in(j)) vwork(:, j) = rb(pl%col_slot(j))
+            end do
+            m = 0
+            do base = 0, n - 1, VCH
+                m = min(int(VCH, i8), n - base)
+                do j = 1, size(pl%ins)
+                    what = pl%ins(j)%what
+                    op = pl%ins(j)%op; k = pl%ins(j)%k
+                    d = pl%ins(j)%d; a = pl%ins(j)%a; b = pl%ins(j)%b
+                    select case (what)
+                    case (V_LOAD)
+                        vwork(1:m, d) = arrs(a)%rv(base + 1:base + m)
+                    case (V_STORE)
+                        arrs(a)%rv(base + 1:base + m) = vwork(1:m, b)
+                    case (V_MOV)
+                        do i = 1, m
+                            vwork(i, d) = vwork(i, a)
+                        end do
+                    case (V_BIN)
+                        select case (op)
+                        case (OP_RADD)
+                            do i = 1, m
+                                vwork(i, d) = vwork(i, a) + vwork(i, b)
+                            end do
+                        case (OP_RSUB)
+                            do i = 1, m
+                                vwork(i, d) = vwork(i, a) - vwork(i, b)
+                            end do
+                        case (OP_RMUL)
+                            do i = 1, m
+                                vwork(i, d) = vwork(i, a)*vwork(i, b)
+                            end do
+                        case (OP_RDIV)
+                            do i = 1, m
+                                vwork(i, d) = vwork(i, a)/vwork(i, b)
+                            end do
+                        case (OP_RPOW)
+                            do i = 1, m
+                                u = vwork(i, a); w = vwork(i, b)
+                                if (k == 4) then
+                                    vwork(i, d) = real(real(u, sp)**real(w, sp), dp)
+                                else
+                                    vwork(i, d) = u**w
+                                end if
+                            end do
+                        case (OP_RMIN)
+                            do i = 1, m
+                                u = vwork(i, a); w = vwork(i, b)
+                                vwork(i, d) = merge(w, u, w < u .or. ieee_is_nan(u))
+                            end do
+                        case (OP_RMAX)
+                            do i = 1, m
+                                u = vwork(i, a); w = vwork(i, b)
+                                vwork(i, d) = merge(w, u, w > u .or. ieee_is_nan(u))
+                            end do
+                        case (OP_RSIGN)
+                            do i = 1, m
+                                vwork(i, d) = sign(vwork(i, a), vwork(i, b))
+                            end do
+                        case default
+                            do i = 1, m
+                                u = vwork(i, a); w = vwork(i, b)
+                                if (k == 4) then
+                                    vwork(i, d) = real(real_binary4(op, real(u, sp), real(w, sp)), dp)
+                                else
+                                    vwork(i, d) = real_binary8(op, u, w)
+                                end if
+                            end do
+                        end select
+                        if (k == 4) call round4(d, m)
+                    case (V_POWI)
+                        x = ib(b)
+                        do i = 1, m
+                            u = vwork(i, a)
+                            if (k == 4) then
+                                if (pl%ins(j)%c == 4) then
+                                    vwork(i, d) = real(real(u, sp)**int(x, i4), dp)
+                                else
+                                    vwork(i, d) = real(real(u, sp)**x, dp)
+                                end if
+                            else
+                                if (pl%ins(j)%c == 4) then
+                                    vwork(i, d) = u**int(x, i4)
+                                else
+                                    vwork(i, d) = u**x
+                                end if
+                            end if
+                        end do
+                        if (k == 4) call round4(d, m)
+                    case (V_UN)
+                        select case (op)
+                        case (OP_RNEG)
+                            do i = 1, m
+                                vwork(i, d) = -vwork(i, a)
+                            end do
+                        case (OP_RABS)
+                            do i = 1, m
+                                vwork(i, d) = abs(vwork(i, a))
+                            end do
+                        case (OP_RFUNC)
+                            do i = 1, m
+                                if (k == 4) then
+                                    vwork(i, d) = real(real_func4(pl%ins(j)%c, real(vwork(i, a), sp)), dp)
+                                else
+                                    vwork(i, d) = real_func8(pl%ins(j)%c, vwork(i, a))
+                                end if
+                            end do
+                        case default
+                            ! OP_CVT_R_R
+                            do i = 1, m
+                                vwork(i, d) = vwork(i, a)
+                            end do
+                        end select
+                        if (k == 4) call round4(d, m)
+                    case (V_CVTI)
+                        if (k == 4) then
+                            vwork(1:m, d) = real(real(ib(a), sp), dp)
+                        else
+                            vwork(1:m, d) = real(ib(a), dp)
+                        end if
+                    case (V_RAND)
+                        if (k == 4) then
+                            call random_number(s4(1:m))
+                            vwork(1:m, d) = real(s4(1:m), dp)
+                        else
+                            call random_number(vwork(1:m, d))
+                        end if
+                    case (V_ACC)
+                        ! The accumulator is REAL slot d, summed in element order.
+                        r = rb(d)
+                        if (op == OP_RADD) then
+                            if (k == 4) then
+                                do i = 1, m
+                                    r = real(real(r + vwork(i, a), sp), dp)
+                                end do
+                            else
+                                do i = 1, m
+                                    r = r + vwork(i, a)
+                                end do
+                            end if
+                        else
+                            if (k == 4) then
+                                do i = 1, m
+                                    r = real(real(r*vwork(i, a), sp), dp)
+                                end do
+                            else
+                                do i = 1, m
+                                    r = r*vwork(i, a)
+                                end do
+                            end if
+                        end if
+                        rb(d) = r
+                    case (V_MINMAX)
+                        r = rb(d)
+                        if (op == OP_RGT) then
+                            do i = 1, m
+                                if (vwork(i, a) > r) r = vwork(i, a)
+                            end do
+                        else
+                            do i = 1, m
+                                if (vwork(i, a) < r) r = vwork(i, a)
+                            end do
+                        end if
+                        rb(d) = r
+                    end select
+                end do
+            end do
+            ! The state the element loop leaves: written slots hold the last
+            ! element's values; arrays written are completely defined.
+            e = m
+            do j = 1, ncol
+                if (.not. pl%col_in(j)) then
+                    rb(pl%col_slot(j)) = vwork(e, j)
+                    rdf(pl%col_slot(j)) = .true.
+                end if
+            end do
+            do j = 1, size(pl%logs)
+                lb(pl%logs(j)) = .false.
+                ldf(pl%logs(j)) = .true.
+            end do
+            do j = 1, size(pl%ins)
+                if (pl%ins(j)%what == V_STORE) then
+                    if (arrs(pl%ins(j)%a)%tracked) call mark_all_defined(pl%ins(j)%a)
+                end if
+            end do
+        end associate
+        ib(idx) = n
+        ib(cnt) = n
+        done = .true.
+    end function vector_loop
+
+    subroutine round4(col, m)
+        integer, intent(in) :: col
+        integer(i8), intent(in) :: m
+        integer(i8) :: i
+        do i = 1, m
+            vwork(i, col) = real(real(vwork(i, col), sp), dp)
+        end do
+    end subroutine round4
+
+    ! The plan of the element loop starting at p, or -1 if its body is not
+    ! REAL arithmetic on the elements.
+    integer function make_vplan(p, idx, c) result(id)
+        integer, intent(in) :: p, idx, c
+        integer, parameter :: MAXB = 200
+        type(vins_t) :: ins(MAXB)
+        integer :: rs(2*MAXB), ruse(2*MAXB), ints(MAXB), accs(MAXB), logs(MAXB)
+        logical :: rread(2*MAXB), rwrite(2*MAXB), bad
+        integer :: ni, nr, nint, nacc, nlog, q, last, op, d, a, b, cc, k, nrand, j
+        type(vplan_t), allocatable :: tmp(:)
+        id = -1
+        if (c - 1 < p + 2 .or. c - 1 > prog%nc) return
+        if (prog%op(c - 1) /= OP_ALOOP_NEXT) return
+        if (prog%d(c - 1) /= p + 1 .or. prog%a(c - 1) /= idx) return
+        last = c - 2
+        if (last - p > MAXB) return
+        ni = 0; nr = 0; nint = 0; nacc = 0; nlog = 0; nrand = 0
+        bad = .false.
+        q = p
+        do while (q < last)
+            q = q + 1
+            op = prog%op(q); d = prog%d(q); a = prog%a(q); b = prog%b(q); cc = prog%c(q); k = prog%k(q)
+            ni = ni + 1
+            ins(ni) = vins_t(0, op, k, cc, 0, 0, 0)
+            select case (op)
+            case (OP_ALOAD)
+                if (b /= idx) return
+                ins(ni)%what = V_LOAD
+                ins(ni)%a = a
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_ASTORE)
+                if (b /= idx) return
+                ins(ni)%what = V_STORE
+                ins(ni)%a = a
+                ins(ni)%b = rcol(cc, .true.)
+            case (OP_MOVR)
+                ins(ni)%what = V_MOV
+                ins(ni)%a = rcol(a, .true.)
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_RADD, OP_RMUL)
+                if (d == a .or. d == b) then
+                    ! An accumulator: d = d + e (or e + d, the same).
+                    if (a == b) return
+                    ins(ni)%what = V_ACC
+                    ins(ni)%a = rcol(merge(b, a, d == a), .true.)
+                    ins(ni)%d = d
+                    nacc = nacc + 1
+                    accs(nacc) = d
+                else
+                    ins(ni)%what = V_BIN
+                    ins(ni)%a = rcol(a, .true.)
+                    ins(ni)%b = rcol(b, .true.)
+                    ins(ni)%d = rcol(d, .false.)
+                end if
+            case (OP_RSUB, OP_RDIV, OP_RPOW, OP_RMIN, OP_RMAX, OP_RSIGN, OP_RMOD, OP_RMODULO, OP_RATAN2)
+                ins(ni)%what = V_BIN
+                ins(ni)%a = rcol(a, .true.)
+                ins(ni)%b = rcol(b, .true.)
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_RPOWI)
+                ins(ni)%what = V_POWI
+                ins(ni)%a = rcol(a, .true.)
+                ins(ni)%b = b
+                call add_int(b)
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_RNEG, OP_RABS, OP_RFUNC, OP_CVT_R_R)
+                ins(ni)%what = V_UN
+                ins(ni)%a = rcol(a, .true.)
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_CVT_I_R)
+                ins(ni)%what = V_CVTI
+                ins(ni)%a = a
+                call add_int(a)
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_CALL_INTRINSIC)
+                if (cc /= S_RANDOM_NUMBER) return
+                ! One per loop: values are drawn in element order.
+                nrand = nrand + 1
+                if (nrand > 1) return
+                ins(ni)%what = V_RAND
+                ins(ni)%d = rcol(d, .false.)
+            case (OP_RGT, OP_RLT)
+                ! MAXVAL or MINVAL: if (e > acc) acc = e, as compare, jump, move.
+                if (q + 2 > last) return
+                if (prog%op(q + 1) /= OP_JMPF .or. prog%a(q + 1) /= d .or. prog%b(q + 1) /= q + 3) return
+                if (prog%op(q + 2) /= OP_MOVR .or. prog%d(q + 2) /= b .or. prog%a(q + 2) /= a) return
+                if (a == b) return
+                ins(ni)%what = V_MINMAX
+                ins(ni)%a = rcol(a, .true.)
+                ins(ni)%d = b
+                nacc = nacc + 1
+                accs(nacc) = b
+                nlog = nlog + 1
+                logs(nlog) = d
+                q = q + 2
+            case default
+                return
+            end select
+            if (bad) return
+        end do
+        ! A slot read before it is written in the body would carry a value from
+        ! one element to the next: only accumulators may, and they may not be
+        ! used otherwise.
+        do j = 1, nr
+            if (rread(j) .and. rwrite(j)) return
+        end do
+        do j = 1, nacc
+            if (any(rs(1:nr) == accs(j))) return
+            if (count(accs(1:nacc) == accs(j)) > 1) return
+        end do
+        do j = 1, nint
+            if (ints(j) == idx) return
+        end do
+        do j = 1, nlog
+            if (count(logs(1:nlog) == logs(j)) > 1) return
+        end do
+        if (.not. allocated(vplans)) allocate (vplans(16))
+        if (nvplans == size(vplans)) then
+            allocate (tmp(2*nvplans))
+            tmp(1:nvplans) = vplans(1:nvplans)
+            call move_alloc(tmp, vplans)
+        end if
+        nvplans = nvplans + 1
+        id = nvplans
+        vplans(id)%ins = ins(1:ni)
+        vplans(id)%col_slot = rs(1:nr)
+        vplans(id)%col_in = rread(1:nr)
+        vplans(id)%ints = ints(1:nint)
+        vplans(id)%accs = accs(1:nacc)
+        vplans(id)%logs = logs(1:nlog)
+    contains
+        ! The column of REAL slot s, which the operation reads or writes.
+        integer function rcol(s, reading) result(col)
+            integer, intent(in) :: s
+            logical, intent(in) :: reading
+            do col = 1, nr
+                if (rs(col) == s) exit
+            end do
+            if (col > nr) then
+                if (nr == size(rs)) then
+                    bad = .true.
+                    col = 1
+                    return
+                end if
+                nr = nr + 1
+                rs(nr) = s
+                ! Whether the first use reads it.
+                rread(nr) = reading
+                rwrite(nr) = .false.
+                ruse(nr) = 0
+            end if
+            if (.not. reading) rwrite(col) = .true.
+            ruse(col) = ruse(col) + 1
+        end function rcol
+
+        subroutine add_int(s)
+            integer, intent(in) :: s
+            nint = nint + 1
+            ints(nint) = s
+        end subroutine add_int
+    end function make_vplan
 
     ! ------------------------------------------------------------ STOP
     subroutine do_stop(is_error, how, a)

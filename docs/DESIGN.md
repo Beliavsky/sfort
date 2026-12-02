@@ -83,6 +83,39 @@ their checks, including INTEGER overflow and REAL(4) rounding. `matmul`,
 `transpose`, `reshape`, reductions along a dimension and section copies are
 done natively in the VM.
 
+### Vector loops
+
+The element loops above run one bytecode instruction per operation per
+element. When an element loop's body is only REAL arithmetic on the current
+element, the VM runs it as a vector loop instead: a block of 512 elements at a
+time, each operation applied to the whole block by a native loop. The body may
+contain element loads and stores, REAL arithmetic and elemental REAL
+functions, INTEGER-to-REAL conversion of a loop-invariant value, one
+`random_number` call, and the accumulators of `sum`, `product`, `maxval` and
+`minval`. The plan is made once per loop, the first time the loop runs with at
+least 16 elements; a loop whose body has anything else is run element by
+element as before.
+
+The vector loop computes the same operations in the same order of rounding,
+so results do not change:
+- Each operation rounds to REAL(4) when the instruction says so.
+- Accumulators add in element order.
+- `random_number` fills a block with the values that one call per element
+  would give (gfortran's array form draws them in element order; this was
+  checked).
+- MAXVAL and MINVAL use the same comparison as the element loop, so NaN is
+  handled the same way.
+
+Checks are kept by trying the vector loop only when nothing can fail:
+- Every array it reads must be completely defined, which is one comparison of
+  the array's count of defined elements with its size.
+- Every array it writes must be written whole.
+- Every scalar it reads must be defined.
+
+Otherwise, for example when an element might be undefined, the loop runs
+element by element, which reports the same error at the same element as
+before. REAL arithmetic raises no errors, so no check is lost.
+
 Initializers of arrays, including PARAMETER arrays, are compiled as an
 assignment and run on the VM at compile time, like scalar constant
 expressions; the resulting values are stored in the program.
@@ -171,6 +204,25 @@ count once, as the standard requires; `OP_DO_TEST` skips a zero-trip loop; and
 
 `.and.` and `.or.` are compiled with short-circuit jumps, which the standard
 permits.
+
+### Speed of the dispatch loop
+
+- **Packed instructions.** The VM copies the instructions into one local array
+  with six fields per instruction. The dispatch loop then reads them through a
+  single base address that the compiler keeps in a register, instead of
+  reloading six array descriptors after every instruction that might change
+  memory.
+- **Direct results.** An assignment `x = expr` normally computes `expr` into a
+  temporary and moves it into `x`. When the last instruction of `expr` is an
+  arithmetic operation or conversion that reads its operands before writing,
+  and nothing else uses the temporary, that instruction writes `x` directly
+  and the move is not emitted.
+- **Fast DO_NEXT.** While trips remain, `OP_DO_NEXT` increments the DO
+  variable without the overflow check. The next value is inside the loop's
+  range, so it cannot overflow; only the increment after the last trip is
+  checked.
+
+`sfort --dump` writes the bytecode to standard error, for work on sfort.
 
 ## Attribute and DATA statements
 
@@ -514,7 +566,14 @@ VM writes state-out in full under a temporary name and then renames it, so
 the REPL takes a step as done exactly when the new state exists. Bare
 expressions run as a final `print *` that is not kept, with list-directed
 records losing their leading blank. Error positions in the generated program
-are mapped back to the numbers of `.list`.
+are mapped back to the numbers of `.list`. A declaration of a name already declared replaces the earlier one in the
+buffer (removing the name from the line that declared it, or the line); a
+type definition, procedure or module entered again replaces the block of that
+name. Only the buffer changes: kept values are matched by name as always.
+For `.time`, the child reads the
+clock before compiling, before running and at the end (in the exit hook, so
+STOP is timed too) and writes the two times to a file for the REPL; later runs
+of `.time n` discard their standard output.
 
 ## STOP and exit status
 

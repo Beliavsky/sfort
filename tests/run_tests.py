@@ -13,7 +13,8 @@ tests/errors/*.f90    Programs sfort must reject or stop with an error. Each fil
                       its working directory, so messages name the bare file.
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
-                      name.out and name.err (an absent .err means none).
+                      name.out and name.err (an absent .err means none);
+                      times printed by .time are not compared.
 
 Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-v]
 """
@@ -140,8 +141,10 @@ def repl_tests(args, sfort, workdir):
         expected_out = normalize(open(base + ".out", "rb").read()) if os.path.exists(base + ".out") else b""
         expected_err = normalize(open(base + ".err", "rb").read()) if os.path.exists(base + ".err") else b""
         rc, out, err = run([sfort, "--nologo", "--prompt", ""] + sfort_options(path), workdir, session)
-        out = normalize(out)
+        # Times from .time vary: each is compared as "T s".
+        out = re.sub(rb"\d+\.\d{6} s", b"T s", normalize(out))
         err = normalize(err)
+        expected_out = re.sub(rb"\d+\.\d{6} s", b"T s", expected_out)
         if rc != 0 or out != expected_out or err != expected_err:
             detail = "exit status {}\n".format(rc)
             if out != expected_out:

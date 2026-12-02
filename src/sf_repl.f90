@@ -35,13 +35,22 @@ module sf_repl
     logical :: needs_run = .false.
     ! Files of the session: the state kept, the next state, the program for
     ! the child, its error output.
-    character(:), allocatable :: st_cur, st_new, src_file, err_file, exe, prompt
+    character(:), allocatable :: st_cur, st_new, src_file, err_file, exe, prompt, time_file
     logical :: have_state = .false., implicit_mode = .false.
 
     ! A construct being entered over several lines.
     type(line_t), allocatable :: pend(:)
     integer :: npend = 0, depth = 0, pend_sect = 0
     integer :: labels(64), nlabels = 0
+
+    ! Notes about declarations replaced by the entry being added.
+    type(line_t), allocatable :: notes(:)
+    integer :: nnotes = 0
+
+    ! .time: the next step is timed (and its times reported unless quiet,
+    ! when its output is discarded); the times of the last timed step.
+    logical :: timing = .false., quiet = .false., report_each = .true.
+    real(dp) :: last_compile = 0, last_run = 0
 
     ! The generated program: for each of its lines, the buffer line shown by
     ! .list (0 for the wrapper), and the first line of the new entry.
@@ -179,21 +188,326 @@ contains
         type(line_t), intent(in) :: lines(:)
         integer, intent(in) :: sct
         integer :: k, n0
+        type(section_t) :: backup
         if (sct == S_EXEC .and. size(lines) == 1) then
             if (is_query(lines(1)%s)) then
                 call query(trim(adjustl(lines(1)%s)))
                 return
             end if
         end if
+        ! A declaration, type, procedure or module given again replaces the
+        ! earlier one (restored if the entry is rejected).
+        backup = sec(sct)
+        nnotes = 0
+        if (sct /= S_EXEC .and. sct /= S_USE) call replace_earlier(lines, sct)
         n0 = sec(sct)%n
         do k = 1, size(lines)
             call append(sct, lines(k)%s)
         end do
         if (.not. run_step(sct == S_EXEC, n0, sct)) then
             ! Rejected: the session is as it was.
-            sec(sct)%n = n0
+            sec(sct) = backup
+            return
         end if
+        do k = 1, nnotes
+            write (output_unit, '(a)') notes(k)%s
+        end do
+        if (nnotes > 0 .and. ndone > 0 .and. sct == S_SPEC) &
+            write (output_unit, '(a)') 'warning: '//int_str(int(ndone, i8))//' executable line'// &
+                trim(merge('s ', '  ', ndone > 1))//' already ran with the earlier declaration (a value that '// &
+                'no longer fits is now undefined); "." runs the buffer again'
     end subroutine entry_done
+
+    ! Removes from section sct what the new entry declares again: entities
+    ! of a declaration (from the lines declaring them, or those lines), or a
+    ! type definition, procedure or module of the same name. Notes are kept
+    ! to show if the entry is accepted.
+    subroutine replace_earlier(lines, sct)
+        type(line_t), intent(in) :: lines(:)
+        integer, intent(in) :: sct
+        type(line_t), allocatable :: new(:), old(:), keep(:)
+        character(:), allocatable :: prefix, name, rebuilt
+        integer :: j, k, m, first, last, start
+        logical :: gone
+        ! A block: a type definition, procedure or module.
+        name = block_name(lines(1)%s, sct)
+        if (len(name) > 0) then
+            call find_block(sct, name, first, last)
+            if (first > 0) then
+                call add_note('note: '//name//' replaces the earlier definition (line '// &
+                              int_str(int(offset(sct) + first, i8))//')')
+                sec(sct)%l(first:sec(sct)%n - (last - first + 1)) = sec(sct)%l(last + 1:sec(sct)%n)
+                sec(sct)%n = sec(sct)%n - (last - first + 1)
+            end if
+            return
+        end if
+        if (size(lines) /= 1) return
+        call decl_entities(lines(1)%s, new, start)
+        if (size(new) == 0) return
+        do j = sec(sct)%n, 1, -1
+            call decl_entities(sec(sct)%l(j)%s, old, start)
+            if (size(old) == 0) cycle
+            allocate (keep(0))
+            do k = 1, size(old)
+                gone = .false.
+                do m = 1, size(new)
+                    if (entity_name(old(k)%s) == entity_name(new(m)%s)) gone = .true.
+                end do
+                if (gone) then
+                    call add_note('note: '//entity_name(old(k)%s)//' was '//declared_as(sec(sct)%l(j)%s, &
+                                  old(k)%s)//' (line '//int_str(int(offset(sct) + j, i8))//'), now '// &
+                                  declared_as(lines(1)%s, matching(new, entity_name(old(k)%s))))
+                else
+                    keep = [keep, old(k)]
+                end if
+            end do
+            if (size(keep) < size(old)) then
+                if (size(keep) == 0) then
+                    sec(sct)%l(j:sec(sct)%n - 1) = sec(sct)%l(j + 1:sec(sct)%n)
+                    sec(sct)%n = sec(sct)%n - 1
+                else
+                    prefix = sec(sct)%l(j)%s(1:start - 1)
+                    rebuilt = trim(prefix)
+                    if (rebuilt(len(rebuilt):) /= ':') rebuilt = rebuilt//' ::'
+                    rebuilt = rebuilt//' '//trim(adjustl(keep(1)%s))
+                    do k = 2, size(keep)
+                        rebuilt = rebuilt//', '//trim(adjustl(keep(k)%s))
+                    end do
+                    sec(sct)%l(j)%s = rebuilt
+                end if
+            end if
+            deallocate (keep)
+        end do
+    end subroutine replace_earlier
+
+    ! The first display line number of section sct, less one.
+    integer function offset(sct) result(n)
+        integer, intent(in) :: sct
+        integer :: k
+        n = 0
+        do k = 1, sct - 1
+            n = n + sec(k)%n
+        end do
+    end function offset
+
+    subroutine add_note(text)
+        character(*), intent(in) :: text
+        type(line_t), allocatable :: tmp(:)
+        if (.not. allocated(notes)) allocate (notes(4))
+        if (nnotes == size(notes)) then
+            allocate (tmp(2*nnotes))
+            tmp(1:nnotes) = notes(1:nnotes)
+            call move_alloc(tmp, notes)
+        end if
+        nnotes = nnotes + 1
+        notes(nnotes)%s = text
+    end subroutine add_note
+
+    ! The entity of list ents named nm.
+    function matching(ents, nm) result(e)
+        type(line_t), intent(in) :: ents(:)
+        character(*), intent(in) :: nm
+        character(:), allocatable :: e
+        integer :: k
+        e = nm
+        do k = 1, size(ents)
+            if (entity_name(ents(k)%s) == nm) e = ents(k)%s
+        end do
+    end function matching
+
+    ! How entity e is declared by line: its value for a named constant (as
+    ! "10"), otherwise the type and the entity (as "real :: x(3)").
+    function declared_as(line, e) result(s)
+        character(*), intent(in) :: line, e
+        character(:), allocatable :: s, t
+        integer :: p, start
+        type(line_t), allocatable :: ents(:)
+        t = trim(adjustl(e))
+        p = index(t, '=')
+        if (index(lower(line), 'parameter') > 0 .and. p > 0) then
+            s = trim(adjustl(t(p + 1:)))
+            return
+        end if
+        call decl_entities(line, ents, start)
+        s = trim(adjustl(line(1:start - 1)))
+        if (s(len(s):) /= ':') s = s//' ::'
+        s = s//' '//t
+    end function declared_as
+
+    ! The entities declared by a type declaration line (as written, one per
+    ! element), and where they start; none for other lines.
+    subroutine decl_entities(line, ents, start)
+        character(*), intent(in) :: line
+        type(line_t), allocatable, intent(out) :: ents(:)
+        integer, intent(out) :: start
+        character(:), allocatable :: t, w1, w2
+        integer :: i, d, p
+        character :: q
+        allocate (ents(0))
+        start = 0
+        t = lower(line)
+        call words(trim(adjustl(t)), w1, w2)
+        select case (w1)
+        case ('integer', 'real', 'double', 'doubleprecision', 'complex', 'character', 'logical', 'class', &
+              'procedure', 'type')
+        case default
+            return
+        end select
+        p = top_level_colons(t)
+        if (p > 0) then
+            start = p + 2
+        else
+            ! "real x(3)" or "real(8) x": after the type.
+            i = index(t, w1) + len(w1)
+            if (w1 == 'double') then
+                i = index(t(i:), 'precision') + i - 1 + len('precision')
+            end if
+            do while (i <= len(t))
+                if (t(i:i) /= ' ') exit
+                i = i + 1
+            end do
+            if (i <= len(t)) then
+                if (t(i:i) == '(') then
+                    d = 0
+                    do while (i <= len(t))
+                        if (t(i:i) == '(') d = d + 1
+                        if (t(i:i) == ')') d = d - 1
+                        i = i + 1
+                        if (d == 0) exit
+                    end do
+                else if (t(i:i) == '*') then
+                    i = i + 1
+                    do while (i <= len(t))
+                        if (.not. is_digit(t(i:i))) exit
+                        i = i + 1
+                    end do
+                end if
+            end if
+            if (w1 == 'type' .or. w1 == 'class' .or. w1 == 'procedure') then
+                if (index(t, '(') == 0) return
+            end if
+            start = i
+        end if
+        ! The entities: split at the commas outside parentheses and quotes.
+        d = 0
+        q = ' '
+        p = start
+        do i = start, len(line)
+            if (q /= ' ') then
+                if (line(i:i) == q) q = ' '
+                cycle
+            end if
+            select case (line(i:i))
+            case ('"', "'"); q = line(i:i)
+            case ('(', '['); d = d + 1
+            case (')', ']'); d = d - 1
+            case ('!'); exit
+            case (',')
+                if (d == 0) then
+                    ents = [ents, line_t(line(p:i - 1))]
+                    p = i + 1
+                end if
+            end select
+        end do
+        if (i > len(line)) i = len(line) + 1
+        if (len_trim(line(p:i - 1)) > 0) ents = [ents, line_t(line(p:i - 1))]
+    end subroutine decl_entities
+
+    integer function top_level_colons(t) result(p)
+        character(*), intent(in) :: t
+        integer :: i, d
+        d = 0
+        p = 0
+        do i = 1, len(t) - 1
+            if (t(i:i) == '(') d = d + 1
+            if (t(i:i) == ')') d = d - 1
+            if (d == 0 .and. t(i:i + 1) == '::') then
+                p = i
+                return
+            end if
+        end do
+    end function top_level_colons
+
+    ! The name of an entity as written ("x(3) = 0" gives "x").
+    function entity_name(e) result(nm)
+        character(*), intent(in) :: e
+        character(:), allocatable :: nm, t
+        integer :: i
+        t = lower(trim(adjustl(e)))
+        i = 0
+        do while (i < len(t))
+            if (.not. is_name_char(t(i + 1:i + 1))) exit
+            i = i + 1
+        end do
+        nm = t(1:i)
+    end function entity_name
+
+    ! The name defined by a block entry: a type definition (in the
+    ! declarations), a procedure or a module; '' otherwise.
+    function block_name(line, sct) result(nm)
+        character(*), intent(in) :: line
+        integer, intent(in) :: sct
+        character(:), allocatable :: nm, t, w1, w2
+        integer :: p
+        nm = ''
+        t = lower(trim(adjustl(line)))
+        call words(t, w1, w2)
+        select case (sct)
+        case (S_MOD)
+            if (w1 == 'module' .or. w1 == 'submodule') nm = w2
+        case (S_PROC)
+            p = word_pos(t, 'function')
+            if (p == 0 .or. (word_pos(t, 'subroutine') > 0 .and. word_pos(t, 'subroutine') < p)) &
+                p = word_pos(t, 'subroutine')
+            if (p > 0) then
+                if (t(p:p) == 'f') then
+                    nm = entity_name(t(p + 8:))
+                else
+                    nm = entity_name(t(p + 10:))
+                end if
+            end if
+        case (S_SPEC)
+            if (w1 /= 'type') return
+            if (starts_with(adjustl(t(5:)), '(') .or. w2 == 'is') return
+            p = top_level_colons(t)
+            if (p > 0) then
+                nm = entity_name(t(p + 2:))
+            else
+                nm = w2
+            end if
+        end select
+    end function block_name
+
+    ! The lines first:last of the block of section sct named name (0 if none).
+    subroutine find_block(sct, name, first, last)
+        integer, intent(in) :: sct
+        character(*), intent(in) :: name
+        integer, intent(out) :: first, last
+        integer :: j, d, keep_n, keep_labels(64)
+        first = 0
+        last = 0
+        keep_n = nlabels
+        keep_labels = labels
+        j = 0
+        do while (j < sec(sct)%n)
+            j = j + 1
+            d = 0
+            nlabels = 0
+            call block_delta(sec(sct)%l(j)%s, d)
+            if (d <= 0) cycle
+            if (block_name(sec(sct)%l(j)%s, sct) == name) first = j
+            do while (d > 0 .and. j < sec(sct)%n)
+                j = j + 1
+                call block_delta(sec(sct)%l(j)%s, d)
+            end do
+            if (first > 0) then
+                last = j
+                exit
+            end if
+        end do
+        nlabels = keep_n
+        labels = keep_labels
+    end subroutine find_block
 
     subroutine append(sct, text)
         integer, intent(in) :: sct
@@ -269,7 +583,31 @@ contains
 
     ! Change of construct depth made by a line (and labeled DO loops ended
     ! by their labels).
+    ! Change of construct depth made by a line: by each of its statements.
     subroutine block_delta(line, d)
+        character(*), intent(in) :: line
+        integer, intent(inout) :: d
+        integer :: i, start
+        character :: q
+        q = ' '
+        start = 1
+        do i = 1, len(line)
+            if (q /= ' ') then
+                if (line(i:i) == q) q = ' '
+                cycle
+            end if
+            select case (line(i:i))
+            case ('"', "'"); q = line(i:i)
+            case ('!'); exit
+            case (';')
+                call stmt_delta(line(start:i - 1), d)
+                start = i + 1
+            end select
+        end do
+        call stmt_delta(line(start:), d)
+    end subroutine block_delta
+
+    subroutine stmt_delta(line, d)
         character(*), intent(in) :: line
         integer, intent(inout) :: d
         character(:), allocatable :: t, w1, w2
@@ -334,7 +672,7 @@ contains
         case default
             if (is_procedure_start(t)) d = d + 1
         end select
-    end subroutine block_delta
+    end subroutine stmt_delta
 
     ! Whether a single executable line is an expression to show, rather than
     ! a statement.
@@ -592,7 +930,7 @@ contains
         character(:), allocatable :: text
         fresh = needs_run
         if (fresh .and. exec) then
-            write (output_unit, '(a)') '(running the edited buffer from the start)'
+            if (.not. timing) write (output_unit, '(a)') '(running the edited buffer from the start)'
             first = 1
         else if (exec) then
             first = ndone + 1
@@ -604,15 +942,47 @@ contains
         if (fresh .and. exec) skip = 0
         call write_file(src_file, text)
         call delete_file(st_new)
-        call run_child('run', skip, fresh, rc)
+        if (quiet) then
+            call run_child('quiet', skip, fresh, rc)
+        else
+            call run_child('run', skip, fresh, rc)
+        end if
         ok = exists(st_new)
         call report_errors(sct, n0)
         if (ok) then
             call adopt_state()
             if (exec) ndone = sec(S_EXEC)%n
             if (fresh .and. exec) needs_run = .false.
+            call took()
         end if
     end function run_step
+
+    ! The times of a timed step, read from the child's file (and shown for
+    ! a single step).
+    subroutine took()
+        integer :: u, ios
+        if (.not. timing) return
+        last_compile = -1
+        last_run = -1
+        open (newunit=u, file=time_file, status='old', action='read', iostat=ios)
+        if (ios /= 0) return
+        read (u, *, iostat=ios) last_compile, last_run
+        close (u)
+        if (ios /= 0) last_run = -1
+        if (report_each .and. last_run >= 0) write (output_unit, '(a)') 'compile '//secs(last_compile)// &
+            ', run '//secs(last_run)
+    end subroutine took
+
+    ! Seconds, to a microsecond.
+    function secs(t) result(s)
+        real(dp), intent(in) :: t
+        character(:), allocatable :: s
+        character(32) :: buf
+        write (buf, '(f0.6)') t
+        s = trim(buf)
+        if (s(1:1) == '.') s = '0'//s
+        s = s//' s'
+    end function secs
 
     subroutine query(expr)
         character(*), intent(in) :: expr
@@ -624,8 +994,10 @@ contains
         end if
         text = program_text(sec(S_EXEC)%n + 1, 'print *, '//expr, skip)
         call write_file(src_file, text)
+        call delete_file(time_file)
         call run_child('query', skip, .false., rc)
         call report_errors(0, 0)
+        if (exists(time_file)) call took()
     end subroutine query
 
     ! Runs the child sfort on the program file.
@@ -640,12 +1012,16 @@ contains
         sin = '-'
         if (have_state .and. .not. fresh) sin = st_cur
         sout = '-'
-        if (mode == 'run') sout = st_new
+        if (mode == 'run' .or. mode == 'quiet') sout = st_new
         write (buf, '(i0)') skip
         cmd = quoted(exe)
         if (implicit_mode) cmd = cmd//' --implicit-typing'
         cmd = cmd//' --repl-step '//quoted(src_file)//' '//quoted(sin)//' '//quoted(sout)//' '//trim(buf)//' '//mode
         if (present(names)) cmd = cmd//' '//names
+        if (timing .and. .not. present(names)) then
+            call delete_file(time_file)
+            cmd = cmd//' '//quoted(time_file)
+        end if
         cmd = cmd//' 2>'//quoted(err_file)
         if (on_windows()) cmd = '"'//cmd//'"'
         flush (output_unit)
@@ -764,6 +1140,8 @@ contains
             call save(arg)
         case ('.load')
             call load(arg)
+        case ('.time')
+            call time_command(arg)
         case ('.vars', '.info')
             call show('vars', arg)
         case ('.shapes')
@@ -789,12 +1167,66 @@ contains
         write (output_unit, '(a)') '  .del n[:m]      delete lines (also :m and n:)'
         write (output_unit, '(a)') '  .ins n text     insert a line before line n'
         write (output_unit, '(a)') '  .rep n text     replace line n'
+        write (output_unit, '(a)') '  .time [n]       run the buffer from the start (n times) and show the times'
+        write (output_unit, '(a)') '  .time stmt      run a statement (or show an expression) and show the times'
         write (output_unit, '(a)') '  .vars [names]   show variables (.shapes, .sizes for arrays)'
         write (output_unit, '(a)') '  .save [file]    save the program (default: an unused main*.f90)'
         write (output_unit, '(a)') '  .load file      load a program or a list of lines'
         write (output_unit, '(a)') '  .clear          empty the buffer and forget the values'
         write (output_unit, '(a)') '  .quit           save to an unused main*.f90 and leave; .quit! leaves'
     end subroutine help
+
+    ! .time: the whole buffer from the start (n times: output shown for the
+    ! first run only), or one statement or expression.
+    subroutine time_command(arg)
+        character(*), intent(in) :: arg
+        integer :: n, ios, k, d
+        real(dp), allocatable :: t(:)
+        real(dp) :: tc
+        logical :: ok
+        n = 1
+        ios = 0
+        if (len_trim(arg) > 0) read (arg, *, iostat=ios) n
+        if (len_trim(arg) > 0 .and. (ios /= 0 .or. verify(trim(arg), '0123456789') /= 0)) then
+            ! A statement or an expression.
+            d = 0
+            nlabels = 0
+            call block_delta(arg, d)
+            if (d /= 0 .or. classify(arg) /= S_EXEC) then
+                write (error_unit, '(a)') '.time takes a count, or one executable statement or expression'
+                return
+            end if
+            timing = .true.
+            call entry_done([line_t(arg)], S_EXEC)
+            timing = .false.
+            return
+        end if
+        if (n < 1) then
+            write (error_unit, '(a)') 'usage: .time [n], or .time statement'
+            return
+        end if
+        allocate (t(n))
+        timing = .true.
+        report_each = n == 1
+        tc = 0
+        do k = 1, n
+            quiet = k > 1
+            needs_run = .true.
+            ok = run_step(.true., sec(S_EXEC)%n, 0)
+            if (.not. ok .or. last_run < 0) exit
+            t(k) = last_run
+            tc = tc + last_compile
+        end do
+        timing = .false.
+        quiet = .false.
+        report_each = .true.
+        if (.not. ok .or. last_run < 0) then
+            needs_run = .true.
+            return
+        end if
+        if (n > 1) write (output_unit, '(a)') 'run over '//int_str(int(n, i8))//' runs: mean '//secs(sum(t)/n)// &
+            ', min '//secs(minval(t))//', max '//secs(maxval(t))//' (compile '//secs(tc/n)//')'
+    end subroutine time_command
 
     subroutine run_all()
         logical :: ok
@@ -1035,6 +1467,7 @@ contains
         st_new = dir//'_next.bin'
         src_file = dir//'.f90'
         err_file = dir//'_err.txt'
+        time_file = dir//'_time.txt'
     end subroutine session_files
 
     subroutine cleanup()
@@ -1042,6 +1475,7 @@ contains
         call delete_file(st_new)
         call delete_file(src_file)
         call delete_file(err_file)
+        call delete_file(time_file)
     end subroutine cleanup
 
     function sep() result(c)

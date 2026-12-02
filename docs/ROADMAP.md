@@ -35,7 +35,8 @@ To do:
 - Array SHIFT for `cshift` and `eoshift`; `dim` for `maxloc`, `minloc` and
   `findloc` on higher ranks; `pad` and `order` for `reshape`; `kind`
   arguments.
-- Fused instructions for common element loops, to speed up array code.
+- Vector loops for INTEGER arithmetic (with its overflow checks), masked
+  reductions, WHERE and sections without a copy.
 
 ## Milestone 3: procedures (started)
 
@@ -88,6 +89,10 @@ To do:
 
 ## Done outside the milestones
 
+- Speed: vector loops for REAL array expressions and reductions, packed
+  instructions in the dispatch loop, arithmetic results written directly into
+  the assigned variable, and an unchecked DO increment while trips remain.
+
 - COMPLEX of kinds 4 and 8: arithmetic, intrinsics, arrays and I/O.
 
 - Internal procedures of the main program and of module procedures, with
@@ -132,10 +137,12 @@ To do:
 - Done: the buffer and its commands, steps run in a child process, values kept
   between steps by name (scalars, arrays, derived types, CLASS objects, SAVE
   variables, the random number generator), bare expressions, procedures and
-  modules in the buffer, `.vars`, `.shapes`, `.sizes`.
+  modules in the buffer, `.vars`, `.shapes`, `.sizes`, `.time` (the buffer,
+  n runs of it, or one statement), redeclaration replacing an earlier
+  declaration, type, procedure or module.
 - To do: open files and pointer associations kept between steps, READ from
-  the terminal at the prompt, `let`/`const` conveniences as in ofort, timing
-  commands, running the buffer with other compilers.
+  the terminal at the prompt, `let`/`const` conveniences as in ofort,
+  running and timing the buffer with other compilers (as ofort's `.timec`).
 
 ## Later
 

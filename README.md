@@ -28,6 +28,7 @@ or run the built executable directly:
 ```sh
 sfort program.f90                    # compile to bytecode and run
 sfort --check program.f90            # compile only, reporting errors
+sfort --dump program.f90             # also write the bytecode to standard error
 sfort --implicit-typing program.f90  # allow implicit typing
 ```
 
@@ -72,10 +73,39 @@ derived types and the random number generator are kept between lines.
 | `.` or `.run` | Run the whole buffer from the start |
 | `.list` / `.list -n` | Show the buffer, numbered / the whole program |
 | `.del n[:m]`, `.ins n text`, `.rep n text` | Edit lines (then `.` reruns) |
+| `.time [n]` | Run the buffer from the start (n times, showing output once) and show the compile and run times |
+| `.time statement` | Run one statement, or show an expression, and show its times |
 | `.vars [names]`, `.shapes`, `.sizes` | Show variables, array shapes and sizes |
 | `.save [file]` / `.load file` | Save the program (never replacing a file) / load one |
 | `.clear` | Empty the buffer and forget the values |
 | `.quit` / `.quit!` | Save to an unused `main*.f90` and leave / leave |
+
+`.time` reports the compile time and the run time measured inside the child
+(from the start of execution to its end or STOP), so process start-up is not
+counted:
+
+```text
+> .time s = sum([(real(i, 8), i = 1, 100000)])
+compile 0.000852 s, run 0.022312 s
+> .time 10
+run over 10 runs: mean 0.000031 s, min 0.000027 s, max 0.000038 s (compile 0.000927 s)
+```
+
+A declaration of a name declared before replaces the earlier one (only that
+name, when the earlier line declares several), with a note; so does a type,
+procedure or module entered again under the same name:
+
+```text
+> integer, parameter :: n = 10
+> integer :: i
+> i = n
+> integer, parameter :: n = 20
+note: n was 10 (line 1), now 20
+warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+```
+
+Statements that already ran are not run again; a variable keeps its value
+when it still fits its new declaration.
 
 Options: `--nologo`, `--prompt text` and `--implicit-typing`. Each step runs in
 a child sfort process (so an error never ends the session), which compiles the
@@ -547,17 +577,46 @@ CI runs the suite on Linux, Windows and macOS.
 
 ## Speed
 
-On the author's Windows machine, release builds, best of several runs (run
+On the author's Windows laptop, release builds, best of several runs (run
 to run variation on this machine is large):
 
 | Benchmark | sfort | ffort v0.49 |
 |---|---|---|
-| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.27 s | 2.8 s |
-| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.69 s | not run |
-| `bench/array_ops.f90`: ten passes of array arithmetic on 10^6 elements, and a 120 x 120 MATMUL | 1.9 s | not run |
-| `bench/calls.f90`: 10^6 calls of a pure function and an elemental function on 10^6 elements | 0.43 s | not run |
+| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.29 s | 2.8 s |
+| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.40 s | not run |
+| `bench/array_ops.f90`: ten passes of array arithmetic on 10^6 elements, and a 120 x 120 MATMUL | 0.48 s | not run |
+| `bench/calls.f90`: 10^6 calls of a pure function and an elemental function on 10^6 elements | 0.32 s | not run |
 
 Times include startup.
+
+On [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks)
+(arrays of 10^7 to 5*10^7 elements, loops of 10^8 to 2.5*10^8 iterations),
+best of 3, in seconds:
+
+| Benchmark | sfort | ofort --fast | gfortran -O3 -march=native |
+|---|---:|---:|---:|
+| array_axpy | 0.90 | 0.84 | 1.27 |
+| array_expr_assign | 0.91 | 0.52 | 0.78 |
+| array_loop_assign | 0.78 | 0.16 | 0.22 |
+| array_minmax | 0.92 | 0.80 | 0.70 |
+| array_moments | 0.85 | 2.09 | 0.67 |
+| array_product_reduction | 0.69 | 0.88 | 0.56 |
+| scalar_affine_loop | 5.43 | 0.62 | 0.32 |
+| scalar_dot_loop | 5.38 | 0.63 | 2.79 |
+| scalar_random_sum_loop | 2.29 | 0.38 | 1.39 |
+| scalar_poly_loop | 11.63 | 0.67 | 0.75 |
+| scalar_recurrence | 3.56 | 0.55 | 0.32 |
+| subroutine_loop | 1.19 | 0.18 | 0.10 |
+
+Notes on the comparison:
+- Array expressions and reductions run as vector loops (see
+  [docs/DESIGN.md](docs/DESIGN.md)), close to compiled speed.
+- Scalar loops are interpreted, at about 4 to 9 ns per bytecode instruction.
+  `ofort --fast` replaces several of these loop shapes with C code; with
+  `--no-specialize`, sfort is faster than ofort on all six scalar benchmarks.
+- sfort's results equal gfortran's without FMA contraction (`-O0`, or
+  `-ffp-contract=off`). The benchmarks that use `random_number` differ from
+  run to run in gfortran too.
 
 ## Documents
 

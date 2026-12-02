@@ -1,0 +1,38 @@
+integer, parameter :: n = 10
+integer, parameter :: n = 20
+n
+integer :: a, b, c
+a = 1; b = 2; c = 3
+real :: b
+b
+integer(8) :: a
+a
+integer, parameter :: m = 5, k = 7
+integer, parameter :: k = 8
+real, dimension(n) :: x
+real :: x(3)
+size(x)
+function f(x) result(y)
+  real, intent(in) :: x
+  real :: y
+  y = 2 * x
+end function f
+f(1.0)
+function f(x) result(y)
+  real, intent(in) :: x
+  real :: y
+  y = 3 * x
+end function f
+f(1.0)
+type :: pt
+  real :: u = 1
+end type pt
+type :: pt
+  real :: u = 1, v = 2
+end type pt
+type(pt) :: p
+p%v
+integer, parameter :: n = 'bad'
+n
+.list
+.quit!

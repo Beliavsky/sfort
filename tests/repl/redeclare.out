@@ -1,0 +1,36 @@
+note: n was 10 (line 1), now 20
+20
+note: b was integer :: b (line 2), now real :: b
+warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+note: a was integer :: a (line 2), now integer(8) :: a
+warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+1
+note: k was 7 (line 5), now 8
+warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+note: x was real, dimension(n) :: x (line 7), now real :: x(3)
+warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+3
+2.00000000
+note: f replaces the earlier definition (line 9)
+3.00000000
+note: pt replaces the earlier definition (line 8)
+warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+2.00000000
+20
+   1  integer, parameter :: n = 20
+   2  integer :: c
+   3  real :: b
+   4  integer(8) :: a
+   5  integer, parameter :: m = 5
+   6  integer, parameter :: k = 8
+   7  real :: x(3)
+   8  type :: pt
+   9    real :: u = 1, v = 2
+  10  end type pt
+  11  type(pt) :: p
+  12  a = 1; b = 2; c = 3
+  13  function f(x) result(y)
+  14    real, intent(in) :: x
+  15    real :: y
+  16    y = 3 * x
+  17  end function f

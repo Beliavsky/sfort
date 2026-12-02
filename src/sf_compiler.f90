@@ -5592,9 +5592,46 @@ contains
         end subroutine test
     end subroutine gen_io_branches
 
+    ! Whether the last instruction, emitted after pc0, computes temporary t
+    ! (INTEGER or REAL bank) with an operation that reads its operands before
+    ! writing its result, and nothing else since pc0 refers to t; if so, it
+    ! is changed to write slot dest instead, saving a move.
+    logical function retarget(pc0, t, dest, bank) result(ok)
+        integer, intent(in) :: pc0, t, dest, bank
+        integer :: i, n
+        ok = .false.
+        n = prog%nc
+        if (n <= pc0 .or. t == dest .or. t == 0) return
+        if (prog%d(n) /= t) return
+        select case (bank)
+        case (BANK_INT)
+            select case (prog%op(n))
+            case (OP_IADD, OP_ISUB, OP_IMUL, OP_IDIV, OP_IPOW, OP_INEG, OP_IABS, OP_IMOD, OP_IMODULO, OP_IMIN, &
+                  OP_IMAX, OP_ISIGN, OP_CVT_I_I, OP_CVT_R_I, OP_NINT, OP_FLOOR, OP_CEILING)
+            case default
+                return
+            end select
+        case (BANK_REAL)
+            select case (prog%op(n))
+            case (OP_RADD, OP_RSUB, OP_RMUL, OP_RDIV, OP_RPOW, OP_RPOWI, OP_RNEG, OP_RABS, OP_RMOD, OP_RMODULO, &
+                  OP_RMIN, OP_RMAX, OP_RSIGN, OP_RATAN2, OP_RFUNC, OP_CVT_I_R, OP_CVT_R_R)
+            case default
+                return
+            end select
+        case default
+            return
+        end select
+        if (prog%a(n) == t .or. prog%b(n) == t) return
+        do i = pc0 + 1, n - 1
+            if (prog%d(i) == t .or. prog%a(i) == t .or. prog%b(i) == t .or. prog%c(i) == t) return
+        end do
+        prog%d(n) = dest
+        ok = .true.
+    end function retarget
+
     recursive subroutine gen_assign(s)
         integer, intent(in) :: s
-        integer :: id, pc, t, dt
+        integer :: id, pc, t, dt, pc0
         type(val_t) :: v
         type(sref_t) :: tr
         logical :: user
@@ -5669,10 +5706,13 @@ contains
             return
         end if
         if (rank_of(nodes(s)%b) > 0) call error('cannot assign an array to the scalar "'//syms(id)%name//'"')
+        pc0 = prog%nc
         v = gen_expr(nodes(s)%b)
         call locate(s)
         call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
         v = convert(v, syms(id)%ty)
+        ! The operation computing the value can store it in the variable itself.
+        if (retarget(pc0, v%slot, syms(id)%slot, bank_of(syms(id)%ty))) return
         select case (bank_of(syms(id)%ty))
         case (BANK_INT); pc = emit(OP_MOVI, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_REAL); pc = emit(OP_MOVR, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
