@@ -29,6 +29,8 @@ or run the built executable directly:
 sfort program.f90                    # compile to bytecode and run
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
+sfort --no-native program.f90        # interpret modules marked !$sfort native
+sfort --verbose program.f90          # report how native modules are built or loaded
 sfort --implicit-typing program.f90  # allow implicit typing
 ```
 
@@ -141,6 +143,11 @@ How it works:
   the cached library.
 - `SFORT_NATIVE_FC` sets the compiler (default `gfortran`) and
   `SFORT_NATIVE_FLAGS` its options (default `-O2`).
+- `--verbose` reports on standard error the gfortran command run, or the
+  cached library used.
+- `--no-native` ignores the directives, so the same file runs fully
+  interpreted. This is for comparing speed, or for having sfort's checks
+  inside the module while debugging.
 - The modules defined earlier in the file are compiled into the library too,
   so the native module may use them.
 - A native procedure runs at compiled speed. For example, the

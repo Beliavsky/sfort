@@ -5,7 +5,7 @@ module sf_driver
     use sf_base
     use sf_parser, only: parse_source
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
-    use sf_native, only: scan_native
+    use sf_native, only: scan_native, native_verbose
     use sf_vm, only: vm_run, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -16,6 +16,9 @@ module sf_driver
     public :: run_command_line, SFORT_VERSION
 
     character(*), parameter :: SFORT_VERSION = '0.1.0'
+
+    ! --no-native: modules marked !$sfort native are interpreted.
+    logical :: no_native = .false.
 
     ! A REPL step: where to save the state when the program stops; where to
     ! write the compile and run times ('' for nowhere), and the clock.
@@ -66,6 +69,10 @@ contains
                 check_only = .true.
             case ('--dump')
                 dump = .true.
+            case ('--no-native')
+                no_native = .true.
+            case ('--verbose')
+                native_verbose = .true.
             case ('--implicit-typing')
                 implicit_typing = .true.
             case default
@@ -95,11 +102,12 @@ contains
         call quit(0)
     end subroutine run_command_line
 
-    ! Modules marked "!$sfort native" in the source.
+    ! Modules marked "!$sfort native" in the source (none with --no-native).
     subroutine register_native(src)
         character(*), intent(in) :: src
         type(string_t), allocatable :: names(:), prefixes(:), bodies(:), tails(:)
         integer :: k
+        if (no_native) return
         call scan_native(src, names, prefixes, bodies, tails)
         do k = 1, size(names)
             call add_native_module(names(k)%s, prefixes(k)%s//bodies(k)%s, tails(k)%s)
@@ -116,10 +124,12 @@ contains
     end subroutine dump_bytecode
 
     subroutine usage()
-        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] source.f90'
+        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90'
         write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text]   (the REPL)'
         write (output_unit, '(a)') '  --check            compile only; report errors without running'
         write (output_unit, '(a)') '  --dump             write the bytecode to standard error (for developing sfort)'
+        write (output_unit, '(a)') '  --no-native        interpret modules marked !$sfort native instead of compiling them'
+        write (output_unit, '(a)') '  --verbose          report on standard error how native modules are built or loaded'
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
         write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'

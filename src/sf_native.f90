@@ -18,7 +18,10 @@ module sf_native
     use sf_bytecode, only: prog, string_t
     implicit none
     private
-    public :: scan_native, native_call
+    public :: scan_native, native_call, native_verbose
+
+    ! --verbose: report the compile commands run and the libraries loaded.
+    logical :: native_verbose = .false.
 
     ! The entry of a wrapper: the addresses of the arguments' storage, and
     ! the extents of the array arguments.
@@ -215,7 +218,7 @@ contains
 
     subroutine load_library(lib)
         integer, intent(in) :: lib
-        character(:), allocatable :: dir, base, path, cmd, fc, flags
+        character(:), allocatable :: dir, base, path, fc, flags
         integer :: i
         logical :: there
         call get_env('SFORT_NATIVE_FC', 'gfortran', fc)
@@ -228,7 +231,11 @@ contains
         base = 'sfn_'//prog%libs(lib)%name//'_'//hash_hex(prog%libs(lib)%source//fc//' '//flags)
         path = dir//sep()//base//lib_ext()
         inquire (file=path, exist=there)
-        if (.not. there) call build(lib, dir, base, fc, flags)
+        if (there) then
+            call note('using the cached library of native module "'//prog%libs(lib)%name//'": '//path)
+        else
+            call build(lib, dir, base, fc, flags)
+        end if
         handles(lib) = open_library(path)
         if (.not. c_associated(handles(lib))) &
             call fatal('cannot load the library of native module "'//prog%libs(lib)%name//'" ('//path//')')
@@ -239,7 +246,6 @@ contains
                 call fatal('the library of native module "'//prog%libs(lib)%name//'" has no entry "'// &
                            prog%natives(i)%symbol//'"')
         end do
-        cmd = ''
     end subroutine load_library
 
     ! Compile the library with fc into dir: to a temporary name, then renamed,
@@ -261,6 +267,7 @@ contains
         close (unit)
         cmd = fc//' '//flags//' -shared -ffree-line-length-none -J "'//dir//'" -o "'//tmp//'" "'//src//'" > "'// &
               log//'" 2>&1'
+        call note('compiling native module "'//prog%libs(lib)%name//'": '//cmd)
         if (windows()) cmd = '"'//cmd//'"'
         call execute_command_line(cmd, exitstat=es, cmdstat=cs)
         if (cs /= 0 .or. es /= 0) then
@@ -272,7 +279,17 @@ contains
             call quit(EXIT_SOURCE_ERROR)
         end if
         call rename(tmp, dir//sep()//base//lib_ext())
+        call note('built '//dir//sep()//base//lib_ext())
     end subroutine build
+
+    ! A --verbose message on standard error.
+    subroutine note(msg)
+        character(*), intent(in) :: msg
+        if (.not. native_verbose) return
+        flush (output_unit)
+        write (error_unit, '(a)') 'sfort: '//msg
+        flush (error_unit)
+    end subroutine note
 
     subroutine show_file(path)
         character(*), intent(in) :: path
