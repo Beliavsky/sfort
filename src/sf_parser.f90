@@ -3042,8 +3042,14 @@ contains
             stop_at = block_end()
             if (stop_at == S_END_TYPE) exit
             if (stop_at /= S_NONE) call die(line, col, 'this TYPE has no matching END TYPE', EXIT_SOURCE_ERROR)
-            if (is_word(0, 'private') .or. is_word(0, 'sequence')) &
-                call error_here(upper_kw(tx(0))//' statements in a type definition are not supported yet')
+            if ((is_word(0, 'private') .or. is_word(0, 'sequence')) .and. tk(1) == T_EOS) then
+                ! PRIVATE: the components are PRIVATE unless declared PUBLIC
+                ! (c = 1). SEQUENCE asks for storage association, which sfort
+                ! does not have, so it changes nothing.
+                if (is_word(0, 'private')) nodes(s)%c = 1
+                p = p + 2
+                cycle
+            end if
             d = parse_statement()
             if (nodes(d)%kind /= N_DECL) &
                 call die(nodes(d)%line, nodes(d)%col, 'only component declarations can appear in a type definition', &

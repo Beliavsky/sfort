@@ -92,6 +92,9 @@ To do:
 - FORMAT statements, referred to by label from PRINT, WRITE and READ.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
+- Derived-type PARAMETERs and initialized derived-type variables (scalars);
+  PRIVATE components; functions with INTENT(OUT) and INTENT(INOUT)
+  arguments.
 - Intrinsics: the bit intrinsics (with MVBITS), the floating-point model,
   DIM, DPROD, MAXEXPONENT and MINEXPONENT, the specific names of FORTRAN 77,
   RANDOM_SEED with SIZE=, PUT= and GET=, DATE_AND_TIME; and from Fortran

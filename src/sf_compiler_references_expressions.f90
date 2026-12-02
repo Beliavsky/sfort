@@ -95,7 +95,7 @@ contains
         if (id == 0) call error('a WHERE assignment must be to an array')
         if (syms(id)%rank == 0 .or. syms(id)%proc > 0 .or. rank_of(t) == 0) &
             call error('a WHERE assignment must be to an array')
-        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
         call check_not_intent_in(id)
         if (rank_of(t) /= r) call error('the target of a WHERE assignment must conform to the mask')
         if (rank_of(rhs) > 0 .and. rank_of(rhs) /= r) call error('this array does not conform to the WHERE mask')

@@ -15,8 +15,7 @@ supported); the notes say what is missing.
 | `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ❌ |  |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected |
-| INTENT | F90 | 🟡 | Every dummy argument of a function must be INTENT(IN) (or have no INTENT), so a function cannot change its arguments |
-| Declaration initialization | F90 | 🟡 | Not for derived-type variables (assign them in the executable part) |
+| Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |
 | SAVE | F77 or earlier | 🟡 | Not in recursive procedures |
 | VALUE attribute | F2003 | ❌ |  |
 | CONTIGUOUS attribute | F2008 | ❌ |  |
@@ -86,8 +85,7 @@ supported); the notes say what is missing.
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays |
-| PRIVATE components and access checking | Mixed | 🟡 | PRIVATE and PUBLIC apply to type names, not components |
-| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | SAVE objects; not PARAMETERs or initializers of derived type |
+| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type |
 | TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |
 | CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |
 | Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |

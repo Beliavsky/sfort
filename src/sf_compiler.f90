@@ -197,6 +197,8 @@ module sf_compiler
     type :: comp_t
         character(:), allocatable :: name
         integer :: ty = 0, dt = 0, rank = 0, leaf0 = 0, nleaf = 0
+        ! PRIVATE: usable only in the module that defines the type.
+        logical :: private = .false.
         ! A pointer to derived type ptr_dt (its one leaf is the handle).
         integer :: ptr_dt = 0
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
@@ -444,6 +446,8 @@ module sf_compiler
     integer :: decl_clen = 1
     integer :: decl_len_node = 0
     logical :: len_is_star = .false., len_is_colon = .false.
+    ! Whether the components being added are PRIVATE.
+    logical :: comp_private = .false.
 
     ! The standard's intrinsic procedures (and the specific names of older
     ! code), so that one sfort lacks is reported as not supported yet rather
@@ -1601,6 +1605,14 @@ module sf_compiler
             type(sref_t), intent(in) :: tr
             integer, intent(in) :: src, dt
         end subroutine assign_extended_constructor
+
+        module logical function hidden_component(dt, c)
+            integer, intent(in) :: dt, c
+        end function hidden_component
+
+        module subroutine check_ctor_access(dt, actual, first, n)
+            integer, intent(in) :: dt, actual(:), first, n
+        end subroutine check_ctor_access
 
         module recursive integer function ctor_count(t) result(n)
             integer, intent(in) :: t

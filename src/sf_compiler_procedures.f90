@@ -525,85 +525,92 @@ contains
         call check_external_interface(n, pid)
         if (in_pure() .and. .not. procs(pid)%pure) &
             call error('"'//fname//'" is not pure, so '//unit_name()//' cannot call it')
-        nd = procs(pid)%nd
-        allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd))
-        idx_of = 0
-        mark = ncopyback
-        call expand_actuals(n, pid, actual)
-        how = 0
-        do i = 1, nd
-            k = actual(i)
-            dname = procs(pid)%dname(i)%s
-            if (k == 0) then
-                if (.not. procs(pid)%dopt(i)) &
-                    call error_at(n, 'function "'//fname//'" requires the argument "'//dname//'"')
-                how(i) = -1
-                cycle
-            end if
-            if (passes_optional(k, pid, i)) then
-                how(i) = -2
-                vals(i) = val_t(passed_store(k), procs(pid)%dty(i))
-                if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
-                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '// &
-                                  type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
-                cycle
-            end if
-            if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) then
-                how(i) = -3
-                vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
-                cycle
-            end if
-            if (procs(pid)%drank(i) == 0) then
-                if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
-                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
-                vals(i) = gen_expr(k)
-            else if (procs(pid)%dshape(i) /= 0) then
-                ! Sequence association: any array, or an array element to start from.
-                if (rank_of(k) == 0) then
-                    how(i) = -4
-                    vals(i) = val_t(element_start(k, idx_of(i)), 0)
-                    vals(i)%ty = syms(lookup(nodes(k)%name))%ty
+        if (any(procs(pid)%dintent(1:procs(pid)%nd) == INTENT_OUT .or. &
+                procs(pid)%dintent(1:procs(pid)%nd) == INTENT_INOUT)) then
+            ! The function changes an argument: its arguments are passed as a
+            ! subroutine's are, copied back after the call.
+            call gen_sub_call(n, pid)
+        else
+            nd = procs(pid)%nd
+            allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd))
+            idx_of = 0
+            mark = ncopyback
+            call expand_actuals(n, pid, actual)
+            how = 0
+            do i = 1, nd
+                k = actual(i)
+                dname = procs(pid)%dname(i)%s
+                if (k == 0) then
+                    if (.not. procs(pid)%dopt(i)) &
+                        call error_at(n, 'function "'//fname//'" requires the argument "'//dname//'"')
+                    how(i) = -1
+                    cycle
+                end if
+                if (passes_optional(k, pid, i)) then
+                    how(i) = -2
+                    vals(i) = val_t(passed_store(k), procs(pid)%dty(i))
+                    if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
+                        call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '// &
+                                      type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
+                    cycle
+                end if
+                if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) then
+                    how(i) = -3
+                    vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
+                    cycle
+                end if
+                if (procs(pid)%drank(i) == 0) then
+                    if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
+                        call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
+                    vals(i) = gen_expr(k)
+                else if (procs(pid)%dshape(i) /= 0) then
+                    ! Sequence association: any array, or an array element to start from.
+                    if (rank_of(k) == 0) then
+                        how(i) = -4
+                        vals(i) = val_t(element_start(k, idx_of(i)), 0)
+                        vals(i)%ty = syms(lookup(nodes(k)%name))%ty
+                    else
+                        vals(i) = gen_array(k, TY_NONE)
+                    end if
                 else
+                    if (rank_of(k) /= procs(pid)%drank(i)) &
+                        call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be an array of rank '// &
+                                      int_str(int(procs(pid)%drank(i), i8)))
                     vals(i) = gen_array(k, TY_NONE)
                 end if
-            else
-                if (rank_of(k) /= procs(pid)%drank(i)) &
-                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be an array of rank '// &
-                                  int_str(int(procs(pid)%drank(i), i8)))
-                vals(i) = gen_array(k, TY_NONE)
-            end if
-            if (vals(i)%ty /= procs(pid)%dty(i)) &
-                call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '//type_name(procs(pid)%dty(i))// &
-                              ', not '//type_name(vals(i)%ty))
-        end do
-        call locate(n)
-        do i = 1, nd
-            if (how(i) == -1) then
-                call pass_absent(pid, i)
-            else if (how(i) == -2) then
-                call pass_optional(pid, i, actual(i))
-            else if (how(i) == -3) then
-                call pass_present(pid, i)
-                pc = emit(OP_AMOVE, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
-            else if (how(i) == -4) then
-                call pass_present(pid, i)
-                pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
-            else
-                call pass_present(pid, i)
-                if (procs(pid)%drank(i) == 0) then
-                    pc = emit(mov_op(vals(i)%ty), procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                if (vals(i)%ty /= procs(pid)%dty(i)) &
+                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '//type_name(procs(pid)%dty(i))// &
+                                  ', not '//type_name(vals(i)%ty))
+            end do
+            call locate(n)
+            do i = 1, nd
+                if (how(i) == -1) then
+                    call pass_absent(pid, i)
+                else if (how(i) == -2) then
+                    call pass_optional(pid, i, actual(i))
+                else if (how(i) == -3) then
+                    call pass_present(pid, i)
+                    pc = emit(OP_AMOVE, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                else if (how(i) == -4) then
+                    call pass_present(pid, i)
+                    pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
                 else
-                    pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    call pass_present(pid, i)
+                    if (procs(pid)%drank(i) == 0) then
+                        pc = emit(mov_op(vals(i)%ty), procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    else
+                        pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    end if
                 end if
-            end if
-        end do
-        call emit_call(n, pid, actual)
-        call add_edge(cur_proc, pid)
-        do i = 1, nd
-            if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
-            if (how(i) == -4) pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
-        end do
-        call finish_copies(mark)
+            end do
+            call emit_call(n, pid, actual)
+            call add_edge(cur_proc, pid)
+            do i = 1, nd
+                if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+                if (how(i) == -4) pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+            end do
+            call finish_copies(mark)
+        end if
         if (procs(pid)%rty == TY_DT) then
             last_hidden = hidden_struct(procs(pid)%rdt)
             if (nfinals_total > 0) then

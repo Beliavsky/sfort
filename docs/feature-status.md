@@ -53,9 +53,9 @@ revisions; **N/A** is compiler behavior rather than language.
 | Case-insensitive names | F90 | ✅ |  | feature_case_names |
 | Declarations without `::` | F77 or earlier | ✅ |  | f77_style, feature_decl_no_colons |
 | DIMENSION attribute | F90 | ✅ |  | arrays_basic |
-| INTENT | F90 | 🟡 | Every dummy argument of a function must be INTENT(IN) (or have no INTENT), so a function cannot change its arguments | subroutines, feature_intent_spellings, unsupported_func_intent_out |
+| INTENT | F90 | ✅ | Functions may have INTENT(OUT) and INTENT(INOUT) arguments, except PURE and ELEMENTAL ones; a function argument without INTENT is treated as INTENT(IN) | subroutines, feature_intent_spellings, function_out_arguments, feature_func_intent_out, function_inout_pure, function_out_constant |
 | PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
-| Declaration initialization | F90 | 🟡 | Not for derived-type variables (assign them in the executable part) | initializers, unsupported_derived_init_save |
+| Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type | initializers, derived_initial_values, feature_derived_init_save, dt_initial_array |
 | SAVE | F77 or earlier | 🟡 | Not in recursive procedures | module_variables, external_procedures, unsupported_save_recursive |
 | VALUE attribute | F2003 | ❌ |  | unsupported_value_attr |
 | PROTECTED attribute | F2003 | ✅ |  | module_variables |
@@ -182,7 +182,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_comp |
 | Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types | allocatable_components2, unsupported_alloc_char_comp |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays | derived_types, feature_tbp_array_elem, unsupported_tbp_whole_array |
-| PRIVATE components and access checking | Mixed | 🟡 | PRIVATE and PUBLIC apply to type names, not components | module_access, unsupported_private_comp |
+| PRIVATE components and access checking | Mixed | ✅ | Also a PRIVATE statement among the components; objects with PRIVATE components cannot be I/O items outside the module, as in gfortran | private_components, feature_private_comp, private_component_read, private_component_constructor, private_component_io |
 | Type-bound procedures | F2003 | ✅ | PASS, PASS(arg) and NOPASS | type_bound, type_bound2 |
 | Scalar dynamic binding dispatch | F2003 | ✅ |  | dynamic_dispatch |
 | Generic type-bound procedures, operators and assignment (`generic ::`) | F2003 | ✅ |  | tbp_generic_copies |
@@ -192,7 +192,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Functions declared with a derived-type prefix (`type(t) function f()`) | F90 | ✅ |  | function_prefixes |
 | Output of a whole derived object (`print *, obj`) | F90 | ✅ |  | struct_array_io |
 | Default input of a scalar derived object | F90 | ✅ |  | feature_default_input_derived |
-| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | SAVE objects; not PARAMETERs or initializers of derived type | module_variables, unsupported_derived_param |
+| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type | derived_initial_values, feature_derived_param, feature_derived_init_save, dt_parameter_assign, dt_initial_array |
 | Type extension (EXTENDS) | F2003 | ✅ |  | type_extension |
 | TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |  |
 | CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |  |

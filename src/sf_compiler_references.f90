@@ -55,6 +55,8 @@ contains
                 end do
             end do
             if (c == 0) call error_at(n, dt_name(dt)//' has no component "'//nodes(n)%name//'"')
+            if (hidden_component(dt, c)) call error_at(n, 'component "'//nodes(n)%name//'" of '//dt_name(dt)// &
+                                                       ' is PRIVATE to its module')
             sr = parent
             found = .true.
             if (sr%nlev == size(sr%lev_node)) call error_at(n, 'components are nested too deeply')
@@ -780,6 +782,7 @@ contains
                     cn(c) = dtypes(dt)%comps(c)%name
                 end do
                 call match_args(src, cn, actual, constructor=.true.)
+                call check_ctor_access(dt, actual, 1, src)
                 do c = 1, dtypes(dt)%ncomp
                     sub = tr
                     sub%nlev = sub%nlev + 1
@@ -895,6 +898,46 @@ contains
         end function in_ctor
     end subroutine assign_extended_constructor
 
+    ! Whether component c of type dt is PRIVATE and the code being compiled
+    ! is outside the module that defines the type.
+    module logical function hidden_component(dt, c) result(hidden)
+        integer, intent(in) :: dt, c
+        integer :: sc
+        hidden = .false.
+        if (.not. dtypes(dt)%comps(c)%private) return
+        sc = cur_scope
+        do while (sc /= 0)
+            if (sc == dtypes(dt)%scope) return
+            sc = scopes(sc)%parent
+        end do
+        hidden = .true.
+    end function hidden_component
+
+    ! A structure constructor of dt outside its module cannot give a PRIVATE
+    ! component: actual(i) is the argument for component first + i - 1.
+    module subroutine check_ctor_access(dt, actual, first, n)
+        integer, intent(in) :: dt, actual(:), first, n
+        integer :: i, c
+        do i = 1, size(actual)
+            c = first + i - 1
+            if (actual(i) == 0) then
+                if (.not. hidden_component(dt, c)) cycle
+                ! An omitted PRIVATE component needs its default value.
+                if (dtypes(dt)%comps(c)%dt == 0 .and. dtypes(dt)%comps(c)%ptr_dt == 0) then
+                    if (dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%init_slot == 0 .and. .not. &
+                        (dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc .or. &
+                         dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%deferred .or. &
+                         dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%pointer)) &
+                        call error_at(n, 'the structure constructor of '//dt_name(dt)//' cannot be used here: '// &
+                                      'its PRIVATE component "'//dtypes(dt)%comps(c)%name//'" has no default value')
+                end if
+            else if (hidden_component(dt, c)) then
+                call error_at(actual(i), 'a structure constructor of '//dt_name(dt)//' outside its module '// &
+                              'cannot give its PRIVATE component "'//dtypes(dt)%comps(c)%name//'"')
+            end if
+        end do
+    end subroutine check_ctor_access
+
     ! The number of components in the constructor order of type t.
     module recursive integer function ctor_count(t) result(n)
         integer, intent(in) :: t
@@ -923,6 +966,7 @@ contains
             cn(c - 1) = dtypes(dt)%comps(c)%name
         end do
         if (no > 0) call match_args(own, cn(1:no), actual(1:no), constructor=.true.)
+        if (no > 0) call check_ctor_access(dt, actual(1:no), 2, own)
         if (no == 0 .and. nkids(own) > 0) call error_at(own, 'too many arguments to type('//dtypes(dt)%name//')')
         do c = 2, dtypes(dt)%ncomp
             sub = tr
@@ -1145,6 +1189,9 @@ contains
         integer(i8) :: pos(MAX_RANK)
         dt = sr%dt
         do c = 1, dtypes(dt)%ncomp
+            if (hidden_component(dt, c)) &
+                call error('an input or output item of '//dt_name(dt)//' cannot be used here: its component "'// &
+                           dtypes(dt)%comps(c)%name//'" is PRIVATE to its module')
             cdt = dtypes(dt)%comps(c)%dt
             crank = dtypes(dt)%comps(c)%rank
             sub = sr
@@ -1257,7 +1304,7 @@ contains
         if (id == 0) call error('"'//nodes(base)%name//'" is not declared')
         if (syms(id)%ty /= TY_STR .or. syms(id)%proc > 0) &
             call error('"'//nodes(base)%name//'" is not a CHARACTER variable')
-        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
         call check_not_intent_in(id)
         select case (nodes(t)%kind)
         case (N_NAME)
@@ -1351,7 +1398,8 @@ contains
             dname = procs(pid)%dname(i)%s
             if (k == 0) then
                 if (.not. procs(pid)%dopt(i)) &
-                    call error_at(s, 'subroutine "'//sname//'" requires the argument "'//dname//'"')
+                    call error_at(s, trim(merge('subroutine', 'function  ', procs(pid)%is_sub))//' "'//sname// &
+                                  '" requires the argument "'//dname//'"')
                 how(i) = -1
                 cycle
             end if
@@ -1365,7 +1413,8 @@ contains
             end if
             if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) then
                 how(i) = 5
-                target(i) = alloc_actual(k, pid, i, 'subroutine "'//sname//'"')
+                target(i) = alloc_actual(k, pid, i, trim(merge('subroutine', 'function  ', procs(pid)%is_sub))// &
+                                         ' "'//sname//'"')
                 vals(i) = val_t(target(i), procs(pid)%dty(i))
                 cycle
             end if
@@ -1399,8 +1448,10 @@ contains
                 if (id == 0) call not_variable()
                 if (syms(id)%proc > 0) call not_variable()
                 if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) call not_variable()
-                if (syms(id)%is_param) call error('cannot pass PARAMETER "'//syms(id)%name// &
-                                                  '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
+                ! (A derived-type object is passed by its components: name the object.)
+                if (syms(id)%is_param) call error('cannot pass PARAMETER "'//object_of(syms(id)%name)// &
+                                                  '" to argument "'//object_of(dname)//'", which is INTENT('// &
+                                                  intent_word(i)//')')
                 if (syms(id)%intent_in) call error('cannot pass INTENT(IN) argument "'//syms(id)%name// &
                                                    '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
                 if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &

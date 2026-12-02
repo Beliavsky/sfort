@@ -1345,6 +1345,7 @@ contains
         dtypes(dt)%comps(c)%lo = lo
         dtypes(dt)%comps(c)%ext = ext
         dtypes(dt)%comps(c)%leaf0 = dtypes(dt)%nleaf + 1
+        dtypes(dt)%comps(c)%private = comp_private
         if (cdt == 0) then
             lf%path = cname
             lf%ty = ty
@@ -1393,7 +1394,8 @@ contains
     ! TYPE(t) declarations of variables.
     module subroutine declare_dt(s)
         integer, intent(in) :: s
-        integer :: dt, i, e, shape, attrs, id, pc
+        integer :: dt, i, e, shape, attrs, id, pc, m
+        logical :: is_param
         character(:), allocatable :: name
         call locate(s)
         if (nodes(s)%name == '*') then
@@ -1402,7 +1404,8 @@ contains
         end if
         dt = find_type(nodes(s)%name)
         attrs = int(nodes(s)%ival)
-        if (iand(attrs, DECL_PARAMETER) /= 0) call error('PARAMETERs of derived type are not supported yet')
+        if (iand(attrs, DECL_PARAMETER) /= 0 .and. iand(attrs, DECL_POINTER + DECL_ALLOCATABLE + DECL_CLASS) /= 0) &
+            call error('a PARAMETER cannot be ALLOCATABLE, a POINTER or CLASS')
         if (iand(attrs, DECL_POINTER) /= 0 .or. &
             (iand(attrs, DECL_CLASS) /= 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0) .or. &
             (iand(attrs, DECL_ALLOCATABLE) /= 0 .and. alloc_scalars(s))) then
@@ -1458,18 +1461,87 @@ contains
             if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                 call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
             if (find_in_scope(cur_scope, name) > 0) call error('"'//name//'" is already declared')
-            if (nodes(e)%a /= 0) call error('initializing a derived-type variable in its declaration is '// &
-                                            'not supported yet; assign it in the executable part')
+            is_param = iand(attrs, DECL_PARAMETER) /= 0
+            if (is_param .and. nodes(e)%a == 0) call error('PARAMETER "'//name//'" needs a value')
             shape = nodes(e)%b
             if (shape == 0) shape = nodes(s)%b
-            static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0
-            if (in_pure() .and. iand(attrs, DECL_SAVE) /= 0) &
-                call error('local variable "'//name//'" of '//unit_name()//' cannot have SAVE')
+            ! An initial value implies SAVE.
+            static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0
+            if (in_pure() .and. .not. is_param .and. (iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0)) &
+                call error('local variable "'//name//'" of '//unit_name()//' cannot have SAVE or an initial value')
             call declare_dt_var(name, dt, shape, iand(attrs, DECL_ALLOCATABLE) /= 0)
+            if (nodes(e)%a /= 0) then
+                if (shape /= 0) call error('initial values of arrays of derived type are not supported yet')
+                if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('an ALLOCATABLE variable cannot have an initial value')
+                call initial_struct(name, dt, nodes(e)%a)
+            end if
+            if (is_param) then
+                ! The object and each of its components are constants.
+                syms(lookup(name))%is_param = .true.
+                do m = 1, dtypes(dt)%nleaf
+                    syms(lookup(name//'%'//dtypes(dt)%leaves(m)%path))%is_param = .true.
+                end do
+            end if
             call set_access(name, attrs)
             call set_protected(name, attrs)
             call register_local(name, dt, .false., attrs)
         end do
+    contains
+        ! The initial value of variable prefix of type t: structure
+        ! constructor ex, whose components are constant expressions (or
+        ! constructors of nested types), evaluated now into the static storage
+        ! of the variable's components. Omitted ones keep their default values.
+        recursive subroutine initial_struct(prefix, t, ex)
+            character(*), intent(in) :: prefix
+            integer, intent(in) :: t, ex
+            integer :: c, k, slot, lf, sid, ty
+            integer, allocatable :: actual(:)
+            logical :: ok
+            character(len=63), allocatable :: cn(:)
+            call locate(ex)
+            sid = 0
+            if (nodes(ex)%kind == N_CALL) sid = lookup(nodes(ex)%name)
+            ok = sid > 0
+            if (ok) ok = syms(sid)%is_type .and. syms(sid)%dt == t
+            if (.not. ok) &
+                call error('the initial value of "'//prefix//'" must be a structure constructor, such as '// &
+                           dtypes(t)%name//'(...)')
+            if (dtypes(t)%parent /= 0) &
+                call error('initial values of extended types, such as '//dtypes(t)%name//', are not supported yet')
+            allocate (actual(dtypes(t)%ncomp), cn(dtypes(t)%ncomp))
+            do c = 1, dtypes(t)%ncomp
+                cn(c) = dtypes(t)%comps(c)%name
+            end do
+            call match_args(ex, cn, actual, constructor=.true.)
+            call check_ctor_access(t, actual, 1, ex)
+            do c = 1, dtypes(t)%ncomp
+                if (actual(c) == 0) then
+                    do k = dtypes(t)%comps(c)%leaf0, dtypes(t)%comps(c)%leaf0 + dtypes(t)%comps(c)%nleaf - 1
+                        if (dtypes(t)%leaves(k)%alloc .or. dtypes(t)%leaves(k)%deferred .or. &
+                            dtypes(t)%leaves(k)%pointer) cycle
+                        if (dtypes(t)%leaves(k)%init_slot == 0) &
+                            call error_at(ex, 'component "'//dtypes(t)%comps(c)%name//'" of '//dt_name(t)// &
+                                          ' has no default value, so the constructor must give it')
+                    end do
+                    cycle
+                end if
+                if (dtypes(t)%comps(c)%dt /= 0) then
+                    call initial_struct(prefix//'%'//dtypes(t)%comps(c)%name, dtypes(t)%comps(c)%dt, actual(c))
+                    cycle
+                end if
+                lf = dtypes(t)%comps(c)%leaf0
+                if (dtypes(t)%leaves(lf)%alloc .or. dtypes(t)%leaves(lf)%deferred .or. &
+                    dtypes(t)%leaves(lf)%pointer .or. dtypes(t)%comps(c)%rank > 0 .or. &
+                    dtypes(t)%comps(c)%ptr_dt /= 0) &
+                    call error_at(actual(c), 'an initial value for component "'//dtypes(t)%comps(c)%name// &
+                                  '" (an array, ALLOCATABLE or POINTER component) is not supported yet')
+                ty = dtypes(t)%leaves(lf)%ty
+                slot = const_value(actual(c), ty, dtypes(t)%comps(c)%name)
+                if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, dtypes(t)%leaves(lf)%clen)
+                sid = lookup(prefix//'%'//dtypes(t)%leaves(lf)%path)
+                call copy_initial(syms(sid)%slot, slot, ty)
+            end do
+        end subroutine initial_struct
     end subroutine declare_dt
 
     ! A variable of type dt: its symbol and one hidden variable per leaf.

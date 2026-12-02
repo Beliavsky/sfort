@@ -9,4 +9,4 @@ end module m
 program p
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: function_intentout.f90:5:33: error: dummy argument "x" of function "f" must be INTENT(IN), since a function may not change its arguments
+! EXPECT-STDERR: function_intentout.f90:5:33: error: dummy argument "x" of function "f" must be INTENT(IN), since it is PURE or ELEMENTAL

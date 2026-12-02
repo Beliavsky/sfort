@@ -512,7 +512,7 @@ contains
             if (syms(id)%proc > 0) call error('cannot assign to function "'//nodes(t)%name//'"')
             if (syms(id)%rank == 0) call error('"'//nodes(t)%name//'" is not an array (if this is a '// &
                                                 'statement function, those are not supported yet)')
-            if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+            if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
             call check_not_intent_in(id)
             if (rank_of(t) == 0) then
                 call store_element(t, id, nodes(s)%b)
@@ -523,7 +523,7 @@ contains
         end if
         id = variable(nodes(t)%name)
         if (syms(id)%proc > 0) call error('cannot assign to function "'//syms(id)%name//'"')
-        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
         call check_not_intent_in(id)
         if (syms(id)%active_do) call error('cannot assign to DO variable "'//syms(id)%name//'" inside its loop')
         if (syms(id)%rank > 0) then
@@ -665,7 +665,9 @@ contains
             if (iand(attrs, DECL_PARAMETER) /= 0) call error('a component cannot be a PARAMETER')
             if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_OPTIONAL) /= 0) &
                 call error('INTENT and OPTIONAL are only for dummy arguments')
-            if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) /= 0) call error('PUBLIC and PRIVATE components are not supported yet')
+            comp_private = iand(attrs, DECL_PRIVATE) /= 0 .or. (nodes(n)%c == 1 .and. iand(attrs, DECL_PUBLIC) == 0)
+            if (comp_private .and. .not. in_module_scope(cur_scope)) &
+                call error('a PRIVATE component is only meaningful in a type defined in a module')
             cdt = 0
             clen = -1
             deferred = .false.
@@ -812,6 +814,7 @@ contains
                                    is_alloc .and. .not. deferred, deferred, .false., .false.)
             end do
         end do
+        comp_private = .false.
         call locate(n)
         if (dtypes(dt)%nleaf == 0 .and. .not. dtypes(dt)%abstract) call error('a type must have at least one component')
         if (dtypes(dt)%nleaf == 0) then

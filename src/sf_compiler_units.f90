@@ -1093,9 +1093,9 @@ contains
                         procs(pid)%dintent(j) = INTENT_INOUT
                     end if
                     if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) /= INTENT_IN .and. &
-                        procs(pid)%dintent(j) /= 0) &
+                        procs(pid)%dintent(j) /= 0 .and. (procs(pid)%pure .or. procs(pid)%elemental)) &
                         call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN), '// &
-                                   'since a function may not change its arguments')
+                                   'since it is PURE or ELEMENTAL')
                     ! Without INTENT, a function argument is INTENT(IN).
                     if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) procs(pid)%dintent(j) = INTENT_IN
                     if (iand(attrs, DECL_OPTIONAL) /= 0) then

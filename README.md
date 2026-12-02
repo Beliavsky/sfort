@@ -334,6 +334,17 @@ Limits:
   intrinsic type (including CHARACTER of constant length), constant-shape
   array components, components of other derived types, and constant default
   values. `public` and `private` apply to type names.
+- PRIVATE components (`integer, private :: n`, or a `private` statement
+  among the components, with `public` ones excepted), usable only in the
+  module that defines the type: outside it, referring to one, giving one in
+  a structure constructor, or reading or writing an object that has one is
+  an error, as in gfortran. A `sequence` statement is accepted.
+- Derived-type PARAMETERs and variables with initial values, such as
+  `type(point), parameter :: origin = point(0.0, 0.0)` and
+  `type(label), save :: tag = label('start', 1)`: structure constructors of
+  constant expressions, nested constructors and default values. As for any
+  variable, an initial value implies SAVE. Not yet for arrays of derived
+  type or for extended types.
 - Scalars and arrays of derived type, including allocatable arrays;
   component references at any depth (`tri%v(2)%x`, `pts(:)%x`, `p%name(1:3)`),
   which work wherever a variable does, including array expressions such as
@@ -537,11 +548,11 @@ array elements or components.
 Procedures are module procedures, internal procedures (after `contains`
 in the main program or in a module procedure) and external procedures
 (outside any module or program, before or after the program). Functions
-take only `intent(in)` arguments, so a function cannot change its
-arguments; subroutines may also have `intent(out)` and `intent(inout)`
-ones. An argument without INTENT is INTENT(IN) for a function; for a
-subroutine it is passed in and out when the actual argument is a variable,
-and only in otherwise. A procedure that is not `pure` (or `elemental`) may
+and subroutines may have `intent(in)`, `intent(out)` and `intent(inout)`
+arguments, except that those of a `pure` or `elemental` function must be
+`intent(in)`. An argument without INTENT is INTENT(IN) for a function; for
+a subroutine it is passed in and out when the actual argument is a
+variable, and only in otherwise. A procedure that is not `pure` (or `elemental`) may
 print, stop, call `random_number` and call other impure procedures; a pure
 one may not.
 

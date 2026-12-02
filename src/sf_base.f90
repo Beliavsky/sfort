@@ -5,7 +5,7 @@ module sf_base
     use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
-    public :: i4, i8, sp, dp, lower, int_str, die, quit, source_name, set_source_name, add_source_file, &
+    public :: i4, i8, sp, dp, lower, int_str, object_of, die, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
@@ -63,6 +63,13 @@ contains
         if (present(local)) tmp(n + 1)%local = local
         call move_alloc(tmp, source_files)
     end subroutine add_source_file
+
+    ! The object of a component name such as "x%a%b": "x".
+    pure function object_of(name) result(r)
+        character(*), intent(in) :: name
+        character(:), allocatable :: r
+        r = name(1:index(name//'%', '%') - 1)
+    end function object_of
 
     pure function lower(s) result(r)
         character(*), intent(in) :: s

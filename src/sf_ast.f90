@@ -98,7 +98,8 @@ module sf_ast
     !   N_COMPONENT: a%name(kids): a = the parent designator, name = component,
     !           kids = subscripts of the component (none for a whole component),
     !           c = the equivalent reference to a flattened variable (set by the compiler).
-    !   N_TYPEDEF: name, ival = 1 PRIVATE / 2 PUBLIC / 0, kids = N_DECL components.
+    !   N_TYPEDEF: name, ival = 1 PRIVATE / 2 PUBLIC / 0, kids = N_DECL components;
+    !   c = 1 when a PRIVATE statement makes the components PRIVATE by default.
     !   N_ALLOCATE / N_DEALLOCATE: kids = objects and N_KWARG options such as STAT=.
     !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
     !           entities, none for the module's default.
