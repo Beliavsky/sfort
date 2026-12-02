@@ -262,23 +262,23 @@ revisions; **N/A** is compiler behavior rather than language.
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
 | Elemental math: `SQRT`, `EXP`, `LOG`, `LOG10`, trigonometric and hyperbolic functions | F77 or earlier | ✅ |  | real_ops |
-| Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | ❌ |  | unsupported_inv_hyperbolic |
+| Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | 🟡 | REAL arguments; not COMPLEX | intrinsics_math2008, asinh_complex |
 | Degree and half-revolution trigonometry (`SIND`, `ACOSD`, `ATAN2D`, `SINPI`, `ATAN2PI`, ...) and `ATAN(Y, X)` | Mixed | 🟡 | `ATAN(Y, X)`; not the degree and half-revolution functions | real_ops, unsupported_degree_trig |
 | `ABS`, `MOD`, `MODULO`, `MIN`, `MAX`, `INT`, `NINT`, `REAL`, `DBLE`, `FLOOR`, `CEILING` | Mixed | ✅ |  | integer_ops, real_ops |
 | `AINT`, `ANINT`, and `INT` with a KIND argument | Mixed | ✅ |  | feature_aint_int_kind |
-| `SIGN`, `DIM`, `DPROD` | F77 or earlier | 🟡 | SIGN; not DIM or DPROD | real_ops, unsupported_sign_dim_dprod |
-| `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ❌ |  | unsupported_erf_gamma |
-| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | ❌ |  | unsupported_bessel |
-| `ERFC_SCALED` | F2008 | ❌ |  | unsupported_erfc_scaled |
-| Specific names (`IABS`, `FLOAT`, `DSQRT`, `AMOD`, `ISIGN`, `MAX0`, ...) | F77 or earlier | 🟡 | `FLOAT`, `SNGL`, `DBLE`, `DCMPLX`, `DIMAG`, `DCONJG`; not most others | complex_numbers, unsupported_specific_names |
+| `SIGN`, `DIM`, `DPROD` | F77 or earlier | ✅ |  | real_ops, feature_sign_dim_dprod, intrinsics_model, dprod_kind |
+| `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ✅ |  | intrinsics_math2008 |
+| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | 🟡 | Not the three-argument forms of BESSEL_JN and BESSEL_YN | intrinsics_math2008, bessel_jn_three_args |
+| `ERFC_SCALED` | F2008 | ✅ |  | intrinsics_math2008 |
+| Specific names (`IABS`, `FLOAT`, `DSQRT`, `AMOD`, `ISIGN`, `MAX0`, ...) | F77 or earlier | ✅ | Each accepts only its own argument type, as the standard says | intrinsics_specific, feature_specific_names, specific_name_type |
 | `OUT_OF_RANGE` | F2023 | ❌ |  | unsupported_out_of_range |
-| Numeric inquiries (`HUGE`, `TINY`, `EPSILON`, `DIGITS`, `PRECISION`, `RANGE`, ...) | F90 | 🟡 | Not MAXEXPONENT or MINEXPONENT | inquiry, unsupported_numeric_inquiry |
-| Floating-point model (`FRACTION`, `EXPONENT`, `SCALE`, `NEAREST`, `SPACING`, ...) | F90 | ❌ |  | unsupported_fp_model |
-| Bit intrinsics (`BTEST`, `IAND`, `IOR`, `IEOR`, `NOT`, `IBSET`, `IBCLR`, `IBITS`, `ISHFT`) | F90 | ❌ |  | unsupported_bits |
-| `ISHFTC` | F90 | ❌ |  | unsupported_ishftc |
-| `BGE`, `BGT`, `BLE`, `BLT` | F2008 | ❌ |  | unsupported_bge |
-| `POPCNT`, `POPPAR`, `LEADZ`, `TRAILZ`, `DSHIFTL`, `DSHIFTR`, `BIT_SIZE` | Mixed | 🟡 | BIT_SIZE only | inquiry, unsupported_popcnt |
-| `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ❌ |  | unsupported_shifts |
+| Numeric inquiries (`HUGE`, `TINY`, `EPSILON`, `DIGITS`, `PRECISION`, `RANGE`, ...) | F90 | ✅ |  | inquiry, feature_numeric_inquiry |
+| Floating-point model (`FRACTION`, `EXPONENT`, `SCALE`, `NEAREST`, `SPACING`, ...) | F90 | ✅ |  | intrinsics_model, feature_fp_model, nearest_zero |
+| Bit intrinsics (`BTEST`, `IAND`, `IOR`, `IEOR`, `NOT`, `IBSET`, `IBCLR`, `IBITS`, `ISHFT`) | F90 | ✅ | Also MVBITS. Arguments out of range, such as a shift larger than the bit size, are run-time errors | intrinsics_bits, feature_bits, intrinsic_subroutines2, bits_ishft_range, bits_ibset_range, bits_ibits_range, bits_kinds_differ, mvbits_range |
+| `ISHFTC` | F90 | ✅ |  | feature_ishftc, intrinsics_bits |
+| `BGE`, `BGT`, `BLE`, `BLT` | F2008 | ✅ |  | feature_bge, intrinsics_bits |
+| `POPCNT`, `POPPAR`, `LEADZ`, `TRAILZ`, `DSHIFTL`, `DSHIFTR`, `BIT_SIZE` | Mixed | ✅ |  | feature_popcnt, intrinsics_bits |
+| `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ✅ |  | feature_shifts, intrinsics_bits |
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  | unsupported_iany |
 | `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ✅ | With DIM= and MASK= | arrays_intrinsics |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only | arrays_intrinsics, unsupported_locations |
@@ -289,8 +289,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | `NORM2` | F2008 | ❌ |  | unsupported_norm2 |
 | `STORAGE_SIZE` | F2008 | ❌ |  | unsupported_storage_size |
 | `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  | unsupported_is_contiguous |
-| `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | 🟡 | RANDOM_SEED without arguments | random_array, unsupported_random_seed_args |
-| `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | 🟡 | CPU_TIME and SYSTEM_CLOCK; not DATE_AND_TIME | intrinsic_subroutines, unsupported_date_and_time |
+| `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | ✅ | The host compiler's generator, so a seed given with PUT= gives the numbers gfortran gives | random_array, intrinsic_subroutines2, feature_random_seed_args, random_seed_put_short, random_seed_two_args |
+| `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | ✅ |  | intrinsic_subroutines, intrinsic_subroutines2, feature_date_and_time, date_and_time_values_short |
 | `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ❌ |  | unsupported_get_command_argument |
 | `COMMAND_ARGUMENT_COUNT`, `GET_COMMAND`, `EXECUTE_COMMAND_LINE` | Mixed | ❌ |  | unsupported_command_args, unsupported_execute_command_line |
 

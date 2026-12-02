@@ -90,6 +90,10 @@ To do:
 ## Done outside the milestones
 
 - FORMAT statements, referred to by label from PRINT, WRITE and READ.
+- Intrinsics: the bit intrinsics (with MVBITS), the floating-point model,
+  DIM, DPROD, MAXEXPONENT and MINEXPONENT, the specific names of FORTRAN 77,
+  RANDOM_SEED with SIZE=, PUT= and GET=, DATE_AND_TIME; and from Fortran
+  2008, the inverse hyperbolic, error, gamma and Bessel functions and HYPOT.
 
 - A feature checklist, [feature-status.md](feature-status.md), with the rows
   of rfortran's so the two can be compared, and a test behind every mark: an

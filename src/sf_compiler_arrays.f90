@@ -14,7 +14,16 @@ contains
               'int', 'nint', 'floor', 'ceiling', 'real', 'dble', 'float', 'sngl', &
               'len_trim', 'adjustl', 'adjustr', 'index', 'scan', 'verify', 'achar', 'char', 'iachar', &
               'ichar', 'lge', 'lgt', 'lle', 'llt', 'merge', 'aimag', 'conjg', 'cmplx', 'dimag', 'dconjg', &
-              'dcmplx')
+              'dcmplx', 'iand', 'ior', 'ieor', 'ishft', 'ishftc', 'ibits', 'ibset', 'ibclr', 'btest', &
+              'not', 'popcnt', 'poppar', 'leadz', 'trailz', 'shiftl', 'shiftr', 'shifta', 'maskl', 'maskr', &
+              'bge', 'bgt', 'ble', 'blt', 'merge_bits', 'dshiftl', 'dshiftr', 'dprod', 'fraction', 'exponent', 'scale', &
+              'set_exponent', 'nearest', 'spacing', 'rrspacing', 'hypot', 'asinh', 'acosh', 'atanh', 'erf', &
+              'erfc', 'erfc_scaled', 'gamma', 'log_gamma', 'bessel_j0', 'bessel_j1', 'bessel_y0', &
+              'bessel_y1', 'bessel_jn', 'bessel_yn', 'iabs', 'dabs', 'cabs', 'dsqrt', 'csqrt', 'dexp', 'cexp', &
+              'alog', 'dlog', 'clog', 'alog10', 'dlog10', 'dsin', 'csin', 'dcos', 'ccos', 'dtan', 'dasin', &
+              'dacos', 'datan', 'datan2', 'dsinh', 'dcosh', 'dtanh', 'amod', 'dmod', 'isign', 'dsign', 'idim', &
+              'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &
+              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits')
             is_elemental = .true.
         case default
             is_elemental = .false.

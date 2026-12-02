@@ -1575,10 +1575,11 @@ contains
     module recursive subroutine gen_call_stmt(s)
         integer, intent(in) :: s
         character(:), allocatable :: name
-        integer :: i, j, n, arg, pos, pc
-        integer :: actual(3)
-        character(len=10) :: dummies(3)
+        integer :: i, j, n, arg, pos, pc, e, asg
+        integer :: actual(5)
+        character(len=10) :: dummies(5)
         integer :: ndummy, nrequired
+        type(val_t) :: v
         name = nodes(s)%name
         if (name == 'move_alloc') then
             call gen_move_alloc(s)
@@ -1595,6 +1596,12 @@ contains
         case ('system_clock')
             dummies(1) = 'count'; dummies(2) = 'count_rate'; dummies(3) = 'count_max'
             ndummy = 3; nrequired = 0
+        case ('date_and_time')
+            dummies(1:4) = [character(10) :: 'date', 'time', 'zone', 'values']
+            ndummy = 4; nrequired = 0
+        case ('mvbits')
+            dummies = [character(10) :: 'from', 'frompos', 'len', 'to', 'topos']
+            ndummy = 5; nrequired = 5
         case default
             if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
@@ -1630,14 +1637,69 @@ contains
         case ('cpu_time')
             call set_by_call(actual(1), S_CPU_TIME, .true.)
         case ('random_seed')
-            if (any(actual /= 0)) call error('RANDOM_SEED arguments are not supported yet (they are arrays)')
-            pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_RANDOM_SEED, 0, at_line, at_col)
+            if (count(actual(1:3) /= 0) > 1) call error('RANDOM_SEED takes at most one argument')
+            if (actual(1) /= 0) then
+                call set_by_call(actual(1), S_SEED_SIZE, .false.)
+            else if (actual(2) /= 0) then
+                v = gen_array(actual(2), TY_NONE)
+                call locate(actual(2))
+                if (rank_of(actual(2)) /= 1 .or. v%ty /= TY_I4) &
+                    call error('the PUT argument of RANDOM_SEED must be a default INTEGER array of rank 1')
+                pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 0, S_SEED_PUT, 4, at_line, at_col)
+            else if (actual(3) /= 0) then
+                j = whole_int_array(actual(3), 'the GET argument of RANDOM_SEED')
+                pc = emit(OP_CALL_INTRINSIC, j, 0, 0, S_SEED_GET, 4, at_line, at_col)
+            else
+                pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_RANDOM_SEED, 0, at_line, at_col)
+            end if
+        case ('date_and_time')
+            pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_DT_NOW, 0, at_line, at_col)
+            do i = 1, 3
+                if (actual(i) == 0) cycle
+                v = temp(TY_STR)
+                pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 0, S_DT_DATE + i - 1, 0, at_line, at_col)
+                call locate(actual(i))
+                call store_char(actual(i), v)
+            end do
+            if (actual(4) /= 0) then
+                j = whole_int_array(actual(4), 'the VALUES argument of DATE_AND_TIME', .true.)
+                pc = emit(OP_CALL_INTRINSIC, j, 0, 0, S_DT_VALUES, 0, at_line, at_col)
+            end if
+        case ('mvbits')
+            ! to = $mvbits(from, frompos, len, to, topos), an elemental function
+            ! of the five arguments, assigned like any other value.
+            e = new_node(N_CALL, nodes(s)%line, nodes(s)%col)
+            nodes(e)%name = '$mvbits'
+            do i = 1, 5
+                call add_kid(e, actual(i))
+            end do
+            asg = new_node(N_ASSIGN, nodes(s)%line, nodes(s)%col)
+            nodes(asg)%a = actual(4)
+            nodes(asg)%b = e
+            call gen_assign(asg)
         case ('system_clock')
             if (actual(1) /= 0) call set_by_call(actual(1), S_CLOCK_COUNT, .false.)
             if (actual(2) /= 0) call set_by_call(actual(2), S_CLOCK_RATE, .false.)
             if (actual(3) /= 0) call set_by_call(actual(3), S_CLOCK_MAX, .false.)
         end select
     end subroutine gen_call_stmt
+
+    ! The array of a whole rank-1 INTEGER array variable n, which an
+    ! intrinsic subroutine sets: of default kind unless any_kind.
+    module integer function whole_int_array(n, what, any_kind) result(arr)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what
+        logical, intent(in), optional :: any_kind
+        integer :: id
+        call locate(n)
+        if (nodes(n)%kind /= N_NAME) call error(what//' must be a whole INTEGER array')
+        id = variable(nodes(n)%name)
+        if (syms(id)%rank /= 1 .or. .not. is_int(syms(id)%ty)) call error(what//' must be an INTEGER array of rank 1')
+        if (.not. present(any_kind) .and. syms(id)%ty /= TY_I4) call error(what//' must be of default INTEGER kind')
+        if (syms(id)%is_param) call error('cannot pass PARAMETER "'//syms(id)%name//'" as an argument that is set')
+        call check_not_intent_in(id)
+        arr = syms(id)%arr
+    end function whole_int_array
 
     ! Emit an intrinsic subroutine call that sets the variable named by node n.
     ! RANDOM_NUMBER also accepts an array, an element or a section.

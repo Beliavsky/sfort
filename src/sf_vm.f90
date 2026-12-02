@@ -59,6 +59,9 @@ module sf_vm
     complex(dp), allocatable, target :: zb(:)
     logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:), zdf(:)
 
+    ! The clock read by the last DATE_AND_TIME, for its arguments.
+    character(10) :: dt_date = '', dt_time = '', dt_zone = ''
+    integer :: dt_values(8) = 0
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
     integer(i8), parameter :: MAX8 = huge(1_i8), MIN8 = -huge(1_i8) - 1_i8
 
@@ -414,6 +417,32 @@ contains
                 else
                     call setr(d, real_func8(c, u), 8)
                 end if
+            case (OP_IBIT)
+                if (c >= BI_BTEST) then
+                    call setl(d, bit_test(c, geti(a), geti(b), k))
+                else if (c == BI_NOT .or. c == BI_POPCNT .or. c == BI_POPPAR .or. c == BI_LEADZ .or. &
+                         c == BI_TRAILZ .or. c == BI_MASKL .or. c == BI_MASKR) then
+                    call seti(d, bit_op(c, geti(a), 0_i8, k))
+                else
+                    call seti(d, bit_op(c, geti(a), geti(b), k))
+                end if
+            case (OP_IBITS)
+                call seti(d, bits_of(geti(a), geti(b), geti(c), k))
+            case (OP_ISHFTC)
+                call seti(d, circular_shift(geti(a), geti(b), geti(c), k))
+            case (OP_RMODEL)
+                select case (c)
+                case (MD_EXPONENT)
+                    call seti(d, model_exponent(getr(a), k))
+                case (MD_SCALE, MD_SET_EXPONENT)
+                    call setr(d, model_op(c, getr(a), 0.0_dp, geti(b), k), k)
+                case (MD_BESSEL_JN, MD_BESSEL_YN)
+                    call setr(d, model_op(c, getr(b), 0.0_dp, geti(a), k), k)
+                case (MD_NEAREST, MD_DIM, MD_HYPOT)
+                    call setr(d, model_op(c, getr(a), getr(b), 0_i8, k), k)
+                case default
+                    call setr(d, model_op(c, getr(a), 0.0_dp, 0_i8, k), k)
+                end select
 
             ! ---------------------------------------------------- conversions
             case (OP_CVT_I_I)
@@ -622,6 +651,29 @@ contains
             rdf(s) = .true.
         case (S_RANDOM_SEED)
             call random_seed()
+        case (S_SEED_SIZE)
+            call random_seed(size=n4)
+            ib(s) = n4
+            idf(s) = .true.
+        case (S_SEED_PUT, S_SEED_GET)
+            call seed_array(which, s)
+        case (S_DT_NOW)
+            call date_and_time(dt_date, dt_time, dt_zone, dt_values)
+        case (S_DT_DATE, S_DT_TIME, S_DT_ZONE)
+            select case (which)
+            case (S_DT_DATE); cb(s)%s = dt_date
+            case (S_DT_TIME); cb(s)%s = dt_time
+            case default; cb(s)%s = dt_zone
+            end select
+            cdf(s) = .true.
+        case (S_DT_VALUES)
+            if (.not. arrs(s)%alloc) call not_allocated(s)
+            if (arrs(s)%n < 8) call fail('the VALUES argument of DATE_AND_TIME has '//int_str(arrs(s)%n)// &
+                                         ' elements; it needs at least 8')
+            do n8 = 1, 8
+                arrs(s)%iv(n8) = dt_values(n8)
+                call mark_defined(s, n8)
+            end do
         case (S_CLOCK_COUNT, S_CLOCK_RATE, S_CLOCK_MAX)
             if (k == 4) then
                 select case (which)
@@ -643,6 +695,36 @@ contains
             call fail('internal error: unknown intrinsic subroutine')
         end select
     end subroutine call_intrinsic
+
+    ! RANDOM_SEED(PUT=) and RANDOM_SEED(GET=) with array a, of default
+    ! INTEGER, which must have at least the seed's size.
+    subroutine seed_array(which, a)
+        integer, intent(in) :: which, a
+        integer :: n
+        integer(i8) :: i
+        integer, allocatable :: seed(:)
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call random_seed(size=n)
+        if (arrs(a)%n < n) call fail('the '//merge('PUT', 'GET', which == S_SEED_PUT)//' argument of RANDOM_SEED has '// &
+                                     int_str(arrs(a)%n)//' elements; it needs at least '//int_str(int(n, i8)))
+        allocate (seed(n))
+        if (which == S_SEED_PUT) then
+            do i = 1, n
+                if (arrs(a)%ndef < arrs(a)%n) then
+                    if (.not. arrs(a)%def(i)) call fail('element '//int_str(i)//' of the PUT argument of '// &
+                                                        'RANDOM_SEED is undefined')
+                end if
+            end do
+            seed = int(arrs(a)%iv(1:n))
+            call random_seed(put=seed)
+        else
+            call random_seed(get=seed)
+            do i = 1, n
+                arrs(a)%iv(i) = seed(i)
+                call mark_defined(a, i)
+            end do
+        end if
+    end subroutine seed_array
 
     ! Output instructions other than PRINT_END, kept out of the dispatch loop.
     subroutine print_end(d)
@@ -4412,6 +4494,18 @@ contains
         case (F_COSH); r = cosh(x)
         case (F_TANH); r = tanh(x)
         case (F_AINT); r = aint(x)
+        case (F_ASINH); r = asinh(x)
+        case (F_ACOSH); r = acosh(x)
+        case (F_ATANH); r = atanh(x)
+        case (F_ERF); r = erf(x)
+        case (F_ERFC); r = erfc(x)
+        case (F_ERFC_SCALED); r = erfc_scaled(x)
+        case (F_GAMMA); r = gamma(x)
+        case (F_LOG_GAMMA); r = log_gamma(x)
+        case (F_BESSEL_J0); r = bessel_j0(x)
+        case (F_BESSEL_J1); r = bessel_j1(x)
+        case (F_BESSEL_Y0); r = bessel_y0(x)
+        case (F_BESSEL_Y1); r = bessel_y1(x)
         case default; r = anint(x)
         end select
     end function real_func4
@@ -4434,9 +4528,229 @@ contains
         case (F_COSH); r = cosh(x)
         case (F_TANH); r = tanh(x)
         case (F_AINT); r = aint(x)
+        case (F_ASINH); r = asinh(x)
+        case (F_ACOSH); r = acosh(x)
+        case (F_ATANH); r = atanh(x)
+        case (F_ERF); r = erf(x)
+        case (F_ERFC); r = erfc(x)
+        case (F_ERFC_SCALED); r = erfc_scaled(x)
+        case (F_GAMMA); r = gamma(x)
+        case (F_LOG_GAMMA); r = log_gamma(x)
+        case (F_BESSEL_J0); r = bessel_j0(x)
+        case (F_BESSEL_J1); r = bessel_j1(x)
+        case (F_BESSEL_Y0); r = bessel_y0(x)
+        case (F_BESSEL_Y1); r = bessel_y1(x)
         case default; r = anint(x)
         end select
     end function real_func8
+
+    ! OP_IBIT with an INTEGER result: the bit intrinsics on INTEGER(k) x and
+    ! y, computed in the kind's own width. Arguments out of range, which the
+    ! standard does not allow and compiled code does not check, are errors.
+    integer(i8) function bit_op(sel, x, y, k) result(r)
+        integer, intent(in) :: sel, k
+        integer(i8), intent(in) :: x, y
+        integer(i4) :: x4, y4
+        integer :: nb, n
+        nb = 8*k
+        select case (sel)
+        case (BI_ISHFT)
+            if (abs(y) > nb) call fail('the SHIFT argument of ISHFT is '//int_str(y)//', outside -'// &
+                                       int_str(int(nb, i8))//' to '//int_str(int(nb, i8)))
+        case (BI_SHIFTL, BI_SHIFTR, BI_SHIFTA)
+            if (y < 0 .or. y > nb) call fail('the SHIFT argument of '//trim(shift_name(sel))//' is '// &
+                                              int_str(y)//', outside 0 to '//int_str(int(nb, i8)))
+        case (BI_IBSET, BI_IBCLR)
+            if (y < 0 .or. y >= nb) call fail('the POS argument of '//merge('IBSET', 'IBCLR', sel == BI_IBSET)// &
+                                               ' is '//int_str(y)//', outside 0 to '//int_str(int(nb - 1, i8)))
+        case (BI_MASKL, BI_MASKR)
+            if (x < 0 .or. x > nb) call fail('the I argument of '//merge('MASKL', 'MASKR', sel == BI_MASKL)// &
+                                              ' is '//int_str(x)//', outside 0 to '//int_str(int(nb, i8)))
+        case (BI_IDIM)
+            r = 0
+            if (x > y) then
+                if (k == 4) then
+                    r = x - y
+                    if (r > MAX4) call overflow()
+                else
+                    if (y < 0 .and. x > huge(x) + y) call overflow()
+                    r = x - y
+                end if
+            end if
+            return
+        end select
+        n = int(y)
+        if (k == 4) then
+            x4 = int(x, i4)
+            y4 = 0
+            if (sel <= BI_IEOR) y4 = int(y, i4)
+            select case (sel)
+            case (BI_IAND); r = iand(x4, y4)
+            case (BI_IOR); r = ior(x4, y4)
+            case (BI_IEOR); r = ieor(x4, y4)
+            case (BI_ISHFT); r = ishft(x4, n)
+            case (BI_IBSET); r = ibset(x4, n)
+            case (BI_IBCLR); r = ibclr(x4, n)
+            case (BI_NOT); r = not(x4)
+            case (BI_POPCNT); r = popcnt(x4)
+            case (BI_POPPAR); r = poppar(x4)
+            case (BI_LEADZ); r = leadz(x4)
+            case (BI_TRAILZ); r = trailz(x4)
+            case (BI_SHIFTL); r = shiftl(x4, n)
+            case (BI_SHIFTR); r = shiftr(x4, n)
+            case (BI_SHIFTA); r = shifta(x4, n)
+            case (BI_MASKL); r = maskl(int(x), i4)
+            case default; r = maskr(int(x), i4)
+            end select
+        else
+            select case (sel)
+            case (BI_IAND); r = iand(x, y)
+            case (BI_IOR); r = ior(x, y)
+            case (BI_IEOR); r = ieor(x, y)
+            case (BI_ISHFT); r = ishft(x, n)
+            case (BI_IBSET); r = ibset(x, n)
+            case (BI_IBCLR); r = ibclr(x, n)
+            case (BI_NOT); r = not(x)
+            case (BI_POPCNT); r = popcnt(x)
+            case (BI_POPPAR); r = poppar(x)
+            case (BI_LEADZ); r = leadz(x)
+            case (BI_TRAILZ); r = trailz(x)
+            case (BI_SHIFTL); r = shiftl(x, n)
+            case (BI_SHIFTR); r = shiftr(x, n)
+            case (BI_SHIFTA); r = shifta(x, n)
+            case (BI_MASKL); r = maskl(int(x), i8)
+            case default; r = maskr(int(x), i8)
+            end select
+        end if
+    contains
+        function shift_name(s) result(t)
+            integer, intent(in) :: s
+            character(6) :: t
+            select case (s)
+            case (BI_SHIFTL); t = 'SHIFTL'
+            case (BI_SHIFTR); t = 'SHIFTR'
+            case default; t = 'SHIFTA'
+            end select
+        end function shift_name
+    end function bit_op
+
+    ! OP_IBIT with a LOGICAL result: BTEST, and the unsigned comparisons.
+    logical function bit_test(sel, x, y, k) result(r)
+        integer, intent(in) :: sel, k
+        integer(i8), intent(in) :: x, y
+        if (sel == BI_BTEST) then
+            if (y < 0 .or. y >= 8*k) call fail('the POS argument of BTEST is '//int_str(y)//', outside 0 to '// &
+                                               int_str(int(8*k - 1, i8)))
+            r = btest(x, int(y))
+            return
+        end if
+        if (k == 4) then
+            select case (sel)
+            case (BI_BGE); r = bge(int(x, i4), int(y, i4))
+            case (BI_BGT); r = bgt(int(x, i4), int(y, i4))
+            case (BI_BLE); r = ble(int(x, i4), int(y, i4))
+            case default; r = blt(int(x, i4), int(y, i4))
+            end select
+        else
+            select case (sel)
+            case (BI_BGE); r = bge(x, y)
+            case (BI_BGT); r = bgt(x, y)
+            case (BI_BLE); r = ble(x, y)
+            case default; r = blt(x, y)
+            end select
+        end if
+    end function bit_test
+
+    ! IBITS(x, pos, len) of INTEGER(kind) x; kind + 100 or + 200 when MVBITS
+    ! uses it for its FROMPOS or TOPOS.
+    integer(i8) function bits_of(x, pos, len, kind) result(r)
+        integer(i8), intent(in) :: x, pos, len
+        integer, intent(in) :: kind
+        integer :: k
+        character(:), allocatable :: what
+        k = mod(kind, 100)
+        select case (kind/100)
+        case (0); what = 'the POS and LEN arguments of IBITS'
+        case (1); what = 'the FROMPOS and LEN arguments of MVBITS'
+        case default; what = 'the TOPOS and LEN arguments of MVBITS'
+        end select
+        if (pos < 0 .or. len < 0 .or. pos + len > 8*k) &
+            call fail(what//' are '//int_str(pos)//' and '//int_str(len)// &
+                      '; they must be at least 0, with their sum at most '//int_str(int(8*k, i8)))
+        if (k == 4) then
+            r = ibits(int(x, i4), int(pos), int(len))
+        else
+            r = ibits(x, int(pos), int(len))
+        end if
+    end function bits_of
+
+    ! ISHFTC(x, shift, size) of INTEGER(k) x.
+    integer(i8) function circular_shift(x, shift, size, k) result(r)
+        integer(i8), intent(in) :: x, shift, size
+        integer, intent(in) :: k
+        if (size < 1 .or. size > 8*k) call fail('the SIZE argument of ISHFTC is '//int_str(size)// &
+                                                ', outside 1 to '//int_str(int(8*k, i8)))
+        if (abs(shift) > size) call fail('the SHIFT argument of ISHFTC is '//int_str(shift)// &
+                                         ', larger in magnitude than SIZE, '//int_str(size))
+        if (k == 4) then
+            r = ishftc(int(x, i4), int(shift), int(size))
+        else
+            r = ishftc(x, int(shift), int(size))
+        end if
+    end function circular_shift
+
+    ! EXPONENT of REAL(k) x.
+    integer(i8) function model_exponent(x, k) result(r)
+        real(dp), intent(in) :: x
+        integer, intent(in) :: k
+        if (k == 4) then
+            r = exponent(real(x, sp))
+        else
+            r = exponent(x)
+        end if
+    end function model_exponent
+
+    ! OP_RMODEL with a REAL result (see the MD_ selectors): x and y are REAL
+    ! arguments, i an INTEGER one; computed in kind k.
+    real(dp) function model_op(sel, x, y, i, k) result(r)
+        integer, intent(in) :: sel, k
+        real(dp), intent(in) :: x, y
+        integer(i8), intent(in) :: i
+        real(sp) :: x4, y4
+        if (sel == MD_NEAREST .and. y == 0) call fail('the S argument of NEAREST must not be zero')
+        if ((sel == MD_BESSEL_JN .or. sel == MD_BESSEL_YN) .and. i < 0) &
+            call fail('the N argument of '//merge('BESSEL_JN', 'BESSEL_YN', sel == MD_BESSEL_JN)// &
+                      ' is '//int_str(i)//'; it must be at least 0')
+        if (k == 4) then
+            x4 = real(x, sp)
+            y4 = real(y, sp)
+            select case (sel)
+            case (MD_FRACTION); r = fraction(x4)
+            case (MD_SCALE); r = scale(x4, int(i))
+            case (MD_SET_EXPONENT); r = set_exponent(x4, int(i))
+            case (MD_NEAREST); r = nearest(x4, y4)
+            case (MD_SPACING); r = spacing(x4)
+            case (MD_RRSPACING); r = rrspacing(x4)
+            case (MD_DIM); r = dim(x4, y4)
+            case (MD_HYPOT); r = hypot(x4, y4)
+            case (MD_BESSEL_JN); r = bessel_jn(int(i), x4)
+            case default; r = bessel_yn(int(i), x4)
+            end select
+        else
+            select case (sel)
+            case (MD_FRACTION); r = fraction(x)
+            case (MD_SCALE); r = scale(x, int(i))
+            case (MD_SET_EXPONENT); r = set_exponent(x, int(i))
+            case (MD_NEAREST); r = nearest(x, y)
+            case (MD_SPACING); r = spacing(x)
+            case (MD_RRSPACING); r = rrspacing(x)
+            case (MD_DIM); r = dim(x, y)
+            case (MD_HYPOT); r = hypot(x, y)
+            case (MD_BESSEL_JN); r = bessel_jn(int(i), x)
+            case default; r = bessel_yn(int(i), x)
+            end select
+        end if
+    end function model_op
 
     ! ------------------------------------------------------------ native procedures
     ! The body of native procedure idx (0: one that cannot be called, with

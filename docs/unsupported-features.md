@@ -132,29 +132,16 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | ❌ |  |
+| Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | 🟡 | REAL arguments; not COMPLEX |
 | Degree and half-revolution trigonometry (`SIND`, `ACOSD`, `ATAN2D`, `SINPI`, `ATAN2PI`, ...) and `ATAN(Y, X)` | Mixed | 🟡 | `ATAN(Y, X)`; not the degree and half-revolution functions |
-| `SIGN`, `DIM`, `DPROD` | F77 or earlier | 🟡 | SIGN; not DIM or DPROD |
-| `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ❌ |  |
-| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | ❌ |  |
-| `ERFC_SCALED` | F2008 | ❌ |  |
-| Specific names (`IABS`, `FLOAT`, `DSQRT`, `AMOD`, `ISIGN`, `MAX0`, ...) | F77 or earlier | 🟡 | `FLOAT`, `SNGL`, `DBLE`, `DCMPLX`, `DIMAG`, `DCONJG`; not most others |
+| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | 🟡 | Not the three-argument forms of BESSEL_JN and BESSEL_YN |
 | `OUT_OF_RANGE` | F2023 | ❌ |  |
-| Numeric inquiries (`HUGE`, `TINY`, `EPSILON`, `DIGITS`, `PRECISION`, `RANGE`, ...) | F90 | 🟡 | Not MAXEXPONENT or MINEXPONENT |
-| Floating-point model (`FRACTION`, `EXPONENT`, `SCALE`, `NEAREST`, `SPACING`, ...) | F90 | ❌ |  |
-| Bit intrinsics (`BTEST`, `IAND`, `IOR`, `IEOR`, `NOT`, `IBSET`, `IBCLR`, `IBITS`, `ISHFT`) | F90 | ❌ |  |
-| `ISHFTC` | F90 | ❌ |  |
-| `BGE`, `BGT`, `BLE`, `BLT` | F2008 | ❌ |  |
-| `POPCNT`, `POPPAR`, `LEADZ`, `TRAILZ`, `DSHIFTL`, `DSHIFTR`, `BIT_SIZE` | Mixed | 🟡 | BIT_SIZE only |
-| `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ❌ |  |
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only |
 | Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE |
 | `NORM2` | F2008 | ❌ |  |
 | `STORAGE_SIZE` | F2008 | ❌ |  |
 | `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  |
-| `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | 🟡 | RANDOM_SEED without arguments |
-| `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | 🟡 | CPU_TIME and SYSTEM_CLOCK; not DATE_AND_TIME |
 | `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ❌ |  |
 | `COMMAND_ARGUMENT_COUNT`, `GET_COMMAND`, `EXECUTE_COMMAND_LINE` | Mixed | ❌ |  |
 

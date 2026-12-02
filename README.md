@@ -266,17 +266,34 @@ Limits:
   `read (line, fmt=20) a, b` with `10 format ('n = ', i0)`. A FORMAT may come
   before or after the statements that use it, and its labels are local to
   its procedure. Hollerith constants (`5Hhello`) are not supported.
-- Intrinsics: `abs`, `mod`, `modulo`, `sign`, `min`, `max`, `sqrt`, `exp`,
-  `log`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (one or two
-  arguments), `atan2`, `sinh`, `cosh`, `tanh`, `aint`, `anint`, `int`, `nint`,
-  `floor`, `ceiling`, `real`, `dble`, `float`, `sngl`, `huge`, `tiny`,
-  `epsilon`, `digits`, `precision`, `range`, `radix`, `bit_size`, `kind`, `selected_int_kind` and
+- Numeric intrinsics: `abs`, `mod`, `modulo`, `sign`, `dim`, `dprod`, `min`,
+  `max`, `sqrt`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`,
+  `atan` (one or two arguments), `atan2`, `sinh`, `cosh`, `tanh`, `asinh`,
+  `acosh`, `atanh`, `erf`, `erfc`, `erfc_scaled`, `gamma`, `log_gamma`,
+  `hypot`, `bessel_j0`, `bessel_j1`, `bessel_jn`, `bessel_y0`, `bessel_y1`,
+  `bessel_yn`, `aint`, `anint`, `int`, `nint`, `floor`, `ceiling`, `real`,
+  `dble`, `float`, `sngl`, and the specific names of older code (`iabs`,
+  `dsqrt`, `amax1`, `idnint`, ...), each for its own argument type.
+- The floating-point model: `fraction`, `exponent`, `scale`, `set_exponent`,
+  `nearest`, `spacing`, `rrspacing`; and the inquiries `huge`, `tiny`,
+  `epsilon`, `digits`, `precision`, `range`, `radix`, `maxexponent`,
+  `minexponent`, `bit_size`, `kind`, `selected_int_kind` and
   `selected_real_kind`.
-- CALL of the intrinsic subroutines `random_number`, `random_seed` (without
-  arguments), `cpu_time` and `system_clock`, with scalar arguments given by
-  position or keyword. They call the host compiler's own routines. gfortran
-  seeds its random number generator differently on each run, so random values
-  are not reproducible, under sfort or under gfortran.
+- Bit intrinsics: `iand`, `ior`, `ieor`, `not`, `btest`, `ibset`, `ibclr`,
+  `ibits`, `ishft`, `ishftc`, `shiftl`, `shiftr`, `shifta`, `dshiftl`,
+  `dshiftr`, `maskl`, `maskr`, `merge_bits`, `popcnt`, `poppar`, `leadz`,
+  `trailz`, `bge`, `bgt`, `ble`, `blt`, and the subroutine `mvbits`, on both
+  INTEGER kinds. A shift or bit position out of range is a run-time error.
+- With constant arguments, as in `erf(0.5d0)`, gfortran computes some
+  functions while compiling, correctly rounded, where sfort calls the run-time
+  library as compiled code does for variables; the last digit can differ.
+- CALL of the intrinsic subroutines `random_number`, `random_seed` (with
+  `size=`, `put=` or `get=`), `cpu_time`, `system_clock` and
+  `date_and_time`, with arguments given by position or keyword. They call the
+  host compiler's own routines, so a seed given with `put=` produces the same
+  numbers as in gfortran. Without one, gfortran seeds its generator
+  differently on each run, so random values are not reproducible, under sfort
+  or under gfortran.
 
 ### Arrays
 

@@ -228,6 +228,15 @@ count once, as the standard requires; `OP_DO_TEST` skips a zero-trip loop; and
 `.and.` and `.or.` are compiled with short-circuit jumps, which the standard
 permits.
 
+Families of intrinsics share an opcode and choose the function with field
+`c`: `OP_RFUNC` for elemental REAL functions (F_ selectors), `OP_IBIT` for the
+bit intrinsics (BI_), and `OP_RMODEL` for the floating-point model and other
+REAL functions of two arguments (MD_). The VM computes each in the kind's own
+width with the host compiler's intrinsic, so results match gfortran's, and
+checks arguments that the standard restricts, such as a shift larger than
+the bit size. MVBITS becomes an assignment `to = $mvbits(...)` of an internal
+elemental function, so any variable, element or array can receive it.
+
 ### Speed of the dispatch loop
 
 - **Packed instructions.** The VM copies the instructions into one local array

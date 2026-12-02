@@ -110,6 +110,11 @@ module sf_bytecode
         ! the body of a native procedure: a = its number in prog%natives, or 0
         ! when it cannot be called (b = the message)
         OP_NATIVE = 270, &
+        ! INTEGER bit intrinsics on kind k: d = f(a, b), c = BI_ selector
+        ! (b unused by the one-argument ones); IBITS(a, b, c) and
+        ! ISHFTC(a, b, size c); the REAL model and other REAL functions with
+        ! two arguments (c = MD_ selector, see model_op in sf_vm)
+        OP_IBIT = 271, OP_IBITS = 272, OP_ISHFTC = 273, OP_RMODEL = 274, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -127,10 +132,32 @@ module sf_bytecode
     ! OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
                                   F_COS = 6, F_TAN = 7, F_ASIN = 8, F_ACOS = 9, F_ATAN = 10, &
-                                  F_SINH = 11, F_COSH = 12, F_TANH = 13, F_AINT = 14, F_ANINT = 15
+                                  F_SINH = 11, F_COSH = 12, F_TANH = 13, F_AINT = 14, F_ANINT = 15, &
+                                  F_ASINH = 16, F_ACOSH = 17, F_ATANH = 18, F_ERF = 19, F_ERFC = 20, &
+                                  F_ERFC_SCALED = 21, F_GAMMA = 22, F_LOG_GAMMA = 23, F_BESSEL_J0 = 24, &
+                                  F_BESSEL_J1 = 25, F_BESSEL_Y0 = 26, F_BESSEL_Y1 = 27
+    ! OP_IBIT selects a bit intrinsic with field c; those from BI_BTEST on
+    ! give LOGICAL results.
+    integer, parameter, public :: BI_IAND = 1, BI_IOR = 2, BI_IEOR = 3, BI_ISHFT = 4, BI_IBSET = 5, &
+                                  BI_IBCLR = 6, BI_NOT = 7, BI_POPCNT = 8, BI_POPPAR = 9, BI_LEADZ = 10, &
+                                  BI_TRAILZ = 11, BI_IDIM = 12, BI_SHIFTL = 13, BI_SHIFTR = 14, &
+                                  BI_SHIFTA = 15, BI_MASKL = 16, BI_MASKR = 17, &
+                                  BI_BTEST = 30, BI_BGE = 31, BI_BGT = 32, BI_BLE = 33, BI_BLT = 34
+    ! OP_RMODEL selects with field c: one REAL argument (FRACTION, SPACING,
+    ! RRSPACING; EXPONENT gives an INTEGER), a REAL and an INTEGER (SCALE,
+    ! SET_EXPONENT), two REALs (NEAREST, DIM, HYPOT), or an INTEGER order a
+    ! and a REAL b (BESSEL_JN, BESSEL_YN).
+    integer, parameter, public :: MD_FRACTION = 1, MD_EXPONENT = 2, MD_SCALE = 3, MD_SET_EXPONENT = 4, &
+                                  MD_NEAREST = 5, MD_SPACING = 6, MD_RRSPACING = 7, MD_DIM = 8, &
+                                  MD_HYPOT = 9, MD_BESSEL_JN = 10, MD_BESSEL_YN = 11
     ! OP_CALL_INTRINSIC selects an intrinsic subroutine with field c; d is the slot it sets.
+    ! RANDOM_SEED's SIZE, PUT and GET, and DATE_AND_TIME (S_DT_NOW reads the
+    ! clock once; the others give its parts) take d as a slot, or for PUT,
+    ! GET and VALUES as an array.
     integer, parameter, public :: S_RANDOM_NUMBER = 1, S_RANDOM_SEED = 2, S_CPU_TIME = 3, &
-                                  S_CLOCK_COUNT = 4, S_CLOCK_RATE = 5, S_CLOCK_MAX = 6
+                                  S_CLOCK_COUNT = 4, S_CLOCK_RATE = 5, S_CLOCK_MAX = 6, &
+                                  S_SEED_SIZE = 7, S_SEED_PUT = 8, S_SEED_GET = 9, S_DT_NOW = 10, &
+                                  S_DT_DATE = 11, S_DT_TIME = 12, S_DT_ZONE = 13, S_DT_VALUES = 14
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7

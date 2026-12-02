@@ -754,9 +754,9 @@ contains
         integer, intent(in) :: n
         type(val_t) :: v
         character(:), allocatable :: name
-        integer :: nargs, i, a, kind_node, pc, op, f, k, t, id
+        integer :: nargs, i, a, kind_node, pc, op, f, k, t, id, sel, spec_arg, spec_result
         integer :: args(16)
-        type(val_t) :: x, y
+        type(val_t) :: x, y, z, ln, tp
 
         name = nodes(n)%name
         id = lookup(name)
@@ -824,7 +824,7 @@ contains
         call locate(n)
         ! The KIND argument may also be given by position.
         select case (name)
-        case ('int', 'nint', 'floor', 'ceiling', 'real', 'aint', 'anint')
+        case ('int', 'nint', 'floor', 'ceiling', 'real', 'aint', 'anint', 'maskl', 'maskr')
             if (nargs == 2 .and. kind_node == 0) then
                 kind_node = args(2)
                 nargs = 1
@@ -835,6 +835,18 @@ contains
                 nargs = 2
             end if
         end select
+
+        ! A specific name of older code (IABS, DSQRT, AMAX1, ...): the generic
+        ! function, for arguments of the one type it accepts.
+        call specific_name(name, spec_arg, spec_result)
+        if (spec_arg /= TY_NONE) then
+            if (kind_node /= 0) call error('KIND= is not valid for '//upper(name))
+            do i = 1, nargs
+                if (arg_type(args(i)) /= spec_arg) call error_at(args(i), 'the arguments of '//upper(name)// &
+                    ' must be '//type_name(spec_arg)//', not '//type_name(arg_type(args(i))))
+            end do
+            call generic_of(name)
+        end if
 
         select case (name)
         case ('abs')
@@ -885,7 +897,13 @@ contains
             end if
 
         case ('sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', &
-              'aint', 'anint', 'atan')
+              'aint', 'anint', 'atan', 'asinh', 'acosh', 'atanh', 'erf', 'erfc', 'erfc_scaled', 'gamma', &
+              'log_gamma', 'bessel_j0', 'bessel_j1', 'bessel_y0', 'bessel_y1')
+            if (nargs >= 1) then
+                if (is_complex(arg_type(args(1))) .and. index(' asinh acosh atanh erf erfc erfc_scaled gamma '// &
+                    'log_gamma bessel_j0 bessel_j1 bessel_y0 bessel_y1 ', ' '//name//' ') > 0) &
+                    call error('COMPLEX arguments of '//upper(name)//' are not supported yet')
+            end if
             if (name == 'atan' .and. nargs == 2) then
                 v = real_pair(OP_RATAN2)
             else if (is_complex(arg_type(args(1))) .and. name /= 'log10' .and. name /= 'aint' .and. &
@@ -929,6 +947,18 @@ contains
                 case ('cosh'); f = F_COSH
                 case ('tanh'); f = F_TANH
                 case ('aint'); f = F_AINT
+                case ('asinh'); f = F_ASINH
+                case ('acosh'); f = F_ACOSH
+                case ('atanh'); f = F_ATANH
+                case ('erf'); f = F_ERF
+                case ('erfc'); f = F_ERFC
+                case ('erfc_scaled'); f = F_ERFC_SCALED
+                case ('gamma'); f = F_GAMMA
+                case ('log_gamma'); f = F_LOG_GAMMA
+                case ('bessel_j0'); f = F_BESSEL_J0
+                case ('bessel_j1'); f = F_BESSEL_J1
+                case ('bessel_y0'); f = F_BESSEL_Y0
+                case ('bessel_y1'); f = F_BESSEL_Y1
                 case default; f = F_ANINT
                 end select
                 t = x%ty
@@ -942,7 +972,6 @@ contains
             v = real_pair(OP_RATAN2)
 
         case ('mod', 'modulo', 'sign', 'dim')
-            if (name == 'dim') call error('DIM is not supported yet')
             call want_args(2)
             x = numeric_arg(1)
             y = numeric_arg(2)
@@ -955,12 +984,16 @@ contains
             x = convert(x, t)
             y = convert(y, t)
             v = temp(t)
+            sel = 0
             select case (name)
             case ('mod'); op = merge(OP_IMOD, OP_RMOD, is_int(t))
             case ('modulo'); op = merge(OP_IMODULO, OP_RMODULO, is_int(t))
+            case ('dim')
+                op = merge(OP_IBIT, OP_RMODEL, is_int(t))
+                sel = merge(BI_IDIM, MD_DIM, is_int(t))
             case default; op = merge(OP_ISIGN, OP_RSIGN, is_int(t))
             end select
-            pc = emit(op, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+            pc = emit(op, v%slot, x%slot, y%slot, sel, kind_of(t), at_line, at_col)
 
         case ('min', 'max')
             if (nargs < 2) call error(upper(name)//' requires at least two arguments')
@@ -1018,7 +1051,8 @@ contains
             if (is_complex(x%ty) .and. name == 'real' .and. kind_node == 0) k = kind_of(x%ty)
             v = convert(x, real_type(k))
 
-        case ('huge', 'tiny', 'epsilon', 'kind', 'digits', 'precision', 'range', 'radix', 'bit_size')
+        case ('huge', 'tiny', 'epsilon', 'kind', 'digits', 'precision', 'range', 'radix', 'bit_size', &
+              'maxexponent', 'minexponent')
             call want_args(1)
             t = arg_type(args(1))
             v = inquiry(name, t)
@@ -1036,12 +1070,228 @@ contains
         case ('selected_real_kind')
             v = selected_real_kind_value()
 
+        case ('iand', 'ior', 'ieor')
+            call want_args(2)
+            x = int_arg(1)
+            y = int_arg(2)
+            if (x%ty /= y%ty) call error('the arguments of '//upper(name)//' must have the same kind')
+            select case (name)
+            case ('iand'); sel = BI_IAND
+            case ('ior'); sel = BI_IOR
+            case default; sel = BI_IEOR
+            end select
+            v = temp(x%ty)
+            pc = emit(OP_IBIT, v%slot, x%slot, y%slot, sel, kind_of(x%ty), at_line, at_col)
+
+        case ('ishft', 'ibset', 'ibclr', 'shiftl', 'shiftr', 'shifta', 'btest')
+            call want_args(2)
+            x = int_arg(1)
+            y = int_arg(2)
+            select case (name)
+            case ('ishft'); sel = BI_ISHFT
+            case ('ibset'); sel = BI_IBSET
+            case ('ibclr'); sel = BI_IBCLR
+            case ('shiftl'); sel = BI_SHIFTL
+            case ('shiftr'); sel = BI_SHIFTR
+            case ('shifta'); sel = BI_SHIFTA
+            case default; sel = BI_BTEST
+            end select
+            if (sel == BI_BTEST) then
+                v = temp(TY_L)
+            else
+                v = temp(x%ty)
+            end if
+            pc = emit(OP_IBIT, v%slot, x%slot, y%slot, sel, kind_of(x%ty), at_line, at_col)
+
+        case ('bge', 'bgt', 'ble', 'blt')
+            call want_args(2)
+            x = int_arg(1)
+            y = int_arg(2)
+            if (x%ty /= y%ty) call error('the arguments of '//upper(name)//' must have the same kind')
+            select case (name)
+            case ('bge'); sel = BI_BGE
+            case ('bgt'); sel = BI_BGT
+            case ('ble'); sel = BI_BLE
+            case default; sel = BI_BLT
+            end select
+            v = temp(TY_L)
+            pc = emit(OP_IBIT, v%slot, x%slot, y%slot, sel, kind_of(x%ty), at_line, at_col)
+
+        case ('not', 'popcnt', 'poppar', 'leadz', 'trailz')
+            call want_args(1)
+            x = int_arg(1)
+            select case (name)
+            case ('not'); sel = BI_NOT
+            case ('popcnt'); sel = BI_POPCNT
+            case ('poppar'); sel = BI_POPPAR
+            case ('leadz'); sel = BI_LEADZ
+            case default; sel = BI_TRAILZ
+            end select
+            if (sel == BI_NOT) then
+                v = temp(x%ty)
+            else
+                v = temp(TY_I4)
+            end if
+            pc = emit(OP_IBIT, v%slot, x%slot, 0, sel, kind_of(x%ty), at_line, at_col)
+
+        case ('maskl', 'maskr')
+            call want_args(1)
+            k = 4
+            if (kind_node /= 0) k = supported_kind('INTEGER')
+            x = int_arg(1)
+            v = temp(int_type(k))
+            pc = emit(OP_IBIT, v%slot, x%slot, 0, merge(BI_MASKL, BI_MASKR, name == 'maskl'), k, at_line, at_col)
+
+        case ('ibits')
+            call want_args(3)
+            x = int_arg(1)
+            y = int_arg(2)
+            z = int_arg(3)
+            v = temp(x%ty)
+            pc = emit(OP_IBITS, v%slot, x%slot, y%slot, z%slot, kind_of(x%ty), at_line, at_col)
+
+        case ('ishftc')
+            if (nargs < 2 .or. nargs > 3) call error('ISHFTC requires 2 or 3 arguments')
+            x = int_arg(1)
+            y = int_arg(2)
+            if (nargs == 3) then
+                z = int_arg(3)
+            else
+                z = constant_int(int(8*kind_of(x%ty), i8), TY_I4)
+            end if
+            v = temp(x%ty)
+            pc = emit(OP_ISHFTC, v%slot, x%slot, y%slot, z%slot, kind_of(x%ty), at_line, at_col)
+
+        case ('merge_bits')
+            ! IOR(IAND(I, MASK), IAND(J, NOT(MASK)))
+            call want_args(3)
+            x = int_arg(1)
+            y = int_arg(2)
+            z = int_arg(3)
+            if (x%ty /= y%ty .or. x%ty /= z%ty) call error('the arguments of MERGE_BITS must have the same kind')
+            k = kind_of(x%ty)
+            v = temp(x%ty)
+            pc = emit(OP_IBIT, v%slot, z%slot, 0, BI_NOT, k, at_line, at_col)
+            pc = emit(OP_IBIT, v%slot, y%slot, v%slot, BI_IAND, k, at_line, at_col)
+            y = temp(x%ty)
+            pc = emit(OP_IBIT, y%slot, x%slot, z%slot, BI_IAND, k, at_line, at_col)
+            pc = emit(OP_IBIT, v%slot, v%slot, y%slot, BI_IOR, k, at_line, at_col)
+
+        case ('$mvbits')
+            ! MVBITS(from, frompos, len, to, topos) as the new value of TO:
+            ! IOR(IAND(TO, NOT(ISHFT(MASKR(LEN), TOPOS))), ISHFT(IBITS(FROM, FROMPOS, LEN), TOPOS))
+            call want_args(5)
+            x = int_arg(1)
+            y = int_arg(4)
+            if (x%ty /= y%ty) call error('the FROM and TO arguments of MVBITS must have the same kind')
+            k = kind_of(x%ty)
+            z = int_arg(2)
+            ln = int_arg(3)
+            tp = int_arg(5)
+            f = ln%slot
+            t = tp%slot
+            v = temp(x%ty)
+            ! Field k + 100 or + 200: IBITS checks FROMPOS or TOPOS, with LEN, for MVBITS.
+            pc = emit(OP_IBITS, v%slot, x%slot, z%slot, f, k + 100, at_line, at_col)
+            z = temp(x%ty)
+            pc = emit(OP_IBITS, z%slot, y%slot, t, f, k + 200, at_line, at_col)
+            pc = emit(OP_IBIT, v%slot, v%slot, t, BI_ISHFT, k, at_line, at_col)
+            pc = emit(OP_IBIT, z%slot, f, 0, BI_MASKR, k, at_line, at_col)
+            pc = emit(OP_IBIT, z%slot, z%slot, t, BI_ISHFT, k, at_line, at_col)
+            pc = emit(OP_IBIT, z%slot, z%slot, 0, BI_NOT, k, at_line, at_col)
+            pc = emit(OP_IBIT, z%slot, y%slot, z%slot, BI_IAND, k, at_line, at_col)
+            pc = emit(OP_IBIT, v%slot, v%slot, z%slot, BI_IOR, k, at_line, at_col)
+
+        case ('dshiftl', 'dshiftr')
+            ! DSHIFTL(I, J, S) = IOR(SHIFTL(I, S), SHIFTR(J, B - S)) and
+            ! DSHIFTR(I, J, S) = IOR(SHIFTL(I, B - S), SHIFTR(J, S)), B the bit size.
+            call want_args(3)
+            x = int_arg(1)
+            y = int_arg(2)
+            z = int_arg(3)
+            if (x%ty /= y%ty) call error('the I and J arguments of '//upper(name)//' must have the same kind')
+            k = kind_of(x%ty)
+            ln = temp(TY_I8)
+            tp = constant_int(int(8*k, i8), TY_I8)
+            z = convert(z, TY_I8)
+            pc = emit(OP_ISUB, ln%slot, tp%slot, z%slot, 0, 8, at_line, at_col)
+            v = temp(x%ty)
+            tp = temp(x%ty)
+            if (name == 'dshiftl') then
+                pc = emit(OP_IBIT, v%slot, x%slot, z%slot, BI_SHIFTL, k, at_line, at_col)
+                pc = emit(OP_IBIT, tp%slot, y%slot, ln%slot, BI_SHIFTR, k, at_line, at_col)
+            else
+                pc = emit(OP_IBIT, v%slot, x%slot, ln%slot, BI_SHIFTL, k, at_line, at_col)
+                pc = emit(OP_IBIT, tp%slot, y%slot, z%slot, BI_SHIFTR, k, at_line, at_col)
+            end if
+            pc = emit(OP_IBIT, v%slot, v%slot, tp%slot, BI_IOR, k, at_line, at_col)
+
+        case ('dprod')
+            ! The product of two default REALs in double precision (exact).
+            call want_args(2)
+            x = real_arg(1)
+            y = real_arg(2)
+            if (x%ty /= TY_R4 .or. y%ty /= TY_R4) call error('the arguments of DPROD must be default REAL')
+            x = convert(x, TY_R8)
+            y = convert(y, TY_R8)
+            v = temp(TY_R8)
+            pc = emit(OP_RMUL, v%slot, x%slot, y%slot, 0, 8, at_line, at_col)
+
+        case ('fraction', 'spacing', 'rrspacing', 'exponent')
+            call want_args(1)
+            x = real_arg(1)
+            select case (name)
+            case ('fraction'); sel = MD_FRACTION
+            case ('spacing'); sel = MD_SPACING
+            case ('rrspacing'); sel = MD_RRSPACING
+            case default; sel = MD_EXPONENT
+            end select
+            if (sel == MD_EXPONENT) then
+                v = temp(TY_I4)
+            else
+                v = temp(x%ty)
+            end if
+            pc = emit(OP_RMODEL, v%slot, x%slot, 0, sel, kind_of(x%ty), at_line, at_col)
+
+        case ('scale', 'set_exponent')
+            call want_args(2)
+            x = real_arg(1)
+            y = int_arg(2)
+            v = temp(x%ty)
+            pc = emit(OP_RMODEL, v%slot, x%slot, y%slot, merge(MD_SCALE, MD_SET_EXPONENT, name == 'scale'), &
+                      kind_of(x%ty), at_line, at_col)
+
+        case ('nearest')
+            call want_args(2)
+            x = real_arg(1)
+            y = real_arg(2)
+            v = temp(x%ty)
+            pc = emit(OP_RMODEL, v%slot, x%slot, y%slot, MD_NEAREST, kind_of(x%ty), at_line, at_col)
+
+        case ('hypot')
+            call want_args(2)
+            x = real_arg(1)
+            y = real_arg(2)
+            if (x%ty /= y%ty) call error('the arguments of HYPOT must have the same kind')
+            v = temp(x%ty)
+            pc = emit(OP_RMODEL, v%slot, x%slot, y%slot, MD_HYPOT, kind_of(x%ty), at_line, at_col)
+
+        case ('bessel_jn', 'bessel_yn')
+            if (nargs == 3) call error('the three-argument form of '//upper(name)//' is not supported yet')
+            call want_args(2)
+            x = int_arg(1)
+            y = real_arg(2)
+            v = temp(y%ty)
+            pc = emit(OP_RMODEL, v%slot, x%slot, y%slot, merge(MD_BESSEL_JN, MD_BESSEL_YN, name == 'bessel_jn'), &
+                      kind_of(y%ty), at_line, at_col)
+
         case default
             if (len(private_hint(name)) > 0) call error('unknown function "'//name//'"'//private_hint(name))
             if (index(STANDARD_FUNCTIONS, ' '//name//' ') > 0) &
                 call error('the intrinsic function "'//name//'" is not supported yet')
             call error('unknown function "'//name//'"; a function from a module needs a USE statement')
         end select
+        if (spec_result /= TY_NONE) v = convert(v, spec_result)
 
     contains
 
@@ -1077,6 +1327,64 @@ contains
             if (.not. is_real(r%ty)) &
                 call error('the argument of '//upper(name)//' must be REAL, not '//type_name(r%ty))
         end function real_arg
+
+        ! The argument type of specific name s and, where it differs from the
+        ! generic's, its result type (TY_NONE if s is not a specific name).
+        subroutine specific_name(s, arg, res)
+            character(*), intent(in) :: s
+            integer, intent(out) :: arg, res
+            res = TY_NONE
+            select case (s)
+            case ('iabs', 'isign', 'idim', 'max0', 'min0'); arg = TY_I4
+            case ('amax0', 'amin0'); arg = TY_I4; res = TY_R4
+            case ('alog', 'alog10', 'amod', 'amax1', 'amin1', 'ifix'); arg = TY_R4
+            case ('max1', 'min1'); arg = TY_R4; res = TY_I4
+            case ('dabs', 'dsqrt', 'dexp', 'dlog', 'dlog10', 'dsin', 'dcos', 'dtan', 'dasin', 'dacos', 'datan', &
+                  'datan2', 'dsinh', 'dcosh', 'dtanh', 'dmod', 'dsign', 'ddim', 'dmax1', 'dmin1', 'idint', &
+                  'idnint', 'dnint', 'dint'); arg = TY_R8
+            case ('cabs', 'csqrt', 'cexp', 'clog', 'csin', 'ccos'); arg = TY_C4
+            case default; arg = TY_NONE
+            end select
+        end subroutine specific_name
+
+        subroutine generic_of(s)
+            character(:), allocatable, intent(inout) :: s
+            select case (s)
+            case ('iabs', 'dabs', 'cabs'); s = 'abs'
+            case ('dsqrt', 'csqrt'); s = 'sqrt'
+            case ('dexp', 'cexp'); s = 'exp'
+            case ('alog', 'dlog', 'clog'); s = 'log'
+            case ('alog10', 'dlog10'); s = 'log10'
+            case ('dsin', 'csin'); s = 'sin'
+            case ('dcos', 'ccos'); s = 'cos'
+            case ('dtan'); s = 'tan'
+            case ('dasin'); s = 'asin'
+            case ('dacos'); s = 'acos'
+            case ('datan'); s = 'atan'
+            case ('datan2'); s = 'atan2'
+            case ('dsinh'); s = 'sinh'
+            case ('dcosh'); s = 'cosh'
+            case ('dtanh'); s = 'tanh'
+            case ('amod', 'dmod'); s = 'mod'
+            case ('isign', 'dsign'); s = 'sign'
+            case ('idim', 'ddim'); s = 'dim'
+            case ('max0', 'amax0', 'max1', 'amax1', 'dmax1'); s = 'max'
+            case ('min0', 'amin0', 'min1', 'amin1', 'dmin1'); s = 'min'
+            case ('ifix', 'idint'); s = 'int'
+            case ('idnint'); s = 'nint'
+            case ('dnint'); s = 'anint'
+            case ('dint'); s = 'aint'
+            end select
+        end subroutine generic_of
+
+        recursive function int_arg(i) result(r)
+            integer, intent(in) :: i
+            type(val_t) :: r
+            r = gen_expr(args(i))
+            call locate(n)
+            if (.not. is_int(r%ty)) &
+                call error('the arguments of '//upper(name)//' must be INTEGER, not '//type_name(r%ty))
+        end function int_arg
 
         recursive function real_pair(code) result(r)
             integer, intent(in) :: code
@@ -1374,6 +1682,13 @@ contains
             end select
         case ('radix')
             v = constant_int(2_i8, TY_I4)
+        case ('maxexponent', 'minexponent')
+            if (.not. is_real(t)) call error('the argument of '//upper(name)//' must be REAL')
+            if (name == 'maxexponent') then
+                v = constant_int(merge(int(maxexponent(1.0_sp), i8), int(maxexponent(1.0_dp), i8), t == TY_R4), TY_I4)
+            else
+                v = constant_int(merge(int(minexponent(1.0_sp), i8), int(minexponent(1.0_dp), i8), t == TY_R4), TY_I4)
+            end if
         case default
             if (.not. is_int(t)) call error('the argument of BIT_SIZE must be INTEGER')
             v = constant_int(int(8*kind_of(t), i8), int_type(kind_of(t)))

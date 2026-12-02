@@ -1705,6 +1705,12 @@ module sf_compiler
             integer, intent(in) :: s
         end subroutine gen_call_stmt
 
+        module integer function whole_int_array(n, what, any_kind) result(arr)
+            integer, intent(in) :: n
+            character(*), intent(in) :: what
+            logical, intent(in), optional :: any_kind
+        end function whole_int_array
+
         module recursive subroutine set_by_call(n, which, want_real)
             integer, intent(in) :: n, which
             logical, intent(in) :: want_real
