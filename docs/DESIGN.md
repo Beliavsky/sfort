@@ -593,7 +593,10 @@ OPTIONAL arguments, copy-in and copy-out of sections, elemental calls.
 **Wrappers.** For each procedure the compiler writes a wrapper into the
 module's text, just before `END MODULE`. A wrapper inside the module can
 call private procedures, such as the specific procedures of a public generic
-interface. Every wrapper has the same C interface,
+interface. A PUBLIC statement naming the wrappers is added before the
+module's CONTAINS: in a module whose default is PRIVATE, gfortran 16 gives
+the wrappers hidden visibility on Linux and other ELF systems, and the library
+would not export them. Every wrapper has the same C interface,
 `(void **argv, int64_t *dims)`:
 - `argv` holds the address of sfort's storage of each argument, then of the
   result; null for an absent OPTIONAL argument.

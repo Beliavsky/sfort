@@ -411,8 +411,89 @@ contains
         allocate (prog%libs(prog%nlibs))
         do k = 1, prog%nlibs
             prog%libs(k)%name = native_mods(k)%name
-            prog%libs(k)%source = native_mods(k)%head//native_mods(k)%wrappers//native_mods(k)%tail
+            prog%libs(k)%source = with_public(native_mods(k)%head, k)//native_mods(k)%wrappers//native_mods(k)%tail
         end do
+    contains
+        ! The wrappers must be PUBLIC: in a module whose default is PRIVATE,
+        ! gfortran gives private procedures hidden visibility on ELF systems,
+        ! so the library would not export them even with BIND(C). So a PUBLIC
+        ! statement naming them goes before the native module's CONTAINS
+        ! (the module's own, not that of a type definition).
+        function with_public(text, lib) result(r)
+            character(*), intent(in) :: text
+            integer, intent(in) :: lib
+            character(:), allocatable :: r, line, w1, list
+            integer :: i, j, start, at, depth
+            logical :: found
+            list = ''
+            do i = 1, prog%nnative
+                if (prog%natives(i)%lib /= lib) cycle
+                if (len(list) > 0) list = list//', '
+                list = list//prog%natives(i)%symbol
+            end do
+            r = text
+            if (len(list) == 0) return
+            ! The native module starts at its MODULE statement, the last one
+            ! naming it (the modules before it have other names).
+            start = 0
+            i = 1
+            do while (i <= len(text))
+                j = index(text(i:), new_line('a'))
+                if (j == 0) j = len(text) - i + 2
+                line = lower(trim(adjustl(text(i:i + j - 2))))
+                if (first_two(line) == 'module '//native_mods(lib)%name) start = i
+                i = i + j
+            end do
+            if (start == 0) return
+            found = .false.
+            depth = 0
+            i = start
+            do while (i <= len(text))
+                j = index(text(i:), new_line('a'))
+                if (j == 0) j = len(text) - i + 2
+                line = lower(trim(adjustl(text(i:i + j - 2))))
+                w1 = first_word(line)
+                if (w1 == 'type' .and. .not. starts_with(adjustl(line(5:)), '(')) then
+                    depth = depth + 1
+                else if (w1 == 'endtype' .or. first_two(line) == 'end type') then
+                    depth = depth - 1
+                else if (w1 == 'contains' .and. depth == 0) then
+                    at = i
+                    found = .true.
+                    exit
+                end if
+                i = i + j
+            end do
+            if (.not. found) return
+            r = text(1:at - 1)//'    public :: '//list//new_line('a')//text(at:)
+        end function with_public
+
+        function first_word(s) result(w)
+            character(*), intent(in) :: s
+            character(:), allocatable :: w
+            integer :: e
+            e = scan(s, ' ,:(!')
+            if (e == 0) then
+                w = s
+            else
+                w = s(1:e - 1)
+            end if
+        end function first_word
+
+        ! The first two words of s, separated by one blank.
+        function first_two(s) result(w)
+            character(*), intent(in) :: s
+            character(:), allocatable :: w, rest
+            w = first_word(s)
+            rest = adjustl(s(len(w) + 1:))
+            w = w//' '//first_word(trim(rest))
+        end function first_two
+
+        logical function starts_with(s, p)
+            character(*), intent(in) :: s, p
+            starts_with = len(s) >= len(p)
+            if (starts_with) starts_with = s(1:len(p)) == p
+        end function starts_with
     end subroutine finish_native
 
     ! Why procedure pid cannot be called natively, or ''.
