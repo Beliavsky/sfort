@@ -10,9 +10,13 @@ It is a fresh start that reuses lessons, and selectively code, from
 [ffort](https://github.com/Beliavsky/ffort); see ffort's
 `docs/REWRITE-ROADMAP.md` for the reasoning.
 
-**Status: an early prototype.** Supported so far: a main program with
-INTEGER, REAL, LOGICAL and CHARACTER scalars and arrays, derived types, and
-modules of procedures.
+**Status: a prototype under active development.** Supported so far: main
+programs, modules, and internal and external procedures; INTEGER, REAL,
+COMPLEX, LOGICAL and CHARACTER scalars and arrays; derived types with
+type-bound procedures, extension and polymorphism; pointers; list-directed
+and formatted input and output, on standard units and sequential formatted
+files. [What is supported](#what-is-supported) gives the details and what
+is missing.
 
 ## Build and run
 
@@ -239,8 +243,8 @@ Limits:
 - Intrinsics: `abs`, `mod`, `modulo`, `sign`, `min`, `max`, `sqrt`, `exp`,
   `log`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (one or two
   arguments), `atan2`, `sinh`, `cosh`, `tanh`, `aint`, `anint`, `int`, `nint`,
-  `floor`, `ceiling`, `real`, `dble`, `huge`, `tiny`, `epsilon`, `digits`,
-  `precision`, `range`, `radix`, `bit_size`, `kind`, `selected_int_kind` and
+  `floor`, `ceiling`, `real`, `dble`, `float`, `sngl`, `huge`, `tiny`,
+  `epsilon`, `digits`, `precision`, `range`, `radix`, `bit_size`, `kind`, `selected_int_kind` and
   `selected_real_kind`.
 - CALL of the intrinsic subroutines `random_number`, `random_seed` (without
   arguments), `cpu_time` and `system_clock`, with scalar arguments given by
@@ -497,8 +501,8 @@ one may not.
   (`real :: f`, `real, external :: f`, or its implicit type), and an
   INTERFACE block is required to call one with assumed-shape, OPTIONAL or
   ALLOCATABLE arguments, an array result or keyword arguments. Interface
-  bodies are checked against the procedure's definition, which must be in
-  the same file. `external` statements and attributes are accepted.
+  bodies are checked against the procedure's definition, which must be
+  part of the program. `external` statements and attributes are accepted.
 - Generic interfaces: `interface norm` with `module procedure` lists or
   interface bodies (for external procedures), also with the same name as
   one of its procedures, extended by a second interface block or merged
@@ -514,7 +518,8 @@ one may not.
   Fortran, the actual argument may have another rank or be an array element
   where the dummy starts (`call zero(v(6), 5)`); a dummy that needs more
   elements than the actual has is a runtime error.
-- Modules come before the program in the same file. They may contain
+- Modules come before the units that use them, earlier in the same file or
+  in an earlier file. They may contain
   constants, variables (scalars, arrays, allocatable arrays, CHARACTER and
   derived types, with initial values) and, after `contains`, functions and
   subroutines. Module variables keep their values for the whole run. A
@@ -536,8 +541,8 @@ one may not.
   which may be allocated, reallocated or deallocated by the procedure;
   `intent(out)` ones are deallocated on entry. The actual argument must be an
   ALLOCATABLE array. `call move_alloc(from, to)`.
-- Arguments are scalars or assumed-shape arrays (`x(:)`, `a(:, :)`,
-  `v(0:)`). Their type and kind must match exactly, as the standard requires.
+- Dummy arrays may also be assumed-shape (`x(:)`, `a(:, :)`, `v(0:)`). The
+  type and kind of an argument must match exactly, as the standard requires.
   Keyword arguments are allowed in calls.
 - Results are scalars, explicit-shape arrays whose bounds may use the
   arguments (`r(size(x))`), or allocatable arrays.
@@ -560,7 +565,7 @@ one may not.
   (otherwise this is reported at compile time); recursion may nest up to a
   million calls deep. A function called in an output list may not itself
   do I/O on the same unit, as in Fortran (gfortran reports "Recursive I/O not
-  allowed"). In a pure procedure (every function, and `pure` subroutines),
+  allowed"). In a `pure` or (non-impure) `elemental` procedure,
   PRINT, READ and WRITE on units, OPEN and the other file statements, STOP
   (other than ERROR STOP), assignment to an `intent(in)` argument and calls
   of impure procedures are errors.
@@ -604,8 +609,8 @@ Arrays: FORALL, nested WHERE, array shifts for `cshift` and `eoshift`, `dim`
 for `maxloc`, `minloc` and `findloc` on arrays of rank 2 or more, `pad` and
 `order` for `reshape`.
 
-Everything else is rejected with a message such as `CHARACTER declarations
-are not supported yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
+Everything else is rejected with a message such as `FORALL statements are
+not supported yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
 `selected_real_kind` never return gfortran's 1, 2, 10 or 16.
 
 ## Checked behaviour
@@ -651,8 +656,8 @@ to run variation on this machine is large):
 
 | Benchmark | sfort | ffort v0.49 |
 |---|---|---|
-| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.29 s | 2.8 s |
-| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.40 s | not run |
+| `bench/loop_mod.f90`: 2,000,000 iterations of `s = s + mod(i*j, 7)` | 0.22 s | 2.8 s |
+| `bench/loop_real.f90`: 10,000,000 iterations of a REAL(8) recurrence | 0.36 s | not run |
 | `bench/array_ops.f90`: ten passes of array arithmetic on 10^6 elements, and a 120 x 120 MATMUL | 0.48 s | not run |
 | `bench/calls.f90`: 10^6 calls of a pure function and an elemental function on 10^6 elements | 0.32 s | not run |
 
