@@ -1,10 +1,11 @@
 # sfort
 
-sfort ("self-hosted Fortran") is a Fortran interpreter written in Fortran. It
-compiles source to a typed register bytecode and runs it on a small virtual
-machine. The plan is to grow the language subset in general steps, and later
-to add a code generator so the same frontend, intermediate representation,
-runtime library and tests also serve a compiler.
+sfort ("self-hosted Fortran") is a Fortran interpreter written in
+Fortran by Claude Opus 5.5. It compiles source to a typed register
+bytecode and runs it on a small virtual machine. The plan is to grow
+the language subset in general steps, and later to add a code
+generator so the same frontend, intermediate representation, runtime
+library and tests also serve a compiler.
 
 It is a fresh start that reuses lessons, and selectively code, from
 [ffort](https://github.com/Beliavsky/ffort); see ffort's
@@ -260,7 +261,11 @@ Limits:
   and decimal (`DC`, `DP`) modes, repeat counts, nested groups, `*(...)` and
   format reversion. Output matches gfortran byte for byte. Formats are checked
   at compile time; an item whose type does not suit its edit is a runtime
-  error. FORMAT statements (labels) are not supported yet.
+  error.
+- FORMAT statements, referred to by label: `write (*, 10) n`, `print 10, x`,
+  `read (line, fmt=20) a, b` with `10 format ('n = ', i0)`. A FORMAT may come
+  before or after the statements that use it, and its labels are local to
+  its procedure. Hollerith constants (`5Hhello`) are not supported.
 - Intrinsics: `abs`, `mod`, `modulo`, `sign`, `min`, `max`, `sqrt`, `exp`,
   `log`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (one or two
   arguments), `atan2`, `sinh`, `cosh`, `tanh`, `aint`, `anint`, `int`, `nint`,
@@ -619,7 +624,7 @@ one may not.
   with the structure.
 
 Not yet: SAVE or initialized locals in recursive procedures, elemental
-subroutines with arrays of rank above 1, FORMAT statements, assigned GO TO,
+subroutines with arrays of rank above 1, assigned GO TO,
 intrinsic procedures as actual arguments, procedures passed through an
 implicit interface, dummy functions of derived type or CHARACTER with
 implicit interfaces, PASS(name), procedure pointer function results.
