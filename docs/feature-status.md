@@ -243,7 +243,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | T, TL, TR, SP, SS, S, BN, BZ, kP edit descriptors | F77 or earlier | ✅ |  | formatted_output |
 | Format reversion | F77 or earlier | ✅ |  | formatted_output |
 | DC decimal comma; RU, RD, RZ, RN, RC, RP rounding modes | F2003 | ✅ |  | feature_format_rounding |
-| FORMAT statements | F77 or earlier | ❌ | Give the format as a string | unsupported_format_stmt |
+| FORMAT statements | F77 or earlier | ✅ | Referred to by label from PRINT, WRITE and READ, before or after the reference; not Hollerith constants | format_statements, format_missing_label, format_host_label, format_hollerith |
 | Nonadvancing output | F90 | ✅ |  | nonadvancing_x |
 | Nonadvancing input | F90 | ✅ |  | nonadvancing_read, nonadvancing_read2, feature_nonadv_input |
 | Internal WRITE to a CHARACTER variable | Mixed | ✅ |  | character_internal_io |

@@ -121,7 +121,6 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| FORMAT statements | F77 or earlier | ❌ | Give the format as a string |
 | OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | Not RECL=, DELIM=, PAD=, BLANK= and other OPEN specifiers |
 | INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | 🟡 | EXIST=, OPENED=, NUMBER=, NAME=; not ACTION=, FORM= and others |
 | Unformatted stream access | F2003 | ❌ |  |

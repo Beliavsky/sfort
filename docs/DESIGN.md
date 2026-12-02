@@ -531,6 +531,14 @@ run time each output item takes the next data edit; control edits on the way
 are applied, and repeat counts, nested groups, `:` and format reversion follow
 the standard.
 
+A FORMAT statement never reaches the compiler. The parser rebuilds its text
+from the tokens (blanks outside strings do not matter in a format) and keeps
+it, with its label, until the end of the program unit. Then every PRINT,
+WRITE or READ that gave that label gets a string node holding the text, so
+the compiler sees a format given as a string. Each procedure resolves its own
+labels when it ends, so an internal procedure cannot use its host's FORMAT
+statements, as the standard says.
+
 Each number or logical value is converted by an internal WRITE of the host
 compiler, with the single data edit preceded by the sign, scale and rounding
 modes in effect, and with a variable of the item's own kind. Since sfort is

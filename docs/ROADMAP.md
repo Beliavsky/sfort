@@ -89,6 +89,8 @@ To do:
 
 ## Done outside the milestones
 
+- FORMAT statements, referred to by label from PRINT, WRITE and READ.
+
 - A feature checklist, [feature-status.md](feature-status.md), with the rows
   of rfortran's so the two can be compared, and a test behind every mark: an
   `unsupported_*` error test for each form sfort rejects. Intrinsic

@@ -30,6 +30,17 @@ module sf_parser
     ! the construct; the label that ended a labeled DO, for loops sharing it.
     integer :: block_end_label = 0, shared_end = 0
 
+    ! FORMAT statements, and the I/O statements that refer to them by label,
+    ! of the program units being parsed (a procedure's internal procedures
+    ! are above it). When a unit ends, each reference becomes an N_STR node
+    ! holding the format, so later stages see a format given as a string.
+    type :: format_t
+        integer :: label = 0, node = 0, line = 0, col = 0
+        character(:), allocatable :: text
+    end type format_t
+    type(format_t), allocatable :: fmt_defs(:), fmt_refs(:)
+    integer :: nfmt_defs = 0, nfmt_refs = 0
+
 contains
 
     integer function parse_source(src) result(root)
@@ -128,9 +139,11 @@ contains
 
     ! [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
     recursive integer function parse_function() result(f)
-        integer :: flags, base, kexpr, args, d, r, stop_at, line, col, ka, la, lf
+        integer :: flags, base, kexpr, args, d, r, stop_at, line, col, ka, la, lf, d0, r0
         character(:), allocatable :: fname, what
         logical :: is_sub, impure
+        d0 = nfmt_defs
+        r0 = nfmt_refs
         line = cur_line()
         col = cur_col()
         flags = 0
@@ -291,6 +304,7 @@ contains
             p = p + 1
         end if
         call expect_eos()
+        call resolve_formats(d0, r0)
     end function parse_function
 
     ! ---------------------------------------------------------------- tokens
@@ -372,7 +386,9 @@ contains
     ! ---------------------------------------------------------------- program
     integer function parse_program() result(root)
         character(:), allocatable :: pname, ename
-        integer :: stop_at
+        integer :: stop_at, d0, r0
+        d0 = nfmt_defs
+        r0 = nfmt_refs
         call skip_eos()
         root = new_node(N_PROGRAM, cur_line(), cur_col())
         pname = ''
@@ -403,6 +419,7 @@ contains
             p = p + 1
         end if
         call expect_eos()
+        call resolve_formats(d0, r0)
     end function parse_program
 
     ! After CONTAINS in a program or procedure: its internal procedures, up to
@@ -556,6 +573,10 @@ contains
                 end select
                 return
             end if
+            if (lbl /= 0 .and. is_word(0, 'format') .and. is_op(1, '(')) then
+                call parse_format_stmt(lbl)
+                cycle
+            end if
             s = parse_statement()
             call add_stmt(parent, s, lbl)
         end do
@@ -617,6 +638,11 @@ contains
                          EXIT_SOURCE_ERROR)
             end if
             shared_end = 0
+            if (lbl /= 0 .and. is_word(0, 'format') .and. is_op(1, '(')) then
+                if (lbl == target) call error_here('a FORMAT statement cannot end a DO loop')
+                call parse_format_stmt(lbl)
+                cycle
+            end if
             st = parse_statement()
             call add_stmt(s, st, lbl)
             if (lbl == target .or. shared_end == target) then
@@ -625,6 +651,107 @@ contains
             end if
         end do
     end subroutine parse_labeled_body
+
+    ! FORMAT (...) with label lbl, the current token being FORMAT. Its text is
+    ! rebuilt from the tokens: blanks outside strings do not matter in a
+    ! format, and the tokens keep the characters of names and numbers.
+    subroutine parse_format_stmt(lbl)
+        integer, intent(in) :: lbl
+        character(:), allocatable :: text, next_name
+        integer :: line, col
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        if (.not. is_op(0, '(')) call error_here('expected "(" after FORMAT'//found())
+        text = ''
+        do while (tk(0) /= T_EOS .and. tk(0) /= T_EOF)
+            if (tk(0) == T_STR) then
+                text = text//quoted(tx(0))
+            else
+                if (tk(0) == T_INT .and. tk(1) == T_NAME) then
+                    next_name = tx(1)
+                    if (next_name(1:1) == 'h') call error_here('Hollerith constants (nH...) in a FORMAT are not '// &
+                                                           'supported; use a quoted string')
+                end if
+                text = text//tx(0)
+            end if
+            p = p + 1
+        end do
+        if (text(len(text):len(text)) /= ')') call die(line, col, 'a FORMAT statement must end with ")"', &
+                                                        EXIT_SOURCE_ERROR)
+        call expect_eos()
+        call add_format(fmt_defs, nfmt_defs, lbl, 0, text, line, col)
+    contains
+        function quoted(s) result(q)
+            character(*), intent(in) :: s
+            character(:), allocatable :: q
+            integer :: i
+            q = "'"
+            do i = 1, len(s)
+                if (s(i:i) == "'") then
+                    q = q//"''"
+                else
+                    q = q//s(i:i)
+                end if
+            end do
+            q = q//"'"
+        end function quoted
+    end subroutine parse_format_stmt
+
+    subroutine add_format(list, n, lbl, node, text, line, col)
+        type(format_t), allocatable, intent(inout) :: list(:)
+        integer, intent(inout) :: n
+        integer, intent(in) :: lbl, node
+        character(*), intent(in) :: text
+        integer, intent(in), optional :: line, col
+        type(format_t), allocatable :: tmp(:)
+        if (.not. allocated(list)) allocate (list(16))
+        if (n == size(list)) then
+            allocate (tmp(2*n))
+            tmp(1:n) = list(1:n)
+            call move_alloc(tmp, list)
+        end if
+        n = n + 1
+        list(n)%label = lbl
+        list(n)%node = node
+        list(n)%text = text
+        if (present(line)) then
+            list(n)%line = line
+            list(n)%col = col
+        else
+            list(n)%line = cur_line()
+            list(n)%col = cur_col()
+        end if
+    end subroutine add_format
+
+    ! At the end of a program unit whose FORMAT statements and references
+    ! start after d0 and r0: give each reference its format.
+    subroutine resolve_formats(d0, r0)
+        integer, intent(in) :: d0, r0
+        integer :: i, j, k
+        logical :: found
+        do i = d0 + 1, nfmt_defs
+            do j = d0 + 1, i - 1
+                if (fmt_defs(j)%label == fmt_defs(i)%label) &
+                    call die(fmt_defs(i)%line, fmt_defs(i)%col, 'the label '//int_text(fmt_defs(i)%label)// &
+                             ' is on another FORMAT statement too', EXIT_SOURCE_ERROR)
+            end do
+        end do
+        do i = r0 + 1, nfmt_refs
+            found = .false.
+            do j = d0 + 1, nfmt_defs
+                if (fmt_defs(j)%label /= fmt_refs(i)%label) cycle
+                k = fmt_refs(i)%node
+                nodes(k)%name = fmt_defs(j)%text
+                found = .true.
+                exit
+            end do
+            if (.not. found) call die(fmt_refs(i)%line, fmt_refs(i)%col, 'no FORMAT statement has the label '// &
+                                      int_text(fmt_refs(i)%label), EXIT_SOURCE_ERROR)
+        end do
+        nfmt_defs = d0
+        nfmt_refs = r0
+    end subroutine resolve_formats
 
     subroutine text_int(text, v, ios)
         character(*), intent(in) :: text
@@ -826,10 +953,12 @@ contains
         case ('assign')
             call error_here('ASSIGN and assigned GO TO are not supported')
         case ('contains', &
-              'forall', 'format', &
+              'forall', &
               'common', 'equivalence', &
               'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
+        case ('format')
+            call error_here('a FORMAT statement needs a statement label, as in 10 format (i5)')
         case ('include')
             call error_here('INCLUDE lines are not supported yet')
         case ('enum', 'enumeration')
@@ -2263,7 +2392,7 @@ contains
     ! character literal.
     subroutine parse_format_spec(s)
         integer, intent(in) :: s
-        integer :: f
+        integer :: f, line, col
         if (is_op(0, '*')) then
             p = p + 1
         else if (tk(0) == T_STR .and. (is_op(1, ',') .or. is_op(1, ')') .or. tk(1) == T_EOS)) then
@@ -2272,8 +2401,13 @@ contains
             nodes(s)%a = f
             p = p + 1
         else if (tk(0) == T_INT .and. (is_op(1, ',') .or. is_op(1, ')') .or. tk(1) == T_EOS)) then
-            call error_here('FORMAT statements are not supported yet; give the format as a string, as in '// &
-                            'print "(f8.3)", x')
+            ! The label of a FORMAT statement, resolved when the unit ends.
+            line = cur_line()
+            col = cur_col()
+            f = new_node(N_STR, line, col)
+            nodes(f)%name = ''
+            nodes(s)%a = f
+            call add_format(fmt_refs, nfmt_refs, label_value(), f, '', line, col)
         else
             ! A format given by a CHARACTER expression, evaluated at run time.
             f = parse_expr()
