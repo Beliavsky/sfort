@@ -114,6 +114,63 @@ statements and saves the values again. Open files and pointer associations to
 arrays are not kept between lines, and a READ from standard input should not
 be used at the prompt.
 
+## Native modules
+
+A module marked with a `!$sfort native` comment is compiled by gfortran into a
+shared library, and sfort calls its procedures there instead of interpreting
+them. gfortran treats the directive as a comment, so the file stays an
+ordinary Fortran program.
+
+```fortran
+!$sfort native
+module kernels
+    implicit none
+contains
+    function poly_mean(n) result(r)
+        integer, intent(in) :: n
+        real(kind(1d0)) :: r
+        ...
+    end function poly_mean
+end module kernels
+```
+
+How it works:
+- The library is built on the first run and cached by a hash of its source,
+  in `sfort_native` under the temporary directory, or in `SFORT_CACHE` if
+  that is set. The first run takes about a second longer; later runs load
+  the cached library.
+- `SFORT_NATIVE_FC` sets the compiler (default `gfortran`) and
+  `SFORT_NATIVE_FLAGS` its options (default `-O2`).
+- The modules defined earlier in the file are compiled into the library too,
+  so the native module may use them.
+- A native procedure runs at compiled speed. For example, the
+  `scalar_poly_loop` benchmark takes 1.0 s as a native function and 7.7 s
+  interpreted.
+- Results are those of the gfortran-compiled code.
+
+What a native procedure may take, for now:
+- INTEGER, REAL, COMPLEX and LOGICAL arguments of any kind, scalar or array
+  of any rank (assumed-shape, explicit-shape or assumed-size), including
+  OPTIONAL ones.
+- A result that is a scalar of one of those types or an explicit-shape
+  array.
+- Calling a procedure whose interface is not supported (CHARACTER, derived
+  type, ALLOCATABLE or POINTER arguments, procedure arguments) is a run-time
+  error. Such procedures may still be used inside the module.
+
+Limits:
+- sfort does not check the native code itself; it checks only at each call.
+  An INTENT(IN) argument must be defined, and afterwards the other arguments
+  are defined.
+- A native module cannot have variables, since the library would keep its
+  own copy.
+- The library has its own Fortran run-time state: its own random number
+  generator and its own open units. Its output to standard output still
+  appears in order.
+- sfort parses the module's declarations but not its executable statements,
+  so those may use any feature gfortran supports.
+- Native modules are not available in the REPL yet.
+
 ## What is supported
 
 - A main program, with or without a `program` statement.
@@ -614,6 +671,8 @@ Notes on the comparison:
 - Scalar loops are interpreted, at about 4 to 9 ns per bytecode instruction.
   `ofort --fast` replaces several of these loop shapes with C code; with
   `--no-specialize`, sfort is faster than ofort on all six scalar benchmarks.
+- `python bench/compare.py --bench-dir DIR --ofort PATH` reruns this
+  comparison on any directory of programs (see `--help`).
 - sfort's results equal gfortran's without FMA contraction (`-O0`, or
   `-ffp-contract=off`). The benchmarks that use `random_number` differ from
   run to run in gfortran too.

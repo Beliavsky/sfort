@@ -18,9 +18,11 @@
 module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t
     use sf_base
     use sf_bytecode
     use sf_listfmt
+    use sf_native, only: native_call
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
@@ -179,6 +181,9 @@ module sf_vm
     type(vplan_t), allocatable :: vplans(:)
     integer :: nvplans = 0
     real(dp), allocatable :: vwork(:, :)
+
+    ! The address passed for a zero-size array argument of a native procedure.
+    real(dp), target :: empty_target(1) = 0
 
 contains
 
@@ -479,6 +484,8 @@ contains
                 call do_stop(d == 1, k, a)
             case (OP_CALL_INTRINSIC)
                 call call_intrinsic(c, d, k)
+            case (OP_NATIVE)
+                call native_op(a, b)
             case (OP_CALL)
                 ! a = entry
                 if (csp == size(call_stack)) call grow_call_stack()
@@ -4423,6 +4430,96 @@ contains
         case default; r = anint(x)
         end select
     end function real_func8
+
+    ! ------------------------------------------------------------ native procedures
+    ! The body of native procedure idx (0: one that cannot be called, with
+    ! message msg): pass the addresses of its arguments' storage, and of its
+    ! result, to its wrapper. Arguments of INTENT(IN) must be defined;
+    ! afterwards the others are.
+    subroutine native_op(idx, msg)
+        !GCC$ ATTRIBUTES NOINLINE :: native_op
+        integer, intent(in) :: idx, msg
+        type(c_ptr), allocatable :: argv(:)
+        integer(c_int64_t) :: dims(64)
+        integer :: i, j, nd, s, r
+        logical :: absent
+        if (idx == 0) call fail(prog%strings(msg)%s)
+        associate (nt => prog%natives(idx))
+            allocate (argv(size(nt%args)))
+            nd = 0
+            do i = 1, size(nt%args)
+                s = nt%args(i)%store
+                r = nt%args(i)%rank
+                absent = .false.
+                if (nt%args(i)%pres /= 0) absent = .not. lb(nt%args(i)%pres)
+                if (absent) then
+                    argv(i) = c_null_ptr
+                    dims(nd + 1:nd + r) = 0
+                    nd = nd + r
+                    cycle
+                end if
+                if (r == 0) then
+                    if (nt%args(i)%intent == 1) then
+                        if (.not. slot_defined(nt%args(i)%bank, s)) &
+                            call fail('argument "'//nt%args(i)%name//'" of native procedure "'//nt%name// &
+                                      '" is undefined')
+                    end if
+                    select case (nt%args(i)%bank)
+                    case (BANK_INT); argv(i) = c_loc(ib(s))
+                    case (BANK_REAL); argv(i) = c_loc(rb(s))
+                    case (BANK_COMPLEX); argv(i) = c_loc(zb(s))
+                    case default; argv(i) = c_loc(lb(s))
+                    end select
+                else
+                    if (.not. arrs(s)%alloc) call not_allocated(s)
+                    if (nt%args(i)%intent == 1 .and. arrs(s)%tracked) then
+                        if (arrs(s)%ndef < arrs(s)%n) &
+                            call fail('argument "'//nt%args(i)%name//'" of native procedure "'//nt%name// &
+                                      '" has undefined elements')
+                    end if
+                    do j = 1, r
+                        dims(nd + j) = arrs(s)%ext(j)
+                    end do
+                    nd = nd + r
+                    if (arrs(s)%n == 0) then
+                        argv(i) = c_loc(empty_target)
+                    else
+                        select case (arrs(s)%bank)
+                        case (BANK_INT); argv(i) = c_loc(arrs(s)%iv(1))
+                        case (BANK_REAL); argv(i) = c_loc(arrs(s)%rv(1))
+                        case (BANK_COMPLEX); argv(i) = c_loc(arrs(s)%zv(1))
+                        case default; argv(i) = c_loc(arrs(s)%lv(1))
+                        end select
+                    end if
+                end if
+            end do
+            call native_call(idx, argv, dims)
+            do i = 1, size(nt%args)
+                if (nt%args(i)%intent == 1 .or. .not. c_associated(argv(i))) cycle
+                s = nt%args(i)%store
+                if (nt%args(i)%rank == 0) then
+                    select case (nt%args(i)%bank)
+                    case (BANK_INT); idf(s) = .true.
+                    case (BANK_REAL); rdf(s) = .true.
+                    case (BANK_COMPLEX); zdf(s) = .true.
+                    case default; ldf(s) = .true.
+                    end select
+                else if (arrs(s)%tracked) then
+                    call mark_all_defined(s)
+                end if
+            end do
+        end associate
+    end subroutine native_op
+
+    logical function slot_defined(bank, s) result(ok)
+        integer, intent(in) :: bank, s
+        select case (bank)
+        case (BANK_INT); ok = idf(s)
+        case (BANK_REAL); ok = rdf(s)
+        case (BANK_COMPLEX); ok = zdf(s)
+        case default; ok = ldf(s)
+        end select
+    end function slot_defined
 
     ! ------------------------------------------------------------ vector loops
     ! Run the element loop starting at p (index slot idx, count slot cnt,

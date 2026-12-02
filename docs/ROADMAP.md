@@ -144,6 +144,19 @@ To do:
   the terminal at the prompt, `let`/`const` conveniences as in ofort,
   running and timing the buffer with other compilers (as ofort's `.timec`).
 
+## Native code (started)
+
+- Done: native modules (`!$sfort native`) compiled by gfortran into a cached
+  library, called through generated wrappers; numeric and LOGICAL scalar and
+  array arguments of any kind and rank, OPTIONAL arguments, scalar and
+  explicit-shape array results.
+- Next: CHARACTER arguments; ALLOCATABLE array arguments and results;
+  derived-type arguments and results; procedure arguments (callbacks into
+  interpreted code); native modules in the REPL.
+- Then: calling compiled libraries such as stdlib and scifort, by parsing
+  their public interfaces from source and generating wrappers for the
+  procedures whose arguments can be passed.
+
 ## Later
 
 - Derived types: allocatable components in arrays of structures, CLASS

@@ -4,7 +4,8 @@ module sf_driver
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
     use sf_parser, only: parse_source
-    use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage
+    use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
+    use sf_native, only: scan_native
     use sf_vm, only: vm_run, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -86,12 +87,24 @@ contains
         end if
         call set_source_name(path)
         call read_source(path, src)
+        call register_native(src)
         call compile_program(parse_source(src))
         if (dump) call dump_bytecode()
         if (check_only) call quit(0)
         call vm_run(1, .false.)
         call quit(0)
     end subroutine run_command_line
+
+    ! Modules marked "!$sfort native" in the source.
+    subroutine register_native(src)
+        character(*), intent(in) :: src
+        type(string_t), allocatable :: names(:), prefixes(:), bodies(:), tails(:)
+        integer :: k
+        call scan_native(src, names, prefixes, bodies, tails)
+        do k = 1, size(names)
+            call add_native_module(names(k)%s, prefixes(k)%s//bodies(k)%s, tails(k)%s)
+        end do
+    end subroutine register_native
 
     ! --dump: the bytecode, one instruction a line (for developing sfort).
     subroutine dump_bytecode()
@@ -138,6 +151,7 @@ contains
         call set_source_name('repl')
         call read_source(trim(a(1)), src)
         repl_skip_line = skip
+        call register_native(src)
         call compile_program(parse_source(src))
         call repl_storage(repl_names, repl_isarr, repl_bank, repl_id, repl_kind)
         if (trim(a(2)) /= '-') repl_restore_file = trim(a(2))

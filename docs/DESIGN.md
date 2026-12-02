@@ -550,6 +550,63 @@ end of file has been read are remembered, so that a further READ fails with
 IOSTAT 5001 as in gfortran. For IOMSG=, conversion errors take the message of
 the host's own internal READ (with the item number of the statement).
 
+## Native modules
+
+A module preceded by a `!$sfort native` comment is compiled by gfortran into a
+shared library that sfort calls.
+
+**Finding the directives.** Before parsing, `sf_native` scans the source for
+the directives. For each native module it takes the text of the modules
+defined before it (which it may use), its own text up to `END MODULE`, and
+that line.
+
+**Compiling.** The compiler compiles the module's declarations and procedure
+interfaces as usual, but not the executable statements of its procedures.
+Each procedure body becomes one `OP_NATIVE` instruction, placed after the
+code that sets up the dummies and allocates an explicit-shape result. So
+sfort's own argument passing still does all the work of a call: keyword and
+OPTIONAL arguments, copy-in and copy-out of sections, elemental calls.
+
+**Wrappers.** For each procedure the compiler writes a wrapper into the
+module's text, just before `END MODULE`. A wrapper inside the module can
+call private procedures, such as the specific procedures of a public generic
+interface. Every wrapper has the same C interface,
+`(void **argv, int64_t *dims)`:
+- `argv` holds the address of sfort's storage of each argument, then of the
+  result; null for an absent OPTIONAL argument.
+- `dims` holds the extents of the array arguments.
+
+The wrapper turns each address into a Fortran pointer of sfort's storage
+type with `c_f_pointer`. That storage type is INTEGER(8), REAL(8),
+COMPLEX(8) or default LOGICAL. The wrapper then calls the procedure with
+keyword arguments:
+- An argument of a 4-byte kind is copied into an allocatable variable of the
+  dummy's kind, and copied back unless it is INTENT(IN).
+- An absent argument becomes a disassociated pointer or an unallocated
+  variable, so the procedure sees it as absent too.
+- REAL(8), INTEGER(8), COMPLEX(8) and LOGICAL arrays are passed without
+  copying.
+
+Because every wrapper has the same interface, the VM needs no description of
+signatures and no foreign-function library: `OP_NATIVE` fills `argv` and
+`dims` from the dummies' slots and arrays and calls the wrapper.
+
+**Checks at the call.** INTENT(IN) arguments must be defined, which for an
+array means completely defined. After the call, the other arguments and the
+result are marked defined.
+
+**Building and loading.** The library source is hashed together with the
+compile command, and the library is built into a cache directory on first
+use. It is compiled to a temporary name and then renamed, so an interrupted
+or concurrent build leaves no partial library. `sf_dl.c` loads it with
+`LoadLibrary` or `dlopen`; this is sfort's only C code. If gfortran fails,
+sfort shows its messages and the path of the source it wrote.
+
+**Run-time state.** sfort links the gfortran run-time library statically, so a
+native library has its own copy, with its own units and random number state.
+To keep output in order, sfort flushes standard output before each native
+call, and each wrapper flushes unit 6 before returning.
+
 ## The REPL
 
 The compiler stops the process at the first error and keeps global tables, so

@@ -34,7 +34,7 @@ module sf_compiler
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program, implicit_typing, repl_skip_line, repl_storage
+    public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
 
     ! Implicit typing is off unless --implicit-typing is given: every scope
     ! starts as if it said IMPLICIT NONE.
@@ -381,6 +381,16 @@ module sf_compiler
     ! the main program.
     integer :: repl_skip_line = 0, main_scope = 0
 
+    ! Native modules (see sf_native): the name of each, the source text of
+    ! its library around the wrappers (the modules before it and its own text;
+    ! its END MODULE line), and the wrappers written so far. native_cur is the
+    ! library of the module whose procedures are being compiled, or 0.
+    type :: native_mod_t
+        character(:), allocatable :: name, head, tail, wrappers
+    end type native_mod_t
+    type(native_mod_t), allocatable :: native_mods(:)
+    integer :: native_cur = 0
+
     ! While set, an assignment to a CLASS(*) entity stores the value itself.
     logical :: raw_any = .false.
     ! Calls through procedure dummies and pointers: the interface of each
@@ -488,6 +498,7 @@ contains
         call check_finals()
         call build_dispatch()
         call build_ptabs()
+        call finish_native()
     end subroutine compile_program
 
     ! REPL: the storage to keep from one step to the next, after compiling: the
@@ -717,7 +728,9 @@ contains
                 if (nodes(kid(m, i))%kind /= N_FUNCTION) cycle
                 cur_scope = sc
                 unit_scope = sc
+                native_cur = native_index(nodes(m)%name)
                 call compile_function(find_proc(kid(m, i)))
+                native_cur = 0
             end do
             cur_scope = sc
             unit_scope = sc
@@ -785,9 +798,261 @@ contains
             call declare_function(kid(m, i), sc)
         end do
         call resolve_access(m, sc, first_fn - 1, default_private)
+        if (native_index(nodes(m)%name) > 0) call check_native_module(m, sc)
         cur_scope = sc
         unit_scope = sc
     end subroutine compile_module
+
+    ! ------------------------------------------------------------ native modules
+    ! Called before compiling: module name is native, with the text of its
+    ! library before and after the wrappers.
+    subroutine add_native_module(name, head, tail)
+        character(*), intent(in) :: name, head, tail
+        type(native_mod_t), allocatable :: tmp(:)
+        integer :: n
+        if (.not. allocated(native_mods)) allocate (native_mods(0))
+        n = size(native_mods)
+        allocate (tmp(n + 1))
+        tmp(1:n) = native_mods
+        tmp(n + 1)%name = name
+        tmp(n + 1)%head = head
+        tmp(n + 1)%tail = tail
+        tmp(n + 1)%wrappers = ''
+        call move_alloc(tmp, native_mods)
+    end subroutine add_native_module
+
+    integer function native_index(name) result(k)
+        character(*), intent(in) :: name
+        if (allocated(native_mods)) then
+            do k = 1, size(native_mods)
+                if (native_mods(k)%name == name) return
+            end do
+        end if
+        k = 0
+    end function native_index
+
+    ! A native module may not have variables: the library would have its own.
+    subroutine check_native_module(m, sc)
+        integer, intent(in) :: m, sc
+        integer :: id
+        do id = 1, nsyms
+            if (syms(id)%scope /= sc) cycle
+            if (syms(id)%is_param .or. syms(id)%is_type .or. syms(id)%proc > 0 .or. syms(id)%gen > 0) cycle
+            if (syms(id)%slot == 0 .and. syms(id)%arr == 0) cycle
+            if (syms(id)%name(1:1) == '$') cycle
+            call error_at(m, 'native module "'//nodes(m)%name//'" cannot have variables, such as "'// &
+                          syms(id)%name//'" (its library would keep its own copy)')
+        end do
+    end subroutine check_native_module
+
+    ! The libraries' sources, once every procedure has its wrapper.
+    subroutine finish_native()
+        integer :: k
+        if (.not. allocated(native_mods)) return
+        prog%nlibs = size(native_mods)
+        allocate (prog%libs(prog%nlibs))
+        do k = 1, prog%nlibs
+            prog%libs(k)%name = native_mods(k)%name
+            prog%libs(k)%source = native_mods(k)%head//native_mods(k)%wrappers//native_mods(k)%tail
+        end do
+    end subroutine finish_native
+
+    ! Why procedure pid cannot be called natively, or ''.
+    function native_unsupported(pid) result(why)
+        integer, intent(in) :: pid
+        character(:), allocatable :: why
+        integer :: i
+        why = ''
+        do i = 1, procs(pid)%ono
+            if (procs(pid)%odt(i) /= 0) then
+                why = 'argument "'//procs(pid)%oname(i)%s//'" is of derived type'
+                return
+            end if
+        end do
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%dproc(i) > 0) then
+                why = 'argument "'//procs(pid)%dname(i)%s//'" is a procedure'
+            else if (procs(pid)%dptr_dt(i) > 0 .or. procs(pid)%dany(i) .or. procs(pid)%dty(i) == TY_DT) then
+                why = 'argument "'//procs(pid)%dname(i)%s//'" is of derived type'
+            else if (procs(pid)%dty(i) == TY_STR) then
+                why = 'argument "'//procs(pid)%dname(i)%s//'" is CHARACTER'
+            else if (procs(pid)%dalloc(i)) then
+                why = 'argument "'//procs(pid)%dname(i)%s//'" is ALLOCATABLE'
+            else if (procs(pid)%dpointer(i)) then
+                why = 'argument "'//procs(pid)%dname(i)%s//'" is a POINTER'
+            end if
+            if (len(why) > 0) return
+        end do
+        if (procs(pid)%is_sub) return
+        if (procs(pid)%rty == TY_STR) then
+            why = 'its result is CHARACTER'
+        else if (procs(pid)%rty == TY_DT) then
+            why = 'its result is of derived type'
+        else if (procs(pid)%ralloc .or. (procs(pid)%rrank > 0 .and. procs(pid)%rshape == 0)) then
+            why = 'its result is an ALLOCATABLE or POINTER array'
+        end if
+    end function native_unsupported
+
+    ! The body of procedure pid of native module lib: a call of its wrapper,
+    ! which is added to the library's source.
+    subroutine gen_native(pid, lib)
+        integer, intent(in) :: pid, lib
+        character(:), allocatable :: why, name
+        type(native_t) :: nt
+        type(native_t), allocatable :: tmp(:)
+        integer :: i, n, pc, msg
+        name = procs(pid)%name
+        why = native_unsupported(pid)
+        if (len(why) > 0) then
+            msg = new_string('native procedure "'//name//'" cannot be called from sfort: '//why// &
+                             ' (not supported yet)')
+            pc = emit(OP_NATIVE, 0, 0, msg, 0, 0, at_line, at_col)
+            return
+        end if
+        nt%name = name
+        nt%symbol = 'sfort_w_'//name
+        nt%lib = lib
+        n = procs(pid)%nd
+        if (.not. procs(pid)%is_sub) n = n + 1
+        allocate (nt%args(n))
+        do i = 1, procs(pid)%nd
+            nt%args(i)%name = procs(pid)%dname(i)%s
+            nt%args(i)%bank = bank_of(procs(pid)%dty(i))
+            nt%args(i)%store = procs(pid)%dstore(i)
+            nt%args(i)%rank = procs(pid)%drank(i)
+            if (procs(pid)%dopt(i)) nt%args(i)%pres = procs(pid)%dpres(i)
+            select case (procs(pid)%dintent(i))
+            case (INTENT_IN); nt%args(i)%intent = 1
+            case (INTENT_OUT); nt%args(i)%intent = 2
+            case default; nt%args(i)%intent = 3
+            end select
+        end do
+        if (.not. procs(pid)%is_sub) then
+            nt%args(n)%name = procs(pid)%rname
+            nt%args(n)%bank = bank_of(procs(pid)%rty)
+            nt%args(n)%store = procs(pid)%rstore
+            nt%args(n)%rank = procs(pid)%rrank
+            nt%args(n)%intent = 2
+        end if
+        if (.not. allocated(prog%natives)) allocate (prog%natives(0))
+        allocate (tmp(prog%nnative + 1))
+        tmp(1:prog%nnative) = prog%natives(1:prog%nnative)
+        tmp(prog%nnative + 1) = nt
+        call move_alloc(tmp, prog%natives)
+        prog%nnative = prog%nnative + 1
+        pc = emit(OP_NATIVE, 0, prog%nnative, 0, 0, 0, at_line, at_col)
+        native_mods(lib)%wrappers = native_mods(lib)%wrappers//native_wrapper(pid)
+    end subroutine gen_native
+
+    ! The wrapper of procedure pid: a BIND(C) subroutine taking the addresses
+    ! of sfort's storage of the arguments and result (8-byte INTEGER, REAL and
+    ! COMPLEX, default LOGICAL) and the extents of the arrays, converting to
+    ! and from the dummies' kinds where they differ. An absent OPTIONAL
+    ! argument has a null address, which gives a disassociated pointer or an
+    ! unallocated variable, so it is absent in the call too.
+    function native_wrapper(pid) result(w)
+        integer, intent(in) :: pid
+        character(:), allocatable :: w, call_args, decl, setup, back, p, v, shp, name, nl
+        integer :: i, n, r, o, ty, intent
+        logical :: conv, is_result
+        nl = new_line('a')
+        name = procs(pid)%name
+        decl = ''
+        setup = ''
+        back = ''
+        call_args = ''
+        n = procs(pid)%nd
+        if (.not. procs(pid)%is_sub) n = n + 1
+        o = 1
+        do i = 1, n
+            is_result = i > procs(pid)%nd
+            if (is_result) then
+                ty = procs(pid)%rty
+                r = procs(pid)%rrank
+                intent = INTENT_OUT
+            else
+                ty = procs(pid)%dty(i)
+                r = procs(pid)%drank(i)
+                intent = procs(pid)%dintent(i)
+            end if
+            p = 'sf_p'//istr(i)
+            v = 'sf_v'//istr(i)
+            conv = (ty == TY_I4 .or. ty == TY_R4 .or. ty == TY_C4) .and. .not. is_result
+            shp = ''
+            if (r > 0) shp = '('//repeat(':,', r - 1)//':)'
+            decl = decl//'        '//storage_type(ty)//', pointer :: '//p//shp//nl
+            if (conv) decl = decl//'        '//exact_type(ty)//', allocatable :: '//v//shp//nl
+            setup = setup//'        nullify ('//p//')'//nl
+            setup = setup//'        if (sf_assoc(sf_argv('//istr(i)//'))) then'//nl
+            if (r > 0) then
+                setup = setup//'            call sf_cfp(sf_argv('//istr(i)//'), '//p//', sf_dims('//istr(o)//':'// &
+                        istr(o + r - 1)//'))'//nl
+                o = o + r
+            else
+                setup = setup//'            call sf_cfp(sf_argv('//istr(i)//'), '//p//')'//nl
+            end if
+            if (conv) setup = setup//'            '//v//' = '//convert_to(ty, p)//nl
+            setup = setup//'        end if'//nl
+            if (is_result) cycle
+            if (len(call_args) > 0) call_args = call_args//', &'//nl//'            '
+            if (conv) then
+                call_args = call_args//procs(pid)%dname(i)%s//'='//v
+                if (intent /= INTENT_IN) back = back//'        if (allocated('//v//')) '//p//' = '//v//nl
+            else
+                call_args = call_args//procs(pid)%dname(i)%s//'='//p
+            end if
+        end do
+        w = '    subroutine sfort_w_'//name//'(sf_argv, sf_dims) bind(c, name="sfort_w_'//name//'")'//nl// &
+            '        use, intrinsic :: iso_c_binding, only: sf_cptr => c_ptr, sf_i64 => c_int64_t, '// &
+            'sf_cfp => c_f_pointer, sf_assoc => c_associated'//nl// &
+            '        type(sf_cptr), intent(in) :: sf_argv(*)'//nl// &
+            '        integer(sf_i64), intent(in) :: sf_dims(*)'//nl//decl//setup
+        if (procs(pid)%is_sub) then
+            w = w//'        call '//name//'('//call_args//')'//nl
+        else
+            w = w//'        sf_p'//istr(n)//' = '//name//'('//call_args//')'//nl
+        end if
+        w = w//back//'        flush (6)'//nl//'    end subroutine sfort_w_'//name//nl
+    contains
+        function istr(k) result(t)
+            integer, intent(in) :: k
+            character(:), allocatable :: t
+            t = int_str(int(k, i8))
+        end function istr
+    end function native_wrapper
+
+    function storage_type(ty) result(t)
+        integer, intent(in) :: ty
+        character(:), allocatable :: t
+        select case (ty)
+        case (TY_I4, TY_I8); t = 'integer(8)'
+        case (TY_R4, TY_R8); t = 'real(8)'
+        case (TY_C4, TY_C8); t = 'complex(8)'
+        case default; t = 'logical'
+        end select
+    end function storage_type
+
+    function exact_type(ty) result(t)
+        integer, intent(in) :: ty
+        character(:), allocatable :: t
+        select case (ty)
+        case (TY_I4); t = 'integer(4)'
+        case (TY_R4); t = 'real(4)'
+        case default; t = 'complex(4)'
+        end select
+    end function exact_type
+
+    function convert_to(ty, x) result(t)
+        integer, intent(in) :: ty
+        character(*), intent(in) :: x
+        character(:), allocatable :: t
+        select case (ty)
+        case (TY_I4); t = 'int('//x//', 4)'
+        case (TY_R4); t = 'real('//x//', 4)'
+        case default; t = 'cmplx('//x//', kind=4)'
+        end select
+    end function convert_to
+
 
     ! Apply the PUBLIC and PRIVATE statements among the first nspec
     ! statements of module m to the entities of its scope sc.
@@ -2166,9 +2431,12 @@ contains
 
     recursive subroutine compile_function(pid)
         integer, intent(in) :: pid
-        integer :: f, i, j, k, s, sc, id, pc, ty, jf
+        integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat
         logical :: in_spec
         f = procs(pid)%node
+        ! A procedure of a native module: its body is a call of the library.
+        nat = native_cur
+        native_cur = 0
         cur_proc = pid
         call begin_labels()
         procs(pid)%entry = prog%nc + 1
@@ -2347,6 +2615,7 @@ contains
             case (N_CONTAINS)
                 exit
             case default
+                if (nat > 0) exit
                 if (in_spec) then
                     call declare_internals(f, sc)
                     call allocate_result(pid)
@@ -2355,7 +2624,11 @@ contains
                 call gen_stmt(s)
             end select
         end do
-        if (in_spec) then
+        if (nat > 0) then
+            call locate(f)
+            call allocate_result(pid)
+            call gen_native(pid, nat)
+        else if (in_spec) then
             call declare_internals(f, sc)
             call allocate_result(pid)
         end if
@@ -2363,7 +2636,7 @@ contains
         call emit_return()
         if (procs(pid)%recursive) call close_frame(pid)
         call resolve_labels()
-        call compile_internals(f)
+        if (nat == 0) call compile_internals(f)
         cur_proc = 0
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope

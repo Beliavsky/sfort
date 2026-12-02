@@ -16,7 +16,7 @@ module sf_bytecode
     use sf_format, only: format_t
     implicit none
     private
-    public :: frame_t, new_frame, dtab_t, int_list_t
+    public :: frame_t, new_frame, dtab_t, int_list_t, native_arg_t, native_t, native_lib_t
     public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
               new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
               BANK_CHAR, BANK_COMPLEX, MAX_RANK
@@ -107,6 +107,9 @@ module sf_bytecode
         ! a call through a procedure dummy or pointer: a = the slot with the
         ! procedure's number, b = the table of the interface, c = message
         OP_CALLP = 269, &
+        ! the body of a native procedure: a = its number in prog%natives, or 0
+        ! when it cannot be called (b = the message)
+        OP_NATIVE = 270, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -183,6 +186,26 @@ module sf_bytecode
         character(:), allocatable :: what
     end type dtab_t
 
+    ! A procedure of a native module, compiled by gfortran into a library and
+    ! called through a wrapper "symbol" that takes an array of addresses (the
+    ! storage of each dummy argument, then of the result) and an array of the
+    ! extents of the array arguments. For each argument: its bank, its slot
+    ! or array number, rank, presence slot (OPTIONAL) or 0, and intent (1 in,
+    ! 2 out, 3 in out or none).
+    type :: native_arg_t
+        character(:), allocatable :: name
+        integer :: bank = 0, store = 0, rank = 0, pres = 0, intent = 3
+    end type native_arg_t
+    type :: native_t
+        character(:), allocatable :: name, symbol
+        integer :: lib = 0
+        type(native_arg_t), allocatable :: args(:)
+    end type native_t
+    ! A library: the name of its native module and its complete source.
+    type :: native_lib_t
+        character(:), allocatable :: name, source
+    end type native_lib_t
+
     type :: program_t
         integer :: nc = 0
         integer, allocatable :: op(:), d(:), a(:), b(:), c(:), k(:), line(:), col(:)
@@ -224,6 +247,11 @@ module sf_bytecode
         type(int_list_t), allocatable :: hier(:)
         ! The root type of each type, and the object count slot of each root.
         integer, allocatable :: type_root(:), root_count(:)
+        ! Native procedures and the libraries holding them.
+        type(native_t), allocatable :: natives(:)
+        integer :: nnative = 0
+        type(native_lib_t), allocatable :: libs(:)
+        integer :: nlibs = 0
     end type program_t
 
     type(program_t), target :: prog
