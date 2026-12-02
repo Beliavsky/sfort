@@ -1960,13 +1960,20 @@ contains
     subroutine fill(a, s)
         integer, intent(in) :: a, s
         integer(i8) :: n
+        type(string_t) :: v
         if (.not. arrs(a)%alloc) call not_allocated(a)
         n = arrs(a)%n
         select case (arrs(a)%bank)
         case (BANK_INT); if (n > 0) arrs(a)%iv(1:n) = geti(s)
         case (BANK_REAL); if (n > 0) arrs(a)%rv(1:n) = getr(s)
         case (BANK_COMPLEX); if (n > 0) arrs(a)%zv(1:n) = getz(s)
-        case (BANK_CHAR); if (n > 0) arrs(a)%sv(1:n) = string_t(fit(getc(s), arrs(a)%clen))
+        case (BANK_CHAR)
+            ! Built in a variable first: gfortran 14 has an internal compiler
+            ! error on the constructor assigned straight to the section.
+            if (n > 0) then
+                v%s = fit(getc(s), arrs(a)%clen)
+                arrs(a)%sv(1:n) = v
+            end if
         case default; if (n > 0) arrs(a)%lv(1:n) = getl(s)
         end select
         call mark_all_defined(a)
