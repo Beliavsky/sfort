@@ -1,0 +1,1381 @@
+! SPDX-License-Identifier: MIT
+! Part of the compiler (see sf_compiler.f90): intrinsics.
+submodule (sf_compiler) sf_compiler_intrinsics
+    implicit none
+
+contains
+
+    ! ------------------------------------------------------------ arrays: intrinsics
+    ! Array intrinsics whose result is a scalar.
+    module recursive function gen_array_intrinsic_scalar(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        integer :: actual(6), pc, id, first, h, hdt
+        type(val_t) :: bi, one, x, y
+        character(:), allocatable :: name
+        name = nodes(n)%name
+        call array_args(n, actual)
+        call locate(n)
+        select case (name)
+        case ('size', 'lbound', 'ubound')
+            if (actual(3) /= 0) call error('KIND= is not supported yet for '//upper(name))
+            if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
+            v = array_inquiry(name, actual(1), actual(2))
+        case ('allocated')
+            h = dt_handle(actual(1), hdt)
+            if (is_any_node(actual(1))) h = actual(1)
+            if (h /= 0) then
+                ! A CLASS allocatable: its handle is not 0.
+                x = gen_expr(h)
+                call locate(n)
+                y = constant_int(0_i8, x%ty)
+                v = temp(TY_L)
+                pc = emit(OP_INE, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                return
+            end if
+            if (nodes(actual(1))%kind /= N_NAME) call error('the argument of ALLOCATED must be the name of an array')
+            id = lookup(nodes(actual(1))%name)
+            if (id == 0) call error('"'//nodes(actual(1))%name//'" is not declared')
+            if (syms(id)%rank == 0 .and. syms(id)%cdeferred) then
+                v = temp(TY_L)
+                pc = emit(OP_CDEFINED, v%slot, syms(id)%slot, 0, 0, 0, at_line, at_col)
+                return
+            end if
+            if (.not. syms(id)%is_alloc) call error('"'//nodes(actual(1))%name//'" is not an ALLOCATABLE array')
+            if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
+            v = temp(TY_L)
+            pc = emit(OP_ALLOCATED, v%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        case ('sum', 'product', 'maxval', 'minval')
+            if (actual(2) /= 0) call check_dim_one(actual(2))
+            v = gen_reduction(name, actual(1), actual(3))
+        case ('count', 'any', 'all')
+            if (actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
+            if (actual(2) /= 0) call check_dim_one(actual(2))
+            v = gen_reduction(name, actual(1), 0)
+        case ('maxloc', 'minloc', 'findloc')
+            if (name == 'findloc') then
+                if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
+                call check_dim_one(actual(3))
+                call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
+            else
+                if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
+                call check_dim_one(actual(2))
+                call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
+            end if
+            call locate(n)
+            v = temp(TY_I4)
+            one = constant_int(1_i8, TY_I4)
+            pc = emit(OP_IADD, v%slot, bi%slot, one%slot, 0, 4, at_line, at_col)
+        case default
+            v = gen_dot_product(actual(1), actual(2))
+        end select
+    contains
+        subroutine check_dim_one(dnode)
+            integer, intent(in) :: dnode
+            integer(i8) :: dv
+            dv = const_int(dnode)
+            call locate(n)
+            if (dv /= 1) call error('DIM='//int_str(dv)//' is out of range for an array of rank 1')
+        end subroutine check_dim_one
+    end function gen_array_intrinsic_scalar
+
+    ! SIZE, LBOUND or UBOUND, with an optional DIM. For an explicit-shape
+    ! array the answer is a constant when DIM is absent or constant.
+    module recursive function array_inquiry(name, arg, dnode) result(v)
+        character(*), intent(in) :: name
+        integer, intent(in) :: arg, dnode
+        type(val_t) :: v, dv, av
+        integer :: id, a, pc, ds, dm, r
+        integer(i8) :: value, lo, ext
+        logical :: static
+        if (nodes(arg)%kind == N_NAME) then
+            id = named(arg)
+            if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
+            a = syms(id)%arr
+            static = prog%arrays(a)%is_static
+        else
+            av = gen_array(arg, TY_NONE)
+            a = av%slot
+            static = .false.
+        end if
+        call locate(arg)
+        r = prog%arrays(a)%rank
+        if (static .and. (dnode == 0 .or. const_mode)) then
+            if (dnode == 0) then
+                value = product(prog%arrays(a)%ext(1:r))
+            else
+                value = const_int(dnode)
+                call locate(arg)
+                if (value < 1 .or. value > r) &
+                    call error('DIM='//int_str(value)//' is out of range for an array of rank '//int_str(int(r, i8)))
+                dm = int(value)
+                lo = prog%arrays(a)%lo(dm)
+                ext = prog%arrays(a)%ext(dm)
+                select case (name)
+                case ('size'); value = ext
+                case ('lbound'); value = merge(1_i8, lo, ext == 0)
+                case default; value = merge(0_i8, lo + ext - 1, ext == 0)
+                end select
+            end if
+            if (value > 2147483647_i8 .or. value < -2147483648_i8) &
+                call error('the result of '//upper(name)//' does not fit in INTEGER(4)')
+            v = constant_int(value, TY_I4)
+            return
+        end if
+        ds = 0
+        if (dnode /= 0) then
+            dv = gen_expr(dnode)
+            if (.not. is_int(dv%ty)) call error_at(dnode, 'DIM must be INTEGER')
+            ds = dv%slot
+        end if
+        call locate(arg)
+        v = temp(TY_I4)
+        select case (name)
+        case ('size'); pc = emit(OP_SIZE, v%slot, a, ds, 0, 0, at_line, at_col)
+        case ('lbound'); pc = emit(OP_LBOUND, v%slot, a, ds, 0, 0, at_line, at_col)
+        case default; pc = emit(OP_UBOUND, v%slot, a, ds, 0, 0, at_line, at_col)
+        end select
+    end function array_inquiry
+
+    ! SUM, PRODUCT, MAXVAL, MINVAL (optionally with MASK), COUNT, ANY or ALL
+    ! of a whole array expression, as an element loop with an accumulator.
+    module recursive function gen_reduction(name, src, mask) result(acc)
+        character(*), intent(in) :: name
+        integer, intent(in) :: src, mask
+        type(val_t) :: acc
+        integer :: lid, base, init, jskip, j, pc, first, saved_loop, saved_idx
+        type(loop_t) :: lp
+        type(val_t) :: e, m, c, z, one
+        call locate(src)
+        if (rank_of(src) == 0) call error('the argument of '//upper(name)//' must be an array')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(src, lid)
+        if (mask /= 0) then
+            if (rank_of(mask) > 0 .and. rank_of(mask) /= rank_of(src)) &
+                call error_at(mask, 'the MASK argument of '//upper(name)//' must conform to its ARRAY argument')
+            call prepare(mask, lid)
+        end if
+        call locate(src)
+        call emit_conforms(base)
+        first = leaves(base + 1)
+        init = emit(OP_NOP, 0, 0, 0, 0, 0, at_line, at_col)
+        call loop_open(first, lid, lp)
+        jskip = 0
+        if (mask /= 0) then
+            m = gen_expr(mask)
+            if (m%ty /= TY_L) call error_at(mask, 'the MASK argument of '//upper(name)//' must be LOGICAL')
+            jskip = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        end if
+        e = gen_expr(src)
+        call locate(src)
+        select case (name)
+        case ('sum', 'product')
+            if (.not. is_numeric(e%ty)) &
+                call error('the argument of '//upper(name)//' must be numeric, not '//type_name(e%ty))
+            acc = temp(e%ty)
+            pc = emit(arith_code(merge(OP_ADD, OP_MUL, name == 'sum'), e%ty), acc%slot, acc%slot, e%slot, 0, &
+                      kind_of(e%ty), at_line, at_col)
+            if (is_int(e%ty)) then
+                z = constant_int(merge(0_i8, 1_i8, name == 'sum'), e%ty)
+            else
+                z = constant_real(merge(0.0_dp, 1.0_dp, name == 'sum'), e%ty)
+            end if
+        case ('maxval', 'minval')
+            if (.not. is_numeric(e%ty) .or. is_complex(e%ty)) &
+                call error('the argument of '//upper(name)//' must be INTEGER or REAL, not '//type_name(e%ty))
+            acc = temp(e%ty)
+            c = temp(TY_L)
+            pc = emit(compare_op(merge(OP_GT, OP_LT, name == 'maxval'), is_int(e%ty)), c%slot, e%slot, acc%slot, 0, 0, &
+                      at_line, at_col)
+            j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(mov_op(e%ty), acc%slot, e%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(j, prog%nc + 1)
+            z = extreme(e%ty, name == 'maxval')
+        case ('count')
+            if (e%ty /= TY_L) call error('the argument of COUNT must be LOGICAL, not '//type_name(e%ty))
+            acc = temp(TY_I4)
+            one = constant_int(1_i8, TY_I4)
+            j = emit(OP_JMPF, 0, e%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_IADD, acc%slot, acc%slot, one%slot, 0, 4, at_line, at_col)
+            call patch_target(j, prog%nc + 1)
+            z = constant_int(0_i8, TY_I4)
+        case default
+            if (e%ty /= TY_L) call error('the argument of '//upper(name)//' must be LOGICAL, not '//type_name(e%ty))
+            acc = temp(TY_L)
+            j = emit(merge(OP_JMPF, OP_JMPT, name == 'any'), 0, e%slot, 0, 0, 0, at_line, at_col)
+            z = logical_const(name == 'any')
+            pc = emit(OP_MOVL, acc%slot, z%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(j, prog%nc + 1)
+            z = logical_const(name /= 'any')
+        end select
+        if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+        call loop_close(lp)
+        call set_instr(init, mov_op(acc%ty), acc%slot, z%slot, 0, 0, 0)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+    end function gen_reduction
+
+    ! Starting value of MAXVAL (lowest) or MINVAL (highest), which is also the
+    ! result for an empty array, as in gfortran.
+    module function extreme(ty, lowest) result(v)
+        integer, intent(in) :: ty
+        logical, intent(in) :: lowest
+        type(val_t) :: v
+        select case (ty)
+        case (TY_I4); v = constant_int(merge(-2147483648_i8, 2147483647_i8, lowest), ty)
+        case (TY_I8); v = constant_int(merge(-huge(1_i8) - 1_i8, huge(1_i8), lowest), ty)
+        case (TY_R4); v = constant_real(merge(-1.0_dp, 1.0_dp, lowest)*real(huge(1.0_sp), dp), ty)
+        case default; v = constant_real(merge(-1.0_dp, 1.0_dp, lowest)*huge(1.0_dp), ty)
+        end select
+    end function extreme
+
+    ! Scan for MAXLOC or MINLOC: bi receives the 0-based linear index of the
+    ! first extreme element, or -1; first is the array giving the shape.
+    module recursive subroutine gen_location(name, src, mask, bi, first, value, back_node)
+        character(*), intent(in) :: name
+        integer, intent(in) :: src, mask
+        type(val_t), intent(out) :: bi
+        integer, intent(out) :: first
+        integer, intent(in), optional :: value, back_node
+        integer :: lid, base, jskip, jt, js, pc, saved_loop, saved_idx, op, ct
+        logical :: back
+        type(loop_t) :: lp
+        type(val_t) :: e, m, c, found, best, f, minus1, vv, x, y
+        call locate(src)
+        if (rank_of(src) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(src, lid)
+        if (mask /= 0) then
+            if (rank_of(mask) > 0 .and. rank_of(mask) /= rank_of(src)) &
+                call error_at(mask, 'the MASK argument of '//upper(name)//' must conform to its ARRAY argument')
+            call prepare(mask, lid)
+        end if
+        call locate(src)
+        call emit_conforms(base)
+        first = leaves(base + 1)
+        ! BACK=.true.: the last position rather than the first (a constant).
+        back = .false.
+        if (present(back_node)) then
+            if (back_node /= 0) then
+                vv = val_t(const_value(back_node, TY_L, 'BACK'), TY_L)
+                back = prog%linit(vv%slot)
+                call locate(src)
+            end if
+        end if
+        if (name == 'findloc') then
+            if (rank_of(value) > 0) call error_at(value, 'the VALUE argument of FINDLOC must be a scalar')
+            vv = gen_expr(value)
+            call locate(src)
+        end if
+        found = temp(TY_L)
+        f = logical_const(.false.)
+        pc = emit(OP_MOVL, found%slot, f%slot, 0, 0, 0, at_line, at_col)
+        bi = temp(TY_I8)
+        minus1 = constant_int(-1_i8, TY_I8)
+        pc = emit(OP_MOVI, bi%slot, minus1%slot, 0, 0, 0, at_line, at_col)
+        call loop_open(first, lid, lp)
+        jskip = 0
+        if (mask /= 0) then
+            m = gen_expr(mask)
+            if (m%ty /= TY_L) call error_at(mask, 'the MASK argument of '//upper(name)//' must be LOGICAL')
+            jskip = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        end if
+        e = gen_expr(src)
+        call locate(src)
+        if (name == 'findloc') then
+            ! A match takes the position: the first one, or with BACK the last.
+            c = temp(TY_L)
+            if (e%ty == TY_STR .and. vv%ty == TY_STR) then
+                pc = emit(OP_CCMP, c%slot, e%slot, vv%slot, 1, 0, at_line, at_col)
+            else if (e%ty == TY_L .and. vv%ty == TY_L) then
+                pc = emit(OP_LEQV, c%slot, e%slot, vv%slot, 0, 0, at_line, at_col)
+            else if (is_numeric(e%ty) .and. is_numeric(vv%ty)) then
+                ct = common_type(e%ty, vv%ty)
+                x = convert(e, ct)
+                y = convert(vv, ct)
+                pc = emit(compare_op(OP_EQ, is_int(ct)), c%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            else
+                call error('the VALUE argument of FINDLOC must have the type of its ARRAY argument')
+            end if
+            js = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            jt = 0
+            if (.not. back) jt = emit(OP_JMPT, 0, found%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_MOVI, bi%slot, cur_idx, 0, 0, 0, at_line, at_col)
+            f = logical_const(.true.)
+            pc = emit(OP_MOVL, found%slot, f%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(js, prog%nc + 1)
+            if (jt /= 0) call patch_target(jt, prog%nc + 1)
+            if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+            call loop_close(lp)
+            nleaves = base
+            cur_loop = saved_loop
+            cur_idx = saved_idx
+            return
+        end if
+        if (.not. is_numeric(e%ty)) &
+            call error('the argument of '//upper(name)//' must be numeric, not '//type_name(e%ty))
+        best = temp(e%ty)
+        jt = emit(OP_JMPF, 0, found%slot, 0, 0, 0, at_line, at_col)
+        c = temp(TY_L)
+        if (name == 'maxloc') then
+            op = merge(OP_GE, OP_GT, back)
+        else
+            op = merge(OP_LE, OP_LT, back)
+        end if
+        pc = emit(compare_op(op, is_int(e%ty)), c%slot, e%slot, best%slot, 0, 0, at_line, at_col)
+        js = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        call patch_target(jt, prog%nc + 1)
+        pc = emit(mov_op(e%ty), best%slot, e%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_MOVI, bi%slot, cur_idx, 0, 0, 0, at_line, at_col)
+        f = logical_const(.true.)
+        pc = emit(OP_MOVL, found%slot, f%slot, 0, 0, 0, at_line, at_col)
+        call patch_target(js, prog%nc + 1)
+        if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+    end subroutine gen_location
+
+    module recursive function gen_dot_product(a, b) result(acc)
+        integer, intent(in) :: a, b
+        type(val_t) :: acc
+        integer :: lid, base, init, j1, j2, pc, saved_loop, saved_idx
+        type(loop_t) :: lp
+        type(val_t) :: x, y, p, z
+        call locate(a)
+        if (rank_of(a) /= 1 .or. rank_of(b) /= 1) call error('the arguments of DOT_PRODUCT must be rank-1 arrays')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(a, lid)
+        call prepare(b, lid)
+        call locate(a)
+        call emit_conforms(base)
+        init = emit(OP_NOP, 0, 0, 0, 0, 0, at_line, at_col)
+        call loop_open(leaves(base + 1), lid, lp)
+        x = gen_expr(a)
+        y = gen_expr(b)
+        call locate(a)
+        if (x%ty == TY_L .and. y%ty == TY_L) then
+            acc = temp(TY_L)
+            j1 = emit(OP_JMPF, 0, x%slot, 0, 0, 0, at_line, at_col)
+            j2 = emit(OP_JMPF, 0, y%slot, 0, 0, 0, at_line, at_col)
+            z = logical_const(.true.)
+            pc = emit(OP_MOVL, acc%slot, z%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(j1, prog%nc + 1)
+            call patch_target(j2, prog%nc + 1)
+            z = logical_const(.false.)
+        else
+            if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &
+                call error('the arguments of DOT_PRODUCT must both be numeric or both LOGICAL')
+            if (is_complex(x%ty)) then
+                p = temp(x%ty)
+                pc = emit(OP_ZCONJG, p%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+                x = p
+            end if
+            p = arith_vals(OP_MUL, x, y)
+            acc = temp(p%ty)
+            pc = emit(arith_code(OP_ADD, p%ty), acc%slot, acc%slot, p%slot, 0, kind_of(p%ty), at_line, at_col)
+            if (is_int(p%ty)) then
+                z = constant_int(0_i8, p%ty)
+            else
+                z = constant_real(0.0_dp, p%ty)
+            end if
+        end if
+        call loop_close(lp)
+        call set_instr(init, mov_op(acc%ty), acc%slot, z%slot, 0, 0, 0)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+    end function gen_dot_product
+
+    module function identity(ty, v) result(c)
+        integer, intent(in) :: ty, v
+        type(val_t) :: c
+        if (is_int(ty)) then
+            c = constant_int(int(v, i8), ty)
+        else
+            c = constant_real(real(v, dp), ty)
+        end if
+    end function identity
+
+    ! MERGE(a, fill, mask) for array a (already evaluated) and constant fill.
+    module recursive function masked_values(a, mask, fill) result(r)
+        type(val_t), intent(in) :: a, fill
+        integer, intent(in) :: mask
+        type(val_t) :: r
+        integer :: e, na, nf, ida, idf
+        nhidden = nhidden + 1
+        ida = add_symbol('$a'//int_str(int(nhidden, i8)), a%ty, 0, .false.)
+        syms(ida)%rank = prog%arrays(a%slot)%rank
+        syms(ida)%arr = a%slot
+        idf = add_symbol('$f'//int_str(int(nhidden, i8)), fill%ty, fill%slot, .true.)
+        na = new_node(N_NAME, at_line, at_col)
+        nodes(na)%name = syms(ida)%name
+        nf = new_node(N_NAME, at_line, at_col)
+        nodes(nf)%name = syms(idf)%name
+        e = new_node(N_CALL, at_line, at_col)
+        nodes(e)%name = 'merge'
+        call add_kid(e, na)
+        call add_kid(e, nf)
+        call add_kid(e, mask)
+        r = gen_array(e, TY_NONE)
+    end function masked_values
+
+    ! PACK: the elements of array where mask is true, then (with vector) the
+    ! rest of vector.
+    module recursive function gen_pack(n, src, mask, vector) result(av)
+        integer, intent(in) :: n, src, mask, vector
+        type(val_t) :: av
+        integer :: lid, base, t, pc, j, saved_loop, saved_idx
+        type(loop_t) :: lp
+        type(val_t) :: m, e, vv
+        call locate(n)
+        if (rank_of(src) == 0) call error('the ARRAY argument of PACK must be an array')
+        if (rank_of(mask) > 0 .and. rank_of(mask) /= rank_of(src)) &
+            call error('the MASK argument of PACK must conform to its ARRAY argument')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(src, lid)
+        call prepare(mask, lid)
+        call locate(n)
+        call emit_conforms(base)
+        t = new_temp_array(1, TY_NONE)
+        pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
+        call loop_open(leaves(base + 1), lid, lp)
+        m = gen_expr(mask)
+        call locate(n)
+        if (m%ty /= TY_L) call error('the MASK argument of PACK must be LOGICAL')
+        j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        e = gen_expr(src)
+        call locate(n)
+        pc = emit(OP_ACON_PUSH, t, e%slot, 0, 0, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+        pc = emit(OP_ACON_END, t, 0, 0, 0, 0, at_line, at_col)
+        call set_array_type(t, e%ty)
+        if (vector /= 0) then
+            if (rank_of(vector) /= 1) call error('the VECTOR argument of PACK must be a rank-1 array')
+            vv = gen_array(vector, e%ty)
+            call locate(n)
+            pc = emit(OP_ACON_PAD, t, vv%slot, 0, 0, 0, at_line, at_col)
+        end if
+        av = val_t(t, e%ty)
+    end function gen_pack
+
+    ! UNPACK: an array of the shape of mask, taking the next element of
+    ! vector where mask is true and the element of field elsewhere.
+    module recursive function gen_unpack(n, vector, mask, field) result(av)
+        integer, intent(in) :: n, vector, mask, field
+        type(val_t) :: av
+        integer :: lid, base, t, pc, jf, jend, saved_loop, saved_idx, kslot, kidx, i
+        type(loop_t) :: lp
+        type(val_t) :: vec, mk, mm, x, f, one
+        call locate(n)
+        if (rank_of(vector) /= 1) call error('the VECTOR argument of UNPACK must be a rank-1 array')
+        if (rank_of(mask) == 0) call error('the MASK argument of UNPACK must be an array')
+        vec = gen_array(vector, TY_NONE)
+        mk = gen_array(mask, TY_NONE)
+        call locate(n)
+        if (mk%ty /= TY_L) call error('the MASK argument of UNPACK must be LOGICAL')
+        if (rank_of(field) > 0 .and. rank_of(field) /= rank_of(mask)) &
+            call error('the FIELD argument of UNPACK must conform to its MASK argument')
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(field, lid)
+        call locate(n)
+        do i = base + 1, nleaves
+            pc = emit(OP_CONFORM, 0, mk%slot, leaves(i), 0, 0, at_line, at_col)
+        end do
+        t = new_temp_array(rank_of(mask), vec%ty)
+        pc = emit(OP_SHAPE_LIKE, t, mk%slot, 0, 0, 0, at_line, at_col)
+        ! k counts the vector elements used, from 1.
+        kslot = new_slot(BANK_INT, '', .false.)
+        one = constant_int(1_i8, TY_I8)
+        pc = emit(OP_MOVI, kslot, one%slot, 0, 0, 0, at_line, at_col)
+        call loop_open(mk%slot, lid, lp)
+        mm = temp(TY_L)
+        pc = emit(OP_ALOAD, mm%slot, mk%slot, cur_idx, 0, 0, at_line, at_col)
+        jf = emit(OP_JMPF, 0, mm%slot, 0, 0, 0, at_line, at_col)
+        kidx = new_slot(BANK_INT, '', .false.)
+        pc = emit(OP_SUBSCRIPT, kidx, vec%slot, kslot, 1, 0, at_line, at_col)
+        x = temp(vec%ty)
+        pc = emit(OP_ALOAD, x%slot, vec%slot, kidx, 0, 0, at_line, at_col)
+        pc = emit(OP_ASTORE, 0, t, cur_idx, x%slot, 0, at_line, at_col)
+        pc = emit(OP_IADD, kslot, kslot, one%slot, 0, 8, at_line, at_col)
+        jend = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        call patch_target(jf, prog%nc + 1)
+        f = gen_expr(field)
+        call locate(n)
+        call check_assignable(f%ty, vec%ty, 'UNPACK')
+        f = convert(f, vec%ty)
+        pc = emit(OP_ASTORE, 0, t, cur_idx, f%slot, 0, at_line, at_col)
+        call patch_target(jend, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+        av = val_t(t, vec%ty)
+    end function gen_unpack
+
+    ! SPREAD of a scalar: a rank-1 array of ncopies copies.
+    module recursive function spread_scalar(n, source, dimn, ncopies) result(av)
+        integer, intent(in) :: n, source, dimn, ncopies
+        type(val_t) :: av
+        integer :: t, pc, test, body, next
+        type(val_t) :: v, nc, one, trips, cnt
+        v = gen_expr(source)
+        nc = gen_expr(ncopies)
+        call locate(n)
+        if (.not. is_int(nc%ty)) call error('the NCOPIES argument of SPREAD must be INTEGER')
+        if (const_int(dimn) /= 1) call error('DIM must be 1 for SPREAD of a scalar')
+        call locate(n)
+        nc = convert(nc, TY_I8)
+        t = new_temp_array(1, v%ty)
+        pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
+        one = constant_int(1_i8, TY_I8)
+        trips = temp(TY_I8)
+        cnt = temp(TY_I8)
+        pc = emit(OP_DO_TRIP, trips%slot, one%slot, nc%slot, one%slot, 8, at_line, at_col)
+        pc = emit(OP_MOVI, cnt%slot, one%slot, 0, 0, 0, at_line, at_col)
+        test = emit(OP_DO_TEST, 0, trips%slot, 0, 0, 0, at_line, at_col)
+        body = prog%nc + 1
+        pc = emit(OP_ACON_PUSH, t, v%slot, 0, 0, 0, at_line, at_col)
+        next = emit(OP_DO_NEXT, body, trips%slot, cnt%slot, one%slot, 8, at_line, at_col)
+        call patch_target(test, prog%nc + 1)
+        pc = emit(OP_ACON_END, t, 0, 0, 0, 0, at_line, at_col)
+        av = val_t(t, v%ty)
+    end function spread_scalar
+
+    ! Array intrinsics whose result is an array.
+    module recursive function gen_array_intrinsic_array(n) result(av)
+        integer, intent(in) :: n
+        type(val_t) :: av
+        integer :: actual(6), pc, a, t, which, rt, first, ct, id
+        type(val_t) :: src, dv, bi, x, y, shp
+        character(:), allocatable :: name
+        name = nodes(n)%name
+        call array_args(n, actual)
+        call locate(n)
+        select case (name)
+        case ('lbound', 'ubound', 'shape')
+            if (name == 'shape') then
+                if (actual(2) /= 0) call error('KIND= is not supported yet for SHAPE')
+            else if (actual(3) /= 0) then
+                call error('KIND= is not supported yet for '//upper(name))
+            end if
+            if (rank_of(actual(1)) == 0) call error('the argument of '//upper(name)//' must be an array')
+            if (nodes(actual(1))%kind == N_NAME) then
+                id = named(actual(1))
+                if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
+                a = syms(id)%arr
+            else
+                src = gen_array(actual(1), TY_NONE)
+                a = src%slot
+            end if
+            select case (name)
+            case ('lbound'); which = B_LBOUND
+            case ('ubound'); which = B_UBOUND
+            case default; which = B_SHAPE
+            end select
+            call locate(n)
+            t = new_temp_array(1, TY_I4)
+            pc = emit(OP_BOUNDS_ARRAY, t, a, 0, which, 0, at_line, at_col)
+            av = val_t(t, TY_I4)
+        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all')
+            if (name == 'count' .and. actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
+            src = gen_array(actual(1), TY_NONE)
+            call locate(n)
+            if (name /= 'count' .and. actual(3) /= 0) then
+                ! Masked-out elements become the identity of the reduction.
+                if (.not. is_numeric(src%ty)) &
+                    call error('the argument of '//upper(name)//' must be numeric, not '//type_name(src%ty))
+                select case (name)
+                case ('sum'); src = masked_values(src, actual(3), identity(src%ty, 0))
+                case ('product'); src = masked_values(src, actual(3), identity(src%ty, 1))
+                case ('maxval'); src = masked_values(src, actual(3), extreme(src%ty, .true.))
+                case default; src = masked_values(src, actual(3), extreme(src%ty, .false.))
+                end select
+                call locate(n)
+            end if
+            select case (name)
+            case ('sum', 'product', 'maxval', 'minval')
+                if (.not. is_numeric(src%ty)) &
+                    call error('the argument of '//upper(name)//' must be numeric, not '//type_name(src%ty))
+                rt = src%ty
+            case ('count')
+                if (src%ty /= TY_L) call error('the argument of COUNT must be LOGICAL')
+                rt = TY_I4
+            case default
+                if (src%ty /= TY_L) call error('the argument of '//upper(name)//' must be LOGICAL')
+                rt = TY_L
+            end select
+            select case (name)
+            case ('sum'); which = R_SUM
+            case ('product'); which = R_PRODUCT
+            case ('maxval'); which = R_MAXVAL
+            case ('minval'); which = R_MINVAL
+            case ('count'); which = R_COUNT
+            case ('any'); which = R_ANY
+            case default; which = R_ALL
+            end select
+            dv = gen_expr(actual(2))
+            call locate(n)
+            if (.not. is_int(dv%ty)) call error('DIM must be INTEGER')
+            t = new_temp_array(rank_of(actual(1)) - 1, rt)
+            pc = emit(OP_REDUCE_DIM, t, src%slot, dv%slot, which, 0, at_line, at_col)
+            av = val_t(t, rt)
+        case ('maxloc', 'minloc', 'findloc')
+            if (name == 'findloc') then
+                if (actual(3) /= 0) call error('DIM= for FINDLOC is only supported for rank-1 arrays')
+                if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
+                call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
+            else
+                if (actual(2) /= 0) call error('DIM= for '//upper(name)//' is only supported for rank-1 arrays')
+                if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
+                call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
+            end if
+            call locate(n)
+            t = new_temp_array(1, TY_I4)
+            pc = emit(OP_LIN_TO_SUB, t, bi%slot, first, 0, 0, at_line, at_col)
+            av = val_t(t, TY_I4)
+        case ('matmul')
+            x = gen_array(actual(1), TY_NONE)
+            y = gen_array(actual(2), TY_NONE)
+            call locate(n)
+            if (x%ty == TY_L .or. y%ty == TY_L) call error('MATMUL of LOGICAL arrays is not supported yet')
+            ct = common_type(x%ty, y%ty)
+            if (x%ty /= ct) x = convert_array(x, ct)
+            if (y%ty /= ct) y = convert_array(y, ct)
+            t = new_temp_array(rank_of(n), ct)
+            pc = emit(OP_MATMUL, t, x%slot, y%slot, 0, 0, at_line, at_col)
+            av = val_t(t, ct)
+        case ('pack')
+            av = gen_pack(n, actual(1), actual(2), actual(3))
+        case ('unpack')
+            av = gen_unpack(n, actual(1), actual(2), actual(3))
+        case ('spread')
+            if (rank_of(actual(1)) == 0) then
+                av = spread_scalar(n, actual(1), actual(2), actual(3))
+            else
+                src = gen_array(actual(1), TY_NONE)
+                dv = gen_expr(actual(2))
+                y = gen_expr(actual(3))
+                call locate(n)
+                if (.not. is_int(dv%ty) .or. .not. is_int(y%ty)) call error('DIM and NCOPIES of SPREAD must be INTEGER')
+                t = new_temp_array(rank_of(actual(1)) + 1, src%ty)
+                pc = emit(OP_SPREAD, t, src%slot, dv%slot, y%slot, 0, at_line, at_col)
+                av = val_t(t, src%ty)
+            end if
+        case ('cshift', 'eoshift')
+            if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
+            if (rank_of(actual(2)) > 0) call error('an array SHIFT for '//upper(name)//' is not supported yet')
+            src = gen_array(actual(1), TY_NONE)
+            y = gen_expr(actual(2))
+            call locate(n)
+            if (.not. is_int(y%ty)) call error('the SHIFT argument of '//upper(name)//' must be INTEGER')
+            which = 0
+            a = 0
+            if (name == 'cshift') then
+                if (actual(3) /= 0) then
+                    dv = gen_expr(actual(3))
+                    which = dv%slot
+                end if
+            else
+                if (actual(4) /= 0) then
+                    dv = gen_expr(actual(4))
+                    which = dv%slot
+                end if
+                if (actual(3) /= 0) then
+                    if (rank_of(actual(3)) > 0) call error('an array BOUNDARY for EOSHIFT is not supported yet')
+                    x = gen_expr(actual(3))
+                    call locate(n)
+                    if ((x%ty == TY_STR) .neqv. (src%ty == TY_STR) .or. (x%ty == TY_L) .neqv. (src%ty == TY_L)) &
+                        call error('the BOUNDARY argument of EOSHIFT must have the type of its ARRAY argument')
+                    x = convert(x, src%ty)
+                    a = x%slot
+                end if
+            end if
+            call locate(n)
+            t = new_temp_array(rank_of(actual(1)), src%ty)
+            pc = emit(merge(OP_CSHIFT, OP_EOSHIFT, name == 'cshift'), t, src%slot, y%slot, which, a, at_line, at_col)
+            av = val_t(t, src%ty)
+        case ('transpose')
+            if (rank_of(actual(1)) /= 2) call error('the argument of TRANSPOSE must be a rank-2 array')
+            src = gen_array(actual(1), TY_NONE)
+            call locate(n)
+            t = new_temp_array(2, src%ty)
+            pc = emit(OP_TRANSPOSE, t, src%slot, 0, 0, 0, at_line, at_col)
+            av = val_t(t, src%ty)
+        case ('reshape')
+            if (actual(3) /= 0 .or. actual(4) /= 0) call error('the PAD and ORDER arguments of RESHAPE are not supported yet')
+            if (rank_of(actual(1)) == 0) call error('the SOURCE argument of RESHAPE must be an array')
+            if (rank_of(actual(2)) /= 1) call error('the SHAPE argument of RESHAPE must be a rank-1 array')
+            src = gen_array(actual(1), TY_NONE)
+            shp = gen_array(actual(2), TY_NONE)
+            call locate(n)
+            if (.not. is_int(shp%ty)) call error('the SHAPE argument of RESHAPE must be INTEGER')
+            t = new_temp_array(rank_of(n), src%ty)
+            pc = emit(OP_RESHAPE, t, src%slot, shp%slot, 0, 0, at_line, at_col)
+            av = val_t(t, src%ty)
+        case default
+            call error('internal error: '//upper(name)//' has a scalar result')
+        end select
+    end function gen_array_intrinsic_array
+
+    ! ------------------------------------------------------------ intrinsic functions
+    module recursive function gen_call(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        character(:), allocatable :: name
+        integer :: nargs, i, a, kind_node, pc, op, f, k, t, id
+        integer :: args(16)
+        type(val_t) :: x, y
+
+        name = nodes(n)%name
+        id = lookup(name)
+        if (id > 0) call error('"'//name//'" is a scalar variable, not an array or a function')
+        if (is_char_intrinsic(name)) then
+            v = gen_char_intrinsic(n)
+            return
+        end if
+        if (name == 'merge') then
+            v = gen_merge(n)
+            return
+        end if
+        if (name == 'associated') then
+            v = gen_associated(n)
+            return
+        end if
+        if (name == 'null') call error('null() can only be the target of => or a pointer initializer')
+        if (name == 'is_iostat_end' .or. name == 'is_iostat_eor') then
+            if (nkids(n) /= 1) call error(upper(name)//' requires 1 argument')
+            a = kid(n, 1)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            if (rank_of(a) > 0) call error_at(a, 'array arguments of '//upper(name)//' are not supported yet')
+            x = gen_expr(a)
+            if (.not. is_int(x%ty)) call error_at(a, 'the argument of '//upper(name)//' must be INTEGER')
+            y = constant_int(merge(-1_i8, -2_i8, name == 'is_iostat_end'), TY_I8)
+            v = temp(TY_L)
+            pc = emit(OP_IEQ, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            return
+        end if
+        if (name == 'present') then
+            if (nkids(n) /= 1) call error('PRESENT requires 1 argument')
+            a = kid(n, 1)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            if (nodes(a)%kind /= N_NAME) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')
+            id = lookup(nodes(a)%name)
+            if (id == 0) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')
+            if (syms(id)%pres == 0) call error_at(a, '"'//nodes(a)%name//'" is not an OPTIONAL dummy argument')
+            v = val_t(syms(id)%pres, TY_L)
+            return
+        end if
+
+        ! Separate positional arguments from the KIND= keyword.
+        nargs = 0
+        kind_node = 0
+        do i = 1, nkids(n)
+            a = kid(n, i)
+            if (nodes(a)%kind == N_KWARG) then
+                select case (nodes(a)%name)
+                case ('kind')
+                    kind_node = nodes(a)%a
+                case ('p', 'r')
+                    ! P= and R= are read directly by SELECTED_REAL_KIND.
+                    if (name /= 'selected_real_kind') call error_at(a, 'keyword argument '// &
+                        upper(nodes(a)%name)//'= is not supported for '//upper(name))
+                case default
+                    call error_at(a, 'keyword argument '//upper(nodes(a)%name)//'= is not supported for '//upper(name))
+                end select
+            else
+                if (kind_node /= 0) call error_at(a, 'a positional argument cannot follow a keyword argument')
+                if (nargs == size(args)) call error('too many arguments')
+                nargs = nargs + 1
+                args(nargs) = a
+            end if
+        end do
+        call locate(n)
+        ! The KIND argument may also be given by position.
+        select case (name)
+        case ('int', 'nint', 'floor', 'ceiling', 'real', 'aint', 'anint')
+            if (nargs == 2 .and. kind_node == 0) then
+                kind_node = args(2)
+                nargs = 1
+            end if
+        case ('cmplx')
+            if (nargs == 3 .and. kind_node == 0) then
+                kind_node = args(3)
+                nargs = 2
+            end if
+        end select
+
+        select case (name)
+        case ('abs')
+            call want_args(1)
+            x = numeric_arg(1)
+            if (is_complex(x%ty)) then
+                v = temp(real_type(kind_of(x%ty)))
+                pc = emit(OP_ZABS, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            else
+                v = temp(x%ty)
+                pc = emit(merge(OP_IABS, OP_RABS, is_int(x%ty)), v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            end if
+
+        case ('aimag', 'dimag')
+            call want_args(1)
+            x = complex_arg(1)
+            if (name == 'dimag' .and. x%ty /= TY_C8) call error('the argument of DIMAG must be COMPLEX(8)')
+            v = temp(real_type(kind_of(x%ty)))
+            pc = emit(OP_ZIMAG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+
+        case ('conjg', 'dconjg')
+            call want_args(1)
+            x = complex_arg(1)
+            if (name == 'dconjg' .and. x%ty /= TY_C8) call error('the argument of DCONJG must be COMPLEX(8)')
+            v = temp(x%ty)
+            pc = emit(OP_ZCONJG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+
+        case ('cmplx', 'dcmplx')
+            ! The default kind, not that of the arguments, unless KIND= is given.
+            if (nargs < 1 .or. nargs > 2) call error(upper(name)//' requires 1 or 2 arguments')
+            k = 4
+            if (name == 'dcmplx') then
+                if (kind_node /= 0) call error('KIND= is not valid for DCMPLX')
+                k = 8
+            end if
+            if (kind_node /= 0) k = supported_kind('COMPLEX')
+            x = numeric_arg(1)
+            if (nargs == 2) then
+                y = numeric_arg(2)
+                if (is_complex(x%ty) .or. is_complex(y%ty)) &
+                    call error('with two arguments, the arguments of '//upper(name)//' must be INTEGER or REAL')
+                x = convert(x, real_type(k))
+                y = convert(y, real_type(k))
+                v = temp(complex_type(k))
+                pc = emit(OP_ZCMPLX, v%slot, x%slot, y%slot, 0, k, at_line, at_col)
+            else
+                v = convert(x, complex_type(k))
+            end if
+
+        case ('sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', &
+              'aint', 'anint', 'atan')
+            if (name == 'atan' .and. nargs == 2) then
+                v = real_pair(OP_RATAN2)
+            else if (is_complex(arg_type(args(1))) .and. name /= 'log10' .and. name /= 'aint' .and. &
+                     name /= 'anint') then
+                call want_args(1)
+                if (kind_node /= 0) call error('KIND= is not valid for '//upper(name))
+                x = complex_arg(1)
+                select case (name)
+                case ('sqrt'); f = F_SQRT
+                case ('exp'); f = F_EXP
+                case ('log'); f = F_LOG
+                case ('sin'); f = F_SIN
+                case ('cos'); f = F_COS
+                case ('tan'); f = F_TAN
+                case ('asin'); f = F_ASIN
+                case ('acos'); f = F_ACOS
+                case ('atan'); f = F_ATAN
+                case ('sinh'); f = F_SINH
+                case ('cosh'); f = F_COSH
+                case default; f = F_TANH
+                end select
+                v = temp(x%ty)
+                pc = emit(OP_ZFUNC, v%slot, x%slot, 0, f, kind_of(x%ty), at_line, at_col)
+            else
+                call want_args(1)
+                if (kind_node /= 0 .and. name /= 'aint' .and. name /= 'anint') &
+                    call error('KIND= is not valid for '//upper(name))
+                x = real_arg(1)
+                select case (name)
+                case ('sqrt'); f = F_SQRT
+                case ('exp'); f = F_EXP
+                case ('log'); f = F_LOG
+                case ('log10'); f = F_LOG10
+                case ('sin'); f = F_SIN
+                case ('cos'); f = F_COS
+                case ('tan'); f = F_TAN
+                case ('asin'); f = F_ASIN
+                case ('acos'); f = F_ACOS
+                case ('atan'); f = F_ATAN
+                case ('sinh'); f = F_SINH
+                case ('cosh'); f = F_COSH
+                case ('tanh'); f = F_TANH
+                case ('aint'); f = F_AINT
+                case default; f = F_ANINT
+                end select
+                t = x%ty
+                if (kind_node /= 0) t = real_type(supported_kind('REAL'))
+                v = temp(t)
+                pc = emit(OP_RFUNC, v%slot, x%slot, 0, f, kind_of(x%ty), at_line, at_col)
+                if (t /= x%ty) v = convert(v, t)
+            end if
+
+        case ('atan2')
+            v = real_pair(OP_RATAN2)
+
+        case ('mod', 'modulo', 'sign', 'dim')
+            if (name == 'dim') call error('DIM is not supported yet')
+            call want_args(2)
+            x = numeric_arg(1)
+            y = numeric_arg(2)
+            if (is_complex(x%ty) .or. is_complex(y%ty)) &
+                call error('the arguments of '//upper(name)//' cannot be COMPLEX')
+            if (is_int(x%ty) .neqv. is_int(y%ty)) &
+                call error('the arguments of '//upper(name)//' must have the same type')
+            t = common_type(x%ty, y%ty)
+            if (is_real(t) .and. x%ty /= y%ty) call error('the arguments of '//upper(name)//' must have the same kind')
+            x = convert(x, t)
+            y = convert(y, t)
+            v = temp(t)
+            select case (name)
+            case ('mod'); op = merge(OP_IMOD, OP_RMOD, is_int(t))
+            case ('modulo'); op = merge(OP_IMODULO, OP_RMODULO, is_int(t))
+            case default; op = merge(OP_ISIGN, OP_RSIGN, is_int(t))
+            end select
+            pc = emit(op, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+
+        case ('min', 'max')
+            if (nargs < 2) call error(upper(name)//' requires at least two arguments')
+            v = numeric_arg(1)
+            if (is_complex(v%ty)) call error('the arguments of '//upper(name)//' cannot be COMPLEX')
+            do i = 2, nargs
+                y = numeric_arg(i)
+                if (y%ty /= v%ty) call error('the arguments of '//upper(name)//' must have the same type and kind')
+                x = v
+                v = temp(x%ty)
+                if (name == 'min') then
+                    op = merge(OP_IMIN, OP_RMIN, is_int(x%ty))
+                else
+                    op = merge(OP_IMAX, OP_RMAX, is_int(x%ty))
+                end if
+                pc = emit(op, v%slot, x%slot, y%slot, 0, kind_of(x%ty), at_line, at_col)
+            end do
+
+        case ('int', 'nint', 'floor', 'ceiling')
+            call want_args(1)
+            k = 4
+            if (kind_node /= 0) k = supported_kind('INTEGER')
+            x = numeric_arg(1)
+            if (name /= 'int' .and. .not. is_real(x%ty)) call error('the argument of '//upper(name)//' must be REAL')
+            if (is_complex(x%ty)) then
+                y = temp(real_type(kind_of(x%ty)))
+                pc = emit(OP_ZREAL, y%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+                x = y
+            end if
+            if (is_int(x%ty)) then
+                v = convert(x, int_type(k))
+            else
+                select case (name)
+                case ('int'); op = OP_CVT_R_I
+                case ('nint'); op = OP_NINT
+                case ('floor'); op = OP_FLOOR
+                case default; op = OP_CEILING
+                end select
+                v = temp(int_type(k))
+                pc = emit(op, v%slot, x%slot, 0, 0, k, at_line, at_col)
+            end if
+
+        case ('real', 'dble', 'float', 'sngl')
+            call want_args(1)
+            if (name == 'dble') then
+                k = 8
+            else
+                k = 4
+            end if
+            if (kind_node /= 0) then
+                if (name /= 'real') call error('KIND= is not valid for '//upper(name))
+                k = supported_kind('REAL')
+            end if
+            x = numeric_arg(1)
+            if (is_complex(x%ty) .and. name == 'real' .and. kind_node == 0) k = kind_of(x%ty)
+            v = convert(x, real_type(k))
+
+        case ('huge', 'tiny', 'epsilon', 'kind', 'digits', 'precision', 'range', 'radix', 'bit_size')
+            call want_args(1)
+            t = arg_type(args(1))
+            v = inquiry(name, t)
+
+        case ('selected_int_kind')
+            call want_args(1)
+            if (int_arg_const(1) <= 9) then
+                v = constant_int(4_i8, TY_I4)
+            else if (int_arg_const(1) <= 18) then
+                v = constant_int(8_i8, TY_I4)
+            else
+                v = constant_int(-1_i8, TY_I4)
+            end if
+
+        case ('selected_real_kind')
+            v = selected_real_kind_value()
+
+        case default
+            if (len(private_hint(name)) > 0) call error('unknown function "'//name//'"'//private_hint(name))
+            call error('unknown function "'//name//'"; a function from a module needs a USE statement')
+        end select
+
+    contains
+
+        subroutine want_args(count)
+            integer, intent(in) :: count
+            if (nargs /= count) call error(upper(name)//' requires '//int_str(int(count, i8))//' argument'// &
+                                           trim(merge('s', ' ', count /= 1)))
+        end subroutine want_args
+
+        recursive function numeric_arg(i) result(r)
+            integer, intent(in) :: i
+            type(val_t) :: r
+            r = gen_expr(args(i))
+            call locate(n)
+            if (.not. is_numeric(r%ty)) &
+                call error('the arguments of '//upper(name)//' must be numeric, not '//type_name(r%ty))
+        end function numeric_arg
+
+        recursive function complex_arg(i) result(r)
+            integer, intent(in) :: i
+            type(val_t) :: r
+            r = gen_expr(args(i))
+            call locate(n)
+            if (.not. is_complex(r%ty)) &
+                call error('the argument of '//upper(name)//' must be COMPLEX, not '//type_name(r%ty))
+        end function complex_arg
+
+        recursive function real_arg(i) result(r)
+            integer, intent(in) :: i
+            type(val_t) :: r
+            r = gen_expr(args(i))
+            call locate(n)
+            if (.not. is_real(r%ty)) &
+                call error('the argument of '//upper(name)//' must be REAL, not '//type_name(r%ty))
+        end function real_arg
+
+        recursive function real_pair(code) result(r)
+            integer, intent(in) :: code
+            type(val_t) :: r, p, q
+            integer :: ipc
+            call want_args(2)
+            p = real_arg(1)
+            q = real_arg(2)
+            if (p%ty /= q%ty) call error('the arguments of '//upper(name)//' must have the same kind')
+            r = temp(p%ty)
+            ipc = emit(code, r%slot, p%slot, q%slot, 0, kind_of(p%ty), at_line, at_col)
+        end function real_pair
+
+        integer function supported_kind(what) result(kk)
+            character(*), intent(in) :: what
+            kk = int(const_int(kind_node))
+            call locate(n)
+            if (kk /= 4 .and. kk /= 8) &
+                call error(what//' kind '//int_str(int(kk, i8))//' is not supported (use 4 or 8)')
+        end function supported_kind
+
+        integer(i8) function int_arg_const(i)
+            integer, intent(in) :: i
+            int_arg_const = const_int(args(i))
+            call locate(n)
+        end function int_arg_const
+
+        function selected_real_kind_value() result(r)
+            type(val_t) :: r
+            integer(i8) :: prec, rng
+            integer :: j, ak
+            prec = 0
+            rng = 0
+            if (nargs > 2) call error('SELECTED_REAL_KIND accepts at most P and R')
+            if (nargs >= 1) prec = const_int(args(1))
+            if (nargs == 2) rng = const_int(args(2))
+            do j = 1, nkids(n)
+                ak = kid(n, j)
+                if (nodes(ak)%kind == N_KWARG) then
+                    select case (nodes(ak)%name)
+                    case ('p'); prec = const_int(nodes(ak)%a)
+                    case ('r'); rng = const_int(nodes(ak)%a)
+                    end select
+                end if
+            end do
+            call locate(n)
+            if (prec <= 6 .and. rng <= 37) then
+                r = constant_int(4_i8, TY_I4)
+            else if (prec <= 15 .and. rng <= 307) then
+                r = constant_int(8_i8, TY_I4)
+            else if (prec > 15 .and. rng > 307) then
+                r = constant_int(-3_i8, TY_I4)
+            else if (prec > 15) then
+                r = constant_int(-1_i8, TY_I4)
+            else
+                r = constant_int(-2_i8, TY_I4)
+            end if
+        end function selected_real_kind_value
+
+    end function gen_call
+
+    ! MERGE(tsource, fsource, mask): both values are evaluated, then one is chosen.
+    module recursive function gen_merge(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        integer :: actual(3), pc, j
+        type(val_t) :: x, y, m
+        call match_args(n, [character(7) :: 'tsource', 'fsource', 'mask'], actual)
+        call locate(n)
+        if (any(actual == 0)) call error('MERGE requires the TSOURCE, FSOURCE and MASK arguments')
+        x = gen_expr(actual(1))
+        y = gen_expr(actual(2))
+        m = gen_expr(actual(3))
+        call locate(n)
+        if (m%ty /= TY_L) call error('the MASK argument of MERGE must be LOGICAL, not '//type_name(m%ty))
+        if (x%ty /= y%ty) call error('the TSOURCE and FSOURCE arguments of MERGE must have the same type and kind, not '// &
+                                     type_name(x%ty)//' and '//type_name(y%ty))
+        v = temp(x%ty)
+        pc = emit(mov_op(v%ty), v%slot, y%slot, 0, 0, 0, at_line, at_col)
+        j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(mov_op(v%ty), v%slot, x%slot, 0, 0, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+    end function gen_merge
+
+    module logical function is_char_intrinsic(name)
+        character(*), intent(in) :: name
+        select case (name)
+        case ('len', 'len_trim', 'trim', 'adjustl', 'adjustr', 'index', 'scan', 'verify', 'repeat', 'achar', &
+              'char', 'iachar', 'ichar', 'lge', 'lgt', 'lle', 'llt', 'new_line')
+            is_char_intrinsic = .true.
+        case default
+            is_char_intrinsic = .false.
+        end select
+    end function is_char_intrinsic
+
+    module recursive function gen_char_intrinsic(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        character(len=9) :: d(4)
+        integer :: actual(4), nd, f, pc, i, back
+        type(val_t) :: x, y, b
+        character(:), allocatable :: name
+        name = nodes(n)%name
+        d = ''
+        select case (name)
+        case ('len', 'len_trim'); d(1:2) = [character(9) :: 'string', 'kind']; nd = 2
+        case ('trim', 'adjustl', 'adjustr'); d(1) = 'string'; nd = 1
+        case ('index'); d = [character(9) :: 'string', 'substring', 'back', 'kind']; nd = 4
+        case ('scan', 'verify'); d = [character(9) :: 'string', 'set', 'back', 'kind']; nd = 4
+        case ('repeat'); d(1:2) = [character(9) :: 'string', 'ncopies']; nd = 2
+        case ('achar', 'char'); d(1:2) = [character(9) :: 'i', 'kind']; nd = 2
+        case ('iachar', 'ichar'); d(1:2) = [character(9) :: 'c', 'kind']; nd = 2
+        case ('new_line'); d(1) = 'a'; nd = 1
+        case default; d(1:2) = [character(9) :: 'string_a', 'string_b']; nd = 2
+        end select
+        actual = 0
+        call match_args(n, d(1:nd), actual(1:nd))
+        call locate(n)
+        if (actual(1) == 0) call error(upper(name)//' requires the '//upper(trim(d(1)))//' argument')
+        do i = 1, nd
+            if (trim(d(i)) == 'kind' .and. actual(i) /= 0) call error('KIND= is not supported yet for '//upper(name))
+        end do
+        ! LEN of an array is the length of its elements.
+        if (name == 'len' .and. rank_of(actual(1)) > 0) then
+            if (nodes(actual(1))%kind == N_NAME) then
+                x = val_t(syms(named(actual(1)))%arr, syms(named(actual(1)))%ty)
+            else
+                x = gen_array(actual(1), TY_NONE)
+            end if
+            call locate(n)
+            if (x%ty /= TY_STR) call error('the argument of LEN must be CHARACTER, not '//type_name(x%ty))
+            v = temp(TY_I4)
+            pc = emit(OP_ALEN, v%slot, x%slot, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        if (.not. is_elemental(name)) then
+            do i = 1, nd
+                if (actual(i) /= 0) then
+                    if (rank_of(actual(i)) > 0) call error_at(actual(i), 'the argument of '//upper(name)// &
+                                                              ' must be a scalar')
+                end if
+            end do
+        end if
+        x = gen_expr(actual(1))
+        call locate(n)
+        select case (name)
+        case ('achar', 'char')
+            if (.not. is_int(x%ty)) call error('the argument of '//upper(name)//' must be INTEGER, not '// &
+                                               type_name(x%ty))
+            v = temp(TY_STR)
+            pc = emit(OP_CFUNC, v%slot, x%slot, 0, merge(CF_ACHAR, CF_CHAR, name == 'achar'), 0, at_line, at_col)
+            return
+        case ('new_line')
+            if (x%ty /= TY_STR) call error('the argument of NEW_LINE must be CHARACTER')
+            v = val_t(new_slot(BANK_CHAR, '', .true., sval=achar(10)), TY_STR)
+            return
+        end select
+        if (x%ty /= TY_STR) call error('the '//upper(trim(d(1)))//' argument of '//upper(name)// &
+                                       ' must be CHARACTER, not '//type_name(x%ty))
+        y = val_t(0, TY_NONE)
+        if (nd >= 2 .and. actual(2) /= 0 .and. trim(d(2)) /= 'kind') then
+            y = gen_expr(actual(2))
+            call locate(n)
+        end if
+        back = 0
+        if (nd >= 3) then
+            if (actual(3) /= 0) then
+                b = gen_expr(actual(3))
+                call locate(n)
+                if (b%ty /= TY_L) call error('the BACK argument of '//upper(name)//' must be LOGICAL')
+                back = b%slot
+            end if
+        end if
+        select case (name)
+        case ('len'); f = CF_LEN
+        case ('len_trim'); f = CF_LEN_TRIM
+        case ('trim'); f = CF_TRIM
+        case ('adjustl'); f = CF_ADJUSTL
+        case ('adjustr'); f = CF_ADJUSTR
+        case ('index'); f = CF_INDEX
+        case ('scan'); f = CF_SCAN
+        case ('verify'); f = CF_VERIFY
+        case ('repeat'); f = CF_REPEAT
+        case ('iachar', 'ichar'); f = CF_IACHAR
+        case ('lge'); f = CF_LGE
+        case ('lgt'); f = CF_LGT
+        case ('lle'); f = CF_LLE
+        case default; f = CF_LLT
+        end select
+        select case (f)
+        case (CF_INDEX, CF_SCAN, CF_VERIFY, CF_LGE, CF_LGT, CF_LLE, CF_LLT)
+            if (y%ty == TY_NONE) call error(upper(name)//' requires the '//upper(trim(d(2)))//' argument')
+            if (y%ty /= TY_STR) call error('the arguments of '//upper(name)//' must be CHARACTER')
+        case (CF_REPEAT)
+            if (y%ty == TY_NONE) call error('REPEAT requires the NCOPIES argument')
+            if (.not. is_int(y%ty)) call error('the NCOPIES argument of REPEAT must be INTEGER')
+        end select
+        select case (f)
+        case (CF_TRIM, CF_ADJUSTL, CF_ADJUSTR, CF_REPEAT); v = temp(TY_STR)
+        case (CF_LGE, CF_LGT, CF_LLE, CF_LLT); v = temp(TY_L)
+        case default; v = temp(TY_I4)
+        end select
+        pc = emit(OP_CFUNC, v%slot, x%slot, y%slot, f, back, at_line, at_col)
+    end function gen_char_intrinsic
+
+    ! Type of an expression without keeping its code (for inquiry functions,
+    ! whose argument is not evaluated and may be a variable even in a constant
+    ! expression).
+    ! The type of expression a, scalar or array, without keeping its code.
+    module recursive integer function value_type(a) result(t)
+        integer, intent(in) :: a
+        integer :: saved
+        logical :: saved_mode
+        type(val_t) :: v
+        if (rank_of(a) == 0) then
+            t = arg_type(a)
+            return
+        end if
+        saved = prog%nc
+        saved_mode = const_mode
+        v = gen_array(a, TY_NONE)
+        call truncate_code(saved)
+        const_mode = saved_mode
+        t = v%ty
+    end function value_type
+
+    module integer function arg_type(a) result(t)
+        integer, intent(in) :: a
+        integer :: saved, id
+        logical :: saved_mode
+        type(val_t) :: v
+        if (nodes(a)%kind == N_NAME) then
+            id = variable(nodes(a)%name)
+            t = syms(id)%ty
+            return
+        end if
+        saved = prog%nc
+        saved_mode = const_mode
+        v = gen_expr(a)
+        call truncate_code(saved)
+        const_mode = saved_mode
+        t = v%ty
+    end function arg_type
+
+    module recursive function inquiry(name, t) result(v)
+        character(*), intent(in) :: name
+        integer, intent(in) :: t
+        type(val_t) :: v
+        if (name == 'kind') then
+            if (t == TY_STR) then
+                v = constant_int(1_i8, TY_I4)
+            else
+                v = constant_int(int(kind_of(t), i8), TY_I4)
+            end if
+            return
+        end if
+        if (.not. is_numeric(t)) call error('the argument of '//upper(name)//' must be numeric')
+        if (is_complex(t)) then
+            if (name /= 'precision' .and. name /= 'range' .and. name /= 'radix') &
+                call error('the argument of '//upper(name)//' cannot be COMPLEX')
+            v = inquiry(name, real_type(kind_of(t)))
+            return
+        end if
+        select case (name)
+        case ('huge')
+            select case (t)
+            case (TY_I4); v = constant_int(int(huge(1_i4), i8), TY_I4)
+            case (TY_I8); v = constant_int(huge(1_i8), TY_I8)
+            case (TY_R4); v = constant_real(real(huge(1.0_sp), dp), TY_R4)
+            case default; v = constant_real(huge(1.0_dp), TY_R8)
+            end select
+        case ('tiny', 'epsilon')
+            if (.not. is_real(t)) call error('the argument of '//upper(name)//' must be REAL')
+            if (name == 'tiny') then
+                v = constant_real(merge(real(tiny(1.0_sp), dp), tiny(1.0_dp), t == TY_R4), t)
+            else
+                v = constant_real(merge(real(epsilon(1.0_sp), dp), epsilon(1.0_dp), t == TY_R4), t)
+            end if
+        case ('digits')
+            select case (t)
+            case (TY_I4); v = constant_int(int(digits(1_i4), i8), TY_I4)
+            case (TY_I8); v = constant_int(int(digits(1_i8), i8), TY_I4)
+            case (TY_R4); v = constant_int(int(digits(1.0_sp), i8), TY_I4)
+            case default; v = constant_int(int(digits(1.0_dp), i8), TY_I4)
+            end select
+        case ('precision')
+            if (.not. is_real(t)) call error('the argument of PRECISION must be REAL')
+            v = constant_int(merge(int(precision(1.0_sp), i8), int(precision(1.0_dp), i8), t == TY_R4), TY_I4)
+        case ('range')
+            select case (t)
+            case (TY_I4); v = constant_int(int(range(1_i4), i8), TY_I4)
+            case (TY_I8); v = constant_int(int(range(1_i8), i8), TY_I4)
+            case (TY_R4); v = constant_int(int(range(1.0_sp), i8), TY_I4)
+            case default; v = constant_int(int(range(1.0_dp), i8), TY_I4)
+            end select
+        case ('radix')
+            v = constant_int(2_i8, TY_I4)
+        case default
+            if (.not. is_int(t)) call error('the argument of BIT_SIZE must be INTEGER')
+            v = constant_int(int(8*kind_of(t), i8), int_type(kind_of(t)))
+        end select
+    end function inquiry
+
+end submodule sf_compiler_intrinsics

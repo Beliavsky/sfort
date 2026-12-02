@@ -14,11 +14,32 @@ source ─► lexer ─► parser ─► syntax tree ─► compiler ─► byte
 | `sf_lexer` | Free-form tokens: continuation, comments, strings, dotted operators, kind suffixes |
 | `sf_ast` | Syntax tree: one node array, children by index |
 | `sf_parser` | Recursive descent over statements and expressions |
-| `sf_compiler` | Symbols and scopes, type checking, constant evaluation, code generation |
+| `sf_compiler` | Symbols and scopes, type checking, constant evaluation, code generation: the types, state and procedure interfaces, with the procedures in submodules `sf_compiler_*` |
 | `sf_bytecode` | Instruction and slot layout |
 | `sf_vm` | Dispatch loop and runtime checks |
 | `sf_listfmt` | List-directed output fields matching gfortran |
 | `sf_driver` | Command line and source reading |
+| `sf_native` | Native modules: finding the directives, building and calling the libraries (`sf_dl.c` loads them) |
+| `sf_repl` | The interactive REPL |
+
+The compiler is one module split into submodules:
+- The parent, `sf_compiler.f90`, holds the types, the compiler's state and an
+  interface for every procedure.
+- Ten submodules hold the procedures, by topic: units, procedures, symbols,
+  statements, blocks and types, finalization, references, expressions,
+  arrays and intrinsics.
+
+Editing a submodule recompiles only that file (a few seconds) instead of the
+whole compiler and everything that uses it. Adding a procedure, or changing
+its arguments, means editing its interface in the parent too.
+
+A program may be given as several source files, in compilation order. The
+driver joins them into one text and records the line where each file
+starts. Compiling the joined text is the same as compiling the files in
+that order, as gfortran does: modules must come before the files that use
+them. `die` in `sf_base` maps a line of the joined text back to its file
+and line, so every message, at compile time or run time, names the right
+file.
 
 The lexer and the expression parser cover the full free-form syntax and all
 operators, even though milestone 1 executes only part of the language. They

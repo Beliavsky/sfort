@@ -1,0 +1,953 @@
+! SPDX-License-Identifier: MIT
+! Part of the compiler (see sf_compiler.f90): symbols.
+submodule (sf_compiler) sf_compiler_symbols
+    implicit none
+
+contains
+
+    ! ------------------------------------------------------------ diagnostics
+    module subroutine locate(n)
+        integer, intent(in) :: n
+        at_line = nodes(n)%line
+        at_col = nodes(n)%col
+    end subroutine locate
+
+    module subroutine error(msg)
+        character(*), intent(in) :: msg
+        call die(at_line, at_col, msg, EXIT_SOURCE_ERROR)
+    end subroutine error
+
+    module subroutine error_at(n, msg)
+        integer, intent(in) :: n
+        character(*), intent(in) :: msg
+        call die(nodes(n)%line, nodes(n)%col, msg, EXIT_SOURCE_ERROR)
+    end subroutine error_at
+
+    module function type_name(ty) result(s)
+        integer, intent(in) :: ty
+        character(:), allocatable :: s
+        select case (ty)
+        case (TY_I4); s = 'INTEGER(4)'
+        case (TY_I8); s = 'INTEGER(8)'
+        case (TY_R4); s = 'REAL(4)'
+        case (TY_R8); s = 'REAL(8)'
+        case (TY_C4); s = 'COMPLEX(4)'
+        case (TY_C8); s = 'COMPLEX(8)'
+        case (TY_L); s = 'LOGICAL'
+        case (TY_STR); s = 'CHARACTER'
+        case (TY_DT); s = 'derived type'
+        case default; s = 'untyped'
+        end select
+    end function type_name
+
+    module function upper(s) result(r)
+        character(*), intent(in) :: s
+        character(len(s)) :: r
+        integer :: i, c
+        r = s
+        do i = 1, len(s)
+            c = iachar(s(i:i))
+            if (c >= iachar('a') .and. c <= iachar('z')) r(i:i) = achar(c - 32)
+        end do
+    end function upper
+
+    ! ------------------------------------------------------------ types
+    module logical function is_int(ty)
+        integer, intent(in) :: ty
+        is_int = ty == TY_I4 .or. ty == TY_I8
+    end function is_int
+
+    module logical function is_real(ty)
+        integer, intent(in) :: ty
+        is_real = ty == TY_R4 .or. ty == TY_R8
+    end function is_real
+
+    module logical function is_complex(ty)
+        integer, intent(in) :: ty
+        is_complex = ty == TY_C4 .or. ty == TY_C8
+    end function is_complex
+
+    module logical function is_numeric(ty)
+        integer, intent(in) :: ty
+        is_numeric = is_int(ty) .or. is_real(ty) .or. is_complex(ty)
+    end function is_numeric
+
+    module integer function complex_type(k)
+        integer, intent(in) :: k
+        complex_type = merge(TY_C8, TY_C4, k == 8)
+    end function complex_type
+
+    module integer function kind_of(ty)
+        integer, intent(in) :: ty
+        select case (ty)
+        case (TY_I8, TY_R8, TY_C8); kind_of = 8
+        case (TY_STR); kind_of = 1
+        case default; kind_of = 4
+        end select
+    end function kind_of
+
+    module integer function bank_of(ty)
+        integer, intent(in) :: ty
+        if (is_int(ty)) then
+            bank_of = BANK_INT
+        else if (is_real(ty)) then
+            bank_of = BANK_REAL
+        else if (is_complex(ty)) then
+            bank_of = BANK_COMPLEX
+        else if (ty == TY_STR) then
+            bank_of = BANK_CHAR
+        else
+            bank_of = BANK_LOGICAL
+        end if
+    end function bank_of
+
+    module integer function int_type(k)
+        integer, intent(in) :: k
+        int_type = merge(TY_I8, TY_I4, k == 8)
+    end function int_type
+
+    module integer function real_type(k)
+        integer, intent(in) :: k
+        real_type = merge(TY_R8, TY_R4, k == 8)
+    end function real_type
+
+    ! Fortran's result type for mixed numeric operands: the "higher" of the two
+    ! in the order INTEGER(4) < INTEGER(8) < REAL(4) < REAL(8).
+    ! With a COMPLEX operand the result is COMPLEX, of the larger kind of the
+    ! REAL or COMPLEX operands.
+    module integer function common_type(t1, t2)
+        integer, intent(in) :: t1, t2
+        integer :: k
+        if (is_complex(t1) .or. is_complex(t2)) then
+            k = 4
+            if (.not. is_int(t1)) k = max(k, kind_of(t1))
+            if (.not. is_int(t2)) k = max(k, kind_of(t2))
+            common_type = complex_type(k)
+        else
+            common_type = max(t1, t2)
+        end if
+    end function common_type
+
+    module function temp(ty) result(v)
+        integer, intent(in) :: ty
+        type(val_t) :: v
+        v%ty = ty
+        v%slot = new_slot(bank_of(ty), '', .false.)
+    end function temp
+
+    module recursive function convert(v, ty) result(r)
+        type(val_t), intent(in) :: v
+        integer, intent(in) :: ty
+        type(val_t) :: r
+        integer :: pc
+        if (v%ty == ty) then
+            r = v
+            return
+        end if
+        if (.not. is_numeric(v%ty) .or. .not. is_numeric(ty)) &
+            call error('cannot convert '//type_name(v%ty)//' to '//type_name(ty))
+        if (is_complex(ty)) then
+            r = temp(ty)
+            if (is_complex(v%ty)) then
+                pc = emit(OP_ZCVT_Z, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+            else if (is_int(v%ty)) then
+                pc = emit(OP_ZCVT_I, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+            else
+                pc = emit(OP_ZCMPLX, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+            end if
+            return
+        end if
+        if (is_complex(v%ty)) then
+            ! The real part, then as for a REAL value.
+            r = temp(real_type(kind_of(v%ty)))
+            pc = emit(OP_ZREAL, r%slot, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
+            r = convert(r, ty)
+            return
+        end if
+        if (is_int(v%ty) .and. is_int(ty)) then
+            if (ty == TY_I8) then
+                r = val_t(v%slot, TY_I8)      ! same bank, value already exact
+                return
+            end if
+            r = temp(ty)
+            pc = emit(OP_CVT_I_I, r%slot, v%slot, 0, 0, 4, at_line, at_col)
+        else if (is_int(v%ty)) then
+            r = temp(ty)
+            pc = emit(OP_CVT_I_R, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+        else if (is_real(ty)) then
+            if (ty == TY_R8) then
+                r = val_t(v%slot, TY_R8)      ! REAL(4) values are exact in REAL(8)
+                return
+            end if
+            r = temp(ty)
+            pc = emit(OP_CVT_R_R, r%slot, v%slot, 0, 0, 4, at_line, at_col)
+        else
+            r = temp(ty)
+            pc = emit(OP_CVT_R_I, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
+        end if
+    end function convert
+
+    ! ------------------------------------------------------------ symbols
+    module integer function lookup(name) result(id)
+        character(*), intent(in) :: name
+        integer :: sc
+        sc = cur_scope
+        do while (sc > 0)
+            do id = nsyms, 1, -1
+                if (syms(id)%scope == sc) then
+                    if (syms(id)%name == name) return
+                end if
+            end do
+            sc = scopes(sc)%parent
+        end do
+        id = 0
+    end function lookup
+
+    module integer function add_symbol(name, ty, slot, is_param) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: ty, slot
+        logical, intent(in) :: is_param
+        type(sym_t), allocatable :: tmp(:)
+        if (.not. allocated(syms)) allocate (syms(64))
+        if (nsyms == size(syms)) then
+            allocate (tmp(2*size(syms)))
+            tmp(1:nsyms) = syms(1:nsyms)
+            call move_alloc(tmp, syms)
+        end if
+        nsyms = nsyms + 1
+        id = nsyms
+        syms(id)%name = name
+        syms(id)%ty = ty
+        syms(id)%slot = slot
+        syms(id)%scope = cur_scope
+        syms(id)%is_param = is_param
+        syms(id)%active_do = .false.
+        syms(id)%is_global = in_module .and. cur_proc == 0
+    end function add_symbol
+
+    ! For an undeclared name when IMPLICIT NONE is only sfort's default.
+    module function implicit_hint() result(s)
+        character(:), allocatable :: s
+        s = ''
+        if (.not. scopes(cur_scope)%none_stated) &
+            s = ' (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing)'
+    end function implicit_hint
+
+    ! Resolve a variable reference, applying implicit typing when allowed.
+    module integer function variable(name) result(id)
+        character(*), intent(in) :: name
+        integer :: ty, saved
+        id = lookup(name)
+        if (id > 0) return
+        if (scopes(cur_scope)%implicit_none) call error('undeclared variable "'//name//'"'//private_hint(name)//implicit_hint())
+        if (const_mode) call error('"'//name//'" is not a named constant')
+        ty = implicit_type(name)
+        ! Implicitly typed variables belong to the program unit, not to an inner scope.
+        saved = cur_scope
+        cur_scope = unit_scope
+        id = add_symbol(name, ty, new_slot(bank_of(ty), name, .false.), .false.)
+        cur_scope = saved
+    end function variable
+
+    ! When name is a PRIVATE entity of some module, say so.
+    module function private_hint(name) result(s)
+        character(*), intent(in) :: name
+        character(:), allocatable :: s
+        integer :: i, id
+        s = ''
+        do i = 1, nmods
+            id = find_in_scope(mods(i)%scope, name)
+            if (id > 0) then
+                if (syms(id)%is_private) then
+                    s = ' ("'//name//'" is PRIVATE in module "'//mods(i)%name//'")'
+                    return
+                end if
+            end if
+        end do
+    end function private_hint
+
+    module integer function implicit_type(name) result(ty)
+        character(*), intent(in) :: name
+        if (index('ijklmn', name(1:1)) > 0) then
+            ty = TY_I4
+        else
+            ty = TY_R4
+        end if
+    end function implicit_type
+
+    ! An interface block, generic (with a name, operator or assignment) or
+    ! not. Interface bodies describe external procedures.
+    module subroutine declare_interface(s)
+        integer, intent(in) :: s
+        integer :: i, k, gid, id, j, saved
+        type(generic_t), allocatable :: tmp(:)
+        type(name_t), allocatable :: ntmp(:)
+        integer, allocatable :: ptmp(:)
+        if (nodes(s)%op == 1) then
+            ! An abstract interface: a procedure without a body, called only
+            ! through dispatch for a DEFERRED binding.
+            saved = cur_scope
+            do i = 1, nkids(s)
+                call declare_function(kid(s, i), saved)
+                procs(nprocs)%abstract_iface = .true.
+                cur_scope = saved
+                unit_scope = saved
+            end do
+            return
+        end if
+        call check_interface(s)
+        if (nodes(s)%name == '') return
+        call locate(s)
+        ! The generic: a new one, or more specifics for one of this scope.
+        gid = 0
+        id = find_in_scope(cur_scope, nodes(s)%name)
+        if (id > 0) gid = syms(id)%gen
+        if (id > 0 .and. gid == 0) call error('"'//nodes(s)%name//'" is already declared, so it cannot be a '// &
+                                              'generic name here')
+        if (gid == 0) then
+            if (.not. allocated(generics)) allocate (generics(8))
+            if (ngenerics == size(generics)) then
+                allocate (tmp(2*ngenerics))
+                tmp(1:ngenerics) = generics(1:ngenerics)
+                call move_alloc(tmp, generics)
+            end if
+            ngenerics = ngenerics + 1
+            gid = ngenerics
+            generics(gid)%name = nodes(s)%name
+            generics(gid)%scope = cur_scope
+            generics(gid)%line = nodes(s)%line
+            generics(gid)%col = nodes(s)%col
+            allocate (generics(gid)%names(0), generics(gid)%pids(0))
+            ! A generic of the same name from a module is extended.
+            j = lookup(nodes(s)%name)
+            if (j > 0) then
+                if (syms(j)%gen > 0) then
+                    call resolve_generic(syms(j)%gen)
+                    generics(gid)%pids = generics(syms(j)%gen)%pids
+                end if
+            end if
+            id = add_symbol(nodes(s)%name, TY_NONE, 0, .false.)
+            syms(id)%gen = gid
+        end if
+        generics(gid)%resolved = .false.
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_FUNCTION) then
+                j = find_in_scope(ext_scope, nodes(k)%name)
+                ptmp = [generics(gid)%pids, syms(j)%proc]
+                call move_alloc(ptmp, generics(gid)%pids)
+            else
+                ntmp = [generics(gid)%names, name_t(nodes(k)%name)]
+                call move_alloc(ntmp, generics(gid)%names)
+            end if
+        end do
+    end subroutine declare_interface
+
+    ! A generic in the current scope with the specifics of generics g1 and g2.
+    module integer function merged_generic(g1, g2, name) result(gid)
+        integer, intent(in) :: g1, g2
+        character(*), intent(in) :: name
+        type(generic_t), allocatable :: tmp(:)
+        integer :: i
+        integer, allocatable :: ptmp(:)
+        call resolve_generic(g1)
+        call resolve_generic(g2)
+        if (ngenerics == size(generics)) then
+            allocate (tmp(2*ngenerics))
+            tmp(1:ngenerics) = generics(1:ngenerics)
+            call move_alloc(tmp, generics)
+        end if
+        ngenerics = ngenerics + 1
+        gid = ngenerics
+        generics(gid)%name = name
+        generics(gid)%scope = cur_scope
+        generics(gid)%resolved = .true.
+        allocate (generics(gid)%names(0))
+        generics(gid)%pids = generics(g1)%pids
+        do i = 1, size(generics(g2)%pids)
+            if (any(generics(gid)%pids == generics(g2)%pids(i))) cycle
+            ptmp = [generics(gid)%pids, generics(g2)%pids(i)]
+            call move_alloc(ptmp, generics(gid)%pids)
+        end do
+    end function merged_generic
+
+    ! Look up the specific names of generic gid (once its scope's procedures
+    ! are declared).
+    module subroutine resolve_generic(gid)
+        integer, intent(in) :: gid
+        integer :: i, id, saved, pid
+        integer, allocatable :: ptmp(:)
+        if (generics(gid)%resolved) return
+        saved = cur_scope
+        cur_scope = generics(gid)%scope
+        do i = 1, size(generics(gid)%names)
+            id = lookup(generics(gid)%names(i)%s)
+            pid = 0
+            if (id > 0) pid = syms(id)%proc
+            cur_scope = saved
+            if (pid == 0) call die(generics(gid)%line, generics(gid)%col, '"'//generics(gid)%names(i)%s// &
+                                   '" in generic interface "'//generics(gid)%name//'" is not a procedure', &
+                                   EXIT_SOURCE_ERROR)
+            cur_scope = generics(gid)%scope
+            if (any(generics(gid)%pids == pid)) cycle
+            ptmp = [generics(gid)%pids, pid]
+            call move_alloc(ptmp, generics(gid)%pids)
+        end do
+        cur_scope = saved
+        deallocate (generics(gid)%names)
+        allocate (generics(gid)%names(0))
+        generics(gid)%resolved = .true.
+        ! Operators are functions of one or two arguments; assignment is a
+        ! subroutine of two.
+        do i = 1, size(generics(gid)%pids)
+            pid = generics(gid)%pids(i)
+            if (generics(gid)%name == 'assignment(=)') then
+                if (.not. procs(pid)%is_sub .or. procs(pid)%ono /= 2) &
+                    call die(generics(gid)%line, generics(gid)%col, '"'//procs(pid)%name//'" in ASSIGNMENT(=) '// &
+                             'must be a subroutine of two arguments', EXIT_SOURCE_ERROR)
+            else if (index(generics(gid)%name, 'operator(') == 1) then
+                if (procs(pid)%is_sub .or. procs(pid)%ono < 1 .or. procs(pid)%ono > 2) &
+                    call die(generics(gid)%line, generics(gid)%col, '"'//procs(pid)%name//'" in '// &
+                             generics(gid)%name//' must be a function of one or two arguments', EXIT_SOURCE_ERROR)
+            end if
+        end do
+    end subroutine resolve_generic
+
+    ! The specific procedure of generic gid matching actual arguments args
+    ! (by type, kind and rank, as the standard requires), or 0.
+    module recursive integer function choose_specific(gid, args) result(pid)
+        integer, intent(in) :: gid
+        integer, intent(in) :: args(:)
+        integer :: c
+        call resolve_generic(gid)
+        do c = 1, size(generics(gid)%pids)
+            pid = generics(gid)%pids(c)
+            if (specific_matches(pid, args)) return
+        end do
+        pid = 0
+    end function choose_specific
+
+    module recursive logical function specific_matches(pid, args) result(ok)
+        integer, intent(in) :: pid
+        integer, intent(in) :: args(:)
+        integer :: no, i, j, a, pos, dt, ty, r, e
+        integer, allocatable :: actual(:)
+        no = procs(pid)%ono
+        ok = .false.
+        allocate (actual(no))
+        actual = 0
+        pos = 0
+        do i = 1, size(args)
+            a = args(i)
+            if (nodes(a)%kind == N_KWARG) then
+                j = 0
+                do e = 1, no
+                    if (procs(pid)%oname(e)%s == nodes(a)%name) j = e
+                end do
+                if (j == 0) return
+                if (actual(j) /= 0) return
+                actual(j) = nodes(a)%a
+                pos = no + 1
+            else
+                pos = pos + 1
+                if (pos > no) return
+                actual(pos) = a
+            end if
+        end do
+        do j = 1, no
+            e = procs(pid)%ofirst(j)
+            if (actual(j) == 0) then
+                if (procs(pid)%odt(j) /= 0) return
+                if (.not. procs(pid)%dopt(e)) return
+                cycle
+            end if
+            a = actual(j)
+            r = rank_of(a)
+            if (r /= procs(pid)%orank(j) .and. .not. (procs(pid)%elemental .and. procs(pid)%orank(j) == 0)) return
+            if (procs(pid)%dptr_dt(e) > 0) then
+                dt = class_array_dt(a)
+                if (dt == 0) then
+                    if (.not. is_struct(a, dt)) return
+                end if
+                if (procs(pid)%dcls(e)) then
+                    if (.not. extends_type(dt, procs(pid)%dptr_dt(e))) return
+                else if (dt /= procs(pid)%dptr_dt(e)) then
+                    return
+                end if
+            else if (is_struct(a, dt)) then
+                if (procs(pid)%odt(j) /= dt) return
+            else
+                if (procs(pid)%odt(j) /= 0) return
+                ty = value_type(a)
+                if (ty /= procs(pid)%dty(e)) return
+            end if
+        end do
+        ok = .true.
+    end function specific_matches
+
+    ! A hidden name of procedure pid in the current scope (which may not see
+    ! the procedure itself, if it is PRIVATE to its module).
+    module function proc_alias(pid) result(alias)
+        integer, intent(in) :: pid
+        character(:), allocatable :: alias
+        integer :: id, aid, sc
+        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
+        if (find_in_scope(cur_scope, alias) > 0) return
+        id = find_in_scope(procs(pid)%scope, procs(pid)%name)
+        aid = add_symbol(alias, procs(pid)%rty, 0, .false.)
+        sc = syms(aid)%scope
+        syms(aid) = syms(id)
+        syms(aid)%name = alias
+        syms(aid)%scope = sc
+        syms(aid)%access = 0
+        syms(aid)%gen = 0
+        syms(aid)%iface = .true.
+    end function proc_alias
+
+    ! Calls of generic names, defined operators and defined assignment become
+    ! calls of the matching specific procedure (n is rewritten in place).
+    module recursive subroutine resolve_generic_use(n)
+        integer, intent(in) :: n
+        integer :: id, pid, dt, a, b, i
+        integer, allocatable :: args(:)
+        character(:), allocatable :: gname
+        select case (nodes(n)%kind)
+        case (N_CALL, N_CALL_STMT)
+            id = lookup(nodes(n)%name)
+            if (id == 0) return
+            if (syms(id)%gen == 0) return
+            allocate (args(nkids(n)))
+            do i = 1, nkids(n)
+                args(i) = kid(n, i)
+            end do
+            pid = choose_specific(syms(id)%gen, args)
+            call locate(n)
+            if (pid == 0) call error('no specific procedure of generic "'//nodes(n)%name// &
+                                     '" matches these arguments')
+            nodes(n)%name = proc_alias(pid)
+        case (N_BINARY, N_UNARY)
+            a = nodes(n)%a
+            b = 0
+            if (nodes(n)%kind == N_BINARY) b = nodes(n)%b
+            if (nodes(n)%op /= OP_DEFINED) then
+                ! Only operands of derived type can have a defined meaning
+                ! for an intrinsic operator.
+                if (.not. is_struct(a, dt)) then
+                    if (b == 0) return
+                    if (.not. is_struct(b, dt)) return
+                end if
+                gname = 'operator('//op_symbol_of(nodes(n)%op, b == 0)//')'
+            else
+                gname = 'operator('//nodes(n)%name//')'
+            end if
+            id = lookup(gname)
+            call locate(n)
+            if (b == 0) then
+                args = [a]
+            else
+                args = [a, b]
+            end if
+            pid = 0
+            if (id > 0) then
+                if (syms(id)%gen > 0) pid = choose_specific(syms(id)%gen, args)
+            end if
+            if (pid == 0) then
+                if (type_bound_use(n, gname, args)) return
+            end if
+            call locate(n)
+            if (id == 0) then
+                if (nodes(n)%op == OP_DEFINED) call error('operator '//nodes(n)%name//' is not defined; it needs '// &
+                                                         'an INTERFACE OPERATOR('//nodes(n)%name//') block')
+                return
+            end if
+            if (syms(id)%gen == 0) return
+            if (pid == 0) call error('no specific function of '//gname//' matches these operands')
+            if (procs(pid)%is_sub) call error(gname//' needs a function')
+            nodes(n)%kind = N_CALL
+            nodes(n)%name = proc_alias(pid)
+            nodes(n)%a = 0
+            nodes(n)%b = 0
+            nodes(n)%nk = 0
+            call add_kid(n, a)
+            if (b /= 0) call add_kid(n, b)
+        case (N_ASSIGN)
+            a = nodes(n)%a
+            b = nodes(n)%b
+            id = lookup('assignment(=)')
+            pid = 0
+            if (id > 0) then
+                if (syms(id)%gen > 0) pid = choose_specific(syms(id)%gen, [a, b])
+            end if
+            if (pid == 0) then
+                if (type_bound_use(n, 'assignment(=)', [a, b])) return
+                return
+            end if
+            call locate(n)
+            if (.not. procs(pid)%is_sub) call error('ASSIGNMENT(=) needs a subroutine')
+            nodes(n)%kind = N_CALL_STMT
+            nodes(n)%name = proc_alias(pid)
+            nodes(n)%a = 0
+            nodes(n)%b = 0
+            nodes(n)%nk = 0
+            call add_kid(n, a)
+            call add_kid(n, b)
+        end select
+    end subroutine resolve_generic_use
+
+    ! An operator or assignment n given by a GENERIC binding of the type of
+    ! one of its operands: n becomes the call of that binding, with that
+    ! operand as the object (so that the call is dispatched if it is
+    ! polymorphic). False if no such binding fits.
+    module recursive logical function type_bound_use(n, gname, args) result(done)
+        integer, intent(in) :: n
+        character(*), intent(in) :: gname
+        integer, intent(in) :: args(:)
+        integer :: i, dt, g, b, pid, j, k, comp
+        character(:), allocatable :: bn
+        integer, allocatable :: rest(:)
+        done = .false.
+        if (ntgens_total == 0) return
+        do i = 1, size(args)
+            if (.not. is_struct(args(i), dt)) cycle
+            g = find_tgen(dt, gname)
+            if (g == 0) cycle
+            rest = [args(1:i - 1), args(i + 1:)]
+            bn = choose_tbinding(dt, g, args(i), rest)
+            if (len(bn) == 0) cycle
+            b = find_binding(dt, bn)
+            pid = binding_proc(dt, b)
+            ! The object must be the operand at the binding's PASS position.
+            j = 1
+            if (len(dtypes(dt)%binds(b)%pass_arg) > 0) then
+                do k = 1, procs(pid)%ono
+                    if (procs(pid)%oname(k)%s == dtypes(dt)%binds(b)%pass_arg) j = k
+                end do
+            end if
+            if (j /= i) cycle
+            comp = new_node(N_COMPONENT, nodes(n)%line, nodes(n)%col)
+            nodes(comp)%name = bn
+            nodes(comp)%a = args(i)
+            do k = 1, size(rest)
+                call add_kid(comp, rest(k))
+            end do
+            if (nodes(n)%kind == N_ASSIGN) then
+                if (.not. procs(pid)%is_sub) call error_at(n, 'ASSIGNMENT(=) needs a subroutine')
+                nodes(n)%kind = N_CALL_STMT
+                nodes(n)%name = bn
+                nodes(n)%a = comp
+                nodes(n)%b = 0
+                nodes(n)%nk = 0
+            else
+                if (procs(pid)%is_sub) call error_at(n, gname//' needs a function')
+                nodes(n) = nodes(comp)
+            end if
+            call canon_tree(n)
+            done = .true.
+            return
+        end do
+    end function type_bound_use
+
+    ! The symbol of operator op as written in an OPERATOR(...) interface.
+    module function op_symbol_of(op, unary) result(t)
+        integer, intent(in) :: op
+        logical, intent(in) :: unary
+        character(:), allocatable :: t
+        select case (op)
+        case (OP_NOT); t = '.not.'
+        case (OP_NEG); t = '-'
+        case (OP_PLUS); t = '+'
+        case (OP_AND); t = '.and.'
+        case (OP_OR); t = '.or.'
+        case (OP_EQV); t = '.eqv.'
+        case (OP_NEQV); t = '.neqv.'
+        case (OP_CONCAT); t = '//'
+        case default; t = op_symbol(op)
+        end select
+        if (unary .and. op == OP_NEG) t = '-'
+    end function op_symbol_of
+
+    ! An interface block: each body must describe an external procedure
+    ! defined in this file, which is what calls use.
+    module subroutine check_interface(s)
+        integer, intent(in) :: s
+        integer :: i, f, id, pid
+        character(:), allocatable :: what
+        do i = 1, nkids(s)
+            f = kid(s, i)
+            if (nodes(f)%kind /= N_FUNCTION) cycle
+            call locate(f)
+            what = trim(merge('subroutine', 'function  ', nodes(f)%op == 1))
+            id = find_in_scope(ext_scope, nodes(f)%name)
+            pid = 0
+            if (id > 0) pid = syms(id)%proc
+            if (pid == 0) call error('the interface describes '//what//' "'//nodes(f)%name// &
+                                     '", but there is no such external procedure in this file')
+            if (procs(pid)%is_sub .neqv. nodes(f)%op == 1) &
+                call error('"'//nodes(f)%name//'" is a '//kind_word(pid)//', but its interface describes a '//what)
+            call declare_external_here(id, .true.)
+            if (nkids(nodes(f)%a) /= procs(pid)%ono) &
+                call error('the interface of "'//nodes(f)%name//'" has '//int_str(int(nkids(nodes(f)%a), i8))// &
+                           ' arguments, but the '//kind_word(pid)//' has '//int_str(int(procs(pid)%ono, i8)))
+        end do
+    end subroutine check_interface
+
+    ! DATA: initial values of variables, array elements (constant subscripts)
+    ! and implied-DO lists of them, set in the static storage at compile time.
+    module subroutine gen_data(s)
+        integer, intent(in) :: s
+        integer :: i, j, objs, vals, nv, iv, left
+        integer, allocatable :: vnode(:)
+        integer(i8), allocatable :: vrep(:)
+        do i = 1, nkids(s)
+            objs = nodes(kid(s, i))%a
+            vals = nodes(kid(s, i))%b
+            nv = nkids(vals)
+            allocate (vnode(nv), vrep(nv))
+            do j = 1, nv
+                if (nodes(kid(vals, j))%kind == N_KWARG) then
+                    vrep(j) = const_int(nodes(kid(vals, j))%a)
+                    if (vrep(j) < 1) call error_at(kid(vals, j), 'a DATA repeat count must be positive')
+                    vnode(j) = nodes(kid(vals, j))%b
+                else
+                    vrep(j) = 1
+                    vnode(j) = kid(vals, j)
+                end if
+            end do
+            iv = 1
+            left = int(vrep(1))
+            do j = 1, nkids(objs)
+                call data_object(kid(objs, j))
+            end do
+            if (iv <= nv) call error_at(vnode(iv), 'DATA has more values than variables')
+            deallocate (vnode, vrep)
+        end do
+    contains
+        ! The next value, as a constant slot of type ty.
+        integer function next_value(ty, name, at) result(slot)
+            integer, intent(in) :: ty, at
+            character(*), intent(in) :: name
+            if (iv > nv) call error_at(at, 'DATA has fewer values than variables')
+            slot = const_value(vnode(iv), ty, name)
+            left = left - 1
+            if (left == 0) then
+                iv = iv + 1
+                if (iv <= nv) left = int(vrep(iv))
+            end if
+        end function next_value
+
+        recursive subroutine data_object(o)
+            integer, intent(in) :: o
+            integer :: id, sl, arr, k, dm, saved_scope, cid
+            integer(i8) :: n, lin, sub, lo, hi, st, ival
+            call locate(o)
+            select case (nodes(o)%kind)
+            case (N_IMPLIED_DO)
+                lo = const_int(nodes(o)%b)
+                hi = const_int(nodes(o)%c)
+                st = 1
+                if (nodes(o)%d /= 0) st = const_int(nodes(o)%d)
+                if (st == 0) call error_at(o, 'the step of an implied DO cannot be zero')
+                ival = lo
+                do while ((st > 0 .and. ival <= hi) .or. (st < 0 .and. ival >= hi))
+                    ! The DO variable is a named constant while the items are expanded.
+                    saved_scope = cur_scope
+                    cur_scope = push_scope(saved_scope)
+                    cid = add_symbol(nodes(nodes(o)%a)%name, TY_I8, &
+                                     new_slot(BANK_INT, nodes(nodes(o)%a)%name, .true., ival=ival), .true.)
+                    do k = 1, nkids(o)
+                        call data_object(kid(o, k))
+                    end do
+                    cur_scope = saved_scope
+                    ival = ival + st
+                end do
+                return
+            case (N_NAME, N_CALL)
+                continue
+            case default
+                call error('a DATA object must be a variable, an array element or an implied DO')
+            end select
+            id = lookup(nodes(o)%name)
+            if (id == 0) call error('"'//nodes(o)%name//'" is not declared')
+            if (syms(id)%is_param) call error('cannot give PARAMETER "'//syms(id)%name//'" a value with DATA')
+            if (syms(id)%proc > 0 .or. syms(id)%is_type) call error('"'//syms(id)%name//'" is not a variable')
+            if (syms(id)%ty == TY_DT) call error('DATA for variables of derived type is not supported yet')
+            if (syms(id)%is_alloc) call error('an ALLOCATABLE array cannot be given values with DATA')
+            if (syms(id)%rank == 0) then
+                if (nodes(o)%kind == N_CALL) call error('substrings in DATA are not supported yet')
+                sl = next_value(syms(id)%ty, syms(id)%name, o)
+                if (syms(id)%ty == TY_STR .and. .not. syms(id)%cdeferred) &
+                    prog%cinit(sl)%s = fit_text(prog%cinit(sl)%s, len(prog%cinit(syms(id)%slot)%s))
+                call copy_initial(syms(id)%slot, sl, syms(id)%ty)
+                return
+            end if
+            arr = syms(id)%arr
+            if (.not. prog%arrays(arr)%is_static) call error('"'//syms(id)%name//'" cannot be given values with DATA')
+            n = product(prog%arrays(arr)%ext(1:syms(id)%rank))
+            call ensure_init(arr, n, syms(id)%ty)
+            if (nodes(o)%kind == N_NAME) then
+                do lin = 1, n
+                    call set_element(arr, lin, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+                end do
+                return
+            end if
+            if (nkids(o) /= syms(id)%rank) call error('"'//syms(id)%name//'" needs '// &
+                                                     int_str(int(syms(id)%rank, i8))//' subscripts')
+            lin = 0
+            sub = 1
+            do dm = 1, syms(id)%rank
+                if (nodes(kid(o, dm))%kind == N_RANGE) call error('array sections in DATA are not supported yet')
+                ival = const_int(kid(o, dm))
+                call locate(o)
+                lo = prog%arrays(arr)%lo(dm)
+                if (ival < lo .or. ival > lo + prog%arrays(arr)%ext(dm) - 1) &
+                    call error('subscript '//int_str(ival)//' of "'//syms(id)%name//'" is out of bounds in DATA')
+                lin = lin + (ival - lo)*sub
+                sub = sub*prog%arrays(arr)%ext(dm)
+            end do
+            call set_element(arr, lin + 1, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+        end subroutine data_object
+
+        subroutine ensure_init(arr, n, ty)
+            integer, intent(in) :: arr, ty
+            integer(i8), intent(in) :: n
+            integer(i8) :: q
+            if (prog%arrays(arr)%has_init) return
+            prog%arrays(arr)%has_init = .true.
+            select case (bank_of(ty))
+            case (BANK_INT); allocate (prog%arrays(arr)%iv(n)); prog%arrays(arr)%iv = 0
+            case (BANK_REAL); allocate (prog%arrays(arr)%rv(n)); prog%arrays(arr)%rv = 0
+            case (BANK_COMPLEX); allocate (prog%arrays(arr)%zv(n)); prog%arrays(arr)%zv = 0
+            case (BANK_CHAR)
+                allocate (prog%arrays(arr)%sv(n))
+                do q = 1, n
+                    prog%arrays(arr)%sv(q)%s = repeat(' ', max(prog%arrays(arr)%clen, 0))
+                end do
+            case default; allocate (prog%arrays(arr)%lv(n)); prog%arrays(arr)%lv = .false.
+            end select
+        end subroutine ensure_init
+
+        subroutine set_element(arr, lin, sl, ty)
+            integer, intent(in) :: arr, sl, ty
+            integer(i8), intent(in) :: lin
+            select case (bank_of(ty))
+            case (BANK_INT); prog%arrays(arr)%iv(lin) = prog%iinit(sl)
+            case (BANK_REAL); prog%arrays(arr)%rv(lin) = prog%rinit(sl)
+            case (BANK_COMPLEX); prog%arrays(arr)%zv(lin) = prog%zinit(sl)
+            case (BANK_CHAR); prog%arrays(arr)%sv(lin)%s = fit_text(prog%cinit(sl)%s, prog%arrays(arr)%clen)
+            case default; prog%arrays(arr)%lv(lin) = prog%linit(sl)
+            end select
+        end subroutine set_element
+    end subroutine gen_data
+
+    ! Whether entity e of declaration s (of type ty) declares the type of an
+    ! external function, as in "real :: f" or "real, external :: f", rather
+    ! than a variable. The type must agree with the function's.
+    module logical function external_type_decl(s, e, ty) result(yes)
+        integer, intent(in) :: s, e, ty
+        integer :: id, pid
+        character(:), allocatable :: name
+        yes = .false.
+        name = nodes(e)%name
+        id = find_in_scope(ext_scope, name)
+        pid = 0
+        if (id > 0) pid = syms(id)%proc
+        if (pid == 0) then
+            if (iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) then
+                if (is_dummy_or_result(name)) call error('dummy procedure "'//name//'" needs an explicit '// &
+                                                         'interface: declare it with PROCEDURE(interface) or in '// &
+                                                         'an interface block (implicit interfaces are not '// &
+                                                         'supported yet)')
+                call error('"'//name//'" is declared EXTERNAL, but there is no such external function in this file')
+            end if
+            return
+        end if
+        if (lookup(name) /= id) return
+        if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
+        if (procs(pid)%is_sub) call error('"'//name//'" is an external subroutine, so it has no type')
+        if (procs(pid)%rty /= ty) call error('external function "'//name//'" returns '//type_name(procs(pid)%rty)// &
+                                             ', not '//type_name(ty))
+        call declare_external_here(id, .false.)
+        yes = .true.
+    end function external_type_decl
+
+    ! The external procedure of symbol id is declared in the current scope
+    ! (by a type declaration or an interface), which gives a function its type.
+    module subroutine declare_external_here(id, iface)
+        integer, intent(in) :: id
+        logical, intent(in) :: iface
+        integer :: aid, sc
+        aid = find_in_scope(cur_scope, syms(id)%name)
+        if (aid == 0) then
+            aid = add_symbol(syms(id)%name, syms(id)%ty, 0, .false.)
+            sc = syms(aid)%scope
+            syms(aid) = syms(id)
+            syms(aid)%scope = sc
+        end if
+        if (iface) syms(aid)%iface = .true.
+    end subroutine declare_external_here
+
+    ! A call of an external procedure that needs an explicit interface
+    ! (assumed-shape, ALLOCATABLE or OPTIONAL arguments, an array or
+    ! deferred-length result, keyword arguments) without one in scope.
+    module subroutine check_external_interface(n, pid)
+        integer, intent(in) :: n, pid
+        integer :: id, i
+        character(:), allocatable :: why
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (syms(id)%iface .or. procs(pid)%scope /= ext_scope) return
+        if (syms(id)%proc /= pid) return
+        why = ''
+        if (any(procs(pid)%drank(1:procs(pid)%nd) > 0 .and. procs(pid)%dshape(1:procs(pid)%nd) == 0)) &
+            why = 'it has an assumed-shape array argument'
+        if (any(procs(pid)%dopt(1:procs(pid)%nd))) why = 'it has an OPTIONAL argument'
+        if (any(procs(pid)%dalloc(1:procs(pid)%nd))) why = 'it has an ALLOCATABLE argument'
+        if (any(procs(pid)%dpointer(1:procs(pid)%nd)) .or. any(procs(pid)%dptr_dt(1:procs(pid)%nd) > 0)) &
+            why = 'it has a POINTER argument'
+        if (procs(pid)%rrank > 0) why = 'its result is an array'
+        if (procs(pid)%rcdeferred) why = 'its result has deferred length'
+        do i = 1, nkids(n)
+            if (nodes(kid(n, i))%kind == N_KWARG) why = 'it is called with a keyword argument'
+        end do
+        if (len(why) > 0) call error_at(n, 'calling '//kind_word(pid)//' "'//procs(pid)%name// &
+                                        '" needs an interface block, since '//why)
+    end subroutine check_external_interface
+
+    ! A call of external function pid where only the external scope declares
+    ! it: as in Fortran, its type must be known here, so it must be declared
+    ! (or have its implicit type).
+    module subroutine check_external_type(n, pid)
+        integer, intent(in) :: n, pid
+        integer :: id
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (syms(id)%scope /= ext_scope .or. procs(pid)%is_sub) return
+        if (scopes(cur_scope)%implicit_none) &
+            call error_at(n, 'external function "'//procs(pid)%name//'" has no type here; declare it, as in '// &
+                          lower(type_name(procs(pid)%rty))//' :: '//procs(pid)%name//', or give an interface block')
+        if (implicit_type(procs(pid)%name) /= procs(pid)%rty) &
+            call error_at(n, 'external function "'//procs(pid)%name//'" returns '//type_name(procs(pid)%rty)// &
+                          ', but its implicit type here is '//type_name(implicit_type(procs(pid)%name)))
+    end subroutine check_external_type
+
+    ! A name given attributes (DIMENSION, PARAMETER, ...) but no type: the
+    ! implicit type, unless IMPLICIT NONE is in effect.
+    module subroutine implicit_decl(s, base, k)
+        integer, intent(in) :: s
+        integer, intent(out) :: base, k
+        integer :: ty
+        character(:), allocatable :: name
+        name = nodes(kid(s, 1))%name
+        call locate(kid(s, 1))
+        if (scopes(cur_scope)%implicit_none) &
+            call error('"'//name//'" has no type; declare it with a type'//implicit_hint())
+        ty = implicit_type(name)
+        k = 4
+        if (is_int(ty)) then
+            base = BASE_INTEGER
+        else
+            base = BASE_REAL
+        end if
+    end subroutine implicit_decl
+
+end submodule sf_compiler_symbols

@@ -1,0 +1,1043 @@
+! SPDX-License-Identifier: MIT
+! Part of the compiler (see sf_compiler.f90): procedures.
+submodule (sf_compiler) sf_compiler_procedures
+    implicit none
+
+contains
+
+    module recursive subroutine compile_function(pid)
+        integer, intent(in) :: pid
+        integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat
+        logical :: in_spec
+        f = procs(pid)%node
+        ! A procedure of a native module: its body is a call of the library.
+        nat = native_cur
+        native_cur = 0
+        cur_proc = pid
+        call begin_labels()
+        procs(pid)%entry = prog%nc + 1
+        do i = 1, procs(pid)%npending
+            call patch_target(procs(pid)%pending(i), procs(pid)%entry)
+        end do
+        procs(pid)%npending = 0
+        sc = push_scope(procs(pid)%scope)
+        cur_scope = sc
+        unit_scope = sc
+        procs(pid)%body_scope = sc
+        nfinloc = 0
+        call locate(f)
+        if (procs(pid)%recursive) call open_frame(pid)
+        do i = 1, procs(pid)%nd
+            ty = procs(pid)%dty(i)
+            if (procs(pid)%drank(i) == 0) then
+                id = add_symbol(procs(pid)%dname(i)%s, ty, procs(pid)%dstore(i), .false.)
+            else
+                id = add_symbol(procs(pid)%dname(i)%s, ty, 0, .false.)
+                syms(id)%rank = procs(pid)%drank(i)
+                syms(id)%arr = procs(pid)%dstore(i)
+            end if
+            syms(id)%intent_in = procs(pid)%dintent(i) == INTENT_IN
+            syms(id)%pres = procs(pid)%dpres(i)
+            syms(id)%is_alloc = procs(pid)%dalloc(i)
+            syms(id)%cdeferred = procs(pid)%ddefer(i)
+            syms(id)%is_pointer = procs(pid)%dpointer(i)
+            syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
+            syms(id)%ptr_dt = procs(pid)%dptr_dt(i)
+            syms(id)%is_any = procs(pid)%dany(i)
+            if (procs(pid)%dproc(i) > 0) then
+                ! A dummy procedure: calls go through its value.
+                k = add_symbol(procs(pid)%dname(i)%s//'$pv', TY_I8, procs(pid)%dstore(i), .false.)
+                syms(k)%intent_in = procs(pid)%dintent(i) == INTENT_IN .or. .not. procs(pid)%dprocptr(i)
+                syms(k)%pres = procs(pid)%dpres(i)
+                syms(id)%ty = procs(procs(pid)%dproc(i))%rty
+                if (procs(procs(pid)%dproc(i))%implicit_iface) syms(id)%ty = procs(pid)%dprocty(i)
+                syms(id)%proc = procs(pid)%dproc(i)
+                syms(id)%pslot = procs(pid)%dstore(i)
+                syms(id)%rank = procs(procs(pid)%dproc(i))%rrank
+                syms(id)%slot = 0
+                syms(id)%is_pointer = procs(pid)%dprocptr(i)
+            end if
+            if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) > 0) then
+                ! A CLASS array: its handles, and their alias.
+                syms(id)%is_class = procs(pid)%dcls(i)
+                k = add_symbol(procs(pid)%dname(i)%s//'$h', TY_I8, 0, .false.)
+                syms(k)%rank = procs(pid)%drank(i)
+                syms(k)%arr = procs(pid)%dstore(i)
+                syms(k)%is_alloc = procs(pid)%dalloc(i)
+                syms(k)%intent_in = procs(pid)%dintent(i) == INTENT_IN
+            else if (procs(pid)%dptr_dt(i) > 0 .and. index(procs(pid)%dname(i)%s, '%') == 0) then
+                ! The pointer (a structure) and its handle, which is the dummy.
+                syms(id)%ty = TY_DT
+                syms(id)%dt = procs(pid)%dptr_dt(i)
+                syms(id)%is_pointer = .not. procs(pid)%dcls(i)
+                syms(id)%is_class = procs(pid)%dcls(i)
+                k = add_symbol(procs(pid)%dname(i)%s//'$h', TY_I8, procs(pid)%dstore(i), .false.)
+                syms(k)%ptr_dt = procs(pid)%dptr_dt(i)
+                syms(k)%intent_in = procs(pid)%dintent(i) == INTENT_IN
+            end if
+            ! An INTENT(OUT) argument is undefined (or unallocated) on entry
+            ! (after finalization, for a structure: below).
+            if (procs(pid)%dintent(i) == INTENT_OUT .and. procs(pid)%dshape(i) == 0 .and. &
+                .not. final_out(pid, i)) then
+                if (procs(pid)%dpointer(i)) then
+                    pc = emit(OP_PNULLIFY, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%dalloc(i)) then
+                    pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%drank(i) == 0) then
+                    pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
+                else if (procs(pid)%dopt(i)) then
+                    ! Only a present OPTIONAL array can be made undefined.
+                    jf = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                    call patch_target(jf, prog%nc + 1)
+                else
+                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                end if
+            end if
+        end do
+        ! Explicit-shape and assumed-size dummies take their declared bounds,
+        ! which may use the other arguments.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
+        end do
+        ! Derived-type dummies: a symbol for the structure, whose leaves are above.
+        do i = 1, procs(pid)%ono
+            if (procs(pid)%odt(i) == 0) cycle
+            id = add_symbol(procs(pid)%oname(i)%s, TY_DT, 0, .false.)
+            syms(id)%dt = procs(pid)%odt(i)
+            syms(id)%rank = procs(pid)%orank(i)
+            syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN
+        end do
+        ! INTENT(OUT) structures of types with finalization: finalized, then
+        ! undefined.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%dintent(i) /= INTENT_OUT .or. procs(pid)%dshape(i) /= 0) cycle
+            if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) == 0 .and. procs(pid)%dcls(i)) then
+                if (needs_final(procs(pid)%dptr_dt(i), .true.)) &
+                    call finalize_handle(name_node_of(lookup(procs(pid)%dname(i)%s//'$h')), procs(pid)%dptr_dt(i), .true.)
+            end if
+        end do
+        do j = 1, procs(pid)%ono
+            if (procs(pid)%odt(j) == 0 .or. procs(pid)%ointent(j) /= INTENT_OUT) cycle
+            if (.not. fin_static(procs(pid)%odt(j))) cycle
+            call finalize_entity(procs(pid)%oname(j)%s)
+            do i = procs(pid)%ofirst(j), procs(pid)%ofirst(j) + dtypes(procs(pid)%odt(j))%nleaf - 1
+                if (procs(pid)%dshape(i) /= 0) cycle
+                if (procs(pid)%dpointer(i)) then
+                    pc = emit(OP_PNULLIFY, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%dalloc(i)) then
+                    pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%drank(i) == 0) then
+                    pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(procs(pid)%dty(i)), 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                end if
+            end do
+        end do
+        ! INTENT(OUT) structures take their default values.
+        do j = 1, procs(pid)%ono
+            if (procs(pid)%odt(j) == 0 .or. procs(pid)%ointent(j) /= INTENT_OUT) cycle
+            do i = procs(pid)%ofirst(j), procs(pid)%ofirst(j) + dtypes(procs(pid)%odt(j))%nleaf - 1
+                k = i - procs(pid)%ofirst(j) + 1
+                if (dtypes(procs(pid)%odt(j))%leaves(k)%init_slot == 0) cycle
+                if (procs(pid)%drank(i) == 0 .and. procs(pid)%dshape(i) == 0 .and. .not. procs(pid)%dpointer(i) &
+                    .and. .not. procs(pid)%dalloc(i)) then
+                    pc = emit(mov_op(procs(pid)%dty(i)), procs(pid)%dstore(i), &
+                              dtypes(procs(pid)%odt(j))%leaves(k)%init_slot, 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%drank(i) > 0 .and. .not. procs(pid)%dpointer(i) .and. .not. procs(pid)%dalloc(i)) then
+                    pc = emit(OP_AFILL, 0, procs(pid)%dstore(i), dtypes(procs(pid)%odt(j))%leaves(k)%init_slot, &
+                              0, 0, at_line, at_col)
+                end if
+            end do
+        end do
+        ty = procs(pid)%rty
+        if (procs(pid)%is_sub) then
+            continue
+        else if (ty == TY_DT) then
+            call declare_result_leaves(pid)
+        else if (procs(pid)%rrank == 0) then
+            id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
+            syms(id)%cdeferred = procs(pid)%rcdeferred
+            pc = emit(OP_UNDEF, 0, procs(pid)%rstore, bank_of(ty), 0, 0, at_line, at_col)
+        else
+            id = add_symbol(procs(pid)%rname, ty, 0, .false.)
+            syms(id)%rank = procs(pid)%rrank
+            syms(id)%arr = procs(pid)%rstore
+            syms(id)%is_alloc = procs(pid)%ralloc
+            pc = emit(OP_AFREE, 0, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
+        end if
+        in_spec = .true.
+        do k = 1, nkids(f)
+            s = kid(f, k)
+            call locate(s)
+            select case (nodes(s)%kind)
+            case (N_USE)
+                if (.not. in_spec) call error('USE statements must come first')
+                call import_use(s)
+            case (N_IMPLICIT_NONE)
+                if (.not. in_spec) call error('IMPLICIT NONE must come before executable statements')
+                scopes(sc)%implicit_none = .true.
+                scopes(sc)%none_stated = .true.
+            case (N_DECL)
+                if (.not. in_spec) call error('declarations must come before executable statements')
+                call declare(s)
+            case (N_TYPEDEF)
+                if (.not. in_spec) call error('type definitions must come before executable statements')
+                call compile_typedef(s)
+            case (N_DATA)
+                call gen_data(s)
+            case (N_INTERFACE)
+                call declare_interface(s)
+            case (N_CONTAINS)
+                exit
+            case default
+                if (nat > 0) exit
+                if (in_spec) then
+                    call declare_internals(f, sc)
+                    call allocate_result(pid)
+                end if
+                in_spec = .false.
+                call gen_stmt(s)
+            end select
+        end do
+        if (nat > 0) then
+            call locate(f)
+            call allocate_result(pid)
+            call gen_native(pid, nat)
+        else if (in_spec) then
+            call declare_internals(f, sc)
+            call allocate_result(pid)
+        end if
+        call locate(f)
+        call emit_return()
+        if (procs(pid)%recursive) call close_frame(pid)
+        call resolve_labels()
+        if (nat == 0) call compile_internals(f)
+        cur_proc = 0
+        cur_scope = procs(pid)%scope
+        unit_scope = cur_scope
+    end subroutine compile_function
+
+    module recursive subroutine emit_rebound(arr, shape)
+        integer, intent(in) :: arr, shape
+        integer :: dm, spec, pc, star
+        type(val_t) :: lo, hi
+        star = 0
+        do dm = 1, nkids(shape)
+            spec = kid(shape, dm)
+            call locate(spec)
+            if (nodes(spec)%kind == N_RANGE) then
+                lo = constant_int(1_i8, TY_I8)
+                if (nodes(spec)%a /= 0) lo = bound_expr(nodes(spec)%a)
+                if (nodes(spec)%ival == 1) then
+                    star = 1
+                    hi = lo
+                else
+                    hi = bound_expr(nodes(spec)%b)
+                end if
+            else
+                lo = constant_int(1_i8, TY_I8)
+                hi = bound_expr(spec)
+            end if
+            pc = emit(OP_ADIM, 0, dm, lo%slot, hi%slot, 0, at_line, at_col)
+        end do
+        pc = emit(OP_REBOUND, arr, 0, 0, 0, star, at_line, at_col)
+    contains
+        recursive function bound_expr(e) result(v)
+            integer, intent(in) :: e
+            type(val_t) :: v
+            v = gen_expr(e)
+            if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
+        end function bound_expr
+    end subroutine emit_rebound
+
+    ! Symbols for a derived-type result and its leaves, which become undefined
+    ! (or take their default values) on entry.
+    module subroutine declare_result_leaves(pid)
+        integer, intent(in) :: pid
+        integer :: dt, m, id, st, pc
+        type(leaf_t) :: lf
+        character(:), allocatable :: full
+        dt = procs(pid)%rdt
+        id = add_symbol(procs(pid)%rname, TY_DT, 0, .false.)
+        syms(id)%dt = dt
+        do m = 1, dtypes(dt)%nleaf
+            lf = dtypes(dt)%leaves(m)
+            full = procs(pid)%rname//'%'//lf%path
+            st = procs(pid)%rl_store(m)
+            if (lf%rank == 0) then
+                id = add_symbol(full, lf%ty, st, .false.)
+                syms(id)%cdeferred = lf%deferred
+                syms(id)%ptr_dt = lf%ptr_dt
+                syms(id)%is_class = lf%is_class
+                syms(id)%is_any = lf%is_any
+                syms(id)%ppc_iface = lf%pproc
+                if (lf%init_slot /= 0) then
+                    pc = emit(mov_op(lf%ty), st, lf%init_slot, 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_UNDEF, 0, st, bank_of(lf%ty), 0, 0, at_line, at_col)
+                end if
+            else if (lf%alloc) then
+                id = add_symbol(full, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank
+                syms(id)%arr = st
+                syms(id)%is_alloc = .true.
+                pc = emit(OP_AFREE, 0, st, 0, 0, 0, at_line, at_col)
+            else if (lf%pointer) then
+                id = add_symbol(full, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank
+                syms(id)%arr = st
+                syms(id)%is_pointer = .true.
+                syms(id)%ptr_scalar = lf%ptr_scalar
+                pc = emit(OP_PNULLIFY, 0, st, 0, 0, 0, at_line, at_col)
+            else
+                id = add_symbol(full, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank
+                syms(id)%arr = st
+                call allocate_constant(st, lf%lo, lf%ext, lf%rank)
+                if (lf%init_slot /= 0) pc = emit(OP_AFILL, 0, st, lf%init_slot, 0, 0, at_line, at_col)
+            end if
+        end do
+    end subroutine declare_result_leaves
+
+    ! An explicit-shape array result is allocated on entry, after the
+    ! declarations, since its bounds may use the arguments.
+    module subroutine allocate_result(pid)
+        integer, intent(in) :: pid
+        integer :: pc
+        type(val_t) :: lv
+        if (procs(pid)%rlen_node /= 0) then
+            if (procs(pid)%rrank == 0) then
+                call init_length(procs(pid)%rstore, procs(pid)%rlen_node)
+            else
+                lv = gen_expr(procs(pid)%rlen_node)
+                if (.not. is_int(lv%ty)) call error_at(procs(pid)%rlen_node, 'a CHARACTER length must be INTEGER')
+                pc = emit(OP_ACLEN, procs(pid)%rstore, lv%slot, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        if (procs(pid)%rshape == 0) return
+        call allocate_automatic(procs(pid)%rstore, procs(pid)%rshape, procs(pid)%rname)
+    end subroutine allocate_result
+
+    ! Allocate the local array arr on entry, with bounds evaluated then.
+    module subroutine allocate_automatic(arr, shape, name)
+        integer, intent(in) :: arr, shape
+        character(*), intent(in) :: name
+        integer :: dm, spec, pc
+        type(val_t) :: lo, hi
+        call locate(shape)
+        pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        do dm = 1, nkids(shape)
+            spec = kid(shape, dm)
+            if (nodes(spec)%kind == N_RANGE) then
+                if (nodes(spec)%b == 0 .or. nodes(spec)%ival /= 0) &
+                    call error_at(spec, 'array "'//name//'" needs explicit bounds or the ALLOCATABLE attribute')
+                lo = bound_expr(nodes(spec)%a)
+                hi = bound_expr(nodes(spec)%b)
+            else
+                lo = constant_int(1_i8, TY_I8)
+                hi = bound_expr(spec)
+            end if
+            call locate(shape)
+            pc = emit(OP_ADIM, 0, dm, lo%slot, hi%slot, 0, at_line, at_col)
+        end do
+        pc = emit(OP_ALLOC, 0, arr, 0, 0, 0, at_line, at_col)
+    contains
+        function bound_expr(e) result(v)
+            integer, intent(in) :: e
+            type(val_t) :: v
+            v = gen_expr(e)
+            if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
+        end function bound_expr
+    end subroutine allocate_automatic
+
+    module recursive subroutine emit_return()
+        integer :: pc, msg
+        character(:), allocatable :: what
+        if (nfinloc > 0) call finalize_locals(0)
+        if (procs(cur_proc)%is_sub .or. procs(cur_proc)%rty == TY_DT) then
+            if (procs(cur_proc)%recursive) call frame_epilogue(cur_proc)
+            pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        if (procs(cur_proc)%rrank == 0) then
+            what = 'setting'
+        else
+            what = 'allocating'
+        end if
+        msg = new_string('function "'//procs(cur_proc)%name//'" returns without '//what//' its result "'// &
+                         procs(cur_proc)%rname//'"')
+        if (procs(cur_proc)%rrank == 0) then
+            pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
+        else
+            pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, 0, msg, 0, at_line, at_col)
+        end if
+        if (procs(cur_proc)%recursive) call frame_epilogue(cur_proc)
+        pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+    end subroutine emit_return
+
+    ! A recursive procedure: its frame is all the slots and arrays created
+    ! from here to the end of its compilation, starting with storage for its
+    ! arguments and result separate from what callers use. On entry the frame
+    ! of an active call is saved and the arguments are moved in.
+    module subroutine open_frame(pid)
+        integer, intent(in) :: pid
+        integer :: fid, i, st, pc, a, m
+        fid = new_frame()
+        procs(pid)%frame = fid
+        prog%frames(fid)%ilo = prog%ni + 1
+        prog%frames(fid)%rlo = prog%nr + 1
+        prog%frames(fid)%llo = prog%nl + 1
+        prog%frames(fid)%clo = prog%ncs + 1
+        prog%frames(fid)%zlo = prog%nz + 1
+        prog%frames(fid)%alo = prog%narr + 1
+        do i = 1, procs(pid)%nd
+            st = procs(pid)%xstore(i)
+            if (procs(pid)%drank(i) == 0) then
+                procs(pid)%dstore(i) = new_slot(bank_of(procs(pid)%dty(i)), procs(pid)%dname(i)%s, .false.)
+            else
+                a = new_array(procs(pid)%dname(i)%s, procs(pid)%drank(i))
+                prog%arrays(a)%bank = prog%arrays(st)%bank
+                prog%arrays(a)%kind = prog%arrays(st)%kind
+                prog%arrays(a)%clen = prog%arrays(st)%clen
+                prog%arrays(a)%lo = prog%arrays(st)%lo
+                procs(pid)%dstore(i) = a
+            end if
+            if (procs(pid)%dopt(i)) then
+                procs(pid)%dpres(i) = new_slot(BANK_LOGICAL, '', .false.)
+                if (procs(pid)%drank(i) == 0) then
+                    call add_optional(bank_of(procs(pid)%dty(i)), procs(pid)%dstore(i), procs(pid)%dpres(i))
+                else
+                    call add_optional(0, procs(pid)%dstore(i), procs(pid)%dpres(i))
+                end if
+            end if
+        end do
+        if (.not. procs(pid)%is_sub) then
+            if (procs(pid)%rty == TY_DT) then
+                do m = 1, dtypes(procs(pid)%rdt)%nleaf
+                    procs(pid)%rl_store(m) = leaf_storage(procs(pid)%rname//'%'// &
+                                                          dtypes(procs(pid)%rdt)%leaves(m)%path, &
+                                                          dtypes(procs(pid)%rdt)%leaves(m))
+                end do
+            else if (procs(pid)%rrank == 0) then
+                st = procs(pid)%xrstore
+                procs(pid)%rstore = new_slot(bank_of(procs(pid)%rty), procs(pid)%rname, .false.)
+                if (procs(pid)%rty == TY_STR) prog%cinit(procs(pid)%rstore)%s = prog%cinit(st)%s
+            else
+                st = procs(pid)%xrstore
+                a = new_array(procs(pid)%rname, procs(pid)%rrank)
+                prog%arrays(a)%bank = prog%arrays(st)%bank
+                prog%arrays(a)%kind = prog%arrays(st)%kind
+                prog%arrays(a)%clen = prog%arrays(st)%clen
+                prog%arrays(a)%is_allocatable = prog%arrays(st)%is_allocatable
+                procs(pid)%rstore = a
+            end if
+        end if
+        pc = emit(OP_FRAME_SAVE, 0, fid, 0, 0, 0, at_line, at_col)
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                pc = emit(OP_MOVX, procs(pid)%dstore(i), procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                          at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%dstore(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            end if
+            if (procs(pid)%dopt(i)) pc = emit(OP_MOVX, procs(pid)%dpres(i), procs(pid)%xpres(i), BANK_LOGICAL, 0, 0, &
+                                              at_line, at_col)
+        end do
+    end subroutine open_frame
+
+    ! Before returning from a recursive procedure: move the result and the
+    ! arguments back to the callers' storage, then restore the saved frame.
+    module subroutine frame_epilogue(pid)
+        integer, intent(in) :: pid
+        integer :: i, m, pc
+        if (.not. procs(pid)%is_sub) then
+            if (procs(pid)%rty == TY_DT) then
+                do m = 1, dtypes(procs(pid)%rdt)%nleaf
+                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0) then
+                        pc = emit(OP_MOVX, procs(pid)%xrl(m), procs(pid)%rl_store(m), &
+                                  bank_of(dtypes(procs(pid)%rdt)%leaves(m)%ty), 0, 0, at_line, at_col)
+                    else
+                        pc = emit(OP_AMOVE, procs(pid)%xrl(m), procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
+                    end if
+                end do
+            else if (procs(pid)%rrank == 0) then
+                pc = emit(OP_MOVX, procs(pid)%xrstore, procs(pid)%rstore, bank_of(procs(pid)%rty), 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%xrstore, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dintent(i) /= INTENT_IN) &
+                    pc = emit(OP_MOVX, procs(pid)%xstore(i), procs(pid)%dstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                              at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+            end if
+        end do
+        pc = emit(OP_FRAME_RESTORE, 0, procs(pid)%frame, 0, 0, 0, at_line, at_col)
+    end subroutine frame_epilogue
+
+    module subroutine close_frame(pid)
+        integer, intent(in) :: pid
+        integer :: fid
+        fid = procs(pid)%frame
+        prog%frames(fid)%ihi = prog%ni
+        prog%frames(fid)%rhi = prog%nr
+        prog%frames(fid)%lhi = prog%nl
+        prog%frames(fid)%chi = prog%ncs
+        prog%frames(fid)%zhi = prog%nz
+        prog%frames(fid)%ahi = prog%narr
+    end subroutine close_frame
+
+    ! Rank of a reference to function pid: an elemental function has the rank
+    ! of its array arguments.
+    module recursive integer function user_call_rank(n, pid) result(r)
+        integer, intent(in) :: n, pid
+        integer :: i, k
+        if (.not. procs(pid)%elemental) then
+            r = procs(pid)%rrank
+            return
+        end if
+        r = 0
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
+            r = conform_rank(r, rank_of(k), n)
+        end do
+    end function user_call_rank
+
+    ! Call of function pid at node n.
+    module recursive function gen_user_call(n, pid) result(v)
+        integer, intent(in) :: n, pid
+        type(val_t) :: v
+        integer :: nd, i, k, pc, t, mark
+        integer, allocatable :: actual(:), how(:), idx_of(:)
+        type(val_t), allocatable :: vals(:)
+        character(len=63), allocatable :: dn(:)
+        character(:), allocatable :: fname, dname
+        call locate(n)
+        fname = procs(pid)%name
+        if (procs(pid)%is_sub) call error('"'//fname//'" is a subroutine; call it with CALL')
+        if (const_mode) call error('function "'//fname//'" cannot be used in a constant expression')
+        call check_external_type(n, pid)
+        call check_external_interface(n, pid)
+        if (in_pure() .and. .not. procs(pid)%pure) &
+            call error('"'//fname//'" is not pure, so '//unit_name()//' cannot call it')
+        nd = procs(pid)%nd
+        allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd))
+        idx_of = 0
+        mark = ncopyback
+        call expand_actuals(n, pid, actual)
+        how = 0
+        do i = 1, nd
+            k = actual(i)
+            dname = procs(pid)%dname(i)%s
+            if (k == 0) then
+                if (.not. procs(pid)%dopt(i)) &
+                    call error_at(n, 'function "'//fname//'" requires the argument "'//dname//'"')
+                how(i) = -1
+                cycle
+            end if
+            if (passes_optional(k, pid, i)) then
+                how(i) = -2
+                vals(i) = val_t(passed_store(k), procs(pid)%dty(i))
+                if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
+                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '// &
+                                  type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
+                cycle
+            end if
+            if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) then
+                how(i) = -3
+                vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
+                cycle
+            end if
+            if (procs(pid)%drank(i) == 0) then
+                if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
+                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
+                vals(i) = gen_expr(k)
+            else if (procs(pid)%dshape(i) /= 0) then
+                ! Sequence association: any array, or an array element to start from.
+                if (rank_of(k) == 0) then
+                    how(i) = -4
+                    vals(i) = val_t(element_start(k, idx_of(i)), 0)
+                    vals(i)%ty = syms(lookup(nodes(k)%name))%ty
+                else
+                    vals(i) = gen_array(k, TY_NONE)
+                end if
+            else
+                if (rank_of(k) /= procs(pid)%drank(i)) &
+                    call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be an array of rank '// &
+                                  int_str(int(procs(pid)%drank(i), i8)))
+                vals(i) = gen_array(k, TY_NONE)
+            end if
+            if (vals(i)%ty /= procs(pid)%dty(i)) &
+                call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '//type_name(procs(pid)%dty(i))// &
+                              ', not '//type_name(vals(i)%ty))
+        end do
+        call locate(n)
+        do i = 1, nd
+            if (how(i) == -1) then
+                call pass_absent(pid, i)
+            else if (how(i) == -2) then
+                call pass_optional(pid, i, actual(i))
+            else if (how(i) == -3) then
+                call pass_present(pid, i)
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+            else if (how(i) == -4) then
+                call pass_present(pid, i)
+                pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
+            else
+                call pass_present(pid, i)
+                if (procs(pid)%drank(i) == 0) then
+                    pc = emit(mov_op(vals(i)%ty), procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                end if
+            end if
+        end do
+        call emit_call(n, pid, actual)
+        call add_edge(cur_proc, pid)
+        do i = 1, nd
+            if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            if (how(i) == -4) pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+        end do
+        call finish_copies(mark)
+        if (procs(pid)%rty == TY_DT) then
+            last_hidden = hidden_struct(procs(pid)%rdt)
+            if (nfinals_total > 0) then
+                if (fin_static(procs(pid)%rdt)) call pend_result(last_hidden, procs(pid)%rdt)
+            end if
+            do i = 1, dtypes(procs(pid)%rdt)%nleaf
+                t = lookup(last_hidden//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
+                if (dtypes(procs(pid)%rdt)%leaves(i)%deferred) then
+                    pc = emit(OP_MOVX, syms(t)%slot, procs(pid)%xrl(i), BANK_CHAR, 0, 0, at_line, at_col)
+                else if (syms(t)%rank == 0) then
+                    pc = emit(mov_op(syms(t)%ty), syms(t)%slot, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
+                else if (dtypes(procs(pid)%rdt)%leaves(i)%alloc .or. dtypes(procs(pid)%rdt)%leaves(i)%pointer) then
+                    pc = emit(OP_AMOVE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
+                end if
+            end do
+            v = val_t(0, TY_DT)
+        else if (procs(pid)%rrank == 0) then
+            v = temp(procs(pid)%rty)
+            pc = emit(mov_op(v%ty), v%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+        else
+            t = new_temp_array(procs(pid)%rrank, procs(pid)%rty)
+            pc = emit(OP_TAKE, t, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+            v = val_t(t, procs(pid)%rty)
+        end if
+    end function gen_user_call
+
+    ! An array element k = a(i, j) passed to an explicit-shape or assumed-size
+    ! dummy: the array, with the element's 0-based index in slot idx.
+    module recursive integer function element_start(k, idx) result(arr)
+        integer, intent(in) :: k
+        integer, intent(out) :: idx
+        integer :: id
+        call locate(k)
+        id = 0
+        if (nodes(k)%kind == N_CALL) id = lookup(nodes(k)%name)
+        if (id == 0) call error('an array dummy argument needs an array or an array element')
+        if (syms(id)%rank == 0 .or. syms(id)%proc > 0) &
+            call error('an array dummy argument needs an array or an array element')
+        idx = gen_index(k, id)
+        arr = syms(id)%arr
+    end function element_start
+
+    ! Whether actual argument k is a variable that a call may define.
+    module logical function definable_actual(k) result(yes)
+        integer, intent(in) :: k
+        integer :: id
+        yes = .false.
+        if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) then
+            yes = nodes(k)%kind == N_NAME .and. .not. scopes(cur_scope)%implicit_none
+            return
+        end if
+        if (syms(id)%proc > 0 .or. syms(id)%is_param .or. syms(id)%intent_in .or. syms(id)%active_do) return
+        if (syms(id)%is_type .or. syms(id)%ty == TY_NONE) return
+        if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) return
+        if (syms(id)%is_global .and. in_pure()) return
+        yes = .true.
+    end function definable_actual
+
+    ! The array passed to ALLOCATABLE dummy i of pid: an ALLOCATABLE array
+    ! variable (or component) of the same type and rank. Its descriptor is
+    ! moved to the dummy for the call and back afterwards.
+    module integer function alloc_actual(k, pid, i, what) result(arr)
+        integer, intent(in) :: k, pid, i
+        character(*), intent(in) :: what
+        integer :: id
+        call locate(k)
+        id = 0
+        if (procs(pid)%dpointer(i)) then
+            id = pointer_of(k)
+            if (id == 0) call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' is a POINTER, so it '// &
+                                    'must be a pointer')
+            if (syms(id)%ptr_scalar .neqv. procs(pid)%dptr_scalar(i)) &
+                call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be a pointer of rank '// &
+                           int_str(int(merge(0, procs(pid)%drank(i), procs(pid)%dptr_scalar(i)), i8)))
+        end if
+        if (nodes(k)%kind == N_NAME .and. id == 0) id = lookup(nodes(k)%name)
+        if (id == 0) call alloc_error()
+        if (.not. (syms(id)%is_alloc .or. syms(id)%is_pointer) .or. syms(id)%rank == 0 .or. syms(id)%proc > 0) &
+            call alloc_error()
+        if (syms(id)%is_pointer .neqv. procs(pid)%dpointer(i)) call alloc_error()
+        if (syms(id)%ty /= procs(pid)%dty(i)) &
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be '// &
+                       type_name(procs(pid)%dty(i))//', not '//type_name(syms(id)%ty))
+        if (syms(id)%rank /= procs(pid)%drank(i)) &
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be an array of rank '// &
+                       int_str(int(procs(pid)%drank(i), i8)))
+        if (procs(pid)%dintent(i) /= INTENT_IN) call check_not_intent_in(id)
+        arr = syms(id)%arr
+    contains
+        subroutine alloc_error()
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' is ALLOCATABLE, so it must be an '// &
+                       'ALLOCATABLE array variable')
+        end subroutine alloc_error
+    end function alloc_actual
+
+    ! The CALL of pid for call node n (actual: the expanded actual arguments):
+    ! through a dispatch table for a type-bound call on a polymorphic object.
+    module recursive subroutine emit_call(n, pid, actual)
+        integer, intent(in) :: n, pid
+        integer, intent(in) :: actual(:)
+        integer :: pc, d, t, h
+        type(val_t) :: tid
+        if (nodes(n)%branches > 0) then
+            d = nodes(n)%branches
+            h = actual(procs(pid)%ofirst(dispatches(d)%pass))
+            t = new_node(N_CALL, at_line, at_col)
+            nodes(t)%name = tid_name(dispatches(d)%dt)
+            call add_kid(t, h)
+            tid = gen_expr(t)
+            call locate(n)
+            pc = emit(OP_DISPATCH, 0, dispatches(d)%table, tid%slot, 0, 0, at_line, at_col)
+            return
+        end if
+        if (nodes(n)%branches == -5) then
+            ! Through a procedure pointer component (its value is node c).
+            tid = gen_expr(nodes(n)%c)
+            call locate(n)
+            d = new_string('a procedure pointer component is called but is not associated with a procedure')
+            pc = emit(OP_CALLP, 0, tid%slot, ptab_of(pid), d, 0, at_line, at_col)
+            return
+        end if
+        if (nodes(n)%kind == N_CALL .or. (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0)) then
+            h = lookup(nodes(n)%name)
+            if (h > 0) then
+                if (syms(h)%pslot > 0) then
+                    ! Through a procedure dummy or pointer.
+                    d = new_string('procedure "'//nodes(n)%name//'" is called but is not associated with a procedure')
+                    pc = emit(OP_CALLP, 0, syms(h)%pslot, ptab_of(pid), d, 0, at_line, at_col)
+                    return
+                end if
+            end if
+        end if
+        if (procs(pid)%abstract_iface) call error('"'//procs(pid)%name//'" is an abstract interface, not a procedure')
+        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%entry == 0) then
+            if (procs(pid)%npending == size(procs(pid)%pending)) call grow_pending(pid)
+            procs(pid)%npending = procs(pid)%npending + 1
+            procs(pid)%pending(procs(pid)%npending) = pc
+        end if
+    end subroutine emit_call
+
+    ! The dispatch tables, once every procedure is compiled: for each type
+    ! that extends the declared one, its procedure for the binding (through a
+    ! stub when that is not the declared type's procedure).
+    module subroutine build_dispatch()
+        integer :: d, t, b, id, pid, base
+        type(dtab_t), allocatable :: tmp(:)
+        ! The arrays of each hierarchy, for copies of objects; roots and counts.
+        allocate (prog%type_root(max(ndtypes, 1)), prog%root_count(max(ndtypes, 1)))
+        prog%root_count = 0
+        do t = 1, ndtypes
+            prog%type_root(t) = dtypes(t)%root
+            prog%root_count(t) = dtypes(t)%heap_count
+        end do
+        allocate (prog%hier(max(ndtypes, 1)))
+        do t = 1, ndtypes
+            if (dtypes(t)%ncols > 0) then
+                prog%hier(t)%v = dtypes(t)%cols(1:dtypes(t)%ncols)
+            else
+                allocate (prog%hier(t)%v(0))
+            end if
+        end do
+        if (ndispatch == 0) return
+        allocate (prog%type_names(ndtypes))
+        do t = 1, ndtypes
+            prog%type_names(t)%s = dt_name(t)
+        end do
+        do d = 1, ndispatch
+            base = dispatches(d)%base
+            allocate (prog%dtabs(dispatches(d)%table)%pc(ndtypes))
+            prog%dtabs(dispatches(d)%table)%pc = 0
+            prog%dtabs(dispatches(d)%table)%what = 'binding "'//dispatches(d)%binding//'" of '// &
+                                                   dt_name(dispatches(d)%dt)
+            do t = 1, ndtypes
+                if (.not. extends_type(t, dispatches(d)%dt)) cycle
+                if (dtypes(t)%abstract) cycle
+                b = find_binding(t, dispatches(d)%binding)
+                if (b == 0) cycle
+                if (dtypes(t)%binds(b)%deferred) cycle
+                id = find_in_scope(dtypes(t)%binds(b)%scope, dtypes(t)%binds(b)%proc)
+                if (id == 0) cycle
+                pid = syms(id)%proc
+                if (pid == 0) cycle
+                if (pid == base) then
+                    prog%dtabs(dispatches(d)%table)%pc(t) = procs(base)%entry
+                else
+                    prog%dtabs(dispatches(d)%table)%pc(t) = stub(base, pid)
+                end if
+            end do
+        end do
+        if (allocated(tmp)) continue
+    end subroutine build_dispatch
+
+    ! The tables for calls through procedure dummies and pointers: for each
+    ! interface, the entry of each procedure that may be called through it
+    ! (its own, or a stub that moves the arguments).
+    module subroutine build_ptabs()
+        integer :: t, k, tp
+        if (nptab == 0) return
+        allocate (prog%ptabs(nptab))
+        do t = 1, nptab
+            allocate (prog%ptabs(t)%pc(max(nprocs, 1)))
+            prog%ptabs(t)%pc = 0
+            if (procs(ptab_iface(t))%made_iface) then
+                prog%ptabs(t)%what = 'the procedure passed as "'//procs(ptab_iface(t))%rname// &
+                                     '" does not match the arguments of this call'
+            else
+                prog%ptabs(t)%what = 'the procedure called through interface "'//procs(ptab_iface(t))%name// &
+                                     '" does not have its interface'
+            end if
+            do k = 1, nptarget
+                tp = ptargets(k)
+                if (.not. same_interface(ptab_iface(t), tp)) cycle
+                if (tp == ptab_iface(t)) then
+                    prog%ptabs(t)%pc(tp) = procs(tp)%entry
+                else
+                    prog%ptabs(t)%pc(tp) = stub(ptab_iface(t), tp)
+                end if
+            end do
+        end do
+    end subroutine build_ptabs
+
+    ! Code that calls override pid with the arguments set for base (the
+    ! same interface): the arguments are moved in, and the results out.
+    module integer function stub(base, pid) result(entry)
+        integer, intent(in) :: base, pid
+        integer :: i, pc, m
+        integer, allocatable :: tmp(:, :)
+        do i = 1, nstubs
+            if (stubs(1, i) == base .and. stubs(2, i) == pid) then
+                entry = stubs(3, i)
+                return
+            end if
+        end do
+        call locate(procs(pid)%node)
+        if (procs(base)%nd /= procs(pid)%nd .or. (procs(base)%is_sub .neqv. procs(pid)%is_sub)) &
+            call error('"'//procs(pid)%name//'" overrides "'//procs(base)%name//'" but has a different interface')
+        entry = prog%nc + 1
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                pc = emit(OP_MOVX, procs(pid)%xstore(i), procs(base)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                          at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(pid)%xstore(i), procs(base)%xstore(i), 0, 0, 0, at_line, at_col)
+            end if
+            if (procs(pid)%dopt(i) .and. procs(base)%dopt(i)) &
+                pc = emit(OP_MOVX, procs(pid)%xpres(i), procs(base)%xpres(i), BANK_LOGICAL, 0, 0, at_line, at_col)
+        end do
+        pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dintent(i) /= INTENT_IN) &
+                    pc = emit(OP_MOVX, procs(base)%xstore(i), procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
+                              at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(base)%xstore(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            end if
+        end do
+        if (.not. procs(pid)%is_sub) then
+            if (procs(pid)%rty == TY_DT) then
+                do m = 1, dtypes(procs(pid)%rdt)%nleaf
+                    if (dtypes(procs(pid)%rdt)%leaves(m)%rank == 0) then
+                        pc = emit(OP_MOVX, procs(base)%xrl(m), procs(pid)%xrl(m), &
+                                  bank_of(dtypes(procs(pid)%rdt)%leaves(m)%ty), 0, 0, at_line, at_col)
+                    else
+                        pc = emit(OP_AMOVE, procs(base)%xrl(m), procs(pid)%xrl(m), 0, 0, 0, at_line, at_col)
+                    end if
+                end do
+            else if (procs(pid)%rrank == 0) then
+                pc = emit(OP_MOVX, procs(base)%xrstore, procs(pid)%xrstore, bank_of(procs(pid)%rty), 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_AMOVE, procs(base)%xrstore, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+        if (.not. allocated(stubs)) allocate (stubs(3, 16))
+        if (nstubs == size(stubs, 2)) then
+            allocate (tmp(3, 2*nstubs))
+            tmp(:, 1:nstubs) = stubs(:, 1:nstubs)
+            call move_alloc(tmp, stubs)
+        end if
+        nstubs = nstubs + 1
+        stubs(:, nstubs) = [base, pid, entry]
+    end function stub
+
+    ! An absent OPTIONAL argument: its presence flag is false and the dummy
+    ! is undefined (a scalar) or unallocated (an array).
+    module subroutine pass_absent(pid, i)
+        integer, intent(in) :: pid, i
+        integer :: pc
+        type(val_t) :: f
+        f = logical_const(.false.)
+        pc = emit(OP_MOVL, procs(pid)%xpres(i), f%slot, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%drank(i) == 0) then
+            pc = emit(OP_UNDEF, 0, procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, at_line, at_col)
+        else
+            pc = emit(OP_AFREE, 0, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine pass_absent
+
+    module subroutine pass_present(pid, i)
+        integer, intent(in) :: pid, i
+        integer :: pc
+        type(val_t) :: t
+        if (.not. procs(pid)%dopt(i)) return
+        t = logical_const(.true.)
+        pc = emit(OP_MOVL, procs(pid)%xpres(i), t%slot, 0, 0, 0, at_line, at_col)
+    end subroutine pass_present
+
+    ! Actual k is an OPTIONAL dummy of the current procedure, passed on to
+    ! OPTIONAL INTENT(IN) dummy i of pid, so its absence is passed on too.
+    module logical function passes_optional(k, pid, i) result(yes)
+        integer, intent(in) :: k, pid, i
+        integer :: id
+        yes = .false.
+        if (nodes(k)%kind /= N_NAME) return
+        if (.not. procs(pid)%dopt(i) .or. procs(pid)%dintent(i) /= INTENT_IN) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%pres == 0) return
+        if (syms(id)%rank /= procs(pid)%drank(i)) &
+            call error_at(k, 'argument "'//procs(pid)%dname(i)%s//'" of "'//procs(pid)%name// &
+                          '" must have rank '//int_str(int(procs(pid)%drank(i), i8)))
+        yes = .true.
+    end function passes_optional
+
+    module integer function passed_store(k) result(st)
+        integer, intent(in) :: k
+        integer :: id
+        id = lookup(nodes(k)%name)
+        st = syms(id)%slot
+        if (syms(id)%rank > 0) st = syms(id)%arr
+    end function passed_store
+
+    module subroutine pass_optional(pid, i, k)
+        integer, intent(in) :: pid, i, k
+        integer :: id, pc, jf, jend
+        id = lookup(nodes(k)%name)
+        pc = emit(OP_MOVL, procs(pid)%xpres(i), syms(id)%pres, 0, 0, 0, at_line, at_col)
+        if (procs(pid)%drank(i) == 0) then
+            ! The value and whether it is defined; an absent value is undefined.
+            pc = emit(OP_MOVX, procs(pid)%xstore(i), syms(id)%slot, bank_of(syms(id)%ty), 0, 0, at_line, at_col)
+        else
+            jf = emit(OP_JMPF, 0, syms(id)%pres, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_BIND, procs(pid)%xstore(i), syms(id)%arr, 0, 0, 0, at_line, at_col)
+            jend = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+            pc = emit(OP_AFREE, 0, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
+            call patch_target(jend, prog%nc + 1)
+        end if
+    end subroutine pass_optional
+
+    module subroutine grow_pending(pid)
+        integer, intent(in) :: pid
+        integer, allocatable :: tmp(:)
+        allocate (tmp(2*size(procs(pid)%pending)))
+        tmp(1:procs(pid)%npending) = procs(pid)%pending(1:procs(pid)%npending)
+        call move_alloc(tmp, procs(pid)%pending)
+    end subroutine grow_pending
+
+    module subroutine add_edge(from, to)
+        integer, intent(in) :: from, to
+        integer, allocatable :: tmp(:, :)
+        if (from == 0) return
+        if (nedges == size(edges, 2)) then
+            allocate (tmp(4, 2*size(edges, 2)))
+            tmp(:, 1:nedges) = edges(:, 1:nedges)
+            call move_alloc(tmp, edges)
+        end if
+        nedges = nedges + 1
+        edges(:, nedges) = [from, to, at_line, at_col]
+    end subroutine add_edge
+
+    ! Drop code after instruction saved (code compiled only for its type or
+    ! value), forgetting calls in it that wait for an entry address.
+    module subroutine truncate_code(saved)
+        integer, intent(in) :: saved
+        integer :: pid, i, n
+        prog%nc = saved
+        do pid = 1, nprocs
+            n = 0
+            do i = 1, procs(pid)%npending
+                if (procs(pid)%pending(i) <= saved) then
+                    n = n + 1
+                    procs(pid)%pending(n) = procs(pid)%pending(i)
+                end if
+            end do
+            procs(pid)%npending = n
+        end do
+    end subroutine truncate_code
+
+    ! Functions are not recursive: report a call that leads back to its caller.
+    module subroutine check_recursion()
+        integer :: e, p
+        logical, allocatable :: seen(:)
+        allocate (seen(nprocs))
+        do e = 1, nedges
+            seen = .false.
+            p = edges(1, e)
+            if (procs(p)%recursive) cycle
+            if (reaches(edges(2, e), p, seen)) then
+                if (edges(2, e) == p) then
+                    call die(edges(3, e), edges(4, e), kind_word(p)//' "'//procs(p)%name// &
+                             '" calls itself, so it must be declared RECURSIVE', EXIT_SOURCE_ERROR)
+                end if
+                call die(edges(3, e), edges(4, e), kind_word(p)//' "'//procs(p)%name//'" calls itself through "'// &
+                         procs(edges(2, e))%name//'", so it must be declared RECURSIVE', EXIT_SOURCE_ERROR)
+            end if
+        end do
+    end subroutine check_recursion
+
+    module function kind_word(pid) result(w)
+        integer, intent(in) :: pid
+        character(:), allocatable :: w
+        w = trim(merge('subroutine', 'function  ', procs(pid)%is_sub))
+    end function kind_word
+
+    module recursive logical function reaches(from, target, seen) result(r)
+        integer, intent(in) :: from, target
+        logical, intent(inout) :: seen(:)
+        integer :: e
+        r = from == target
+        if (r .or. seen(from)) return
+        seen(from) = .true.
+        do e = 1, nedges
+            if (edges(1, e) == from) then
+                r = reaches(edges(2, e), target, seen)
+                if (r) return
+            end if
+        end do
+    end function reaches
+
+end submodule sf_compiler_procedures

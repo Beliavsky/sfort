@@ -1,0 +1,1052 @@
+! SPDX-License-Identifier: MIT
+! Part of the compiler (see sf_compiler.f90): statements.
+submodule (sf_compiler) sf_compiler_statements
+    implicit none
+
+contains
+
+    ! ------------------------------------------------------------ declarations
+    module subroutine declare(s)
+        integer, intent(in) :: s
+        integer :: base, k, ty, i, e, id, slot, shape, pc
+        logical :: is_param, is_alloc
+        character(:), allocatable :: name
+        if (nodes(s)%op == BASE_DERIVED) then
+            call declare_dt(s)
+            return
+        end if
+        if (nodes(s)%op == BASE_PROCEDURE) then
+            call declare_procvar(s)
+            return
+        end if
+        base = nodes(s)%op
+        ! EXTERNAL name, without a type: nothing to declare here.
+        if (base == BASE_IMPLICIT .and. iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) return
+        if (base == BASE_IMPLICIT) then
+            call implicit_decl(s, base, k)
+            if (base == BASE_DERIVED) return
+        end if
+        select case (base)
+        case (BASE_DOUBLE, BASE_DCOMPLEX); k = 8
+        case (BASE_CHARACTER); k = 1
+        case default; k = 4
+        end select
+        if (nodes(s)%a /= 0) k = int(const_int(nodes(s)%a))
+        if (nodes(s)%op == BASE_IMPLICIT) k = merge(8, 4, base == BASE_DOUBLE)
+        call locate(s)
+        select case (base)
+        case (BASE_CHARACTER)
+            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+            ty = TY_STR
+        case (BASE_INTEGER)
+            if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            ty = int_type(k)
+        case (BASE_REAL, BASE_DOUBLE)
+            if (k /= 4 .and. k /= 8) call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            ty = real_type(k)
+        case (BASE_COMPLEX, BASE_DCOMPLEX)
+            if (k /= 4 .and. k /= 8) call error('COMPLEX kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            ty = complex_type(k)
+        case default
+            if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
+            ty = TY_L
+        end select
+        is_param = iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0
+        is_alloc = iand(int(nodes(s)%ival), DECL_ALLOCATABLE) /= 0
+        call char_length(s, is_param, is_alloc)
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            call locate(e)
+            name = nodes(e)%name
+            ! A function's arguments and result were declared with its signature.
+            if (is_dummy_or_result(name)) cycle
+            if (external_type_decl(s, e, ty)) cycle
+            if (iand(int(nodes(s)%ival), DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
+                call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
+            if (iand(int(nodes(s)%ival), DECL_OPTIONAL) /= 0) &
+                call error('"'//name//'" is not a dummy argument, so it cannot be OPTIONAL')
+            id = lookup(name)
+            if (id > 0) then
+                if (syms(id)%scope == cur_scope) call error('"'//name//'" is already declared')
+            end if
+            ! A local with an initializer or SAVE keeps its value between calls
+            ! (only in an impure procedure).
+            static_decl = cur_proc == 0 .or. is_param .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0 .or. &
+                          nodes(e)%a /= 0
+            if (cur_proc > 0 .and. .not. is_param .and. static_decl) then
+                if (procs(cur_proc)%recursive) &
+                    call error('local variable "'//name//'" of recursive '//kind_word(cur_proc)//' "'// &
+                               procs(cur_proc)%name//'" cannot have an initializer or SAVE yet')
+            end if
+            if (in_pure() .and. .not. is_param .and. (nodes(e)%a /= 0 .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0)) &
+                call error('local variable "'//name//'" of '//unit_name()//' cannot have an initializer or SAVE, '// &
+                           'which would keep its value between calls')
+            shape = nodes(e)%b
+            if (shape == 0) shape = nodes(s)%b
+            if (iand(int(nodes(s)%ival), DECL_POINTER) /= 0) then
+                if (in_pure() .and. static_decl .and. cur_proc > 0) &
+                    call error('local variable "'//name//'" of '//unit_name()//' cannot have an initializer or SAVE')
+                call declare_pointer(e, name, ty, shape, decl_clen, int(nodes(s)%ival))
+                call set_access(name, int(nodes(s)%ival))
+                call set_protected(name, int(nodes(s)%ival))
+                cycle
+            end if
+            if (shape /= 0) then
+                call declare_array(e, name, ty, shape, is_param, is_alloc)
+                call set_access(name, int(nodes(s)%ival))
+                call set_protected(name, int(nodes(s)%ival))
+                cycle
+            end if
+            if (ty == TY_STR .and. len_is_star .and. .not. is_param) &
+                call error('only a PARAMETER or a dummy argument can have an assumed length (len=*); "'// &
+                           name//'" is neither')
+            if (is_alloc .and. .not. (ty == TY_STR .and. len_is_colon)) &
+                call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
+            if (nodes(e)%a /= 0) then
+                slot = const_value(nodes(e)%a, ty, name)
+                ! A CHARACTER constant takes the declared length (or its own for len=*).
+                if (ty == TY_STR .and. decl_clen >= 0) &
+                    prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, decl_clen)
+            else if (ty == TY_STR) then
+                slot = new_slot(BANK_CHAR, name, .false., sval=repeat(' ', max(decl_clen, 0)))
+                if (.not. static_decl) then
+                    if (decl_len_node /= 0) then
+                        call init_length(slot, decl_len_node)
+                    else
+                        pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, 0, 0, at_line, at_col)
+                    end if
+                end if
+            else
+                slot = new_slot(bank_of(ty), name, .false.)
+                ! Locals of a function are undefined on every entry.
+                if (.not. static_decl) pc = emit(OP_UNDEF, 0, slot, bank_of(ty), 0, 0, at_line, at_col)
+            end if
+            id = add_symbol(name, ty, slot, is_param)
+            syms(id)%cdeferred = ty == TY_STR .and. len_is_colon
+            call set_access(name, int(nodes(s)%ival))
+            call set_protected(name, int(nodes(s)%ival))
+        end do
+        if (iand(int(nodes(s)%ival), DECL_TARGET) /= 0) then
+            do i = 1, nkids(s)
+                id = find_in_scope(cur_scope, nodes(kid(s, i))%name)
+                if (id > 0) syms(id)%is_target = .true.
+            end do
+        end if
+    end subroutine declare
+
+    ! The CHARACTER length of declaration s, into decl_clen and friends. A
+    ! constant length is evaluated now; in a procedure a length that depends
+    ! on the arguments is computed on entry (decl_len_node).
+    module subroutine char_length(s, is_param, is_alloc)
+        integer, intent(in) :: s
+        logical, intent(in) :: is_param, is_alloc
+        integer(i8) :: n
+        decl_clen = 1
+        decl_len_node = 0
+        len_is_star = iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0
+        len_is_colon = iand(int(nodes(s)%ival), DECL_LEN_COLON) /= 0
+        if (nodes(s)%op /= BASE_CHARACTER) return
+        call locate(s)
+        if (len_is_colon) then
+            if (.not. is_alloc) call error('a CHARACTER entity of deferred length (len=:) must be ALLOCATABLE')
+            decl_clen = -1
+        else if (len_is_star) then
+            ! Checked per entity: only PARAMETERs and dummy arguments may have it.
+            decl_clen = -1
+        else if (nodes(s)%c /= 0) then
+            if (cur_proc > 0 .and. .not. is_param .and. iand(int(nodes(s)%ival), DECL_SAVE) == 0) then
+                decl_clen = -1
+                decl_len_node = nodes(s)%c
+            else
+                n = const_int(nodes(s)%c)
+                call locate(s)
+                if (n > 100000000_i8) call error('the CHARACTER length is too large')
+                decl_clen = int(max(n, 0_i8))
+            end if
+        end if
+    end subroutine char_length
+
+    ! On entry to a procedure, CHARACTER slot gets the length given by
+    ! expression len_node, as blanks (still undefined).
+    module subroutine init_length(slot, len_node)
+        integer, intent(in) :: slot, len_node
+        integer :: pc
+        type(val_t) :: v
+        v = gen_expr(len_node)
+        if (.not. is_int(v%ty)) call error_at(len_node, 'a CHARACTER length must be INTEGER')
+        pc = emit(OP_CINIT, slot, v%slot, 0, 0, 0, at_line, at_col)
+    end subroutine init_length
+
+    module function fit_text(s, n) result(r)
+        character(*), intent(in) :: s
+        integer, intent(in) :: n
+        character(:), allocatable :: r
+        if (n >= len(s)) then
+            r = s//repeat(' ', n - len(s))
+        else
+            r = s(1:n)
+        end if
+    end function fit_text
+
+    ! A PROTECTED attribute: the variable (and, for a structure, its
+    ! components) cannot be changed outside its module.
+    module subroutine set_protected(name, attrs)
+        character(*), intent(in) :: name
+        integer, intent(in) :: attrs
+        integer :: id, m, dt, lid
+        if (iand(attrs, DECL_PROTECTED) == 0) return
+        if (.not. in_module) call error('the PROTECTED attribute is only allowed in a module')
+        id = find_in_scope(cur_scope, name)
+        if (syms(id)%is_param) call error('a PARAMETER cannot be PROTECTED')
+        syms(id)%protected_decl = .true.
+        if (syms(id)%ty == TY_DT) then
+            dt = syms(id)%dt
+            do m = 1, dtypes(dt)%nleaf
+                lid = find_in_scope(cur_scope, name//'%'//dtypes(dt)%leaves(m)%path)
+                if (lid > 0) syms(lid)%protected_decl = .true.
+            end do
+        end if
+    end subroutine set_protected
+
+    ! A PUBLIC or PRIVATE attribute, valid only in a module.
+    module subroutine set_access(name, attrs)
+        character(*), intent(in) :: name
+        integer, intent(in) :: attrs
+        integer :: id
+        if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) == 0) return
+        if (.not. in_module) call error('PUBLIC and PRIVATE attributes are only allowed in a module')
+        id = find_in_scope(cur_scope, name)
+        syms(id)%access = merge(2, 1, iand(attrs, DECL_PRIVATE) /= 0)
+    end subroutine set_access
+
+    module subroutine declare_array(e, name, ty, shape, is_param, is_alloc)
+        integer, intent(in) :: e, ty, shape
+        character(*), intent(in) :: name
+        logical, intent(in) :: is_param, is_alloc
+        integer :: r, dm, spec, ndeferred, nimplied, arr, id, pc
+        integer(i8) :: lo, hi
+        type(val_t) :: lv
+        r = nkids(shape)
+        call locate(e)
+        if (r > MAX_RANK) call error('array "'//name//'" has rank '//int_str(int(r, i8))//'; the maximum is 15')
+        ndeferred = 0
+        nimplied = 0
+        do dm = 1, r
+            spec = kid(shape, dm)
+            if (nodes(spec)%kind == N_RANGE) then
+                if (nodes(spec)%ival == 1) then
+                    nimplied = nimplied + 1
+                    if (nodes(spec)%a /= 0) call error_at(spec, 'lower bounds of implied-shape arrays are not supported yet')
+                else if (nodes(spec)%a == 0 .and. nodes(spec)%b == 0) then
+                    ndeferred = ndeferred + 1
+                else if (nodes(spec)%b == 0) then
+                    call error_at(spec, 'array "'//name//'" has assumed shape, which only a dummy argument can have')
+                end if
+            end if
+        end do
+        arr = new_array(name, r)
+        prog%arrays(arr)%bank = bank_of(ty)
+        prog%arrays(arr)%kind = kind_of(ty)
+        if (ty == TY_STR) then
+            prog%arrays(arr)%clen = decl_clen
+            if (decl_len_node /= 0) then
+                ! The element length of a local array, computed on entry.
+                lv = gen_expr(decl_len_node)
+                if (.not. is_int(lv%ty)) call error_at(decl_len_node, 'a CHARACTER length must be INTEGER')
+                pc = emit(OP_ACLEN, arr, lv%slot, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        if (is_alloc) then
+            if (ndeferred /= r) call error('ALLOCATABLE array "'//name//'" must have a deferred shape, such as (:)')
+            if (nodes(e)%a /= 0) call error('ALLOCATABLE array "'//name//'" cannot have an initializer')
+            if (is_param) call error('a PARAMETER cannot be ALLOCATABLE')
+            prog%arrays(arr)%is_allocatable = .true.
+            if (.not. static_decl) call emit_afree(arr)
+        else if (ndeferred > 0) then
+            call error('array "'//name//'" with a deferred shape (:) must be ALLOCATABLE')
+        else if (nimplied > 0) then
+            if (.not. is_param) call error('implied-shape array "'//name//'" must be a PARAMETER')
+            if (nimplied /= r) call error('every bound of implied-shape array "'//name//'" must be "*"')
+        else if (.not. static_decl) then
+            ! A local array of a function: allocated on entry, so its bounds
+            ! may depend on the arguments.
+            call allocate_automatic(arr, shape, name)
+        else
+            do dm = 1, r
+                spec = kid(shape, dm)
+                if (nodes(spec)%kind == N_RANGE) then
+                    lo = const_int(nodes(spec)%a)
+                    hi = const_int(nodes(spec)%b)
+                else
+                    lo = 1
+                    hi = const_int(spec)
+                end if
+                prog%arrays(arr)%lo(dm) = lo
+                prog%arrays(arr)%ext(dm) = max(hi - lo + 1, 0_i8)
+            end do
+            prog%arrays(arr)%is_static = .true.
+        end if
+        call locate(e)
+        if (nodes(e)%a /= 0) call init_array(arr, ty, r, nodes(e)%a, name, nimplied > 0)
+        id = add_symbol(name, ty, 0, is_param)
+        syms(id)%rank = r
+        syms(id)%arr = arr
+        syms(id)%is_alloc = is_alloc
+    end subroutine declare_array
+
+    module subroutine emit_afree(arr)
+        integer, intent(in) :: arr
+        integer :: pc
+        pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+    end subroutine emit_afree
+
+    ! Evaluate the initializer of an array at compile time and keep its values.
+    module subroutine init_array(arr, ty, r, rhs, name, implied)
+        integer, intent(in) :: arr, ty, r, rhs
+        character(*), intent(in) :: name
+        logical, intent(in) :: implied
+        integer :: saved, pc, saved_loop, saved_idx
+        integer(i8) :: n
+        logical :: saved_mode
+        saved = prog%nc
+        saved_mode = const_mode
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        const_mode = .true.
+        prog%arrays(arr)%has_init = .true.
+        if (implied) prog%arrays(arr)%is_allocatable = .true.
+        call assign_whole_array(arr, ty, r, implied, rhs, name)
+        pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+        call vm_run(saved + 1, .true.)
+        n = arrs(arr)%n
+        if (arrs(arr)%ndef < n) call error_at(rhs, 'internal error: initializer of "'//name//'" left elements undefined')
+        prog%arrays(arr)%lo(1:r) = arrs(arr)%lo(1:r)
+        prog%arrays(arr)%ext(1:r) = arrs(arr)%ext(1:r)
+        select case (bank_of(ty))
+        case (BANK_INT); prog%arrays(arr)%iv = arrs(arr)%iv(1:n)
+        case (BANK_REAL); prog%arrays(arr)%rv = arrs(arr)%rv(1:n)
+        case (BANK_COMPLEX); prog%arrays(arr)%zv = arrs(arr)%zv(1:n)
+        case (BANK_CHAR)
+            prog%arrays(arr)%sv = arrs(arr)%sv(1:n)
+            ! len=*: the elements' length is that of the initializer.
+            if (prog%arrays(arr)%clen < 0 .and. n > 0) prog%arrays(arr)%clen = len(arrs(arr)%sv(1)%s)
+        case default; prog%arrays(arr)%lv = arrs(arr)%lv(1:n)
+        end select
+        if (implied) then
+            prog%arrays(arr)%is_allocatable = .false.
+            prog%arrays(arr)%is_static = .true.
+        end if
+        call truncate_code(saved)
+        const_mode = saved_mode
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+    end subroutine init_array
+
+    ! ------------------------------------------------------------ constant evaluation
+    ! Compile expression n converted to type ty, run it, and return a new
+    ! defined slot holding the result. The generated code is discarded.
+    module recursive integer function const_value(n, ty, name) result(slot)
+        integer, intent(in) :: n, ty
+        character(*), intent(in) :: name
+        integer :: saved, pc, saved_loop
+        logical :: saved_mode
+        type(val_t) :: v
+        saved = prog%nc
+        saved_mode = const_mode
+        saved_loop = cur_loop
+        cur_loop = 0
+        const_mode = .true.
+        call locate(n)
+        if (rank_of(n) > 0) call error_at(n, 'an array cannot initialize the scalar "'//name//'"')
+        v = gen_expr(n)
+        if ((ty == TY_STR) .neqv. (v%ty == TY_STR)) &
+            call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
+        if (ty == TY_L .neqv. v%ty == TY_L) &
+            call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
+        v = convert(v, ty)
+        pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+        call vm_run(saved + 1, .true.)
+        select case (bank_of(ty))
+        case (BANK_INT)
+            slot = new_slot(BANK_INT, name, .true., ival=ib(v%slot))
+        case (BANK_REAL)
+            slot = new_slot(BANK_REAL, name, .true., rval=rb(v%slot))
+        case (BANK_COMPLEX)
+            slot = new_slot(BANK_COMPLEX, name, .true., zval=zb(v%slot))
+        case (BANK_CHAR)
+            slot = new_slot(BANK_CHAR, name, .true., sval=cb(v%slot)%s)
+        case default
+            slot = new_slot(BANK_LOGICAL, name, .true., lval=lb(v%slot))
+        end select
+        call truncate_code(saved)
+        const_mode = saved_mode
+        cur_loop = saved_loop
+    end function const_value
+
+    module recursive integer(i8) function const_int(n) result(value)
+        integer, intent(in) :: n
+        integer :: saved, pc, saved_loop
+        logical :: saved_mode
+        type(val_t) :: v
+        saved = prog%nc
+        saved_mode = const_mode
+        saved_loop = cur_loop
+        cur_loop = 0
+        const_mode = .true.
+        call locate(n)
+        v = gen_expr(n)
+        if (.not. is_int(v%ty)) call error_at(n, 'a constant INTEGER expression is required here')
+        pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+        call vm_run(saved + 1, .true.)
+        value = ib(v%slot)
+        call truncate_code(saved)
+        const_mode = saved_mode
+        cur_loop = saved_loop
+    end function const_int
+
+    module function constant_int(value, ty) result(v)
+        integer(i8), intent(in) :: value
+        integer, intent(in) :: ty
+        type(val_t) :: v
+        v%ty = ty
+        v%slot = new_slot(BANK_INT, '', .true., ival=value)
+    end function constant_int
+
+    module function constant_real(value, ty) result(v)
+        real(dp), intent(in) :: value
+        integer, intent(in) :: ty
+        type(val_t) :: v
+        v%ty = ty
+        if (is_complex(ty)) then
+            v%slot = new_slot(BANK_COMPLEX, '', .true., zval=cmplx(value, 0.0_dp, dp))
+        else
+            v%slot = new_slot(BANK_REAL, '', .true., rval=value)
+        end if
+    end function constant_real
+
+    ! ------------------------------------------------------------ statements
+    ! A statement; afterwards the function results it made are finalized.
+    module recursive subroutine gen_stmt(s)
+        integer, intent(in) :: s
+        integer :: mark
+        mark = npend_fin
+        user_assign = nodes(s)%kind == N_ASSIGN .and. nfinals_total > 0
+        call gen_stmt1(s)
+        user_assign = .false.
+        if (npend_fin > mark) call flush_results(mark)
+    end subroutine gen_stmt
+
+    module recursive subroutine gen_stmt1(s)
+        integer, intent(in) :: s
+        integer :: id
+        call locate(s)
+        if (nodes(s)%label /= 0) call define_label(s)
+        call canon_tree(s)
+        if (nodes(s)%kind /= N_ASSIGN) user_assign = .false.
+        call grow_prep()
+        select case (nodes(s)%kind)
+        case (N_GOTO, N_ARITH_IF)
+            call gen_goto(s)
+        case (N_BLOCK)
+            call gen_block_construct(s)
+        case (N_SELECT_TYPE)
+            call gen_select_type(s)
+        case (N_PTR_ASSIGN)
+            if (in_pure()) call check_pure_pointer(nodes(s)%a)
+            call gen_ptr_assign(nodes(s)%a, nodes(s)%b)
+        case (N_NULLIFY)
+            call gen_nullify(s)
+        case (N_ASSOCIATE)
+            call gen_associate(s)
+        case (N_ASSIGN)
+            call gen_assign(s)
+        case (N_IF)
+            call gen_if(s)
+        case (N_DO)
+            call gen_do(s)
+        case (N_DO_WHILE, N_DO_FOREVER)
+            call gen_loop(s)
+        case (N_SELECT)
+            call gen_select(s)
+        case (N_WHERE)
+            call gen_where(s)
+        case (N_EXIT, N_CYCLE)
+            call gen_exit_cycle(s)
+        case (N_READ)
+            if (in_pure()) then
+                if (nodes(s)%b == 0) call error('READ from standard input is not allowed in '//unit_name())
+                if (.not. is_char_designator(nodes(s)%b)) call error('READ from a unit is not allowed in '//unit_name())
+            end if
+            call gen_read(s)
+        case (N_PRINT)
+            ! An internal WRITE (to a CHARACTER variable) is allowed in a pure procedure.
+            if (in_pure()) then
+                if (nodes(s)%b == 0) call error('PRINT is not allowed in '//unit_name())
+                if (.not. is_char_designator(nodes(s)%b)) call error('WRITE to a unit is not allowed in '//unit_name())
+            end if
+            call gen_print(s)
+        case (N_IOCTL)
+            if (in_pure()) call error(upper(nodes(s)%name)//' is not allowed in '//unit_name())
+            call gen_ioctl(s)
+        case (N_DATA)
+            ! Initial values, set at compile time wherever the statement is.
+            call gen_data(s)
+        case (N_STOP)
+            if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
+            call gen_stop(s)
+        case (N_CALL_STMT)
+            id = lookup(nodes(s)%name)
+            if (id > 0) then
+                if (syms(id)%proc == 0) call error('"'//nodes(s)%name//'" is not a subroutine')
+                if (.not. procs(syms(id)%proc)%is_sub) &
+                    call error('"'//nodes(s)%name//'" is a function; use it in an expression, not with CALL')
+                if (procs(syms(id)%proc)%elemental .and. has_array_arg(s)) then
+                    call gen_elemental_call(s)
+                else
+                    call gen_sub_call(s, syms(id)%proc)
+                end if
+            else
+                if (in_pure() .and. nodes(s)%name /= 'move_alloc') &
+                    call error('"'//nodes(s)%name//'" is not pure, so '//unit_name()//' cannot call it')
+                call gen_call_stmt(s)
+            end if
+        case (N_RETURN)
+            if (cur_proc == 0) call error('RETURN is only allowed in a function')
+            call emit_return()
+        case (N_USE)
+            call error('USE statements must come first')
+        case (N_ACCESS)
+            call error('PUBLIC and PRIVATE statements are only allowed in a module, before CONTAINS')
+        case (N_ALLOCATE, N_DEALLOCATE)
+            call gen_allocate(s)
+        case (N_CONTINUE)
+            continue
+        case (N_DECL)
+            call error('declarations must come before executable statements')
+        case (N_IMPLICIT_NONE)
+            call error('IMPLICIT NONE must come before other declarations')
+        case default
+            call error('internal error: unexpected statement node')
+        end select
+    end subroutine gen_stmt1
+
+    module recursive subroutine gen_block(parent)
+        integer, intent(in) :: parent
+        integer :: i
+        if (blk_depth == size(blk_stack)) call error('blocks are nested too deeply')
+        blk_count = blk_count + 1
+        blk_depth = blk_depth + 1
+        blk_stack(blk_depth) = blk_count
+        do i = 1, nkids(parent)
+            call gen_stmt(kid(parent, i))
+        end do
+        blk_depth = blk_depth - 1
+    end subroutine gen_block
+
+    ! ------------------------------------------------------------ SELECT TYPE
+    ! The dynamic type of the selector's object selects a block: TYPE IS for
+    ! that type, else CLASS IS for the most extended type it extends, else
+    ! CLASS DEFAULT. In the block the associate name (or the selector's
+    ! name) is the object, with the guard's type.
+    module recursive subroutine gen_select_type(s)
+        integer, intent(in) :: s
+        integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt, k2
+        integer :: ends(512), nend, jumps(512), njump
+        integer, allocatable :: order(:)
+        logical :: poly, used(256), anysel
+        type(val_t) :: tid, c, cv, aval
+        character(:), allocatable :: an
+        call locate(s)
+        anysel = is_any_node(nodes(s)%a)
+        if (anysel) then
+            h = nodes(s)%a
+            sdt = 0
+            poly = .true.
+        else
+            h = dt_handle(nodes(s)%a, sdt, poly)
+        end if
+        if (class_array_dt(nodes(s)%a) /= 0) &
+            call error_at(nodes(s)%a, 'SELECT TYPE of a whole CLASS array is not supported yet; select an element')
+        if (h == 0 .or. .not. poly) call error_at(nodes(s)%a, 'the selector of SELECT TYPE must be polymorphic (CLASS)')
+        if (nkids(s) > size(used)) call error('too many guards in SELECT TYPE')
+        an = ''
+        if (nodes(s)%c /= 0) then
+            an = nodes(nodes(s)%c)%name
+        else if (nodes(nodes(s)%a)%kind == N_NAME) then
+            an = nodes(nodes(s)%a)%name
+        end if
+        ! The handle, fixed now, and the dynamic type.
+        hid = hidden_handle()
+        if (anysel) then
+            ! CLASS(*): the value is type * ANY_SHIFT + the object.
+            aval = gen_expr(h)
+            call locate(s)
+            cv = constant_int(ANY_SHIFT, TY_I8)
+            tid = temp(TY_I8)
+            pc = emit(OP_IDIV, tid%slot, aval%slot, cv%slot, 0, 8, at_line, at_col)
+            pc = emit(OP_IMOD, syms(hid)%slot, aval%slot, cv%slot, 0, 8, at_line, at_col)
+        else
+            call emit_assignment(name_node_of(hid), h)
+            t = new_node(N_CALL, at_line, at_col)
+            nodes(t)%name = tid_name(sdt)
+            call add_kid(t, name_node_of(hid))
+            tid = gen_expr(t)
+        end if
+        call locate(s)
+        c = temp(TY_L)
+        nend = 0
+        do i = 1, nkids(s)
+            g = kid(s, i)
+            if (nodes(g)%op == 3) cycle
+            call locate(g)
+            gt = guard_type(g)
+            if (gt > 0 .and. any(wrapper == gt) .and. .not. anysel) &
+                call error_at(g, 'an intrinsic type in a type guard needs a CLASS(*) selector')
+            if (gt > 0 .and. any(wrapper == gt) .and. nodes(g)%op == 2) &
+                call error_at(g, 'CLASS IS needs a derived type')
+            if (.not. anysel) then
+                if (.not. extends_type(gt, sdt)) call error_at(g, dt_name(gt)//' does not extend '//dt_name(sdt))
+            end if
+            do k = 1, i - 1
+                if (nodes(kid(s, k))%op == nodes(g)%op .and. nodes(kid(s, k))%op /= 3) then
+                    if (guard_type(kid(s, k)) == gt) call error_at(g, 'this type guard is given twice')
+                end if
+                if (nodes(kid(s, k))%op == 3 .and. nodes(g)%op == 3) &
+                    call error_at(g, 'this type guard is given twice')
+            end do
+        end do
+        ! The order of the tests: TYPE IS, then CLASS IS from the most extended.
+        allocate (order(nkids(s)))
+        ndone = 0
+        used = .false.
+        do i = 1, nkids(s)
+            if (nodes(kid(s, i))%op == 1) then
+                ndone = ndone + 1
+                order(ndone) = i
+                used(i) = .true.
+            end if
+        end do
+        do
+            best = 0
+            bd = -1
+            do i = 1, nkids(s)
+                if (used(i) .or. nodes(kid(s, i))%op /= 2) cycle
+                depth = 0
+                t = guard_type(kid(s, i))
+                do while (dtypes(t)%parent /= 0)
+                    depth = depth + 1
+                    t = dtypes(t)%parent
+                end do
+                if (depth > bd) then
+                    bd = depth
+                    best = i
+                end if
+            end do
+            if (best == 0) exit
+            ndone = ndone + 1
+            order(ndone) = best
+            used(best) = .true.
+        end do
+        do i = 1, nkids(s)
+            if (.not. used(i)) then
+                ndone = ndone + 1
+                order(ndone) = i
+            end if
+        end do
+        do k = 1, ndone
+            g = kid(s, order(k))
+            call locate(g)
+            njump = 0
+            jskip = 0
+            if (nodes(g)%op /= 3) then
+                gt = guard_type(g)
+                do t = 1, ndtypes
+                    if (nodes(g)%op == 1 .and. t /= gt) cycle
+                    if (nodes(g)%op == 2 .and. .not. extends_type(t, gt)) cycle
+                    cv = constant_int(int(t, i8), TY_I8)
+                    pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
+                    njump = njump + 1
+                    jumps(njump) = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+                end do
+                jskip = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                do i = 1, njump
+                    call patch_target(jumps(i), prog%nc + 1)
+                end do
+            else
+                gt = sdt
+            end if
+            ! The block, with the associate name of the guard's type.
+            an_node = cur_scope
+            cur_scope = push_scope(an_node)
+            if (len(an) > 0) then
+                if (anysel .and. nodes(g)%op == 3) then
+                    ! CLASS DEFAULT of a CLASS(*) selector: still CLASS(*).
+                    k2 = add_symbol(an, TY_I8, aval%slot, .false.)
+                    syms(k2)%is_any = .true.
+                else if (any(wrapper == gt)) then
+                    call intrinsic_guard_name(an, gt, hid)
+                else
+                    call guard_name(an, gt, nodes(g)%op /= 1, hid)
+                end if
+            end if
+            call gen_block(g)
+            cur_scope = an_node
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+        end do
+        do i = 1, nend
+            call patch_target(ends(i), prog%nc + 1)
+        end do
+    contains
+        ! The type of guard gg (a wrapper type for an intrinsic type).
+        integer function guard_type(gg) result(gty)
+            integer, intent(in) :: gg
+            integer :: bt, ity
+            if (nodes(gg)%name(1:1) /= '$') then
+                gty = find_type(nodes(gg)%name)
+                return
+            end if
+            select case (nodes(gg)%name)
+            case ('$integer'); bt = BASE_INTEGER
+            case ('$real'); bt = BASE_REAL
+            case ('$doubleprecision'); bt = BASE_DOUBLE
+            case ('$complex'); bt = BASE_COMPLEX
+            case ('$logical'); bt = BASE_LOGICAL
+            case default; bt = BASE_CHARACTER
+            end select
+            if (bt == BASE_CHARACTER) then
+                ity = TY_STR
+            else
+                ity = base_type(bt, nodes(gg)%a)
+            end if
+            gty = wrapper(ity)
+        end function guard_type
+
+        ! In TYPE IS (an intrinsic type): the name is the value itself, a
+        ! scalar pointer to the wrapper object's component.
+        subroutine intrinsic_guard_name(name, w, hsym)
+            character(*), intent(in) :: name
+            integer, intent(in) :: w, hsym
+            integer :: arr, id2, col, ipc
+            type(val_t) :: one, idx
+            arr = new_array(name, 1)
+            call set_array_type(arr, dtypes(w)%leaves(1)%ty)
+            if (dtypes(w)%leaves(1)%ty == TY_STR) prog%arrays(arr)%clen = -1
+            prog%arrays(arr)%is_pointer = .true.
+            id2 = add_symbol(name, dtypes(w)%leaves(1)%ty, 0, .false.)
+            syms(id2)%rank = 1
+            syms(id2)%arr = arr
+            syms(id2)%is_pointer = .true.
+            syms(id2)%ptr_scalar = .true.
+            col = lookup(heap_name(w)//'%v')
+            one = constant_int(1_i8, TY_I8)
+            idx = temp(TY_I8)
+            ipc = emit(OP_ISUB, idx%slot, syms(hsym)%slot, one%slot, 0, 8, at_line, at_col)
+            ipc = emit(OP_PASSOC_ELEM, arr, syms(col)%arr, idx%slot, 0, 0, at_line, at_col)
+        end subroutine intrinsic_guard_name
+
+        subroutine guard_name(name, t, is_poly, hsym)
+            character(*), intent(in) :: name
+            integer, intent(in) :: t, hsym
+            logical, intent(in) :: is_poly
+            integer :: id2
+            id2 = add_symbol(name, TY_DT, syms(hsym)%slot, .false.)
+            syms(id2)%dt = t
+            syms(id2)%ptr_dt = t
+            syms(id2)%is_class = is_poly
+            id2 = add_symbol(name//'$h', TY_I8, syms(hsym)%slot, .false.)
+            syms(id2)%ptr_dt = t
+            syms(id2)%intent_in = .true.
+        end subroutine guard_name
+    end subroutine gen_select_type
+
+    ! ------------------------------------------------------------ pointers
+    ! A POINTER entity: an array entry with no storage of its own until it is
+    ! associated (a scalar pointer is an array of one element).
+    module subroutine declare_pointer(e, name, ty, shape, clen, attrs)
+        integer, intent(in) :: e, ty, shape, clen, attrs
+        character(*), intent(in) :: name
+        integer :: r, dm, spec, arr, id, pc
+        r = 0
+        if (shape /= 0) then
+            r = nkids(shape)
+            do dm = 1, r
+                spec = kid(shape, dm)
+                if (nodes(spec)%kind /= N_RANGE .or. nodes(spec)%a /= 0 .or. nodes(spec)%b /= 0 .or. &
+                    nodes(spec)%ival /= 0) &
+                    call error_at(e, 'POINTER array "'//name//'" must have a deferred shape, such as (:)')
+            end do
+        end if
+        if (iand(attrs, DECL_ALLOCATABLE + DECL_PARAMETER + DECL_TARGET) /= 0) &
+            call error_at(e, 'a POINTER cannot also be ALLOCATABLE, a PARAMETER or a TARGET')
+        if (nodes(e)%a /= 0 .and. nodes(e)%ival /= 1) &
+            call error_at(e, 'a pointer is initialized with "=> null()"')
+        arr = new_array(name, max(r, 1))
+        call set_array_type(arr, ty)
+        if (ty == TY_STR) prog%arrays(arr)%clen = clen
+        prog%arrays(arr)%is_pointer = .true.
+        if (.not. static_decl) pc = emit(OP_PNULLIFY, 0, arr, 0, 0, 0, at_line, at_col)
+        id = add_symbol(name, ty, 0, .false.)
+        syms(id)%rank = max(r, 1)
+        syms(id)%arr = arr
+        syms(id)%is_pointer = .true.
+        syms(id)%ptr_scalar = r == 0
+    end subroutine declare_pointer
+
+    module subroutine check_pure_pointer(t)
+        integer, intent(in) :: t
+        integer :: id
+        id = pointer_of(t)
+        if (id > 0) call check_not_intent_in(id)
+    end subroutine check_pure_pointer
+
+    ! t => v: v is null(), a pointer, or a variable (or element, contiguous
+    ! section or component) with the TARGET attribute.
+    module recursive subroutine gen_ptr_assign(t, v)
+        integer, intent(in) :: t, v
+        integer :: id, vid, pc, idx, r, hd, hdt
+        type(subs_t) :: ss
+        call locate(t)
+        if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) then
+            id = lookup(nodes(t)%name)
+            if (id > 0) then
+                if (syms(id)%ppc_iface > 0) then
+                    ! A procedure pointer component (its leaf).
+                    call emit_assignment(t, proc_value(v, ppc_proc(syms(id)%ppc_iface), &
+                                                       '"'//nodes(t)%name//'"'))
+                    return
+                end if
+            end if
+        end if
+        if (nodes(t)%kind == N_NAME) then
+            id = lookup(nodes(t)%name)
+            if (id > 0) then
+                if (syms(id)%pslot > 0) then
+                    ! A procedure pointer: the number of the procedure.
+                    if (.not. syms(id)%is_pointer) call error('"'//nodes(t)%name//'" is not a procedure pointer')
+                    if (syms(lookup(nodes(t)%name//'$pv'))%intent_in) &
+                        call error('cannot change the association of INTENT(IN) pointer "'//nodes(t)%name//'"')
+                    if (syms(id)%is_protected) &
+                        call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
+                    vid = proc_value(v, syms(id)%proc, '"'//nodes(t)%name//'"')
+                    hd = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+                    nodes(hd)%name = nodes(t)%name//'$pv'
+                    call emit_assignment(hd, vid)
+                    return
+                end if
+            end if
+        end if
+        hd = dt_handle(t, hdt)
+        if (hd /= 0) then
+            call gen_dt_ptr_assign(hd, hdt, v)
+            return
+        end if
+        id = pointer_of(t)
+        if (id == 0) call error('the left side of => must be a pointer')
+        if (syms(id)%intent_in) call error('cannot change the association of INTENT(IN) pointer "'// &
+                                           syms(id)%name//'"')
+        if (syms(id)%is_protected) call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
+        call locate(v)
+        if (nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null') then
+            if (nkids(v) /= 0) call error('null() with an argument is not supported yet')
+            pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        if (nodes(v)%kind /= N_NAME .and. nodes(v)%kind /= N_CALL) &
+            call error('the target of => must be a variable, a pointer or null()')
+        vid = lookup(nodes(v)%name)
+        if (vid == 0) call error('"'//nodes(v)%name//'" is not declared')
+        if (syms(vid)%proc > 0) call error('pointers to functions (results) are not supported yet')
+        if (syms(vid)%is_param) call error('a PARAMETER cannot be a pointer target')
+        if (syms(vid)%ty == TY_DT) call error('pointers to derived types are not supported yet')
+        if (syms(vid)%ty /= syms(id)%ty) call error('pointer "'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &
+                                                    ', but its target is '//type_name(syms(vid)%ty))
+        if (.not. (syms(vid)%is_pointer .or. syms(vid)%is_target .or. syms(vid)%intent_in .or. &
+                   is_dummy_symbol(vid))) &
+            call error('"'//syms(vid)%name//'" needs the TARGET attribute to be the target of a pointer')
+        if (syms(vid)%is_pointer .and. (nodes(v)%kind == N_NAME .or. nodes(v)%ival == -1)) then
+            if (syms(vid)%ptr_scalar .neqv. syms(id)%ptr_scalar .or. syms(vid)%rank /= syms(id)%rank) &
+                call error('pointer "'//syms(id)%name//'" and pointer "'//syms(vid)%name//'" differ in rank')
+            pc = emit(OP_PASSOC, syms(id)%arr, syms(vid)%arr, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        if (nodes(v)%kind == N_NAME) then
+            if (syms(vid)%rank == 0) then
+                if (.not. syms(id)%ptr_scalar) call error('array pointer "'//syms(id)%name// &
+                                                          '" needs an array target')
+                pc = emit(OP_PASSOC_SLOT, syms(id)%arr, syms(vid)%slot, bank_of(syms(vid)%ty), 0, 0, at_line, at_col)
+            else
+                if (syms(id)%ptr_scalar .or. syms(vid)%rank /= syms(id)%rank) &
+                    call error('pointer "'//syms(id)%name//'" and its target differ in rank')
+                pc = emit(OP_PASSOC, syms(id)%arr, syms(vid)%arr, 0, 0, 0, at_line, at_col)
+            end if
+            return
+        end if
+        if (syms(vid)%rank == 0) call error('substrings as pointer targets are not supported yet')
+        r = rank_of(v)
+        if (r == 0) then
+            if (.not. syms(id)%ptr_scalar) call error('array pointer "'//syms(id)%name//'" needs an array target')
+            idx = gen_index(v, vid)
+            pc = emit(OP_PASSOC_ELEM, syms(id)%arr, syms(vid)%arr, idx, 0, 0, at_line, at_col)
+        else
+            if (syms(id)%ptr_scalar .or. r /= syms(id)%rank) &
+                call error('pointer "'//syms(id)%name//'" and its target differ in rank')
+            ss = eval_subscripts(v, vid)
+            call locate(v)
+            call emit_section(syms(vid)%arr, ss)
+            pc = emit(OP_PASSOC_SEC, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine gen_ptr_assign
+
+    module logical function is_dummy_symbol(id)
+        integer, intent(in) :: id
+        integer :: i
+        is_dummy_symbol = .false.
+        if (cur_proc == 0) return
+        do i = 1, procs(cur_proc)%nd
+            if (procs(cur_proc)%dname(i)%s == syms(id)%name) is_dummy_symbol = .true.
+        end do
+    end function is_dummy_symbol
+
+    module recursive subroutine gen_nullify(s)
+        integer, intent(in) :: s
+        integer :: i, id, pc, h, hdt, z
+        do i = 1, nkids(s)
+            call locate(kid(s, i))
+            h = dt_handle(kid(s, i), hdt)
+            if (nodes(kid(s, i))%kind == N_NAME .or. nodes(kid(s, i))%kind == N_CALL) then
+                id = lookup(nodes(kid(s, i))%name)
+                if (id > 0) then
+                    if (syms(id)%pslot > 0 .or. syms(id)%ppc_iface > 0) then
+                        z = new_node(N_CALL, nodes(kid(s, i))%line, nodes(kid(s, i))%col)
+                        nodes(z)%name = 'null'
+                        call gen_ptr_assign(kid(s, i), z)
+                        cycle
+                    end if
+                end if
+            end if
+            if (h /= 0) then
+                z = new_node(N_INT, nodes(kid(s, i))%line, nodes(kid(s, i))%col)
+                nodes(z)%name = '0'
+                call emit_assignment(h, z)
+                cycle
+            end if
+            id = pointer_of(kid(s, i))
+            if (id == 0) call error('NULLIFY takes pointers')
+            if (syms(id)%intent_in) call error('cannot nullify INTENT(IN) pointer "'//syms(id)%name//'"')
+            pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        end do
+    end subroutine gen_nullify
+
+    ! ASSOCIATED(pointer [, target]).
+    module recursive function gen_associated(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        integer :: p, t, id, tid, pc, idx, h, hdt, ht, tdt
+        type(val_t) :: x, y, z, c
+        if (nkids(n) < 1 .or. nkids(n) > 2) call error_at(n, 'ASSOCIATED requires 1 or 2 arguments')
+        p = kid(n, 1)
+        if (nodes(p)%kind == N_KWARG) p = nodes(p)%a
+        if (nodes(p)%kind == N_COMPONENT) then
+            call canon_tree(p)
+            p = canon_leaf(p)
+        end if
+        if (nodes(p)%kind == N_NAME .or. nodes(p)%kind == N_CALL) then
+            id = lookup(nodes(p)%name)
+            if (id > 0) then
+                if (syms(id)%pslot > 0 .or. syms(id)%ppc_iface > 0) then
+                    ! A procedure pointer: its number is not 0, or that of the target.
+                    if (syms(id)%pslot > 0) then
+                        h = new_node(N_NAME, nodes(p)%line, nodes(p)%col)
+                        nodes(h)%name = nodes(p)%name//'$pv'
+                    else
+                        h = p
+                    end if
+                    x = gen_expr(h)
+                    call locate(n)
+                    if (nkids(n) == 2) then
+                        t = kid(n, 2)
+                        if (nodes(t)%kind == N_KWARG) t = nodes(t)%a
+                        if (syms(id)%pslot > 0) then
+                            y = gen_expr(proc_value(t, syms(id)%proc, 'the target in ASSOCIATED'))
+                        else
+                            y = gen_expr(proc_value(t, ppc_proc(syms(id)%ppc_iface), 'the target in ASSOCIATED'))
+                        end if
+                        call locate(n)
+                        c = temp(TY_L)
+                        z = constant_int(0_i8, TY_I8)
+                        v = temp(TY_L)
+                        pc = emit(OP_IEQ, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                        pc = emit(OP_INE, c%slot, x%slot, z%slot, 0, 0, at_line, at_col)
+                        idx = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+                        y = logical_const(.false.)
+                        pc = emit(OP_MOVL, v%slot, y%slot, 0, 0, 0, at_line, at_col)
+                        call patch_target(idx, prog%nc + 1)
+                    else
+                        z = constant_int(0_i8, TY_I8)
+                        v = temp(TY_L)
+                        pc = emit(OP_INE, v%slot, x%slot, z%slot, 0, 0, at_line, at_col)
+                    end if
+                    return
+                end if
+            end if
+        end if
+        h = dt_handle(p, hdt)
+        if (is_any_node(p)) h = p
+        if (h /= 0) then
+            ! A handle other than 0, or equal to the other pointer's.
+            x = gen_expr(h)
+            call locate(n)
+            if (nkids(n) == 1) then
+                y = constant_int(0_i8, x%ty)
+                v = temp(TY_L)
+                pc = emit(OP_INE, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                return
+            end if
+            t = kid(n, 2)
+            if (nodes(t)%kind == N_KWARG) t = nodes(t)%a
+            ht = dt_handle(t, tdt)
+            if (ht == 0) call error_at(t, 'the TARGET argument of ASSOCIATED must be a pointer to '//dt_name(hdt))
+            y = gen_expr(ht)
+            z = constant_int(0_i8, x%ty)
+            call locate(n)
+            v = temp(TY_L)
+            c = temp(TY_L)
+            ! Equal handles, and not null.
+            pc = emit(OP_IEQ, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_INE, c%slot, x%slot, z%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+            idx = emit(OP_MOVL, v%slot, c%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(pc, prog%nc + 1)
+            return
+        end if
+        id = pointer_of(p)
+        if (id == 0) call error_at(p, 'the first argument of ASSOCIATED must be a pointer')
+        v = temp(TY_L)
+        call locate(n)
+        if (nkids(n) == 1) then
+            pc = emit(OP_ALLOCATED, v%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        t = kid(n, 2)
+        if (nodes(t)%kind == N_KWARG) t = nodes(t)%a
+        tid = 0
+        if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) tid = lookup(nodes(t)%name)
+        if (tid == 0) call error_at(t, 'the TARGET argument of ASSOCIATED must be a variable or a pointer')
+        if (syms(tid)%ty /= syms(id)%ty) call error_at(t, 'the arguments of ASSOCIATED must have the same type')
+        call locate(n)
+        if (syms(tid)%is_pointer .or. (nodes(t)%kind == N_NAME .and. syms(tid)%rank > 0)) then
+            pc = emit(OP_PASSOC_TEST, v%slot, syms(id)%arr, syms(tid)%arr, 0, 1, at_line, at_col)
+        else if (nodes(t)%kind == N_NAME) then
+            pc = emit(OP_PASSOC_TEST, v%slot, syms(id)%arr, syms(tid)%slot, bank_of(syms(tid)%ty), 2, at_line, at_col)
+        else
+            if (rank_of(t) > 0) call error_at(t, 'a section as the TARGET of ASSOCIATED is not supported yet')
+            idx = gen_index(t, tid)
+            call locate(n)
+            pc = emit(OP_PASSOC_TEST, v%slot, syms(id)%arr, syms(tid)%arr, idx, 3, at_line, at_col)
+        end if
+    end function gen_associated
+
+end submodule sf_compiler_statements

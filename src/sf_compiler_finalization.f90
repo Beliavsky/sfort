@@ -1,0 +1,1638 @@
+! SPDX-License-Identifier: MIT
+! Part of the compiler (see sf_compiler.f90): finalization.
+submodule (sf_compiler) sf_compiler_finalization
+    implicit none
+
+contains
+
+    ! ------------------------------------------------------------ finalization
+    ! Whether an object of (dynamic) type dt needs finalization: FINAL
+    ! subroutines of its own, or of its parent or components.
+    module recursive logical function fin_static(dt) result(yes)
+        integer, intent(in) :: dt
+        integer :: c, c0, lf
+        yes = .false.
+        if (nfinals_total == 0 .or. dt <= 0) return
+        select case (dtypes(dt)%fin_state)
+        case (1, 3)
+            return
+        case (2)
+            yes = .true.
+            return
+        end select
+        dtypes(dt)%fin_state = 1
+        if (allocated(dtypes(dt)%finals)) yes = size(dtypes(dt)%finals) > 0
+        if (.not. yes .and. dtypes(dt)%parent /= 0) yes = fin_static(dtypes(dt)%parent)
+        c0 = 1
+        if (dtypes(dt)%parent /= 0) c0 = 2
+        do c = c0, dtypes(dt)%ncomp
+            if (yes) exit
+            if (dtypes(dt)%comps(c)%dt /= 0) then
+                yes = fin_static(dtypes(dt)%comps(c)%dt)
+            else if (dtypes(dt)%comps(c)%ptr_dt /= 0) then
+                lf = dtypes(dt)%comps(c)%leaf0
+                if (dtypes(dt)%leaves(lf)%owned) yes = needs_final(dtypes(dt)%comps(c)%ptr_dt, &
+                                                                   dtypes(dt)%leaves(lf)%is_class)
+            end if
+        end do
+        dtypes(dt)%fin_state = merge(2, 3, yes)
+    end function fin_static
+
+    ! Whether an object of declared type dt (polymorphic or not) needs it.
+    module recursive logical function needs_final(dt, poly) result(yes)
+        integer, intent(in) :: dt
+        logical, intent(in) :: poly
+        integer :: t
+        yes = .false.
+        if (nfinals_total == 0) return
+        if (.not. poly) then
+            yes = fin_static(dt)
+            return
+        end if
+        do t = 1, ndtypes
+            if (extends_type(t, dt)) then
+                if (fin_static(t)) yes = .true.
+            end if
+        end do
+    end function needs_final
+
+    ! The FINAL subroutine of dt for objects of rank r (elemental ones too,
+    ! if elem), or 0; each is checked when first used.
+    module integer function final_proc(dt, r, elem) result(pid)
+        integer, intent(in) :: dt, r
+        logical, intent(in) :: elem
+        integer :: k, p, e
+        pid = 0
+        e = 0
+        if (.not. allocated(dtypes(dt)%finals)) return
+        do k = 1, size(dtypes(dt)%finals)
+            p = checked_final(dt, k)
+            if (procs(p)%elemental) then
+                e = p
+            else if (procs(p)%orank(1) == r) then
+                pid = p
+            end if
+        end do
+        if (pid == 0 .and. elem) pid = e
+    end function final_proc
+
+    module integer function checked_final(dt, k) result(pid)
+        integer, intent(in) :: dt, k
+        integer :: id, i
+        character(:), allocatable :: nm
+        nm = dtypes(dt)%finals(k)%s
+        pid = 0
+        id = find_in_scope(dtypes(dt)%scope, nm)
+        if (id > 0) pid = syms(id)%proc
+        if (pid == 0) call error_at(dtypes(dt)%fin_node, 'final subroutine "'//nm//'" of '//dt_name(dt)// &
+                                    ' must be a module procedure')
+        if (.not. procs(pid)%is_sub) call error_at(dtypes(dt)%fin_node, 'final subroutine "'//nm//'" must be a '// &
+                                                   'subroutine')
+        if (procs(pid)%ono /= 1) call error_at(dtypes(dt)%fin_node, 'final subroutine "'//nm//'" must have '// &
+                                               'exactly one argument')
+        if (procs(pid)%oclass(1)) call error_at(dtypes(dt)%fin_node, 'the argument of final subroutine "'//nm// &
+                                                '" cannot be polymorphic')
+        if (procs(pid)%odt(1) /= dt) call error_at(dtypes(dt)%fin_node, 'the argument of final subroutine "'// &
+                                                   nm//'" must be of '//dt_name(dt))
+        do i = 1, size(dtypes(dt)%finals)
+            if (i /= k .and. dtypes(dt)%finals(i)%s == nm) &
+                call error_at(dtypes(dt)%fin_node, 'final subroutine "'//nm//'" is given twice')
+        end do
+    end function checked_final
+
+    ! Every FINAL subroutine is checked, whether used or not.
+    module subroutine check_finals()
+        integer :: dt, k, pid
+        if (nfinals_total == 0) return
+        do dt = 1, ndtypes
+            if (.not. allocated(dtypes(dt)%finals)) cycle
+            do k = 1, size(dtypes(dt)%finals)
+                pid = checked_final(dt, k)
+            end do
+        end do
+    end subroutine check_finals
+
+    ! CALL final subroutine pid (object n).
+    module recursive subroutine call_final(pid, n)
+        integer, intent(in) :: pid, n
+        integer :: s
+        s = new_node(N_CALL_STMT, at_line, at_col)
+        nodes(s)%name = proc_alias(pid)
+        call add_kid(s, n)
+        call gen_stmt(s)
+    end subroutine call_final
+
+    module function comp_node(n, name) result(c)
+        integer, intent(in) :: n
+        character(*), intent(in) :: name
+        integer :: c
+        c = new_node(N_COMPONENT, at_line, at_col)
+        nodes(c)%name = name
+        nodes(c)%a = n
+    end function comp_node
+
+    ! Finalization of structure n (a scalar) of type dt: its FINAL subroutine
+    ! (mode 0; mode 1: only an elemental one; mode 2: none), its components
+    ! and then its parent.
+    module recursive subroutine finalize_obj(n, dt, mode)
+        integer, intent(in) :: n, dt, mode
+        integer :: pid, c, c0, lf, cn, hn
+        logical :: keep
+        if (.not. fin_static(dt)) return
+        fin_depth = fin_depth + 1
+        if (fin_depth > 200) call error('finalization is nested too deeply')
+        dtypes(dt)%fin_busy = dtypes(dt)%fin_busy + 1
+        pid = 0
+        if (mode == 0) pid = final_proc(dt, 0, .true.)
+        if (mode == 1) then
+            pid = final_proc(dt, -1, .true.)
+            if (pid > 0) then
+                if (.not. procs(pid)%elemental) pid = 0
+            end if
+        end if
+        if (pid > 0) call call_final(pid, n)
+        c0 = 1
+        if (dtypes(dt)%parent /= 0) c0 = 2
+        do c = c0, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(c)%dt /= 0) then
+                if (.not. fin_static(dtypes(dt)%comps(c)%dt)) cycle
+                cn = comp_node(n, dtypes(dt)%comps(c)%name)
+                if (dtypes(dt)%comps(c)%rank == 0) then
+                    call finalize_obj(cn, dtypes(dt)%comps(c)%dt, 0)
+                else
+                    call finalize_arr(cn, dtypes(dt)%comps(c)%dt)
+                end if
+            else if (dtypes(dt)%comps(c)%ptr_dt /= 0) then
+                lf = dtypes(dt)%comps(c)%leaf0
+                if (.not. dtypes(dt)%leaves(lf)%owned .or. dtypes(dt)%leaves(lf)%is_any) cycle
+                if (.not. needs_final(dtypes(dt)%comps(c)%ptr_dt, dtypes(dt)%leaves(lf)%is_class)) cycle
+                ! An ALLOCATABLE component: its handle.
+                cn = comp_node(n, dtypes(dt)%comps(c)%name)
+                keep = keep_pointers
+                keep_pointers = .true.
+                call canon_tree(cn)
+                hn = canon_leaf(cn)
+                keep_pointers = keep
+                call finalize_handle(hn, dtypes(dt)%comps(c)%ptr_dt, dtypes(dt)%leaves(lf)%is_class)
+            end if
+        end do
+        if (dtypes(dt)%parent /= 0) then
+            if (fin_static(dtypes(dt)%parent)) &
+                call finalize_obj(comp_node(n, dtypes(dt)%comps(1)%name), dtypes(dt)%parent, mode)
+        end if
+        dtypes(dt)%fin_busy = dtypes(dt)%fin_busy - 1
+        fin_depth = fin_depth - 1
+    end subroutine finalize_obj
+
+    ! Finalization of the object of type t with handle h: inline, or (in the
+    ! finalization of an object of type t) by a call of the out-of-line one.
+    module recursive subroutine finalize_row(h, t)
+        integer, intent(in) :: h, t
+        integer :: pc
+        type(val_t) :: v
+        if (dtypes(t)%fin_busy == 0) then
+            call finalize_obj(heap_element(t, h), t, 0)
+            return
+        end if
+        if (dtypes(t)%fin_entry == 0) call make_finalizer(t)
+        v = gen_expr(h)
+        call locate(h)
+        pc = emit(OP_MOVI, dtypes(t)%fin_g, v%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_CALL, 0, dtypes(t)%fin_entry, 0, 0, 0, at_line, at_col)
+    end subroutine finalize_row
+
+    ! The out-of-line finalization of an object of type t (jumped over
+    ! here): the handle in slot fin_g is pushed on a stack of its own, so
+    ! that it can call itself.
+    module recursive subroutine make_finalizer(t)
+        integer, intent(in) :: t
+        integer :: j, pc, e, shape, r, sid, spid, gid
+        character(:), allocatable :: sname
+        logical :: keep
+        type(val_t) :: one
+        nhidden = nhidden + 1
+        sname = '$fs'//int_str(int(nhidden, i8))
+        e = new_node(N_ENTITY, at_line, at_col)
+        nodes(e)%name = sname
+        shape = new_node(N_SHAPE, at_line, at_col)
+        r = new_node(N_RANGE, at_line, at_col)
+        call add_kid(shape, r)
+        keep = static_decl
+        static_decl = .true.
+        call declare_array(e, sname, TY_I8, shape, .false., .true.)
+        static_decl = keep
+        sid = lookup(sname)
+        spid = add_symbol(sname//'$sp', TY_I8, new_slot(BANK_INT, '', .true., ival=0_i8), .false.)
+        gid = add_symbol(sname//'$g', TY_I8, new_slot(BANK_INT, '', .true., ival=0_i8), .false.)
+        dtypes(t)%fin_g = syms(gid)%slot
+        j = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        dtypes(t)%fin_entry = prog%nc + 1
+        one = constant_int(1_i8, TY_I8)
+        pc = emit(OP_IADD, syms(spid)%slot, syms(spid)%slot, one%slot, 0, 8, at_line, at_col)
+        pc = emit(OP_HEAP_GROW, 0, syms(sid)%arr, syms(spid)%slot, 0, 0, at_line, at_col)
+        call emit_assignment(element_of(sname, spid), name_node_of(gid))
+        call finalize_obj(heap_element(t, element_of(sname, spid)), t, 0)
+        pc = emit(OP_ISUB, syms(spid)%slot, syms(spid)%slot, one%slot, 0, 8, at_line, at_col)
+        pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+    end subroutine make_finalizer
+
+    ! Finalization of array of structures n (type dt): the FINAL subroutine
+    ! of its rank, else an elemental one for each element; and the
+    ! components and parents of each element.
+    module recursive subroutine finalize_arr(n, dt)
+        integer, intent(in) :: n, dt
+        integer :: r, pid, pe, iv, top, jexit, c, c0
+        logical :: more
+        r = rank_of(n)
+        pid = final_proc(dt, r, .false.)
+        if (pid > 0) call call_final(pid, n)
+        pe = 0
+        if (pid == 0) then
+            pe = final_proc(dt, -1, .true.)
+            if (pe > 0) then
+                if (.not. procs(pe)%elemental) pe = 0
+            end if
+        end if
+        more = .false.
+        if (dtypes(dt)%parent /= 0) more = fin_static(dtypes(dt)%parent)
+        c0 = 1
+        if (dtypes(dt)%parent /= 0) c0 = 2
+        do c = c0, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(c)%dt /= 0) then
+                if (fin_static(dtypes(dt)%comps(c)%dt)) more = .true.
+            else if (dtypes(dt)%comps(c)%ptr_dt /= 0) then
+                if (dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%owned) more = .true.
+            end if
+        end do
+        if (pe == 0 .and. .not. more) return
+        if (nodes(n)%kind /= N_NAME .or. r /= 1) &
+            call error_at(n, 'finalization of this array is not supported yet (only of whole arrays of rank 1)')
+        call loop_begin(nodes(n)%name, iv, top, jexit)
+        call finalize_obj(element_of(nodes(n)%name, iv), dt, merge(1, 2, pid == 0))
+        call loop_end(iv, top, jexit)
+    end subroutine finalize_arr
+
+    ! Finalization of the object with handle h (none when h is 0), by its
+    ! dynamic type if poly.
+    module recursive subroutine finalize_handle(h, dt, poly, mode)
+        integer, intent(in) :: h, dt
+        logical, intent(in) :: poly
+        integer, intent(in), optional :: mode
+        integer :: pc, j, t, tn, jt, md
+        type(val_t) :: hv, z, c, tv, tc
+        md = 0
+        if (present(mode)) md = mode
+        hv = gen_expr(h)
+        call locate(h)
+        z = constant_int(0_i8, TY_I8)
+        c = temp(TY_L)
+        pc = emit(OP_INE, c%slot, hv%slot, z%slot, 0, 0, at_line, at_col)
+        j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        if (md /= 0) then
+            ! An element of a CLASS array: no FINAL subroutine of rank 1 yet.
+            do t = 1, ndtypes
+                if (.not. extends_type(t, dt)) cycle
+                if (.not. fin_static(t)) cycle
+                if (final_proc(t, 1, .false.) /= 0) &
+                    call error('finalization of CLASS arrays by FINAL subroutines of rank 1 is not supported yet')
+            end do
+        end if
+        if (md /= 0 .and. .not. poly) then
+            call finalize_obj(heap_element(dt, h), dt, md)
+        else if (.not. poly) then
+            call finalize_row(h, dt)
+        else
+            tn = new_node(N_CALL, at_line, at_col)
+            nodes(tn)%name = tid_name(dt)
+            call add_kid(tn, h)
+            tv = gen_expr(tn)
+            do t = 1, ndtypes
+                if (.not. extends_type(t, dt)) cycle
+                if (.not. fin_static(t)) cycle
+                tc = constant_int(int(t, i8), TY_I8)
+                c = temp(TY_L)
+                pc = emit(OP_IEQ, c%slot, tv%slot, tc%slot, 0, 0, at_line, at_col)
+                jt = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+                if (md /= 0) then
+                    call finalize_obj(heap_element(t, h), t, md)
+                else
+                    call finalize_row(h, t)
+                end if
+                call patch_target(jt, prog%nc + 1)
+            end do
+        end if
+        call patch_target(j, prog%nc + 1)
+    end subroutine finalize_handle
+
+    ! Finalization of variable name (a structure, an array of them, an
+    ! ALLOCATABLE or CLASS one, or a CLASS array), if allocated.
+    module recursive subroutine finalize_entity(name)
+        character(*), intent(in) :: name
+        integer :: id, iv, top, jexit, pc, j, c
+        type(val_t) :: v
+        id = lookup(name)
+        if (id == 0) return
+        if (syms(id)%ptr_dt > 0 .and. syms(id)%rank == 0) then
+            call finalize_handle(name_node_of(lookup(name//'$h')), syms(id)%ptr_dt, syms(id)%is_class)
+        else if (syms(id)%ptr_dt > 0) then
+            if (.not. is_class_array(id)) return
+            v = gen_expr(alloc_call(name//'$h'))
+            j = emit(OP_JMPF, 0, v%slot, 0, 0, 0, at_line, at_col)
+            call loop_begin(name//'$h', iv, top, jexit)
+            call finalize_handle(element_of(name//'$h', iv), syms(id)%ptr_dt, .true., 1)
+            call loop_end(iv, top, jexit)
+            call patch_target(j, prog%nc + 1)
+        else if (syms(id)%ty == TY_DT .and. syms(id)%rank == 0) then
+            c = new_node(N_NAME, at_line, at_col)
+            nodes(c)%name = name
+            call finalize_obj(c, syms(id)%dt, 0)
+        else if (syms(id)%ty == TY_DT) then
+            c = new_node(N_NAME, at_line, at_col)
+            nodes(c)%name = name
+            j = 0
+            if (syms(id)%is_alloc) then
+                v = gen_expr(alloc_call(name))
+                j = emit(OP_JMPF, 0, v%slot, 0, 0, 0, at_line, at_col)
+            end if
+            call finalize_arr(c, syms(id)%dt)
+            if (j /= 0) call patch_target(j, prog%nc + 1)
+        end if
+        if (pc < 0) continue
+    end subroutine finalize_entity
+
+    module function alloc_call(name) result(c)
+        character(*), intent(in) :: name
+        integer :: c, a
+        c = new_node(N_CALL, at_line, at_col)
+        nodes(c)%name = 'allocated'
+        a = new_node(N_NAME, at_line, at_col)
+        nodes(a)%name = name
+        call add_kid(c, a)
+    end function alloc_call
+
+    ! The target t (type dt) of the user's assignment is finalized first.
+    module recursive subroutine finalize_target(t, dt)
+        integer, intent(in) :: t, dt
+        integer :: id, j
+        type(val_t) :: v
+        if (rank_of(t) == 0) then
+            call finalize_obj(t, dt, 0)
+            return
+        end if
+        j = 0
+        if (nodes(t)%kind == N_NAME) then
+            id = lookup(nodes(t)%name)
+            if (syms(id)%is_alloc) then
+                v = gen_expr(alloc_call(nodes(t)%name))
+                j = emit(OP_JMPF, 0, v%slot, 0, 0, 0, at_line, at_col)
+            end if
+        end if
+        call finalize_arr(t, dt)
+        if (j /= 0) call patch_target(j, prog%nc + 1)
+    end subroutine finalize_target
+
+    ! Local variable name of type dt is finalized on leaving its procedure
+    ! (or BLOCK), unless it is saved.
+    module subroutine register_local(name, dt, poly, attrs)
+        character(*), intent(in) :: name
+        integer, intent(in) :: dt, attrs
+        logical, intent(in) :: poly
+        type(name_t), allocatable :: tmp(:)
+        if (nfinals_total == 0) return
+        if (cur_proc == 0 .and. fin_blocks == 0) return
+        if (iand(attrs, DECL_SAVE + DECL_POINTER) /= 0) return
+        if (.not. needs_final(dt, poly)) return
+        if (.not. allocated(finloc)) allocate (finloc(16))
+        if (nfinloc == size(finloc)) then
+            allocate (tmp(2*nfinloc))
+            tmp(1:nfinloc) = finloc(1:nfinloc)
+            call move_alloc(tmp, finloc)
+        end if
+        nfinloc = nfinloc + 1
+        finloc(nfinloc)%s = name
+    end subroutine register_local
+
+    ! The local variables after mark are finalized, the last declared first.
+    module recursive subroutine finalize_locals(mark)
+        integer, intent(in) :: mark
+        integer :: k
+        do k = nfinloc, mark + 1, -1
+            call finalize_entity(finloc(k)%s)
+        end do
+    end subroutine finalize_locals
+
+    ! A function result (hidden structure name, type dt) to finalize after
+    ! the statement.
+    module subroutine pend_result(name, dt)
+        character(*), intent(in) :: name
+        integer, intent(in) :: dt
+        type(name_t), allocatable :: tmp(:)
+        integer, allocatable :: itmp(:)
+        if (.not. allocated(pend_fin)) allocate (pend_fin(8), pend_fin_dt(8))
+        if (npend_fin == size(pend_fin)) then
+            allocate (tmp(2*npend_fin), itmp(2*npend_fin))
+            tmp(1:npend_fin) = pend_fin(1:npend_fin)
+            itmp(1:npend_fin) = pend_fin_dt(1:npend_fin)
+            call move_alloc(tmp, pend_fin)
+            call move_alloc(itmp, pend_fin_dt)
+        end if
+        npend_fin = npend_fin + 1
+        pend_fin(npend_fin)%s = name
+        pend_fin_dt(npend_fin) = dt
+    end subroutine pend_result
+
+    module recursive subroutine flush_results(mark)
+        integer, intent(in) :: mark
+        integer :: k, n, top
+        character(:), allocatable :: nm
+        integer :: dt
+        top = npend_fin
+        do k = mark + 1, top
+            nm = pend_fin(k)%s
+            dt = pend_fin_dt(k)
+            n = new_node(N_NAME, at_line, at_col)
+            nodes(n)%name = nm
+            call finalize_obj(n, dt, 0)
+        end do
+        npend_fin = mark
+    end subroutine flush_results
+
+    ! Whether dummy i (a leaf) of pid belongs to an INTENT(OUT) structure
+    ! that is finalized on entry (and made undefined after that).
+    module logical function final_out(pid, i) result(yes)
+        integer, intent(in) :: pid, i
+        integer :: j
+        yes = .false.
+        if (nfinals_total == 0) return
+        do j = 1, procs(pid)%ono
+            if (procs(pid)%odt(j) == 0 .or. procs(pid)%ointent(j) /= INTENT_OUT) cycle
+            if (i < procs(pid)%ofirst(j) .or. i >= procs(pid)%ofirst(j) + dtypes(procs(pid)%odt(j))%nleaf) cycle
+            yes = fin_static(procs(pid)%odt(j))
+        end do
+    end function final_out
+
+    ! Whether call statement s has an array argument.
+    module logical function has_array_arg(s) result(yes)
+        integer, intent(in) :: s
+        integer :: i, k
+        yes = .false.
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
+            if (rank_of(k) > 0) yes = .true.
+        end do
+    end function has_array_arg
+
+    ! CALL of an elemental subroutine with array arguments (whole arrays of
+    ! rank 1): a call for each element, in order.
+    module recursive subroutine gen_elemental_call(s)
+        integer, intent(in) :: s
+        integer :: i, k, a1, iv, top, jexit, s2, e, off, x, kw
+        integer, allocatable :: offs(:)
+        character(:), allocatable :: tname
+        call locate(s)
+        a1 = 0
+        allocate (offs(nkids(s)))
+        offs = 0
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
+            if (rank_of(k) == 0) cycle
+            if (rank_of(k) /= 1) call error_at(k, 'array arguments of ELEMENTAL subroutines of rank above 1 '// &
+                                               'are not supported yet')
+            if (nodes(k)%kind /= N_NAME) then
+                ! An expression (or section): its value, in a hidden array.
+                tname = array_temp(k)
+                e = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+                nodes(e)%name = tname
+                if (nodes(kid(s, i))%kind == N_KWARG) then
+                    nodes(kid(s, i))%a = e
+                else
+                    nodes(s)%kids(i) = e
+                end if
+                k = e
+            end if
+            if (a1 == 0) then
+                a1 = k
+            else
+                ! The offset of its elements from those of the first array.
+                off = hidden_handle()
+                x = new_node(N_BINARY, at_line, at_col)
+                nodes(x)%op = OP_SUB
+                nodes(x)%a = bound_call('lbound', nodes(k)%name)
+                nodes(x)%b = bound_call('lbound', nodes(a1)%name)
+                call emit_assignment(name_node_of(off), x)
+                offs(i) = off
+            end if
+        end do
+        call loop_begin(nodes(a1)%name, iv, top, jexit)
+        s2 = new_node(N_CALL_STMT, nodes(s)%line, nodes(s)%col)
+        nodes(s2)%name = nodes(s)%name
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            kw = 0
+            if (nodes(k)%kind == N_KWARG) then
+                kw = k
+                k = nodes(k)%a
+            end if
+            if (rank_of(k) > 0) then
+                if (offs(i) == 0) then
+                    e = element_of(nodes(k)%name, iv)
+                else
+                    e = new_node(N_CALL, at_line, at_col)
+                    nodes(e)%name = nodes(k)%name
+                    x = new_node(N_BINARY, at_line, at_col)
+                    nodes(x)%op = OP_ADD
+                    nodes(x)%a = name_node_of(iv)
+                    nodes(x)%b = name_node_of(offs(i))
+                    call add_kid(e, x)
+                end if
+            else
+                e = k
+            end if
+            if (kw /= 0) then
+                x = new_node(N_KWARG, nodes(kw)%line, nodes(kw)%col)
+                nodes(x)%name = nodes(kw)%name
+                nodes(x)%a = e
+                e = x
+            end if
+            call add_kid(s2, e)
+        end do
+        call gen_stmt(s2)
+        call loop_end(iv, top, jexit)
+    end subroutine gen_elemental_call
+
+    ! A hidden ALLOCATABLE array of rank 1 holding the value of expression k.
+    module recursive function array_temp(k) result(tname)
+        integer, intent(in) :: k
+        character(:), allocatable :: tname
+        integer :: e, shape, r, ty
+        logical :: keep
+        ty = value_type(k)
+        call locate(k)
+        if (ty == TY_DT .or. ty == TY_STR .or. ty == TY_NONE) &
+            call error_at(k, 'this array argument of an ELEMENTAL subroutine must be a variable (for now)')
+        nhidden = nhidden + 1
+        tname = '$ea'//int_str(int(nhidden, i8))
+        e = new_node(N_ENTITY, at_line, at_col)
+        nodes(e)%name = tname
+        shape = new_node(N_SHAPE, at_line, at_col)
+        r = new_node(N_RANGE, at_line, at_col)
+        call add_kid(shape, r)
+        keep = static_decl
+        static_decl = .false.
+        call declare_array(e, tname, ty, shape, .false., .true.)
+        static_decl = keep
+        e = new_node(N_NAME, at_line, at_col)
+        nodes(e)%name = tname
+        call emit_assignment(e, k)
+    end function array_temp
+
+    ! Whether declaration s (ALLOCATABLE) declares only scalars, which are
+    ! handles like pointers.
+    module logical function alloc_scalars(s) result(yes)
+        integer, intent(in) :: s
+        integer :: i
+        yes = nodes(s)%b == 0
+        do i = 1, nkids(s)
+            if (nodes(kid(s, i))%b /= 0) yes = .false.
+        end do
+    end function alloc_scalars
+
+    ! The declared type of CLASS array n (a whole array), or 0.
+    module integer function class_array_dt(n) result(dt)
+        integer, intent(in) :: n
+        integer :: id
+        dt = 0
+        if (nodes(n)%kind /= N_NAME) return
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (.not. is_class_array(id)) return
+        dt = syms(id)%ptr_dt
+    end function class_array_dt
+
+    ! Whether symbol id is a CLASS array (an array of handles with an alias).
+    module logical function is_class_array(id) result(yes)
+        integer, intent(in) :: id
+        yes = .false.
+        if (syms(id)%rank == 0 .or. syms(id)%ptr_dt == 0) return
+        yes = lookup(syms(id)%name//'$h') > 0
+    end function is_class_array
+
+    ! CLASS(t), ALLOCATABLE :: name(:): an array of handles, and its alias
+    ! name$h for the handles themselves.
+    module subroutine declare_class_array(e, s, dt, attrs)
+        integer, intent(in) :: e, s, dt, attrs
+        integer :: shape, id, k
+        shape = nodes(e)%b
+        if (shape == 0) shape = nodes(s)%b
+        call locate(e)
+        if (nkids(shape) /= 1) call error('CLASS arrays of rank above 1 are not supported yet')
+        if (iand(attrs, DECL_POINTER) /= 0) call error('arrays of pointers to derived types are not supported yet')
+        if (dtypes(dt)%heap == 0) call error('CLASS variables of '//dt_name(dt)//' are not supported yet, since '// &
+                                             'it has ALLOCATABLE or POINTER components')
+        call declare_array(e, nodes(e)%name, TY_I8, shape, .false., .true.)
+        id = lookup(nodes(e)%name)
+        syms(id)%ptr_dt = dt
+        syms(id)%is_class = .true.
+        k = add_symbol(nodes(e)%name//'$h', TY_I8, 0, .false.)
+        syms(k)%rank = syms(id)%rank
+        syms(k)%arr = syms(id)%arr
+        syms(k)%is_alloc = .true.
+        call set_access(nodes(e)%name, attrs)
+    end subroutine declare_class_array
+
+    ! A call of LBOUND or UBOUND (name) of array arr along dimension 1.
+    module integer function bound_call(name, arr) result(c)
+        character(*), intent(in) :: name, arr
+        integer :: a, d
+        c = new_node(N_CALL, at_line, at_col)
+        nodes(c)%name = name
+        a = new_node(N_NAME, at_line, at_col)
+        nodes(a)%name = arr
+        call add_kid(c, a)
+        d = new_node(N_INT, at_line, at_col)
+        nodes(d)%name = '1'
+        nodes(d)%ival = 1
+        call add_kid(c, d)
+    end function bound_call
+
+    ! Element arr(i) for hidden index symbol iv.
+    module integer function element_of(arr, iv) result(c)
+        character(*), intent(in) :: arr
+        integer, intent(in) :: iv
+        c = new_node(N_CALL, at_line, at_col)
+        nodes(c)%name = arr
+        call add_kid(c, name_node_of(iv))
+    end function element_of
+
+    ! A loop over the elements of rank-1 array arr: iv is the index.
+    module recursive subroutine loop_begin(arr, iv, top, jexit)
+        character(*), intent(in) :: arr
+        integer, intent(out) :: iv, top, jexit
+        integer :: hv, pc
+        type(val_t) :: c
+        iv = hidden_handle()
+        hv = hidden_handle()
+        call emit_assignment(name_node_of(iv), bound_call('lbound', arr))
+        call emit_assignment(name_node_of(hv), bound_call('ubound', arr))
+        top = prog%nc + 1
+        c = temp(TY_L)
+        pc = emit(OP_ILE, c%slot, syms(iv)%slot, syms(hv)%slot, 0, 0, at_line, at_col)
+        jexit = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+    end subroutine loop_begin
+
+    module subroutine loop_end(iv, top, jexit)
+        integer, intent(in) :: iv, top, jexit
+        integer :: pc
+        type(val_t) :: one
+        one = constant_int(1_i8, TY_I8)
+        pc = emit(OP_IADD, syms(iv)%slot, syms(iv)%slot, one%slot, 0, 8, at_line, at_col)
+        pc = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        call patch_target(pc, top)
+        call patch_target(jexit, prog%nc + 1)
+    end subroutine loop_end
+
+    ! ALLOCATE or DEALLOCATE of the handles of CLASS array (alias) hname.
+    module recursive subroutine alloc_handles(kind, hname, item)
+        integer, intent(in) :: kind, item
+        character(*), intent(in) :: hname
+        integer :: s2, r, i
+        s2 = new_node(kind, at_line, at_col)
+        nodes(s2)%name = ''
+        if (kind == N_ALLOCATE) then
+            r = new_node(N_CALL, nodes(item)%line, nodes(item)%col)
+            nodes(r)%name = hname
+            do i = 1, nkids(item)
+                call add_kid(r, kid(item, i))
+            end do
+        else
+            r = new_node(N_NAME, at_line, at_col)
+            nodes(r)%name = hname
+        end if
+        call add_kid(s2, r)
+        call gen_allocate(s2)
+    end subroutine alloc_handles
+
+    ! A static array of structures k (of type dt) passed to a CLASS array
+    ! dummy: an array of handles to copies of its elements (returned), copied
+    ! back (if back) and freed after the call.
+    module recursive integer function array_heap_copy(k, dt, back) result(h)
+        integer, intent(in) :: k, dt
+        logical, intent(in) :: back
+        integer :: e, shape, r, id, iv, top, jexit, hid, rng
+        character(:), allocatable :: tname
+        logical :: keep
+        nhidden = nhidden + 1
+        tname = '$ka'//int_str(int(nhidden, i8))
+        e = new_node(N_ENTITY, at_line, at_col)
+        nodes(e)%name = tname
+        shape = new_node(N_SHAPE, at_line, at_col)
+        r = new_node(N_RANGE, at_line, at_col)
+        call add_kid(shape, r)
+        keep = static_decl
+        static_decl = .false.
+        call declare_array(e, tname, TY_I8, shape, .false., .true.)
+        static_decl = keep
+        id = lookup(tname)
+        ! Its bounds are those of k.
+        r = new_node(N_CALL, at_line, at_col)
+        rng = new_node(N_RANGE, at_line, at_col)
+        nodes(rng)%a = bound_call('lbound', nodes(k)%name)
+        nodes(rng)%b = bound_call('ubound', nodes(k)%name)
+        call add_kid(r, rng)
+        call alloc_handles(N_ALLOCATE, tname, r)
+        call loop_begin(tname, iv, top, jexit)
+        hid = hidden_handle()
+        call new_object(hid, dt)
+        call emit_assignment(heap_element(dt, name_node_of(hid)), element_of(nodes(k)%name, iv))
+        call emit_assignment(element_of(tname, iv), name_node_of(hid))
+        call loop_end(iv, top, jexit)
+        if (ncopyback == size(copybacks)) call error('too many values are passed to CLASS dummies at once')
+        ncopyback = ncopyback + 1
+        copybacks(ncopyback)%hsym = id
+        copybacks(ncopyback)%actual = k
+        copybacks(ncopyback)%dt = dt
+        copybacks(ncopyback)%arr = .true.
+        copybacks(ncopyback)%any = .false.
+        copybacks(ncopyback)%back = back .and. struct_variable(k)
+        h = name_node_of(id)
+    end function array_heap_copy
+
+    ! After the call: the elements copied back, the copies freed.
+    module recursive subroutine finish_array_copy(cb)
+        type(copyback_t), intent(in) :: cb
+        integer :: iv, top, jexit, pc
+        character(:), allocatable :: tname
+        type(val_t) :: v
+        tname = syms(cb%hsym)%name
+        call loop_begin(tname, iv, top, jexit)
+        if (cb%back) call emit_assignment(element_of(nodes(cb%actual)%name, iv), &
+                                          heap_element(cb%dt, element_of(tname, iv)))
+        v = gen_expr(element_of(tname, iv))
+        pc = emit(OP_HFREE, 0, dtypes(cb%dt)%root, v%slot, 0, 0, at_line, at_col)
+        call loop_end(iv, top, jexit)
+        call alloc_handles(N_DEALLOCATE, tname, 0)
+    end subroutine finish_array_copy
+
+    ! CLASS(*), ALLOCATABLE or POINTER variables: their value, 0 when
+    ! unallocated (or null).
+    module subroutine declare_any(s)
+        integer, intent(in) :: s
+        integer :: i, e, attrs, id, pc, slot
+        attrs = int(nodes(s)%ival)
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            call locate(e)
+            if (is_dummy_or_result(nodes(e)%name)) cycle
+            if (iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) == 0) &
+                call error('CLASS(*) "'//nodes(e)%name//'" must be a dummy argument, ALLOCATABLE or a POINTER')
+            if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) call error('arrays of CLASS(*) are not supported yet')
+            if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
+            slot = new_slot(BANK_INT, nodes(e)%name, .true., ival=0_i8)
+            if (cur_proc > 0 .and. iand(attrs, DECL_SAVE) == 0) &
+                pc = emit(OP_MOVI, slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, at_line, at_col)
+            id = add_symbol(nodes(e)%name, TY_I8, slot, .false.)
+            syms(id)%is_any = .true.
+            syms(id)%is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
+            syms(id)%is_pointer = iand(attrs, DECL_POINTER) /= 0
+            call set_access(nodes(e)%name, attrs)
+        end do
+    end subroutine declare_any
+
+    ! TYPE(t), POINTER variable: its handle, an INTEGER (0 when null).
+    module subroutine declare_dtptr(e, name, dt)
+        integer, intent(in) :: e, dt
+        character(*), intent(in) :: name
+        integer :: slot, id, pc
+        if (nodes(e)%b /= 0) call error_at(e, 'arrays of pointers to derived types are not supported yet')
+        if (nodes(e)%a /= 0 .and. nodes(e)%ival /= 1) call error_at(e, 'a pointer is initialized with "=> null()"')
+        if (dtypes(dt)%heap == 0) call error_at(e, 'pointers and CLASS variables of '//dt_name(dt)// &
+                                                ' are not supported yet, since it has ALLOCATABLE or POINTER components')
+        if (nodes(e)%a /= 0) then
+            slot = new_slot(BANK_INT, name, .true., ival=0_i8)
+            if (.not. static_decl) pc = emit(OP_MOVI, slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, &
+                                             at_line, at_col)
+        else
+            slot = new_slot(BANK_INT, name, .false.)
+            if (.not. static_decl) pc = emit(OP_UNDEF, 0, slot, BANK_INT, 0, 0, at_line, at_col)
+        end if
+        id = add_symbol(name, TY_DT, slot, .false.)
+        syms(id)%dt = dt
+        syms(id)%is_pointer = .true.
+        syms(id)%ptr_dt = dt
+        id = add_symbol(name//'$h', TY_I8, slot, .false.)
+        syms(id)%ptr_dt = dt
+    end subroutine declare_dtptr
+
+    ! p => q for pointers to type dt: handles.
+    module recursive subroutine gen_dt_ptr_assign(h, dt, v)
+        integer, intent(in) :: h, dt, v
+        integer :: hv, vdt, z, id
+        call locate(v)
+        id = lookup(nodes(h)%name)
+        if (syms(id)%intent_in) call error('cannot change the association of an INTENT(IN) pointer')
+        if (nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null') then
+            z = new_node(N_INT, nodes(v)%line, nodes(v)%col)
+            nodes(z)%name = '0'
+            call emit_assignment(h, z)
+            return
+        end if
+        hv = dt_handle(v, vdt)
+        if (hv == 0) then
+            if (is_struct(v, vdt)) call error('pointing to a '//dt_name(vdt)//' variable is not supported yet; '// &
+                                              'only to objects allocated through pointers')
+            call error('the target of a pointer to '//dt_name(dt)//' must be such a pointer or null()')
+        end if
+        if (syms(id)%is_class) then
+            if (.not. extends_type(vdt, dt)) call error('a CLASS('//dtypes(dt)%name//') pointer cannot point to a '// &
+                                                        dt_name(vdt))
+        else if (vdt /= dt) then
+            call error('a pointer to '//dt_name(dt)//' cannot point to a '//dt_name(vdt))
+        end if
+        call emit_assignment(h, hv)
+    end subroutine gen_dt_ptr_assign
+
+    ! ALLOCATE(p) for a pointer to type dt: a new object at the end of the
+    ! heap, with the type's default values.
+    module recursive subroutine heap_new(h, dt)
+        integer, intent(in) :: h, dt
+        integer :: m, one, el
+        type(sref_t) :: sr
+        logical :: found
+        call locate(h)
+        if (dtypes(dt)%abstract) call error('cannot allocate an object of ABSTRACT '//dt_name(dt))
+        one = hidden_handle()
+        call new_object(one, dt)
+        el = name_node_of(one)
+        call emit_assignment(h, el)
+        el = heap_element(dt, name_node_of(one))
+        call resolve(el, sr, found)
+        do m = 1, dtypes(dt)%nleaf
+            if (dtypes(dt)%leaves(m)%init_slot /= 0) &
+                call emit_assignment(leaf_node(sr, m), constant_node(dtypes(dt)%leaves(m)))
+        end do
+    end subroutine heap_new
+
+    module subroutine add_binding(dt, d)
+        integer, intent(in) :: dt, d
+        integer :: k, i
+        type(tgen_t), allocatable :: gtmp(:)
+        type(name_t), allocatable :: ntmp(:)
+        if (nodes(d)%ival == 8) then
+            if (.not. allocated(dtypes(dt)%finals)) allocate (dtypes(dt)%finals(0))
+            do i = 1, nkids(d)
+                ntmp = [dtypes(dt)%finals, name_t(nodes(kid(d, i))%name)]
+                call move_alloc(ntmp, dtypes(dt)%finals)
+            end do
+            dtypes(dt)%fin_node = d
+            nfinals_total = nfinals_total + 1
+            return
+        end if
+        if (nodes(d)%ival == 4) then
+            ! GENERIC :: name => bindings (more of them, for an inherited one).
+            ntgens_total = ntgens_total + 1
+            k = 0
+            do i = 1, dtypes(dt)%ntgen
+                if (dtypes(dt)%tgens(i)%name == nodes(d)%name) k = i
+            end do
+            if (k == 0) then
+                if (.not. allocated(dtypes(dt)%tgens)) allocate (dtypes(dt)%tgens(4))
+                if (dtypes(dt)%ntgen == size(dtypes(dt)%tgens)) then
+                    allocate (gtmp(2*dtypes(dt)%ntgen))
+                    gtmp(1:dtypes(dt)%ntgen) = dtypes(dt)%tgens(1:dtypes(dt)%ntgen)
+                    call move_alloc(gtmp, dtypes(dt)%tgens)
+                end if
+                dtypes(dt)%ntgen = dtypes(dt)%ntgen + 1
+                k = dtypes(dt)%ntgen
+                dtypes(dt)%tgens(k)%name = nodes(d)%name
+                allocate (dtypes(dt)%tgens(k)%names(0))
+            end if
+            do i = 1, nkids(d)
+                ntmp = [dtypes(dt)%tgens(k)%names, name_t(nodes(kid(d, i))%name)]
+                call move_alloc(ntmp, dtypes(dt)%tgens(k)%names)
+            end do
+            return
+        end if
+        do k = 1, dtypes(dt)%nbind
+            if (dtypes(dt)%binds(k)%name == nodes(d)%name) then
+                if (.not. dtypes(dt)%binds(k)%inherited) call error('binding "'//nodes(d)%name//'" is given twice')
+                ! Overriding the parent's binding.
+                if (iand(int(nodes(d)%ival), 2) /= 0) &
+                    call error('binding "'//nodes(d)%name//'" of the parent type cannot become DEFERRED')
+                call set_binding(dt, k, d)
+                return
+            end if
+        end do
+        do k = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(k)%name == nodes(d)%name) &
+                call error('"'//nodes(d)%name//'" is both a component and a binding of '//dt_name(dt))
+        end do
+        dtypes(dt)%nbind = dtypes(dt)%nbind + 1
+        k = dtypes(dt)%nbind
+        call set_binding(dt, k, d)
+    end subroutine add_binding
+
+    module subroutine set_binding(dt, k, d)
+        integer, intent(in) :: dt, k, d
+        dtypes(dt)%binds(k)%name = nodes(d)%name
+        dtypes(dt)%binds(k)%proc = nodes(d)%name
+        if (nodes(d)%a /= 0) dtypes(dt)%binds(k)%proc = nodes(nodes(d)%a)%name
+        dtypes(dt)%binds(k)%deferred = iand(int(nodes(d)%ival), 2) /= 0
+        if (dtypes(dt)%binds(k)%deferred) then
+            if (.not. dtypes(dt)%abstract) call error('a type with a DEFERRED binding must be ABSTRACT')
+            dtypes(dt)%binds(k)%proc = nodes(nodes(d)%c)%name
+        end if
+        dtypes(dt)%binds(k)%pass_arg = ''
+        if (nodes(d)%b /= 0) dtypes(dt)%binds(k)%pass_arg = nodes(nodes(d)%b)%name
+        dtypes(dt)%binds(k)%nopass = iand(int(nodes(d)%ival), 1) /= 0
+        dtypes(dt)%binds(k)%inherited = .false.
+        dtypes(dt)%binds(k)%scope = cur_scope
+    end subroutine set_binding
+
+    ! Through how many parent components component name of type dt is
+    ! reached (1 for its own, 0 if it has none of that name).
+    module recursive integer function component_path_len(dt, name) result(n)
+        integer, intent(in) :: dt
+        character(*), intent(in) :: name
+        integer :: k
+        n = 0
+        do k = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(k)%name == name) then
+                n = 1
+                return
+            end if
+        end do
+        if (dtypes(dt)%parent == 0) return
+        n = component_path_len(dtypes(dt)%parent, name)
+        if (n > 0) n = n + 1
+    end function component_path_len
+
+    module integer function find_tgen(dt, name) result(k)
+        integer, intent(in) :: dt
+        character(*), intent(in) :: name
+        do k = 1, dtypes(dt)%ntgen
+            if (dtypes(dt)%tgens(k)%name == name) return
+        end do
+        k = 0
+    end function find_tgen
+
+    ! The procedure of binding b of type dt (0 if it has none).
+    module integer function binding_proc(dt, b) result(pid)
+        integer, intent(in) :: dt, b
+        integer :: id
+        pid = 0
+        id = find_in_scope(dtypes(dt)%binds(b)%scope, dtypes(dt)%binds(b)%proc)
+        if (id > 0) pid = syms(id)%proc
+    end function binding_proc
+
+    ! The binding of GENERIC binding g of type dt whose procedure takes
+    ! arguments args (with the object at its PASS position), or ''.
+    module recursive function choose_tbinding(dt, g, obj, args) result(bname)
+        integer, intent(in) :: dt, g, obj
+        integer, intent(in) :: args(:)
+        character(:), allocatable :: bname
+        integer :: i, b, pid, j, k, n
+        integer, allocatable :: trial(:)
+        bname = ''
+        do i = 1, size(dtypes(dt)%tgens(g)%names)
+            b = find_binding(dt, dtypes(dt)%tgens(g)%names(i)%s)
+            if (b == 0) cycle
+            pid = binding_proc(dt, b)
+            if (pid == 0) cycle
+            if (dtypes(dt)%binds(b)%nopass .or. obj == 0) then
+                trial = args
+            else
+                j = 1
+                if (len(dtypes(dt)%binds(b)%pass_arg) > 0) then
+                    do k = 1, procs(pid)%ono
+                        if (procs(pid)%oname(k)%s == dtypes(dt)%binds(b)%pass_arg) j = k
+                    end do
+                end if
+                n = size(args)
+                allocate (trial(n + 1))
+                if (j > 1) trial(1:min(j - 1, n)) = args(1:min(j - 1, n))
+                trial(min(j, n + 1)) = obj
+                if (j <= n) trial(j + 1:n + 1) = args(j:n)
+            end if
+            if (specific_matches(pid, trial)) then
+                bname = dtypes(dt)%binds(b)%name
+                return
+            end if
+            deallocate (trial)
+        end do
+    end function choose_tbinding
+
+    module integer function find_binding(dt, name) result(k)
+        integer, intent(in) :: dt
+        character(*), intent(in) :: name
+        do k = 1, dtypes(dt)%nbind
+            if (dtypes(dt)%binds(k)%name == name) return
+        end do
+        k = 0
+    end function find_binding
+
+    ! obj%b(args), with b a binding of obj's type, becomes a call of the bound
+    ! procedure with obj as its PASS argument. The procedure is called through
+    ! a hidden alias, since it may be PRIVATE to its module. n is rewritten in
+    ! place (as an N_CALL, or for CALL obj%b an N_CALL_STMT); obj is the
+    ! N_COMPONENT's parent designator.
+    module recursive subroutine rewrite_binding_call(n, comp, stmt)
+        integer, intent(in) :: n, comp
+        logical, intent(in) :: stmt
+        type(sref_t) :: parent
+        logical :: found
+        integer :: dt, b, id, pid, aid, sc, j, i, npos, kw, obj, k, dt0, g
+        integer, allocatable :: args(:)
+        character(:), allocatable :: alias, bn
+        logical :: poly, goto_ok
+        goto_ok = .false.
+        call resolve(nodes(comp)%a, parent, found)
+        dt = parent%dt
+        dt0 = dt
+        b = find_binding(dt, nodes(comp)%name)
+        if (b == 0) then
+            ! A GENERIC binding: the specific binding that fits the arguments.
+            g = find_tgen(dt, nodes(comp)%name)
+            allocate (args(nkids(comp)))
+            do i = 1, nkids(comp)
+                args(i) = kid(comp, i)
+            end do
+            bn = choose_tbinding(dt, g, nodes(comp)%a, args)
+            call locate(comp)
+            if (len(bn) == 0) call error('no binding of generic "'//nodes(comp)%name//'" of '//dt_name(dt)// &
+                                         ' matches these arguments')
+            nodes(comp)%name = bn
+            b = find_binding(dt, bn)
+            deallocate (args)
+        end if
+        call locate(comp)
+        if (struct_rank(parent) > 0) &
+            call error('type-bound procedures of arrays of objects are not supported yet; call it for each element')
+        id = find_in_scope(dtypes(dt)%binds(b)%scope, dtypes(dt)%binds(b)%proc)
+        if (dtypes(dt)%binds(b)%scope == 0) id = find_in_scope(dtypes(dt)%scope, dtypes(dt)%binds(b)%proc)
+        pid = 0
+        if (id > 0) pid = syms(id)%proc
+
+        if (pid == 0) call error('procedure "'//dtypes(dt)%binds(b)%proc//'", bound to "'//nodes(comp)%name// &
+                                 '" of '//dt_name(dt)//', is not a procedure of the module that defines the type')
+        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
+        if (find_in_scope(cur_scope, alias) == 0) then
+            aid = add_symbol(alias, syms(id)%ty, 0, .false.)
+            sc = syms(aid)%scope
+            syms(aid) = syms(id)
+            syms(aid)%name = alias
+            syms(aid)%scope = sc
+            syms(aid)%access = 0
+        end if
+        obj = nodes(comp)%a
+        allocate (args(nkids(comp)))
+        do i = 1, nkids(comp)
+            args(i) = kid(comp, i)
+        end do
+        nodes(n)%name = alias
+        nodes(n)%a = 0
+        nodes(n)%nk = 0
+        if (dtypes(dt)%binds(b)%nopass) then
+            do i = 1, size(args)
+                call add_kid(n, args(i))
+            end do
+            return
+        end if
+        ! The PASS argument: the first dummy, or the one named.
+        j = 1
+        if (len(dtypes(dt)%binds(b)%pass_arg) > 0) then
+            j = 0
+            do i = 1, procs(pid)%ono
+                if (procs(pid)%oname(i)%s == dtypes(dt)%binds(b)%pass_arg) j = i
+            end do
+            if (j == 0) call error('"'//procs(pid)%name//'" has no argument "'//dtypes(dt)%binds(b)%pass_arg// &
+                                   '" to pass the object to')
+        end if
+        if (procs(pid)%ono < j) call error('procedure "'//procs(pid)%name//'", bound to "'//nodes(comp)%name// &
+                                           '", needs an argument for the object, or NOPASS')
+        poly = .false.
+        if (procs(pid)%dptr_dt(procs(pid)%ofirst(j)) > 0) then
+            ! A CLASS dummy: the object's handle, for any extension.
+            if (.not. extends_type(dt, procs(pid)%dptr_dt(procs(pid)%ofirst(j)))) &
+                call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                           '" must be of '//dt_name(procs(pid)%dptr_dt(procs(pid)%ofirst(j))))
+            if (nodes(obj)%kind == N_CALL) poly = nodes(obj)%ival == -3
+            goto_ok = .true.
+        end if
+        ! An inherited binding gets the parent part of the object.
+        do while (.not. goto_ok .and. procs(pid)%odt(j) /= dt .and. dtypes(dt)%parent /= 0)
+            k = new_node(N_COMPONENT, nodes(obj)%line, nodes(obj)%col)
+            nodes(k)%name = dtypes(dt)%comps(1)%name
+            nodes(k)%a = obj
+            obj = k
+            dt = dtypes(dt)%parent
+        end do
+        if (.not. goto_ok .and. (procs(pid)%odt(j) /= dt .or. procs(pid)%orank(j) /= 0)) &
+            call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                       '" must be a scalar of '//dt_name(dt))
+        if (poly) call new_dispatch(n, dt0, nodes(comp)%name, pid, j)
+        if (.not. poly .and. dtypes(dt0)%binds(b)%deferred) &
+            call error('binding "'//nodes(comp)%name//'" of '//dt_name(dt0)//' is DEFERRED, so it needs an object of '// &
+                       'a type that gives it')
+        if (.not. procs(pid)%oclass(j)) &
+            call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                       '" must be declared CLASS('//dtypes(dt)%name//'), not TYPE('//dtypes(dt)%name//')')
+        npos = 0
+        do i = 1, size(args)
+            if (nodes(args(i))%kind == N_KWARG) exit
+            npos = npos + 1
+        end do
+        if (npos >= j - 1) then
+            do i = 1, j - 1
+                call add_kid(n, args(i))
+            end do
+            call add_kid(n, obj)
+            do i = j, size(args)
+                call add_kid(n, args(i))
+            end do
+        else
+            do i = 1, size(args)
+                call add_kid(n, args(i))
+            end do
+            kw = new_node(N_KWARG, nodes(comp)%line, nodes(comp)%col)
+            nodes(kw)%name = procs(pid)%oname(j)%s
+            nodes(kw)%a = obj
+            call add_kid(n, kw)
+        end if
+        if (stmt .and. .not. procs(pid)%is_sub) &
+            call error('"'//nodes(comp)%name//'" is a function binding; use it in an expression, not with CALL')
+    end subroutine rewrite_binding_call
+
+    ! The type-bound call n on a polymorphic object of declared type dt goes
+    ! through a dispatch table (filled once every procedure is compiled).
+    module subroutine new_dispatch(n, dt, binding, base, pass)
+        integer, intent(in) :: n, dt, base, pass
+        character(*), intent(in) :: binding
+        type(dispatch_t), allocatable :: tmp(:)
+        type(dtab_t), allocatable :: ttmp(:)
+        if (.not. allocated(dispatches)) allocate (dispatches(16))
+        if (ndispatch == size(dispatches)) then
+            allocate (tmp(2*ndispatch))
+            tmp(1:ndispatch) = dispatches(1:ndispatch)
+            call move_alloc(tmp, dispatches)
+        end if
+        if (.not. allocated(prog%dtabs)) allocate (prog%dtabs(16))
+        if (prog%ndtabs == size(prog%dtabs)) then
+            allocate (ttmp(2*prog%ndtabs))
+            ttmp(1:prog%ndtabs) = prog%dtabs(1:prog%ndtabs)
+            call move_alloc(ttmp, prog%dtabs)
+        end if
+        prog%ndtabs = prog%ndtabs + 1
+        ndispatch = ndispatch + 1
+        dispatches(ndispatch)%table = prog%ndtabs
+        dispatches(ndispatch)%dt = dt
+        dispatches(ndispatch)%base = base
+        dispatches(ndispatch)%pass = pass
+        dispatches(ndispatch)%binding = binding
+        nodes(n)%branches = ndispatch
+    end subroutine new_dispatch
+
+    ! Whether N_COMPONENT n names a binding (not a component) of its parent's type.
+    ! The interfaces of procedure pointer components, found when first used
+    ! (an interface may come after the type, and refer to it).
+    module integer function new_ppc(name) result(k)
+        character(*), intent(in) :: name
+        type(name_t), allocatable :: ntmp(:)
+        integer, allocatable :: itmp(:)
+        if (len(name) == 0) call error('PROCEDURE() without an interface is not supported yet')
+        if (.not. allocated(ppc_names)) allocate (ppc_names(0), ppc_scopes(0), ppc_pids(0))
+        ntmp = [ppc_names, name_t(name)]
+        call move_alloc(ntmp, ppc_names)
+        itmp = [ppc_scopes, cur_scope]
+        call move_alloc(itmp, ppc_scopes)
+        itmp = [ppc_pids, 0]
+        call move_alloc(itmp, ppc_pids)
+        k = size(ppc_names)
+    end function new_ppc
+
+    module integer function ppc_proc(k) result(pid)
+        integer, intent(in) :: k
+        integer :: saved, id
+        if (ppc_pids(k) == 0) then
+            saved = cur_scope
+            cur_scope = ppc_scopes(k)
+            id = lookup(ppc_names(k)%s)
+            cur_scope = saved
+            if (id > 0) ppc_pids(k) = syms(id)%proc
+            if (ppc_pids(k) == 0) call error('"'//ppc_names(k)%s//'" is not an interface or a procedure with '// &
+                                             'an explicit interface')
+        end if
+        pid = ppc_pids(k)
+    end function ppc_proc
+
+    ! The leaf (of type dt) of procedure pointer component n, or 0.
+    module recursive integer function ppc_leaf(n, dt) result(m)
+        integer, intent(in) :: n
+        integer, intent(out) :: dt
+        type(sref_t) :: parent
+        logical :: found
+        integer :: k
+        m = 0
+        dt = 0
+        if (nodes(n)%kind /= N_COMPONENT) return
+        call resolve(nodes(n)%a, parent, found)
+        if (.not. found .or. parent%dt == 0) return
+        dt = parent%dt
+        do k = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(k)%name == nodes(n)%name) then
+                if (dtypes(dt)%comps(k)%ty /= TY_I8 .or. dtypes(dt)%comps(k)%dt /= 0) return
+                if (dtypes(dt)%leaves(dtypes(dt)%comps(k)%leaf0)%pproc > 0) m = dtypes(dt)%comps(k)%leaf0
+                return
+            end if
+        end do
+    end function ppc_leaf
+
+    ! A call obj%p(args) of procedure pointer component p (comp, a copy of
+    ! the reference): n becomes a call of p's interface, with obj as the
+    ! first argument unless p is NOPASS, made through p's value (c). False
+    ! if p is not such a component.
+    module recursive logical function ppc_call(n, comp) result(yes)
+        integer, intent(in) :: n, comp
+        integer :: m, dt, ipid, v, i, kind0, line, col
+        integer, allocatable :: args(:)
+        yes = .false.
+        m = ppc_leaf(comp, dt)
+        if (m == 0) return
+        yes = .true.
+        ipid = ppc_proc(dtypes(dt)%leaves(m)%pproc)
+        kind0 = nodes(n)%kind
+        line = nodes(n)%line
+        col = nodes(n)%col
+        allocate (args(nkids(comp)))
+        do i = 1, nkids(comp)
+            args(i) = kid(comp, i)
+        end do
+        ! The value: the component itself, without arguments.
+        v = new_node(N_COMPONENT, line, col)
+        nodes(v)%name = nodes(comp)%name
+        nodes(v)%a = nodes(comp)%a
+        if (kind0 == N_CALL_STMT) then
+            nodes(n)%a = 0
+        else
+            nodes(n)%kind = N_CALL
+            nodes(n)%a = 0
+            nodes(n)%b = 0
+            nodes(n)%ival = 0
+        end if
+        nodes(n)%name = proc_alias(ipid)
+        nodes(n)%nk = 0
+        if (.not. dtypes(dt)%leaves(m)%nopass) then
+            ! The object is passed as the first argument, which must be of its type.
+            call locate(n)
+            if (procs(ipid)%ono == 0) call error('the interface of procedure pointer component "'//nodes(comp)%name// &
+                                                 '" has no argument for the object; declare the component NOPASS')
+            if (procs(ipid)%dptr_dt(procs(ipid)%ofirst(1)) == 0 .or. .not. procs(ipid)%oclass(1)) &
+                call error('the first argument of the interface of procedure pointer component "'// &
+                           nodes(comp)%name//'" must be CLASS('//dtypes(dt)%name//'), or the component NOPASS')
+            call add_kid(n, nodes(comp)%a)
+        end if
+        do i = 1, size(args)
+            call add_kid(n, args(i))
+        end do
+        nodes(n)%c = v
+        nodes(n)%branches = -5
+        if (procs(ipid)%is_sub .neqv. kind0 == N_CALL_STMT) then
+            call locate(n)
+            if (kind0 == N_CALL_STMT) call error('"'//nodes(comp)%name//'" points to a function; use it in an '// &
+                                                 'expression, not with CALL')
+            call error('"'//nodes(comp)%name//'" points to a subroutine; call it with CALL')
+        end if
+    end function ppc_call
+
+    module recursive logical function is_binding_ref(n) result(yes)
+        integer, intent(in) :: n
+        type(sref_t) :: parent
+        logical :: found
+        integer :: k
+        yes = .false.
+        if (nodes(n)%kind /= N_COMPONENT) return
+        if (nodes(n)%c /= 0) return
+        call resolve(nodes(n)%a, parent, found)
+        if (.not. found .or. parent%dt == 0) return
+        do k = 1, dtypes(parent%dt)%ncomp
+            if (dtypes(parent%dt)%comps(k)%name == nodes(n)%name) return
+        end do
+        yes = find_binding(parent%dt, nodes(n)%name) > 0 .or. find_tgen(parent%dt, nodes(n)%name) > 0
+    end function is_binding_ref
+
+    module subroutine add_component(dt, cname, ty, cdt, crank, lo, ext, clen, init_slot, alloc, deferred, pointer, ptr_scalar)
+        integer, intent(in) :: dt, ty, cdt, crank, clen, init_slot
+        logical, intent(in) :: alloc, deferred, pointer, ptr_scalar
+        character(*), intent(in) :: cname
+        integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
+        type(comp_t), allocatable :: ctmp(:)
+        type(leaf_t) :: lf
+        integer :: c, m, r
+        if (dtypes(dt)%ncomp == size(dtypes(dt)%comps)) then
+            allocate (ctmp(2*dtypes(dt)%ncomp))
+            ctmp(1:dtypes(dt)%ncomp) = dtypes(dt)%comps(1:dtypes(dt)%ncomp)
+            call move_alloc(ctmp, dtypes(dt)%comps)
+        end if
+        if (crank > MAX_RANK) call error('component "'//cname//'" has too many dimensions')
+        dtypes(dt)%ncomp = dtypes(dt)%ncomp + 1
+        c = dtypes(dt)%ncomp
+        dtypes(dt)%comps(c)%name = cname
+        dtypes(dt)%comps(c)%ty = ty
+        dtypes(dt)%comps(c)%dt = cdt
+        dtypes(dt)%comps(c)%rank = crank
+        dtypes(dt)%comps(c)%lo = lo
+        dtypes(dt)%comps(c)%ext = ext
+        dtypes(dt)%comps(c)%leaf0 = dtypes(dt)%nleaf + 1
+        if (cdt == 0) then
+            lf%path = cname
+            lf%ty = ty
+            lf%clen = clen
+            lf%rank = crank
+            lf%lo = lo
+            lf%ext = ext
+            lf%init_slot = init_slot
+            lf%alloc = alloc
+            lf%deferred = deferred
+            lf%pointer = pointer
+            lf%ptr_scalar = ptr_scalar
+            if (deferred) lf%clen = -1
+            call push_leaf_def(dt, lf)
+        else
+            do m = 1, dtypes(cdt)%nleaf
+                lf = dtypes(cdt)%leaves(m)
+                if ((lf%alloc .or. lf%pointer) .and. crank > 0) &
+                    call error('array component "'//cname//'" of '//dt_name(cdt)//', which has ALLOCATABLE '// &
+                               'or POINTER components, is not supported yet')
+                r = lf%rank
+                if (r + crank > MAX_RANK) call error('component "'//cname//'" has too many dimensions')
+                lf%path = cname//'%'//dtypes(cdt)%leaves(m)%path
+                lf%lo(r + 1:r + crank) = lo(1:crank)
+                lf%ext(r + 1:r + crank) = ext(1:crank)
+                lf%rank = r + crank
+                call push_leaf_def(dt, lf)
+            end do
+        end if
+        dtypes(dt)%comps(c)%nleaf = dtypes(dt)%nleaf - dtypes(dt)%comps(c)%leaf0 + 1
+    end subroutine add_component
+
+    module subroutine push_leaf_def(dt, lf)
+        integer, intent(in) :: dt
+        type(leaf_t), intent(in) :: lf
+        type(leaf_t), allocatable :: ltmp(:)
+        if (dtypes(dt)%nleaf == size(dtypes(dt)%leaves)) then
+            allocate (ltmp(2*dtypes(dt)%nleaf))
+            ltmp(1:dtypes(dt)%nleaf) = dtypes(dt)%leaves(1:dtypes(dt)%nleaf)
+            call move_alloc(ltmp, dtypes(dt)%leaves)
+        end if
+        dtypes(dt)%nleaf = dtypes(dt)%nleaf + 1
+        dtypes(dt)%leaves(dtypes(dt)%nleaf) = lf
+    end subroutine push_leaf_def
+
+    ! TYPE(t) declarations of variables.
+    module subroutine declare_dt(s)
+        integer, intent(in) :: s
+        integer :: dt, i, e, shape, attrs, id, pc
+        character(:), allocatable :: name
+        call locate(s)
+        if (nodes(s)%name == '*') then
+            call declare_any(s)
+            return
+        end if
+        dt = find_type(nodes(s)%name)
+        attrs = int(nodes(s)%ival)
+        if (iand(attrs, DECL_PARAMETER) /= 0) call error('PARAMETERs of derived type are not supported yet')
+        if (iand(attrs, DECL_POINTER) /= 0 .or. &
+            (iand(attrs, DECL_CLASS) /= 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0) .or. &
+            (iand(attrs, DECL_ALLOCATABLE) /= 0 .and. alloc_scalars(s))) then
+            do i = 1, nkids(s)
+                e = kid(s, i)
+                call locate(e)
+                if (is_dummy_or_result(nodes(e)%name)) cycle
+                if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
+                static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0
+                if (iand(attrs, DECL_ALLOCATABLE) /= 0 .and. iand(attrs, DECL_CLASS) /= 0 .and. &
+                    (nodes(e)%b /= 0 .or. nodes(s)%b /= 0)) then
+                    call declare_class_array(e, s, dt, attrs)
+                    call register_local(nodes(e)%name, dt, .true., attrs)
+                    cycle
+                end if
+                if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                    ! A polymorphic allocatable: a handle that starts unallocated (0).
+                    if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) &
+                        call error('arrays of CLASS variables are not supported yet')
+                    nodes(e)%a = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+                    nodes(nodes(e)%a)%name = 'null'
+                    nodes(e)%ival = 1
+                    static_decl = .true.
+                end if
+                call declare_dtptr(e, nodes(e)%name, dt)
+                id = lookup(nodes(e)%name)
+                syms(id)%is_class = iand(attrs, DECL_CLASS) /= 0
+                syms(id)%is_pointer = iand(attrs, DECL_POINTER) /= 0
+                syms(id)%is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
+                if (iand(attrs, DECL_ALLOCATABLE) /= 0) &
+                    call register_local(nodes(e)%name, dt, iand(attrs, DECL_CLASS) /= 0, attrs)
+                if (cur_proc > 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                    ! Unallocated on each entry.
+                    pc = emit(OP_MOVI, syms(id)%slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, &
+                              at_line, at_col)
+                end if
+                call set_access(nodes(e)%name, attrs)
+            end do
+            return
+        end if
+        if (iand(attrs, DECL_CLASS) /= 0) then
+            do i = 1, nkids(s)
+                if (.not. is_dummy_or_result(nodes(kid(s, i))%name)) &
+                    call error_at(kid(s, i), 'CLASS variable "'//nodes(kid(s, i))%name//'" must be a dummy '// &
+                                  'argument, ALLOCATABLE or a POINTER')
+            end do
+        end if
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            call locate(e)
+            name = nodes(e)%name
+            if (is_dummy_or_result(name)) cycle
+            if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
+                call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
+            if (find_in_scope(cur_scope, name) > 0) call error('"'//name//'" is already declared')
+            if (nodes(e)%a /= 0) call error('initializing a derived-type variable in its declaration is '// &
+                                            'not supported yet; assign it in the executable part')
+            shape = nodes(e)%b
+            if (shape == 0) shape = nodes(s)%b
+            static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0
+            if (in_pure() .and. iand(attrs, DECL_SAVE) /= 0) &
+                call error('local variable "'//name//'" of '//unit_name()//' cannot have SAVE')
+            call declare_dt_var(name, dt, shape, iand(attrs, DECL_ALLOCATABLE) /= 0)
+            call set_access(name, attrs)
+            call set_protected(name, attrs)
+            call register_local(name, dt, .false., attrs)
+        end do
+    end subroutine declare_dt
+
+    ! A variable of type dt: its symbol and one hidden variable per leaf.
+    module subroutine declare_dt_var(name, dt, shape, is_alloc)
+        character(*), intent(in) :: name
+        integer, intent(in) :: dt, shape
+        logical, intent(in) :: is_alloc
+        integer :: r, ndef, id, m
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK)
+        r = 0
+        lo = 1
+        ext = 0
+        ndef = 0
+        if (shape /= 0) then
+            r = nkids(shape)
+            call constant_shape(shape, name, lo, ext, ndef)
+            if (is_alloc .and. ndef /= r) call error('ALLOCATABLE array "'//name//'" must have a deferred shape, such as (:)')
+            if (.not. is_alloc .and. ndef > 0) call error('array "'//name//'" with a deferred shape (:) must be ALLOCATABLE')
+        else if (is_alloc) then
+            call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
+        end if
+        id = add_symbol(name, TY_DT, 0, .false.)
+        syms(id)%dt = dt
+        syms(id)%rank = r
+        syms(id)%is_alloc = is_alloc
+        do m = 1, dtypes(dt)%nleaf
+            call make_leaf(name//'%'//dtypes(dt)%leaves(m)%path, dtypes(dt)%leaves(m), r, lo, ext, is_alloc)
+        end do
+    end subroutine declare_dt_var
+
+    ! The hidden variable for leaf lf of a variable of rank r with bounds
+    ! olo, oext. Default values are set at startup (or on entry, in a procedure).
+    module subroutine make_leaf(full, lf, r, olo, oext, is_alloc)
+        character(*), intent(in) :: full
+        type(leaf_t), intent(in) :: lf
+        integer, intent(in) :: r
+        integer(i8), intent(in) :: olo(MAX_RANK), oext(MAX_RANK)
+        logical, intent(in) :: is_alloc
+        integer :: total, slot, arr, id, pc
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), n
+        total = lf%rank + r
+        if (total > MAX_RANK) call error('"'//full//'" would have more than 15 dimensions')
+        if (lf%alloc .and. r > 0) &
+            call error('arrays of a derived type with ALLOCATABLE array components are not supported yet')
+        if (lf%pointer .and. r > 0) &
+            call error('arrays of a derived type with POINTER components are not supported yet')
+        if (lf%pointer) then
+            arr = new_array(full, lf%rank)
+            call set_array_type(arr, lf%ty)
+            if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
+            prog%arrays(arr)%is_pointer = .true.
+            if (.not. static_decl) pc = emit(OP_PNULLIFY, 0, arr, 0, 0, 0, at_line, at_col)
+            id = add_symbol(full, lf%ty, 0, .false.)
+            syms(id)%rank = lf%rank
+            syms(id)%arr = arr
+            syms(id)%is_pointer = .true.
+            syms(id)%ptr_scalar = lf%ptr_scalar
+            return
+        end if
+        if (lf%alloc) then
+            arr = new_array(full, lf%rank)
+            call set_array_type(arr, lf%ty)
+            if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
+            prog%arrays(arr)%is_allocatable = .true.
+            if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+            id = add_symbol(full, lf%ty, 0, .false.)
+            syms(id)%rank = lf%rank
+            syms(id)%arr = arr
+            syms(id)%is_alloc = .true.
+            return
+        end if
+        if (total == 0 .and. lf%deferred) then
+            slot = new_slot(BANK_CHAR, full, .false., sval='')
+            if (.not. static_decl) pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, 0, 0, at_line, at_col)
+            id = add_symbol(full, lf%ty, slot, .false.)
+            syms(id)%cdeferred = .true.
+            return
+        end if
+        if (total == 0) then
+            if (lf%ty == TY_STR) then
+                slot = new_slot(BANK_CHAR, full, .false., sval=repeat(' ', max(lf%clen, 0)))
+            else
+                slot = new_slot(bank_of(lf%ty), full, .false.)
+            end if
+            if (lf%init_slot /= 0) then
+                if (static_decl) then
+                    call copy_initial(slot, lf%init_slot, lf%ty)
+                else
+                    pc = emit(mov_op(lf%ty), slot, lf%init_slot, 0, 0, 0, at_line, at_col)
+                end if
+            else if (.not. static_decl) then
+                pc = emit(OP_UNDEF, 0, slot, bank_of(lf%ty), 0, 0, at_line, at_col)
+            end if
+            id = add_symbol(full, lf%ty, slot, .false.)
+            syms(id)%ptr_dt = lf%ptr_dt
+            syms(id)%is_class = lf%is_class
+            syms(id)%is_any = lf%is_any
+            syms(id)%ppc_iface = lf%pproc
+            return
+        end if
+        lo(1:lf%rank) = lf%lo(1:lf%rank)
+        ext(1:lf%rank) = lf%ext(1:lf%rank)
+        lo(lf%rank + 1:total) = olo(1:r)
+        ext(lf%rank + 1:total) = oext(1:r)
+        arr = new_array(full, total)
+        call set_array_type(arr, lf%ty)
+        if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
+        if (is_alloc) then
+            prog%arrays(arr)%is_allocatable = .true.
+            if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        else if (static_decl) then
+            prog%arrays(arr)%is_static = .true.
+            prog%arrays(arr)%lo(1:total) = lo(1:total)
+            prog%arrays(arr)%ext(1:total) = ext(1:total)
+            if (lf%init_slot /= 0) then
+                n = product(ext(1:total))
+                prog%arrays(arr)%has_init = .true.
+                select case (bank_of(lf%ty))
+                case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), 1, int(n))
+                case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), 1, int(n))
+                case (BANK_COMPLEX); prog%arrays(arr)%zv = spread(prog%zinit(lf%init_slot), 1, int(n))
+                case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), 1, int(n))
+                case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), 1, int(n))
+                end select
+            end if
+        else
+            call allocate_constant(arr, lo, ext, total)
+            if (lf%init_slot /= 0) pc = emit(OP_AFILL, 0, arr, lf%init_slot, 0, 0, at_line, at_col)
+        end if
+        id = add_symbol(full, lf%ty, 0, .false.)
+        syms(id)%rank = total
+        syms(id)%arr = arr
+        syms(id)%is_alloc = is_alloc
+        syms(id)%ptr_dt = lf%ptr_dt
+        syms(id)%is_class = lf%is_class
+        syms(id)%is_any = lf%is_any
+        syms(id)%ppc_iface = lf%pproc
+    end subroutine make_leaf
+
+    module subroutine copy_initial(slot, from, ty)
+        integer, intent(in) :: slot, from, ty
+        select case (bank_of(ty))
+        case (BANK_INT); prog%iinit(slot) = prog%iinit(from); prog%idef(slot) = .true.
+        case (BANK_REAL); prog%rinit(slot) = prog%rinit(from); prog%rdef(slot) = .true.
+        case (BANK_COMPLEX); prog%zinit(slot) = prog%zinit(from); prog%zdef(slot) = .true.
+        case (BANK_CHAR); prog%cinit(slot)%s = prog%cinit(from)%s; prog%cdef(slot) = .true.
+        case default; prog%linit(slot) = prog%linit(from); prog%ldef(slot) = .true.
+        end select
+    end subroutine copy_initial
+
+    ! Allocate array arr with constant bounds, at this point in the code.
+    module subroutine allocate_constant(arr, lo, ext, r)
+        integer, intent(in) :: arr, r
+        integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
+        integer :: dm, pc
+        type(val_t) :: l, h
+        pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        do dm = 1, r
+            l = constant_int(lo(dm), TY_I8)
+            h = constant_int(lo(dm) + ext(dm) - 1, TY_I8)
+            pc = emit(OP_ADIM, 0, dm, l%slot, h%slot, 0, at_line, at_col)
+        end do
+        pc = emit(OP_ALLOC, 0, arr, 0, 0, 0, at_line, at_col)
+    end subroutine allocate_constant
+
+end submodule sf_compiler_finalization

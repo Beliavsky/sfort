@@ -1,0 +1,1222 @@
+! SPDX-License-Identifier: MIT
+! Part of the compiler (see sf_compiler.f90): references expressions.
+submodule (sf_compiler) sf_compiler_references_expressions
+    implicit none
+
+contains
+
+    ! WHERE: each mask is evaluated once into a LOGICAL array when its block is
+    ! reached; the block's assignments are then made only where the control
+    ! mask (this mask and not any earlier one) is true.
+    module recursive subroutine gen_where(s)
+        integer, intent(in) :: s
+        integer :: i, j, arm, st, rem, cur, mk, r
+        type(val_t) :: mv
+        rem = 0
+        r = 0
+        do i = 1, nkids(s)
+            arm = kid(s, i)
+            call locate(arm)
+            if (nodes(arm)%a /= 0) then
+                if (rank_of(nodes(arm)%a) == 0) call error_at(nodes(arm)%a, 'a WHERE mask must be an array')
+                if (r == 0) r = rank_of(nodes(arm)%a)
+                if (rank_of(nodes(arm)%a) /= r) call error_at(nodes(arm)%a, 'the masks of a WHERE construct must conform')
+                mv = gen_array(nodes(arm)%a, TY_NONE)
+                call locate(arm)
+                if (mv%ty /= TY_L) call error('a WHERE mask must be LOGICAL, not '//type_name(mv%ty))
+                mk = mask_combine(0, mv%slot, .false., r)
+                if (rem == 0) then
+                    cur = mk
+                else
+                    cur = mask_combine(rem, mk, .false., r)
+                end if
+                if (i < nkids(s)) rem = mask_combine(rem, mk, .true., r)
+            else
+                cur = rem
+            end if
+            do j = 1, nkids(arm)
+                st = kid(arm, j)
+                call locate(st)
+                if (nodes(st)%kind == N_WHERE) call error('nested WHERE constructs are not supported yet')
+                if (nodes(st)%kind /= N_ASSIGN) call error('only assignments can appear in a WHERE construct')
+                call masked_assign(st, cur, r)
+            end do
+        end do
+    end subroutine gen_where
+
+    ! A new LOGICAL array: rem .and. mk (rem = 0: just mk), with mk negated
+    ! when negate is true.
+    module integer function mask_combine(rem, mk, negate, r) result(t)
+        integer, intent(in) :: rem, mk, r
+        logical, intent(in) :: negate
+        integer :: pc, j
+        type(loop_t) :: lp
+        type(val_t) :: x, y, z, f
+        if (rem /= 0) pc = emit(OP_CONFORM, 0, rem, mk, 0, 0, at_line, at_col)
+        t = new_temp_array(r, TY_L)
+        pc = emit(OP_SHAPE_LIKE, t, mk, 0, 0, 0, at_line, at_col)
+        call loop_open(mk, 0, lp)
+        y = temp(TY_L)
+        pc = emit(OP_ALOAD, y%slot, mk, cur_idx, 0, 0, at_line, at_col)
+        if (negate) then
+            z = temp(TY_L)
+            pc = emit(OP_LNOT, z%slot, y%slot, 0, 0, 0, at_line, at_col)
+            y = z
+        end if
+        if (rem /= 0) then
+            x = temp(TY_L)
+            pc = emit(OP_ALOAD, x%slot, rem, cur_idx, 0, 0, at_line, at_col)
+            z = temp(TY_L)
+            f = logical_const(.false.)
+            pc = emit(OP_MOVL, z%slot, f%slot, 0, 0, 0, at_line, at_col)
+            j = emit(OP_JMPF, 0, x%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_MOVL, z%slot, y%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(j, prog%nc + 1)
+            y = z
+        end if
+        pc = emit(OP_ASTORE, 0, t, cur_idx, y%slot, 0, at_line, at_col)
+        call loop_close(lp)
+    end function mask_combine
+
+    ! target = rhs where mask (a LOGICAL array) is true.
+    module recursive subroutine masked_assign(st, mask, r)
+        integer, intent(in) :: st, mask, r
+        integer :: t, rhs, id, arr, lid, base, pc, j, i, saved_loop, saved_idx, tmp
+        type(loop_t) :: lp
+        type(val_t) :: m, v
+        type(subs_t) :: ss
+        logical :: section
+        t = nodes(st)%a
+        rhs = nodes(st)%b
+        call locate(t)
+        if (nodes(t)%kind /= N_NAME .and. nodes(t)%kind /= N_CALL) call error('a WHERE assignment must be to an array')
+        id = lookup(nodes(t)%name)
+        if (nodes(t)%kind == N_NAME) id = variable(nodes(t)%name)
+        if (id == 0) call error('a WHERE assignment must be to an array')
+        if (syms(id)%rank == 0 .or. syms(id)%proc > 0 .or. rank_of(t) == 0) &
+            call error('a WHERE assignment must be to an array')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
+        call check_not_intent_in(id)
+        if (rank_of(t) /= r) call error('the target of a WHERE assignment must conform to the mask')
+        if (rank_of(rhs) > 0 .and. rank_of(rhs) /= r) call error('this array does not conform to the WHERE mask')
+        section = nodes(t)%kind == N_CALL
+        arr = syms(id)%arr
+        if (section) then
+            ss = eval_subscripts(t, id)
+            tmp = new_temp_array(r, syms(id)%ty)
+            call locate(t)
+            call emit_section(arr, ss)
+            pc = emit(OP_SEC_GETX, tmp, 0, 0, 0, 0, at_line, at_col)
+            arr = tmp
+        end if
+        saved_loop = cur_loop
+        saved_idx = cur_idx
+        cur_loop = 0
+        nloops = nloops + 1
+        lid = nloops
+        base = nleaves
+        call prepare(rhs, lid)
+        call locate(t)
+        pc = emit(OP_CONFORM, 0, mask, arr, 0, 0, at_line, at_col)
+        do i = base + 1, nleaves
+            pc = emit(OP_CONFORM, 0, mask, leaves(i), 0, 0, at_line, at_col)
+        end do
+        call loop_open(mask, lid, lp)
+        m = temp(TY_L)
+        pc = emit(OP_ALOAD, m%slot, mask, cur_idx, 0, 0, at_line, at_col)
+        j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
+        v = gen_expr(rhs)
+        call locate(t)
+        call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
+        v = convert(v, syms(id)%ty)
+        pc = emit(OP_ASTORE, 0, arr, cur_idx, v%slot, 0, at_line, at_col)
+        call patch_target(j, prog%nc + 1)
+        call loop_close(lp)
+        nleaves = base
+        cur_loop = saved_loop
+        cur_idx = saved_idx
+        if (section) then
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_SETX, 0, arr, 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine masked_assign
+
+    module subroutine push_construct(name, loop)
+        character(*), intent(in) :: name
+        logical, intent(in), optional :: loop
+        if (depth == size(cstack)) call error('DO constructs are nested too deeply')
+        depth = depth + 1
+        cstack(depth)%name = name
+        cstack(depth)%nexit = 0
+        cstack(depth)%ncycle = 0
+        cstack(depth)%loop = .true.
+        if (present(loop)) cstack(depth)%loop = loop
+    end subroutine push_construct
+
+    module subroutine pop_construct(cycle_target, exit_target)
+        integer, intent(in) :: cycle_target, exit_target
+        integer :: i
+        do i = 1, cstack(depth)%ncycle
+            call patch_target(cstack(depth)%cycles(i), cycle_target)
+        end do
+        do i = 1, cstack(depth)%nexit
+            call patch_target(cstack(depth)%exits(i), exit_target)
+        end do
+        depth = depth - 1
+    end subroutine pop_construct
+
+    module recursive subroutine gen_do(s)
+        integer, intent(in) :: s
+        integer :: id, k, pc, test, body, next, var
+        type(val_t) :: start, finish, step, trips
+        var = nodes(s)%a
+        call locate(var)
+        id = variable(nodes(var)%name)
+        if (syms(id)%rank > 0) call error('the DO variable must be a scalar, not the array "'//syms(id)%name//'"')
+        if (.not. is_int(syms(id)%ty)) call error('the DO variable must be INTEGER, not '//type_name(syms(id)%ty))
+        if (syms(id)%is_param) call error('PARAMETER "'//syms(id)%name//'" cannot be a DO variable')
+        if (syms(id)%intent_in) call error('INTENT(IN) argument "'//syms(id)%name//'" cannot be a DO variable')
+        call check_not_intent_in(id)
+        if (syms(id)%active_do) call error('"'//syms(id)%name//'" is already the variable of an enclosing DO')
+        k = kind_of(syms(id)%ty)
+        start = numeric_operand(nodes(s)%b, 'DO start')
+        start = convert(start, syms(id)%ty)
+        finish = numeric_operand(nodes(s)%c, 'DO end')
+        finish = convert(finish, syms(id)%ty)
+        if (nodes(s)%d /= 0) then
+            step = numeric_operand(nodes(s)%d, 'DO step')
+            step = convert(step, syms(id)%ty)
+        else
+            step = constant_int(1_i8, syms(id)%ty)
+        end if
+        call locate(s)
+        trips = temp(TY_I8)
+        pc = emit(OP_DO_TRIP, trips%slot, start%slot, finish%slot, step%slot, k, at_line, at_col)
+        pc = emit(OP_MOVI, syms(id)%slot, start%slot, 0, 0, 0, at_line, at_col)
+        test = emit(OP_DO_TEST, 0, trips%slot, 0, 0, 0, at_line, at_col)
+        body = prog%nc + 1
+        call push_construct(nodes(s)%name)
+        syms(id)%active_do = .true.
+        call gen_block(s)
+        syms(id)%active_do = .false.
+        call locate(s)
+        next = emit(OP_DO_NEXT, body, trips%slot, syms(id)%slot, step%slot, k, at_line, at_col)
+        call patch_target(test, prog%nc + 1)
+        call pop_construct(next, prog%nc + 1)
+    end subroutine gen_do
+
+    module recursive function numeric_operand(n, what) result(v)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what
+        type(val_t) :: v
+        v = gen_expr(n)
+        if (.not. is_int(v%ty)) call error_at(n, 'the '//what//' expression must be INTEGER, not '//type_name(v%ty))
+    end function numeric_operand
+
+    module recursive subroutine gen_loop(s)
+        integer, intent(in) :: s
+        integer :: top, jf, pc
+        type(val_t) :: c
+        top = prog%nc + 1
+        jf = 0
+        if (nodes(s)%kind == N_DO_WHILE) then
+            c = gen_condition(nodes(s)%a)
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, nodes(s)%line, nodes(s)%col)
+        end if
+        call push_construct(nodes(s)%name)
+        call gen_block(s)
+        pc = emit(OP_JMP, 0, top, 0, 0, 0, nodes(s)%line, nodes(s)%col)
+        if (jf /= 0) call patch_target(jf, prog%nc + 1)
+        call pop_construct(top, prog%nc + 1)
+    end subroutine gen_loop
+
+    module recursive subroutine gen_exit_cycle(s)
+        integer, intent(in) :: s
+        integer :: level, pc
+        character(:), allocatable :: what
+        what = merge('EXIT ', 'CYCLE', nodes(s)%kind == N_EXIT)
+        level = depth
+        if (nodes(s)%name /= '') then
+            do while (level > 0)
+                if (cstack(level)%name == nodes(s)%name) exit
+                level = level - 1
+            end do
+            if (level == 0) call error('no enclosing construct is named "'//nodes(s)%name//'"')
+            if (.not. cstack(level)%loop .and. nodes(s)%kind /= N_EXIT) &
+                call error('CYCLE "'//nodes(s)%name//'" needs a DO construct of that name')
+        else
+            ! Unnamed EXIT and CYCLE belong to the innermost DO loop.
+            do while (level > 0)
+                if (cstack(level)%loop) exit
+                level = level - 1
+            end do
+            if (level == 0) call error(trim(what)//' outside a DO loop')
+        end if
+        pc = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        if (nodes(s)%kind == N_EXIT) then
+            if (cstack(level)%nexit == size(cstack(level)%exits)) call error('too many EXIT statements in one loop')
+            cstack(level)%nexit = cstack(level)%nexit + 1
+            cstack(level)%exits(cstack(level)%nexit) = pc
+        else
+            if (cstack(level)%ncycle == size(cstack(level)%cycles)) call error('too many CYCLE statements in one loop')
+            cstack(level)%ncycle = cstack(level)%ncycle + 1
+            cstack(level)%cycles(cstack(level)%ncycle) = pc
+        end if
+    end subroutine gen_exit_cycle
+
+    ! Output items are evaluated and written one at a time, so implied-DO
+    ! lists and arrays need no list of values.
+    module recursive subroutine gen_print(s)
+        integer, intent(in) :: s
+        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl
+        integer(i8) :: u
+        logical :: internal
+        type(format_t) :: fmt
+        type(val_t) :: fv, rv, uv
+        character(:), allocatable :: msg
+        fid = 0
+        fslot = 0
+        fn = nodes(s)%a
+        if (fn /= 0) then
+            if (nodes(fn)%kind == N_STR) then
+                call parse_format(nodes(fn)%name, fmt, msg, at)
+                if (len(msg) > 0) &
+                    call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+                fid = new_format(fmt)
+            else
+                if (rank_of(fn) > 0) call error_at(fn, 'a format must be a CHARACTER scalar')
+                fv = gen_expr(fn)
+                if (fv%ty /= TY_STR) call error_at(fn, 'a format must be * or CHARACTER, not '//type_name(fv%ty))
+                fslot = fv%slot
+            end if
+        end if
+        ! The unit: standard output, a unit number, or a CHARACTER variable.
+        unit = 6
+        bits = 0
+        internal = .false.
+        un = nodes(s)%b
+        if (un /= 0) then
+            internal = is_char_designator(un)
+            if (internal) then
+                bits = PB_INTERNAL
+            else
+                if (rank_of(un) > 0) call error_at(un, 'a unit must be an INTEGER scalar')
+                if (is_const_scalar(un)) then
+                    u = const_int(un)
+                    call locate(un)
+                    if (u == 5) call error('cannot write to unit 5, which is standard input')
+                    unit = int(u)
+                else
+                    uv = gen_expr(un)
+                    if (.not. is_int(uv%ty)) call error_at(un, 'a unit must be an INTEGER scalar')
+                    unit = uv%slot
+                    bits = PB_UNIT_SLOT
+                end if
+            end if
+        end if
+        ios = 0
+        if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
+        if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
+        if (nodes(s)%d /= 0) then
+            call locate(nodes(s)%d)
+            if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
+            if (internal) call error('ADVANCE= is not allowed in an internal WRITE')
+            select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
+            case ('no'); bits = ior(bits, PB_NO_ADVANCE)
+            case ('yes')
+            case default; call error('ADVANCE= must be "YES" or "NO"')
+            end select
+        end if
+        if (nodes(s)%op /= 0) then
+            msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
+            call locate(s)
+            pc = emit(OP_WRITE_OPTS, 0, msl, 0, 0, 0, at_line, at_col)
+        end if
+        call locate(s)
+        pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
+        call print_items(s)
+        call locate(s)
+        if (internal) then
+            rv = temp(TY_STR)
+            pc = emit(OP_PRINT_END, rv%slot, 0, 0, 0, 0, at_line, at_col)
+            call locate(un)
+            call store_char(un, rv, record=.true.)
+        else
+            pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
+        end if
+        if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .false.)
+    end subroutine gen_print
+
+    module recursive subroutine gen_read(s)
+        integer, intent(in) :: s
+        integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl
+        integer(i8) :: u
+        type(format_t) :: fmt
+        type(val_t) :: fv, sv, uv
+        character(:), allocatable :: msg
+        usl = 0
+        fid = 0
+        fslot = 0
+        fn = nodes(s)%a
+        if (fn /= 0) then
+            if (nodes(fn)%kind == N_STR) then
+                call parse_format(nodes(fn)%name, fmt, msg, at)
+                if (len(msg) > 0) &
+                    call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+                fid = new_format(fmt)
+            else
+                if (rank_of(fn) > 0) call error_at(fn, 'a format must be a CHARACTER scalar')
+                fv = gen_expr(fn)
+                if (fv%ty /= TY_STR) call error_at(fn, 'a format must be * or CHARACTER, not '//type_name(fv%ty))
+                fslot = fv%slot
+            end if
+        end if
+        ! The unit: standard input, or a CHARACTER value (an internal READ).
+        src = 0
+        un = nodes(s)%b
+        if (un /= 0) then
+            if (is_char_designator(un)) then
+                if (rank_of(un) > 0) call error_at(un, 'an internal READ from a CHARACTER array is not supported yet')
+                sv = gen_expr(un)
+                src = sv%slot
+            else
+                if (rank_of(un) > 0) call error_at(un, 'a unit must be an INTEGER scalar')
+                usl = 0
+                if (is_const_scalar(un)) then
+                    u = const_int(un)
+                    call locate(un)
+                    if (u == 6 .or. u == 0) call error('cannot read from unit '//int_str(u)//', which is for output')
+                    if (u /= 5) then
+                        uv = constant_int(u, TY_I8)
+                        usl = uv%slot
+                    end if
+                else
+                    uv = gen_expr(un)
+                    if (.not. is_int(uv%ty)) call error_at(un, 'a unit must be an INTEGER scalar')
+                    usl = uv%slot
+                end if
+            end if
+        end if
+        ios = 0
+        if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
+        ! Branch labels need the status, in a hidden variable without IOSTAT=.
+        if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
+        noadv = 0
+        if (nodes(s)%d /= 0) then
+            call locate(nodes(s)%d)
+            if (fn == 0) call error('ADVANCE= needs an explicit format, not *')
+            if (src /= 0) call error('ADVANCE= is not allowed in an internal READ')
+            select case (lower(trim(adjustl(const_text(nodes(s)%d, 'ADVANCE=')))))
+            case ('no'); noadv = 1
+            case ('yes')
+            case default; call error('ADVANCE= must be "YES" or "NO"')
+            end select
+        end if
+        szl = 0
+        if (nodes(s)%ival /= 0) then
+            call locate(int(nodes(s)%ival))
+            if (noadv == 0) call error('SIZE= needs ADVANCE="NO"')
+            szl = io_int_var(int(nodes(s)%ival), 'SIZE')
+        end if
+        msl = 0
+        if (nodes(s)%op /= 0) msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
+        call locate(s)
+        if (noadv == 1 .or. msl /= 0) pc = emit(OP_READ_OPTS, 0, noadv, szl, msl, 0, at_line, at_col)
+        pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
+        call read_items(s)
+        call locate(s)
+        pc = emit(OP_READ_END, 0, 0, 0, 0, 0, at_line, at_col)
+        if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .true.)
+    end subroutine gen_read
+
+    ! A unit or similar value that is a constant: a literal or a named constant.
+    module recursive logical function is_const_scalar(n) result(yes)
+        integer, intent(in) :: n
+        integer :: id
+        yes = .false.
+        select case (nodes(n)%kind)
+        case (N_INT)
+            yes = .true.
+        case (N_NAME)
+            id = lookup(nodes(n)%name)
+            if (id > 0) yes = syms(id)%is_param .and. syms(id)%rank == 0
+        case (N_UNARY)
+            yes = is_const_scalar(nodes(n)%a)
+        end select
+    end function is_const_scalar
+
+    ! The value of a constant CHARACTER expression, for a specifier such as ADVANCE=.
+    module function const_text(n, what) result(text)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what
+        character(:), allocatable :: text
+        integer :: sl
+        if (rank_of(n) > 0) call error_at(n, what//' must be a CHARACTER scalar')
+        sl = const_value(n, TY_STR, what)
+        text = prog%cinit(sl)%s
+    end function const_text
+
+    ! The slot of the variable given to a specifier such as IOSTAT=.
+    module integer function io_int_var(n, what) result(slot)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what
+        slot = io_var(n, what, 'an INTEGER')
+    end function io_int_var
+
+    module integer function io_var(n, what, kind_words) result(slot)
+        integer, intent(in) :: n
+        character(*), intent(in) :: what, kind_words
+        integer :: id
+        logical :: ok
+        call locate(n)
+        if (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_COMPONENT) &
+            call error(what//'= into an array element or a component is not supported yet; use a scalar variable')
+        if (nodes(n)%kind /= N_NAME) call error(what//'= needs '//kind_words//' variable')
+        id = variable(nodes(n)%name)
+        select case (kind_words)
+        case ('an INTEGER'); ok = is_int(syms(id)%ty)
+        case ('a LOGICAL'); ok = syms(id)%ty == TY_L
+        case default; ok = syms(id)%ty == TY_STR
+        end select
+        if (syms(id)%rank > 0 .or. .not. ok .or. syms(id)%is_param .or. syms(id)%proc > 0) &
+            call error(what//'= needs '//kind_words//' variable')
+        call check_not_intent_in(id)
+        if (syms(id)%active_do) call error('cannot change DO variable "'//syms(id)%name//'" inside its loop')
+        slot = syms(id)%slot
+    end function io_var
+
+    ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: evaluate the
+    ! specifiers, pass them with OP_IOSPEC, then run the statement.
+    module recursive subroutine gen_ioctl(s)
+        integer, intent(in) :: s
+        character(:), allocatable :: stmt, allowed, name, what
+        integer :: i, k, e, spec, code, pc, id, nsp
+        integer :: specs(IO_NSPEC), slots(IO_NSPEC), flags(IO_NSPEC)
+        logical :: seen(IO_NSPEC)
+        type(val_t) :: v
+        stmt = nodes(s)%name
+        what = upper(stmt)
+        select case (stmt)
+        case ('open')
+            code = IOC_OPEN
+            allowed = ' unit newunit file status action position form access iostat iomsg '
+        case ('close')
+            code = IOC_CLOSE
+            allowed = ' unit status iostat iomsg '
+        case ('inquire')
+            code = IOC_INQUIRE
+            allowed = ' unit file exist opened number name iostat iomsg '
+        case ('rewind')
+            code = IOC_REWIND
+            allowed = ' unit iostat iomsg '
+        case ('backspace')
+            code = IOC_BACKSPACE
+            allowed = ' unit iostat iomsg '
+        case ('endfile')
+            code = IOC_ENDFILE
+            allowed = ' unit iostat iomsg '
+        case default
+            code = IOC_FLUSH
+            allowed = ' unit iostat iomsg '
+        end select
+        seen = .false.
+        nsp = 0
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            name = nodes(k)%name
+            e = nodes(k)%a
+            call locate(k)
+            spec = 0
+            select case (name)
+            case ('unit'); spec = IO_UNIT
+            case ('newunit'); spec = IO_NEWUNIT
+            case ('file'); spec = IO_FILE
+            case ('status'); spec = IO_STATUS
+            case ('action'); spec = IO_ACTION
+            case ('position'); spec = IO_POSITION
+            case ('form'); spec = IO_FORM
+            case ('access'); spec = IO_ACCESS
+            case ('iostat'); spec = IO_IOSTAT
+            case ('iomsg'); spec = IO_IOMSG
+            case ('exist'); spec = IO_EXIST
+            case ('opened'); spec = IO_OPENED
+            case ('number'); spec = IO_NUMBER
+            case ('name'); spec = IO_NAME
+            case ('err')
+                call error('ERR= needs a statement label, which is not supported; use IOSTAT= instead')
+            end select
+            if (spec == 0 .or. index(allowed, ' '//name//' ') == 0) &
+                call error(upper(name)//'= is not supported in '//what//' yet')
+            if (seen(spec)) call error(what//' has more than one '//upper(name)//'= specifier')
+            seen(spec) = .true.
+            nsp = nsp + 1
+            specs(nsp) = spec
+            flags(nsp) = 0
+            select case (spec)
+            case (IO_UNIT)
+                if (rank_of(e) > 0) call error_at(e, 'a unit must be an INTEGER scalar')
+                v = gen_expr(e)
+                if (.not. is_int(v%ty)) call error_at(e, 'a unit must be an INTEGER scalar')
+                slots(nsp) = v%slot
+            case (IO_FILE, IO_STATUS, IO_ACTION, IO_POSITION, IO_FORM, IO_ACCESS)
+                if (rank_of(e) > 0) call error_at(e, upper(name)//'= must be a CHARACTER scalar')
+                v = gen_expr(e)
+                if (v%ty /= TY_STR) call error_at(e, upper(name)//'= must be a CHARACTER scalar')
+                slots(nsp) = v%slot
+            case (IO_NEWUNIT, IO_IOSTAT, IO_NUMBER)
+                slots(nsp) = io_int_var(e, upper(name))
+            case (IO_EXIST, IO_OPENED)
+                slots(nsp) = io_var(e, upper(name), 'a LOGICAL')
+            case default
+                slots(nsp) = io_var(e, upper(name), 'a CHARACTER')
+                id = variable(nodes(e)%name)
+                if (syms(id)%cdeferred) flags(nsp) = 1
+            end select
+        end do
+        call locate(s)
+        select case (code)
+        case (IOC_OPEN)
+            if (seen(IO_UNIT) .and. seen(IO_NEWUNIT)) call error('OPEN cannot have both UNIT= and NEWUNIT=')
+            if (.not. (seen(IO_UNIT) .or. seen(IO_NEWUNIT))) call error('OPEN needs a unit or NEWUNIT=')
+        case (IOC_INQUIRE)
+            if (seen(IO_UNIT) .eqv. seen(IO_FILE)) call error('INQUIRE needs either a unit or FILE=')
+        case default
+            if (.not. seen(IO_UNIT)) call error(what//' needs a unit')
+        end select
+        do i = 1, nsp
+            pc = emit(OP_IOSPEC, 0, specs(i), slots(i), flags(i), 0, at_line, at_col)
+        end do
+        pc = emit(OP_IOCTL, 0, code, 0, 0, 0, at_line, at_col)
+    end subroutine gen_ioctl
+
+    module recursive subroutine read_items(parent)
+        integer, intent(in) :: parent
+        integer :: i, item, t
+        do i = 1, nkids(parent)
+            item = kid(parent, i)
+            if (nodes(item)%kind == N_IMPLIED_DO) then
+                t = TY_NONE
+                call gen_implied_do(item, 3, 0, t, .false.)
+            else if (is_struct(item, t)) then
+                call struct_items(item, .true.)
+            else
+                call read_target(item)
+            end if
+        end do
+    end subroutine read_items
+
+    ! Read one item into a variable, an array element, a whole array or a section.
+    module recursive subroutine read_target(n)
+        integer, intent(in) :: n
+        integer :: id, pc, idx, t
+        type(val_t) :: v
+        type(subs_t) :: ss
+        call locate(n)
+        if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) then
+            if (nodes(n)%kind == N_SUBSTR) call error('reading into a substring is not supported yet')
+            call error('a READ item must be a variable')
+        end if
+        if (nodes(n)%kind == N_NAME) then
+            id = variable(nodes(n)%name)
+        else
+            id = lookup(nodes(n)%name)
+            if (id == 0) call error('a READ item must be a variable')
+        end if
+        if (syms(id)%proc > 0) call error('a READ item must be a variable, not the function "'//syms(id)%name//'"')
+        if (syms(id)%is_param) call error('cannot read into PARAMETER "'//syms(id)%name//'"')
+        call check_not_intent_in(id)
+        if (syms(id)%active_do) call error('cannot read into DO variable "'//syms(id)%name//'" inside its loop')
+        if (nodes(n)%kind == N_NAME) then
+            if (syms(id)%rank > 0) then
+                pc = emit(OP_READ_ARRAY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            else
+                call emit_read(syms(id)%slot, syms(id)%ty, syms(id)%cdeferred)
+            end if
+            return
+        end if
+        if (syms(id)%rank == 0) then
+            if (syms(id)%ty == TY_STR) call error('reading into a substring is not supported yet')
+            call error('"'//syms(id)%name//'" is not an array')
+        end if
+        if (rank_of(n) == 0) then
+            ! An element: read into a copy (which keeps its value for a null
+            ! value), then store it back.
+            idx = gen_index(n, id)
+            v = temp(syms(id)%ty)
+            pc = emit(OP_ALOADX, v%slot, syms(id)%arr, idx, 0, 0, at_line, at_col)
+            call emit_read(v%slot, v%ty, .false.)
+            pc = emit(OP_ASTOREX, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
+        else
+            ss = eval_subscripts(n, id)
+            t = new_temp_array(rank_of(n), syms(id)%ty)
+            call locate(n)
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_GETX, t, 0, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_READ_ARRAY, 0, t, 0, 0, 0, at_line, at_col)
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_SETX, 0, t, 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine read_target
+
+    module subroutine emit_read(slot, ty, deferred)
+        integer, intent(in) :: slot, ty
+        logical, intent(in) :: deferred
+        integer :: pc
+        select case (ty)
+        case (TY_I4, TY_I8); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_L); pc = emit(OP_READ_LOG, slot, 0, 0, 0, 0, at_line, at_col)
+        case (TY_C4, TY_C8); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case default; pc = emit(OP_READ_CHAR, slot, 0, merge(0, 1, deferred), 0, 0, at_line, at_col)
+        end select
+    end subroutine emit_read
+
+    ! Node n names a CHARACTER variable, element or substring (an internal file).
+    module logical function is_char_designator(n)
+        integer, intent(in) :: n
+        integer :: id, base
+        is_char_designator = .false.
+        base = n
+        if (nodes(n)%kind == N_SUBSTR) base = nodes(n)%a
+        if (nodes(base)%kind /= N_NAME .and. nodes(base)%kind /= N_CALL) return
+        id = lookup(nodes(base)%name)
+        if (id == 0) return
+        if (syms(id)%proc > 0) return
+        is_char_designator = syms(id)%ty == TY_STR
+    end function is_char_designator
+
+    module recursive subroutine print_items(parent)
+        integer, intent(in) :: parent
+        integer :: i, item, t
+        do i = 1, nkids(parent)
+            item = kid(parent, i)
+            if (nodes(item)%kind == N_IMPLIED_DO) then
+                t = TY_NONE
+                call gen_implied_do(item, 1, 0, t, .false.)
+            else if (is_struct(item, t)) then
+                call struct_items(item, .false.)
+            else
+                call print_one(item)
+            end if
+        end do
+    end subroutine print_items
+
+    module recursive subroutine print_one(item)
+        integer, intent(in) :: item
+        integer :: pc
+        type(val_t) :: v
+        do
+            if (rank_of(item) > 0) then
+                v = gen_array(item, TY_NONE)
+                call locate(item)
+                pc = emit(OP_PRINT_ARRAY, 0, v%slot, 0, 0, 0, at_line, at_col)
+            else
+                v = gen_expr(item)
+                call locate(item)
+                select case (v%ty)
+                case (TY_I4, TY_I8)
+                    pc = emit(OP_PRINT_INT, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
+                case (TY_R4, TY_R8)
+                    pc = emit(OP_PRINT_REAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
+                case (TY_C4, TY_C8)
+                    pc = emit(OP_PRINT_COMPLEX, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
+                case (TY_L)
+                    pc = emit(OP_PRINT_LOGICAL, 0, v%slot, 0, 0, 0, at_line, at_col)
+                case (TY_STR)
+                    pc = emit(OP_PRINT_STR, 0, v%slot, 0, 0, 0, at_line, at_col)
+                end select
+            end if
+            exit
+        end do
+    end subroutine print_one
+
+    module recursive subroutine gen_stop(s)
+        integer, intent(in) :: s
+        integer :: pc, how, a, d
+        type(val_t) :: v
+        d = int(nodes(s)%ival)
+        how = 0
+        a = 0
+        if (nodes(s)%a /= 0) then
+            v = gen_expr(nodes(s)%a)
+            call locate(s)
+            if (v%ty == TY_STR) then
+                how = 2
+            else if (is_int(v%ty)) then
+                how = 1
+            else
+                call error('a STOP code must be INTEGER or CHARACTER, not '//type_name(v%ty))
+            end if
+            a = v%slot
+        end if
+        pc = emit(OP_STOP, d, a, 0, 0, how, at_line, at_col)
+    end subroutine gen_stop
+
+    ! ------------------------------------------------------------ expressions
+    module recursive function gen_expr(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        integer :: id, pc
+        call locate(n)
+        if (cur_loop /= 0 .and. n <= size(prep_loop)) then
+            if (prep_loop(n) == cur_loop) then
+                if (prep_kind(n) == 1) then
+                    v = val_t(prep_slot(n), prep_ty(n))
+                else
+                    v = temp(prep_ty(n))
+                    pc = emit(OP_ALOAD, v%slot, prep_slot(n), cur_idx, 0, 0, at_line, at_col)
+                end if
+                return
+            end if
+        end if
+        select case (nodes(n)%kind)
+        case (N_INT)
+            v = int_literal(n)
+        case (N_REAL)
+            v = real_literal(n)
+        case (N_CPLX)
+            v = complex_literal(n)
+        case (N_LOGIC)
+            v%ty = TY_L
+            v%slot = new_slot(BANK_LOGICAL, '', .true., lval=nodes(n)%ival == 1)
+        case (N_STR)
+            v%ty = TY_STR
+            v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
+        case (N_NAME)
+            id = named(n)
+            if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
+                call error('the structure "'//syms(id)%name//'" cannot be used here; refer to one of its components')
+            if (syms(id)%is_type) call error('"'//syms(id)%name//'" is a type, not a variable')
+            if (syms(id)%proc > 0) then
+                if (procs(syms(id)%proc)%is_sub) call error('"'//syms(id)%name//'" is a subroutine; call it with CALL')
+                call error('"'//syms(id)%name//'" is a function; call it with arguments, as in '// &
+                           syms(id)%name//'(...)')
+            end if
+            if (syms(id)%rank > 0) call error('the array "'//syms(id)%name//'" cannot be used here; a scalar is required')
+            v = val_t(syms(id)%slot, syms(id)%ty)
+        case (N_UNARY)
+            v = gen_unary(n)
+        case (N_BINARY)
+            v = gen_binary(n)
+        case (N_CALL)
+            id = lookup(nodes(n)%name)
+            if (id > 0) then
+                if (syms(id)%is_type) call error('a structure constructor such as '//nodes(n)%name// &
+                                                 '(...) can only be assigned, passed as an argument or printed')
+                if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
+                    call error('the structure "'//nodes(n)%name//'" cannot be used here; refer to one of its components')
+                if (syms(id)%proc > 0) then
+                    if (procs(syms(id)%proc)%rty == TY_DT) &
+                        call error('the result of "'//nodes(n)%name//'" is a structure; it can only be assigned, '// &
+                                   'passed as an argument or printed')
+                    ! Inside an element loop an elemental function is called per element.
+                    if (rank_of(n) > 0 .and. (cur_loop == 0 .or. .not. procs(syms(id)%proc)%elemental)) &
+                        call error('the result of "'//nodes(n)%name// &
+                                                   '" is an array; a scalar is required here')
+                    v = gen_user_call(n, syms(id)%proc)
+                    return
+                end if
+                if (syms(id)%rank == 0 .and. syms(id)%ty == TY_STR) then
+                    v = gen_substring(n, named(n))
+                    return
+                end if
+                if (syms(id)%rank > 0) then
+                    if (rank_of(n) > 0) call error('an array section cannot be used here; a scalar is required')
+                    v = gen_element(n, named(n))
+                    return
+                end if
+            end if
+            if (is_array_intrinsic(nodes(n)%name)) then
+                if (rank_of(n) > 0) call error('the result of '//upper(nodes(n)%name)// &
+                                               ' is an array; a scalar is required here')
+                v = gen_array_intrinsic_scalar(n)
+            else
+                v = gen_call(n)
+            end if
+        case (N_SUBSTR)
+            ! a(k)(i:j)
+            id = lookup(nodes(nodes(n)%a)%name)
+            if (id == 0) call error('"'//nodes(nodes(n)%a)%name//'" is not an array')
+            if (syms(id)%rank == 0 .or. syms(id)%ty /= TY_STR) &
+                call error('"'//nodes(nodes(n)%a)%name//'" is not a CHARACTER array')
+            if (rank_of(nodes(n)%a) > 0) call error('substrings of array sections are not supported yet')
+            v = gen_element(nodes(n)%a, named(nodes(n)%a))
+            v = substring_of(v, nodes(n)%b)
+        case (N_COMPONENT)
+            call error('the structure component "'//nodes(n)%name//'" cannot be used here; refer to one of its components')
+        case (N_ARRAY_CONS)
+            call error('an array constructor cannot be used here; a scalar is required')
+        case (N_IMPLIED_DO)
+            call error('an implied-DO is only valid in an array constructor or an output list')
+        case (N_RANGE)
+            call error('a subscript triplet is only valid in an array subscript')
+        case default
+            call error('keyword arguments are only valid in an argument list')
+        end select
+    end function gen_expr
+
+    ! s(i:j) for CHARACTER scalar id at node n.
+    module recursive function gen_substring(n, id) result(v)
+        integer, intent(in) :: n, id
+        type(val_t) :: v
+        if (nkids(n) /= 1) call error_at(n, '"'//syms(id)%name//'" is a CHARACTER scalar; a substring has the form '// &
+                                         syms(id)%name//'(i:j)')
+        v = substring_of(val_t(syms(id)%slot, TY_STR), kid(n, 1))
+    end function gen_substring
+
+    module recursive function substring_of(s, r) result(v)
+        type(val_t), intent(in) :: s
+        integer, intent(in) :: r
+        type(val_t) :: v
+        integer :: lo, hi, pc
+        call substring_range_node(r, lo, hi)
+        v = temp(TY_STR)
+        pc = emit(OP_SUBSTR, v%slot, s%slot, lo, hi, 0, at_line, at_col)
+    end function substring_of
+
+    ! Symbol of the variable or named constant named by node n (N_NAME or
+    ! N_CALL). In a constant expression only named constants and implied-DO
+    ! variables of array constructors may appear.
+    module integer function named(n) result(id)
+        integer, intent(in) :: n
+        if (const_mode) then
+            id = lookup(nodes(n)%name)
+            if (id == 0) call error('"'//nodes(n)%name//'" is not a named constant')
+            if (syms(id)%proc > 0) &
+                call error('function "'//nodes(n)%name//'" cannot be used in a constant expression')
+            if (.not. syms(id)%is_param .and. .not. syms(id)%is_implied) &
+                call error('"'//nodes(n)%name//'" is a variable, not a named constant')
+        else
+            id = variable(nodes(n)%name)
+        end if
+    end function named
+
+    module function int_literal(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        character(:), allocatable :: text, digits, suffix
+        integer :: u, i, k
+        integer(i8) :: value, dig
+        text = nodes(n)%name
+        u = index(text, '_')
+        if (u > 0) then
+            digits = text(1:u - 1)
+            suffix = text(u + 1:)
+            k = literal_kind(suffix)
+        else
+            digits = text
+            k = 4
+        end if
+        if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+        value = 0
+        do i = 1, len(digits)
+            dig = iachar(digits(i:i)) - iachar('0')
+            if (value > (huge(value) - dig)/10) call error('INTEGER literal '//digits//' is too large for any kind')
+            value = value*10 + dig
+        end do
+        if (k == 4 .and. value > 2147483647_i8) &
+            call error('INTEGER literal '//digits//' is too large for INTEGER(4); use an _8 kind suffix')
+        v = constant_int(value, int_type(k))
+    end function int_literal
+
+    ! Kind from a literal suffix: digits or the name of an INTEGER PARAMETER.
+    module integer function literal_kind(suffix) result(k)
+        character(*), intent(in) :: suffix
+        integer :: id, ios
+        if (verify(suffix, '0123456789') == 0) then
+            read (suffix, *, iostat=ios) k
+            return
+        end if
+        id = lookup(suffix)
+        if (id == 0) call error('kind parameter "'//suffix//'" is not declared')
+        if (.not. syms(id)%is_param .or. .not. is_int(syms(id)%ty)) &
+            call error('kind "'//suffix//'" must be an INTEGER PARAMETER')
+        k = int(prog%iinit(syms(id)%slot))
+    end function literal_kind
+
+    module function real_literal(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        character(:), allocatable :: text
+        integer :: u, k, i, ios
+        real(sp) :: x4
+        real(dp) :: x8
+        text = nodes(n)%name
+        k = 4
+        u = index(text, '_')
+        if (u > 0) then
+            k = literal_kind(text(u + 1:))
+            text = text(1:u - 1)
+            if (index(text, 'd') > 0) call error('a REAL literal cannot have both a D exponent and a kind suffix')
+        end if
+        i = index(text, 'd')
+        if (i > 0) then
+            k = 8
+            text(i:i) = 'e'
+        end if
+        if (k == 4) then
+            read (text, *, iostat=ios) x4
+            if (ios /= 0) call error('invalid REAL literal')
+            v = constant_real(real(x4, dp), TY_R4)
+        else if (k == 8) then
+            read (text, *, iostat=ios) x8
+            if (ios /= 0) call error('invalid REAL literal')
+            v = constant_real(x8, TY_R8)
+        else
+            call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+        end if
+    end function real_literal
+
+    module recursive function gen_unary(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        type(val_t) :: x
+        integer :: pc
+        x = gen_expr(nodes(n)%a)
+        call locate(n)
+        if (nodes(n)%op == OP_DEFINED) call error_at(n, 'operator '//nodes(n)%name//' is not defined; it '// &
+                                                     'needs an INTERFACE OPERATOR('//nodes(n)%name//') block')
+        select case (nodes(n)%op)
+        case (OP_NOT)
+            if (x%ty /= TY_L) call error('the operand of .NOT. must be LOGICAL, not '//type_name(x%ty))
+            v = temp(TY_L)
+            pc = emit(OP_LNOT, v%slot, x%slot, 0, 0, 0, at_line, at_col)
+        case (OP_PLUS)
+            if (.not. is_numeric(x%ty)) call error('the operand of unary + must be numeric, not '//type_name(x%ty))
+            v = x
+        case default
+            if (.not. is_numeric(x%ty)) call error('the operand of unary - must be numeric, not '//type_name(x%ty))
+            v = temp(x%ty)
+            if (is_int(x%ty)) then
+                pc = emit(OP_INEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            else if (is_complex(x%ty)) then
+                pc = emit(OP_ZNEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            else
+                pc = emit(OP_RNEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
+            end if
+        end select
+    end function gen_unary
+
+    module function op_symbol(op) result(s)
+        integer, intent(in) :: op
+        character(:), allocatable :: s
+        select case (op)
+        case (OP_ADD); s = '+'
+        case (OP_SUB); s = '-'
+        case (OP_MUL); s = '*'
+        case (OP_DIV); s = '/'
+        case (OP_POW); s = '**'
+        case (OP_EQ); s = '=='
+        case (OP_NE); s = '/='
+        case (OP_LT); s = '<'
+        case (OP_LE); s = '<='
+        case (OP_GT); s = '>'
+        case (OP_GE); s = '>='
+        case (OP_AND); s = '.AND.'
+        case (OP_OR); s = '.OR.'
+        case (OP_EQV); s = '.EQV.'
+        case (OP_NEQV); s = '.NEQV.'
+        case default; s = '//'
+        end select
+    end function op_symbol
+
+    module recursive function gen_binary(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        type(val_t) :: x, y
+        integer :: op, pc, t, jump
+
+        op = nodes(n)%op
+        if (op == OP_DEFINED) call error_at(n, 'operator '//nodes(n)%name//' is not defined; it needs an '// &
+                                            'INTERFACE OPERATOR('//nodes(n)%name//') block')
+        if (op == OP_AND .or. op == OP_OR) then
+            ! Short-circuit: the right operand is evaluated only when needed.
+            x = gen_expr(nodes(n)%a)
+            call locate(n)
+            if (x%ty /= TY_L) call error('the operands of '//op_symbol(op)//' must be LOGICAL, not '//type_name(x%ty))
+            v = temp(TY_L)
+            pc = emit(OP_MOVL, v%slot, x%slot, 0, 0, 0, at_line, at_col)
+            if (op == OP_AND) then
+                jump = emit(OP_JMPF, 0, x%slot, 0, 0, 0, at_line, at_col)
+            else
+                jump = emit(OP_JMPT, 0, x%slot, 0, 0, 0, at_line, at_col)
+            end if
+            y = gen_expr(nodes(n)%b)
+            call locate(n)
+            if (y%ty /= TY_L) call error('the operands of '//op_symbol(op)//' must be LOGICAL, not '//type_name(y%ty))
+            pc = emit(OP_MOVL, v%slot, y%slot, 0, 0, 0, at_line, at_col)
+            call patch_target(jump, prog%nc + 1)
+            return
+        end if
+
+        x = gen_expr(nodes(n)%a)
+        y = gen_expr(nodes(n)%b)
+        call locate(n)
+
+        select case (op)
+        case (OP_EQV, OP_NEQV)
+            if (x%ty /= TY_L .or. y%ty /= TY_L) &
+                call error('the operands of '//op_symbol(op)//' must be LOGICAL')
+            v = temp(TY_L)
+            pc = emit(merge(OP_LEQV, OP_LNEQV, op == OP_EQV), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+        case (OP_CONCAT)
+            if (x%ty /= TY_STR .or. y%ty /= TY_STR) &
+                call error('the operands of // must be CHARACTER, not '//type_name(x%ty)//' and '//type_name(y%ty))
+            v = temp(TY_STR)
+            pc = emit(OP_CCAT, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+        case (OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE)
+            if (x%ty == TY_L .and. y%ty == TY_L) &
+                call error('LOGICAL values are compared with .EQV. or .NEQV., not '//op_symbol(op))
+            if (x%ty == TY_STR .and. y%ty == TY_STR) then
+                v = temp(TY_L)
+                pc = emit(OP_CCMP, v%slot, x%slot, y%slot, op - OP_EQ + 1, 0, at_line, at_col)
+                return
+            end if
+            if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &
+                call error('cannot compare '//type_name(x%ty)//' with '//type_name(y%ty))
+            t = common_type(x%ty, y%ty)
+            x = convert(x, t)
+            y = convert(y, t)
+            v = temp(TY_L)
+            if (is_complex(t)) then
+                if (op /= OP_EQ .and. op /= OP_NE) &
+                    call error('COMPLEX values cannot be compared with '//op_symbol(op)//'; only == and /= apply')
+                pc = emit(merge(OP_ZEQ, OP_ZNE, op == OP_EQ), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                return
+            end if
+            pc = emit(compare_op(op, is_int(t)), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+        case (OP_POW)
+            v = gen_power(x, y)
+        case default
+            v = arith_vals(op, x, y)
+        end select
+    end function gen_binary
+
+    ! (re, im): the parts are INTEGER or REAL; the kind is the larger REAL kind.
+    module recursive function complex_literal(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v, x, y
+        integer :: k, pc
+        if (.not. is_const_part(nodes(n)%a) .or. .not. is_const_part(nodes(n)%b)) &
+            call error_at(n, 'the parts of a COMPLEX constant (re, im) must be constants; use CMPLX(x, y) '// &
+                          'for other values')
+        x = gen_expr(nodes(n)%a)
+        y = gen_expr(nodes(n)%b)
+        call locate(n)
+        if (.not. (is_int(x%ty) .or. is_real(x%ty)) .or. .not. (is_int(y%ty) .or. is_real(y%ty))) &
+            call error('the parts of a COMPLEX constant must be INTEGER or REAL')
+        k = 4
+        if (is_real(x%ty)) k = max(k, kind_of(x%ty))
+        if (is_real(y%ty)) k = max(k, kind_of(y%ty))
+        x = convert(x, real_type(k))
+        y = convert(y, real_type(k))
+        v = temp(complex_type(k))
+        pc = emit(OP_ZCMPLX, v%slot, x%slot, y%slot, 0, k, at_line, at_col)
+    end function complex_literal
+
+    ! A literal or named constant, possibly signed.
+    module recursive logical function is_const_part(n) result(yes)
+        integer, intent(in) :: n
+        select case (nodes(n)%kind)
+        case (N_REAL)
+            yes = .true.
+        case (N_UNARY)
+            yes = nodes(n)%op /= OP_NOT .and. is_const_part(nodes(n)%a)
+        case default
+            yes = is_const_scalar(n)
+        end select
+    end function is_const_part
+
+    ! x op y for numeric values and op one of + - * /.
+    module function arith_vals(op, x0, y0) result(v)
+        integer, intent(in) :: op
+        type(val_t), intent(in) :: x0, y0
+        type(val_t) :: v, x, y
+        integer :: t, pc
+        if (.not. is_numeric(x0%ty) .or. .not. is_numeric(y0%ty)) &
+            call error('the operands of '//op_symbol(op)//' must be numeric, not '// &
+                       type_name(x0%ty)//' and '//type_name(y0%ty))
+        t = common_type(x0%ty, y0%ty)
+        x = convert(x0, t)
+        y = convert(y0, t)
+        v = temp(t)
+        pc = emit(arith_code(op, t), v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+    end function arith_vals
+
+    ! The instruction for x op y with operands of type t.
+    module integer function arith_code(op, t) result(code)
+        integer, intent(in) :: op, t
+        if (is_complex(t)) then
+            select case (op)
+            case (OP_ADD); code = OP_ZADD
+            case (OP_SUB); code = OP_ZSUB
+            case (OP_MUL); code = OP_ZMUL
+            case default; code = OP_ZDIV
+            end select
+        else
+            code = arith_op(op, is_int(t))
+        end if
+    end function arith_code
+
+    module integer function compare_op(op, int_operands) result(code)
+        integer, intent(in) :: op
+        logical, intent(in) :: int_operands
+        select case (op)
+        case (OP_EQ); code = OP_IEQ
+        case (OP_NE); code = OP_INE
+        case (OP_LT); code = OP_ILT
+        case (OP_LE); code = OP_ILE
+        case (OP_GT); code = OP_IGT
+        case default; code = OP_IGE
+        end select
+        if (.not. int_operands) code = code - OP_ILT + OP_RLT
+    end function compare_op
+
+    module integer function arith_op(op, int_operands) result(code)
+        integer, intent(in) :: op
+        logical, intent(in) :: int_operands
+        select case (op)
+        case (OP_ADD); code = merge(OP_IADD, OP_RADD, int_operands)
+        case (OP_SUB); code = merge(OP_ISUB, OP_RSUB, int_operands)
+        case (OP_MUL); code = merge(OP_IMUL, OP_RMUL, int_operands)
+        case default; code = merge(OP_IDIV, OP_RDIV, int_operands)
+        end select
+    end function arith_op
+
+    ! x ** y: INTEGER ** INTEGER stays INTEGER; REAL ** INTEGER uses repeated
+    ! multiplication like compiled code; otherwise both become REAL.
+    module function gen_power(x0, y0) result(v)
+        type(val_t), intent(in) :: x0, y0
+        type(val_t) :: v, x, y
+        integer :: pc, t
+        x = x0
+        y = y0
+        if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &
+            call error('the operands of ** must be numeric, not '//type_name(x%ty)//' and '//type_name(y%ty))
+        if (is_int(x%ty) .and. is_int(y%ty)) then
+            t = common_type(x%ty, y%ty)
+            x = convert(x, t)
+            v = temp(t)
+            pc = emit(OP_IPOW, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+        else if (is_real(x%ty) .and. is_int(y%ty)) then
+            v = temp(x%ty)
+            pc = emit(OP_RPOWI, v%slot, x%slot, y%slot, kind_of(y%ty), kind_of(x%ty), at_line, at_col)
+        else if (is_complex(x%ty) .and. is_int(y%ty)) then
+            v = temp(x%ty)
+            pc = emit(OP_ZPOWI, v%slot, x%slot, y%slot, kind_of(y%ty), kind_of(x%ty), at_line, at_col)
+        else if (is_complex(x%ty) .or. is_complex(y%ty)) then
+            t = common_type(x%ty, y%ty)
+            x = convert(x, t)
+            y = convert(y, t)
+            v = temp(t)
+            pc = emit(OP_ZPOW, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+        else
+            t = common_type(x%ty, y%ty)
+            x = convert(x, t)
+            y = convert(y, t)
+            v = temp(t)
+            pc = emit(OP_RPOW, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
+        end if
+    end function gen_power
+
+end submodule sf_compiler_references_expressions
