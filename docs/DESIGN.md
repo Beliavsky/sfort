@@ -538,6 +538,32 @@ defined and called through a hidden alias symbol, so a PRIVATE procedure can
 be bound and called from other modules. Without EXTENDS there is no dynamic
 type, so CLASS(t) dummies are TYPE(t) ones and calls are resolved statically.
 
+### ALLOCATABLE array components
+
+An ALLOCATABLE array component of derived type in a single structure, as in
+`v%xx(:)`, is stored like an ALLOCATABLE array variable of that type: one
+ALLOCATABLE array per leaf (`v%xx%month`, ...), and a symbol `v%xx` of the
+type, so ALLOCATE, assignment and the rest find it by name.
+
+In an array of structures each element may have an array of its own size,
+which flat leaf arrays cannot hold. Such a leaf (ragged) holds instead an
+INTEGER array, of the shape of the structures, of box numbers; a box is an
+array of the VM, made at run time, and 0 means unallocated. A reference to
+one element's array, `p(i)%x(j)` or the whole `p(i)%xx`, becomes a window:
+an ordinary hidden ALLOCATABLE array (or, for a component of derived type,
+a hidden variable whose leaves are windows) that every array operation can
+use as it is. Each statement binds the windows it uses to their boxes
+(`OP_BOX_BIND`, which shares the box's storage, as a bound dummy does) and
+writes them back at its end (`OP_BOX_UNBIND`), keeping a change (allocation,
+reallocation, deallocation, newly defined elements) unless another window
+wrote the box since. A statement binds only the windows of its own
+expressions: those of the statements inside a construct are bound by those
+statements, each time they run. Assigning a whole array of such structures
+copies every box (`OP_BOX_COPY`), and the element-by-element copies go
+through windows, so copies are deep. A component of an element whose
+elements have such components of their own (a third level) is not
+supported.
+
 ## Characters
 
 A CHARACTER slot holds a string together with its length. A variable of

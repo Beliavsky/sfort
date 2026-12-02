@@ -50,6 +50,15 @@ module sf_compiler
     type :: sym_t
         character(:), allocatable :: name
         integer :: ty = TY_NONE, slot = 0, scope = 0
+        ! A leaf of an array of structures that is an ALLOCATABLE array of
+        ! each element: its array holds box numbers (INTEGER, of the shape of
+        ! the structures), each box an array of box_rank, box_ty, box_clen.
+        logical :: ragged = .false.
+        integer :: box_rank = 0, box_ty = 0, box_clen = -1
+        ! A window (on the box of one element, which win_idx, a reference to
+        ! that element of ragged array win_h, gives); bound for each
+        ! statement that uses it.
+        integer :: win_h = 0, win_idx = 0
         logical :: is_param = .false.
         logical :: active_do = .false.
         ! Arrays: rank > 0, arr = array number.
@@ -182,6 +191,12 @@ module sf_compiler
         integer :: init_slot = 0
         ! An ALLOCATABLE array component, or a deferred-length CHARACTER one.
         logical :: alloc = .false., deferred = .false.
+        ! Ragged: an ALLOCATABLE array component of the elements of an array
+        ! component; its first box_rank dimensions are those of each element's
+        ! array, the others those of the array component (ALLOCATABLE when
+        ! alloc is).
+        logical :: ragged = .false.
+        integer :: box_rank = 0
         ! A POINTER component (a scalar one has rank 1, of one element).
         logical :: pointer = .false., ptr_scalar = .false.
         ! A pointer to derived type ptr_dt (the leaf is its handle), CLASS or not;
@@ -199,6 +214,9 @@ module sf_compiler
         integer :: ty = 0, dt = 0, rank = 0, leaf0 = 0, nleaf = 0
         ! PRIVATE: usable only in the module that defines the type.
         logical :: private = .false.
+        ! An ALLOCATABLE array of a derived type: each of its leaves is an
+        ! ALLOCATABLE array, and an object has a symbol for it (path%name).
+        logical :: alloc = .false.
         ! A pointer to derived type ptr_dt (its one leaf is the handle).
         integer :: ptr_dt = 0
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
@@ -424,6 +442,13 @@ module sf_compiler
     ! While set, scalar pointers are not rewritten to their element (in
     ! pointer assignment, NULLIFY, ASSOCIATED, ALLOCATE and DEALLOCATE).
     logical :: keep_pointers = .false.
+    ! Windows on boxes: whether the statement is being canonicalized (its
+    ! windows are bound when it is compiled); the windows bound so far by the
+    ! statements being compiled (and the slot of each one's element); a raw
+    ! leaf_node, without windows.
+    logical :: canonicalizing = .false., raw_leaf = .false.
+    integer, allocatable :: bound_win(:), bound_idx(:)
+    integer :: nbound = 0, nwindows = 0
     integer :: nlabels = 0, nbranches = 0
     integer :: blk_stack(512), blk_depth = 0, blk_count = 0
     ! Calls between functions: caller, callee and the source position.
@@ -1605,6 +1630,31 @@ module sf_compiler
             type(sref_t), intent(in) :: tr
             integer, intent(in) :: src, dt
         end subroutine assign_extended_constructor
+
+        module recursive integer function ragged_ref(e, sid) result(r)
+            integer, intent(in) :: e, sid
+        end function ragged_ref
+
+        module recursive integer function window_object(sr) result(r)
+            type(sref_t), intent(in) :: sr
+        end function window_object
+
+        module recursive subroutine bind_window(w)
+            integer, intent(in) :: w
+        end subroutine bind_window
+
+        module subroutine unbind_windows(mark)
+            integer, intent(in) :: mark
+        end subroutine unbind_windows
+
+        module recursive subroutine bind_statement_windows(s)
+            integer, intent(in) :: s
+        end subroutine bind_statement_windows
+
+        module recursive subroutine add_subobjects(prefix, dt)
+            character(*), intent(in) :: prefix
+            integer, intent(in) :: dt
+        end subroutine add_subobjects
 
         module logical function hidden_component(dt, c)
             integer, intent(in) :: dt, c

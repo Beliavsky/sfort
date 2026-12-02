@@ -1346,6 +1346,7 @@ contains
         dtypes(dt)%comps(c)%ext = ext
         dtypes(dt)%comps(c)%leaf0 = dtypes(dt)%nleaf + 1
         dtypes(dt)%comps(c)%private = comp_private
+        dtypes(dt)%comps(c)%alloc = alloc .and. cdt /= 0
         if (cdt == 0) then
             lf%path = cname
             lf%ty = ty
@@ -1363,10 +1364,19 @@ contains
         else
             do m = 1, dtypes(cdt)%nleaf
                 lf = dtypes(cdt)%leaves(m)
-                if ((lf%alloc .or. lf%pointer) .and. crank > 0) &
-                    call error('array component "'//cname//'" of '//dt_name(cdt)//', which has ALLOCATABLE '// &
-                               'or POINTER components, is not supported yet')
+                if ((lf%pointer .or. lf%deferred .or. lf%ptr_dt /= 0 .or. lf%ragged) .and. crank > 0) &
+                    call error('array component "'//cname//'" of '//dt_name(cdt)//', which has POINTER or '// &
+                               'nested ALLOCATABLE components, is not supported yet')
                 r = lf%rank
+                if (lf%alloc .and. crank > 0) then
+                    ! Each element of the array component has its own array.
+                    lf%ragged = .true.
+                    lf%box_rank = r
+                    lf%alloc = alloc
+                else if (alloc) then
+                    ! An ALLOCATABLE array component: each leaf is an ALLOCATABLE array.
+                    lf%alloc = .true.
+                end if
                 if (r + crank > MAX_RANK) call error('component "'//cname//'" has too many dimensions')
                 lf%path = cname//'%'//dtypes(cdt)%leaves(m)%path
                 lf%lo(r + 1:r + crank) = lo(1:crank)
@@ -1499,6 +1509,23 @@ contains
             logical :: ok
             character(len=63), allocatable :: cn(:)
             call locate(ex)
+            if (nodes(ex)%kind == N_NAME) then
+                ! A named constant of the type: its values.
+                sid = lookup(nodes(ex)%name)
+                ok = sid > 0
+                if (ok) ok = syms(sid)%is_param .and. syms(sid)%ty == TY_DT .and. syms(sid)%dt == t
+                if (.not. ok) call error('the initial value of "'//prefix//'" must be a constant of '// &
+                                         dt_name(t)//', such as '//dtypes(t)%name//'(...)')
+                do k = 1, dtypes(t)%nleaf
+                    lf = lookup(prefix//'%'//dtypes(t)%leaves(k)%path)
+                    slot = lookup(nodes(ex)%name//'%'//dtypes(t)%leaves(k)%path)
+                    if (syms(lf)%slot == 0 .or. syms(slot)%slot == 0) &
+                        call error('the initial value of "'//prefix//'" cannot be copied from "'// &
+                                   nodes(ex)%name//'" yet')
+                    call copy_initial(syms(lf)%slot, syms(slot)%slot, dtypes(t)%leaves(k)%ty)
+                end do
+                return
+            end if
             sid = 0
             if (nodes(ex)%kind == N_CALL) sid = lookup(nodes(ex)%name)
             ok = sid > 0
@@ -1570,7 +1597,28 @@ contains
         do m = 1, dtypes(dt)%nleaf
             call make_leaf(name//'%'//dtypes(dt)%leaves(m)%path, dtypes(dt)%leaves(m), r, lo, ext, is_alloc)
         end do
+        call add_subobjects(name, dt)
     end subroutine declare_dt_var
+
+    ! The symbols of the ALLOCATABLE array components of derived type of an
+    ! object prefix of type dt (also inside its components of derived type),
+    ! so that prefix%c can be allocated and used as an array of structures.
+    module recursive subroutine add_subobjects(prefix, dt)
+        character(*), intent(in) :: prefix
+        integer, intent(in) :: dt
+        integer :: c, id
+        do c = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(c)%dt == 0) cycle
+            if (dtypes(dt)%comps(c)%alloc) then
+                id = add_symbol(prefix//'%'//dtypes(dt)%comps(c)%name, TY_DT, 0, .false.)
+                syms(id)%dt = dtypes(dt)%comps(c)%dt
+                syms(id)%rank = dtypes(dt)%comps(c)%rank
+                syms(id)%is_alloc = .true.
+            else if (dtypes(dt)%comps(c)%rank == 0) then
+                call add_subobjects(prefix//'%'//dtypes(dt)%comps(c)%name, dtypes(dt)%comps(c)%dt)
+            end if
+        end do
+    end subroutine add_subobjects
 
     ! The hidden variable for leaf lf of a variable of rank r with bounds
     ! olo, oext. Default values are set at startup (or on entry, in a procedure).
@@ -1580,10 +1628,70 @@ contains
         integer, intent(in) :: r
         integer(i8), intent(in) :: olo(MAX_RANK), oext(MAX_RANK)
         logical, intent(in) :: is_alloc
-        integer :: total, slot, arr, id, pc
+        integer :: total, slot, arr, id, pc, nr
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), n
         total = lf%rank + r
         if (total > MAX_RANK) call error('"'//full//'" would have more than 15 dimensions')
+        if (lf%ragged) then
+            ! Box numbers, of the shape of the array component (with its own
+            ! ALLOCATABLE-ness) and of the structures.
+            if (r > 0) call error('arrays of '//'structures whose components have ALLOCATABLE components of '// &
+                                  'their own are not supported yet ("'//full//'")')
+            nr = lf%rank - lf%box_rank
+            lo(1:nr) = lf%lo(lf%box_rank + 1:lf%rank)
+            ext(1:nr) = lf%ext(lf%box_rank + 1:lf%rank)
+            arr = new_array(full, nr)
+            call set_array_type(arr, TY_I8)
+            if (lf%alloc .or. is_alloc) then
+                prog%arrays(arr)%is_allocatable = .true.
+                if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+            else if (static_decl) then
+                prog%arrays(arr)%is_static = .true.
+                prog%arrays(arr)%lo(1:nr) = lo(1:nr)
+                prog%arrays(arr)%ext(1:nr) = ext(1:nr)
+                prog%arrays(arr)%has_init = .true.
+                prog%arrays(arr)%iv = spread(0_i8, 1, int(product(ext(1:nr))))
+            else
+                call allocate_constant(arr, lo, ext, nr)
+                pc = emit(OP_AFILL, 0, arr, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, at_line, at_col)
+            end if
+            id = add_symbol(full, TY_I8, 0, .false.)
+            syms(id)%rank = nr
+            syms(id)%arr = arr
+            syms(id)%is_alloc = lf%alloc .or. is_alloc
+            syms(id)%ragged = .true.
+            syms(id)%box_rank = lf%box_rank
+            syms(id)%box_ty = lf%ty
+            syms(id)%box_clen = lf%clen
+            return
+        end if
+        if (lf%alloc .and. r > 0 .and. lf%ptr_dt == 0) then
+            ! An ALLOCATABLE array of each element: box numbers, 0 (none) at first.
+            arr = new_array(full, r)
+            call set_array_type(arr, TY_I8)
+            if (is_alloc) then
+                prog%arrays(arr)%is_allocatable = .true.
+                if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+            else if (static_decl) then
+                prog%arrays(arr)%is_static = .true.
+                prog%arrays(arr)%lo(1:r) = olo(1:r)
+                prog%arrays(arr)%ext(1:r) = oext(1:r)
+                prog%arrays(arr)%has_init = .true.
+                prog%arrays(arr)%iv = spread(0_i8, 1, int(product(oext(1:r))))
+            else
+                call allocate_constant(arr, olo, oext, r)
+                pc = emit(OP_AFILL, 0, arr, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, at_line, at_col)
+            end if
+            id = add_symbol(full, TY_I8, 0, .false.)
+            syms(id)%rank = r
+            syms(id)%arr = arr
+            syms(id)%is_alloc = is_alloc
+            syms(id)%ragged = .true.
+            syms(id)%box_rank = lf%rank
+            syms(id)%box_ty = lf%ty
+            syms(id)%box_clen = lf%clen
+            return
+        end if
         if (lf%alloc .and. r > 0) &
             call error('arrays of a derived type with ALLOCATABLE array components are not supported yet')
         if (lf%pointer .and. r > 0) &

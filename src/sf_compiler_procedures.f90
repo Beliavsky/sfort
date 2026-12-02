@@ -109,6 +109,28 @@ contains
             syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN
             ! An OPTIONAL structure is present when its leaves are.
             syms(id)%pres = procs(pid)%dpres(procs(pid)%ofirst(i))
+            if (procs(pid)%orank(i) == 0) then
+                call add_subobjects(procs(pid)%oname(i)%s, procs(pid)%odt(i))
+                do k = 1, dtypes(procs(pid)%odt(i))%nleaf
+                    if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%ragged) cycle
+                    j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
+                    syms(j)%ragged = .true.
+                    syms(j)%box_rank = dtypes(procs(pid)%odt(i))%leaves(k)%box_rank
+                    syms(j)%box_ty = dtypes(procs(pid)%odt(i))%leaves(k)%ty
+                    syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
+                end do
+            else
+                ! An array of structures: its ALLOCATABLE array leaves are box numbers.
+                do k = 1, dtypes(procs(pid)%odt(i))%nleaf
+                    if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%alloc) cycle
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt /= 0) cycle
+                    j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
+                    syms(j)%ragged = .true.
+                    syms(j)%box_rank = dtypes(procs(pid)%odt(i))%leaves(k)%rank
+                    syms(j)%box_ty = dtypes(procs(pid)%odt(i))%leaves(k)%ty
+                    syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
+                end do
+            end if
         end do
         ! INTENT(OUT) structures of types with finalization: finalized, then
         ! undefined.

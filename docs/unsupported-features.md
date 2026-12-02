@@ -81,7 +81,6 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays; not elsewhere |
-| Components that are arrays of a derived type, fixed or ALLOCATABLE | Mixed | 🟡 | Fixed-size ones; not ALLOCATABLE ones |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays |

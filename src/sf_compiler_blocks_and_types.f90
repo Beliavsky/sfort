@@ -748,7 +748,6 @@ contains
                     call error('a type cannot contain a component of its own type, except a pointer')
                 cdt = find_type(nodes(d)%name)
                 if (cdt == dt) call error('a type cannot contain a component of its own type')
-                if (is_alloc) call error('ALLOCATABLE components of derived type are not supported yet')
                 ty = TY_DT
             else
                 ty = base_type(nodes(d)%op, nodes(d)%a)

@@ -373,6 +373,14 @@ Limits:
   constructor may give or omit them, and they pass through arguments and
   function results. A structure with such components cannot be an I/O item,
   as in gfortran.
+- ALLOCATABLE array components of derived type (`type(date), allocatable ::
+  xx(:)`), and ALLOCATABLE array components in arrays of structures, where
+  each element has an array of its own size: `dt%dd(i)%xx(j)%day`, with
+  `dd(:)` itself an ALLOCATABLE component. ALLOCATE, DEALLOCATE, ALLOCATED,
+  SIZE, assignment with reallocation and passing to procedures work on them,
+  and copies of the structures are deep. Not yet: a third level of such
+  nesting, sections such as `a(2:3)%x`, and these components in implied DO
+  loops or DO WHILE conditions.
 - Type-bound procedures: `procedure :: area => circle_area`, with `pass`,
   `pass(arg)` and `nopass`, called as `x%area()` and `call x%scale(2.0)`,
   also on array elements and nested components, and from other modules even
@@ -426,7 +434,7 @@ Limits:
   its components, then its parent's. Variables of the main program are not
   finalized. Recursive types (a list whose nodes own the next one) work.
 
-Not yet: ALLOCATABLE array components in arrays of structures, CLASS arrays
+Not yet: CLASS arrays
 of rank above 1, assignment to a whole CLASS array, SELECT TYPE of a whole
 CLASS array, arrays of CLASS(*), CLASS(*) function results, parameterized
 types,

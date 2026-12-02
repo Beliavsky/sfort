@@ -47,9 +47,18 @@ module sf_vm
         integer :: clen = -1
         ! def(i) for element i while some element is undefined (ndef < n).
         logical, pointer, contiguous :: def(:) => null()
+        ! A box: how often it was written back. A window: the box it is bound
+        ! to and that count when it was bound.
+        integer :: ver = 0, box = 0
     end type arr_t
 
     type(arr_t), allocatable, target :: arrs(:)
+
+    ! Boxes: the storage of the ALLOCATABLE array components of the elements
+    ! of arrays of structures, by number (free ones are reused).
+    type(arr_t), allocatable, target :: boxes(:)
+    integer, allocatable :: box_free(:)
+    integer :: nbox = 0, nbox_free = 0
 
     ! The banks are targets: a scalar pointer refers to a slot.
     integer(i8), allocatable, target :: ib(:)
@@ -446,6 +455,12 @@ contains
                 call seti(d, bits_of(geti(a), geti(b), geti(c), k))
             case (OP_ISHFTC)
                 call seti(d, circular_shift(geti(a), geti(b), geti(c), k))
+            case (OP_BOX_BIND)
+                call box_bind(d, a, ib(b) + 1)
+            case (OP_BOX_UNBIND)
+                call box_unbind(d, a, ib(b) + 1)
+            case (OP_BOX_COPY)
+                call box_copy(d, a)
             case (OP_RMODEL)
                 select case (c)
                 case (MD_EXPONENT)
@@ -1654,6 +1669,188 @@ contains
         arrs(d)%lo(1:r) = prog%arrays(d)%lo(1:r)
         arrs(d)%alloc = .true.
     end subroutine bind
+
+    ! ------------------------------------------------------------ boxes
+    ! Window d shows the box of element i of array a (unallocated when the
+    ! element has none). It shares the box's storage, as a bound dummy does.
+    subroutine box_bind(d, a, i)
+        integer, intent(in) :: d, a
+        integer(i8), intent(in) :: i
+        integer :: b
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call window_release(d)
+        b = int(arrs(a)%iv(i))
+        arrs(d)%box = b
+        if (b == 0) return
+        call share(arrs(d), boxes(b))
+        arrs(d)%ver = boxes(b)%ver
+    end subroutine box_bind
+
+    ! Window d back to its box: kept if it changed (allocated, deallocated,
+    ! reallocated or newly defined elements) and no other window wrote the
+    ! box since d was bound.
+    subroutine box_unbind(d, a, i)
+        integer, intent(in) :: d, a
+        integer(i8), intent(in) :: i
+        integer :: b
+        logical :: changed
+        b = int(arrs(a)%iv(i))
+        if (b /= arrs(d)%box) then
+            ! The element was given another box meanwhile: keep that.
+            call window_release(d)
+            return
+        end if
+        if (b == 0) then
+            changed = arrs(d)%alloc
+        else
+            changed = .not. arrs(d)%alloc .or. arrs(d)%owner .or. arrs(d)%n /= boxes(b)%n .or. &
+                      arrs(d)%ndef /= boxes(b)%ndef
+            if (changed .and. boxes(b)%ver /= arrs(d)%ver) changed = .false.
+        end if
+        if (.not. changed) then
+            call window_release(d)
+            return
+        end if
+        if (.not. arrs(d)%alloc) then
+            call box_release(b)
+            arrs(a)%iv(i) = 0
+            call window_release(d)
+            return
+        end if
+        if (b == 0) then
+            b = box_new()
+            arrs(a)%iv(i) = b
+            if (arrs(a)%tracked) call mark_defined(a, i)
+        else if (arrs(d)%owner) then
+            ! New storage: the box's old storage goes.
+            call storage_free(boxes(b))
+        end if
+        call share(boxes(b), arrs(d))
+        boxes(b)%owner = .true.
+        boxes(b)%ver = boxes(b)%ver + 1
+        ! The box owns the storage now; the window lets go of it.
+        arrs(d)%owner = .false.
+        call window_release(d)
+    end subroutine box_unbind
+
+    ! Array d becomes a deep copy of the boxes of array a, of its shape.
+    subroutine box_copy(d, a)
+        integer, intent(in) :: d, a
+        integer(i8) :: i
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (arrs(d)%alloc) then
+            do i = 1, arrs(d)%n
+                if (arrs(d)%iv(i) /= 0) call box_release(int(arrs(d)%iv(i)))
+            end do
+        end if
+        call assign_alloc(d, a)
+        do i = 1, arrs(d)%n
+            if (arrs(a)%iv(i) /= 0) arrs(d)%iv(i) = box_clone(int(arrs(a)%iv(i)))
+        end do
+    end subroutine box_copy
+
+    integer function box_clone(b) result(c)
+        integer, intent(in) :: b
+        c = box_new()
+        call share(boxes(c), boxes(b))
+        boxes(c)%iv => null(); boxes(c)%rv => null(); boxes(c)%lv => null()
+        boxes(c)%sv => null(); boxes(c)%zv => null(); boxes(c)%def => null()
+        select case (boxes(b)%bank)
+        case (BANK_INT); allocate (boxes(c)%iv(size(boxes(b)%iv))); boxes(c)%iv = boxes(b)%iv
+        case (BANK_REAL); allocate (boxes(c)%rv(size(boxes(b)%rv))); boxes(c)%rv = boxes(b)%rv
+        case (BANK_COMPLEX); allocate (boxes(c)%zv(size(boxes(b)%zv))); boxes(c)%zv = boxes(b)%zv
+        case (BANK_CHAR); allocate (boxes(c)%sv(size(boxes(b)%sv))); boxes(c)%sv = boxes(b)%sv
+        case default; allocate (boxes(c)%lv(size(boxes(b)%lv))); boxes(c)%lv = boxes(b)%lv
+        end select
+        if (associated(boxes(b)%def)) then
+            allocate (boxes(c)%def(size(boxes(b)%def)))
+            boxes(c)%def = boxes(b)%def
+        end if
+        boxes(c)%owner = .true.
+        boxes(c)%ver = 0
+    end function box_clone
+
+    integer function box_new() result(b)
+        type(arr_t), allocatable :: tmp(:)
+        if (nbox_free > 0) then
+            b = box_free(nbox_free)
+            nbox_free = nbox_free - 1
+            return
+        end if
+        if (.not. allocated(boxes)) allocate (boxes(64))
+        if (nbox == size(boxes)) then
+            allocate (tmp(2*nbox))
+            tmp(1:nbox) = boxes(1:nbox)
+            call move_alloc(tmp, boxes)
+        end if
+        nbox = nbox + 1
+        b = nbox
+    end function box_new
+
+    subroutine box_release(b)
+        integer, intent(in) :: b
+        integer, allocatable :: tmp(:)
+        if (boxes(b)%owner) call storage_free(boxes(b))
+        boxes(b)%alloc = .false.
+        boxes(b)%ver = boxes(b)%ver + 1
+        if (.not. allocated(box_free)) allocate (box_free(64))
+        if (nbox_free == size(box_free)) then
+            allocate (tmp(2*nbox_free))
+            tmp(1:nbox_free) = box_free(1:nbox_free)
+            call move_alloc(tmp, box_free)
+        end if
+        nbox_free = nbox_free + 1
+        box_free(nbox_free) = b
+    end subroutine box_release
+
+    ! x takes the shape and storage of y (not its bank, kind or rank).
+    subroutine share(x, y)
+        type(arr_t), intent(inout) :: x
+        type(arr_t), intent(in) :: y
+        integer :: r
+        r = y%rank
+        x%iv => y%iv; x%rv => y%rv; x%lv => y%lv; x%sv => y%sv; x%zv => y%zv
+        x%def => y%def
+        x%clen = y%clen
+        x%tracked = y%tracked
+        x%n = y%n
+        x%ndef = y%ndef
+        x%lo(1:r) = y%lo(1:r)
+        x%ext(1:r) = y%ext(1:r)
+        x%mult(1:r) = y%mult(1:r)
+        x%alloc = y%alloc
+        x%owner = .false.
+        if (x%bank == 0) then
+            x%bank = y%bank
+            x%kind = y%kind
+            x%rank = y%rank
+        end if
+    end subroutine share
+
+    subroutine storage_free(x)
+        type(arr_t), intent(inout) :: x
+        if (associated(x%iv)) deallocate (x%iv)
+        if (associated(x%rv)) deallocate (x%rv)
+        if (associated(x%lv)) deallocate (x%lv)
+        if (associated(x%sv)) deallocate (x%sv)
+        if (associated(x%zv)) deallocate (x%zv)
+        if (associated(x%def)) deallocate (x%def)
+        x%alloc = .false.
+    end subroutine storage_free
+
+    ! A window lets go of what it shows (its own storage, if it made some,
+    ! having been written back, is not its to free).
+    subroutine window_release(d)
+        integer, intent(in) :: d
+        if (arrs(d)%owner .and. arrs(d)%alloc) call storage_free(arrs(d))
+        arrs(d)%iv => null(); arrs(d)%rv => null(); arrs(d)%lv => null()
+        arrs(d)%sv => null(); arrs(d)%zv => null(); arrs(d)%def => null()
+        arrs(d)%alloc = .false.
+        arrs(d)%owner = .true.
+        arrs(d)%n = 0
+        arrs(d)%ndef = 0
+        arrs(d)%box = 0
+    end subroutine window_release
 
     ! Temporary d takes over the storage of array result a, which must be
     ! completely defined.

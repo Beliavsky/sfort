@@ -177,7 +177,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Array, ALLOCATABLE and POINTER components | Mixed | ✅ |  | allocatable_components, pointers |
 | Recursive derived types (linked lists, trees) | Mixed | ✅ |  | linked_structures, final_recursive |
 | Nested derived-type components | F90 | ✅ |  | derived_types |
-| Components that are arrays of a derived type, fixed or ALLOCATABLE | Mixed | 🟡 | Fixed-size ones; not ALLOCATABLE ones | derived_types, unsupported_comp_array_of_type |
+| Components that are arrays of a derived type, fixed or ALLOCATABLE | Mixed | ✅ | Also in arrays of structures, each element with its own array, two levels deep; not sections such as a(2:3)%x | derived_types, feature_comp_array_of_type, alloc_comp_derived, alloc_comp_ragged, alloc_comp_ragged_copy, alloc_comp_module, ragged_section, ragged_three_levels |
 | Scalar polymorphic ALLOCATABLE components | F2003 | ✅ |  | feature_poly_alloc_comp |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_comp |
 | Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types | allocatable_components2, unsupported_alloc_char_comp |

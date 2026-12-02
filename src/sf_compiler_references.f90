@@ -124,6 +124,13 @@ contains
                 end if
             end do
         end if
+        if (.not. raw_leaf) then
+            ! A leaf that is an ALLOCATABLE array of each element: a window.
+            j = lookup(full)
+            if (j > 0) then
+                if (syms(j)%ragged) e = ragged_ref(e, j)
+            end if
+        end if
         if (m == 0 .and. sr%substring /= 0) then
             if (nodes(e)%kind == N_NAME) then
                 nodes(e)%kind = N_CALL
@@ -136,6 +143,262 @@ contains
             end if
         end if
     end function leaf_node
+
+    ! ------------------------------------------------------------ windows on boxes
+    ! Reference e (built by leaf_node) to ragged leaf sid: an element's box
+    ! seen through a window, a new array whose subscripts are those of e
+    ! that index the box; the others pick the element (they must be scalars).
+    module recursive integer function ragged_ref(e, sid) result(r)
+        integer, intent(in) :: e, sid
+        integer :: nb, no, j, idx, w, k
+        logical :: whole
+        r = e
+        if (nodes(e)%kind /= N_CALL) return
+        nb = syms(sid)%box_rank
+        no = syms(sid)%rank
+        if (nkids(e) /= nb + no) return
+        idx = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+        nodes(idx)%name = syms(sid)%name
+        do j = nb + 1, nb + no
+            k = kid(e, j)
+            if (nodes(k)%kind == N_RANGE) call error_at(k, 'a section of an array of structures with ALLOCATABLE '// &
+                                                         'components is not supported yet; use one element at a time')
+            call add_kid(idx, k)
+        end do
+        whole = .true.
+        do j = 1, nb
+            k = kid(e, j)
+            if (nodes(k)%kind /= N_RANGE) then
+                whole = .false.
+            else if (nodes(k)%a /= 0 .or. nodes(k)%b /= 0 .or. nodes(k)%c /= 0) then
+                whole = .false.
+            end if
+        end do
+        w = new_window(syms(sid)%name, nb, syms(sid)%box_ty, syms(sid)%box_clen, syms(sid)%arr, idx)
+        if (whole) then
+            r = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+            nodes(r)%name = syms(w)%name
+        else
+            r = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+            nodes(r)%name = syms(w)%name
+            do j = 1, nb
+                call add_kid(r, kid(e, j))
+            end do
+        end if
+        if (.not. canonicalizing) call bind_window(w)
+    contains
+        integer function new_window(base, rank, ty, clen, h, at) result(id)
+            character(*), intent(in) :: base
+            integer, intent(in) :: rank, ty, clen, h, at
+            integer :: arr
+            character(:), allocatable :: wname
+            nwindows = nwindows + 1
+            wname = '$win'//int_str(int(nwindows, i8))//'('//base//')'
+            ! (Messages name the component, not the window.)
+            arr = new_array(base, rank)
+            call set_array_type(arr, ty)
+            if (ty == TY_STR) prog%arrays(arr)%clen = clen
+            prog%arrays(arr)%is_allocatable = .true.
+            id = add_symbol(wname, ty, 0, .false.)
+            syms(id)%rank = rank
+            syms(id)%arr = arr
+            syms(id)%is_alloc = .true.
+            syms(id)%win_h = h
+            syms(id)%win_idx = at
+        end function new_window
+    end function ragged_ref
+
+    ! Component sr of an element of an array of structures, an ALLOCATABLE
+    ! array of derived type: a window object, a variable of that type whose
+    ! leaves are windows on the element's boxes.
+    module recursive integer function window_object(sr) result(r)
+        type(sref_t), intent(in) :: sr
+        integer :: e1, dt, m, nb1, inner1, no, j, k, idx, wo, w, arr, cr
+        logical :: whole
+        character(:), allocatable :: wname
+        dt = sr%dt
+        raw_leaf = .true.
+        e1 = leaf_node(sr, 1)
+        raw_leaf = .false.
+        k = lookup(sr%path//'%'//dtypes(dt)%leaves(1)%path)
+        nb1 = syms(k)%box_rank
+        no = syms(k)%rank
+        inner1 = dtypes(dt)%leaves(1)%rank
+        cr = nb1 - inner1
+        idx = new_node(N_CALL, at_line, at_col)
+        nodes(idx)%name = syms(k)%name
+        do j = nb1 + 1, nb1 + no
+            if (nodes(kid(e1, j))%kind == N_RANGE) &
+                call error_at(kid(e1, j), 'a section of an array of structures with ALLOCATABLE components is '// &
+                              'not supported yet; use one element at a time')
+            call add_kid(idx, kid(e1, j))
+        end do
+        nwindows = nwindows + 1
+        wname = '$wo'//int_str(int(nwindows, i8))
+        wo = add_symbol(wname, TY_DT, 0, .false.)
+        syms(wo)%dt = dt
+        syms(wo)%rank = cr
+        syms(wo)%is_alloc = .true.
+        do m = 1, dtypes(dt)%nleaf
+            k = lookup(sr%path//'%'//dtypes(dt)%leaves(m)%path)
+            arr = new_array(syms(k)%name, syms(k)%box_rank)
+            call set_array_type(arr, syms(k)%box_ty)
+            if (syms(k)%box_ty == TY_STR) prog%arrays(arr)%clen = syms(k)%box_clen
+            prog%arrays(arr)%is_allocatable = .true.
+            w = add_symbol(wname//'%'//dtypes(dt)%leaves(m)%path, syms(k)%box_ty, 0, .false.)
+            syms(w)%rank = syms(k)%box_rank
+            syms(w)%arr = arr
+            syms(w)%is_alloc = .true.
+            syms(w)%win_h = syms(k)%arr
+            syms(w)%win_idx = idx
+            if (.not. canonicalizing) call bind_window(w)
+        end do
+        whole = .true.
+        do j = inner1 + 1, nb1
+            k = kid(e1, j)
+            if (nodes(k)%kind /= N_RANGE) then
+                whole = .false.
+            else if (nodes(k)%a /= 0 .or. nodes(k)%b /= 0 .or. nodes(k)%c /= 0) then
+                whole = .false.
+            end if
+        end do
+        if (whole) then
+            r = new_node(N_NAME, at_line, at_col)
+            nodes(r)%name = wname
+        else
+            r = new_node(N_CALL, at_line, at_col)
+            nodes(r)%name = wname
+            do j = inner1 + 1, nb1
+                call add_kid(r, kid(e1, j))
+            end do
+        end if
+    end function window_object
+
+    ! Bind window w (a symbol) to the box of its element, until the end of
+    ! the statement being compiled.
+    module recursive subroutine bind_window(w)
+        integer, intent(in) :: w
+        integer :: i, h, pc, sid
+        integer, allocatable :: tmp(:)
+        do i = 1, nbound
+            if (bound_win(i) == w) return
+        end do
+        if (.not. allocated(bound_win)) allocate (bound_win(64), bound_idx(64))
+        if (nbound == size(bound_win)) then
+            allocate (tmp(2*nbound))
+            tmp(1:nbound) = bound_win(1:nbound)
+            call move_alloc(tmp, bound_win)
+            allocate (tmp(2*nbound))
+            tmp(1:nbound) = bound_idx(1:nbound)
+            call move_alloc(tmp, bound_idx)
+        end if
+        sid = lookup(nodes(syms(w)%win_idx)%name)
+        h = gen_index(syms(w)%win_idx, sid)
+        pc = emit(OP_BOX_BIND, syms(w)%arr, syms(w)%win_h, h, 0, 0, at_line, at_col)
+        nbound = nbound + 1
+        bound_win(nbound) = w
+        bound_idx(nbound) = h
+    end subroutine bind_window
+
+    ! Write back the windows bound since mark (the latest first).
+    module subroutine unbind_windows(mark)
+        integer, intent(in) :: mark
+        integer :: i, w, pc
+        do i = nbound, mark + 1, -1
+            w = bound_win(i)
+            pc = emit(OP_BOX_UNBIND, syms(w)%arr, syms(w)%win_h, bound_idx(i), 0, 0, at_line, at_col)
+        end do
+        nbound = mark
+    end subroutine unbind_windows
+
+    ! Bind the windows that statement s itself uses (not those of the
+    ! statements inside it, which bind their own).
+    module recursive subroutine bind_statement_windows(s)
+        integer, intent(in) :: s
+        integer :: i, k
+        select case (nodes(s)%kind)
+        case (N_DO_WHILE)
+            if (uses_window(nodes(s)%a)) call error_at(s, 'a DO WHILE condition that uses an ALLOCATABLE '// &
+                                                       'component of an element of an array of structures is '// &
+                                                       'not supported yet; assign it to a variable first')
+            return
+        case (N_WHERE)
+            call bind_in(s, .true.)
+            return
+        end select
+        call bind_in(nodes(s)%a, .false.)
+        call bind_in(nodes(s)%b, .false.)
+        call bind_in(nodes(s)%c, .false.)
+        call bind_in(nodes(s)%d, .false.)
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_ARM) then
+                call bind_in(nodes(k)%a, .false.)
+            else if (.not. is_statement(k)) then
+                call bind_in(k, .false.)
+            end if
+        end do
+    contains
+        recursive subroutine bind_in(n, everything)
+            integer, intent(in) :: n
+            logical, intent(in) :: everything
+            integer :: j, id, m
+            if (n <= 0) return
+            if (.not. everything .and. is_statement(n)) return
+            if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) then
+                if (index(nodes(n)%name, '$win') == 1) then
+                    id = lookup(nodes(n)%name)
+                    if (id > 0) call bind_window(id)
+                else if (index(nodes(n)%name, '$wo') == 1 .and. index(nodes(n)%name, '%') == 0) then
+                    id = lookup(nodes(n)%name)
+                    if (id > 0) then
+                        do m = 1, dtypes(syms(id)%dt)%nleaf
+                            call bind_window(lookup(nodes(n)%name//'%'//dtypes(syms(id)%dt)%leaves(m)%path))
+                        end do
+                    end if
+                end if
+            end if
+            if (nodes(n)%kind == N_IMPLIED_DO) then
+                if (uses_window(n)) call error_at(n, 'an ALLOCATABLE component of an element of an array of '// &
+                                                  'structures in an implied DO is not supported yet')
+            end if
+            if (nodes(n)%kind == N_CASE) return
+            call bind_in(nodes(n)%a, everything)
+            call bind_in(nodes(n)%b, everything)
+            call bind_in(nodes(n)%c, everything)
+            call bind_in(nodes(n)%d, everything)
+            do j = 1, nkids(n)
+                call bind_in(kid(n, j), everything)
+            end do
+        end subroutine bind_in
+
+        recursive logical function uses_window(n) result(yes)
+            integer, intent(in) :: n
+            integer :: j
+            yes = .false.
+            if (n <= 0) return
+            if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) then
+                if (index(nodes(n)%name, '$w') == 1) yes = .true.
+            end if
+            if (uses_window(nodes(n)%a) .or. uses_window(nodes(n)%b)) yes = .true.
+            do j = 1, nkids(n)
+                if (uses_window(kid(n, j))) yes = .true.
+            end do
+        end function uses_window
+
+        logical function is_statement(n)
+            integer, intent(in) :: n
+            select case (nodes(n)%kind)
+            case (N_ASSIGN, N_IF, N_DO, N_DO_WHILE, N_DO_FOREVER, N_EXIT, N_CYCLE, N_PRINT, N_STOP, N_CONTINUE, &
+                  N_CALL_STMT, N_ALLOCATE, N_DEALLOCATE, N_RETURN, N_SELECT, N_READ, N_WHERE, N_IOCTL, N_BLOCK, &
+                  N_ASSOCIATE, N_PTR_ASSIGN, N_NULLIFY, N_SELECT_TYPE, N_GOTO, N_ARITH_IF, N_FORALL, &
+                  N_FORALL_PUSH, N_DECL)
+                is_statement = .true.
+            case default
+                is_statement = .false.
+            end select
+        end function is_statement
+    end subroutine bind_statement_windows
 
     ! Rank of the structure designated by sr (its outer, non-component dimensions).
     module integer function struct_rank(sr) result(r)
@@ -307,6 +570,7 @@ contains
         integer, intent(in) :: n
         type(sref_t) :: sr
         logical :: found
+        integer :: k
         r = n
         if (nodes(n)%kind == N_COMPONENT) then
             if (nodes(n)%c /= 0) then
@@ -314,7 +578,25 @@ contains
             else
                 call locate(n)
                 call resolve(n, sr, found)
-                if (sr%dt /= 0) return
+                ! A component of an element of an array of structures that is
+                ! an ALLOCATABLE array of derived type: a window object.
+                if (sr%dt /= 0 .and. dtypes(max(sr%dt, 1))%nleaf > 0) then
+                    k = lookup(sr%path//'%'//dtypes(sr%dt)%leaves(1)%path)
+                    if (k > 0) then
+                        ! (Only when the component's own dimensions are those of the
+                        ! boxes, not when it is itself the array of structures.)
+                        if (syms(k)%ragged .and. sr%nlev > 0 .and. &
+                            syms(k)%box_rank > dtypes(sr%dt)%leaves(1)%rank) then
+                            if (any(sr%lev_node(1:sr%nlev) /= 0)) then
+                                r = window_object(sr)
+                                nodes(n)%c = r
+                                return
+                            end if
+                        end if
+                    end if
+                end if
+                ! An ALLOCATABLE array component of derived type has a symbol.
+                if (sr%dt /= 0 .and. lookup(sr%path) == 0) return
                 r = leaf_node(sr, 0)
                 nodes(n)%c = r
             end if
@@ -542,6 +824,12 @@ contains
         if (syms(id)%rank /= 1) call error('an array constructor can only be assigned to an array of rank 1')
         call check_not_intent_in(id)
         if (nodes(cons)%op /= 0) call error('a type-spec in an array constructor of derived type is not supported yet')
+        if (refers_to(cons, syms(id)%name)) then
+            ! The constructor uses its target, as in x = [x, y]: it is built in
+            ! a hidden array first.
+            call via_temporary()
+            return
+        end if
         nplain = 0
         do i = 1, nkids(cons)
             item = kid(cons, i)
@@ -641,6 +929,28 @@ contains
             end if
         end do
     contains
+        recursive subroutine via_temporary()
+            integer :: shp, rng, tmp, asg, saved
+            logical :: saved_static
+            character(:), allocatable :: tname
+            nhidden = nhidden + 1
+            tname = '$s'//int_str(int(nhidden, i8))
+            shp = new_node(N_SHAPE, nodes(t)%line, nodes(t)%col)
+            rng = new_node(N_RANGE, nodes(t)%line, nodes(t)%col)
+            call add_kid(shp, rng)
+            saved_static = static_decl
+            static_decl = cur_proc == 0
+            call declare_dt_var(tname, dt, shp, .true.)
+            static_decl = saved_static
+            tmp = name_node(tname)
+            call assign_struct_constructor(tmp, cons, dt)
+            asg = new_node(N_ASSIGN, nodes(t)%line, nodes(t)%col)
+            nodes(asg)%a = t
+            nodes(asg)%b = name_node(tname)
+            saved = asg
+            call gen_stmt(saved)
+        end subroutine via_temporary
+
         logical function all_plain()
             integer :: q
             all_plain = .true.
@@ -1042,6 +1352,21 @@ contains
             call copy_owned(t, v, lf%ptr_dt)
             return
         end if
+        if (nodes(t)%kind == N_NAME) then
+            it = lookup(nodes(t)%name)
+            if (it > 0) then
+                if (syms(it)%ragged) then
+                    ! The boxes of every element are copied.
+                    if (nodes(v)%kind /= N_NAME) call error_at(v, 'only a whole array of structures with '// &
+                                                               'ALLOCATABLE components can be assigned to one yet')
+                    iv = lookup(nodes(v)%name)
+                    call locate(t)
+                    call check_not_intent_in(it)
+                    pc = emit(OP_BOX_COPY, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
+                    return
+                end if
+            end if
+        end if
         if ((lf%alloc .or. lf%deferred .or. lf%pointer) .and. nodes(t)%kind == N_NAME .and. nodes(v)%kind == N_NAME) then
             it = lookup(nodes(t)%name)
             iv = lookup(nodes(v)%name)
@@ -1098,6 +1423,12 @@ contains
                 lid = lookup(syms(id)%name//'%'//dtypes(dt)%leaves(m)%path)
                 return
             end if
+        end do
+        ! Box numbers have the shape of the structures too.
+        do m = 1, dtypes(dt)%nleaf
+            lid = lookup(syms(id)%name//'%'//dtypes(dt)%leaves(m)%path)
+            if (lid == 0) cycle
+            if (syms(lid)%ragged .and. syms(lid)%rank == syms(id)%rank) return
         end do
         lid = 0
         call error('inquiries about an array of a type whose components are all arrays are not supported yet')

@@ -1141,6 +1141,16 @@ contains
             do m = 1, dtypes(syms(id)%dt)%nleaf
                 lf = dtypes(syms(id)%dt)%leaves(m)
                 lid = lookup(syms(id)%name//'%'//lf%path)
+                if (syms(lid)%ragged) then
+                    ! Box numbers, of the shape of the structures: none yet.
+                    do dm = 1, nb
+                        ipc = emit(OP_ADIM, 0, dm, lo(dm)%slot, hi(dm)%slot, 0, at_line, at_col)
+                    end do
+                    ipc = emit(OP_ALLOC, 0, syms(lid)%arr, stat, 0, 0, at_line, at_col)
+                    ipc = emit(OP_AFILL, 0, syms(lid)%arr, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, &
+                               at_line, at_col)
+                    cycle
+                end if
                 r = lf%rank
                 do dm = 1, r
                     l = constant_int(lf%lo(dm), TY_I8)

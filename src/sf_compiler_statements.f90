@@ -439,10 +439,14 @@ contains
 
     module recursive subroutine gen_stmt1(s)
         integer, intent(in) :: s
-        integer :: id
+        integer :: id, wmark
         call locate(s)
         if (nodes(s)%label /= 0) call define_label(s)
+        wmark = nbound
+        canonicalizing = .true.
         call canon_tree(s)
+        canonicalizing = .false.
+        if (nwindows > 0) call bind_statement_windows(s)
         if (nodes(s)%kind /= N_ASSIGN) user_assign = .false.
         call grow_prep()
         select case (nodes(s)%kind)
@@ -539,6 +543,8 @@ contains
         case default
             call error('internal error: unexpected statement node')
         end select
+        call locate(s)
+        if (nbound > wmark) call unbind_windows(wmark)
     contains
         ! A named IF, SELECT CASE or SELECT TYPE construct can be left with
         ! EXIT name: it is on the construct stack while its body is compiled.

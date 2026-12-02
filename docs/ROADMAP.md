@@ -92,6 +92,8 @@ To do:
 - FORMAT statements, referred to by label from PRINT, WRITE and READ.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
+- ALLOCATABLE array components of derived type, also in arrays of
+  structures (each element with its own array), two levels deep.
 - FORALL; unformatted I/O on stream and sequential files; OPTIONAL
   ALLOCATABLE and derived-type arguments, and OPTIONAL arguments of
   ELEMENTAL procedures; substrings of constants.

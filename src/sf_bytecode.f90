@@ -115,6 +115,11 @@ module sf_bytecode
         ! ISHFTC(a, b, size c); the REAL model and other REAL functions with
         ! two arguments (c = MD_ selector, see model_op in sf_vm)
         OP_IBIT = 271, OP_IBITS = 272, OP_ISHFTC = 273, OP_RMODEL = 274, &
+        ! boxes, the ALLOCATABLE array components of the elements of arrays of
+        ! structures: array a holds box numbers (0 for unallocated); window
+        ! d is bound to the box of element ib(b) + 1 of a, and written back
+        ! to it if changed; a deep copy of the boxes of array a into array d
+        OP_BOX_BIND = 275, OP_BOX_UNBIND = 276, OP_BOX_COPY = 277, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

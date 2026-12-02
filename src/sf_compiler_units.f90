@@ -808,7 +808,7 @@ contains
         integer, intent(in) :: id
         character(*), intent(in) :: local
         type(sym_t) :: s0
-        integer :: old, nid, m, lid
+        integer :: old, nid, m, lid, n0
         s0 = syms(id)
         old = find_in_scope(cur_scope, local)
         if (old > 0) then
@@ -839,11 +839,23 @@ contains
         syms(nid)%is_class = s0%is_class
         syms(nid)%is_any = s0%is_any
         syms(nid)%pslot = s0%pslot
-        ! A structure variable brings its components, under the local name.
+        syms(nid)%ragged = s0%ragged
+        syms(nid)%box_rank = s0%box_rank
+        syms(nid)%box_ty = s0%box_ty
+        syms(nid)%box_clen = s0%box_clen
+        ! A structure variable brings its components, under the local name,
+        ! and the symbols of its ALLOCATABLE array components of derived type.
         if (s0%ty == TY_DT .and. .not. s0%is_type .and. s0%proc == 0) then
             do m = 1, dtypes(s0%dt)%nleaf
                 lid = find_in_scope(s0%scope, s0%name//'%'//dtypes(s0%dt)%leaves(m)%path)
                 if (lid > 0) call import_symbol(lid, local//'%'//dtypes(s0%dt)%leaves(m)%path)
+            end do
+            n0 = nsyms
+            do lid = 1, n0
+                if (syms(lid)%scope /= s0%scope .or. syms(lid)%ty /= TY_DT) cycle
+                if (index(syms(lid)%name, s0%name//'%') /= 1) cycle
+                if (find_in_scope(cur_scope, local//syms(lid)%name(len(s0%name) + 1:)) > 0) cycle
+                call import_symbol(lid, local//syms(lid)%name(len(s0%name) + 1:))
             end do
         end if
     end subroutine import_symbol
@@ -1248,8 +1260,8 @@ contains
         if (procs(pid)%elemental) then
             if (any(procs(pid)%drank > 0) .or. procs(pid)%rrank > 0) &
                 call error('the arguments and result of ELEMENTAL function "'//fname//'" must be scalars')
-            if ((any(ddt > 0) .or. procs(pid)%rdt > 0) .and. .not. procs(pid)%is_sub) &
-                call error('ELEMENTAL procedures with arguments of derived type are not supported yet')
+            if (procs(pid)%rdt > 0 .and. .not. procs(pid)%is_sub) &
+                call error('ELEMENTAL functions with a result of derived type are not supported yet')
         end if
         call expand_dummies(pid, ddt, dlo)
         nd = procs(pid)%nd
@@ -1826,6 +1838,27 @@ contains
                     ! The leaves of an OPTIONAL structure are OPTIONAL.
                     nopt(k) = procs(pid)%dopt(j)
                     nalloc(k) = dtypes(dt)%leaves(m)%alloc
+                    if (dtypes(dt)%leaves(m)%ragged) then
+                        if (procs(pid)%drank(j) > 0) call error('arrays of structures whose components have '// &
+                                                                'ALLOCATABLE components of their own are not '// &
+                                                                'supported yet ("'//nname(k)%s//'")')
+                        nty(k) = TY_I8
+                        nrank(k) = r - dtypes(dt)%leaves(m)%box_rank
+                        nalloc(k) = dtypes(dt)%leaves(m)%alloc
+                        ndefer(k) = .false.
+                        nlo(1:nrank(k), k) = dtypes(dt)%leaves(m)%lo(dtypes(dt)%leaves(m)%box_rank + 1:r)
+                        cycle
+                    end if
+                    if (dtypes(dt)%leaves(m)%alloc .and. procs(pid)%drank(j) > 0 .and. &
+                        dtypes(dt)%leaves(m)%ptr_dt == 0) then
+                        ! An ALLOCATABLE array of each element: box numbers.
+                        nty(k) = TY_I8
+                        nrank(k) = procs(pid)%drank(j)
+                        nalloc(k) = procs(pid)%dalloc(j)
+                        ndefer(k) = .false.
+                        nlo(1:nrank(k), k) = dlo(1:nrank(k), j)
+                        cycle
+                    end if
                     ndefer(k) = dtypes(dt)%leaves(m)%deferred
                     npointer(k) = dtypes(dt)%leaves(m)%pointer
                     nptrs(k) = dtypes(dt)%leaves(m)%ptr_scalar
