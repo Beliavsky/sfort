@@ -1,0 +1,2 @@
+EXIT: 2
+STDERR: table.f90:6:16: error: index 4 is outside the bounds 1:3 of array "v"

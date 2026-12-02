@@ -11,6 +11,10 @@ tests/errors/*.f90    Programs sfort must reject or stop with an error. Each fil
                       EXPECT-STDERR is compared with the first line sfort writes
                       to standard error. sfort runs with the test's directory as
                       its working directory, so messages name the bare file.
+tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
+                      order. Without an EXPECT file the output must match
+                      gfortran's; with one ("EXIT: n" and "STDERR: first line")
+                      sfort must stop that way.
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
                       name.out and name.err (an absent .err means none);
@@ -127,6 +131,46 @@ def error_tests(args, sfort):
     return count, failures
 
 
+def multi_tests(args, sfort, workdir):
+    failures = []
+    dirs = sorted(d for d in glob.glob(os.path.join(HERE, "multi", "*")) if os.path.isdir(d))
+    count = 0
+    for d in dirs:
+        name = "multi/" + os.path.basename(d)
+        if args.k and args.k not in name:
+            continue
+        count += 1
+        files = open(os.path.join(d, "ORDER"), encoding="utf-8").read().split()
+        s_rc, s_out, s_err = run([sfort] + files, d)
+        expect = os.path.join(d, "EXPECT")
+        if os.path.exists(expect):
+            text = open(expect, encoding="utf-8").read()
+            m_exit = re.search(r"^EXIT: (\d+)\s*$", text, re.M)
+            m_err = re.search(r"^STDERR: (.*?)\s*$", text, re.M)
+            first = normalize(s_err).decode(errors="replace").split("\n")[0]
+            if s_rc != int(m_exit.group(1)) or first != m_err.group(1):
+                failures.append((name, "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
+                    m_exit.group(1), m_err.group(1), s_rc, first)))
+            elif args.v:
+                print("PASS", name)
+            continue
+        exe = os.path.join(workdir, os.path.basename(d) + ".exe")
+        rc, out, err = run([args.gfortran, "-J", workdir, "-o", exe] + files, d)
+        if rc != 0:
+            failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
+            continue
+        g_rc, g_out, _ = run([exe], workdir)
+        if s_rc != g_rc or normalize(s_out) != normalize(g_out):
+            detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
+            detail += first_difference(normalize(s_out), normalize(g_out))
+            if s_err:
+                detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
+            failures.append((name, detail))
+        elif args.v:
+            print("PASS", name)
+    return count, failures
+
+
 def repl_tests(args, sfort, workdir):
     failures = []
     files = sorted(glob.glob(os.path.join(HERE, "repl", "*.in")))
@@ -172,13 +216,15 @@ def main():
     n2, f2 = error_tests(args, sfort)
     with tempfile.TemporaryDirectory() as workdir:
         n3, f3 = repl_tests(args, sfort, workdir)
-    for name, detail in f1 + f2 + f3:
+    with tempfile.TemporaryDirectory() as workdir:
+        n4, f4 = multi_tests(args, sfort, workdir)
+    for name, detail in f1 + f2 + f3 + f4:
         print("FAIL", name)
         print("  " + detail.replace("\n", "\n  ").rstrip())
-    total = n1 + n2 + n3
-    failed = len(f1) + len(f2) + len(f3)
-    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions)".format(
-        total - failed, failed, n1, n2, n3))
+    total = n1 + n2 + n3 + n4
+    failed = len(f1) + len(f2) + len(f3) + len(f4)
+    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs)".format(
+        total - failed, failed, n1, n2, n3, n4))
     sys.exit(1 if failed else 0)
 
 

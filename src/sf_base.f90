@@ -5,13 +5,21 @@ module sf_base
     use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
-    public :: i4, i8, sp, dp, lower, int_str, die, quit, source_name, set_source_name, &
+    public :: i4, i8, sp, dp, lower, int_str, die, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     integer, parameter :: EXIT_SOURCE_ERROR = 1, EXIT_RUNTIME_ERROR = 2
 
     character(:), allocatable :: source_name
+
+    ! A program of several source files is compiled as one text: the name of
+    ! each file and the line of that text where it starts.
+    type :: source_file_t
+        character(:), allocatable :: name
+        integer :: first = 1
+    end type source_file_t
+    type(source_file_t), allocatable :: source_files(:)
 
     ! Called (once) when the process ends normally, as by STOP; not after an
     ! error, which sets failing. The REPL saves its state here.
@@ -35,6 +43,20 @@ contains
         character(*), intent(in) :: name
         source_name = name
     end subroutine set_source_name
+
+    subroutine add_source_file(name, first)
+        character(*), intent(in) :: name
+        integer, intent(in) :: first
+        type(source_file_t), allocatable :: tmp(:)
+        integer :: n
+        if (.not. allocated(source_files)) allocate (source_files(0))
+        n = size(source_files)
+        allocate (tmp(n + 1))
+        tmp(1:n) = source_files
+        tmp(n + 1)%name = name
+        tmp(n + 1)%first = first
+        call move_alloc(tmp, source_files)
+    end subroutine add_source_file
 
     pure function lower(s) result(r)
         character(*), intent(in) :: s
@@ -75,14 +97,26 @@ contains
         integer, intent(in) :: line, col, code
         character(*), intent(in) :: msg
         character(:), allocatable :: where
+        integer :: k, at
         if (allocated(source_name)) then
             where = source_name
         else
             where = '<input>'
         end if
+        ! The file holding the line, and the line in that file.
+        at = line
+        if (allocated(source_files)) then
+            do k = size(source_files), 1, -1
+                if (line >= source_files(k)%first) then
+                    where = source_files(k)%name
+                    at = line - source_files(k)%first + 1
+                    exit
+                end if
+            end do
+        end if
         failing = .true.
         flush (output_unit)
-        write (error_unit, '(a)') where//':'//int_str(int(line, i8))//':'// &
+        write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
             int_str(int(col, i8))//': error: '//msg
         call quit(code)
     end subroutine die

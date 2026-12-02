@@ -89,6 +89,9 @@ To do:
 
 ## Done outside the milestones
 
+- Programs of several source files, given in compilation order; messages
+  name the file and line.
+
 - Speed: vector loops for REAL array expressions and reductions, packed
   instructions in the dispatch loop, arithmetic results written directly into
   the assigned variable, and an unchecked DO increment while trips remain.

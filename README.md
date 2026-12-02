@@ -27,6 +27,7 @@ or run the built executable directly:
 
 ```sh
 sfort program.f90                    # compile to bytecode and run
+sfort kinds.f90 stats.f90 main.f90   # a program in several files, in compilation order
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
@@ -634,6 +635,10 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
 - `tests/errors/` holds programs sfort must reject or stop with an error. Each
   file ends with `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments giving the
   expected exit status and first line of the error.
+- `tests/multi/` holds programs of several files, one directory each. `ORDER`
+  lists the files in compilation order. The output must match gfortran's,
+  unless an `EXPECT` file gives the expected exit status and first line of
+  the error (`EXIT:` and `STDERR:` lines).
 - `tests/repl/` holds REPL sessions: `name.in` is the input, and the session's
   standard output and error must equal `name.out` and `name.err`.
 

@@ -29,13 +29,14 @@ contains
 
     subroutine run_command_line()
         integer :: i, n, length
-        character(:), allocatable :: arg, path, src, prompt
+        character(:), allocatable :: arg, src, prompt
+        type(string_t), allocatable :: paths(:)
         logical :: check_only, nologo, dump
         check_only = .false.
         dump = .false.
         nologo = .false.
         prompt = '> '
-        path = ''
+        allocate (paths(0))
         n = command_argument_count()
         i = 0
         do while (i < n)
@@ -80,20 +81,15 @@ contains
                     write (error_unit, '(a)') 'sfort: unknown option "'//arg//'"; see --help'
                     call quit(EXIT_SOURCE_ERROR)
                 end if
-                if (path /= '') then
-                    write (error_unit, '(a)') 'sfort: only one source file is supported'
-                    call quit(EXIT_SOURCE_ERROR)
-                end if
-                path = arg
+                paths = [paths, string_t(arg)]
             end select
             deallocate (arg)
         end do
-        if (path == '') then
+        if (size(paths) == 0) then
             ! No source file: the interactive REPL.
             call repl_main(implicit_typing, nologo, prompt)
         end if
-        call set_source_name(path)
-        call read_source(path, src)
+        call read_sources(paths, src)
         call register_native(src)
         call compile_program(parse_source(src))
         if (dump) call dump_bytecode()
@@ -124,7 +120,7 @@ contains
     end subroutine dump_bytecode
 
     subroutine usage()
-        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90'
+        write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90 ...'
         write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text]   (the REPL)'
         write (output_unit, '(a)') '  --check            compile only; report errors without running'
         write (output_unit, '(a)') '  --dump             write the bytecode to standard error (for developing sfort)'
@@ -200,6 +196,33 @@ contains
         end if
         if (step_state_out /= '-') call repl_save(step_state_out)
     end subroutine save_step
+
+    ! The program is the source files in the order given, as one text; the
+    ! lines where each starts are recorded so that messages name the file.
+    subroutine read_sources(paths, src)
+        type(string_t), intent(in) :: paths(:)
+        character(:), allocatable, intent(out) :: src
+        character(:), allocatable :: one
+        integer :: k, line
+        src = ''
+        line = 1
+        call set_source_name(paths(1)%s)
+        do k = 1, size(paths)
+            call read_source(paths(k)%s, one)
+            call add_source_file(paths(k)%s, line)
+            line = line + count_lines(one)
+            src = src//one
+        end do
+    contains
+        integer function count_lines(t) result(c)
+            character(*), intent(in) :: t
+            integer :: i
+            c = 0
+            do i = 1, len(t)
+                if (t(i:i) == achar(10)) c = c + 1
+            end do
+        end function count_lines
+    end subroutine read_sources
 
     ! Read the whole file, dropping a UTF-8 byte-order mark and CR characters.
     subroutine read_source(path, src)
