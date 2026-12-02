@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GCC_VERSION: '16'
+
 jobs:
   test:
     name: ${{ matrix.os }}
@@ -22,20 +25,28 @@ jobs:
       - uses: fortran-lang/setup-fortran@v1
         with:
           compiler: gcc
-          version: '14'
+          version: ${{ env.GCC_VERSION }}
       - uses: fortran-lang/setup-fpm@v10
         with:
           fpm-version: v0.13.0
       # The macOS fpm binary from setup-fpm is linked against Homebrew GCC 12's
-      # runtime libraries, but setup-fortran installs GCC 14. libgfortran.5 and
-      # the other runtime libraries keep the same ABI version, so link GCC 14's
-      # copies into the path fpm expects instead of installing a second GCC.
-      - name: Point fpm at GCC 14 runtime libraries (macOS)
+      # runtime libraries, but setup-fortran installs GCC_VERSION. libgfortran.5
+      # and the other runtime libraries keep the same ABI version, so link that
+      # GCC's copies into the path fpm expects instead of installing a second GCC.
+      - name: Point fpm at the GCC runtime libraries (macOS)
         if: runner.os == 'macOS'
         run: |
-          src="$(brew --prefix gcc@14)/lib/gcc/14"
+          # Homebrew's newest GCC may be the plain "gcc" formula, whose
+          # libraries are in lib/gcc/current.
+          src=""
+          for d in "$(brew --prefix gcc@$GCC_VERSION 2>/dev/null)/lib/gcc/$GCC_VERSION" \
+                   "$(brew --prefix gcc 2>/dev/null)/lib/gcc/current" \
+                   "$(brew --prefix gcc 2>/dev/null)/lib/gcc/$GCC_VERSION"; do
+            if [ -f "$d/libgfortran.5.dylib" ]; then src="$d"; break; fi
+          done
+          test -n "$src"
+          echo "using $src"
           dst=/opt/homebrew/opt/gcc@12/lib/gcc/12
-          test -f "$src/libgfortran.5.dylib"
           mkdir -p "$dst"
           ln -sf "$src"/*.dylib "$dst"/
           fpm --version
@@ -43,6 +54,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build
-        run: fpm build --profile release
+        run: |
+          gfortran --version
+          fpm build --profile release
       - name: Test against gfortran
         run: python tests/run_tests.py
