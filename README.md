@@ -16,7 +16,9 @@ COMPLEX, LOGICAL and CHARACTER scalars and arrays; derived types with
 type-bound procedures, extension and polymorphism; pointers; list-directed
 and formatted input and output, on standard units and sequential formatted
 files. [What is supported](#what-is-supported) gives the details and what
-is missing.
+is missing, and [docs/feature-status.md](docs/feature-status.md) is a
+checklist of Fortran's features, from FORTRAN 77 to Fortran 2023, marked
+supported, partly supported or not supported.
 
 ## Build and run
 
@@ -668,6 +670,11 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
   the error (`EXIT:` and `STDERR:` lines). Each is also run as
   `sfort @ORDER`, which must give the same result. An `ARGS` file gives
   sfort's arguments instead, to test lists of files.
+- Tests named `unsupported_*` in `tests/errors/` are forms that sfort
+  rejects, listed in [docs/feature-status.md](docs/feature-status.md). The
+  suite also checks that every test that page names exists, and that
+  `docs/unsupported-features.md`, generated from it by
+  `python tools/feature_status.py`, is up to date.
 - `tests/repl/` holds REPL sessions: `name.in` is the input, and the session's
   standard output and error must equal `name.out` and `name.err`.
 
@@ -723,6 +730,10 @@ Notes on the comparison:
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, storage layout, checks and
   the measured gfortran output rules.
 - [docs/ROADMAP.md](docs/ROADMAP.md): milestones.
+- [docs/feature-status.md](docs/feature-status.md): a checklist of Fortran
+  features and sfort's support for each, with the tests that cover it;
+  [docs/unsupported-features.md](docs/unsupported-features.md) lists only
+  those not supported or partly supported.
 
 ## License
 

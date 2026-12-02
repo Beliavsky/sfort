@@ -1596,7 +1596,9 @@ contains
             dummies(1) = 'count'; dummies(2) = 'count_rate'; dummies(3) = 'count_max'
             ndummy = 3; nrequired = 0
         case default
-            call error('unknown subroutine "'//name//'" (user-defined subroutines are not supported yet)')
+            if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
+                call error('the intrinsic subroutine "'//name//'" is not supported yet')
+            call error('unknown subroutine "'//name//'"; a subroutine from a module needs a USE statement')
         end select
 
         actual = 0

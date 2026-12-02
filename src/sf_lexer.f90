@@ -210,6 +210,11 @@ contains
                     if (.not. is_name_char(src(i:i))) exit
                     i = i + 1
                 end do
+                if (i == start + 1 .and. i <= n) then
+                    if (index('bozBOZ', c) > 0 .and. (src(i:i) == "'" .or. src(i:i) == '"')) &
+                        call die(line, col, 'BOZ literal constants, such as z''ff'', are not supported yet', &
+                                 EXIT_SOURCE_ERROR)
+                end if
                 call push(tl, T_NAME, lower(src(start:i - 1)), line, col)
             else if (is_digit(c) .or. (c == '.' .and. i < n .and. is_digit(src(min(i + 1, n):min(i + 1, n))))) then
                 start = i
@@ -291,6 +296,10 @@ contains
                 call push(tl, T_STR, buf, line, col)
             else if (c == '.') then
                 call dot_word(src, i, word, next)
+                if (next == 0 .and. i < n) then
+                    if (src(i + 1:i + 1) == '.') call die(line, col, &
+                        'assumed-rank arrays, declared with (..), are not supported yet', EXIT_SOURCE_ERROR)
+                end if
                 if (next == 0) call die(line, col, 'unrecognized "." operator', EXIT_SOURCE_ERROR)
                 select case (word)
                 case ('true', 'false')
@@ -314,6 +323,8 @@ contains
                         cycle
                     end select
                 end if
+                if (c == '#' .and. col == 1) call die(line, col, 'preprocessor lines, such as #ifdef, '// &
+                                                      'are not supported', EXIT_SOURCE_ERROR)
                 if (index('+-*/()=,<>:%[]', c) == 0) &
                     call die(line, col, 'unexpected character "'//c//'"', EXIT_SOURCE_ERROR)
                 call push(tl, T_OP, c, line, col)

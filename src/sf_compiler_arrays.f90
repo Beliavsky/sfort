@@ -460,8 +460,11 @@ contains
                     av = gen_section_value(n, named(n))
                 end if
             else
-                if (.not. is_array_intrinsic(nodes(n)%name)) &
+                if (.not. is_array_intrinsic(nodes(n)%name)) then
+                    if (index(STANDARD_FUNCTIONS, ' '//nodes(n)%name//' ') > 0) &
+                        call error_at(n, 'the intrinsic function "'//nodes(n)%name//'" is not supported yet')
                     call error_at(n, 'unknown function "'//nodes(n)%name//'"')
+                end if
                 av = gen_array_intrinsic_array(n)
             end if
         end select

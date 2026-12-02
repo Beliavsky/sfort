@@ -1594,6 +1594,8 @@ contains
         end if
         if (nodes(k)%kind /= N_NAME) call error(what//' must be a procedure')
         id = lookup(nodes(k)%name)
+        if (id == 0 .and. index(STANDARD_FUNCTIONS, ' '//nodes(k)%name//' ') > 0) &
+            call error('intrinsic procedures, such as "'//nodes(k)%name//'", cannot be passed as arguments yet')
         if (id == 0) call error('"'//nodes(k)%name//'" is not declared')
         if (syms(id)%pslot > 0) then
             if (.not. same_interface(syms(id)%proc, ipid)) &

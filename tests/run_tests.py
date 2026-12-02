@@ -25,6 +25,9 @@ tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       name.out and name.err (an absent .err means none);
                       times printed by .time are not compared.
 
+docs/feature-status.md  Every test it names must exist (tools/feature_status.py
+                      --check), unless -k is given.
+
 Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-v]
 """
 import argparse
@@ -245,8 +248,17 @@ def main():
         print("  " + detail.replace("\n", "\n  ").rstrip())
     total = n1 + n2 + n3 + n4
     failed = len(f1) + len(f2) + len(f3) + len(f4)
-    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs)".format(
-        total - failed, failed, n1, n2, n3, n4))
+    # The feature checklist must name tests that exist, and the list of
+    # unsupported features generated from it must be up to date.
+    if not args.k:
+        rc, out, _ = run([sys.executable, os.path.join(ROOT, "tools", "feature_status.py"), "--check"], ROOT)
+        total += 1
+        if rc != 0:
+            failed += 1
+            print("FAIL docs/feature-status.md")
+            print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
+    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
+        total - failed, failed, n1, n2, n3, n4, "" if args.k else ", the feature checklist"))
     sys.exit(1 if failed else 0)
 
 

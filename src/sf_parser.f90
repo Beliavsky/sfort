@@ -347,6 +347,8 @@ contains
     end function expect_name
 
     subroutine expect_eos()
+        if (is_op(0, '[')) call error_here('coarrays are not supported')
+        if (is_word(0, 'bind')) call error_here('BIND(C) is not supported yet')
         if (tk(0) /= T_EOS) call error_here('unexpected text at end of statement'//found())
         p = p + 1
     end subroutine expect_eos
@@ -682,6 +684,8 @@ contains
             p = p + 1
             if (.not. is_word(0, 'none')) call error_here('only IMPLICIT NONE is supported')
             p = p + 1
+            if (is_op(0, '(')) call error_here('IMPLICIT NONE with a list, as in IMPLICIT NONE (TYPE, EXTERNAL), '// &
+                                               'is not supported yet')
             call expect_eos()
             s = new_node(N_IMPLICIT_NONE, line, col)
         case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'character', 'complex', 'doublecomplex')
@@ -826,6 +830,10 @@ contains
               'common', 'equivalence', &
               'namelist', 'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
+        case ('include')
+            call error_here('INCLUDE lines are not supported yet')
+        case ('enum', 'enumeration')
+            call error_here('enumerations (ENUM) are not supported yet')
         case default
             call error_here('unrecognized statement "'//kw//'"')
         end select
@@ -1252,6 +1260,8 @@ contains
                 call expect_eos()
                 cycle
             end if
+            if (is_word(0, 'module')) call error_here('separate module procedures (MODULE FUNCTION and MODULE '// &
+                                                      'SUBROUTINE, for submodules) are not supported yet')
             if (.not. starts_procedure()) call error_here('expected a FUNCTION or SUBROUTINE interface body'//found())
             f = parse_function()
             call add_kid(s, f)
@@ -2923,6 +2933,8 @@ contains
                         call error_here('the '//upper_kw(attr)//' attribute is not allowed for GENERIC')
                 end do
                 call expect_op('::')
+                if ((is_word(0, 'read') .or. is_word(0, 'write')) .and. is_op(1, '(')) &
+                    call error_here('defined input/output, as in GENERIC :: WRITE(FORMATTED), is not supported yet')
                 b = new_node(N_BINDING, cur_line(), cur_col())
                 nodes(b)%name = generic_name()
                 nodes(b)%ival = 4

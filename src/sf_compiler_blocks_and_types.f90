@@ -510,7 +510,8 @@ contains
             id = lookup(nodes(t)%name)
             if (id == 0) call error('"'//nodes(t)%name//'" is not an array')
             if (syms(id)%proc > 0) call error('cannot assign to function "'//nodes(t)%name//'"')
-            if (syms(id)%rank == 0) call error('"'//nodes(t)%name//'" is not an array')
+            if (syms(id)%rank == 0) call error('"'//nodes(t)%name//'" is not an array (if this is a '// &
+                                                'statement function, those are not supported yet)')
             if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//syms(id)%name//'"')
             call check_not_intent_in(id)
             if (rank_of(t) == 0) then

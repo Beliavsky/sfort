@@ -1,0 +1,5 @@
+PROGRAM P
+INTEGER :: Count
+count = 3
+PRINT *, COUNT
+END PROGRAM P

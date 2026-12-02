@@ -89,6 +89,12 @@ To do:
 
 ## Done outside the milestones
 
+- A feature checklist, [feature-status.md](feature-status.md), with the rows
+  of rfortran's so the two can be compared, and a test behind every mark: an
+  `unsupported_*` error test for each form sfort rejects. Intrinsic
+  procedures sfort lacks, and several other unsupported forms, are now
+  reported as not supported rather than as unknown names or syntax errors.
+
 - Programs of several source files, given in compilation order, on the
   command line or in a list (`@files.txt`); messages name the file and line.
 

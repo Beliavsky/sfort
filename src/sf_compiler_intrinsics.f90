@@ -1038,6 +1038,8 @@ contains
 
         case default
             if (len(private_hint(name)) > 0) call error('unknown function "'//name//'"'//private_hint(name))
+            if (index(STANDARD_FUNCTIONS, ' '//name//' ') > 0) &
+                call error('the intrinsic function "'//name//'" is not supported yet')
             call error('unknown function "'//name//'"; a function from a module needs a USE statement')
         end select
 

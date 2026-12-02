@@ -1,0 +1,311 @@
+# Feature status
+
+A checklist of Fortran language features and whether sfort supports them. Its
+rows are those of [rfortran's checklist](https://github.com/Beliavsky/rfortran/blob/main/docs/feature-status.md),
+so the two can be compared line by line, followed by a few rows for sfort's own
+features. For a shorter list, see [unsupported features](unsupported-features.md),
+generated from this page by `python tools/feature_status.py`. The README's
+[What is supported](../README.md#what-is-supported) section has the details.
+
+| Mark | Meaning |
+|---|---|
+| ✅ | Supported in the usual forms. Restrictions may still apply; see the notes. |
+| 🟡 | Partly supported: common forms work, but notable forms are rejected. |
+| ❌ | Not supported. sfort reports an error at compile time. |
+| ➖ | Does not apply to sfort. |
+
+The marks were checked on 2026-12-02 by running small programs with sfort and
+comparing their output with gfortran's. The **Tests** column names the tests
+that cover each row:
+- `tests/programs/NAME.f90` runs and must match gfortran.
+- `tests/errors/NAME.f90` must be rejected with the message it gives. Each
+  `unsupported_*` test is a form sfort rejects, so when that form is
+  implemented, its test fails: update the row, and make the test a program
+  test.
+- `tests/multi/NAME` is a program of several files.
+
+`python tests/run_tests.py` checks that every test named here exists, and
+that every row marked ❌ or 🟡 names one.
+
+The **Introduced** column gives the first Fortran standard with the feature,
+as in rfortran's checklist: F90 means Fortran 90, F95 Fortran 95, and so on;
+**F77 or earlier** groups older features; **Mixed** means the row combines
+revisions; **N/A** is compiler behavior rather than language.
+
+## Source form and declarations
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Free source form (`.f90`, `.f95`, `.f03`, `.f08`) | F90 | ✅ | Every file is read as free form, whatever its extension | hello_arith |
+| Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | ❌ |  | unsupported_fixed_real |
+| Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error | unsupported_cpp |
+| INCLUDE lines | F90 | ❌ |  | unsupported_include_main |
+| Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected | implicit_typing, implicit_dummy_legacy, unsupported_implicit |
+| `IMPLICIT NONE` | F90 | ✅ | The default: every scope is IMPLICIT NONE unless `--implicit-typing` is given | syntax_forms |
+| `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ❌ |  | unsupported_implicit_none_ext |
+| DIMENSION statement | F77 or earlier | ✅ |  | attribute_statements |
+| CHARACTER literals continued across lines | Mixed | ✅ | Free form | feature_char_continued |
+| Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it | no_main_program |
+| One-word keywords (`ENDIF`, `ELSEIF`, `SELECTCASE`, `DOUBLEPRECISION`, ...) | Mixed | ✅ |  | feature_one_word |
+| BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected | unsupported_boz3 |
+| `ENDFILE` and `FLUSH` statements | Mixed | ✅ |  | feature_endfile_flush |
+| Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | 🟡 | Names on SELECT CASE, BLOCK and ASSOCIATE (and DO); not on IF | block_associate, select_case, unsupported_named_if |
+| Case-insensitive names | F90 | ✅ |  | feature_case_names |
+| Declarations without `::` | F77 or earlier | ✅ |  | f77_style, feature_decl_no_colons |
+| DIMENSION attribute | F90 | ✅ |  | arrays_basic |
+| INTENT | F90 | 🟡 | Every dummy argument of a function must be INTENT(IN) (or have no INTENT), so a function cannot change its arguments | subroutines, feature_intent_spellings, unsupported_func_intent_out |
+| PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
+| Declaration initialization | F90 | 🟡 | Not for derived-type variables (assign them in the executable part) | initializers, unsupported_derived_init_save |
+| SAVE | F77 or earlier | 🟡 | Not in recursive procedures | module_variables, external_procedures, unsupported_save_recursive |
+| VALUE attribute | F2003 | ❌ |  | unsupported_value_attr |
+| PROTECTED attribute | F2003 | ✅ |  | module_variables |
+| CONTIGUOUS attribute | F2008 | ❌ |  | unsupported_contiguous |
+| VOLATILE attribute | F2003 | ❌ |  | unsupported_volatile |
+| Statement labels | F77 or earlier | ✅ |  | labels, f77_labels |
+| Construct and procedure endings | Mixed | ✅ |  | syntax_forms |
+| COMMON blocks | F77 or earlier | ❌ |  | unsupported_common |
+| BLOCK DATA | F77 or earlier | ❌ |  | unsupported_block_data |
+| DATA statements | F77 or earlier | ✅ | Scalars, arrays, elements, implied-DO lists; also among executable statements | data_statements, data_late |
+| EQUIVALENCE | F77 or earlier | ❌ |  | unsupported_equivalence |
+| Unnamed ENUM, BIND(C) enumerators (Fortran 2003) | F2003 | ❌ |  | unsupported_enum |
+| Named enum types (Fortran 2023) | F2023 | ❌ | gfortran does not support it either |  |
+| Source locations in diagnostics | N/A | ✅ | Every message, at compile or run time, gives the file, line and column; with several source files, the right file | runtime_error, compile_error |
+
+## Types and kinds
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| INTEGER kinds 1, 2, 4, 8 | F90 | 🟡 | Kinds 4 and 8 only | integer_ops, kind_mixing, unsupported_int_kinds12 |
+| INTEGER kind 16 | F90 | ❌ |  | unsupported_int_kind16 |
+| REAL kinds 4 and 8, DOUBLE PRECISION | Mixed | ✅ |  | real_ops, kind_mixing |
+| REAL kind 16 (quad precision) | F90 | ❌ | Neither kind 16 nor kind 10 | unsupported_real_kind16, unsupported_real_kind10 |
+| Sized types `REAL*8`, `COMPLEX*16`, `INTEGER*4`, `LOGICAL*4` and `DOUBLE COMPLEX` | Extension | 🟡 | `DOUBLE COMPLEX` only; the `*n` forms are rejected | complex_numbers, unsupported_sized_types |
+| COMPLEX kinds 4 and 8 | F90 | ✅ | COMPLEX(4) is computed in single precision, as by gfortran | complex_numbers, complex_arrays, complex_output |
+| LOGICAL | F77 or earlier | 🟡 | Default kind only | logical_ops, unsupported_logical_kinds |
+| Intrinsic and overloaded comparisons | Mixed | ✅ |  | logical_ops, generic_operators, feature_overloaded_cmp |
+| CHARACTER | F77 or earlier | 🟡 | Kind 1 only | character_basics |
+| `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. Only kinds 4 and 8 exist, so SELECTED_INT_KIND and SELECTED_REAL_KIND never return 1, 2, 10 or 16 as gfortran does | parameters, unsupported_selected_char_kind |
+| ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ...); not COMPILER_VERSION or COMPILER_OPTIONS | feature_iso_env_consts, unsupported_iso_env_proc |
+| ISO_C_BINDING and C procedure bindings | F2003; descriptors F2018; C_F_POINTER LOWER F2023 | ❌ | A native module may use it inside, since gfortran compiles it | unsupported_iso_c_binding, unsupported_bind_c_proc |
+| IEEE_ARITHMETIC | F2003 | ❌ |  | unsupported_ieee |
+
+## Control flow
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| IF, ELSE IF, ELSE, single-line IF | F77 or earlier | ✅ |  | control_if |
+| DO with step, DO WHILE, unbounded DO | Mixed | ✅ | Any step, including zero-trip and negative; a zero step is a run-time error | do_loops, feature_do_steps |
+| Named loops, EXIT and CYCLE | F90 | ✅ |  | do_loops |
+| DO CONCURRENT | Mixed | ❌ |  | unsupported_do_concurrent |
+| Labelled DO (`do 10 i = ...`) | F77 or earlier | ✅ | Including loops sharing a terminal statement | f77_labels, labels |
+| SELECT CASE | F90 | ✅ | INTEGER, CHARACTER and LOGICAL selectors; overlapping cases are a compile-time error | select_case |
+| BLOCK construct | F2008 | ✅ |  | block_associate |
+| EXIT from a named BLOCK, IF, SELECT CASE or ASSOCIATE | F2008 | 🟡 | From BLOCK and ASSOCIATE; not from IF or SELECT CASE | block_associate, feature_exit_named_if, unsupported_exit_select |
+| ASSOCIATE | F2003 | ✅ | A name for a variable is an alias; for an element, section or substring, a copy made on entry and copied back | block_associate |
+| SELECT TYPE | F2003 | ✅ | TYPE IS, CLASS IS, CLASS DEFAULT, intrinsic types for CLASS(*) | abstract_select_type, unlimited_polymorphic |
+| SELECT RANK | F2018 | ❌ |  | unsupported_select_rank |
+| GOTO | F77 or earlier | ✅ | A branch into a block from outside it is an error | labels |
+| Computed GOTO | F77 or earlier | ✅ |  | labels |
+| Assigned GOTO, arithmetic IF | F77 or earlier | 🟡 | Arithmetic IF; not ASSIGN or assigned GO TO | feature_arith_if, unsupported_assigned_goto |
+| STOP with a code | Mixed | ✅ |  | stop_code, stop_message |
+| ERROR STOP | F2008 | ✅ |  | error_stop_code |
+
+## Arrays
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Explicit-shape arrays, ranks 1–15 | Mixed | ✅ |  | arrays_basic, arrays_rank3 |
+| Explicit lower bounds | F77 or earlier | ✅ |  | arrays_basic |
+| Assumed-shape dummies `x(:)` | F90 | ✅ |  | allocatable_components, character_arrays |
+| Assumed-rank dummies `x(..)` | F2018 | ❌ |  | unsupported_assumed_rank |
+| Assumed-size dummies `x(*)` | F77 or earlier | ✅ | A dummy that needs more elements than the actual has is a run-time error | feature_assumed_size |
+| Array element actuals for array dummies (sequence association) | F77 or earlier | ✅ |  | external_procedures, f77_style, feature_assumed_size |
+| TRANSFER | F90 | ❌ |  | unsupported_transfer |
+| Automatic arrays `w(n)` | F90 | ✅ |  | functions_more |
+| Array constructors and implied-DO | F90 | ✅ |  | arrays_constructors |
+| Typed and empty constructors | F2003 | ✅ |  | arrays_constructors |
+| Sections with constant bounds | F90 | ✅ |  | arrays_basic |
+| Sections with runtime bounds | F90 | ✅ |  | arrays_basic |
+| Vector subscripts | F90 | ✅ |  | arrays_basic |
+| Whole-array arithmetic and elemental intrinsics | F90 | ✅ | REAL array expressions and reductions run as vector loops | arrays_basic, vector_loops |
+| WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE | array_features, unsupported_nested_where |
+| FORALL | F95 | ❌ |  | unsupported_forall |
+| Empty arrays | F90 | ✅ |  | arrays_edge, feature_empty_arrays |
+| `SIZE`, `SHAPE`, `LBOUND`, `UBOUND` | F90 | ✅ |  | arrays_intrinsics |
+
+## ALLOCATABLE and POINTER
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| ALLOCATABLE arrays with runtime bounds | F90 | ✅ |  | arrays_allocatable |
+| ALLOCATABLE dummy arguments | F2003 | ✅ |  | allocatable_components, class_arrays2 |
+| ALLOCATABLE function results | F2003 | ✅ |  | feature_alloc_result |
+| ALLOCATABLE scalars | F2003 | 🟡 | Of derived type; not of intrinsic type | allocatable_scalars_dt, unsupported_alloc_int_scalar |
+| Reallocation on assignment | F2003 | ✅ |  | arrays_allocatable |
+| MOVE_ALLOC | F2003; STAT/ERRMSG F2018 | 🟡 | Without STAT= and ERRMSG= | allocatable_components, unsupported_move_alloc_stat |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; not MOLD= or ERRMSG= | allocatable_scalars_dt, arrays_allocatable, unsupported_alloc_errmsg, unsupported_alloc_mold_errmsg |
+| Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | 🟡 | With a derived type (`allocate (circle :: s)`); not with an intrinsic type | type_extension, unsupported_typed_alloc_char |
+| DEALLOCATE | F90 | ✅ |  | arrays_allocatable |
+| POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers | pointers, unsupported_strided_ptr, unsupported_poly_ptr_obj |
+| NULLIFY, `NULL()`, ASSOCIATED with one or two arguments | Mixed | ✅ |  | pointers |
+| ALLOCATE of a POINTER | F90 | ✅ |  | pointers, linked_structures |
+| Pointer bounds remapping | F2003 | ❌ |  | unsupported_ptr_remap, unsupported_ptr_lbound |
+| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures, but not to derived-type variables | feature_char_ptr, linked_structures |
+
+## CHARACTER
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
+| Substrings | F77 or earlier | ✅ |  | character_basics |
+| Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ |  | character_basics |
+| Deferred-length CHARACTER arrays | F2003 | 🟡 | Assignment allocates them; ALLOCATE with a type-spec does not work yet | feature_deferred_char_arr2, unsupported_deferred_char_array |
+| Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
+| Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |
+| CHARACTER functions | F77 or earlier | ✅ |  | function_prefixes, character_arrays |
+| String intrinsics | Mixed | ✅ |  | character_basics, feature_string_intrinsics2 |
+| Character codes | Mixed | ✅ |  | feature_char_codes |
+| `LGE`, `LGT`, `LLE`, `LLT` | F77 or earlier | ✅ |  | character_basics |
+
+## Derived types
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Scalar components and default initialization | Mixed | ✅ |  | derived_types |
+| Structure constructors, including keyword components | Mixed | ✅ |  | struct_constructors |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays; not elsewhere | feature_derived_ctor_arr, unsupported_ctor_outside_assign |
+| Array, ALLOCATABLE and POINTER components | Mixed | ✅ |  | allocatable_components, pointers |
+| Recursive derived types (linked lists, trees) | Mixed | ✅ |  | linked_structures, final_recursive |
+| Nested derived-type components | F90 | ✅ |  | derived_types |
+| Components that are arrays of a derived type, fixed or ALLOCATABLE | Mixed | 🟡 | Fixed-size ones; not ALLOCATABLE ones | derived_types, unsupported_comp_array_of_type |
+| Scalar polymorphic ALLOCATABLE components | F2003 | ✅ |  | feature_poly_alloc_comp |
+| Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_comp |
+| Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types | allocatable_components2, unsupported_alloc_char_comp |
+| Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays | derived_types, feature_tbp_array_elem, unsupported_tbp_whole_array |
+| PRIVATE components and access checking | Mixed | 🟡 | PRIVATE and PUBLIC apply to type names, not components | module_access, unsupported_private_comp |
+| Type-bound procedures | F2003 | ✅ | PASS, PASS(arg) and NOPASS | type_bound, type_bound2 |
+| Scalar dynamic binding dispatch | F2003 | ✅ |  | dynamic_dispatch |
+| Generic type-bound procedures, operators and assignment (`generic ::`) | F2003 | ✅ |  | tbp_generic_copies |
+| FINAL procedures | F2003 | ✅ | As gfortran: on DEALLOCATE, on return, at the end of a BLOCK, for INTENT(OUT), on assignment and for function results | final_events, final_components, final_recursive |
+| Defined operators | F90 | ✅ |  | generic_operators |
+| Defined assignment (`interface assignment(=)`) | F90 | ✅ |  | generic_operators |
+| Functions declared with a derived-type prefix (`type(t) function f()`) | F90 | ✅ |  | function_prefixes |
+| Output of a whole derived object (`print *, obj`) | F90 | ✅ |  | struct_array_io |
+| Default input of a scalar derived object | F90 | ✅ |  | feature_default_input_derived |
+| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | SAVE objects; not PARAMETERs or initializers of derived type | module_variables, unsupported_derived_param |
+| Type extension (EXTENDS) | F2003 | ✅ |  | type_extension |
+| TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |  |
+| CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |  |
+| CLASS(*) | F2003 | ✅ |  | unlimited_polymorphic |
+| Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_obj |
+| Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= | dynamic_dispatch, unsupported_alloc_mold_poly |
+| Polymorphic ALLOCATABLE arrays and CLASS(*) ALLOCATABLE objects | F2003; MOLD F2008; assumed rank F2018 | 🟡 | Rank 1 only; not arrays of CLASS(*) | class_arrays, class_arrays2, unsupported_class_rank2 |
+| ABSTRACT types and DEFERRED bindings | F2003 | ✅ |  | abstract_select_type, abstract_empty_parent |
+| Parameterized derived types | F2003 | ❌ |  | unsupported_pdt |
+| Procedure-pointer components | F2003 | 🟡 | PASS (the default) and NOPASS; not PASS(name) | procedure_pointer_components, unsupported_ppc_pass_name |
+
+## Procedures
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Internal and module procedures | F90 | ✅ |  | functions_modules, internal_procedures |
+| External procedures, compiled separately | F77 or earlier | 🟡 | External procedures work, but all files are given to sfort together; there is no separate compilation | external_procedures, three_files |
+| Modules or procedures after the main program in the same file | Mixed | 🟡 | External procedures may come after the main program; modules must come before it | external_procedures, unsupported_module_after_program |
+| Calls without an argument list (`call s`, `subroutine s`) | F77 or earlier | ✅ |  | feature_call_no_args |
+| Named (keyword) arguments | F90 | ✅ |  | subroutines |
+| OPTIONAL and PRESENT | F90 | ✅ |  | optional_args |
+| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only | elemental_subroutines, impure_elemental, unsupported_elemental_rank2 |
+| RECURSIVE | F90 | ✅ | A procedure that calls itself without RECURSIVE is a compile-time error | recursion |
+| Internal procedures with host association | F90 | ✅ |  | internal_procedures, internal_procedures2 |
+| Generic interfaces | F90 | ✅ |  | generic_interfaces |
+| Interface blocks for external procedures | F90 | ✅ |  | external_procedures |
+| Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments | procedure_arguments, implicit_dummy_procedures, unsupported_intrinsic_actual |
+| Procedure pointers | F2003 | 🟡 | Not as function results | procedure_pointers, unsupported_ptr_func |
+| ENTRY statements | F77 or earlier | ❌ |  | unsupported_entry |
+| Statement functions | F77 or earlier | ❌ |  | unsupported_stmt_function |
+
+## Modules
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| USE, ONLY, renaming, PUBLIC and PRIVATE | F90 | ✅ |  | module_access |
+| Separate compilation with `.rmod` interfaces | F90 | ➖ | sfort compiles all the files of a program together |  |
+| Submodules | F2008 | ❌ |  | unsupported_submodule |
+
+## Input and output
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| List-directed output | F77 or earlier | ✅ | Exactly as gfortran lays it out | list_directed |
+| Formatted output: A, I, F, L, X, `/`, `:`, I0, F0.d | Mixed | ✅ |  | formatted_output |
+| E, ES, EN, D and G edit descriptors, including Ew.dEe, G0 and G0.d | Mixed | ✅ |  | formatted_output, feature_format_e |
+| B, O, Z edit descriptors | F90 | ✅ |  | formatted_output |
+| T, TL, TR, SP, SS, S, BN, BZ, kP edit descriptors | F77 or earlier | ✅ |  | formatted_output |
+| Format reversion | F77 or earlier | ✅ |  | formatted_output |
+| DC decimal comma; RU, RD, RZ, RN, RC, RP rounding modes | F2003 | ✅ |  | feature_format_rounding |
+| FORMAT statements | F77 or earlier | ❌ | Give the format as a string | unsupported_format_stmt |
+| Nonadvancing output | F90 | ✅ |  | nonadvancing_x |
+| Nonadvancing input | F90 | ✅ |  | nonadvancing_read, nonadvancing_read2, feature_nonadv_input |
+| Internal WRITE to a CHARACTER variable | Mixed | ✅ |  | character_internal_io |
+| List-directed READ | Mixed | ✅ |  | read_list |
+| Formatted READ | Mixed | ✅ |  | read_formatted |
+| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | Not RECL=, DELIM=, PAD=, BLANK= and other OPEN specifiers | file_io, io_messages, unsupported_open_specs |
+| List-directed WRITE to a file, and WRITE to unit 0 (standard error) | F77 or earlier | ✅ |  | file_io |
+| INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | 🟡 | EXIST=, OPENED=, NUMBER=, NAME=; not ACTION=, FORM= and others | file_io, unsupported_inquire_more |
+| Unformatted stream access | F2003 | ❌ |  | unsupported_stream |
+| Unformatted sequential and direct access | F77 or earlier | ❌ |  | unsupported_unformatted, unsupported_direct |
+| NAMELIST | Mixed | ❌ |  | unsupported_namelist |
+| Defined derived-type I/O | F2003 | ❌ |  | unsupported_dtio |
+
+## Intrinsic procedures
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Elemental math: `SQRT`, `EXP`, `LOG`, `LOG10`, trigonometric and hyperbolic functions | F77 or earlier | ✅ |  | real_ops |
+| Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | ❌ |  | unsupported_inv_hyperbolic |
+| Degree and half-revolution trigonometry (`SIND`, `ACOSD`, `ATAN2D`, `SINPI`, `ATAN2PI`, ...) and `ATAN(Y, X)` | Mixed | 🟡 | `ATAN(Y, X)`; not the degree and half-revolution functions | real_ops, unsupported_degree_trig |
+| `ABS`, `MOD`, `MODULO`, `MIN`, `MAX`, `INT`, `NINT`, `REAL`, `DBLE`, `FLOOR`, `CEILING` | Mixed | ✅ |  | integer_ops, real_ops |
+| `AINT`, `ANINT`, and `INT` with a KIND argument | Mixed | ✅ |  | feature_aint_int_kind |
+| `SIGN`, `DIM`, `DPROD` | F77 or earlier | 🟡 | SIGN; not DIM or DPROD | real_ops, unsupported_sign_dim_dprod |
+| `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ❌ |  | unsupported_erf_gamma |
+| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | ❌ |  | unsupported_bessel |
+| `ERFC_SCALED` | F2008 | ❌ |  | unsupported_erfc_scaled |
+| Specific names (`IABS`, `FLOAT`, `DSQRT`, `AMOD`, `ISIGN`, `MAX0`, ...) | F77 or earlier | 🟡 | `FLOAT`, `SNGL`, `DBLE`, `DCMPLX`, `DIMAG`, `DCONJG`; not most others | complex_numbers, unsupported_specific_names |
+| `OUT_OF_RANGE` | F2023 | ❌ |  | unsupported_out_of_range |
+| Numeric inquiries (`HUGE`, `TINY`, `EPSILON`, `DIGITS`, `PRECISION`, `RANGE`, ...) | F90 | 🟡 | Not MAXEXPONENT or MINEXPONENT | inquiry, unsupported_numeric_inquiry |
+| Floating-point model (`FRACTION`, `EXPONENT`, `SCALE`, `NEAREST`, `SPACING`, ...) | F90 | ❌ |  | unsupported_fp_model |
+| Bit intrinsics (`BTEST`, `IAND`, `IOR`, `IEOR`, `NOT`, `IBSET`, `IBCLR`, `IBITS`, `ISHFT`) | F90 | ❌ |  | unsupported_bits |
+| `ISHFTC` | F90 | ❌ |  | unsupported_ishftc |
+| `BGE`, `BGT`, `BLE`, `BLT` | F2008 | ❌ |  | unsupported_bge |
+| `POPCNT`, `POPPAR`, `LEADZ`, `TRAILZ`, `DSHIFTL`, `DSHIFTR`, `BIT_SIZE` | Mixed | 🟡 | BIT_SIZE only | inquiry, unsupported_popcnt |
+| `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ❌ |  | unsupported_shifts |
+| Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  | unsupported_iany |
+| `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ✅ | With DIM= and MASK= | arrays_intrinsics |
+| Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only | arrays_intrinsics, unsupported_locations |
+| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE | arrays_intrinsics, unsupported_transforms |
+| `MERGE` | F90 | ✅ |  | arrays_intrinsics |
+| `DOT_PRODUCT` | F90 | ✅ |  | arrays_intrinsics |
+| `MATMUL` | F90 | ✅ |  | arrays_intrinsics |
+| `NORM2` | F2008 | ❌ |  | unsupported_norm2 |
+| `STORAGE_SIZE` | F2008 | ❌ |  | unsupported_storage_size |
+| `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  | unsupported_is_contiguous |
+| `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | 🟡 | RANDOM_SEED without arguments | random_array, unsupported_random_seed_args |
+| `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | 🟡 | CPU_TIME and SYSTEM_CLOCK; not DATE_AND_TIME | intrinsic_subroutines, unsupported_date_and_time |
+| `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ❌ |  | unsupported_get_command_argument |
+| `COMMAND_ARGUMENT_COUNT`, `GET_COMMAND`, `EXECUTE_COMMAND_LINE` | Mixed | ❌ |  | unsupported_command_args, unsupported_execute_command_line |
+
+## Parallel features
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| Coarrays | F2008 | ❌ |  | unsupported_coarray |
+| OpenMP and OpenACC directives | N/A | ➖ | Directives are comments, so a program runs serially, as with gfortran without -fopenmp |  |
+
+## sfort
+
+| Feature | Introduced | Status | Notes | Tests |
+|---|---|---|---|---|
+| A program in several source files, given in compilation order or in a list (`@files.txt`) | N/A | ✅ | Messages name the file and line | three_files, manifest_subdir, manifest_error |
+| Native modules (`!$sfort native`), compiled by gfortran and called from sfort | Extension | 🟡 | INTEGER, REAL, COMPLEX and LOGICAL arguments of any kind and rank, OPTIONAL ones, scalar and explicit-shape results; not CHARACTER, derived-type, ALLOCATABLE, POINTER or procedure arguments; not in the REPL | native_module, native_module_ignored, native_across_files, native_unsupported_argument |
+| The REPL | N/A | ✅ | Each line runs as it is entered; values persist | basics, program_units, objects |
+| Run-time checks: undefined values, subscripts out of bounds, shapes that do not conform, unallocated arrays, INTEGER overflow, division by zero | N/A | ✅ | Errors that compiled code would not catch | undefined_read, array_bounds, array_conform, array_unalloc, overflow4, division_by_zero |
