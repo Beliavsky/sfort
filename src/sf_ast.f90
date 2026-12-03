@@ -42,6 +42,8 @@ module sf_ast
                                   DECL_TARGET = 32768, DECL_NOPASS = 65536, DECL_PASS = 131072
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
+    ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
+    integer, parameter, public :: IMPLICIT_NONE_TYPE = 1, IMPLICIT_NONE_EXTERNAL = 2
 
     ! Field use by kind:
     !   N_SELECT_TYPE: name = construct name, a = selector, c = N_NAME of the

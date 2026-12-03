@@ -23,7 +23,17 @@ contains
         end if
         base = nodes(s)%op
         ! EXTERNAL name, without a type: nothing to declare here.
-        if (base == BASE_IMPLICIT .and. iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) return
+        if (base == BASE_IMPLICIT .and. iand(int(nodes(s)%ival), DECL_EXTERNAL) /= 0) then
+            ! It declares an external procedure here (for IMPLICIT NONE (EXTERNAL)).
+            do i = 1, nkids(s)
+                if (is_dummy_or_result(nodes(kid(s, i))%name)) cycle
+                id = find_in_scope(ext_scope, nodes(kid(s, i))%name)
+                if (id > 0) then
+                    if (syms(id)%proc > 0) call declare_external_here(id, .false.)
+                end if
+            end do
+            return
+        end if
         if (base == BASE_IMPLICIT) then
             call implicit_decl(s, base, k)
             if (base == BASE_DERIVED) return

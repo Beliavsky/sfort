@@ -216,7 +216,10 @@ Limits:
 - `implicit none` is the default: every variable must be declared, and the
   error for an undeclared one says so. `--implicit-typing` restores the
   classic rule (I–N integer, otherwise REAL) for scopes without
-  `implicit none`.
+  `implicit none`. `implicit none (type, external)` is also accepted: `()`
+  and `(type)` mean `implicit none`, and with `(external)` an external
+  procedure must be declared (`external`, its type, or an interface block)
+  before it is called; `(external)` alone leaves the typing rule as it was.
 - Scalar `integer`, `integer(8)`, `real`, `real(8)`, `double precision`,
   `complex`, `complex(8)`, `double complex` and `logical` variables, with
   kind selectors given by constant expressions

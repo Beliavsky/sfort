@@ -42,7 +42,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | INCLUDE lines | F90 | ✅ | Nested; looked for beside the including file, then beside the main source file (as gfortran does), then in the current directory; messages name the included file and line | include_lines, include_missing, include_compile_error, include_runtime_error, include_cycle, include_after_error |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected | implicit_typing, implicit_dummy_legacy, unsupported_implicit |
 | `IMPLICIT NONE` | F90 | ✅ | The default: every scope is IMPLICIT NONE unless `--implicit-typing` is given | syntax_forms |
-| `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ❌ |  | unsupported_implicit_none_ext |
+| `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ✅ | `()` and `(TYPE)` mean IMPLICIT NONE; with `(EXTERNAL)` an external procedure must be declared (EXTERNAL, its type, or an interface block) before it is called, as in gfortran | implicit_none_list, implicit_none_external_typed, implicit_none_external_undeclared, implicit_none_empty_list, implicit_none_bad_spec |
 | DIMENSION statement | F77 or earlier | ✅ |  | attribute_statements |
 | CHARACTER literals continued across lines | Mixed | ✅ | Free form | feature_char_continued |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it | no_main_program |

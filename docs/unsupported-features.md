@@ -12,7 +12,6 @@ supported); the notes say what is missing.
 | Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | ❌ |  |
 | Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
-| `IMPLICIT NONE (TYPE, EXTERNAL)` | F2018 | ❌ |  |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |

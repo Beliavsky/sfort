@@ -192,6 +192,9 @@ declaration or interface body naming an external procedure adds a copy of
 its symbol to the declaring scope; a function called without such a copy
 must have the right implicit type, and an interface block (the copy's
 `iface` flag) is required where Fortran requires an explicit interface.
+An `external` statement without a type adds such a copy too. Under
+IMPLICIT NONE (EXTERNAL), a flag of the scope inherited by the scopes inside
+it, calling an external procedure that has no copy in scope is an error.
 
 An explicit-shape or assumed-size dummy array is bound to its actual's
 storage like an assumed-shape one (from an element on, with `OP_BIND_AT`,

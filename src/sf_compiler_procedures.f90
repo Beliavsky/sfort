@@ -201,8 +201,7 @@ contains
                 call import_use(s)
             case (N_IMPLICIT_NONE)
                 if (.not. in_spec) call error('IMPLICIT NONE must come before executable statements')
-                scopes(sc)%implicit_none = .true.
-                scopes(sc)%none_stated = .true.
+                call implicit_none_stmt(s, sc)
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 call declare(s)

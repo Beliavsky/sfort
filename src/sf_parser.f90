@@ -816,10 +816,30 @@ contains
             p = p + 1
             if (.not. is_word(0, 'none')) call error_here('only IMPLICIT NONE is supported')
             p = p + 1
-            if (is_op(0, '(')) call error_here('IMPLICIT NONE with a list, as in IMPLICIT NONE (TYPE, EXTERNAL), '// &
-                                               'is not supported yet')
-            call expect_eos()
             s = new_node(N_IMPLICIT_NONE, line, col)
+            ! ival: IMPLICIT_NONE_TYPE and IMPLICIT_NONE_EXTERNAL bits. Without a
+            ! list, or with an empty one, it is IMPLICIT NONE (TYPE).
+            nodes(s)%ival = IMPLICIT_NONE_TYPE
+            if (is_op(0, '(')) then
+                p = p + 1
+                if (.not. is_op(0, ')')) then
+                    nodes(s)%ival = 0
+                    do
+                        if (is_word(0, 'type')) then
+                            nodes(s)%ival = ior(nodes(s)%ival, int(IMPLICIT_NONE_TYPE, i8))
+                        else if (is_word(0, 'external')) then
+                            nodes(s)%ival = ior(nodes(s)%ival, int(IMPLICIT_NONE_EXTERNAL, i8))
+                        else
+                            call error_here('expected TYPE or EXTERNAL in IMPLICIT NONE (...)'//found())
+                        end if
+                        p = p + 1
+                        if (.not. is_op(0, ',')) exit
+                        p = p + 1
+                    end do
+                end if
+                call expect_op(')')
+            end if
+            call expect_eos()
         case ('integer', 'real', 'logical', 'double', 'doubleprecision', 'character', 'complex', 'doublecomplex')
             s = parse_declaration()
         case ('type')

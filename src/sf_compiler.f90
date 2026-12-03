@@ -304,6 +304,9 @@ module sf_compiler
         logical :: implicit_none = .false.
         ! Whether the source says IMPLICIT NONE (rather than sfort's default).
         logical :: none_stated = .false.
+        ! IMPLICIT NONE (EXTERNAL): an external procedure must be declared
+        ! (EXTERNAL, a type declaration or an interface) before it is called.
+        logical :: external_none = .false.
     end type scope_t
 
     ! Enclosing DO constructs, for EXIT and CYCLE.
@@ -522,6 +525,10 @@ module sf_compiler
         module subroutine mark_recursive_cycles(root)
             integer, intent(in) :: root
         end subroutine mark_recursive_cycles
+
+        module subroutine implicit_none_stmt(s, sc)
+            integer, intent(in) :: s, sc
+        end subroutine implicit_none_stmt
 
         module subroutine repl_storage(names, isarr, banks, ids, kinds)
             type(string_t), allocatable, intent(out) :: names(:)

@@ -150,7 +150,8 @@ To do:
 - ALLOCATABLE dummy arguments and MOVE_ALLOC; ALLOCATABLE and deferred-length
   CHARACTER components; type-bound procedures with CLASS(t) dummies.
 
-- IMPLICIT NONE by default, with `--implicit-typing` to allow implicit typing.
+- IMPLICIT NONE by default, with `--implicit-typing` to allow implicit typing;
+  IMPLICIT NONE (TYPE, EXTERNAL).
 
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 

@@ -914,6 +914,10 @@ contains
         character(:), allocatable :: why
         id = lookup(nodes(n)%name)
         if (id == 0) return
+        ! IMPLICIT NONE (EXTERNAL): only the external scope declares it.
+        if (scopes(cur_scope)%external_none .and. syms(id)%scope == ext_scope .and. syms(id)%proc == pid) &
+            call error_at(n, kind_word(pid)//' "'//procs(pid)%name//'" is not explicitly declared; IMPLICIT '// &
+                          'NONE (EXTERNAL) requires an EXTERNAL statement or attribute, or an interface block')
         if (syms(id)%iface .or. procs(pid)%scope /= ext_scope) return
         if (syms(id)%proc /= pid) return
         why = ''

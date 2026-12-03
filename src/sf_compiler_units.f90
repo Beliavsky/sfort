@@ -162,6 +162,7 @@ contains
         if (parent > 0) then
             scopes(sc)%implicit_none = scopes(parent)%implicit_none
             scopes(sc)%none_stated = scopes(parent)%none_stated
+            scopes(sc)%external_none = scopes(parent)%external_none
         end if
     end function push_scope
 
@@ -186,8 +187,7 @@ contains
                 call import_use(s)
             case (N_IMPLICIT_NONE)
                 if (.not. in_spec .or. seen_decl) call error('IMPLICIT NONE must come before other declarations')
-                scopes(cur_scope)%implicit_none = .true.
-                scopes(cur_scope)%none_stated = .true.
+                call implicit_none_stmt(s, cur_scope)
                 seen_decl = .true.
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
@@ -331,8 +331,7 @@ contains
                 end if
             case (N_IMPLICIT_NONE)
                 if (seen_decl) call error('IMPLICIT NONE must come before other declarations')
-                scopes(sc)%implicit_none = .true.
-                scopes(sc)%none_stated = .true.
+                call implicit_none_stmt(s, sc)
                 seen_decl = .true.
             case (N_TYPEDEF)
                 seen_decl = .true.
@@ -1033,8 +1032,7 @@ contains
             s = kid(f, k)
             select case (nodes(s)%kind)
             case (N_IMPLICIT_NONE)
-                scopes(sc)%implicit_none = .true.
-                scopes(sc)%none_stated = .true.
+                call implicit_none_stmt(s, sc)
             case (N_USE); call import_use(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
@@ -2263,6 +2261,16 @@ contains
     ! syntax tree, generously: a name, a component name or an operator may
     ! refer to every procedure, generic or binding of that name. (An ELEMENTAL
     ! procedure cannot be RECURSIVE; a cycle through one is still reported.)
+    ! IMPLICIT NONE statement s in scope sc: (TYPE), (EXTERNAL) or both.
+    module subroutine implicit_none_stmt(s, sc)
+        integer, intent(in) :: s, sc
+        if (iand(int(nodes(s)%ival), IMPLICIT_NONE_TYPE) /= 0) then
+            scopes(sc)%implicit_none = .true.
+            scopes(sc)%none_stated = .true.
+        end if
+        if (iand(int(nodes(s)%ival), IMPLICIT_NONE_EXTERNAL) /= 0) scopes(sc)%external_none = .true.
+    end subroutine implicit_none_stmt
+
     module subroutine mark_recursive_cycles(root)
         integer, intent(in) :: root
         ! The graph: vertices 1..np are procedures, then names; adjacency lists.
