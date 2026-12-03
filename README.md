@@ -682,10 +682,12 @@ one may not.
 
 - `value` dummy arguments (`integer, value :: n`, or a `value :: n`
   statement): the procedure gets a copy that it may change, and the actual
-  argument may be any expression. Scalars of intrinsic type (CHARACTER of a
-  constant length, as gfortran requires) and of derived types with scalar
-  components; also OPTIONAL, and in PURE and ELEMENTAL procedures. Not yet:
-  VALUE arrays.
+  argument may be any expression. Scalars and arrays (explicit-shape or
+  assumed-shape, not assumed-size) of intrinsic type (CHARACTER of a
+  constant length, as gfortran requires) and of derived types without
+  ALLOCATABLE or POINTER components; also OPTIONAL, and in PURE and
+  ELEMENTAL procedures. VALUE arrays are Fortran 2008, which gfortran does
+  not accept; ifx does.
 - `optional` arguments and `present`, also for ALLOCATABLE arrays, derived
   types and the arguments of ELEMENTAL procedures. An absent argument can be
   passed on to another procedure's optional argument; using it otherwise is

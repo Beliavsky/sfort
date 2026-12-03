@@ -1101,16 +1101,23 @@ contains
                         call error('VALUE argument "'//nm//'" cannot be INTENT(OUT) or INTENT(INOUT)')
                     if (iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) /= 0) &
                         call error('VALUE argument "'//nm//'" cannot be ALLOCATABLE or a POINTER')
-                    if (shape /= 0) call error('VALUE arrays, such as "'//nm//'", are not supported yet')
+                    if (shape /= 0) then
+                        do dm = 1, nkids(shape)
+                            if (nodes(kid(shape, dm))%kind == N_RANGE) then
+                                if (nodes(kid(shape, dm))%ival == 1) &
+                                    call error('VALUE argument "'//nm//'" cannot be an assumed-size array')
+                            end if
+                        end do
+                    end if
                     if (ty == TY_STR .and. iand(attrs, DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &
                         call error('CHARACTER VALUE argument "'//nm//'" must have a constant length')
                     if (sdt /= 0) then
                         do dm = 1, dtypes(sdt)%nleaf
-                            if (dtypes(sdt)%leaves(dm)%rank > 0 .or. dtypes(sdt)%leaves(dm)%alloc .or. &
+                            if (dtypes(sdt)%leaves(dm)%alloc .or. &
                                 dtypes(sdt)%leaves(dm)%pointer .or. dtypes(sdt)%leaves(dm)%deferred .or. &
                                 dtypes(sdt)%leaves(dm)%ptr_dt /= 0) &
                                 call error('VALUE arguments of '//dt_name(sdt)//' are not supported yet, since it '// &
-                                           'has array, ALLOCATABLE or POINTER components')
+                                           'has ALLOCATABLE or POINTER components')
                         end do
                     end if
                     if (.not. allocated(procs(pid)%value_names)) allocate (procs(pid)%value_names(0))

@@ -31,6 +31,12 @@ contains
             ty = procs(pid)%dty(i)
             if (procs(pid)%drank(i) == 0) then
                 id = add_symbol(procs(pid)%dname(i)%s, ty, procs(pid)%dstore(i), .false.)
+            else if (is_value_dummy(pid, procs(pid)%dname(i)%s) .and. procs(pid)%dproc(i) == 0) then
+                ! A VALUE array: bound under a hidden name; the procedure works
+                ! on a copy (below).
+                id = add_symbol(procs(pid)%dname(i)%s//'$v', ty, 0, .false.)
+                syms(id)%rank = procs(pid)%drank(i)
+                syms(id)%arr = procs(pid)%dstore(i)
             else
                 id = add_symbol(procs(pid)%dname(i)%s, ty, 0, .false.)
                 syms(id)%rank = procs(pid)%drank(i)
@@ -100,6 +106,12 @@ contains
         ! which may use the other arguments.
         do i = 1, procs(pid)%nd
             if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
+        end do
+        ! VALUE arrays: a local copy of each, under the dummy's name.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
+            if (.not. is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
+            call value_array_copy(i)
         end do
         ! Derived-type dummies: a symbol for the structure, whose leaves are above.
         do i = 1, procs(pid)%ono
@@ -242,6 +254,37 @@ contains
         cur_proc = 0
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
+    contains
+        ! Dummy i: a local ALLOCATABLE array named as the dummy, assigned the
+        ! actual argument's values (when present).
+        subroutine value_array_copy(i)
+            integer, intent(in) :: i
+            integer :: d, arr, lid, hid, t, v, jf
+            d = procs(pid)%dstore(i)
+            arr = new_array(procs(pid)%dname(i)%s, procs(pid)%drank(i))
+            prog%arrays(arr)%bank = prog%arrays(d)%bank
+            prog%arrays(arr)%kind = prog%arrays(d)%kind
+            prog%arrays(arr)%clen = prog%arrays(d)%clen
+            prog%arrays(arr)%is_allocatable = .true.
+            call emit_afree(arr)
+            lid = add_symbol(procs(pid)%dname(i)%s, procs(pid)%dty(i), 0, .false.)
+            syms(lid)%rank = procs(pid)%drank(i)
+            syms(lid)%arr = arr
+            syms(lid)%is_alloc = .true.
+            syms(lid)%pres = procs(pid)%dpres(i)
+            hid = lookup(procs(pid)%dname(i)%s//'$v')
+            jf = 0
+            if (procs(pid)%dopt(i)) jf = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+            t = new_node(N_NAME, at_line, at_col)
+            nodes(t)%name = syms(lid)%name
+            v = new_node(N_NAME, at_line, at_col)
+            nodes(v)%name = syms(hid)%name
+            call emit_assignment(t, v)
+            if (jf /= 0) call patch_target(jf, prog%nc + 1)
+            ! Not ALLOCATABLE to the program: its shape is fixed.
+            syms(lid)%is_alloc = .false.
+        end subroutine value_array_copy
+
     end subroutine compile_function
 
     module recursive subroutine emit_rebound(arr, shape)

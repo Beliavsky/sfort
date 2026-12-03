@@ -226,7 +226,11 @@ leaves it as the returning activation left it: all activations share it.
 A VALUE dummy is INTENT(IN) to its callers, which already copy a scalar
 argument into the procedure's own storage; only its symbol in the procedure's
 body drops the INTENT(IN) flag, so the procedure may change its copy. The
-procedure keeps the names of its VALUE dummies for this.
+procedure keeps the names of its VALUE dummies for this. An array argument
+shares the actual's storage, so a VALUE array is bound under a hidden name
+(`v$v`), and `v` is a local ALLOCATABLE array assigned from it on entry
+(when present, if OPTIONAL), after explicit-shape bounds are applied; to the
+program it is not ALLOCATABLE.
 
 Subroutines use the same storage and calls. For an INTENT(OUT) or
 INTENT(INOUT) argument the actual must be a variable. A scalar variable or

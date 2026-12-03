@@ -15,7 +15,6 @@ supported); the notes say what is missing.
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |
-| VALUE attribute | F2003 | 🟡 | Scalar dummies of intrinsic type (CHARACTER of constant length) and of derived types with scalar components, as an attribute or a VALUE statement, also OPTIONAL and in PURE and ELEMENTAL procedures; not VALUE arrays |
 | CONTIGUOUS attribute | F2008 | ❌ |  |
 | VOLATILE attribute | F2003 | ❌ |  |
 | COMMON blocks | F77 or earlier | ❌ |  |

@@ -57,7 +57,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type | initializers, derived_initial_values, feature_derived_init_save, dt_initial_array |
 | SAVE | F77 or earlier | ✅ | In a recursive procedure, a SAVE variable is shared by all activations | module_variables, external_procedures, recursive_save |
-| VALUE attribute | F2003 | 🟡 | Scalar dummies of intrinsic type (CHARACTER of constant length) and of derived types with scalar components, as an attribute or a VALUE statement, also OPTIONAL and in PURE and ELEMENTAL procedures; not VALUE arrays | value_dummies, value_len_star, value_intent_out, value_not_dummy, value_array |
+| VALUE attribute | F2003; arrays F2008 | ✅ | Scalars and arrays (not assumed-size) of intrinsic type (CHARACTER of constant length) and of derived types without ALLOCATABLE or POINTER components, as an attribute or a VALUE statement, also OPTIONAL and in PURE and ELEMENTAL procedures. gfortran does not accept VALUE arrays; their test was checked with ifx | value_dummies, value_arrays, value_len_star, value_intent_out, value_not_dummy, value_array |
 | PROTECTED attribute | F2003 | ✅ |  | module_variables |
 | CONTIGUOUS attribute | F2008 | ❌ |  | unsupported_contiguous |
 | VOLATILE attribute | F2003 | ❌ |  | unsupported_volatile |

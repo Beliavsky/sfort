@@ -4,9 +4,10 @@
 tests/programs/*.f90  Valid programs. gfortran is the oracle: sfort's standard
                       output and exit status must match the gfortran-compiled
                       program exactly (line endings are normalized to LF).
-                      Where older gfortran versions get a test wrong, name.out
-                      holds the correct output (from a newer gfortran), and
-                      sfort must print it and exit with status 0.
+                      Where older gfortran versions get a test wrong, or
+                      gfortran cannot compile it (a feature it lacks, checked
+                      with another compiler), name.out holds the correct
+                      output, and sfort must print it and exit with status 0.
 tests/errors/*.f90    Programs sfort must reject or stop with an error. Each file
                       states its expectations in comments:
                           ! EXPECT-EXIT: 2
