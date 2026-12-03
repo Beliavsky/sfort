@@ -1095,6 +1095,30 @@ contains
                     procs(pid)%dty(j) = TY_I8
                     cycle
                 end if
+                if (j > 0 .and. iand(attrs, DECL_VALUE) /= 0) then
+                    ! VALUE: the procedure gets a copy; to callers it is INTENT(IN).
+                    if (iand(attrs, DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
+                        call error('VALUE argument "'//nm//'" cannot be INTENT(OUT) or INTENT(INOUT)')
+                    if (iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) /= 0) &
+                        call error('VALUE argument "'//nm//'" cannot be ALLOCATABLE or a POINTER')
+                    if (shape /= 0) call error('VALUE arrays, such as "'//nm//'", are not supported yet')
+                    if (ty == TY_STR .and. iand(attrs, DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &
+                        call error('CHARACTER VALUE argument "'//nm//'" must have a constant length')
+                    if (sdt /= 0) then
+                        do dm = 1, dtypes(sdt)%nleaf
+                            if (dtypes(sdt)%leaves(dm)%rank > 0 .or. dtypes(sdt)%leaves(dm)%alloc .or. &
+                                dtypes(sdt)%leaves(dm)%pointer .or. dtypes(sdt)%leaves(dm)%deferred .or. &
+                                dtypes(sdt)%leaves(dm)%ptr_dt /= 0) &
+                                call error('VALUE arguments of '//dt_name(sdt)//' are not supported yet, since it '// &
+                                           'has array, ALLOCATABLE or POINTER components')
+                        end do
+                    end if
+                    if (.not. allocated(procs(pid)%value_names)) allocate (procs(pid)%value_names(0))
+                    procs(pid)%value_names = [procs(pid)%value_names, name_t(nm)]
+                    attrs = ior(attrs, DECL_INTENT_IN)
+                else if (j == 0 .and. iand(attrs, DECL_VALUE) /= 0) then
+                    call error('"'//nm//'" is not a dummy argument, so it cannot have the VALUE attribute')
+                end if
                 if (j > 0) then
                     if (iand(attrs, DECL_INTENT_IN) /= 0) then
                         procs(pid)%dintent(j) = INTENT_IN
@@ -2261,6 +2285,23 @@ contains
     ! syntax tree, generously: a name, a component name or an operator may
     ! refer to every procedure, generic or binding of that name. (An ELEMENTAL
     ! procedure cannot be RECURSIVE; a cycle through one is still reported.)
+    ! Whether dummy name (or a leaf of it, name%...) of procedure pid has the
+    ! VALUE attribute.
+    module logical function is_value_dummy(pid, name) result(yes)
+        integer, intent(in) :: pid
+        character(*), intent(in) :: name
+        integer :: i, k
+        character(:), allocatable :: base
+        yes = .false.
+        if (.not. allocated(procs(pid)%value_names)) return
+        k = index(name, '%')
+        base = name
+        if (k > 0) base = name(1:k - 1)
+        do i = 1, size(procs(pid)%value_names)
+            if (procs(pid)%value_names(i)%s == base) yes = .true.
+        end do
+    end function is_value_dummy
+
     ! IMPLICIT NONE statement s in scope sc: (TYPE), (EXTERNAL) or both.
     module subroutine implicit_none_stmt(s, sc)
         integer, intent(in) :: s, sc

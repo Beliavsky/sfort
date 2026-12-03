@@ -36,7 +36,8 @@ contains
                 syms(id)%rank = procs(pid)%drank(i)
                 syms(id)%arr = procs(pid)%dstore(i)
             end if
-            syms(id)%intent_in = procs(pid)%dintent(i) == INTENT_IN
+            syms(id)%intent_in = procs(pid)%dintent(i) == INTENT_IN .and. &
+                                 .not. is_value_dummy(pid, procs(pid)%dname(i)%s)
             syms(id)%pres = procs(pid)%dpres(i)
             syms(id)%is_alloc = procs(pid)%dalloc(i)
             syms(id)%cdeferred = procs(pid)%ddefer(i)
@@ -106,7 +107,8 @@ contains
             id = add_symbol(procs(pid)%oname(i)%s, TY_DT, 0, .false.)
             syms(id)%dt = procs(pid)%odt(i)
             syms(id)%rank = procs(pid)%orank(i)
-            syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN
+            syms(id)%intent_in = procs(pid)%ointent(i) == INTENT_IN .and. &
+                                 .not. is_value_dummy(pid, procs(pid)%oname(i)%s)
             ! An OPTIONAL structure is present when its leaves are.
             syms(id)%pres = procs(pid)%dpres(procs(pid)%ofirst(i))
             syms(id)%is_alloc = procs(pid)%orank(i) > 0 .and. procs(pid)%dalloc(procs(pid)%ofirst(i))

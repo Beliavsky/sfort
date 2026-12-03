@@ -944,7 +944,7 @@ contains
         case ('open', 'close', 'inquire', 'rewind', 'backspace', 'endfile', 'flush')
             s = parse_io_control(kw)
         case ('dimension', 'allocatable', 'parameter', 'save', 'intrinsic', 'target', 'optional', 'intent', &
-              'external', 'pointer')
+              'external', 'pointer', 'value')
             s = parse_attr_stmt(kw)
         case ('data')
             s = parse_data()
@@ -1660,6 +1660,8 @@ contains
                     nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
                 case ('optional')
                     nodes(k)%ival = ior(nodes(k)%ival, int(DECL_OPTIONAL, i8))
+                case ('value')
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VALUE, i8))
                 case ('intent')
                     if (iand(nodes(k)%ival, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) &
                         call die(nodes(e)%line, nodes(e)%col, 'the INTENT of "'//nodes(e)%name//'" is given twice', &
@@ -1885,6 +1887,8 @@ contains
                 attrs = ior(attrs, DECL_PROTECTED)
             case ('save')
                 attrs = ior(attrs, DECL_SAVE)
+            case ('value')
+                attrs = ior(attrs, DECL_VALUE)
             case ('intent')
                 call expect_op('(')
                 if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &

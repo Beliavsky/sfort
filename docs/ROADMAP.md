@@ -153,6 +153,8 @@ To do:
 - IMPLICIT NONE by default, with `--implicit-typing` to allow implicit typing;
   IMPLICIT NONE (TYPE, EXTERNAL).
 
+- The VALUE attribute for scalar dummy arguments.
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

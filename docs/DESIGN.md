@@ -223,6 +223,11 @@ and pay nothing for this. A SAVE variable (or one with an initial value) of a
 recursive procedure is in its frame's `keep` list, so restoring a frame
 leaves it as the returning activation left it: all activations share it.
 
+A VALUE dummy is INTENT(IN) to its callers, which already copy a scalar
+argument into the procedure's own storage; only its symbol in the procedure's
+body drops the INTENT(IN) flag, so the procedure may change its copy. The
+procedure keeps the names of its VALUE dummies for this.
+
 Subroutines use the same storage and calls. For an INTENT(OUT) or
 INTENT(INOUT) argument the actual must be a variable. A scalar variable or
 array element is copied into the dummy (for INOUT) and back after the call,

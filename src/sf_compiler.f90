@@ -133,6 +133,9 @@ module sf_compiler
         ! and the first expanded dummy of each.
         integer :: ono = 0
         type(name_t), allocatable :: oname(:)
+        ! Dummies with the VALUE attribute, as declared: INTENT(IN) to callers
+        ! (each gets a copy), but the procedure may change its copy.
+        type(name_t), allocatable :: value_names(:)
         integer, allocatable :: odt(:), orank(:), ointent(:), ofirst(:)
         ! A derived-type result: its type and the storage of its leaves.
         integer :: rdt = 0
@@ -525,6 +528,11 @@ module sf_compiler
         module subroutine mark_recursive_cycles(root)
             integer, intent(in) :: root
         end subroutine mark_recursive_cycles
+
+        module logical function is_value_dummy(pid, name) result(yes)
+            integer, intent(in) :: pid
+            character(*), intent(in) :: name
+        end function is_value_dummy
 
         module subroutine implicit_none_stmt(s, sc)
             integer, intent(in) :: s, sc
