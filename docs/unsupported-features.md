@@ -67,7 +67,7 @@ supported); the notes say what is missing.
 | Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | 🟡 | With a derived type (`allocate (circle :: s)`); not with an intrinsic type |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers |
 | Pointer bounds remapping | F2003 | ❌ |  |
-| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures, but not to derived-type variables |
+| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables |
 
 ## CHARACTER
 

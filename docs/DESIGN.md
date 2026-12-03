@@ -343,6 +343,17 @@ leaf. Canonicalization turns `p` into the heap element `$heap(p$h)`, so
 machinery for arrays of structures compiles; pointer assignment,
 ALLOCATE, NULLIFY and ASSOCIATED work on the handles.
 
+An array of pointers to a derived type, `type(t), pointer :: p(:)`, is
+instead a structure whose leaves are array pointers: `p%c` is a POINTER
+array of the component's rank plus `p`'s. `p => x` (an array of structures,
+a section of one, or a window into an ALLOCATABLE component of derived
+type) associates each leaf of `p` with the same leaf of `x`, so `p(i)%c`,
+`p%c`, `size(p)` and passing `p` work as for any array of structures, and
+changes through `p` reach `x`. A window shares its box's storage, so `p`
+still points there after the statement that bound the window ends. The
+TARGET attribute is checked on the structure, not its leaves; NULLIFY
+nullifies every leaf, and ASSOCIATED looks at the first.
+
 ## Type extension and polymorphism
 
 An extended type's first component is its parent (named like the parent

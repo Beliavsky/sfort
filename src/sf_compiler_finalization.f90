@@ -801,6 +801,112 @@ contains
         end do
     end subroutine declare_any
 
+    ! TYPE(t), POINTER :: name(:, ...): the structure's symbol, whose leaves
+    ! are POINTER arrays of rank (component rank) + (declared rank); p => x
+    ! associates each with the same leaf of x.
+    module subroutine declare_ptr_struct_array(e, name, dt, shape)
+        integer, intent(in) :: e, dt, shape
+        character(*), intent(in) :: name
+        integer :: r, dm, spec, m, arr, id, pc
+        r = nkids(shape)
+        do dm = 1, r
+            spec = kid(shape, dm)
+            if (nodes(spec)%kind /= N_RANGE .or. nodes(spec)%a /= 0 .or. nodes(spec)%b /= 0 .or. &
+                nodes(spec)%ival /= 0) &
+                call error_at(e, 'POINTER array "'//name//'" must have a deferred shape, such as (:)')
+        end do
+        if (nodes(e)%a /= 0 .and. nodes(e)%ival /= 1) call error_at(e, 'a pointer is initialized with "=> null()"')
+        do m = 1, dtypes(dt)%nleaf
+            associate (lf => dtypes(dt)%leaves(m))
+                if (lf%alloc .or. lf%pointer .or. lf%ragged .or. lf%deferred .or. lf%ptr_dt > 0) &
+                    call error_at(e, 'arrays of pointers to '//dt_name(dt)//' are not supported yet, since it has '// &
+                                  'ALLOCATABLE or POINTER components')
+                if (lf%rank + r > MAX_RANK) call error_at(e, '"'//name//'" would have more than 15 dimensions')
+                arr = new_array(name//'%'//lf%path, lf%rank + r)
+                call set_array_type(arr, lf%ty)
+                if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
+                prog%arrays(arr)%is_pointer = .true.
+                if (.not. static_decl) pc = emit(OP_PNULLIFY, 0, arr, 0, 0, 0, at_line, at_col)
+                id = add_symbol(name//'%'//lf%path, lf%ty, 0, .false.)
+                syms(id)%rank = lf%rank + r
+                syms(id)%arr = arr
+                syms(id)%is_pointer = .true.
+            end associate
+        end do
+        id = add_symbol(name, TY_DT, 0, .false.)
+        syms(id)%dt = dt
+        syms(id)%rank = r
+        syms(id)%ptr_leaves = .true.
+        syms(id)%is_pointer = .true.
+    end subroutine declare_ptr_struct_array
+
+    ! For an array of pointers to a derived type t: t => v (what = 1),
+    ! NULLIFY (t) (what = 2). Returns .false. when t is not one.
+    module recursive logical function ptr_struct_op(t, v, what) result(done)
+        integer, intent(in) :: t, v, what
+        integer :: id, m, tl, pc, dt, lid
+        type(sref_t) :: sr
+        logical :: found, nullify
+        done = .false.
+        if (nodes(t)%kind /= N_NAME) return
+        id = lookup(nodes(t)%name)
+        if (id == 0) return
+        if (.not. syms(id)%ptr_leaves) return
+        done = .true.
+        dt = syms(id)%dt
+        if (syms(id)%intent_in) call error('cannot change the association of INTENT(IN) pointer "'// &
+                                           syms(id)%name//'"')
+        nullify = what == 2
+        if (.not. nullify) nullify = nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null'
+        if (nullify) then
+            do m = 1, dtypes(dt)%nleaf
+                lid = lookup(syms(id)%name//'%'//dtypes(dt)%leaves(m)%path)
+                pc = emit(OP_PNULLIFY, 0, syms(lid)%arr, 0, 0, 0, at_line, at_col)
+            end do
+            return
+        end if
+        call locate(v)
+        if (nodes(v)%kind /= N_NAME .and. nodes(v)%kind /= N_CALL .and. nodes(v)%kind /= N_COMPONENT) &
+            call error('the target of => must be a variable, a pointer or null()')
+        call resolve(v, sr, found)
+        if (.not. found .or. sr%dt == 0) call error('the target of "'//syms(id)%name//'" must be a '//dt_name(dt))
+        if (sr%dt /= dt) call error('pointer "'//syms(id)%name//'" is '//dt_name(dt)//', but its target is '// &
+                                    dt_name(sr%dt))
+        if (struct_rank(sr) /= syms(id)%rank) &
+            call error('pointer "'//syms(id)%name//'" and its target differ in rank')
+        call check_struct_target(v)
+        do m = 1, dtypes(dt)%nleaf
+            tl = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+            nodes(tl)%name = syms(id)%name//'%'//dtypes(dt)%leaves(m)%path
+            leaf_ptr_assign = .true.
+            call gen_ptr_assign(tl, leaf_node(sr, m))
+            leaf_ptr_assign = .false.
+        end do
+    contains
+        ! The variable at the base of the target must be a TARGET, a pointer
+        ! or a dummy argument.
+        subroutine check_struct_target(x)
+            integer, intent(in) :: x
+            integer :: b, bid, k
+            b = x
+            do while (nodes(b)%kind == N_COMPONENT)
+                b = nodes(b)%a
+            end do
+            bid = lookup(nodes(b)%name)
+            if (bid == 0) return
+            ! (A hidden window into an ALLOCATABLE component, already checked
+            ! when its statement was canonicalized.)
+            if (syms(bid)%name(1:1) == '$') return
+            if (cur_proc > 0) then
+                ! (A dummy argument of derived type, as declared.)
+                if (any([(procs(cur_proc)%oname(k)%s == syms(bid)%name, k = 1, procs(cur_proc)%ono)])) return
+            end if
+            if (.not. (syms(bid)%is_pointer .or. syms(bid)%is_target .or. syms(bid)%intent_in .or. &
+                       is_dummy_symbol(bid))) &
+                call error('"'//syms(bid)%name//'" needs the TARGET attribute to be the target of a pointer')
+        end subroutine check_struct_target
+    end function ptr_struct_op
+
     ! TYPE(t), POINTER variable: its handle, an INTEGER (0 when null).
     module subroutine declare_dtptr(e, name, dt)
         integer, intent(in) :: e, dt
@@ -1439,6 +1545,17 @@ contains
                     nodes(nodes(e)%a)%name = 'null'
                     nodes(e)%ival = 1
                     static_decl = .true.
+                end if
+                if (iand(attrs, DECL_POINTER) /= 0 .and. iand(attrs, DECL_CLASS) == 0 .and. &
+                    (nodes(e)%b /= 0 .or. nodes(s)%b /= 0)) then
+                    ! TYPE(t), POINTER :: p(:): a POINTER array for each leaf.
+                    if (nodes(e)%b /= 0) then
+                        call declare_ptr_struct_array(e, nodes(e)%name, dt, nodes(e)%b)
+                    else
+                        call declare_ptr_struct_array(e, nodes(e)%name, dt, nodes(s)%b)
+                    end if
+                    call set_access(nodes(e)%name, attrs)
+                    cycle
                 end if
                 call declare_dtptr(e, nodes(e)%name, dt)
                 id = lookup(nodes(e)%name)

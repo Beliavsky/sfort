@@ -150,7 +150,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | NULLIFY, `NULL()`, ASSOCIATED with one or two arguments | Mixed | ✅ |  | pointers |
 | ALLOCATE of a POINTER | F90 | ✅ |  | pointers, linked_structures |
 | Pointer bounds remapping | F2003 | ❌ |  | unsupported_ptr_remap, unsupported_ptr_lbound |
-| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures, but not to derived-type variables | feature_char_ptr, linked_structures |
+| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables | feature_char_ptr, linked_structures, pointer_struct_array, dtptr_array |
 
 ## CHARACTER
 

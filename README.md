@@ -471,10 +471,15 @@ sections of arrays of structures.
   targets must agree in type and rank. Using a disassociated pointer is
   reported at run time.
 
+- Arrays of pointers to derived types, `type(quote), pointer :: p(:)`,
+  pointing to an array of structures, a contiguous section (`p =>
+  x(i1:i2)`) or an ALLOCATABLE component (`p => v%dd(i)%xx`); `p(i)%c`,
+  `p%c`, `size(p)`, passing `p` as an argument, `associated(p)` and
+  `nullify(p)`. Not yet for types with ALLOCATABLE or POINTER components.
+
 Not yet: pointers to non-contiguous sections (with strides), bounds
-remapping (`p(1:n) => t`), pointer function results, pointers to
-derived-type variables (only to objects allocated through pointers), arrays
-of pointers to derived types. DEALLOCATE of an object
+remapping (`p(1:n) => t`), pointer function results, scalar pointers to
+derived-type variables (only to objects allocated through pointers). DEALLOCATE of an object
 of derived type does not free its memory.
 
 ### Input

@@ -14,6 +14,7 @@ contains
         character(:), allocatable :: name
         if (nodes(s)%op == BASE_DERIVED) then
             call declare_dt(s)
+            call mark_targets()
             return
         end if
         if (nodes(s)%op == BASE_PROCEDURE) then
@@ -129,12 +130,17 @@ contains
             call set_access(name, int(nodes(s)%ival))
             call set_protected(name, int(nodes(s)%ival))
         end do
-        if (iand(int(nodes(s)%ival), DECL_TARGET) /= 0) then
-            do i = 1, nkids(s)
-                id = find_in_scope(cur_scope, nodes(kid(s, i))%name)
-                if (id > 0) syms(id)%is_target = .true.
-            end do
-        end if
+        call mark_targets()
+    contains
+        subroutine mark_targets()
+            integer :: j, t
+            if (iand(int(nodes(s)%ival), DECL_TARGET) /= 0) then
+                do j = 1, nkids(s)
+                    t = find_in_scope(cur_scope, nodes(kid(s, j))%name)
+                    if (t > 0) syms(t)%is_target = .true.
+                end do
+            end if
+        end subroutine mark_targets
     end subroutine declare
 
     ! The CHARACTER length of declaration s, into decl_clen and friends. A
@@ -881,6 +887,7 @@ contains
                 end if
             end if
         end if
+        if (ptr_struct_op(t, v, 1)) return
         hd = dt_handle(t, hdt)
         if (hd /= 0) then
             call gen_dt_ptr_assign(hd, hdt, v)
@@ -907,7 +914,7 @@ contains
         if (syms(vid)%ty /= syms(id)%ty) call error('pointer "'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &
                                                     ', but its target is '//type_name(syms(vid)%ty))
         if (.not. (syms(vid)%is_pointer .or. syms(vid)%is_target .or. syms(vid)%intent_in .or. &
-                   is_dummy_symbol(vid))) &
+                   is_dummy_symbol(vid) .or. leaf_ptr_assign)) &
             call error('"'//syms(vid)%name//'" needs the TARGET attribute to be the target of a pointer')
         if (syms(vid)%is_pointer .and. (nodes(v)%kind == N_NAME .or. nodes(v)%ival == -1)) then
             if (syms(vid)%ptr_scalar .neqv. syms(id)%ptr_scalar .or. syms(vid)%rank /= syms(id)%rank) &
@@ -958,6 +965,7 @@ contains
         integer :: i, id, pc, h, hdt, z
         do i = 1, nkids(s)
             call locate(kid(s, i))
+            if (ptr_struct_op(kid(s, i), 0, 2)) cycle
             h = dt_handle(kid(s, i), hdt)
             if (nodes(kid(s, i))%kind == N_NAME .or. nodes(kid(s, i))%kind == N_CALL) then
                 id = lookup(nodes(kid(s, i))%name)
@@ -992,6 +1000,36 @@ contains
         if (nkids(n) < 1 .or. nkids(n) > 2) call error_at(n, 'ASSOCIATED requires 1 or 2 arguments')
         p = kid(n, 1)
         if (nodes(p)%kind == N_KWARG) p = nodes(p)%a
+        if (nodes(p)%kind == N_NAME) then
+            id = lookup(nodes(p)%name)
+            if (id > 0) then
+                if (syms(id)%ptr_leaves) then
+                    ! An array of pointers to a derived type: by its first leaf.
+                    block
+                        type(sref_t) :: sr
+                        logical :: found
+                        integer :: q, a1
+                        q = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                        nodes(q)%name = 'associated'
+                        a1 = new_node(N_NAME, nodes(p)%line, nodes(p)%col)
+                        nodes(a1)%name = syms(id)%name//'%'//dtypes(syms(id)%dt)%leaves(1)%path
+                        call add_kid(q, a1)
+                        if (nkids(n) == 2) then
+                            t = kid(n, 2)
+                            if (nodes(t)%kind == N_KWARG) t = nodes(t)%a
+                            call resolve(t, sr, found)
+                            if (.not. found .or. sr%dt /= syms(id)%dt) &
+                                call error_at(t, 'the target in ASSOCIATED must be a '//dt_name(syms(id)%dt))
+                            call add_kid(q, leaf_node(sr, 1))
+                        end if
+                        leaf_ptr_assign = .true.
+                        v = gen_associated(q)
+                        leaf_ptr_assign = .false.
+                    end block
+                    return
+                end if
+            end if
+        end if
         if (nodes(p)%kind == N_COMPONENT) then
             call canon_tree(p)
             p = canon_leaf(p)

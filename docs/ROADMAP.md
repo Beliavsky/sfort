@@ -164,8 +164,9 @@ To do:
   MERGE and PACK of structures; parenthesized arguments as copies; SAVE in
   recursive procedures; procedures on call cycles made RECURSIVE; INQUIRE
   specifiers, ERR= and RECL=; the command-line intrinsics and
-  EXECUTE_COMMAND_LINE; I/O of sections of arrays of structures. It now
-  compiles except for arrays of pointers to derived types.
+  EXECUTE_COMMAND_LINE; I/O of sections of arrays of structures; arrays of
+  pointers to derived types. It now compiles, and runs as the
+  gfortran-compiled program does as far as it can without its input data.
 
 ## REPL (started)
 
@@ -198,8 +199,8 @@ To do:
   arrays of rank above 1 (and their assignment and SELECT TYPE), CLASS(*)
   arrays and function results, FINAL subroutines of rank 1 for CLASS
   arrays, parameterized types.
-- Pointers: arrays of pointers to derived types (`type(t), pointer ::
-  p(:)`, pointing to arrays and sections of structures), non-contiguous
+- Pointers: arrays of pointers to derived types with ALLOCATABLE or POINTER
+  components, ASSOCIATED with a section as the target, non-contiguous
   section targets, bounds remapping, pointer results (and procedure pointer
   results).
 - Compile time: a 28,000-line program takes about 40 seconds to check;

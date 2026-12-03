@@ -86,6 +86,8 @@ module sf_compiler
         ! A POINTER (a scalar one is held as an array of one element, and its
         ! uses are rewritten to that element), and a TARGET.
         logical :: is_pointer = .false., ptr_scalar = .false., is_target = .false.
+        ! An array of pointers to a derived type: each leaf is a POINTER array.
+        logical :: ptr_leaves = .false.
         ! A pointer to derived type ptr_dt: the pointer itself (ty = TY_DT, its
         ! slot the handle), or a handle (INTEGER leaf of a pointer component).
         integer :: ptr_dt = 0
@@ -446,6 +448,9 @@ module sf_compiler
     ! windows are bound when it is compiled); the windows bound so far by the
     ! statements being compiled (and the slot of each one's element); a raw
     ! leaf_node, without windows.
+    ! Set while the leaves of an array of pointers to a derived type are
+    ! associated: the target's TARGET attribute was checked on the structure.
+    logical :: leaf_ptr_assign = .false.
     logical :: canonicalizing = .false., raw_leaf = .false.
     integer, allocatable :: bound_win(:), bound_idx(:)
     integer :: nbound = 0, nwindows = 0
@@ -504,6 +509,15 @@ module sf_compiler
         module subroutine compile_program(root)
             integer, intent(in) :: root
         end subroutine compile_program
+
+        module subroutine declare_ptr_struct_array(e, name, dt, shape)
+            integer, intent(in) :: e, dt, shape
+            character(*), intent(in) :: name
+        end subroutine declare_ptr_struct_array
+
+        module recursive logical function ptr_struct_op(t, v, what) result(done)
+            integer, intent(in) :: t, v, what
+        end function ptr_struct_op
 
         module subroutine mark_recursive_cycles(root)
             integer, intent(in) :: root
