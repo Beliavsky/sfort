@@ -1940,6 +1940,8 @@ contains
                         nlo(1:nrank(k), k) = dtypes(dt)%leaves(m)%lo(dtypes(dt)%leaves(m)%box_rank + 1:r)
                         cycle
                     end if
+                    if (dtypes(dt)%leaves(m)%alloc_scalar .and. procs(pid)%drank(j) > 0) &
+                        call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
                     if (dtypes(dt)%leaves(m)%alloc .and. procs(pid)%drank(j) > 0 .and. &
                         dtypes(dt)%leaves(m)%ptr_dt == 0) then
                         ! An ALLOCATABLE array of each element: box numbers.
@@ -1953,6 +1955,7 @@ contains
                     ndefer(k) = dtypes(dt)%leaves(m)%deferred
                     npointer(k) = dtypes(dt)%leaves(m)%pointer
                     nptrs(k) = dtypes(dt)%leaves(m)%ptr_scalar
+                    nascal(k) = dtypes(dt)%leaves(m)%alloc_scalar
                     nptrdt(k) = dtypes(dt)%leaves(m)%ptr_dt
                     nlo(1:r, k) = dtypes(dt)%leaves(m)%lo(1:r)
                     nlo(r + 1:nrank(k), k) = dlo(1:procs(pid)%drank(j), j)

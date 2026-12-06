@@ -1462,6 +1462,8 @@ contains
                         call gen_ptr_assign(leaf_node(sub, 0), v)
                     else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%owned) then
                         call owned_from(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
+                    else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc_scalar) then
+                        call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
                     else if (sub%dt == 0) then
                         call emit_assignment(leaf_node(sub, 0), v)
                     else
@@ -1644,6 +1646,8 @@ contains
                 call gen_ptr_assign(leaf_node(sub, 0), v)
             else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%owned) then
                 call owned_from(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
+            else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc_scalar) then
+                call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
             else if (sub%dt == 0) then
                 call emit_assignment(leaf_node(sub, 0), v)
             else
@@ -1707,6 +1711,26 @@ contains
                     return
                 end if
             end if
+        end if
+        if (lf%alloc_scalar .and. nodes(t)%kind == N_NAME) then
+            ! An ALLOCATABLE scalar component: a copy of another (allocated or
+            ! not), or allocated to hold the value.
+            it = lookup(nodes(t)%name)
+            iv = 0
+            ! (An ALLOCATABLE scalar given whole: its use became its element.)
+            if (nodes(v)%kind == N_NAME .or. (nodes(v)%kind == N_CALL .and. nodes(v)%ival == -1)) &
+                iv = lookup(nodes(v)%name)
+            call locate(t)
+            call check_not_intent_in(it)
+            if (iv > 0) then
+                if (syms(iv)%alloc_scalar) then
+                    pc = emit(OP_ASSIGN_ALLOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
+                    return
+                end if
+            end if
+            call allocate_scalar_if_needed(it)
+            call emit_assignment(deref(t), v)
+            return
         end if
         if ((lf%alloc .or. lf%deferred .or. lf%pointer) .and. nodes(t)%kind == N_NAME .and. nodes(v)%kind == N_NAME) then
             it = lookup(nodes(t)%name)

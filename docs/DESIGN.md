@@ -698,7 +698,11 @@ an allocated one, ALLOCATABLE dummies (`dalloc_scalar`, passed with
 `OP_AMOVE` like arrays) and deallocation of INTENT(OUT) ones. A function
 with an ALLOCATABLE scalar result keeps it as such an array
 (`ralloc_arr`); on return its element becomes the ordinary scalar result,
-so callers are unchanged. Deferred-length CHARACTER scalars stay CHARACTER
+so callers are unchanged. An ALLOCATABLE scalar component is a leaf of the
+same kind (`leaf%alloc_scalar`), so structure assignment copies it with
+`OP_ASSIGN_ALLOC` and a constructor allocates it (`assign_leaf`). In an
+array of structures its leaf would be a box per element, which is not
+supported yet. Deferred-length CHARACTER scalars stay CHARACTER
 slots whose "unallocated" is "undefined"; a typed ALLOCATE gives one blanks
 of the length, and gives a deferred-length array its element length
 (`OP_ACLEN`).

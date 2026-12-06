@@ -67,7 +67,7 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays and as procedure arguments; not elsewhere |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
-| Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, and deferred-length CHARACTER; not of other intrinsic types |
+| Nonpolymorphic ALLOCATABLE scalar and deferred-length CHARACTER components | F2003 | 🟡 | Of derived type, deferred-length CHARACTER and other intrinsic types (assignment, ALLOCATE, ALLOCATED, constructors, structure assignment, dummies, results); not intrinsic-type ones in arrays of structures |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays. ALLOCATABLE dummy arrays of derived type; `(x)` passes a copy |
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type |
 | TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |

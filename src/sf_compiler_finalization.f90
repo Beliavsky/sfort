@@ -1474,6 +1474,7 @@ contains
                     call error('array component "'//cname//'" of '//dt_name(cdt)//', which has POINTER or '// &
                                'nested ALLOCATABLE components, is not supported yet')
                 r = lf%rank
+                if (lf%alloc_scalar .and. crank > 0) call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
                 if (lf%alloc .and. crank > 0) then
                     ! Each element of the array component has its own array.
                     lf%ragged = .true.
@@ -1782,6 +1783,7 @@ contains
             syms(id)%box_clen = lf%clen
             return
         end if
+        if (lf%alloc_scalar .and. r > 0) call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
         if (lf%alloc .and. r > 0 .and. lf%ptr_dt == 0) then
             ! An ALLOCATABLE array of each element: box numbers, 0 (none) at first.
             arr = new_array(full, r)
@@ -1831,11 +1833,13 @@ contains
             call set_array_type(arr, lf%ty)
             if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
             prog%arrays(arr)%is_allocatable = .true.
+            prog%arrays(arr)%is_scalar = lf%alloc_scalar
             if (.not. static_decl) pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
             id = add_symbol(full, lf%ty, 0, .false.)
             syms(id)%rank = lf%rank
             syms(id)%arr = arr
             syms(id)%is_alloc = .true.
+            syms(id)%alloc_scalar = lf%alloc_scalar
             return
         end if
         if (total == 0 .and. lf%deferred) then

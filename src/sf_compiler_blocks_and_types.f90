@@ -889,8 +889,11 @@ contains
                     if (.not. is_alloc .and. ndef > 0) call error('component "'//cname//'" needs constant bounds')
                     if (deferred) call error('arrays of deferred-length CHARACTER components are not supported yet')
                 else if (is_alloc .and. .not. deferred) then
-                    call error('ALLOCATABLE scalar components are not supported yet; "'//cname// &
-                               '" needs a shape such as (:)')
+                    ! An ALLOCATABLE scalar: an ALLOCATABLE array of one element.
+                    if (nodes(e)%a /= 0) call error('an ALLOCATABLE component cannot have a default value')
+                    call add_component(dt, cname, ty, cdt, 1, lo, ext, clen, 0, .true., .false., .false., .false.)
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%alloc_scalar = .true.
+                    cycle
                 end if
                 slot = 0
                 if (nodes(e)%a /= 0) then

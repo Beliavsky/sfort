@@ -382,6 +382,7 @@ contains
             syms(id)%is_alloc = .true.
             do m = 1, dtypes(dt)%nleaf
                 lf = dtypes(dt)%leaves(m)
+                if (lf%alloc_scalar) call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
                 id = add_symbol(procs(pid)%rname//'%'//lf%path, lf%ty, 0, .false.)
                 syms(id)%rank = lf%rank + procs(pid)%rrank
                 syms(id)%arr = procs(pid)%rl_store(m)
@@ -411,6 +412,8 @@ contains
                 syms(id)%rank = lf%rank
                 syms(id)%arr = st
                 syms(id)%is_alloc = .true.
+                syms(id)%alloc_scalar = lf%alloc_scalar
+                prog%arrays(st)%is_scalar = lf%alloc_scalar
                 pc = emit(OP_AFREE, 0, st, 0, 0, 0, at_line, at_col)
             else if (lf%pointer) then
                 id = add_symbol(full, lf%ty, 0, .false.)

@@ -233,6 +233,9 @@ module sf_compiler
         integer :: box_rank = 0
         ! A POINTER component (a scalar one has rank 1, of one element).
         logical :: pointer = .false., ptr_scalar = .false.
+        ! An ALLOCATABLE scalar component of intrinsic type: an ALLOCATABLE
+        ! array of one element (rank 1), like an ALLOCATABLE scalar variable.
+        logical :: alloc_scalar = .false.
         ! A pointer to derived type ptr_dt (the leaf is its handle), CLASS or not;
         ! owned for an ALLOCATABLE component, which assignment copies deeply.
         integer :: ptr_dt = 0
