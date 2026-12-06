@@ -988,8 +988,12 @@ contains
             call error_here('a FORMAT statement needs a statement label, as in 10 format (i5)')
         case ('include')
             call error_here("an INCLUDE line has the form INCLUDE 'file', alone on its line")
-        case ('enum', 'enumeration')
-            call error_here('enumerations (ENUM) are not supported yet')
+        case ('enum')
+            s = parse_enum()
+        case ('enumeration')
+            call error_here('named enumeration types (ENUMERATION TYPE, Fortran 2023) are not supported')
+        case ('enumerator')
+            call error_here('an ENUMERATOR statement must be inside ENUM, BIND(C) ... END ENUM')
         case default
             call error_here('unrecognized statement "'//kw//'"')
         end select
@@ -1432,6 +1436,77 @@ contains
         end if
         call expect_eos()
     end function parse_interface
+
+    ! ENUM, BIND(C) ... END ENUM (F2003): its enumerators are named INTEGER
+    ! constants of kind C_INT (4), as one declaration. An enumerator without a
+    ! value is the previous one plus 1, or 0 when it is the first.
+    integer function parse_enum() result(s)
+        integer :: e, init, prev, one, line, col
+        logical :: has_colons
+        line = cur_line()
+        col = cur_col()
+        p = p + 1
+        if (.not. (is_op(0, ',') .and. is_word(1, 'bind') .and. is_op(2, '('))) &
+            call error_here('an ENUM needs BIND(C), as in ENUM, BIND(C)')
+        p = p + 3
+        if (.not. is_word(0, 'c')) call error_here('expected BIND(C)'//found())
+        p = p + 1
+        call expect_op(')')
+        call expect_eos()
+        s = new_node(N_DECL, line, col)
+        nodes(s)%op = BASE_INTEGER
+        nodes(s)%ival = DECL_PARAMETER
+        prev = 0
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END ENUM')
+            if (is_word(0, 'endenum') .or. (is_word(0, 'end') .and. is_word(1, 'enum'))) exit
+            if (is_word(0, 'end') .or. block_end() /= S_NONE) call error_here('missing END ENUM')
+            if (.not. is_word(0, 'enumerator')) &
+                call error_here('only ENUMERATOR statements can be inside an ENUM'//found())
+            p = p + 1
+            has_colons = is_op(0, '::')
+            if (has_colons) p = p + 1
+            do
+                if (tk(0) /= T_NAME) call error_here('expected an enumerator name'//found())
+                e = new_node(N_ENTITY, cur_line(), cur_col())
+                nodes(e)%name = tx(0)
+                p = p + 1
+                if (is_op(0, '(')) call error_here('an enumerator cannot be an array')
+                if (is_op(0, '=')) then
+                    if (.not. has_colons) call error_here('an enumerator with a value requires "::", '// &
+                                                          'as in ENUMERATOR :: name = value')
+                    p = p + 1
+                    init = parse_expr()
+                else if (prev == 0) then
+                    init = new_node(N_INT, nodes(e)%line, nodes(e)%col)
+                    nodes(init)%name = '0'
+                else
+                    init = new_node(N_BINARY, nodes(e)%line, nodes(e)%col)
+                    nodes(init)%op = OP_ADD
+                    nodes(init)%a = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+                    nodes(nodes(init)%a)%name = nodes(prev)%name
+                    one = new_node(N_INT, nodes(e)%line, nodes(e)%col)
+                    nodes(one)%name = '1'
+                    nodes(init)%b = one
+                end if
+                nodes(e)%a = init
+                nodes(e)%ival = 2
+                call add_kid(s, e)
+                prev = e
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_eos()
+        end do
+        if (nkids(s) == 0) call error_here('an ENUM must have at least one ENUMERATOR')
+        if (is_word(0, 'endenum')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        call expect_eos()
+    end function parse_enum
 
     ! DATA objects /values/ [[,] objects /values/] ... A value is [r*]c with c
     ! an optionally signed constant (a literal, a named constant or (re, im)).

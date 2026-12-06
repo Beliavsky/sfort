@@ -67,7 +67,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | BLOCK DATA | F77 or earlier | ❌ |  | unsupported_block_data |
 | DATA statements | F77 or earlier | ✅ | Scalars, arrays, elements, implied-DO lists; also among executable statements | data_statements, data_late |
 | EQUIVALENCE | F77 or earlier | ❌ |  | unsupported_equivalence |
-| Unnamed ENUM, BIND(C) enumerators (Fortran 2003) | F2003 | ❌ |  | unsupported_enum |
+| Unnamed ENUM, BIND(C) enumerators (Fortran 2003) | F2003 | ✅ | Enumerators are INTEGER(C_INT) named constants: 0 for the first without a value, then the previous one plus 1; also in modules and the REPL | enum_bindc, enum, enum_no_bindc, enum_empty, enum_value_no_colons, enum_real_value, enum_overflow, enum_other_statement, enum_assign, enum_array, enum_missing_end, enumerator_outside |
 | Named enum types (Fortran 2023) | F2023 | ❌ | gfortran does not support it either |  |
 | Source locations in diagnostics | N/A | ✅ | Every message, at compile or run time, gives the file, line and column; with several source files, the right file | runtime_error, compile_error |
 

@@ -17,7 +17,6 @@ supported); the notes say what is missing.
 | COMMON blocks | F77 or earlier | ❌ |  |
 | BLOCK DATA | F77 or earlier | ❌ |  |
 | EQUIVALENCE | F77 or earlier | ❌ |  |
-| Unnamed ENUM, BIND(C) enumerators (Fortran 2003) | F2003 | ❌ |  |
 | Named enum types (Fortran 2023) | F2023 | ❌ | gfortran does not support it either |
 
 ## Types and kinds

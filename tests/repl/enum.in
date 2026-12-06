@@ -1,0 +1,9 @@
+enum, bind(c)
+  enumerator :: low = 3, mid
+  enumerator high
+end enum
+print *, low, mid, high
+enum, bind(c)
+  enumerator :: zero
+end enum
+print *, zero + high

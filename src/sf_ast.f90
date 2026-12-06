@@ -54,7 +54,8 @@ module sf_ast
     !   N_INTERFACE op = 1 for an ABSTRACT INTERFACE.
     !   N_PTR_ASSIGN: a => b (a = the pointer, b = the target or null()).
     !   N_NULLIFY: kids = pointers.
-    !   An N_ENTITY's initializer "=> null()" is in a, with ival = 1.
+    !   An N_ENTITY's initializer "=> null()" is in a, with ival = 1; an
+    !   enumerator of ENUM, BIND(C) has ival = 2 (its value in a).
     !   N_BLOCK: name = construct name, kids = specification statements, then
     !           executable ones.
     !   N_ASSOCIATE: name = construct name, a = N_ARGLIST of N_KWARG (name =

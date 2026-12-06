@@ -164,6 +164,8 @@ To do:
 
 - VOLATILE and CONTIGUOUS attributes; IS_CONTIGUOUS.
 
+- ENUM, BIND(C) enumerators.
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

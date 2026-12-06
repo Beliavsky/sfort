@@ -125,6 +125,11 @@ contains
             if (is_alloc .and. .not. (ty == TY_STR .and. len_is_colon)) &
                 call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
             if (nodes(e)%a /= 0) then
+                if (nodes(e)%ival == 2) then
+                    if (.not. is_int(arg_type(nodes(e)%a))) &
+                        call error_at(nodes(e)%a, 'enumerator "'//name//'" must have an INTEGER value')
+                    call locate(e)
+                end if
                 slot = const_value(nodes(e)%a, ty, name)
                 ! A CHARACTER constant takes the declared length (or its own for len=*).
                 if (ty == TY_STR .and. decl_clen >= 0) &

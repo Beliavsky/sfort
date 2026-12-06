@@ -264,6 +264,12 @@ for an array `a`) is never contiguous in gfortran, whose stride is the size
 of the type; the canonicalization pass marks such calls, since their leaves
 are separate dense arrays in sfort.
 
+The parser turns ENUM, BIND(C) ... END ENUM into one INTEGER PARAMETER
+declaration (kind 4, C_INT), whose entities are the enumerators in order
+(N_ENTITY ival = 2). An enumerator without a value gets the expression
+`previous + 1` (or 0 for the first), so overflow and the value's type are
+checked like any constant expression's.
+
 A derived type without components has one hidden LOGICAL leaf, `$empty`, so
 that its variables have storage like any other structure. Constructors, I/O
 items and STORAGE_SIZE skip it.
