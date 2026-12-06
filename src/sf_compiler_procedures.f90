@@ -649,6 +649,8 @@ contains
         call check_external_interface(n, pid)
         if (in_pure() .and. .not. procs(pid)%pure) &
             call error('"'//fname//'" is not pure, so '//unit_name()//' cannot call it')
+        if (concurrent_depth > 0 .and. .not. procs(pid)%pure) &
+            call error('"'//fname//'" is not pure, so a DO CONCURRENT construct cannot call it')
         if (any(procs(pid)%dintent(1:procs(pid)%nd) == INTENT_OUT .or. &
                 procs(pid)%dintent(1:procs(pid)%nd) == INTENT_INOUT)) then
             ! The function changes an argument: its arguments are passed as a

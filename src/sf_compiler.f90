@@ -489,6 +489,8 @@ module sf_compiler
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
     integer :: env_scope = 0, ieee_scope = 0
+    ! DO CONCURRENT constructs being compiled (their statements cannot call impure procedures).
+    integer :: concurrent_depth = 0
     ! Compiling the specification part of a module.
     logical :: in_module = .false.
     ! The entity being declared has static storage: in a module or the main
@@ -1303,6 +1305,15 @@ module sf_compiler
             integer, intent(in) :: n
             type(val_t) :: v
         end function gen_enum_step
+
+        module integer function concurrent_index_type(h, sp, what) result(ty)
+            integer, intent(in) :: h, sp
+            character(*), intent(in) :: what
+        end function concurrent_index_type
+
+        module recursive subroutine gen_do_concurrent(s)
+            integer, intent(in) :: s
+        end subroutine gen_do_concurrent
 
         module integer function intrinsic_ieee() result(sc)
         end function intrinsic_ieee

@@ -393,7 +393,7 @@ contains
             select case (nodes(n)%kind)
             case (N_ASSIGN, N_IF, N_DO, N_DO_WHILE, N_DO_FOREVER, N_EXIT, N_CYCLE, N_PRINT, N_STOP, N_CONTINUE, &
                   N_CALL_STMT, N_ALLOCATE, N_DEALLOCATE, N_RETURN, N_SELECT, N_READ, N_WHERE, N_IOCTL, N_BLOCK, &
-                  N_ASSOCIATE, N_PTR_ASSIGN, N_NULLIFY, N_SELECT_TYPE, N_GOTO, N_ARITH_IF, N_FORALL, &
+                  N_ASSOCIATE, N_PTR_ASSIGN, N_NULLIFY, N_SELECT_TYPE, N_GOTO, N_ARITH_IF, N_FORALL, N_DO_CONCURRENT, &
                   N_FORALL_PUSH, N_DECL)
                 is_statement = .true.
             case default
@@ -439,7 +439,7 @@ contains
         end if
         ! Their statements are canonicalized as they are compiled, once the
         ! construct's own names exist.
-        if (nodes(n)%kind == N_BLOCK) return
+        if (nodes(n)%kind == N_BLOCK .or. nodes(n)%kind == N_DO_CONCURRENT) return
         if (nodes(n)%kind == N_SELECT_TYPE) then
             ! The selector, but not the blocks, whose names come later.
             if (len(nodes(n)%name) < 0) continue
@@ -2137,6 +2137,8 @@ contains
         sname = procs(pid)%name
         if (in_pure() .and. .not. procs(pid)%pure) &
             call error('"'//sname//'" is not pure, so '//unit_name()//' cannot call it')
+        if (concurrent_depth > 0 .and. .not. procs(pid)%pure) &
+            call error('"'//sname//'" is not pure, so a DO CONCURRENT construct cannot call it')
         call check_external_interface(s, pid)
         nd = procs(pid)%nd
         allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))

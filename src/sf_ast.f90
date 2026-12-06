@@ -20,7 +20,8 @@ module sf_ast
                                   N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52, N_INTERFACE = 53, N_GOTO = 54, N_ARITH_IF = 55, &
                                   N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59, &
                                   N_SELECT_TYPE = 60, N_TYPE_GUARD = 61, N_FORALL = 62, N_FORALL_SPEC = 63, &
-                                  N_FORALL_PUSH = 64, N_ENUM_TYPE = 65
+                                  N_FORALL_PUSH = 64, N_ENUM_TYPE = 65, &
+                                  N_DO_CONCURRENT = 66, N_LOCALITY = 67
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -29,6 +30,10 @@ module sf_ast
                                   OP_AND = 12, OP_OR = 13, OP_EQV = 14, OP_NEQV = 15, OP_NOT = 16, &
                                   OP_NEG = 17, OP_PLUS = 18, OP_CONCAT = 19, &
                                   OP_DEFINED = 20
+    ! Locality of a variable in DO CONCURRENT (N_LOCALITY kids' ival), and the
+    ! REDUCE operations that are intrinsic functions (their op).
+    integer, parameter, public :: LOC_LOCAL = 1, LOC_LOCAL_INIT = 2, LOC_SHARED = 3, LOC_REDUCE = 4
+    integer, parameter, public :: RED_MAX = 101, RED_MIN = 102, RED_IAND = 103, RED_IOR = 104, RED_IEOR = 105
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
                                   BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8, &
@@ -145,6 +150,14 @@ module sf_ast
     !   N_FORALL: name = construct name, a = N_FORALL_SPEC whose kids are the
     !     index specifications (N_FORALL_SPEC: name, a = start, b = end, c =
     !     stride or 0), b = mask or 0, kids = the statements.
+    !     The header N_FORALL_SPEC has ival = 1 when it gives a type, as in
+    !     (integer(8) :: i = 1:n), and b = the kind expression or 0.
+    !   N_DO_CONCURRENT: name = construct name, a = N_FORALL_SPEC header (as for
+    !     N_FORALL), b = mask or 0, c = N_LOCALITY or 0, kids = the statements.
+    !   N_LOCALITY: ival = 1 for DEFAULT(NONE); kids = N_NAME variables with
+    !     ival = LOC_LOCAL, LOC_LOCAL_INIT, LOC_SHARED or LOC_REDUCE, and for
+    !     REDUCE op = OP_ADD, OP_MUL, OP_AND, OP_OR, OP_EQV, OP_NEQV or RED_MAX,
+    !     RED_MIN, RED_IAND, RED_IOR, RED_IEOR.
     !   N_FORALL_PUSH (made by the compiler): a = target element, b = value;
     !     both are saved for a FORALL assignment done in two passes.
     !   N_DO_WHILE: name = construct name, a = condition.  N_DO_FOREVER: name = construct name.

@@ -176,7 +176,7 @@ contains
     ! association while it is assigned is not detected.
     module recursive subroutine gen_forall(s)
         integer, intent(in) :: s
-        integer :: saved, sc, h, i, j, sp, id, st
+        integer :: saved, sc, h, i, j, sp, id, st, t
         saved = cur_scope
         sc = push_scope(saved)
         cur_scope = sc
@@ -192,7 +192,10 @@ contains
                     call error('the bounds of FORALL index "'//nodes(sp)%name//'" cannot use the index "'// &
                                nodes(kid(h, j))%name//'" of the same FORALL')
             end do
-            id = add_symbol(nodes(sp)%name, TY_I4, new_slot(BANK_INT, nodes(sp)%name, .false.), .false.)
+            cur_scope = saved
+            t = concurrent_index_type(h, sp, 'FORALL')
+            cur_scope = sc
+            id = add_symbol(nodes(sp)%name, t, new_slot(BANK_INT, nodes(sp)%name, .false.), .false.)
         end do
         do i = 1, nkids(s)
             st = kid(s, i)

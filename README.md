@@ -372,9 +372,21 @@ Limits:
   done for all index values, with every value computed before any is
   assigned (or, when the right side uses its target only as the element
   being assigned, as in `x(i)%c = f(x(i)%c)`, element by element). The
-  index variables are local to the FORALL. Not yet: an
-  assignment to an array section that its right side also uses, WHERE or
-  pointer assignment inside a FORALL, and a type in the header.
+  index variables are local to the FORALL, and the header may give their
+  type (`forall (integer(8) :: i = 1:n)`). Not yet: an
+  assignment to an array section that its right side also uses, and WHERE
+  or pointer assignment inside a FORALL.
+- DO CONCURRENT (`do concurrent (integer :: i = 1:n, j = 1:m, mask)`),
+  with the locality specifiers LOCAL, LOCAL_INIT, SHARED, DEFAULT (NONE)
+  and REDUCE (`reduce(+: s)`, and `*`, `.and.`, `.or.`, `.eqv.`, `.neqv.`,
+  `max`, `min`, `iand`, `ior`, `ieor`). Iterations run in order, as gfortran
+  runs them without OpenMP, so results agree; the indices are local to the
+  construct, the bounds are evaluated once, and a LOCAL variable is new and
+  undefined in every iteration. The standard's restrictions are checked:
+  no RETURN, STOP, or EXIT or GO TO out of the construct, no impure
+  procedure references, and every variable named under DEFAULT (NONE).
+  Not yet: LOCAL arrays of derived type, and in a main program LOCAL arrays
+  and CHARACTER variables without constant bounds and length.
 - `random_number` fills an array, an element or a section.
 
 ### Derived types

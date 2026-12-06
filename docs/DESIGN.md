@@ -418,6 +418,34 @@ Functions called in a FORALL must be pure, so they cannot change the
 target. One that reads it through host or module association while it is
 being assigned is not detected.
 
+## DO CONCURRENT
+
+DO CONCURRENT (`sf_compiler_concurrent`) also becomes nested DO loops, in a
+scope that holds the indices, with the mask as an IF around the statements.
+Its iterations run in order, as gfortran runs them without OpenMP, so
+results agree (the standard allows any order). The bounds are assigned to
+hidden variables first, so they are evaluated once, before any iteration;
+the innermost DO takes the construct's name, so `cycle name` goes to the
+next iteration.
+
+- LOCAL and LOCAL_INIT variables are declared again in a BLOCK around each
+  iteration's statements, like the outer variable (same type, constant or
+  run-time bounds and length); the outer one stays reachable under a hidden
+  name, `$o_x`, which LOCAL_INIT assigns from. That BLOCK (ival = 1)
+  undefines its variables on every entry, even in a main program, where
+  BLOCK variables are otherwise static.
+- SHARED and REDUCE variables are the outer ones: a reduction accumulates
+  directly in iteration order, which is what gfortran does.
+- Before compiling, the statements are checked for RETURN, STOP, EXIT and
+  CYCLE leaving the construct, and GO TO to a label outside it; under
+  DEFAULT (NONE), for variables without a locality (not counting indices,
+  BLOCK variables and implied-DO variables). While the body is compiled,
+  `concurrent_depth` > 0 makes references to impure procedures errors.
+
+Since the construct is lowered to ordinary loops here, a future backend
+that wants to run it in parallel needs to keep it as a construct with its
+localities (see backend-options.md).
+
 ## Pointers
 
 An array pointer is an array-table entry whose descriptor aliases its

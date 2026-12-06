@@ -549,6 +549,8 @@ contains
             call gen_assign(s)
         case (N_FORALL)
             call gen_forall(s)
+        case (N_DO_CONCURRENT)
+            call gen_do_concurrent(s)
         case (N_FORALL_PUSH)
             call gen_forall_push(s)
         case (N_IF)
@@ -603,6 +605,8 @@ contains
             else
                 if (in_pure() .and. nodes(s)%name /= 'move_alloc') &
                     call error('"'//nodes(s)%name//'" is not pure, so '//unit_name()//' cannot call it')
+                if (concurrent_depth > 0 .and. nodes(s)%name /= 'move_alloc' .and. nodes(s)%name /= 'mvbits') &
+                    call error('"'//nodes(s)%name//'" is not pure, so a DO CONCURRENT construct cannot call it')
                 call gen_call_stmt(s)
             end if
         case (N_RETURN)

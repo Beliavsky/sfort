@@ -169,6 +169,9 @@ To do:
 - Fortran 2023 enumeration types (no reference compiler supports them yet;
   outputs were checked with rfortran).
 
+- DO CONCURRENT with LOCAL, LOCAL_INIT, SHARED, DEFAULT (NONE) and REDUCE;
+  a type in FORALL and DO CONCURRENT headers.
+
 - IEEE_ARITHMETIC: values, classes, inquiries and the functions of REAL
   arguments (F2003 and F2018). Still to come: IEEE_GET/SET_ROUNDING_MODE and
   the underflow mode (the VM's own arithmetic must keep rounding to nearest),
@@ -231,6 +234,12 @@ To do:
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).
 - A code generator from the same bytecode or IR, making sfort a compiler.
+- DO CONCURRENT for speed: in the VM, send bodies that are element-wise
+  REAL arithmetic over the index to the vector loops (the iterations'
+  independence makes running them a block at a time valid); in a backend,
+  keep the construct and its localities, to emit `do concurrent` or an
+  OpenMP loop. Optionally, a run-time check that iterations do not depend
+  on each other.
 
 ## Test corpus
 

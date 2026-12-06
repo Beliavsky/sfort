@@ -2457,43 +2457,13 @@ contains
     ! of that header, statements and END FORALL [name].
     recursive integer function parse_forall(cname) result(s)
         character(*), intent(in) :: cname
-        integer :: line, col, h, sp, e, stop_at, st
+        integer :: line, col, stop_at, st
         line = cur_line()
         col = cur_col()
         s = new_node(N_FORALL, line, col)
         nodes(s)%name = cname
         p = p + 1
-        call expect_op('(')
-        if (is_op(1, '::') .or. (is_word(0, 'integer') .and. is_op(1, '('))) &
-            call error_here('a type in a FORALL header, as in FORALL (INTEGER :: i = 1:n), is not supported yet')
-        h = new_node(N_FORALL_SPEC, cur_line(), cur_col())
-        nodes(s)%a = h
-        do
-            if (tk(0) == T_NAME .and. is_op(1, '=')) then
-                sp = new_node(N_FORALL_SPEC, cur_line(), cur_col())
-                nodes(sp)%name = tx(0)
-                p = p + 2
-                e = parse_expr()
-                nodes(sp)%a = e
-                call expect_op(':')
-                e = parse_expr()
-                nodes(sp)%b = e
-                if (is_op(0, ':')) then
-                    p = p + 1
-                    e = parse_expr()
-                    nodes(sp)%c = e
-                end if
-                call add_kid(h, sp)
-            else
-                if (nkids(h) == 0) call error_here('expected an index, as in FORALL (i = 1:n)'//found())
-                e = parse_expr()
-                nodes(s)%b = e
-                exit
-            end if
-            if (.not. is_op(0, ',')) exit
-            p = p + 1
-        end do
-        call expect_op(')')
+        call parse_concurrent_header(s, 'FORALL')
         if (tk(0) /= T_EOS) then
             ! The FORALL statement: one assignment.
             if (cname /= '') call error_here('only a FORALL construct can have a name')
@@ -2522,6 +2492,121 @@ contains
         call expect_eos()
     end function parse_forall
 
+    ! The header of FORALL or DO CONCURRENT: ([integer [(kind)] ::] i = lo:hi
+    ! [:stride], ... [, mask]), into a and b of s.
+    subroutine parse_concurrent_header(s, what)
+        integer, intent(in) :: s
+        character(*), intent(in) :: what
+        integer :: h, sp, e
+        call expect_op('(')
+        h = new_node(N_FORALL_SPEC, cur_line(), cur_col())
+        nodes(s)%a = h
+        if (is_word(0, 'integer') .and. (is_op(1, '::') .or. is_op(1, '('))) then
+            nodes(h)%ival = 1
+            p = p + 1
+            if (is_op(0, '(')) then
+                p = p + 1
+                if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                e = parse_expr()
+                nodes(h)%b = e
+                call expect_op(')')
+            end if
+            call expect_op('::')
+        else if (is_op(1, '::')) then
+            call error_here('the type in a '//what//' header must be INTEGER'//found())
+        end if
+        do
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                sp = new_node(N_FORALL_SPEC, cur_line(), cur_col())
+                nodes(sp)%name = tx(0)
+                p = p + 2
+                e = parse_expr()
+                nodes(sp)%a = e
+                call expect_op(':')
+                e = parse_expr()
+                nodes(sp)%b = e
+                if (is_op(0, ':')) then
+                    p = p + 1
+                    e = parse_expr()
+                    nodes(sp)%c = e
+                end if
+                call add_kid(h, sp)
+            else
+                if (nkids(h) == 0) call error_here('expected an index, as in '//what//' (i = 1:n)'//found())
+                e = parse_expr()
+                nodes(s)%b = e
+                exit
+            end if
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+    end subroutine parse_concurrent_header
+
+    ! The locality specifiers after the header of DO CONCURRENT (F2018, and
+    ! REDUCE F2023): LOCAL (list), LOCAL_INIT (list), SHARED (list),
+    ! DEFAULT (NONE) and REDUCE (op : list), in any order.
+    integer function parse_locality() result(loc)
+        integer :: which, op, item
+        character(:), allocatable :: word
+        loc = 0
+        do while (tk(0) == T_NAME .and. is_op(1, '('))
+            if (loc == 0) loc = new_node(N_LOCALITY, cur_line(), cur_col())
+            word = tx(0)
+            p = p + 2
+            op = 0
+            select case (word)
+            case ('local'); which = LOC_LOCAL
+            case ('local_init'); which = LOC_LOCAL_INIT
+            case ('shared'); which = LOC_SHARED
+            case ('default')
+                if (.not. is_word(0, 'none')) call error_here('expected DEFAULT (NONE)'//found())
+                if (nodes(loc)%ival == 1) call error_here('DEFAULT (NONE) is given twice')
+                nodes(loc)%ival = 1
+                p = p + 1
+                call expect_op(')')
+                cycle
+            case ('reduce')
+                which = LOC_REDUCE
+                if (tk(0) == T_OP) then
+                    select case (tx(0))
+                    case ('+'); op = OP_ADD
+                    case ('*'); op = OP_MUL
+                    case ('.and.'); op = OP_AND
+                    case ('.or.'); op = OP_OR
+                    case ('.eqv.'); op = OP_EQV
+                    case ('.neqv.'); op = OP_NEQV
+                    end select
+                else if (tk(0) == T_NAME) then
+                    select case (tx(0))
+                    case ('max'); op = RED_MAX
+                    case ('min'); op = RED_MIN
+                    case ('iand'); op = RED_IAND
+                    case ('ior'); op = RED_IOR
+                    case ('ieor'); op = RED_IEOR
+                    end select
+                end if
+                if (op == 0) call error_here('expected a REDUCE operation: +, *, .AND., .OR., .EQV., .NEQV., '// &
+                                             'MAX, MIN, IAND, IOR or IEOR'//found())
+                p = p + 1
+                call expect_op(':')
+            case default
+                call error_here('expected LOCAL, LOCAL_INIT, SHARED, DEFAULT or REDUCE after the DO CONCURRENT '// &
+                                'header, not "'//word//'"')
+            end select
+            do
+                item = new_node(N_NAME, cur_line(), cur_col())
+                nodes(item)%name = expect_name('a variable')
+                nodes(item)%ival = which
+                nodes(item)%op = op
+                call add_kid(loc, item)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op(')')
+        end do
+    end function parse_locality
+
     recursive integer function parse_do(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, var, e, stop_at, target, ios
@@ -2542,8 +2627,11 @@ contains
             e = parse_expr()
             nodes(s)%a = e
             call expect_op(')')
-        else if (is_word(0, 'concurrent')) then
-            call error_here('DO CONCURRENT is not supported yet')
+        else if (is_word(0, 'concurrent') .and. is_op(1, '(')) then
+            s = new_node(N_DO_CONCURRENT, line, col)
+            p = p + 1
+            call parse_concurrent_header(s, 'DO CONCURRENT')
+            nodes(s)%c = parse_locality()
         else
             s = new_node(N_DO, line, col)
             var = new_node(N_NAME, cur_line(), cur_col())

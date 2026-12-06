@@ -36,6 +36,18 @@ contains
                 exit
             end select
         end do
+        ! The BLOCK of an iteration of DO CONCURRENT (ival = 1): its LOCAL
+        ! variables are undefined at the start of every iteration.
+        if (nodes(s)%ival == 1) then
+            do i = 1, nsyms
+                if (syms(i)%scope /= sc .or. syms(i)%is_param .or. syms(i)%is_pointer) cycle
+                if (syms(i)%rank > 0 .and. syms(i)%arr > 0) then
+                    pc = emit(OP_AUNDEF, 0, syms(i)%arr, 0, 0, 0, at_line, at_col)
+                else if (syms(i)%rank == 0 .and. syms(i)%slot > 0 .and. syms(i)%ty /= TY_DT) then
+                    pc = emit(OP_UNDEF, 0, syms(i)%slot, bank_of(syms(i)%ty), 0, 0, at_line, at_col)
+                end if
+            end do
+        end if
         call enter_block()
         do i = first, nkids(s)
             call gen_stmt(kid(s, i))

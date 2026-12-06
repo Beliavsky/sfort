@@ -1,0 +1,12 @@
+integer :: i, s
+real :: a(4), t
+s = 0
+do concurrent (i = 1:4) local(t) reduce(+: s)
+  t = i * 0.5
+  a(i) = t
+  s = s + i
+end do
+print *, a, s
+do concurrent (integer :: k = 1:2)
+  print *, k
+end do

@@ -39,7 +39,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| DO CONCURRENT | Mixed | ❌ |  |
+| DO CONCURRENT | F2008; locality F2018; REDUCE F2023 | 🟡 | A type and mask in the header; LOCAL, LOCAL_INIT, SHARED, DEFAULT (NONE) and REDUCE with every operation; iterations in order, as gfortran runs them, so results agree; the standard's restrictions on RETURN, STOP, EXIT, CYCLE, GO TO and impure references. Not LOCAL arrays of derived type, or in a main program LOCAL arrays and CHARACTER variables without constant bounds and length. Runs no faster than DO |
 | SELECT RANK | F2018 | ❌ |  |
 | Assigned GOTO, arithmetic IF | F77 or earlier | 🟡 | Arithmetic IF; not ASSIGN or assigned GO TO |
 
