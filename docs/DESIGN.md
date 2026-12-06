@@ -231,6 +231,12 @@ so the VM does the same in each case; random tests showed both orders matter
 in the last bit. STORAGE_SIZE is a constant computed from the type at compile
 time (except `8*len(x)` for CHARACTER).
 
+A BOZ literal constant is one token (its letter and digits) and an `N_BOZ`
+node. It is never a value on its own: DATA stores its low bits as an INTEGER
+of the variable's kind, and INT, REAL, DBLE and CMPLX turn it into a constant
+of the result kind at compile time (REAL by reinterpreting the low 32 or 64
+bits). Anywhere else it is an error, as in gfortran.
+
 A VALUE dummy is INTENT(IN) to its callers, which already copy a scalar
 argument into the procedure's own storage; only its symbol in the procedure's
 body drops the INTENT(IN) flag, so the procedure may change its copy. The

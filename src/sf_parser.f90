@@ -374,6 +374,7 @@ contains
         case (T_EOS); s = ', found end of statement'
         case (T_EOF); s = ', found end of file'
         case (T_STR); s = ', found a character literal'
+        case (T_BOZ); s = ', found a BOZ literal constant'
         case default; s = ', found "'//tx(0)//'"'
         end select
     end function found
@@ -2993,6 +2994,10 @@ contains
             p = p + 1
         case (T_REAL)
             e = new_node(N_REAL, l, c)
+            nodes(e)%name = tx(0)
+            p = p + 1
+        case (T_BOZ)
+            e = new_node(N_BOZ, l, c)
             nodes(e)%name = tx(0)
             p = p + 1
         case (T_LOGIC)

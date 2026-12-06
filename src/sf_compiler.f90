@@ -1099,6 +1099,14 @@ module sf_compiler
             type(val_t) :: v
         end function constant_real
 
+        module integer(i8) function boz_int(n, k) result(value)
+            integer, intent(in) :: n, k
+        end function boz_int
+
+        module real(dp) function boz_real(n, k) result(value)
+            integer, intent(in) :: n, k
+        end function boz_real
+
         module recursive subroutine gen_stmt(s)
             integer, intent(in) :: s
         end subroutine gen_stmt

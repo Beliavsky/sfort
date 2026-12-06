@@ -746,7 +746,14 @@ contains
             integer, intent(in) :: ty, at
             character(*), intent(in) :: name
             if (iv > nv) call error_at(at, 'DATA has fewer values than variables')
-            slot = const_value(vnode(iv), ty, name)
+            if (nodes(vnode(iv))%kind == N_BOZ) then
+                ! Its bits, as an INTEGER of the variable's kind.
+                if (.not. is_int(ty)) call error_at(vnode(iv), 'a BOZ literal constant in DATA can only '// &
+                    'give a value to an INTEGER variable, not the '//type_name(ty)//' "'//name//'"')
+                slot = new_slot(BANK_INT, name, .true., ival=boz_int(vnode(iv), kind_of(ty)))
+            else
+                slot = const_value(vnode(iv), ty, name)
+            end if
             left = left - 1
             if (left == 0) then
                 iv = iv + 1

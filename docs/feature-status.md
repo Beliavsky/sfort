@@ -47,7 +47,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | CHARACTER literals continued across lines | Mixed | ✅ | Free form | feature_char_continued |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it | no_main_program |
 | One-word keywords (`ENDIF`, `ELSEIF`, `SELECTCASE`, `DOUBLEPRECISION`, ...) | Mixed | ✅ |  | feature_one_word |
-| BOZ literal constants | F90 | ❌ | `int(z'ff')` and the other forms are rejected | unsupported_boz3 |
+| BOZ literal constants | F2003 | 🟡 | `b'..'`, `o'..'` and `z'..'` (either quote) as DATA values for INTEGER variables (F90) and as arguments of INT, REAL, DBLE and CMPLX (F2003), with their bits as the value, cut or padded on the left; not the F2008 uses (IAND, BGE, ...) or the nonstandard `x'..'` and `'..'z` forms. gfortran's range errors for BOZ values that are a REAL(8) Infinity or NaN are not reproduced | boz_constants, boz_module_data, boz_assign, boz_output, boz_initializer, boz_bit_intrinsic, boz_data_real, boz_bad_digit, boz_empty, boz_kind |
 | `ENDFILE` and `FLUSH` statements | Mixed | ✅ |  | feature_endfile_flush |
 | Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | ✅ |  | named_constructs, block_associate, select_case, if_name_mismatch, if_name_missing_end |
 | Case-insensitive names | F90 | ✅ |  | feature_case_names |

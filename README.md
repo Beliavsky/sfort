@@ -335,6 +335,9 @@ Limits:
   `pack` (with `vector`), `unpack`, `spread`, `cshift` and `eoshift` (with a
   scalar shift). `norm2` (with or without `dim`), computed as gfortran
   computes it, so results agree to the last bit.
+- BOZ literal constants (`z'ff'`, `b'101'`, `o'17'`) as DATA values for
+  INTEGER variables and as arguments of `int`, `real`, `dble` and `cmplx`,
+  whose results have the constant's bits.
 - `storage_size` of intrinsic types, CHARACTER values and derived types
   (laid out as gfortran lays them out: components in order at multiples of
   their alignment), with `kind`; not of types with ALLOCATABLE or POINTER

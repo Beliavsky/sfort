@@ -6,10 +6,10 @@ module sf_lexer
     use sf_base, only: lower, die, EXIT_SOURCE_ERROR
     implicit none
     private
-    public :: token_list_t, tokenize, T_EOF, T_EOS, T_NAME, T_INT, T_REAL, T_STR, T_OP, T_LOGIC
+    public :: token_list_t, tokenize, T_EOF, T_EOS, T_NAME, T_INT, T_REAL, T_STR, T_OP, T_LOGIC, T_BOZ
 
     integer, parameter :: T_EOF = 0, T_EOS = 1, T_NAME = 2, T_INT = 3, T_REAL = 4, &
-                          T_STR = 5, T_OP = 6, T_LOGIC = 7
+                          T_STR = 5, T_OP = 6, T_LOGIC = 7, T_BOZ = 8
 
     ! Token texts live in one buffer; token i is text(first(i):last(i)).
     type :: token_list_t
@@ -211,9 +211,10 @@ contains
                     i = i + 1
                 end do
                 if (i == start + 1 .and. i <= n) then
-                    if (index('bozBOZ', c) > 0 .and. (src(i:i) == "'" .or. src(i:i) == '"')) &
-                        call die(line, col, 'BOZ literal constants, such as z''ff'', are not supported yet', &
-                                 EXIT_SOURCE_ERROR)
+                    if (index('bozBOZ', c) > 0 .and. (src(i:i) == "'" .or. src(i:i) == '"')) then
+                        call boz_constant()
+                        cycle
+                    end if
                 end if
                 call push(tl, T_NAME, lower(src(start:i - 1)), line, col)
             else if (is_digit(c) .or. (c == '.' .and. i < n .and. is_digit(src(min(i + 1, n):min(i + 1, n))))) then
@@ -333,6 +334,35 @@ contains
         end do
         call push(tl, T_EOS, '', line, i - line_start + 1)
         call push(tl, T_EOF, '', line, i - line_start + 1)
+    contains
+        ! A BOZ literal constant, such as z'ff', b"101" or o'17': the token is the
+        ! letter followed by the digits, as in "zff".
+        subroutine boz_constant()
+            character(:), allocatable :: digits, allowed
+            character :: letter
+            letter = lower(c)
+            q = src(i:i)
+            i = i + 1
+            start = i
+            do while (i <= n)
+                if (src(i:i) == q .or. src(i:i) == LF) exit
+                i = i + 1
+            end do
+            if (i > n) call die(line, col, 'unterminated BOZ literal constant', EXIT_SOURCE_ERROR)
+            if (src(i:i) /= q) call die(line, col, 'unterminated BOZ literal constant', EXIT_SOURCE_ERROR)
+            digits = lower(src(start:i - 1))
+            i = i + 1
+            select case (letter)
+            case ('b'); allowed = '01'
+            case ('o'); allowed = '01234567'
+            case default; allowed = '0123456789abcdef'
+            end select
+            if (len(digits) == 0) call die(line, col, 'a BOZ literal constant needs at least one digit', &
+                                           EXIT_SOURCE_ERROR)
+            if (verify(digits, allowed) > 0) call die(line, col, '"'//digits(verify(digits, allowed): &
+                verify(digits, allowed))//'" is not a valid digit in a BOZ literal constant', EXIT_SOURCE_ERROR)
+            call push(tl, T_BOZ, letter//digits, line, col)
+        end subroutine boz_constant
     end subroutine tokenize
 
 end module sf_lexer

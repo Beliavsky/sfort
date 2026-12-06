@@ -10,7 +10,7 @@ module sf_ast
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
                                   N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
                                   N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13, &
-                                  N_SUBSTR = 14, N_COMPONENT = 15
+                                  N_SUBSTR = 14, N_COMPONENT = 15, N_BOZ = 16
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
@@ -89,6 +89,7 @@ module sf_ast
     !   N_CONTAINS: the internal procedures (N_FUNCTION kids) of a program or
     !           procedure; it is the last kid of its host.
     !   N_CPLX: a COMPLEX literal (a, b): a = real part, b = imaginary part.
+    !   N_BOZ: a BOZ literal constant; name = its letter (b, o or z) and digits, as in "zff".
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
     !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments.
     !   N_KWARG: name = keyword, a = value.

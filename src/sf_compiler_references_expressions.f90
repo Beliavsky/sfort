@@ -1141,6 +1141,9 @@ contains
         select case (nodes(n)%kind)
         case (N_INT)
             v = int_literal(n)
+        case (N_BOZ)
+            call error_at(n, 'a BOZ literal constant can only be a DATA value or an argument of '// &
+                          'INT, REAL, DBLE or CMPLX')
         case (N_REAL)
             v = real_literal(n)
         case (N_CPLX)

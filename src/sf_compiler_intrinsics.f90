@@ -858,6 +858,37 @@ contains
 
         ! A specific name of older code (IABS, DSQRT, AMAX1, ...): the generic
         ! function, for arguments of the one type it accepts.
+        ! BOZ literal constants (F2003) are arguments of INT, REAL, DBLE and CMPLX
+        ! only; their bits are the value's (padded with zeros or cut on the left).
+        do i = 1, nargs
+            if (nodes(args(i))%kind /= N_BOZ) cycle
+            select case (name)
+            case ('int', 'real', 'dble', 'cmplx')
+            case default
+                call error_at(args(i), 'a BOZ literal constant can only be a DATA value or an argument of '// &
+                              'INT, REAL, DBLE or CMPLX')
+            end select
+        end do
+        if (kind_node /= 0) then
+            if (nodes(kind_node)%kind == N_BOZ) call error_at(kind_node, 'a BOZ literal constant cannot be a KIND')
+        end if
+        if (nargs >= 1 .and. (name == 'int' .or. name == 'real' .or. name == 'dble')) then
+            if (nodes(args(1))%kind == N_BOZ) then
+                call want_args(1)
+                k = merge(8, 4, name == 'dble')
+                if (kind_node /= 0) then
+                    if (name == 'dble') call error('KIND= is not valid for DBLE')
+                    k = supported_kind(merge('INTEGER', 'REAL   ', name == 'int'))
+                end if
+                if (name == 'int') then
+                    v = constant_int(boz_int(args(1), k), int_type(k))
+                else
+                    v = constant_real(boz_real(args(1), k), real_type(k))
+                end if
+                return
+            end if
+        end if
+
         call specific_name(name, spec_arg, spec_result)
         if (spec_arg /= TY_NONE) then
             if (kind_node /= 0) call error('KIND= is not valid for '//upper(name))
@@ -903,9 +934,9 @@ contains
                 k = 8
             end if
             if (kind_node /= 0) k = supported_kind('COMPLEX')
-            x = numeric_arg(1)
+            x = boz_or_numeric(1, k)
             if (nargs == 2) then
-                y = numeric_arg(2)
+                y = boz_or_numeric(2, k)
                 if (is_complex(x%ty) .or. is_complex(y%ty)) &
                     call error('with two arguments, the arguments of '//upper(name)//' must be INTEGER or REAL')
                 x = convert(x, real_type(k))
@@ -1341,6 +1372,17 @@ contains
             if (.not. is_numeric(r%ty)) &
                 call error('the arguments of '//upper(name)//' must be numeric, not '//type_name(r%ty))
         end function numeric_arg
+
+        ! A numeric argument, or a BOZ literal constant as a REAL of kind kk.
+        recursive function boz_or_numeric(i, kk) result(r)
+            integer, intent(in) :: i, kk
+            type(val_t) :: r
+            if (nodes(args(i))%kind == N_BOZ) then
+                r = constant_real(boz_real(args(i), kk), real_type(kk))
+            else
+                r = numeric_arg(i)
+            end if
+        end function boz_or_numeric
 
         recursive function complex_arg(i) result(r)
             integer, intent(in) :: i
@@ -1840,5 +1882,46 @@ contains
             v = constant_int(int(8*kind_of(t), i8), int_type(kind_of(t)))
         end select
     end function inquiry
+
+    ! ------------------------------------------------------------ BOZ literal constants
+    ! The value of BOZ literal constant n as an INTEGER of kind k: its low 8*k
+    ! bits, as a two's complement number.
+    module integer(i8) function boz_int(n, k) result(value)
+        integer, intent(in) :: n, k
+        value = boz_bits(n)
+        if (k == 4) then
+            value = iand(value, int(z'FFFFFFFF', i8))
+            if (btest(value, 31)) value = ior(value, not(int(z'FFFFFFFF', i8)))
+        end if
+    end function boz_int
+
+    ! The value of BOZ literal constant n as a REAL of kind k: its low 8*k bits.
+    module real(dp) function boz_real(n, k) result(value)
+        integer, intent(in) :: n, k
+        integer(i8) :: bits
+        bits = boz_bits(n)
+        if (k == 4) then
+            value = real(transfer(int(boz_int(n, 4), i4), 1.0_sp), dp)
+        else
+            value = transfer(bits, 1.0_dp)
+        end if
+    end function boz_real
+
+    ! The low 64 bits of BOZ literal constant n.
+    integer(i8) function boz_bits(n) result(value)
+        integer, intent(in) :: n
+        character(:), allocatable :: text
+        integer :: i, width
+        text = nodes(n)%name
+        select case (text(1:1))
+        case ('b'); width = 1
+        case ('o'); width = 3
+        case default; width = 4
+        end select
+        value = 0
+        do i = 2, len(text)
+            value = ior(shiftl(value, width), int(index('0123456789abcdef', text(i:i)) - 1, i8))
+        end do
+    end function boz_bits
 
 end submodule sf_compiler_intrinsics
