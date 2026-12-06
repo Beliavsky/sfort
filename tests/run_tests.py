@@ -147,6 +147,74 @@ def program_tests(args, sfort, workdir):
     return len(files) if not args.k else sum(args.k in os.path.basename(f) for f in files), failures
 
 
+def backend_tests(args, sfort, workdir):
+    """--backend fortran: each program test built with "sfort --compile" (the
+    Fortran backend, then gfortran) must print what the gfortran-compiled
+    original prints, or for a test with a .out file (gfortran cannot build
+    the original, or gets it wrong) what that holds. Also counts the units the backend
+    translated and those it copied as written."""
+    failures = []
+    counts = {"translated": 0, "copied": 0}
+    reasons = {}
+    files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
+    n = 0
+    for path in files:
+        name = os.path.basename(path)
+        if args.k and args.k not in name:
+            continue
+        PROGRESS.step(name)
+        n += 1
+        stdin_data = b""
+        if os.path.exists(path[:-4] + ".in"):
+            with open(path[:-4] + ".in", "rb") as f:
+                stdin_data = f.read()
+        if os.path.exists(path[:-4] + ".out"):
+            # gfortran cannot build the original (or gets it wrong): the
+            # backend must translate it into Fortran that gfortran gets right.
+            g_rc = 0
+            g_out = open(path[:-4] + ".out", "rb").read()
+        else:
+            exe = os.path.join(workdir, name[:-4] + ".exe")
+            rc, out, err = run([args.gfortran, "-o", exe, path], workdir)
+            if rc != 0:
+                failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
+                continue
+            g_rc, g_out, _ = run([exe], workdir, stdin_data)
+        bexe = os.path.join(workdir, name[:-4] + "_sfort.exe")
+        # (Built as the original is, without optimization: results of the
+        # math library can differ in the last bit between -O0 and -O2.)
+        os.environ["SFORT_FC_FLAGS"] = "-O0"
+        rc, out, err = run([sfort] + sfort_options(path) + ["--compile", "--verbose", name, "-o", bexe],
+                           os.path.dirname(path))
+        for line in normalize(err).decode(errors="replace").splitlines():
+            word = line.split(" ", 1)[0]
+            if word in counts:
+                counts[word] += 1
+                if word == "copied":
+                    why = line.split(": ", 1)[1] if ": " in line else line
+                    why = re.sub(r" \(line \d+\)$", "", why)
+                    if not why.startswith("intrinsic "):
+                        why = re.sub(r'"[^"]*"', '"..."', why)
+                    reasons[why] = reasons.get(why, 0) + 1
+        if rc != 0:
+            failures.append((name, "sfort --compile failed (exit {}):\n".format(rc) +
+                             err.decode(errors="replace")[-2000:]))
+            continue
+        s_rc, s_out, s_err = run([bexe], os.path.dirname(path), stdin_data)
+        # (Executables are removed as the run goes, to keep its disk use small.)
+        for e in (bexe, os.path.join(workdir, name[:-4] + ".exe")):
+            if os.path.exists(e):
+                os.remove(e)
+        if s_rc != g_rc or normalize(s_out) != normalize(g_out):
+            detail = "exit status: compiled {} gfortran {}\n".format(s_rc, g_rc)
+            if normalize(s_out) != normalize(g_out):
+                detail += first_difference(normalize(s_out), normalize(g_out))
+            failures.append((name, detail))
+        elif args.v:
+            print("PASS", name)
+    return n, failures, counts, reasons
+
+
 def first_difference(got, want):
     g = got.split(b"\n")
     w = want.split(b"\n")
@@ -289,9 +357,25 @@ def main():
     parser.add_argument("--gfortran", default="gfortran", help="gfortran command (default: gfortran)")
     parser.add_argument("-k", help="only run tests whose file name contains this text")
     parser.add_argument("-v", action="store_true", help="list passing tests too")
+    parser.add_argument("--backend", choices=["fortran"],
+                        help="build the program tests with this backend (sfort --compile) instead")
     args = parser.parse_args()
     start = time.time()
     sfort = os.path.abspath(args.sfort) if args.sfort else find_sfort()
+    if args.backend:
+        PROGRESS.total = count_tests(args)
+        with tempfile.TemporaryDirectory() as workdir:
+            n, failures, counts, reasons = backend_tests(args, sfort, workdir)
+        PROGRESS.finish()
+        for name, detail in failures:
+            print("FAIL", name)
+            print("  " + detail.replace("\n", "\n  ").rstrip())
+        print("Units: {} translated, {} copied as written".format(counts["translated"], counts["copied"]))
+        for why, k in sorted(reasons.items(), key=lambda x: -x[1])[:25]:
+            print("  {:4d}  {}".format(k, why))
+        print("{} passed, {} failed ({} program tests with the {} backend)".format(
+            n - len(failures), len(failures), n, args.backend))
+        sys.exit(1 if failures else 0)
     PROGRESS.total = count_tests(args)
     with tempfile.TemporaryDirectory() as workdir:
         n1, f1 = program_tests(args, sfort, workdir)

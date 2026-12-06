@@ -126,3 +126,65 @@ Cost, not design: the compiler emits bytecode directly from AST nodes in many
 places, so an IR touches most of the code generator. It can be done
 incrementally, lowering to IR first only for procedures within a supported
 subset and falling back to bytecode for the rest.
+
+## Revised plan after reading the code (December 2026)
+
+A second discussion (outside the repository) recommended the same overall
+shape: generate Fortran first, behind an IR that C or LLVM backends can share.
+Reading sfort's code changed three points of the plan above.
+
+- **Not from the bytecode.** By the time bytecode exists, structures are
+  split into leaf variables, ALLOCATABLE components of arrays of structures
+  are boxes and windows, ALLOCATABLE scalars are one-element arrays, values
+  live in shared banks and DO CONCURRENT is plain loops. Fortran printed from
+  that has no derived types and no real locals.
+- **Before canonicalization.** The compiler's canonicalization (`canon_tree`)
+  is where structures become leaves, so the high-level IR is the parsed tree
+  itself, annotated by a typing pass that runs before it. A lowering to a
+  low-level IR (loops, descriptors, runtime calls) for C or LLVM comes later,
+  from that typed tree.
+- **Copy what is not translated yet.** Since the target is Fortran, a unit the
+  typing pass cannot handle yet is copied from the source text as written.
+  Every program sfort accepts compiles from the start, and the translated
+  share grows one construct at a time.
+
+## Status: the Fortran backend, phase 1 (implemented)
+
+- `sf_typing` annotates every expression of the parsed tree with its type,
+  kind and rank (`ann`), keeping per-scope symbol tables of its own (modules
+  and USE, host association, derived types and components, named constants
+  for kinds, generic interfaces and defined operators resolved by the
+  specific procedure the argument types select). It marks each unit (main
+  program, external or module procedure, module specification part) as
+  translatable or not, with the reason.
+- `sf_emit_fortran` prints the translated units from the tree and copies the
+  others. It only prints: decisions belong to the typing pass, so another
+  emitter can replace it.
+- The driver: `--emit-fortran`, `--compile` (gfortran, or `--fc`/`SFORT_FC`;
+  flags from `SFORT_FC_FLAGS`), `--keep-generated`, `--dump-types`. The
+  program is first compiled to bytecode as usual, so errors are sfort's; the
+  backend's tree is a second parse, made after that compilation, since
+  compiling rewrites the tree it compiles.
+- `python tests/run_tests.py --backend fortran` builds every program test with
+  `sfort --compile` and compares the output with the gfortran-built original
+  (both without optimization, since the math library can differ in the last
+  bit between -O0 and -O2). It also tallies translated and copied units and
+  the reasons for copying.
+
+First result: all 240 program tests (those gfortran can compile) give
+gfortran's output; about 620 units are translated and about 80 copied. The
+main reasons for copying, in order: type-bound procedures, interface bodies,
+IEEE_ARITHMETIC, typed ALLOCATE of derived types, implicit typing.
+
+Then: features gfortran lacks, translated into ones it has (the backend's
+first value beyond running gfortran on the source): enumeration types (F2023),
+VALUE arrays, and structure constructors given unallocated ALLOCATABLE
+variables (where gfortran and ifx crash). `run_tests.py --backend fortran`
+also runs the tests whose expected output is a `.out` file, since gfortran
+cannot build them: all 249 program tests now pass this way.
+
+Next: type-bound procedures and CLASS dispatch, interface bodies and
+abstract interfaces, ASSOCIATE and SELECT TYPE, implicit typing; then
+features gfortran lacks, translated into ones it has (the backend's own
+value beyond the interpreter); then a lowering to a low-level IR and a C
+emitter.

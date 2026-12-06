@@ -19,6 +19,8 @@ module sf_native
     implicit none
     private
     public :: scan_native, native_call, native_verbose
+    ! (Also used by the Fortran backend's --compile.)
+    public :: make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex
 
     ! --verbose: report the compile commands run and the libraries loaded.
     logical :: native_verbose = .false.

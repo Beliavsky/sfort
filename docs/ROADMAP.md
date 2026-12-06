@@ -224,6 +224,22 @@ To do:
   their public interfaces from source and generating wrappers for the
   procedures whose arguments can be passed.
 
+## Compiler backends (started)
+
+- Done: a Fortran backend (`--emit-fortran`, `--compile`). A typing pass
+  annotates the parsed tree and decides which units can be translated; the
+  others are copied as written, so every program compiles. All program tests
+  give gfortran's output this way, with most units translated
+  (`run_tests.py --backend fortran` lists the reasons for the rest).
+- Done: features gfortran lacks translated into ones it has: enumeration
+  types, VALUE arrays, constructors given unallocated ALLOCATABLE variables.
+- Next: type-bound procedures and CLASS, interface bodies, ASSOCIATE and
+  SELECT TYPE, implicit typing; more features gfortran lacks (F2023
+  conditional expressions once sfort has them); sfort's run-time checks as
+  optional instrumentation.
+- Then: a lowering pass to a low-level IR, a runtime with BIND(C) entry
+  points, and a C emitter (see docs/backend-options.md).
+
 ## Later
 
 - Derived types: allocatable components in arrays of structures, CLASS

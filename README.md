@@ -41,6 +41,8 @@ sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
 sfort --verbose program.f90          # report how native modules are built or loaded
 sfort --implicit-typing program.f90  # allow implicit typing
+sfort --compile program.f90 -o prog  # build an executable, through Fortran compiled by gfortran
+sfort --emit-fortran program.f90     # write that Fortran to standard output (or -o file)
 sfort program.f90 -- a b c           # pass arguments a, b, c to the program
 ```
 
@@ -143,6 +145,42 @@ buffer, restores the values kept from the previous step, runs the new
 statements and saves the values again. Open files and pointer associations to
 arrays are not kept between lines, and a READ from standard input should not
 be used at the prompt.
+
+## Compiling to an executable
+
+`sfort --compile program.f90 -o prog` builds an executable: sfort checks the
+program as it would to run it, writes Fortran from its syntax tree, and
+gfortran compiles that. `--emit-fortran` writes the Fortran instead
+(`-o file`, or standard output).
+
+- The compiler is gfortran, or the one given by `--fc name` or the
+  `SFORT_FC` environment variable; `SFORT_FC_FLAGS` gives its options
+  (default `-O2`). The build directory is under the native modules' cache.
+- `--keep-generated` also keeps the generated source, as `prog.sfort.f90`.
+- `--verbose` lists the units (main program, procedures, modules) that were
+  translated, and those copied as written, with the reason.
+
+Some features gfortran lacks, or gets wrong, are translated into Fortran it
+handles, so `sfort --compile` builds programs that gfortran cannot:
+
+- enumeration types (F2023: `enumeration type`, `next`, `previous`, `huge`,
+  `int`, comparisons, SELECT CASE), as derived types with generic
+  procedures in a generated module;
+- VALUE arrays (F2008), which gfortran rejects, as INTENT(IN) dummies with
+  local copies;
+- structure constructors given an unallocated ALLOCATABLE variable for an
+  ALLOCATABLE component (where gfortran and ifx crash), as the constructor
+  without it and an assignment if it is allocated.
+
+The backend translates most of what sfort supports, including modules,
+derived types, generic interfaces and defined operators, ALLOCATABLE and
+POINTER variables, DO CONCURRENT, FORALL and BLOCK. A unit with something it
+does not translate yet (type-bound procedures, interface bodies,
+IEEE_ARITHMETIC, implicit typing, ...) is copied from the source text as
+written, so every program sfort accepts can be compiled. This is the first
+step towards a compiler: the generated code runs at gfortran's speed, and
+the same typed tree is meant to feed C or LLVM backends later
+([docs/backend-options.md](docs/backend-options.md)).
 
 ## Native modules
 
@@ -838,6 +876,13 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
   standard output and error must equal `name.out` and `name.err`.
 
 CI runs the suite on Linux, Windows and macOS.
+
+`python tests/run_tests.py --backend fortran` runs the program tests through
+the Fortran backend instead: each is built with `sfort --compile` and must
+print what the gfortran-built original prints (or, for a test with a `.out`
+file, what that holds: these are the programs gfortran cannot build as
+written). It also counts the units
+translated and copied, with the reasons for copying.
 
 ## Speed
 

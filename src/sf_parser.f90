@@ -126,6 +126,7 @@ contains
             call stray_end(stop_at)
         end if
         ! END MODULE [name]
+        nodes(m)%end_line = cur_line()
         if (is_word(0, 'endmodule')) then
             p = p + 1
         else
@@ -294,6 +295,7 @@ contains
         case default
             call stray_end(stop_at)
         end select
+        nodes(f)%end_line = cur_line()
         if (is_word(0, 'endfunction') .or. is_word(0, 'endsubroutine')) then
             p = p + 1
         else
@@ -409,6 +411,7 @@ contains
         end if
         if (stop_at /= S_END_PROGRAM .and. stop_at /= S_END) call stray_end(stop_at)
         ! END [PROGRAM [name]]
+        nodes(root)%end_line = cur_line()
         if (is_word(0, 'endprogram')) then
             p = p + 1
         else

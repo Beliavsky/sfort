@@ -5,7 +5,9 @@ module sf_driver
     use sf_base
     use sf_parser, only: parse_source
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
-    use sf_native, only: scan_native, native_verbose
+    use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex
+    use sf_typing, only: type_file
+    use sf_emit_fortran, only: emit_fortran, dump_types
     use sf_vm, only: vm_run, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -19,6 +21,12 @@ module sf_driver
 
     ! --no-native: modules marked !$sfort native are interpreted.
     logical :: no_native = .false.
+
+    ! The Fortran backend: --emit-fortran writes the generated source (to -o
+    ! or standard output); --compile builds an executable from it with fc
+    ! (--fc, or SFORT_FC; gfortran by default).
+    logical :: emit_only = .false., compile_exe = .false., keep_generated = .false., want_types = .false.
+    character(:), allocatable :: out_path, fc_name
 
     ! A REPL step: where to save the state when the program stops; where to
     ! write the compile and run times ('' for nowhere), and the clock.
@@ -89,6 +97,32 @@ contains
                 exit
             case ('--implicit-typing')
                 implicit_typing = .true.
+            case ('--emit-fortran')
+                emit_only = .true.
+            case ('--compile')
+                compile_exe = .true.
+            case ('--keep-generated')
+                keep_generated = .true.
+            case ('--dump-types')
+                want_types = .true.
+            case ('-o', '--fc')
+                if (i == n) then
+                    write (error_unit, '(a)') 'sfort: '//arg//' needs a value'
+                    call quit(EXIT_SOURCE_ERROR)
+                end if
+                block
+                    character(:), allocatable :: v
+                    integer :: ln
+                    call get_command_argument(i + 1, length=ln)
+                    allocate (character(ln) :: v)
+                    call get_command_argument(i + 1, v)
+                    if (arg == '-o') then
+                        out_path = v
+                    else
+                        fc_name = v
+                    end if
+                end block
+                i = i + 1
             case default
                 if (arg(1:1) == '-') then
                     write (error_unit, '(a)') 'sfort: unknown option "'//arg//'"; see --help'
@@ -109,6 +143,10 @@ contains
         program_name = paths(1)%s
         if (.not. allocated(program_args)) allocate (program_args(0))
         call read_sources(paths, src)
+        if (emit_only .or. compile_exe .or. want_types) then
+            call backend(paths(1)%s, src)
+            call quit(0)
+        end if
         call register_native(src)
         call compile_program(parse_source(src))
         if (dump) call dump_bytecode()
@@ -116,6 +154,95 @@ contains
         call vm_run(1, .false.)
         call quit(0)
     end subroutine run_command_line
+
+    ! The Fortran backend. The program is first compiled to bytecode, which
+    ! reports any error as running it would; the tree the backend uses is a
+    ! second parse, since compiling rewrites the tree it compiles.
+    subroutine backend(srcname, src)
+        character(*), intent(in) :: srcname, src
+        integer :: root
+        character(:), allocatable :: text, summary
+        call register_native(src)
+        call compile_program(parse_source(src))
+        root = parse_source(src)
+        call type_file(root)
+        if (want_types) call dump_types(error_unit)
+        call emit_fortran(root, src, srcname, text, summary)
+        if (native_verbose) write (error_unit, '(a)', advance='no') summary
+        if (compile_exe) then
+            call build_executable(srcname, text)
+        else if (emit_only) then
+            if (allocated(out_path)) then
+                call write_text(out_path, text)
+            else
+                write (output_unit, '(a)', advance='no') text
+            end if
+        end if
+    end subroutine backend
+
+    ! --compile: the generated source compiled with fc into the executable
+    ! (-o, or the source's name without its extension). The source and the
+    ! compiler's module files go to a build directory under the native
+    ! modules' cache, removed after a successful build; --keep-generated
+    ! writes the source beside the executable instead, as name.sfort.f90.
+    subroutine build_executable(srcname, text)
+        character(*), intent(in) :: srcname, text
+        character(:), allocatable :: exe, dir, gen, log, cmd, flags
+        integer :: es, cs, k
+        if (allocated(out_path)) then
+            exe = out_path
+        else
+            exe = srcname
+            k = index(exe, '.', back=.true.)
+            if (k > max(index(exe, '/', back=.true.), index(exe, '\', back=.true.)) + 1) exe = exe(1:k - 1)
+            if (windows()) exe = exe//'.exe'
+        end if
+        if (.not. allocated(fc_name)) call get_env('SFORT_FC', 'gfortran', fc_name)
+        call get_env('SFORT_FC_FLAGS', '-O2', flags)
+        dir = cache_dir()//sep()//'build_'//hash_hex(text//fc_name//flags)
+        call make_dir(dir)
+        if (keep_generated) then
+            gen = exe
+            k = index(gen, '.exe', back=.true.)
+            if (k > 0 .and. k == len(gen) - 3) gen = gen(1:k - 1)
+            gen = gen//'.sfort.f90'
+        else
+            gen = dir//sep()//'program.f90'
+        end if
+        call write_text(gen, text)
+        log = dir//sep()//'build.log'
+        cmd = fc_name//' '//flags//' -ffree-line-length-none -J "'//dir//'" -o "'//exe//'" "'//gen//'" > "'// &
+              log//'" 2>&1'
+        if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
+        if (windows()) cmd = '"'//cmd//'"'
+        call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+        if (cs /= 0 .or. es /= 0) then
+            write (error_unit, '(a)') 'sfort: '//fc_name//' could not compile the generated source '//gen// &
+                '; its messages follow'
+            call show_file(log)
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+        ! (Kept after a failure, for its messages and source; removed now.)
+        if (windows()) then
+            cmd = 'rmdir /s /q "'//dir//'"'
+        else
+            cmd = 'rm -rf "'//dir//'"'
+        end if
+        call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+    end subroutine build_executable
+
+    subroutine write_text(path, text)
+        character(*), intent(in) :: path, text
+        integer :: u, ios
+        open (newunit=u, file=path, status='replace', action='write', access='stream', form='unformatted', &
+              iostat=ios)
+        if (ios /= 0) then
+            write (error_unit, '(a)') 'sfort: cannot write "'//path//'"'
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+        write (u) text
+        close (u)
+    end subroutine write_text
 
     ! Modules marked "!$sfort native" in the source (none with --no-native).
     subroutine register_native(src)
@@ -147,6 +274,11 @@ contains
         write (output_unit, '(a)') '  --no-native        interpret modules marked !$sfort native instead of compiling them'
         write (output_unit, '(a)') '  --verbose          report on standard error how native modules are built or loaded'
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
+        write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
+        write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
+        write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2)'
+        write (output_unit, '(a)') '  --keep-generated   with --compile, keep the generated source as name.sfort.f90'
+        write (output_unit, '(a)') '  --dump-types       write the type of each expression to standard error (for developing sfort)'
         write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'
     end subroutine usage

@@ -1,0 +1,1942 @@
+! SPDX-License-Identifier: MIT
+! Typing pass for backends. It runs on the tree as parsed, before the bytecode
+! compiler canonicalizes it (which splits structures into leaves), and
+! records for each expression node its type, kind and rank (ann). It also
+! decides which program units a backend can translate: a unit with a
+! construct or expression it cannot type yet is marked with the reason, and
+! the Fortran backend copies such a unit's source text instead.
+!
+! Units are tracked at the level a backend can replace one at a time: the
+! main program, each external procedure, each module procedure and each
+! module's specification part. An internal procedure belongs to its host.
+module sf_typing
+    use sf_base, only: i8, int_str
+    use sf_ast
+    implicit none
+    private
+    public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
+
+    integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
+                                  TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
+
+    type :: tinfo_t
+        integer :: ty = TT_NONE, kind = 0, rank = 0
+        ! TT_DERIVED: the type's name, and its symbol (so that a structure
+        ! imported without its type still has one).
+        character(:), allocatable :: dt
+        integer :: dts = 0
+        ! An enumerator (a constant of an enumeration type): its ordinal.
+        integer :: ord = 0
+    end type tinfo_t
+
+    ! What a symbol is.
+    ! W_EXT: an EXTERNAL procedure of unknown kind (a function only when
+    ! typed); W_GENERIC: a generic name, operator or assignment, whose
+    ! interface block is pnode (specific procedures are its N_NAME kids,
+    ! found from scope inner).
+    integer, parameter :: W_VAR = 1, W_PARAM = 2, W_FUNC = 3, W_SUB = 4, W_TYPE = 5, W_MODULE = 6, &
+                          W_GENERIC = 7, W_EXT = 8
+
+    type :: tsym_t
+        character(:), allocatable :: name
+        type(tinfo_t) :: t
+        integer :: scope = 0, what = 0
+        ! A named INTEGER constant's value, for kind expressions.
+        logical :: known = .false.
+        integer(i8) :: value = 0
+        logical :: elemental = .false.
+        ! W_TYPE: the scope of its components; W_MODULE: the module's scope;
+        ! W_FUNC, W_SUB: the procedure's scope; W_GENERIC: the scope it is
+        ! declared in.
+        integer :: inner = 0
+        ! W_FUNC, W_SUB: the procedure's node (for its dummies); W_GENERIC:
+        ! the interface block.
+        integer :: pnode = 0
+        ! W_TYPE of an enumeration type (F2023): its number of enumerators.
+        integer :: enum_n = 0
+        ! An ALLOCATABLE variable or component.
+        logical :: alloc = .false.
+    end type tsym_t
+
+    ! The annotations, by node.
+    type(tinfo_t), allocatable :: ann(:)
+    ! By unit node: whether it can be translated, and if not why (the node
+    ! that could not be, for its line and column).
+    logical, allocatable :: unit_ok(:)
+    type :: why_t
+        character(:), allocatable :: s
+    end type why_t
+    type(why_t), allocatable :: whys(:)
+    integer, allocatable :: unit_why_node(:)
+    ! A structure constructor assigned to a variable, with an unallocated
+    ! ALLOCATABLE variable possible for an ALLOCATABLE component (which
+    ! gfortran and ifx get wrong): by argument node, moved when the argument
+    ! is to be assigned after the constructor, only if allocated, and kwname
+    ! the component each positional argument is for (the constructor is then
+    ! written with keywords).
+    logical, allocatable :: moved(:)
+    type(why_t), allocatable :: kwname(:)
+
+    type(tsym_t), allocatable :: syms(:)
+    integer :: nsym = 0
+    integer, allocatable :: parent_of(:)
+    integer :: nscope = 0
+    integer, allocatable :: uscope(:)
+    ! The unit whose status failures change, and the scope being typed.
+    integer :: cur_top = 0, cur_scope = 0
+    ! Labels of the unit being checked (a repeated one cannot be re-emitted
+    ! from nested DO loops that shared it).
+    integer, allocatable :: labels(:)
+    integer :: nlabels = 0
+
+contains
+
+    ! ------------------------------------------------------------------ driver
+    subroutine type_file(root)
+        integer, intent(in) :: root
+        integer :: i, u, j
+        if (allocated(ann)) deallocate (ann)
+        if (allocated(unit_ok)) deallocate (unit_ok, whys, unit_why_node)
+        allocate (ann(size(nodes)), unit_ok(size(nodes)), whys(size(nodes)), unit_why_node(size(nodes)))
+        unit_ok = .true.
+        unit_why_node = 0
+        if (allocated(moved)) deallocate (moved, kwname)
+        allocate (moved(size(nodes)), kwname(size(nodes)))
+        moved = .false.
+        if (allocated(uscope)) deallocate (uscope)
+        allocate (uscope(size(nodes)))
+        uscope = 0
+        if (allocated(syms)) deallocate (syms)
+        allocate (syms(256))
+        nsym = 0
+        if (allocated(parent_of)) deallocate (parent_of)
+        allocate (parent_of(64))
+        nscope = 0
+        allocate (labels(64))
+        nlabels = 0
+        i = new_scope(0)     ! the file's scope
+        ! Modules and the signatures of external procedures first, so that any
+        ! unit can refer to them; then the bodies.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            select case (nodes(u)%kind)
+            case (N_MODULE)
+                call setup_module(u)
+            case (N_FUNCTION)
+                cur_top = u
+                call setup_procedure(u, 1)
+            end select
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            select case (nodes(u)%kind)
+            case (N_MODULE)
+                do j = 1, nkids(u)
+                    if (nodes(kid(u, j))%kind == N_FUNCTION) call type_unit_body(kid(u, j), kid(u, j))
+                end do
+            case (N_FUNCTION)
+                call type_unit_body(u, u)
+            case (N_PROGRAM)
+                cur_top = u
+                syms_scope_of_program: block
+                    integer :: s
+                    s = new_scope(1)
+                    call proc_scope_set(u, s)
+                    cur_scope = s
+                    call declare_spec(u, s)
+                    call setup_internals(u, s)
+                end block syms_scope_of_program
+                call type_unit_body(u, u)
+            end select
+        end do
+        deallocate (labels)
+    end subroutine type_file
+
+    function type_name_of(t) result(s)
+        type(tinfo_t), intent(in) :: t
+        character(:), allocatable :: s
+        select case (t%ty)
+        case (TT_INT); s = 'integer('//int_str(int(t%kind, i8))//')'
+        case (TT_REAL); s = 'real('//int_str(int(t%kind, i8))//')'
+        case (TT_COMPLEX); s = 'complex('//int_str(int(t%kind, i8))//')'
+        case (TT_LOGICAL); s = 'logical('//int_str(int(t%kind, i8))//')'
+        case (TT_CHAR); s = 'character'
+        case (TT_DERIVED); s = 'type('//t%dt//')'
+        case default; s = '?'
+        end select
+        if (t%rank > 0) s = s//', rank '//int_str(int(t%rank, i8))
+    end function type_name_of
+
+    ! ------------------------------------------------------------------ status
+    subroutine fail(n, why)
+        integer, intent(in) :: n
+        character(*), intent(in) :: why
+        if (cur_top == 0) return
+        if (.not. unit_ok(cur_top)) return
+        unit_ok(cur_top) = .false.
+        whys(cur_top)%s = why
+        unit_why_node(cur_top) = n
+    end subroutine fail
+
+    function unit_why(u) result(s)
+        integer, intent(in) :: u
+        character(:), allocatable :: s
+        s = ''
+        if (allocated(whys(u)%s)) s = whys(u)%s
+    end function unit_why
+
+    ! ------------------------------------------------------------------ scopes
+    integer function new_scope(parent) result(s)
+        integer, intent(in) :: parent
+        integer, allocatable :: tmp(:)
+        if (nscope == size(parent_of)) then
+            allocate (tmp(2*nscope))
+            tmp(1:nscope) = parent_of(1:nscope)
+            call move_alloc(tmp, parent_of)
+        end if
+        nscope = nscope + 1
+        s = nscope
+        parent_of(s) = parent
+    end function new_scope
+
+    ! The scope of a unit (program, module or procedure), by its node.
+    subroutine proc_scope_set(u, s)
+        integer, intent(in) :: u, s
+        uscope(u) = s
+    end subroutine proc_scope_set
+
+    integer function proc_scope(u)
+        integer, intent(in) :: u
+        proc_scope = uscope(u)
+    end function proc_scope
+
+    integer function add_sym(name, scope, what) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: scope, what
+        type(tsym_t), allocatable :: tmp(:)
+        if (nsym == size(syms)) then
+            allocate (tmp(2*nsym))
+            tmp(1:nsym) = syms(1:nsym)
+            call move_alloc(tmp, syms)
+        end if
+        nsym = nsym + 1
+        id = nsym
+        syms(id)%name = name
+        syms(id)%scope = scope
+        syms(id)%what = what
+        syms(id)%t = tinfo_t()
+        syms(id)%known = .false.
+        syms(id)%value = 0
+        syms(id)%elemental = .false.
+        syms(id)%inner = 0
+        syms(id)%pnode = 0
+        syms(id)%enum_n = 0
+        syms(id)%alloc = .false.
+    end function add_sym
+
+    ! Name in scope s only.
+    integer function find_in(name, s) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: s
+        do id = nsym, 1, -1
+            if (syms(id)%scope == s) then
+                if (syms(id)%name == name) return
+            end if
+        end do
+        id = 0
+    end function find_in
+
+    ! Name in scope s or its hosts.
+    integer function lookup(name, s) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: s
+        integer :: sc
+        sc = s
+        do while (sc > 0)
+            id = find_in(name, sc)
+            if (id > 0) return
+            sc = parent_of(sc)
+        end do
+        id = 0
+    end function lookup
+
+    ! ------------------------------------------------------------------ units
+    subroutine setup_module(m)
+        integer, intent(in) :: m
+        integer :: s, id, j, f
+        cur_top = m
+        s = new_scope(1)
+        call proc_scope_set(m, s)
+        id = add_sym(nodes(m)%name, 1, W_MODULE)
+        syms(id)%inner = s
+        cur_scope = s
+        call declare_spec(m, s)
+        ! The specification part's expressions (initializers) are typed now.
+        nlabels = 0
+        do j = 1, nkids(m)
+            if (nodes(kid(m, j))%kind /= N_FUNCTION) call type_stmt(kid(m, j))
+        end do
+        do j = 1, nkids(m)
+            f = kid(m, j)
+            if (nodes(f)%kind /= N_FUNCTION) cycle
+            cur_top = f
+            call setup_procedure(f, s)
+        end do
+    end subroutine setup_module
+
+    ! The scope of procedure f inside scope host: its declarations, and its
+    ! symbol in host with its result type.
+    recursive subroutine setup_procedure(f, host)
+        integer, intent(in) :: f, host
+        integer :: s, id, r
+        character(:), allocatable :: rname
+        s = new_scope(host)
+        call proc_scope_set(f, s)
+        cur_scope = s
+        if (nodes(f)%op == 1) then
+            id = add_sym(nodes(f)%name, host, W_SUB)
+        else
+            id = add_sym(nodes(f)%name, host, W_FUNC)
+        end if
+        syms(id)%elemental = iand(nodes(f)%ival, int(FN_ELEMENTAL, i8)) /= 0
+        syms(id)%pnode = f
+        syms(id)%inner = s
+        if (nodes(f)%op /= 1) then
+            ! The result variable: the RESULT name, or the function's own.
+            rname = nodes(f)%name
+            if (nodes(f)%b /= 0) rname = nodes(nodes(f)%b)%name
+            if (nodes(f)%c /= 0) then
+                r = add_sym(rname, s, W_VAR)
+                call prefix_type(f, s, syms(r)%t)
+            end if
+        end if
+        call declare_spec(f, s)
+        if (nodes(f)%op /= 1) then
+            r = find_in(rname, s)
+            if (r == 0) then
+                call fail(f, 'the result of function "'//nodes(f)%name//'" has no declared type')
+            else
+                syms(id)%t = syms(r)%t
+            end if
+        end if
+        call setup_internals(f, s)
+        cur_scope = host
+    end subroutine setup_procedure
+
+    recursive subroutine setup_internals(u, s)
+        integer, intent(in) :: u, s
+        integer :: j, c, k
+        do j = 1, nkids(u)
+            c = kid(u, j)
+            if (nodes(c)%kind /= N_CONTAINS) cycle
+            do k = 1, nkids(c)
+                call setup_procedure(kid(c, k), s)
+            end do
+        end do
+        cur_scope = s
+    end subroutine setup_internals
+
+    ! The type of a function from its prefix (INTEGER FUNCTION f, ...).
+    recursive subroutine prefix_type(f, s, t)
+        integer, intent(in) :: f, s
+        type(tinfo_t), intent(out) :: t
+        integer :: d
+        d = nodes(f)%d
+        select case (nodes(f)%c)
+        case (BASE_CHARACTER)
+            t%ty = TT_CHAR
+            t%kind = 1
+        case (BASE_DERIVED)
+            t%ty = TT_DERIVED
+            t%dt = nodes(d)%name
+            t%dts = lookup(t%dt, s)
+            if (t%dts == 0) then
+                call fail(f, 'type "'//t%dt//'" is not known here')
+            else
+                ! (The type's own symbol, not a copy made by USE.)
+                t%dts = syms(t%dts)%t%dts
+            end if
+        case default
+            call base_type(nodes(f)%c, d, s, f, t)
+        end select
+    end subroutine prefix_type
+
+    ! An intrinsic base type with kind expression kexpr (0 for the default).
+    recursive subroutine base_type(base, kexpr, s, at, t)
+        integer, intent(in) :: base, kexpr, s, at
+        type(tinfo_t), intent(inout) :: t
+        integer(i8) :: k
+        logical :: ok
+        select case (base)
+        case (BASE_INTEGER); t%ty = TT_INT; t%kind = 4
+        case (BASE_REAL); t%ty = TT_REAL; t%kind = 4
+        case (BASE_DOUBLE); t%ty = TT_REAL; t%kind = 8
+        case (BASE_COMPLEX); t%ty = TT_COMPLEX; t%kind = 4
+        case (BASE_DCOMPLEX); t%ty = TT_COMPLEX; t%kind = 8
+        case (BASE_LOGICAL); t%ty = TT_LOGICAL; t%kind = 4
+        case (BASE_CHARACTER); t%ty = TT_CHAR; t%kind = 1
+        case default
+            call fail(at, 'this kind of declaration is not translated yet')
+            return
+        end select
+        if (kexpr /= 0 .and. base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX .and. base /= BASE_CHARACTER) then
+            call const_int(kexpr, s, k, ok)
+            if (.not. ok) then
+                call fail(kexpr, 'a kind that is not a known constant is not translated yet')
+                return
+            end if
+            t%kind = int(k)
+        end if
+    end subroutine base_type
+
+    ! The specification statements of unit u, into scope s.
+    recursive subroutine declare_spec(u, s)
+        integer, intent(in) :: u, s
+        integer :: j, st
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            select case (nodes(st)%kind)
+            case (N_USE)
+                call use_module(st, s)
+            case (N_DECL)
+                call declare(st, s)
+            case (N_TYPEDEF)
+                call declare_type(st, s)
+            case (N_INTERFACE)
+                call declare_interface(st, s)
+            case (N_ENUM_TYPE)
+                call declare_enum(st, s)
+            end select
+        end do
+    end subroutine declare_spec
+
+    ! A generic interface of module procedures (named, an operator or
+    ! assignment); interface bodies are not translated yet.
+    subroutine declare_interface(st, s)
+        integer, intent(in) :: st, s
+        integer :: j, id
+        if (nodes(st)%op == 1 .or. len(nodes(st)%name) == 0) then
+            call fail(st, 'interface bodies are not translated yet')
+            return
+        end if
+        do j = 1, nkids(st)
+            if (nodes(kid(st, j))%kind /= N_NAME) then
+                call fail(st, 'interface bodies are not translated yet')
+                return
+            end if
+        end do
+        if (find_in(nodes(st)%name, s) /= 0) then
+            call fail(st, 'a generic interface given in two blocks is not translated yet')
+            return
+        end if
+        id = add_sym(nodes(st)%name, s, W_GENERIC)
+        syms(id)%inner = s
+        syms(id)%pnode = st
+    end subroutine declare_interface
+
+    subroutine use_module(st, s)
+        integer, intent(in) :: st, s
+        integer :: m, ms, i, k, id, n
+        character(:), allocatable :: mname
+        mname = nodes(st)%name
+        if (mname == 'iso_fortran_env') then
+            call intrinsic_module_env(st, s)
+            return
+        end if
+        if (nodes(st)%op == 1) then
+            call fail(st, 'intrinsic module "'//mname//'" is not translated yet')
+            return
+        end if
+        m = find_in(mname, 1)
+        if (m == 0) then
+            call fail(st, 'module "'//mname//'" is not in the program')
+            return
+        end if
+        if (syms(m)%what /= W_MODULE) then
+            call fail(st, 'module "'//mname//'" is not in the program')
+            return
+        end if
+        ms = syms(m)%inner
+        if (nodes(st)%ival == 1) then
+            ! ONLY: the names listed, renamed or not.
+            do i = 1, nkids(st)
+                k = kid(st, i)
+                n = find_in(module_name_of(k), ms)
+                if (n == 0) then
+                    call fail(k, '"'//module_name_of(k)//'" is not found in module "'//mname//'"')
+                    cycle
+                end if
+                id = add_sym(nodes(k)%name, s, 0)
+                syms(id) = syms(n)
+                syms(id)%name = nodes(k)%name
+                syms(id)%scope = s
+            end do
+            return
+        end if
+        do i = 1, nsym
+            if (syms(i)%scope /= ms) cycle
+            id = add_sym(syms(i)%name, s, 0)
+            syms(id) = syms(i)
+            syms(id)%scope = s
+            ! A rename: the local name for the module's.
+            do k = 1, nkids(st)
+                if (module_name_of(kid(st, k)) == syms(i)%name) syms(id)%name = nodes(kid(st, k))%name
+            end do
+        end do
+    contains
+        function module_name_of(k) result(nm)
+            integer, intent(in) :: k
+            character(:), allocatable :: nm
+            nm = nodes(k)%name
+            if (nodes(k)%a /= 0) nm = nodes(nodes(k)%a)%name
+        end function module_name_of
+    end subroutine use_module
+
+    ! The constants of ISO_FORTRAN_ENV that kinds and units use.
+    subroutine intrinsic_module_env(st, s)
+        integer, intent(in) :: st, s
+        character(22), parameter :: names(13) = [character(22) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
+                                                 'real64', 'real128', 'input_unit', 'output_unit', 'error_unit', &
+                                                 'iostat_end', 'iostat_eor', 'character_storage_size']
+        integer, parameter :: values(13) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8]
+        integer :: i, k, id
+        character(:), allocatable :: want, local
+        if (nodes(st)%ival == 1) then
+            do k = 1, nkids(st)
+                local = nodes(kid(st, k))%name
+                want = local
+                if (nodes(kid(st, k))%a /= 0) want = nodes(nodes(kid(st, k))%a)%name
+                do i = 1, size(names)
+                    if (trim(names(i)) == want) exit
+                end do
+                if (i > size(names)) then
+                    if (want == 'compiler_version' .or. want == 'compiler_options') then
+                        call fail(kid(st, k), 'ISO_FORTRAN_ENV procedures are not translated yet')
+                    else
+                        call fail(kid(st, k), '"'//want//'" of ISO_FORTRAN_ENV is not translated yet')
+                    end if
+                    cycle
+                end if
+                id = add_sym(local, s, W_PARAM)
+                syms(id)%t%ty = TT_INT
+                syms(id)%t%kind = 4
+                syms(id)%known = .true.
+                syms(id)%value = values(i)
+            end do
+        else
+            do i = 1, size(names)
+                id = add_sym(trim(names(i)), s, W_PARAM)
+                syms(id)%t%ty = TT_INT
+                syms(id)%t%kind = 4
+                syms(id)%known = .true.
+                syms(id)%value = values(i)
+            end do
+        end if
+    end subroutine intrinsic_module_env
+
+    ! N_DECL st: its entities into scope s.
+    recursive subroutine declare(st, s)
+        integer, intent(in) :: st, s
+        integer :: j, e, id, r, what
+        type(tinfo_t) :: t
+        integer(i8) :: v
+        logical :: ok
+        if (iand(nodes(st)%ival, int(DECL_CLASS, i8)) /= 0 .and. nodes(st)%name == '*') then
+            call fail(st, 'CLASS(*) is not translated yet')
+            return
+        end if
+        if (iand(nodes(st)%ival, int(DECL_EXTERNAL, i8)) /= 0) then
+            call declare_external(st, s)
+            return
+        end if
+        if (nodes(st)%op == BASE_PROCEDURE) then
+            call fail(st, 'procedure declarations are not translated yet')
+            return
+        end if
+        if (nodes(st)%op == BASE_DERIVED) then
+            t%ty = TT_DERIVED
+            t%dt = nodes(st)%name
+            id = lookup(t%dt, s)
+            if (id == 0) then
+                call fail(st, 'type "'//t%dt//'" is not known here')
+                return
+            end if
+            if (syms(id)%what /= W_TYPE) then
+                call fail(st, 'type "'//t%dt//'" is not known here')
+                return
+            end if
+            t%dts = syms(id)%t%dts
+        else
+            call base_type(nodes(st)%op, nodes(st)%a, s, st, t)
+            if (t%ty == TT_NONE) return
+        end if
+        what = W_VAR
+        if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) /= 0) what = W_PARAM
+        do j = 1, nkids(st)
+            e = kid(st, j)
+            r = 0
+            if (nodes(e)%b /= 0) then
+                r = nkids(nodes(e)%b)
+            else if (nodes(st)%b /= 0) then
+                r = nkids(nodes(st)%b)
+            end if
+            ! A variable named before (the result of a function with a typed
+            ! prefix, say) is replaced.
+            id = find_in(nodes(e)%name, s)
+            if (id == 0) id = add_sym(nodes(e)%name, s, what)
+            syms(id)%what = what
+            syms(id)%t = t
+            syms(id)%t%rank = r
+            syms(id)%alloc = iand(nodes(st)%ival, int(DECL_ALLOCATABLE, i8)) /= 0
+            if (what == W_PARAM .and. t%ty == TT_INT .and. r == 0 .and. nodes(e)%a /= 0) then
+                call const_int(nodes(e)%a, s, v, ok)
+                if (ok) then
+                    syms(id)%known = .true.
+                    syms(id)%value = v
+                end if
+            end if
+        end do
+    end subroutine declare
+
+    ! An enumeration type (F2023): a type of its own, with its enumerators as
+    ! named constants of it (ordinals 1, 2, ...).
+    subroutine declare_enum(st, s)
+        integer, intent(in) :: st, s
+        integer :: id, j, e
+        if (s /= uscope_of_unit(s)) then
+            call fail(st, 'an enumeration type in a BLOCK is not translated yet')
+            return
+        end if
+        id = add_sym(nodes(st)%name, s, W_TYPE)
+        syms(id)%inner = new_scope(s)
+        syms(id)%enum_n = nkids(st)
+        syms(id)%t%ty = TT_DERIVED
+        syms(id)%t%dt = nodes(st)%name
+        syms(id)%t%dts = id
+        do j = 1, nkids(st)
+            e = add_sym(nodes(kid(st, j))%name, s, W_PARAM)
+            syms(e)%t = syms(id)%t
+            syms(e)%t%ord = j
+        end do
+    end subroutine declare_enum
+
+    ! Whether scope s is that of a unit (not of a BLOCK or DO CONCURRENT).
+    integer function uscope_of_unit(s) result(r)
+        integer, intent(in) :: s
+        integer :: u
+        r = -1
+        do u = 1, size(uscope)
+            if (uscope(u) == s) then
+                r = s
+                return
+            end if
+        end do
+    end function uscope_of_unit
+
+    ! The number of enumerators of t's type if it is an enumeration type, else 0.
+    integer function enum_count(t) result(n)
+        type(tinfo_t), intent(in) :: t
+        n = 0
+        if (t%ty /= TT_DERIVED .or. t%dts == 0) return
+        n = syms(t%dts)%enum_n
+    end function enum_count
+
+    ! EXTERNAL procedures: functions when typed, otherwise of unknown kind
+    ! (callable, and passable as arguments).
+    recursive subroutine declare_external(st, s)
+        integer, intent(in) :: st, s
+        integer :: j, id
+        type(tinfo_t) :: t
+        if (nodes(st)%op /= BASE_IMPLICIT .and. nodes(st)%op /= 0) then
+            call base_type(nodes(st)%op, nodes(st)%a, s, st, t)
+            if (t%ty == TT_NONE) return
+        end if
+        do j = 1, nkids(st)
+            id = find_in(nodes(kid(st, j))%name, s)
+            if (id == 0) id = add_sym(nodes(kid(st, j))%name, s, W_EXT)
+            if (t%ty /= TT_NONE) then
+                syms(id)%what = W_FUNC
+                syms(id)%t = t
+            else if (syms(id)%what == W_VAR) then
+                ! (Typed before: a function.)
+                syms(id)%what = W_FUNC
+            else
+                syms(id)%what = W_EXT
+            end if
+        end do
+    end subroutine declare_external
+
+    recursive subroutine declare_type(st, s)
+        integer, intent(in) :: st, s
+        integer :: id, cs, j, c, p, k, n
+        id = add_sym(nodes(st)%name, s, W_TYPE)
+        syms(id)%pnode = st
+        ! (Components are found in cs alone; types and kinds in their
+        ! declarations are those of s.)
+        cs = new_scope(s)
+        syms(id)%inner = cs
+        syms(id)%t%ty = TT_DERIVED
+        syms(id)%t%dt = nodes(st)%name
+        syms(id)%t%dts = id
+        if (nodes(st)%a /= 0) then
+            ! EXTENDS: the parent's components first.
+            p = lookup(nodes(nodes(st)%a)%name, s)
+            if (p == 0) then
+                call fail(st, 'the parent type is not known here')
+                return
+            end if
+            do k = 1, nsym
+                if (syms(k)%scope /= syms(p)%inner) cycle
+                n = add_sym(syms(k)%name, cs, W_VAR)
+                syms(n) = syms(k)
+                syms(n)%scope = cs
+            end do
+            ! (The parent component, named after the parent type.)
+            n = add_sym(nodes(nodes(st)%a)%name, cs, W_VAR)
+            syms(n)%t%ty = TT_DERIVED
+            syms(n)%t%dt = nodes(nodes(st)%a)%name
+            syms(n)%t%dts = syms(p)%t%dts
+        end if
+        do j = 1, nkids(st)
+            c = kid(st, j)
+            select case (nodes(c)%kind)
+            case (N_DECL)
+                if (nodes(c)%op == BASE_PROCEDURE) then
+                    call fail(c, 'procedure pointer components are not translated yet')
+                    cycle
+                end if
+                if (iand(nodes(c)%ival, int(DECL_PARAMETER, i8)) /= 0) then
+                    call fail(c, 'type parameters are not translated yet')
+                    cycle
+                end if
+                call declare(c, cs)
+            case default
+                call fail(c, 'type-bound procedures are not translated yet')
+            end select
+        end do
+    end subroutine declare_type
+
+    ! ------------------------------------------------------------------ bodies
+    recursive subroutine type_unit_body(u, top)
+        integer, intent(in) :: u, top
+        integer :: j, c, k, save_scope
+        cur_top = top
+        save_scope = cur_scope
+        cur_scope = proc_scope(u)
+        if (u == top) nlabels = 0
+        do j = 1, nkids(u)
+            c = kid(u, j)
+            if (nodes(c)%kind == N_CONTAINS) then
+                do k = 1, nkids(c)
+                    call type_internal(kid(c, k), top)
+                end do
+                cur_scope = proc_scope(u)
+            else
+                call type_stmt(c)
+            end if
+        end do
+        cur_scope = save_scope
+    end subroutine type_unit_body
+
+    recursive subroutine type_internal(f, top)
+        integer, intent(in) :: f, top
+        integer :: saved(64), n0, i
+        ! (An internal procedure has labels of its own.)
+        n0 = min(nlabels, 64)
+        saved(1:n0) = labels(1:n0)
+        nlabels = 0
+        call type_unit_body(f, top)
+        nlabels = n0
+        do i = 1, n0
+            labels(i) = saved(i)
+        end do
+    end subroutine type_internal
+
+    recursive subroutine type_stmt(st)
+        integer, intent(in) :: st
+        integer :: j, k, arm
+        type(tinfo_t) :: t
+        logical :: enum_sel
+        if (nodes(st)%label /= 0) call note_label(st)
+        select case (nodes(st)%kind)
+        case (N_USE, N_IMPLICIT_NONE, N_ACCESS, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE)
+        case (N_DECL)
+            do j = 1, nkids(st)
+                k = kid(st, j)
+                if (nodes(k)%a /= 0 .and. nodes(k)%ival == 0) t = type_expr(nodes(k)%a)
+                if (nodes(k)%b /= 0) call type_shape(nodes(k)%b)
+            end do
+            if (nodes(st)%b /= 0) call type_shape(nodes(st)%b)
+            if (nodes(st)%c /= 0) t = type_expr(nodes(st)%c)
+        case (N_ASSIGN)
+            t = type_expr(nodes(st)%a)
+            t = type_expr(nodes(st)%b)
+            call constructor_moves(st)
+        case (N_IF, N_WHERE)
+            do j = 1, nkids(st)
+                arm = kid(st, j)
+                if (nodes(arm)%a /= 0) t = type_expr(nodes(arm)%a)
+                call type_block(arm)
+            end do
+        case (N_DO)
+            t = type_expr(nodes(st)%a)
+            t = type_expr(nodes(st)%b)
+            t = type_expr(nodes(st)%c)
+            if (nodes(st)%d /= 0) t = type_expr(nodes(st)%d)
+            call type_block(st)
+        case (N_DO_WHILE)
+            t = type_expr(nodes(st)%a)
+            call type_block(st)
+        case (N_DO_FOREVER)
+            call type_block(st)
+        case (N_STOP)
+            if (nodes(st)%a /= 0) t = type_expr(nodes(st)%a)
+        case (N_PRINT, N_READ)
+            if (nodes(st)%a /= 0) then
+                if (nodes(nodes(st)%a)%kind /= N_STR) t = type_expr(nodes(st)%a)
+            end if
+            if (nodes(st)%b /= 0) t = type_expr(nodes(st)%b)
+            if (nodes(st)%c /= 0) t = type_expr(nodes(st)%c)
+            if (nodes(st)%d /= 0) t = type_expr(nodes(st)%d)
+            if (nodes(st)%op /= 0) t = type_expr(nodes(st)%op)
+            if (nodes(st)%kind == N_READ .and. nodes(st)%ival /= 0) t = type_expr(int(nodes(st)%ival))
+            do j = 1, nkids(st)
+                t = type_expr(kid(st, j))
+            end do
+        case (N_CALL_STMT)
+            if (nodes(st)%a /= 0) then
+                call fail(st, 'calls of type-bound procedures are not translated yet')
+                return
+            end if
+            k = lookup(nodes(st)%name, cur_scope)
+            if (k > 0) then
+                if (syms(k)%what /= W_SUB .and. syms(k)%what /= W_EXT .and. syms(k)%what /= W_GENERIC) &
+                    call fail(st, '"'//nodes(st)%name//'" is not a subroutine here')
+            else if (.not. intrinsic_subroutine(nodes(st)%name)) then
+                call fail(st, 'subroutine "'//nodes(st)%name//'" is not known here')
+            end if
+            do j = 1, nkids(st)
+                t = type_expr(kid(st, j))
+            end do
+        case (N_SELECT)
+            t = type_expr(nodes(st)%a)
+            enum_sel = enum_count(t) > 0
+            do j = 1, nkids(st)
+                arm = kid(st, j)
+                if (nodes(arm)%a /= 0) then
+                    do k = 1, nkids(nodes(arm)%a)
+                        t = type_expr(kid(nodes(arm)%a, k))
+                        ! (Enumerations are selected by ordinal, so each value
+                        ! must be an enumerator.)
+                        if (enum_sel) call check_enum_case(kid(nodes(arm)%a, k))
+                    end do
+                end if
+                call type_block(arm)
+            end do
+        case (N_ALLOCATE, N_DEALLOCATE)
+            if (nodes(st)%op /= 0) then
+                ! ALLOCATE (type :: objects): an intrinsic type, or a derived one.
+                if (nodes(st)%op /= BASE_DERIVED) then
+                    call base_type(nodes(st)%op, nodes(st)%a, cur_scope, st, t)
+                    if (nodes(st)%b /= 0) t = type_expr(nodes(st)%b)
+                else if (lookup(nodes(st)%name, cur_scope) == 0) then
+                    call fail(st, 'type "'//nodes(st)%name//'" is not known here')
+                end if
+            else if (len(nodes(st)%name) > 0) then
+                if (lookup(nodes(st)%name, cur_scope) == 0) &
+                    call fail(st, 'type "'//nodes(st)%name//'" is not known here')
+            end if
+            do j = 1, nkids(st)
+                t = type_expr(kid(st, j))
+            end do
+        case (N_GOTO)
+            if (nodes(st)%op == 1) t = type_expr(nodes(st)%a)
+        case (N_IOCTL, N_NULLIFY)
+            do j = 1, nkids(st)
+                t = type_expr(kid(st, j))
+            end do
+        case (N_PTR_ASSIGN)
+            t = type_expr(nodes(st)%a)
+            t = type_expr(nodes(st)%b)
+        case (N_INTERFACE)
+        case (N_DATA)
+            do j = 1, nkids(st)
+                arm = kid(st, j)
+                do k = 1, nkids(nodes(arm)%a)
+                    t = type_expr(kid(nodes(arm)%a, k))
+                end do
+                do k = 1, nkids(nodes(arm)%b)
+                    if (nodes(kid(nodes(arm)%b, k))%kind == N_KWARG) then
+                        t = type_expr(nodes(kid(nodes(arm)%b, k))%a)
+                        t = type_expr(nodes(kid(nodes(arm)%b, k))%b)
+                    else
+                        t = type_expr(kid(nodes(arm)%b, k))
+                    end if
+                end do
+            end do
+        case (N_BLOCK)
+            call type_construct_block(st)
+        case (N_DO_CONCURRENT, N_FORALL)
+            call type_concurrent(st)
+        case default
+            call fail(st, construct_name(nodes(st)%kind)//' is not translated yet')
+        end select
+    end subroutine type_stmt
+
+    ! BLOCK: a scope of its own.
+    recursive subroutine type_construct_block(st)
+        integer, intent(in) :: st
+        integer :: s, saved
+        saved = cur_scope
+        s = new_scope(cur_scope)
+        cur_scope = s
+        call declare_spec(st, s)
+        call type_block(st)
+        cur_scope = saved
+    end subroutine type_construct_block
+
+    ! DO CONCURRENT or FORALL: its indices are INTEGER variables of the
+    ! construct (of the header's kind, or else of the variable of that name
+    ! outside).
+    recursive subroutine type_concurrent(st)
+        integer, intent(in) :: st
+        integer :: s, saved, h, j, sp, id, outer
+        integer(i8) :: k
+        logical :: ok
+        type(tinfo_t) :: t
+        saved = cur_scope
+        h = nodes(st)%a
+        do j = 1, nkids(h)
+            sp = kid(h, j)
+            t = type_expr(nodes(sp)%a)
+            t = type_expr(nodes(sp)%b)
+            if (nodes(sp)%c /= 0) t = type_expr(nodes(sp)%c)
+        end do
+        s = new_scope(cur_scope)
+        do j = 1, nkids(h)
+            sp = kid(h, j)
+            id = add_sym(nodes(sp)%name, s, W_VAR)
+            syms(id)%t%ty = TT_INT
+            syms(id)%t%kind = 4
+            if (nodes(h)%ival == 1 .and. nodes(h)%b /= 0) then
+                call const_int(nodes(h)%b, saved, k, ok)
+                if (.not. ok) call fail(h, 'a kind that is not a known constant is not translated yet')
+                syms(id)%t%kind = int(k)
+            else if (nodes(h)%ival /= 1) then
+                outer = lookup(nodes(sp)%name, saved)
+                if (outer > 0) syms(id)%t%kind = syms(outer)%t%kind
+            end if
+        end do
+        cur_scope = s
+        if (nodes(st)%b /= 0) t = type_expr(nodes(st)%b)
+        if (nodes(st)%kind == N_DO_CONCURRENT .and. nodes(st)%c /= 0) then
+            do j = 1, nkids(nodes(st)%c)
+                t = type_expr(kid(nodes(st)%c, j))
+            end do
+        end if
+        call type_block(st)
+        cur_scope = saved
+    end subroutine type_concurrent
+
+    recursive subroutine check_enum_case(v)
+        integer, intent(in) :: v
+        if (nodes(v)%kind == N_RANGE) then
+            if (nodes(v)%a /= 0) call check_enum_case(nodes(v)%a)
+            if (nodes(v)%b /= 0) call check_enum_case(nodes(v)%b)
+            return
+        end if
+        if (ann(v)%ord == 0 .or. nodes(v)%kind /= N_NAME) call fail(v, 'a CASE value of an enumeration that is not an enumerator '// &
+                                       'is not translated yet')
+    end subroutine check_enum_case
+
+    ! x = t(..., m, ...), with m an ALLOCATABLE variable for an ALLOCATABLE
+    ! component: m is assigned after the constructor, if allocated (see
+    ! moved). Only for a scalar target the constructor does not refer to,
+    ! and a type that extends none.
+    subroutine constructor_moves(st)
+        integer, intent(in) :: st
+        integer :: c, ty, j, k, npos, comp, v, i
+        character(:), allocatable :: tname
+        logical :: any_moved
+        c = nodes(st)%b
+        if (nodes(c)%kind /= N_CALL) return
+        ty = lookup(nodes(c)%name, cur_scope)
+        if (ty == 0) return
+        if (syms(ty)%what /= W_TYPE .or. syms(ty)%enum_n > 0) return
+        ! (Not for a type that extends another: its positional arguments
+        ! start with the parent's components.)
+        if (syms(ty)%pnode == 0) return
+        if (nodes(syms(ty)%pnode)%a /= 0) return
+        if (ann(nodes(st)%a)%rank /= 0) return
+        any_moved = .false.
+        npos = 0
+        do j = 1, nkids(c)
+            k = kid(c, j)
+            comp = 0
+            if (nodes(k)%kind == N_KWARG) then
+                comp = find_in(nodes(k)%name, syms(ty)%inner)
+                v = nodes(k)%a
+            else
+                npos = npos + 1
+                comp = nth_component(syms(ty)%inner, npos)
+                v = k
+            end if
+            if (comp == 0) return
+            if (.not. syms(comp)%alloc .or. nodes(v)%kind /= N_NAME) cycle
+            i = lookup(nodes(v)%name, cur_scope)
+            if (i == 0) cycle
+            if (.not. syms(i)%alloc) cycle
+            moved(k) = .true.
+            any_moved = .true.
+        end do
+        if (.not. any_moved) return
+        tname = base_name(nodes(st)%a)
+        do j = 1, nkids(c)
+            if (refers_to(kid(c, j), tname)) then
+                do k = 1, nkids(c)
+                    moved(kid(c, k)) = .false.
+                end do
+                return
+            end if
+        end do
+        ! Positional arguments get their components' names.
+        npos = 0
+        do j = 1, nkids(c)
+            k = kid(c, j)
+            if (nodes(k)%kind == N_KWARG) cycle
+            npos = npos + 1
+            kwname(k)%s = syms(nth_component(syms(ty)%inner, npos))%name
+        end do
+    contains
+        integer function nth_component(cs, n) result(id)
+            integer, intent(in) :: cs, n
+            integer :: q, m
+            m = 0
+            id = 0
+            do q = 1, nsym
+                if (syms(q)%scope /= cs) cycle
+                m = m + 1
+                if (m == n) then
+                    id = q
+                    return
+                end if
+            end do
+        end function nth_component
+    end subroutine constructor_moves
+
+    function base_name(e) result(nm)
+        integer, intent(in) :: e
+        character(:), allocatable :: nm
+        integer :: x
+        x = e
+        do while (nodes(x)%kind == N_COMPONENT .or. nodes(x)%kind == N_SUBSTR)
+            x = nodes(x)%a
+        end do
+        nm = nodes(x)%name
+    end function base_name
+
+    recursive logical function refers_to(e, nm) result(yes)
+        integer, intent(in) :: e
+        character(*), intent(in) :: nm
+        integer :: j
+        yes = .false.
+        if (e == 0) return
+        if ((nodes(e)%kind == N_NAME .or. nodes(e)%kind == N_CALL) .and. nodes(e)%name == nm) then
+            yes = .true.
+            return
+        end if
+        if (nodes(e)%kind == N_KWARG .or. nodes(e)%kind == N_UNARY .or. nodes(e)%kind == N_BINARY .or. &
+            nodes(e)%kind == N_COMPONENT .or. nodes(e)%kind == N_SUBSTR .or. nodes(e)%kind == N_RANGE) then
+            if (refers_to(nodes(e)%a, nm)) yes = .true.
+            if (nodes(e)%kind /= N_KWARG .and. nodes(e)%kind /= N_COMPONENT) then
+                if (refers_to(nodes(e)%b, nm)) yes = .true.
+            end if
+        end if
+        do j = 1, nkids(e)
+            if (refers_to(kid(e, j), nm)) yes = .true.
+        end do
+    end function refers_to
+
+    recursive subroutine type_block(b)
+        integer, intent(in) :: b
+        integer :: j
+        do j = 1, nkids(b)
+            call type_stmt(kid(b, j))
+        end do
+    end subroutine type_block
+
+    recursive subroutine type_shape(sh)
+        integer, intent(in) :: sh
+        integer :: j, k
+        type(tinfo_t) :: t
+        do j = 1, nkids(sh)
+            k = kid(sh, j)
+            if (nodes(k)%kind == N_RANGE) then
+                if (nodes(k)%a /= 0) t = type_expr(nodes(k)%a)
+                if (nodes(k)%b /= 0) t = type_expr(nodes(k)%b)
+            else
+                t = type_expr(k)
+            end if
+        end do
+    end subroutine type_shape
+
+    subroutine note_label(st)
+        integer, intent(in) :: st
+        integer :: i
+        integer, allocatable :: tmp(:)
+        do i = 1, nlabels
+            if (labels(i) == nodes(st)%label) then
+                call fail(st, 'DO loops that share an end label are not translated yet')
+                return
+            end if
+        end do
+        if (nlabels == size(labels)) then
+            allocate (tmp(2*nlabels))
+            tmp(1:nlabels) = labels(1:nlabels)
+            call move_alloc(tmp, labels)
+        end if
+        nlabels = nlabels + 1
+        labels(nlabels) = nodes(st)%label
+    end subroutine note_label
+
+    function construct_name(kind) result(s)
+        integer, intent(in) :: kind
+        character(:), allocatable :: s
+        select case (kind)
+        case (N_BLOCK); s = 'BLOCK'
+        case (N_ASSOCIATE); s = 'ASSOCIATE'
+        case (N_SELECT_TYPE); s = 'SELECT TYPE'
+        case (N_FORALL); s = 'FORALL'
+        case (N_DO_CONCURRENT); s = 'DO CONCURRENT'
+        case (N_PTR_ASSIGN); s = 'pointer assignment'
+        case (N_NULLIFY); s = 'NULLIFY'
+        case (N_ARITH_IF); s = 'arithmetic IF'
+        case (N_DATA); s = 'DATA'
+        case (N_INTERFACE); s = 'an interface block'
+        case (N_ENUM_TYPE); s = 'an enumeration type'
+        case default; s = 'this statement'
+        end select
+    end function construct_name
+
+    logical function intrinsic_subroutine(name) result(yes)
+        character(*), intent(in) :: name
+        select case (name)
+        case ('random_number', 'random_seed', 'cpu_time', 'system_clock', 'date_and_time', 'move_alloc', &
+              'get_command_argument', 'get_command', 'get_environment_variable', 'execute_command_line', &
+              'mvbits', 'random_init')
+            yes = .true.
+        case default
+            yes = .false.
+        end select
+    end function intrinsic_subroutine
+
+    ! ------------------------------------------------------------------ expressions
+    recursive function type_expr(e) result(t)
+        integer, intent(in) :: e
+        type(tinfo_t) :: t
+        type(tinfo_t) :: ta, tb
+        integer :: id, j, u
+        t = tinfo_t()
+        if (e == 0) return
+        select case (nodes(e)%kind)
+        case (N_INT)
+            t%ty = TT_INT
+            t%kind = literal_kind(nodes(e)%name, 4, e)
+        case (N_REAL)
+            t%ty = TT_REAL
+            u = index(nodes(e)%name, '_')
+            if (u == 0) u = len(nodes(e)%name) + 1
+            if (scan(nodes(e)%name(1:u - 1), 'd') > 0) then
+                t%kind = 8
+            else
+                t%kind = literal_kind(nodes(e)%name, 4, e)
+            end if
+        case (N_LOGIC)
+            t%ty = TT_LOGICAL
+            t%kind = 4
+        case (N_STR)
+            t%ty = TT_CHAR
+            t%kind = 1
+        case (N_BOZ)
+            t%ty = TT_INT
+            t%kind = 4
+        case (N_CPLX)
+            ta = type_expr(nodes(e)%a)
+            tb = type_expr(nodes(e)%b)
+            t%ty = TT_COMPLEX
+            t%kind = 4
+            if (ta%ty == TT_REAL) t%kind = max(t%kind, ta%kind)
+            if (tb%ty == TT_REAL) t%kind = max(t%kind, tb%kind)
+        case (N_NAME)
+            id = lookup(nodes(e)%name, cur_scope)
+            if (id == 0) then
+                call fail(e, '"'//nodes(e)%name//'" is not known here')
+            else if (syms(id)%what == W_VAR .or. syms(id)%what == W_PARAM) then
+                t = syms(id)%t
+            else if (syms(id)%what == W_FUNC .or. syms(id)%what == W_SUB .or. syms(id)%what == W_EXT) then
+                ! A procedure as an actual argument.
+                t%ty = TT_PROC
+            else
+                call fail(e, '"'//nodes(e)%name//'" is not a variable here')
+            end if
+        case (N_UNARY)
+            ta = type_expr(nodes(e)%a)
+            if (ta%ty == TT_DERIVED .or. nodes(e)%op == OP_DEFINED) then
+                t = generic_operator(e, ta, ta, 1)
+            else
+                t = ta
+            end if
+        case (N_BINARY)
+            ta = type_expr(nodes(e)%a)
+            tb = type_expr(nodes(e)%b)
+            if (ta%ty == TT_NONE .or. tb%ty == TT_NONE) return
+            if (enum_count(ta) > 0 .and. ta%dts == tb%dts .and. nodes(e)%op >= OP_EQ .and. nodes(e)%op <= OP_GE) then
+                ! Enumerations compare by ordinal.
+                t%ty = TT_LOGICAL
+                t%kind = 4
+                t%rank = max(ta%rank, tb%rank)
+                ann(e) = t
+                return
+            end if
+            if (ta%ty == TT_DERIVED .or. tb%ty == TT_DERIVED .or. nodes(e)%op == OP_DEFINED) then
+                t = generic_operator(e, ta, tb, 2)
+                ann(e) = t
+                return
+            end if
+            select case (nodes(e)%op)
+            case (OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_POW)
+                t = promote(ta, tb)
+            case (OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_AND, OP_OR, OP_EQV, OP_NEQV)
+                t%ty = TT_LOGICAL
+                t%kind = 4
+            case (OP_CONCAT)
+                t%ty = TT_CHAR
+                t%kind = 1
+            end select
+            t%rank = max(ta%rank, tb%rank)
+        case (N_CALL)
+            t = type_call(e)
+        case (N_KWARG)
+            t = type_expr(nodes(e)%a)
+        case (N_RANGE)
+            if (nodes(e)%a /= 0) ta = type_expr(nodes(e)%a)
+            if (nodes(e)%b /= 0) ta = type_expr(nodes(e)%b)
+            if (nodes(e)%c /= 0) ta = type_expr(nodes(e)%c)
+        case (N_SUBSTR)
+            t = type_expr(nodes(e)%a)
+            ta = type_expr(nodes(e)%b)
+        case (N_ARRAY_CONS)
+            if (nodes(e)%op /= 0) then
+                if (nodes(e)%op == BASE_DERIVED) then
+                    id = lookup(nodes(e)%name, cur_scope)
+                    if (id == 0) then
+                        call fail(e, 'type "'//nodes(e)%name//'" is not known here')
+                    else
+                        t = syms(id)%t
+                    end if
+                else
+                    call base_type(nodes(e)%op, nodes(e)%a, cur_scope, e, t)
+                end if
+                if (nodes(e)%b /= 0) ta = type_expr(nodes(e)%b)
+            end if
+            do j = 1, nkids(e)
+                ta = type_expr(kid(e, j))
+                if (j == 1 .and. nodes(e)%op == 0) then
+                    t = ta
+                    if (nodes(kid(e, j))%kind == N_IMPLIED_DO) t = ann(kid(e, j))
+                end if
+            end do
+            if (nkids(e) == 0 .and. nodes(e)%op == 0) call fail(e, 'an empty array constructor needs a type')
+            t%rank = 1
+        case (N_IMPLIED_DO)
+            ta = type_expr(nodes(e)%a)
+            ta = type_expr(nodes(e)%b)
+            ta = type_expr(nodes(e)%c)
+            if (nodes(e)%d /= 0) ta = type_expr(nodes(e)%d)
+            do j = 1, nkids(e)
+                ta = type_expr(kid(e, j))
+                if (j == 1) t = ta
+            end do
+            ! (Its items' type; as an I/O item or a constructor item, rank 0.)
+            t%rank = 0
+        case (N_COMPONENT)
+            t = type_component(e)
+        case default
+            call fail(e, 'this expression is not translated yet')
+        end select
+        ann(e) = t
+    end function type_expr
+
+    recursive integer function literal_kind(text, default, e) result(k)
+        character(*), intent(in) :: text
+        integer, intent(in) :: default, e
+        integer :: u, id, ios
+        k = default
+        u = index(text, '_')
+        if (u == 0) return
+        read (text(u + 1:), *, iostat=ios) k
+        if (ios == 0) return
+        k = default
+        id = lookup(text(u + 1:), cur_scope)
+        if (id > 0) then
+            if (syms(id)%known) then
+                k = int(syms(id)%value)
+                return
+            end if
+        end if
+        call fail(e, 'the kind of literal "'//text//'" is not a known constant')
+    end function literal_kind
+
+    function promote(a, b) result(t)
+        type(tinfo_t), intent(in) :: a, b
+        type(tinfo_t) :: t
+        if (a%ty == b%ty) then
+            t = a
+            t%kind = max(a%kind, b%kind)
+        else if (a%ty == TT_COMPLEX .or. b%ty == TT_COMPLEX) then
+            t%ty = TT_COMPLEX
+            t%kind = max(merge(a%kind, 0, a%ty /= TT_INT), merge(b%kind, 0, b%ty /= TT_INT))
+        else if (a%ty == TT_REAL) then
+            t = a
+        else
+            t = b
+        end if
+    end function promote
+
+    recursive function type_component(e) result(t)
+        integer, intent(in) :: e
+        type(tinfo_t) :: t
+        type(tinfo_t) :: tp, ts
+        integer :: id, c, j, r
+        t = tinfo_t()
+        tp = type_expr(nodes(e)%a)
+        if (tp%ty == TT_NONE) return
+        if (tp%ty /= TT_DERIVED) then
+            call fail(e, 'a component of something not a structure')
+            return
+        end if
+        id = tp%dts
+        if (id == 0) id = lookup(tp%dt, cur_scope)
+        if (id == 0) then
+            call fail(e, 'type "'//tp%dt//'" is not known here')
+            return
+        end if
+        c = find_in(nodes(e)%name, syms(id)%inner)
+        if (c == 0) then
+            call fail(e, 'type "'//tp%dt//'" has no component "'//nodes(e)%name//'"')
+            return
+        end if
+        t = syms(c)%t
+        if (nodes(e)%ival == -6) then
+            call fail(e, 'procedure pointer components are not translated yet')
+            return
+        end if
+        if (nkids(e) > 0) then
+            if (t%rank == 0) then
+                ! A substring of a CHARACTER component.
+                do j = 1, nkids(e)
+                    ts = type_expr(kid(e, j))
+                end do
+            else
+                r = 0
+                do j = 1, nkids(e)
+                    ts = type_expr(kid(e, j))
+                    if (nodes(kid(e, j))%kind == N_RANGE .or. ts%rank > 0) r = r + 1
+                end do
+                t%rank = r
+            end if
+        end if
+        t%rank = t%rank + tp%rank
+    end function type_component
+
+    ! name(args): an array element or section, a substring, a function call.
+    recursive function type_call(e) result(t)
+        integer, intent(in) :: e
+        type(tinfo_t) :: t
+        type(tinfo_t) :: ta
+        integer :: id, j, r
+        t = tinfo_t()
+        id = lookup(nodes(e)%name, cur_scope)
+        if (id > 0) then
+            select case (syms(id)%what)
+            case (W_VAR, W_PARAM)
+                t = syms(id)%t
+                if (t%rank == 0) then
+                    if (t%ty /= TT_CHAR) call fail(e, 'scalar "'//nodes(e)%name//'" has subscripts')
+                    do j = 1, nkids(e)
+                        ta = type_expr(kid(e, j))
+                    end do
+                    return
+                end if
+                r = 0
+                do j = 1, nkids(e)
+                    ta = type_expr(kid(e, j))
+                    if (nodes(kid(e, j))%kind == N_RANGE .or. ta%rank > 0) r = r + 1
+                end do
+                t%rank = r
+                return
+            case (W_FUNC)
+                t = syms(id)%t
+                r = 0
+                do j = 1, nkids(e)
+                    ta = type_expr(kid(e, j))
+                    r = max(r, ta%rank)
+                end do
+                if (syms(id)%elemental .and. t%rank == 0) t%rank = r
+                if (t%ty == TT_NONE) call fail(e, 'the type of function "'//nodes(e)%name//'" is not known')
+                return
+            case (W_GENERIC)
+                do j = 1, nkids(e)
+                    ta = type_expr(kid(e, j))
+                end do
+                t = generic_call(id, e)
+                return
+            case (W_TYPE)
+                ! A structure constructor.
+                do j = 1, nkids(e)
+                    ta = type_expr(kid(e, j))
+                end do
+                t = syms(id)%t
+                t%rank = 0
+                return
+            case default
+                call fail(e, '"'//nodes(e)%name//'" is not a function here')
+                return
+            end select
+        end if
+        t = type_intrinsic(e)
+    end function type_call
+
+    ! ------------------------------------------------------------------ generics
+    ! The result of reference e to generic g: that of the specific procedure
+    ! its arguments (already typed) select.
+    recursive function generic_call(g, e) result(t)
+        integer, intent(in) :: g, e
+        type(tinfo_t) :: t
+        integer :: p
+        type(tinfo_t) :: at(nkids(e))
+        character(:), allocatable :: kw(:)
+        integer :: j, r
+        allocate (character(64) :: kw(nkids(e)))
+        r = 0
+        do j = 1, nkids(e)
+            at(j) = ann_of(kid(e, j))
+            kw(j) = ''
+            if (nodes(kid(e, j))%kind == N_KWARG) kw(j) = nodes(kid(e, j))%name
+            r = max(r, at(j)%rank)
+        end do
+        t = tinfo_t()
+        p = pick_specific(g, at, kw)
+        if (p == 0) then
+            call fail(e, 'no specific procedure of generic "'//nodes(e)%name//'" was found for these arguments')
+            return
+        end if
+        t = syms(p)%t
+        if (syms(p)%elemental .and. t%rank == 0) t%rank = r
+        if (t%ty == TT_NONE) call fail(e, 'the type of function "'//syms(p)%name//'" is not known')
+    end function generic_call
+
+    ! An operator applied to a structure, or a defined operator: the result
+    ! of the specific procedure of its OPERATOR interface that matches.
+    recursive function generic_operator(e, ta, tb, nopnd) result(t)
+        integer, intent(in) :: e, nopnd
+        type(tinfo_t), intent(in) :: ta, tb
+        type(tinfo_t) :: t
+        type(tinfo_t) :: at(nopnd)
+        character(64) :: kw(nopnd)
+        character(:), allocatable :: sym, alt
+        integer :: g, p
+        t = tinfo_t()
+        if (ta%ty == TT_NONE .or. tb%ty == TT_NONE) return
+        call operator_names(nodes(e)%op, nodes(e)%kind == N_UNARY, nodes(e)%name, sym, alt)
+        g = lookup('operator('//sym//')', cur_scope)
+        if (g == 0 .and. len(alt) > 0) g = lookup('operator('//alt//')', cur_scope)
+        if (g == 0) then
+            call fail(e, 'no OPERATOR('//sym//') interface is known here')
+            return
+        end if
+        if (syms(g)%what /= W_GENERIC) then
+            call fail(e, 'no OPERATOR('//sym//') interface is known here')
+            return
+        end if
+        at(1) = ta
+        if (nopnd == 2) at(2) = tb
+        kw = ''
+        p = pick_specific(g, at, kw)
+        if (p == 0) then
+            call fail(e, 'no specific procedure of OPERATOR('//sym//') matches these operands')
+            return
+        end if
+        t = syms(p)%t
+        if (syms(p)%elemental .and. t%rank == 0) t%rank = max(ta%rank, tb%rank)
+    end function generic_operator
+
+    ! The spellings of an operator in OPERATOR(...): its symbol, and the
+    ! other form of a relational one.
+    subroutine operator_names(op, unary, name, sym, alt)
+        integer, intent(in) :: op
+        logical, intent(in) :: unary
+        character(*), intent(in) :: name
+        character(:), allocatable, intent(out) :: sym, alt
+        alt = ''
+        select case (op)
+        case (OP_ADD, OP_PLUS); sym = '+'
+        case (OP_SUB, OP_NEG); sym = '-'
+        case (OP_MUL); sym = '*'
+        case (OP_DIV); sym = '/'
+        case (OP_POW); sym = '**'
+        case (OP_CONCAT); sym = '//'
+        case (OP_EQ); sym = '=='; alt = '.eq.'
+        case (OP_NE); sym = '/='; alt = '.ne.'
+        case (OP_LT); sym = '<'; alt = '.lt.'
+        case (OP_LE); sym = '<='; alt = '.le.'
+        case (OP_GT); sym = '>'; alt = '.gt.'
+        case (OP_GE); sym = '>='; alt = '.ge.'
+        case (OP_AND); sym = '.and.'
+        case (OP_OR); sym = '.or.'
+        case (OP_EQV); sym = '.eqv.'
+        case (OP_NEQV); sym = '.neqv.'
+        case (OP_NOT); sym = '.not.'
+        case default; sym = name
+        end select
+        if (unary) continue
+    end subroutine operator_names
+
+    ! The specific procedure of generic g that actual arguments of types at
+    ! (with keywords kw, '' for positional ones) select, or 0.
+    recursive integer function pick_specific(g, at, kw) result(p)
+        integer, intent(in) :: g
+        type(tinfo_t), intent(in) :: at(:)
+        character(*), intent(in) :: kw(:)
+        integer :: j, q, blk
+        blk = syms(g)%pnode
+        do j = 1, nkids(blk)
+            q = lookup(nodes(kid(blk, j))%name, syms(g)%inner)
+            if (q == 0) cycle
+            if (syms(q)%what /= W_FUNC .and. syms(q)%what /= W_SUB) cycle
+            if (matches(q, at, kw)) then
+                p = q
+                return
+            end if
+        end do
+        p = 0
+    end function pick_specific
+
+    ! Whether procedure q accepts actual arguments of types at.
+    logical function matches(q, at, kw) result(yes)
+        integer, intent(in) :: q
+        type(tinfo_t), intent(in) :: at(:)
+        character(*), intent(in) :: kw(:)
+        integer :: args, j, d, k, ds
+        yes = .false.
+        if (syms(q)%pnode == 0) return
+        args = nodes(syms(q)%pnode)%a
+        if (size(at) > nkids(args)) return
+        do j = 1, size(at)
+            d = 0
+            if (len_trim(kw(j)) == 0) then
+                d = kid(args, j)
+            else
+                do k = 1, nkids(args)
+                    if (nodes(kid(args, k))%name == trim(kw(j))) d = kid(args, k)
+                end do
+                if (d == 0) return
+            end if
+            ds = find_in(nodes(d)%name, syms(q)%inner)
+            if (ds == 0) return
+            if (at(j)%ty == TT_PROC) then
+                if (syms(ds)%what == W_VAR .or. syms(ds)%what == W_PARAM) return
+                cycle
+            end if
+            if (syms(ds)%t%ty /= at(j)%ty) return
+            if (at(j)%ty == TT_DERIVED) then
+                if (syms(ds)%t%dt /= at(j)%dt) return
+            else if (at(j)%ty /= TT_CHAR) then
+                if (syms(ds)%t%kind /= at(j)%kind) return
+            end if
+            if (syms(ds)%t%rank /= at(j)%rank .and. .not. (syms(q)%elemental .and. syms(ds)%t%rank == 0)) return
+        end do
+        yes = .true.
+    end function matches
+
+    ! The argument of intrinsic call e at position pos or with keyword kw (0
+    ! when absent).
+    integer function arg(e, pos, kw) result(a)
+        integer, intent(in) :: e, pos
+        character(*), intent(in) :: kw
+        integer :: j, npos
+        a = 0
+        npos = 0
+        do j = 1, nkids(e)
+            if (nodes(kid(e, j))%kind == N_KWARG) then
+                if (nodes(kid(e, j))%name == kw) then
+                    a = nodes(kid(e, j))%a
+                    return
+                end if
+            else
+                npos = npos + 1
+                if (npos == pos) then
+                    a = kid(e, j)
+                    return
+                end if
+            end if
+        end do
+    end function arg
+
+    recursive function type_intrinsic(e) result(t)
+        integer, intent(in) :: e
+        type(tinfo_t) :: t
+        type(tinfo_t) :: t1, t2, tk
+        integer :: j, maxr, a1, a2, kexpr, dm
+        integer(i8) :: k
+        logical :: ok
+        character(:), allocatable :: nm
+        nm = nodes(e)%name
+        t = tinfo_t()
+        maxr = 0
+        do j = 1, nkids(e)
+            tk = type_expr(kid(e, j))
+            if (nodes(kid(e, j))%kind /= N_KWARG .or. j == 1) then
+                maxr = max(maxr, tk%rank)
+            else if (nodes(kid(e, j))%name /= 'dim' .and. nodes(kid(e, j))%name /= 'kind') then
+                maxr = max(maxr, tk%rank)
+            end if
+        end do
+        a1 = arg(e, 1, first_keyword(nm))
+        a2 = arg(e, 2, '')
+        t1 = tinfo_t()
+        t2 = tinfo_t()
+        if (a1 /= 0) t1 = ann_of(a1)
+        if (a2 /= 0) t2 = ann_of(a2)
+        kexpr = arg(e, 0, 'kind')
+        select case (nm)
+        ! Elemental, of the first argument's type.
+        case ('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', &
+              'exp', 'log', 'log10', 'sqrt', 'mod', 'modulo', 'sign', 'dim', 'max', 'min', 'aint', 'anint', &
+              'conjg', 'gamma', 'log_gamma', 'erf', 'erfc', 'erfc_scaled', 'hypot', 'atan2', 'adjustl', 'adjustr', &
+              'merge', 'iand', 'ior', 'ieor', 'not', 'ishft', 'ishftc', 'ibset', 'ibclr', 'ibits', 'fraction', &
+              'spacing', 'nearest', 'rrspacing', 'scale', 'set_exponent', 'bessel_j0', 'bessel_j1', 'bessel_y0', &
+              'bessel_y1', 'shifta', 'shiftl', 'shiftr', 'dshiftl', 'dshiftr', 'merge_bits')
+            t = t1
+            t%rank = maxr
+        case ('abs')
+            t = t1
+            if (t%ty == TT_COMPLEX) t%ty = TT_REAL
+            t%rank = maxr
+        case ('dabs', 'dsqrt', 'dexp', 'dlog', 'dlog10', 'dsin', 'dcos', 'dtan', 'dasin', 'dacos', 'datan', &
+              'datan2', 'dsinh', 'dcosh', 'dtanh', 'dmod', 'dsign', 'dint', 'dnint', 'dmax1', 'dmin1', 'ddim', 'dprod')
+            t%ty = TT_REAL
+            t%kind = 8
+            t%rank = maxr
+        case ('alog', 'alog10', 'amax1', 'amin1', 'amod', 'cabs', 'amax0', 'amin0')
+            t%ty = TT_REAL
+            t%kind = 4
+            t%rank = maxr
+        case ('csqrt', 'cexp', 'clog', 'csin', 'ccos')
+            t%ty = TT_COMPLEX
+            t%kind = 4
+            t%rank = maxr
+        case ('iabs', 'isign', 'idim', 'max0', 'min0', 'idint', 'ifix', 'idnint', 'max1', 'min1', 'maskl', 'maskr')
+            t%ty = TT_INT
+            t%kind = 4
+            if (nm == 'maskl' .or. nm == 'maskr') call kind_arg()
+            t%rank = maxr
+        case ('is_contiguous')
+            t%ty = TT_LOGICAL
+            t%kind = 4
+        case ('next', 'previous')
+            t = t1
+            t%ord = 0
+            t%rank = maxr
+        case ('null')
+            ! (A disassociated pointer, of its context's type.)
+            t%ty = TT_NONE
+        case ('aimag')
+            t = t1
+            t%ty = TT_REAL
+            t%rank = maxr
+        case ('huge', 'tiny', 'epsilon')
+            t = t1
+            t%rank = 0
+        case ('real', 'dble', 'float', 'sngl')
+            t%ty = TT_REAL
+            t%kind = 4
+            if (t1%ty == TT_COMPLEX .and. nm == 'real') t%kind = t1%kind
+            if (nm == 'dble') t%kind = 8
+            if (nm == 'real' .and. a2 /= 0) kexpr = a2
+            call kind_arg()
+            t%rank = maxr
+        case ('cmplx')
+            t%ty = TT_COMPLEX
+            t%kind = 4
+            if (arg(e, 3, 'kind') /= 0) kexpr = arg(e, 3, 'kind')
+            call kind_arg()
+            t%rank = maxr
+        case ('int', 'nint', 'floor', 'ceiling')
+            t%ty = TT_INT
+            t%kind = 4
+            if (a2 /= 0) kexpr = a2
+            call kind_arg()
+            t%rank = maxr
+        case ('logical')
+            t%ty = TT_LOGICAL
+            t%kind = 4
+            if (a2 /= 0) kexpr = a2
+            call kind_arg()
+            t%rank = maxr
+        case ('char', 'achar')
+            t%ty = TT_CHAR
+            t%kind = 1
+            t%rank = maxr
+        case ('ichar', 'iachar', 'len', 'len_trim', 'index', 'scan', 'verify', 'exponent', 'leadz', 'trailz', &
+              'popcnt', 'poppar')
+            t%ty = TT_INT
+            t%kind = 4
+            if (nm == 'len') maxr = 0
+            t%rank = maxr
+        case ('btest', 'lge', 'lgt', 'lle', 'llt', 'bge', 'bgt', 'ble', 'blt', 'is_iostat_end', 'is_iostat_eor')
+            t%ty = TT_LOGICAL
+            t%kind = 4
+            t%rank = maxr
+        case ('kind', 'digits', 'precision', 'range', 'radix', 'minexponent', 'maxexponent', 'bit_size', &
+              'storage_size', 'selected_int_kind', 'selected_real_kind', 'command_argument_count', 'size', &
+              'new_line_count')
+            t%ty = TT_INT
+            t%kind = 4
+            if (nm == 'size') call kind_arg()
+        case ('lbound', 'ubound', 'shape')
+            t%ty = TT_INT
+            t%kind = 4
+            call kind_arg()
+            t%rank = 1
+            if (nm /= 'shape' .and. arg(e, 2, 'dim') /= 0) t%rank = 0
+        case ('present', 'allocated', 'associated')
+            t%ty = TT_LOGICAL
+            t%kind = 4
+        case ('sum', 'product', 'maxval', 'minval', 'norm2', 'iall', 'iany', 'iparity')
+            t = t1
+            dm = arg(e, 2, 'dim')
+            if (dm /= 0) then
+                if (ann(dm)%ty == TT_LOGICAL) dm = 0
+            end if
+            t%rank = reduced(t1%rank, dm)
+        case ('any', 'all', 'count', 'parity')
+            if (nm == 'count') then
+                t%ty = TT_INT
+            else
+                t%ty = TT_LOGICAL
+            end if
+            t%kind = 4
+            t%rank = reduced(t1%rank, arg(e, 2, 'dim'))
+        case ('maxloc', 'minloc', 'findloc')
+            t%ty = TT_INT
+            t%kind = 4
+            dm = arg(e, merge(3, 2, nm == 'findloc'), 'dim')
+            if (dm /= 0) then
+                if (ann(dm)%ty == TT_LOGICAL) dm = 0
+            end if
+            if (dm /= 0) then
+                t%rank = t1%rank - 1
+            else
+                t%rank = 1
+            end if
+        case ('dot_product')
+            t = promote(t1, t2)
+            if (t1%ty == TT_LOGICAL) t = t1
+            t%rank = 0
+        case ('matmul')
+            t = promote(t1, t2)
+            if (t1%ty == TT_LOGICAL) t = t1
+            t%rank = t1%rank + t2%rank - 2
+        case ('transpose', 'cshift', 'eoshift')
+            t = t1
+        case ('spread')
+            t = t1
+            t%rank = t1%rank + 1
+        case ('pack')
+            t = t1
+            t%rank = 1
+        case ('unpack')
+            t = t1
+            t%rank = t2%rank
+        case ('reshape')
+            t = t1
+            a2 = arg(e, 2, 'shape')
+            t%rank = 0
+            if (a2 /= 0) then
+                if (nodes(a2)%kind == N_ARRAY_CONS) then
+                    t%rank = nkids(a2)
+                    do j = 1, nkids(a2)
+                        if (nodes(kid(a2, j))%kind == N_IMPLIED_DO .or. ann(kid(a2, j))%rank > 0) t%rank = 0
+                    end do
+                else if (ann(a2)%rank == 1) then
+                    call fail(e, 'RESHAPE with a shape not given by an array constructor is not translated yet')
+                end if
+            end if
+            if (t%rank == 0) call fail(e, 'the rank of this RESHAPE is not known')
+        case ('trim', 'repeat', 'new_line')
+            t%ty = TT_CHAR
+            t%kind = 1
+        case default
+            call fail(e, 'intrinsic "'//nm//'" is not translated yet')
+        end select
+    contains
+        subroutine kind_arg()
+            if (kexpr == 0) return
+            call const_int(kexpr, cur_scope, k, ok)
+            if (.not. ok) then
+                call fail(kexpr, 'a kind that is not a known constant is not translated yet')
+                return
+            end if
+            t%kind = int(k)
+        end subroutine kind_arg
+        integer function reduced(r, dimarg)
+            integer, intent(in) :: r, dimarg
+            reduced = 0
+            if (dimarg /= 0) reduced = max(r - 1, 0)
+        end function reduced
+    end function type_intrinsic
+
+    function first_keyword(nm) result(kw)
+        character(*), intent(in) :: nm
+        character(:), allocatable :: kw
+        select case (nm)
+        case ('sum', 'product', 'maxval', 'minval', 'maxloc', 'minloc', 'findloc', 'any', 'all', 'count', &
+              'size', 'lbound', 'ubound', 'shape', 'pack', 'spread', 'transpose', 'cshift', 'eoshift', 'norm2', &
+              'parity', 'iall', 'iany', 'iparity', 'allocated')
+            kw = 'array'
+        case ('reshape')
+            kw = 'source'
+        case ('matmul', 'dot_product')
+            kw = 'matrix_a'
+        case ('merge')
+            kw = 'tsource'
+        case default
+            kw = 'x'
+        end select
+    end function first_keyword
+
+    function ann_of(n) result(t)
+        integer, intent(in) :: n
+        type(tinfo_t) :: t
+        t = ann(n)
+        if (.not. allocated(t%dt)) t%dt = ''
+    end function ann_of
+
+    ! ------------------------------------------------------------------ constants
+    ! The value of INTEGER constant expression e in scope s, as kinds need.
+    recursive subroutine const_int(e, s, v, ok)
+        integer, intent(in) :: e, s
+        integer(i8), intent(out) :: v
+        logical, intent(out) :: ok
+        integer :: id, ios, a
+        integer(i8) :: x, y
+        type(tinfo_t) :: t
+        ok = .false.
+        v = 0
+        select case (nodes(e)%kind)
+        case (N_INT)
+            if (index(nodes(e)%name, '_') > 0) return
+            read (nodes(e)%name, *, iostat=ios) v
+            ok = ios == 0
+        case (N_NAME)
+            id = lookup(nodes(e)%name, s)
+            if (id == 0) return
+            ok = syms(id)%known
+            v = syms(id)%value
+        case (N_UNARY)
+            if (nodes(e)%op /= OP_NEG .and. nodes(e)%op /= OP_PLUS) return
+            call const_int(nodes(e)%a, s, x, ok)
+            v = merge(-x, x, nodes(e)%op == OP_NEG)
+        case (N_BINARY)
+            call const_int(nodes(e)%a, s, x, ok)
+            if (.not. ok) return
+            call const_int(nodes(e)%b, s, y, ok)
+            if (.not. ok) return
+            select case (nodes(e)%op)
+            case (OP_ADD); v = x + y
+            case (OP_SUB); v = x - y
+            case (OP_MUL); v = x*y
+            case default; ok = .false.
+            end select
+        case (N_CALL)
+            select case (nodes(e)%name)
+            case ('kind')
+                if (nkids(e) /= 1) return
+                a = kid(e, 1)
+                if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+                id = cur_scope
+                cur_scope = s
+                t = type_expr(a)
+                cur_scope = id
+                if (t%ty == TT_NONE .or. t%ty == TT_DERIVED) return
+                v = t%kind
+                ok = .true.
+            case ('selected_real_kind')
+                call real_kind(e, s, v, ok)
+            case ('selected_int_kind')
+                if (nkids(e) /= 1) return
+                call const_int(plain(kid(e, 1)), s, x, ok)
+                if (.not. ok) return
+                if (x <= 2) then
+                    v = 1
+                else if (x <= 4) then
+                    v = 2
+                else if (x <= 9) then
+                    v = 4
+                else if (x <= 18) then
+                    v = 8
+                else if (x <= 38) then
+                    v = 16
+                else
+                    v = -1
+                end if
+            end select
+        end select
+    end subroutine const_int
+
+    integer function plain(k)
+        integer, intent(in) :: k
+        plain = k
+        if (nodes(k)%kind == N_KWARG) plain = nodes(k)%a
+    end function plain
+
+    ! SELECTED_REAL_KIND(p, r), as gfortran's kinds 4, 8, 10 and 16.
+    recursive subroutine real_kind(e, s, v, ok)
+        integer, intent(in) :: e, s
+        integer(i8), intent(out) :: v
+        logical, intent(out) :: ok
+        integer(i8) :: p, r
+        integer :: j, k, npos
+        p = 0
+        r = 0
+        npos = 0
+        ok = .true.
+        do j = 1, nkids(e)
+            k = kid(e, j)
+            if (nodes(k)%kind == N_KWARG) then
+                if (nodes(k)%name == 'p') call const_int(nodes(k)%a, s, p, ok)
+                if (nodes(k)%name == 'r') call const_int(nodes(k)%a, s, r, ok)
+                if (nodes(k)%name == 'radix') ok = .false.
+            else
+                npos = npos + 1
+                if (npos == 1) call const_int(k, s, p, ok)
+                if (npos == 2) call const_int(k, s, r, ok)
+                if (npos == 3) ok = .false.
+            end if
+            if (.not. ok) return
+        end do
+        if (p <= 6 .and. r <= 37) then
+            v = 4
+        else if (p <= 15 .and. r <= 307) then
+            v = 8
+        else if (p <= 18 .and. r <= 4931) then
+            v = 10
+        else if (p <= 33 .and. r <= 4931) then
+            v = 16
+        else
+            v = -1
+        end if
+    end subroutine real_kind
+
+end module sf_typing

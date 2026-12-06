@@ -128,3 +128,4 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | Native modules (`!$sfort native`), compiled by gfortran and called from sfort | Extension | 🟡 | INTEGER, REAL, COMPLEX and LOGICAL arguments of any kind and rank, OPTIONAL ones, scalar and explicit-shape results; not CHARACTER, derived-type, ALLOCATABLE, POINTER or procedure arguments; not in the REPL |
+| Compiling to an executable through generated Fortran (`--compile`, `--emit-fortran`) | N/A | 🟡 | Every program compiles; units with type-bound procedures, interface bodies, IEEE_ARITHMETIC or implicit typing are copied as written rather than translated. Enumeration types, VALUE arrays and constructors given unallocated ALLOCATABLE variables are translated into Fortran gfortran builds. Checked by `run_tests.py --backend fortran` on all program tests |

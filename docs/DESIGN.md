@@ -21,6 +21,8 @@ source ─► lexer ─► parser ─► syntax tree ─► compiler ─► byte
 | `sf_driver` | Command line and source reading |
 | `sf_native` | Native modules: finding the directives, building and calling the libraries (`sf_dl.c` loads them) |
 | `sf_repl` | The interactive REPL |
+| `sf_typing` | Backends: the type, kind and rank of each expression of the parsed tree, and which units can be translated |
+| `sf_emit_fortran` | The Fortran backend: Fortran source from the typed tree, for gfortran to build an executable |
 
 The compiler is one module split into submodules:
 - The parent, `sf_compiler.f90`, holds the types, the compiler's state and an
@@ -911,6 +913,69 @@ sfort shows its messages and the path of the source it wrote.
 native library has its own copy, with its own units and random number state.
 To keep output in order, sfort flushes standard output before each native
 call, and each wrapper flushes unit 6 before returning.
+
+## The Fortran backend
+
+`--emit-fortran` and `--compile` turn the program into Fortran that gfortran
+(or another compiler) builds into an executable. The bytecode compiler cannot
+be the backend's front end: canonicalization (`canon_tree`) splits structures
+into leaf variables and rewrites the tree it compiles. So the driver first
+compiles the program to bytecode as usual (errors are sfort's), then parses
+the source again, and the backend works on that fresh tree:
+
+```text
+parse ─► compile to bytecode (checks; the tree is consumed)
+parse ─► sf_typing (types, units) ─► sf_emit_fortran ─► gfortran
+```
+
+`sf_typing` is a pass of its own over the parsed tree, with its own symbol
+tables:
+- scopes for modules, procedures, BLOCK and DO CONCURRENT/FORALL, with host
+  association and USE (renames, ONLY);
+- derived types as scopes of components, and each structure's type kept by
+  its symbol (`tinfo_t%dts`), so a structure imported without its type still
+  has one;
+- named INTEGER constants evaluated for kinds (`kind`, `selected_real_kind`,
+  `selected_int_kind`, ISO_FORTRAN_ENV);
+- generic interfaces and defined operators resolved to the specific
+  procedure whose dummies match the arguments' types.
+
+It records the type, kind and rank of every expression node (`ann`) and, for
+each unit (main program, external or module procedure, module specification
+part), whether it can be translated, or the first construct that cannot and
+why. An internal procedure belongs to its host's unit.
+
+Some features gfortran lacks or gets wrong are lowered into ones it has, so
+the backend builds programs gfortran cannot:
+- An enumeration type (F2023) becomes, in a generated module used where it
+  was declared (`sfort_enum_<name>`), a derived type with one INTEGER
+  component, its enumerators named constants of it, and generic INT, HUGE
+  (with an assumed-rank argument), NEXT and PREVIOUS (a pure specific, and an
+  impure one with STAT, which a pure procedure could not define) and
+  relational operators, all elemental. Formatted I/O of the type is that of
+  its component. SELECT CASE on one selects on INT of it, with the
+  enumerators' ordinals (from the typing pass, `tinfo_t%ord`) as the values.
+  USE statements are hoisted to the top of each unit so that the module's
+  can join them.
+- A VALUE array dummy (F2008) becomes an INTENT(IN) one plus a local copy
+  (`sfort_` and its name, ALLOCATABLE with SOURCE= when assumed-shape) made
+  where the executable part starts, and the executable part refers to the
+  copy, except in PRESENT.
+- x = t(..., m, ...), with m an ALLOCATABLE variable for an ALLOCATABLE
+  component (gfortran and ifx crash when m is unallocated): the constructor
+  without m, by keywords, then `if (allocated(m)) x%c = m`. The typing pass
+  marks such arguments (`moved`, `kwname`), only for a scalar target that
+  the constructor does not use, and a type that extends none.
+
+`sf_emit_fortran` prints a translated unit from the tree (indented, with long
+statements continued by "&" at any column) and copies any other unit from the
+source text as written, between the lines its node records
+(`node_t%end_line`). The emitter makes no semantic decisions, so that a C or
+LLVM emitter, fed by a lowering pass from the same typed tree, can replace
+it. `--verbose` lists the translated and copied units with the reasons;
+`--dump-types` lists each expression's type. `run_tests.py --backend fortran`
+builds every program test this way and compares its output with the
+gfortran-built original.
 
 ## The REPL
 
