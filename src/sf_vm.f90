@@ -1623,7 +1623,8 @@ contains
         case (OP_ALLOC)
             ! a = array, b = STAT= slot or 0
             if (arrs(a)%alloc) then
-                if (b == 0) call fail('array "'//aname(a)//'" is already allocated')
+                if (b == 0) call fail(trim(merge('variable', 'array   ', prog%arrays(a)%is_scalar))//' "'// &
+                                      aname(a)//'" is already allocated')
                 call seti(b, 5014_i8)
             else
                 call arr_allocate(a, pend_lo, max(pend_hi - pend_lo + 1, 0_i8), .true., b)
@@ -2926,6 +2927,7 @@ contains
         call check_absent(0, id)
         if (prog%arrays(id)%is_pointer) call fail('pointer "'//aname(id)//'" is not associated')
         if (index(aname(id), '$heap#') == 1) call fail('a pointer to a derived type is null (not associated)')
+        if (prog%arrays(id)%is_scalar) call fail('ALLOCATABLE variable "'//aname(id)//'" is not allocated')
         call fail('array "'//aname(id)//'" is not allocated')
     end subroutine not_allocated
 

@@ -141,11 +141,11 @@ revisions; **N/A** is compiler behavior rather than language.
 | ALLOCATABLE arrays with runtime bounds | F90 | ✅ |  | arrays_allocatable |
 | ALLOCATABLE dummy arguments | F2003 | ✅ |  | allocatable_components, class_arrays2, optional_allocatable |
 | ALLOCATABLE function results | F2003 | ✅ |  | feature_alloc_result |
-| ALLOCATABLE scalars | F2003 | 🟡 | Of derived type; not of intrinsic type | allocatable_scalars_dt, unsupported_alloc_int_scalar |
+| ALLOCATABLE scalars | F2003 | ✅ | Of derived and intrinsic type: variables, dummy arguments and function results | allocatable_scalars_dt, alloc_scalars, alloc_scalar_args, alloc_scalar_results, alloc_scalar_twice, alloc_scalar_unallocated, alloc_scalar_deallocate, alloc_scalar_actual, alloc_scalar_array_actual, alloc_scalar_result_unset |
 | Reallocation on assignment | F2003 | ✅ |  | arrays_allocatable |
-| MOVE_ALLOC | F2003; STAT/ERRMSG F2018 | 🟡 | Without STAT= and ERRMSG= | allocatable_components, unsupported_move_alloc_stat |
-| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; not MOLD= or ERRMSG= | allocatable_scalars_dt, arrays_allocatable, unsupported_alloc_errmsg, unsupported_alloc_mold_errmsg |
-| Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | 🟡 | With a derived type (`allocate (circle :: s)`); not with an intrinsic type | type_extension, unsupported_typed_alloc_char |
+| MOVE_ALLOC | F2003; STAT/ERRMSG F2018 | ✅ | Arrays and ALLOCATABLE scalars; STAT= is 0 and ERRMSG= is unchanged, since it cannot fail | allocatable_components, alloc_scalars, alloc_typed, move_alloc_scalar_array |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays and intrinsic scalars (not derived types); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages | allocatable_scalars_dt, arrays_allocatable, alloc_typed, alloc_source_and_mold, alloc_mold_rank, unsupported_alloc_mold_poly |
+| Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | ✅ | With a derived type (`allocate (circle :: s)`) or an intrinsic one, which must be the object's type; CHARACTER gives a deferred-length scalar or array its length | type_extension, alloc_typed, alloc_typed_mismatch, alloc_deferred_no_length |
 | DEALLOCATE | F90 | ✅ |  | arrays_allocatable |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers | pointers, unsupported_strided_ptr, unsupported_poly_ptr_obj |
 | NULLIFY, `NULL()`, ASSOCIATED with one or two arguments | Mixed | ✅ |  | pointers |
@@ -160,7 +160,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
 | Substrings | F77 or earlier | ✅ |  | character_basics, substring_constant |
 | Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ |  | character_basics |
-| Deferred-length CHARACTER arrays | F2003 | 🟡 | Assignment allocates them; ALLOCATE with a type-spec does not work yet | feature_deferred_char_arr2, unsupported_deferred_char_array |
+| Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec | feature_deferred_char_arr2, alloc_typed |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
 | Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |
 | CHARACTER functions | F77 or earlier | ✅ |  | function_prefixes, character_arrays |

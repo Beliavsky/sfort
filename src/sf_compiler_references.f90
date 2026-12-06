@@ -451,7 +451,9 @@ contains
             return
         end if
         if (nodes(n)%kind == N_PTR_ASSIGN .or. nodes(n)%kind == N_NULLIFY .or. nodes(n)%kind == N_ALLOCATE .or. &
-            nodes(n)%kind == N_DEALLOCATE .or. (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'associated')) then
+            nodes(n)%kind == N_DEALLOCATE .or. (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'associated') .or. &
+            (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'allocated') .or. &
+            (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%name == 'move_alloc')) then
             ! The pointers themselves, not their targets.
             keep_pointers = .true.
             call canon_fields(n)
@@ -677,11 +679,11 @@ contains
             ! s(i:j) of a CHARACTER scalar pointer: a substring of its element.
             id = lookup(nodes(n)%name)
             if (id == 0) return
-            if (.not. syms(id)%ptr_scalar) return
+            if (.not. (syms(id)%ptr_scalar .or. syms(id)%alloc_scalar)) return
             if (syms(id)%ty /= TY_STR .or. nkids(n) /= 1) &
-                call error_at(n, 'scalar pointer "'//syms(id)%name//'" cannot have subscripts')
+                call error_at(n, 'scalar "'//syms(id)%name//'" cannot have subscripts')
             if (nodes(kid(n, 1))%kind /= N_RANGE) &
-                call error_at(n, 'scalar pointer "'//syms(id)%name//'" cannot have subscripts')
+                call error_at(n, 'scalar "'//syms(id)%name//'" cannot have subscripts')
             r = new_node(N_SUBSTR, nodes(n)%line, nodes(n)%col)
             nodes(r)%b = kid(n, 1)
             one = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
@@ -692,7 +694,7 @@ contains
         if (nodes(n)%kind /= N_NAME) return
         id = lookup(nodes(n)%name)
         if (id == 0) return
-        if (.not. syms(id)%ptr_scalar) return
+        if (.not. (syms(id)%ptr_scalar .or. syms(id)%alloc_scalar)) return
         r = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
         nodes(r)%name = nodes(n)%name
         nodes(r)%ival = -1
@@ -2354,25 +2356,42 @@ contains
     ! unallocated.
     module subroutine gen_move_alloc(s)
         integer, intent(in) :: s
-        integer :: actual(2), ids(2), j, pc
-        character(len=4) :: dn(2)
-        dn = ['from', 'to  ']
+        integer :: actual(4), ids(2), j, pc, sid
+        character(len=6) :: dn(4)
+        type(val_t) :: z
+        dn = ['from  ', 'to    ', 'stat  ', 'errmsg']
         call match_args(s, dn, actual)
         do j = 1, 2
             if (actual(j) == 0) call error_at(s, 'MOVE_ALLOC requires the '//upper(trim(dn(j)))//' argument')
             call locate(actual(j))
             ids(j) = 0
             if (nodes(actual(j))%kind == N_NAME) ids(j) = lookup(nodes(actual(j))%name)
-            if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be an '// &
-                                        'ALLOCATABLE array')
+            if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be '// &
+                                        'ALLOCATABLE')
             if (.not. syms(ids(j))%is_alloc .or. syms(ids(j))%rank == 0) &
-                call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be an ALLOCATABLE array')
+                call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be ALLOCATABLE')
             call check_not_intent_in(ids(j))
         end do
-        if (syms(ids(1))%ty /= syms(ids(2))%ty .or. syms(ids(1))%rank /= syms(ids(2))%rank) &
+        if (syms(ids(1))%ty /= syms(ids(2))%ty .or. syms(ids(1))%rank /= syms(ids(2))%rank .or. &
+            (syms(ids(1))%alloc_scalar .neqv. syms(ids(2))%alloc_scalar)) &
             call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
         call locate(s)
         pc = emit(OP_AMOVE, syms(ids(2))%arr, syms(ids(1))%arr, 0, 0, 0, at_line, at_col)
+        ! STAT= and ERRMSG= (F2018): MOVE_ALLOC cannot fail here, so STAT is 0
+        ! and ERRMSG is unchanged.
+        if (actual(4) /= 0) then
+            if (arg_type(actual(4)) /= TY_STR) call error_at(actual(4), 'ERRMSG= needs a CHARACTER variable')
+        end if
+        if (actual(3) /= 0) then
+            call locate(actual(3))
+            if (nodes(actual(3))%kind /= N_NAME) call error('STAT= needs an INTEGER variable')
+            sid = variable(nodes(actual(3))%name)
+            if (syms(sid)%rank > 0 .or. .not. is_int(syms(sid)%ty) .or. syms(sid)%is_param) &
+                call error('STAT= needs an INTEGER variable')
+            call check_not_intent_in(sid)
+            z = constant_int(0_i8, syms(sid)%ty)
+            pc = emit(OP_MOVI, syms(sid)%slot, z%slot, 0, 0, 0, at_line, at_col)
+        end if
     end subroutine gen_move_alloc
 
     ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by

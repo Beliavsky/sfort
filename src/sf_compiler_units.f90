@@ -853,6 +853,7 @@ contains
         syms(nid)%is_type = s0%is_type
         syms(nid)%enum = s0%enum
         syms(nid)%ieee = s0%ieee
+        syms(nid)%alloc_scalar = s0%alloc_scalar
         syms(nid)%contiguous = s0%contiguous
         syms(nid)%is_global = s0%is_global
         syms(nid)%cdeferred = s0%cdeferred
@@ -987,6 +988,8 @@ contains
         allocate (procs(pid)%dpointer(nd), procs(pid)%dptr_scalar(nd), procs(pid)%dptr_dt(nd), procs(pid)%dcls(nd))
         procs(pid)%dpointer = .false.
         procs(pid)%dptr_scalar = .false.
+        allocate (procs(pid)%dalloc_scalar(nd))
+        procs(pid)%dalloc_scalar = .false.
         procs(pid)%dptr_dt = 0
         procs(pid)%dcls = .false.
         allocate (procs(pid)%dany(nd))
@@ -1197,8 +1200,15 @@ contains
                         end if
                     end if
                     if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
-                        if (shape == 0 .and. ty /= TY_STR) call error('ALLOCATABLE scalar arguments are not supported yet')
-                        if (shape == 0) call error('ALLOCATABLE CHARACTER scalar arguments are not supported yet')
+                        if (shape == 0 .and. sdt /= 0) &
+                            call error('ALLOCATABLE scalar arguments of derived type are not supported yet')
+                        if (shape == 0 .and. ty == TY_STR) call error('ALLOCATABLE CHARACTER scalar arguments are not '// &
+                                                                      'supported yet')
+                        if (shape == 0) then
+                            ! An ALLOCATABLE scalar: an array of one element.
+                            procs(pid)%drank(j) = 1
+                            procs(pid)%dalloc_scalar(j) = .true.
+                        end if
                         if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures cannot be ALLOCATABLE')
                         procs(pid)%dalloc(j) = .true.
                     end if
@@ -1300,7 +1310,7 @@ contains
                             procs(pid)%rlen_node = nodes(s)%c
                         end if
                     else if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
-                        call error('ALLOCATABLE scalars are not supported yet')
+                        procs(pid)%ralloc_scalar = .true.
                     end if
                 else if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) then
                     call error('"'//nm//'" is not a dummy argument, so it cannot have INTENT')
@@ -1855,7 +1865,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:)
+        logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:)
         integer, allocatable :: nshape(:), nptrdt(:)
         integer(i8), allocatable :: nlo(:, :)
         no = procs(pid)%nd
@@ -1876,8 +1886,10 @@ contains
             end if
         end do
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
-                  nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne))
+                  nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
+                  nascal(ne))
         nany = .false.
+        nascal = .false.
         nshape = 0
         nptrdt = 0
         ncls = .false.
@@ -1899,6 +1911,7 @@ contains
                 nshape(k) = procs(pid)%dshape(j)
                 npointer(k) = procs(pid)%dpointer(j)
                 nptrs(k) = procs(pid)%dptr_scalar(j)
+                nascal(k) = procs(pid)%dalloc_scalar(j)
                 nptrdt(k) = procs(pid)%dptr_dt(j)
                 ncls(k) = procs(pid)%dcls(j)
                 nany(k) = procs(pid)%dany(j)
@@ -1960,6 +1973,7 @@ contains
         call move_alloc(nshape, procs(pid)%dshape)
         call move_alloc(npointer, procs(pid)%dpointer)
         call move_alloc(nptrs, procs(pid)%dptr_scalar)
+        call move_alloc(nascal, procs(pid)%dalloc_scalar)
         call move_alloc(nptrdt, procs(pid)%dptr_dt)
         call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nany, procs(pid)%dany)

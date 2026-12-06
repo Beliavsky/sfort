@@ -126,8 +126,19 @@ contains
             if (ty == TY_STR .and. len_is_star .and. .not. is_param) &
                 call error('only a PARAMETER or a dummy argument can have an assumed length (len=*); "'// &
                            name//'" is neither')
-            if (is_alloc .and. .not. (ty == TY_STR .and. len_is_colon)) &
-                call error('ALLOCATABLE scalars are not supported yet; "'//name//'" needs a shape such as (:)')
+            if (is_alloc .and. .not. (ty == TY_STR .and. len_is_colon)) then
+                ! An ALLOCATABLE scalar: an ALLOCATABLE array of one element.
+                shape = new_node(N_SHAPE, nodes(e)%line, nodes(e)%col)
+                call add_kid(shape, new_node(N_RANGE, nodes(e)%line, nodes(e)%col))
+                call declare_array(e, name, ty, shape, is_param, is_alloc)
+                id = find_in_scope(cur_scope, name)
+                syms(id)%alloc_scalar = .true.
+                prog%arrays(syms(id)%arr)%is_scalar = .true.
+                if (keep) call frame_keep(0, syms(id)%arr)
+                call set_access(name, int(nodes(s)%ival))
+                call set_protected(name, int(nodes(s)%ival))
+                cycle
+            end if
             if (nodes(e)%a /= 0) then
                 if (nodes(e)%ival == 2) then
                     if (.not. is_int(arg_type(nodes(e)%a))) &

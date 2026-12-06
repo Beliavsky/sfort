@@ -956,11 +956,17 @@ contains
     ! ------------------------------------------------------------ arrays: ALLOCATE
     module recursive subroutine gen_allocate(s)
         integer, intent(in) :: s
-        integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2, hsrc, hdt2, jskip
+        integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2, hsrc, hdt2, jskip, mold, spec_ty, errmsg
+        integer :: stat_ty
         logical :: fpoly
-        type(val_t) :: lo, hi
+        type(val_t) :: lo, hi, clen
         stat = 0
         source = 0
+        mold = 0
+        errmsg = 0
+        stat_ty = TY_I4
+        spec_ty = TY_NONE
+        if (nodes(s)%kind == N_ALLOCATE .and. nodes(s)%op /= 0) spec_ty = typed_spec()
         do i = 1, nkids(s)
             k = kid(s, i)
             if (nodes(k)%kind /= N_KWARG) cycle
@@ -974,11 +980,18 @@ contains
                     call error('STAT= needs an INTEGER variable')
                 call check_not_intent_in(sid)
                 stat = syms(sid)%slot
+                stat_ty = syms(sid)%ty
             case ('source')
                 if (nodes(s)%kind /= N_ALLOCATE) call error('SOURCE= is only for ALLOCATE')
                 source = nodes(k)%a
-            case ('errmsg', 'mold')
-                call error(upper(nodes(k)%name)//'= is not supported yet')
+            case ('mold')
+                if (nodes(s)%kind /= N_ALLOCATE) call error('MOLD= is only for ALLOCATE')
+                mold = nodes(k)%a
+            case ('errmsg')
+                errmsg = nodes(k)%a
+                if (arg_type(errmsg) /= TY_STR .or. rank_of(errmsg) > 0) &
+                    call error('ERRMSG= needs a CHARACTER variable')
+                call locate(k)
             case default
                 call error('unknown option '//upper(nodes(k)%name)//'=')
             end select
@@ -987,6 +1000,13 @@ contains
             k = kid(s, i)
             if (nodes(k)%kind == N_KWARG) cycle
             call locate(k)
+            if (mold /= 0 .and. (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL)) then
+                id = lookup(nodes(k)%name)
+                if (id > 0) then
+                    if (syms(id)%ty == TY_DT .or. syms(id)%is_class .or. syms(id)%ptr_dt /= 0) &
+                        call error('MOLD= for an object of derived type is not supported yet')
+                end if
+            end if
             if (nodes(k)%kind == N_NAME .and. nodes(s)%kind == N_DEALLOCATE .and. nfinals_total > 0) then
                 ! An allocatable array of structures is finalized first.
                 id = lookup(nodes(k)%name)
@@ -1097,16 +1117,49 @@ contains
                 cycle
             end if
             if (nodes(s)%kind == N_ALLOCATE) then
+                if (spec_ty /= TY_NONE) call check_spec(k)
+                if (source /= 0 .and. mold /= 0) call error('ALLOCATE cannot have both SOURCE= and MOLD=')
                 if (nodes(k)%kind == N_NAME) then
                     id = lookup(nodes(k)%name)
                     if (id > 0) then
-                        if (syms(id)%ptr_scalar) then
-                            ! A scalar pointer: a new element of its own.
+                        if (syms(id)%rank == 0 .and. syms(id)%cdeferred .and. syms(id)%proc == 0) then
+                            ! A deferred-length CHARACTER scalar: its length from the
+                            ! type-spec (blanks) or its value from SOURCE=.
                             call check_not_intent_in(id)
-                            pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                            if (source /= 0) then
+                                call emit_assignment(k, source)
+                            else if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
+                                call emit_assignment(k, blanks(nodes(s)%b))
+                            else
+                                call error('ALLOCATE of the deferred-length "'//syms(id)%name//'" needs its length, '// &
+                                           'as in allocate (character(len=n) :: '//syms(id)%name//')')
+                            end if
+                            call locate(k)
+                            call stat_zero()
+                            cycle
+                        end if
+                        if (syms(id)%rank > 0 .and. syms(id)%is_alloc .and. .not. syms(id)%alloc_scalar .and. &
+                            syms(id)%ty /= TY_DT .and. (source /= 0 .or. mold /= 0)) then
+                            ! The shape (and with SOURCE=, the values) of the source.
+                            call check_not_intent_in(id)
+                            if (rank_of(merge(source, mold, source /= 0)) /= syms(id)%rank) &
+                                call error('SOURCE= or MOLD= for the array "'//syms(id)%name//'" must have its rank, '// &
+                                           'when no bounds are given')
+                            call emit_assignment(k, merge(source, mold, source /= 0))
+                            call locate(k)
+                            if (mold /= 0) pc = emit(OP_AUNDEF, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                            call stat_zero()
+                            cycle
+                        end if
+                        if (syms(id)%ptr_scalar .or. syms(id)%alloc_scalar) then
+                            ! A scalar pointer: a new element of its own; an
+                            ! ALLOCATABLE scalar: its element.
+                            call check_not_intent_in(id)
+                            if (syms(id)%ptr_scalar) pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
                             lo = constant_int(1_i8, TY_I8)
                             pc = emit(OP_ADIM, 0, 1, lo%slot, lo%slot, 0, at_line, at_col)
                             pc = emit(OP_ALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
+                            if (source /= 0 .and. syms(id)%alloc_scalar) call scalar_source(id)
                             cycle
                         end if
                     end if
@@ -1138,6 +1191,20 @@ contains
                     pc = emit(OP_ADIM, 0, dm, lo%slot, hi%slot, 0, at_line, at_col)
                 end do
                 pc = emit(OP_ALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
+                if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
+                    ! The elements' length, from the type-spec.
+                    clen = gen_expr(nodes(s)%b)
+                    call locate(k)
+                    if (.not. is_int(clen%ty)) call error('a CHARACTER length must be INTEGER')
+                    pc = emit(OP_ACLEN, syms(id)%arr, clen%slot, 0, 0, 0, at_line, at_col)
+                end if
+                if (source /= 0) then
+                    ! SOURCE= with bounds: the source's values (a scalar fills it).
+                    sid = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+                    nodes(sid)%name = syms(id)%name
+                    call emit_assignment(sid, source)
+                    call locate(k)
+                end if
             else
                 if (nodes(k)%kind /= N_NAME) call error('DEALLOCATE takes array names, without subscripts')
                 id = lookup(nodes(k)%name)
@@ -1165,7 +1232,91 @@ contains
                 pc = emit(OP_DEALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
             end if
         end do
+        ! ERRMSG= with STAT=: gfortran's message for a failure.
+        if (errmsg /= 0 .and. stat /= 0) then
+            if (nodes(s)%kind == N_ALLOCATE) then
+                call errmsg_for(5014_i8, 'Attempt to allocate an allocated object')
+            else
+                call errmsg_for(1_i8, 'Attempt to deallocate an unallocated object')
+            end if
+        end if
     contains
+        subroutine errmsg_for(code, text)
+            integer(i8), intent(in) :: code
+            character(*), intent(in) :: text
+            type(val_t) :: c, t
+            integer :: ipc, jf, m
+            call locate(s)
+            c = constant_int(code, stat_ty)
+            t = temp(TY_L)
+            ipc = emit(compare_op(OP_EQ, .true.), t%slot, stat, c%slot, 0, 0, at_line, at_col)
+            jf = emit(OP_JMPF, 0, t%slot, 0, 0, 0, at_line, at_col)
+            m = new_node(N_STR, nodes(s)%line, nodes(s)%col)
+            nodes(m)%name = text
+            call emit_assignment(errmsg, m)
+            call patch_target(jf, prog%nc + 1)
+        end subroutine errmsg_for
+
+        ! The type of an intrinsic type-spec, as in ALLOCATE (REAL(8) :: x).
+        integer function typed_spec() result(t)
+            integer :: kk
+            kk = 0
+            if (nodes(s)%a /= 0) then
+                kk = int(const_int(nodes(s)%a))
+                call locate(s)
+            end if
+            select case (nodes(s)%op)
+            case (BASE_INTEGER); t = int_type(merge(kk, 4, kk /= 0))
+            case (BASE_REAL); t = real_type(merge(kk, 4, kk /= 0))
+            case (BASE_DOUBLE); t = TY_R8
+            case (BASE_COMPLEX); t = complex_type(merge(kk, 4, kk /= 0))
+            case (BASE_DCOMPLEX); t = TY_C8
+            case (BASE_LOGICAL); t = TY_L
+            case default; t = TY_STR
+            end select
+        end function typed_spec
+
+        ! The type-spec of a typed ALLOCATE must be the object's type.
+        subroutine check_spec(obj)
+            integer, intent(in) :: obj
+            integer :: oid
+            oid = lookup(nodes(obj)%name)
+            if (oid == 0) call error('"'//nodes(obj)%name//'" is not declared')
+            if (syms(oid)%ty /= spec_ty) call error('the type-spec '//type_name(spec_ty)//' of ALLOCATE is not '// &
+                                                    'the type of "'//nodes(obj)%name//'", '//type_name(syms(oid)%ty))
+        end subroutine check_spec
+
+        ! REPEAT(' ', n): the value of a new deferred-length scalar.
+        integer function blanks(n) result(r)
+            integer, intent(in) :: n
+            integer :: b
+            r = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(r)%name = 'repeat'
+            b = new_node(N_STR, nodes(n)%line, nodes(n)%col)
+            nodes(b)%name = ' '
+            call add_kid(r, b)
+            call add_kid(r, n)
+        end function blanks
+
+        subroutine stat_zero()
+            type(val_t) :: z
+            integer :: ipc
+            if (stat == 0) return
+            z = constant_int(0_i8, TY_I4)
+            ipc = emit(OP_MOVI, stat, z%slot, 0, 0, 0, at_line, at_col)
+        end subroutine stat_zero
+
+        ! SOURCE= of an ALLOCATABLE scalar: its value.
+        subroutine scalar_source(sid)
+            integer, intent(in) :: sid
+            integer :: nn
+            if (rank_of(source) > 0) call error('SOURCE= for the scalar "'//syms(sid)%name//'" must be a scalar')
+            nn = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+            nodes(nn)%name = syms(sid)%name
+            call emit_assignment(nn, source)
+            call locate(k)
+        end subroutine scalar_source
+
         integer function alloc_target(e) result(tid)
             integer, intent(in) :: e
             tid = lookup(nodes(e)%name)

@@ -927,12 +927,14 @@ contains
             end if
             call expect_op('(')
             nodes(s)%name = ''
-            if (kw == 'allocate' .and. tk(0) == T_NAME .and. is_op(1, '::')) then
-                nodes(s)%name = tx(0)
-                p = p + 2
-            else if (kw == 'allocate' .and. tk(0) == T_NAME .and. is_op(1, '(')) then
-                if (is_op(after_parens(1), '::')) &
-                    call error_here('ALLOCATE with an intrinsic type-spec is not supported yet')
+            ! A type-spec: intrinsic (op = BASE_ type, a = kind, b = length) or derived (name).
+            if (kw == 'allocate') then
+                if (.not. parse_type_spec(s, 'ALLOCATE')) then
+                    if (tk(0) == T_NAME .and. is_op(1, '::')) then
+                        nodes(s)%name = tx(0)
+                        p = p + 2
+                    end if
+                end if
             end if
             call parse_args(s)
             call expect_eos()
@@ -3554,56 +3556,16 @@ contains
     recursive integer function parse_constructor(l, c, closer) result(e)
         integer, intent(in) :: l, c
         character(*), intent(in) :: closer
-        integer :: item, kexpr, j, lexpr, lflags
+        integer :: item
         e = new_node(N_ARRAY_CONS, l, c)
         ! Optional type-spec: [integer ::], [real(8) :: ...], [double precision :: ...]
         if (tk(0) == T_NAME) then
-            j = -1
-            select case (tx(0))
-            case ('integer', 'real', 'logical', 'doubleprecision', 'character', 'complex', 'doublecomplex')
-                if (is_op(1, '::')) then
-                    j = 1
-                else if (is_op(1, '(')) then
-                    if (is_op(after_parens(1), '::')) j = after_parens(1)
-                end if
-            case ('double')
-                if ((is_word(1, 'precision') .or. is_word(1, 'complex')) .and. is_op(2, '::')) j = 2
-            case default
+            if (.not. parse_type_spec(e, 'an array constructor')) then
                 ! [name :: ...]: a derived or enumeration type.
                 if (is_op(1, '::')) then
                     nodes(e)%op = BASE_DERIVED
                     nodes(e)%name = tx(0)
                     p = p + 2
-                end if
-            end select
-            if (j > 0) then
-                select case (tx(0))
-                case ('integer'); nodes(e)%op = BASE_INTEGER
-                case ('real'); nodes(e)%op = BASE_REAL
-                case ('logical'); nodes(e)%op = BASE_LOGICAL
-                case ('character'); nodes(e)%op = BASE_CHARACTER
-                case ('complex'); nodes(e)%op = BASE_COMPLEX
-                case ('doublecomplex'); nodes(e)%op = BASE_DCOMPLEX
-                case default
-                    nodes(e)%op = BASE_DOUBLE
-                    if (is_word(1, 'complex')) nodes(e)%op = BASE_DCOMPLEX
-                end select
-                if (nodes(e)%op == BASE_CHARACTER) then
-                    p = p + 1
-                    call parse_char_selector(kexpr, lexpr, lflags)
-                    if (lflags /= 0) call error_here('the length in an array constructor must be a value')
-                    nodes(e)%a = kexpr
-                    nodes(e)%b = lexpr
-                    call expect_op('::')
-                else if (is_op(1, '(')) then
-                    p = p + 2
-                    if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
-                    kexpr = parse_expr()
-                    nodes(e)%a = kexpr
-                    call expect_op(')')
-                    p = p + 1
-                else
-                    p = p + j + 1
                 end if
             end if
         end if
@@ -3629,6 +3591,58 @@ contains
             end if
         end function at_closer
     end function parse_constructor
+
+    ! An intrinsic type-spec followed by "::" (as in an array constructor or a
+    ! typed ALLOCATE): op of node e = its BASE_ type, a = kind expression, b =
+    ! CHARACTER length expression; false (consuming nothing) if there is none.
+    logical function parse_type_spec(e, where) result(found_spec)
+        integer, intent(in) :: e
+        character(*), intent(in) :: where
+        integer :: j, kexpr, lexpr, lflags
+        found_spec = .false.
+        if (tk(0) /= T_NAME) return
+        j = -1
+        select case (tx(0))
+        case ('integer', 'real', 'logical', 'doubleprecision', 'character', 'complex', 'doublecomplex')
+            if (is_op(1, '::')) then
+                j = 1
+            else if (is_op(1, '(')) then
+                if (is_op(after_parens(1), '::')) j = after_parens(1)
+            end if
+        case ('double')
+            if ((is_word(1, 'precision') .or. is_word(1, 'complex')) .and. is_op(2, '::')) j = 2
+        end select
+        if (j < 0) return
+        found_spec = .true.
+        select case (tx(0))
+        case ('integer'); nodes(e)%op = BASE_INTEGER
+        case ('real'); nodes(e)%op = BASE_REAL
+        case ('logical'); nodes(e)%op = BASE_LOGICAL
+        case ('character'); nodes(e)%op = BASE_CHARACTER
+        case ('complex'); nodes(e)%op = BASE_COMPLEX
+        case ('doublecomplex'); nodes(e)%op = BASE_DCOMPLEX
+        case default
+            nodes(e)%op = BASE_DOUBLE
+            if (is_word(1, 'complex')) nodes(e)%op = BASE_DCOMPLEX
+        end select
+        if (nodes(e)%op == BASE_CHARACTER) then
+            p = p + 1
+            call parse_char_selector(kexpr, lexpr, lflags)
+            if (lflags /= 0) call error_here('the length in '//where//' must be a value')
+            nodes(e)%a = kexpr
+            nodes(e)%b = lexpr
+            call expect_op('::')
+        else if (is_op(1, '(')) then
+            p = p + 2
+            if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+            kexpr = parse_expr()
+            nodes(e)%a = kexpr
+            call expect_op(')')
+            p = p + 1
+        else
+            p = p + j + 1
+        end if
+    end function parse_type_spec
 
     ! After "(" first "," : the rest of an implied-DO (items..., var = start, end [, step]).
     recursive integer function parse_implied_do(first, l, c) result(e)

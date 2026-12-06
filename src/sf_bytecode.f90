@@ -206,6 +206,8 @@ module sf_bytecode
         logical :: has_init = .false.
         ! A POINTER: its storage belongs to its target (or to an ALLOCATE).
         logical :: is_pointer = .false.
+        ! An ALLOCATABLE scalar, kept as an array of one element.
+        logical :: is_scalar = .false.
         ! CHARACTER arrays: the length of each element, or -1 when elements
         ! keep their own length (temporaries, deferred length).
         integer :: clen = -1

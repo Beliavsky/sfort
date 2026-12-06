@@ -172,6 +172,11 @@ To do:
 - DO CONCURRENT with LOCAL, LOCAL_INIT, SHARED, DEFAULT (NONE) and REDUCE;
   a type in FORALL and DO CONCURRENT headers.
 
+- ALLOCATABLE scalars of intrinsic type (variables, dummies, results);
+  typed ALLOCATE with intrinsic types; MOLD= and ERRMSG=; MOVE_ALLOC with
+  STAT= and ERRMSG=. Next: ALLOCATABLE scalar components of intrinsic type,
+  and MOLD= for derived types.
+
 - IEEE_ARITHMETIC: values, classes, inquiries and the functions of REAL
   arguments (F2003 and F2018). Still to come: IEEE_GET/SET_ROUNDING_MODE and
   the underflow mode (the VM's own arithmetic must keep rounding to nearest),

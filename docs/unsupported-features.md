@@ -56,19 +56,10 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| ALLOCATABLE scalars | F2003 | 🟡 | Of derived type; not of intrinsic type |
-| MOVE_ALLOC | F2003; STAT/ERRMSG F2018 | 🟡 | Without STAT= and ERRMSG= |
-| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; not MOLD= or ERRMSG= |
-| Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | 🟡 | With a derived type (`allocate (circle :: s)`); not with an intrinsic type |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays and intrinsic scalars (not derived types); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers |
 | Pointer bounds remapping | F2003 | ❌ |  |
 | CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables |
-
-## CHARACTER
-
-| Feature | Introduced | Status | Notes |
-|---|---|---|---|
-| Deferred-length CHARACTER arrays | F2003 | 🟡 | Assignment allocates them; ALLOCATE with a type-spec does not work yet |
 
 ## Derived types
 

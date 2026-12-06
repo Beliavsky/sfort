@@ -467,6 +467,21 @@ contains
         ok = .true.
     end function retarget
 
+    ! ALLOCATABLE scalar id, allocated unless it is.
+    module subroutine allocate_scalar_if_needed(id)
+        integer, intent(in) :: id
+        integer :: pc, jt
+        type(val_t) :: f, one
+        call check_not_intent_in(id)
+        f = temp(TY_L)
+        pc = emit(OP_ALLOCATED, f%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        jt = emit(OP_JMPT, 0, f%slot, 0, 0, 0, at_line, at_col)
+        one = constant_int(1_i8, TY_I8)
+        pc = emit(OP_ADIM, 0, 1, one%slot, one%slot, 0, at_line, at_col)
+        pc = emit(OP_ALLOC, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        call patch_target(jt, prog%nc + 1)
+    end subroutine allocate_scalar_if_needed
+
     module recursive subroutine gen_assign(s)
         integer, intent(in) :: s
         integer :: id, pc, t, dt, pc0
@@ -477,6 +492,13 @@ contains
         user_assign = .false.
         t = nodes(s)%a
         call locate(t)
+        if (nodes(t)%kind == N_CALL .and. nodes(t)%ival == -1) then
+            ! An ALLOCATABLE scalar is allocated by assignment, if it is not.
+            id = lookup(nodes(t)%name)
+            if (id > 0) then
+                if (syms(id)%alloc_scalar) call allocate_scalar_if_needed(id)
+            end if
+        end if
         if (class_array_dt(t) /= 0) call error('assignment to the whole CLASS array "'//nodes(t)%name// &
                                                '" is not supported yet')
         if (is_any_node(t) .and. .not. raw_any) then

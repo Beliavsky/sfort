@@ -73,6 +73,9 @@ module sf_compiler
         logical :: contiguous = .false.
         ! The name of an enumeration type: its number.
         integer :: enum = 0
+        ! An ALLOCATABLE scalar of intrinsic type: an ALLOCATABLE array of one
+        ! element (rank 1), each use of which becomes a use of that element.
+        logical :: alloc_scalar = .false.
         ! A procedure or operator of the intrinsic module IEEE_ARITHMETIC:
         ! its number in IEEE_NAMES.
         integer :: ieee = 0
@@ -171,6 +174,8 @@ module sf_compiler
         logical, allocatable :: dalloc(:), ddefer(:)
         ! POINTER dummies (a scalar one is held as an array of one element).
         logical, allocatable :: dpointer(:), dptr_scalar(:)
+        ! ALLOCATABLE scalar dummies of intrinsic type: arrays of one element.
+        logical, allocatable :: dalloc_scalar(:)
         ! Pointers to derived type dptr_dt: the dummy is the handle; dcls for
         ! CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
@@ -199,6 +204,10 @@ module sf_compiler
         logical :: rcdeferred = .false.
         integer :: rlen_node = 0
         logical :: ralloc = .false.
+        ! An ALLOCATABLE scalar result of intrinsic type: inside the function an
+        ! array of one element (ralloc_arr), whose element is returned.
+        logical :: ralloc_scalar = .false.
+        integer :: ralloc_arr = 0
         integer :: entry = 0
         ! Calls emitted before the entry was known, to patch.
         integer, allocatable :: pending(:)
@@ -1263,6 +1272,10 @@ module sf_compiler
         module recursive subroutine gen_assign(s)
             integer, intent(in) :: s
         end subroutine gen_assign
+
+        module subroutine allocate_scalar_if_needed(id)
+            integer, intent(in) :: id
+        end subroutine allocate_scalar_if_needed
 
         module integer function find_type(name) result(dt)
             character(*), intent(in) :: name

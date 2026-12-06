@@ -49,6 +49,8 @@ contains
             syms(id)%cdeferred = procs(pid)%ddefer(i)
             syms(id)%is_pointer = procs(pid)%dpointer(i)
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
+            syms(id)%alloc_scalar = procs(pid)%dalloc_scalar(i)
+            if (procs(pid)%dalloc_scalar(i)) prog%arrays(procs(pid)%dstore(i))%is_scalar = .true.
             syms(id)%ptr_dt = procs(pid)%dptr_dt(i)
             syms(id)%is_any = procs(pid)%dany(i)
             if (procs(pid)%dproc(i) > 0) then
@@ -209,6 +211,21 @@ contains
             continue
         else if (ty == TY_DT) then
             call declare_result_leaves(pid)
+        else if (procs(pid)%ralloc_scalar) then
+            ! An ALLOCATABLE scalar result: an array of one element, whose
+            ! element is the value returned.
+            k = new_array(procs(pid)%rname, 1)
+            call set_array_type(k, ty)
+            prog%arrays(k)%is_allocatable = .true.
+            prog%arrays(k)%is_scalar = .true.
+            procs(pid)%ralloc_arr = k
+            id = add_symbol(procs(pid)%rname, ty, 0, .false.)
+            syms(id)%rank = 1
+            syms(id)%arr = k
+            syms(id)%is_alloc = .true.
+            syms(id)%alloc_scalar = .true.
+            pc = emit(OP_AFREE, 0, k, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_UNDEF, 0, procs(pid)%rstore, bank_of(ty), 0, 0, at_line, at_col)
         else if (procs(pid)%rrank == 0) then
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
             syms(id)%cdeferred = procs(pid)%rcdeferred
@@ -477,6 +494,7 @@ contains
 
     module recursive subroutine emit_return()
         integer :: pc, msg
+        type(val_t) :: zero
         character(:), allocatable :: what
         if (nfinloc > 0) call finalize_locals(0)
         if (procs(cur_proc)%is_sub .or. procs(cur_proc)%rty == TY_DT) then
@@ -491,7 +509,17 @@ contains
         end if
         msg = new_string('function "'//procs(cur_proc)%name//'" returns without '//what//' its result "'// &
                          procs(cur_proc)%rname//'"')
-        if (procs(cur_proc)%rrank == 0) then
+        if (procs(cur_proc)%ralloc_scalar) then
+            ! The element of the ALLOCATABLE scalar result is the value.
+            msg = new_string('function "'//procs(cur_proc)%name//'" returns without allocating its result "'// &
+                             procs(cur_proc)%rname//'"')
+            pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%ralloc_arr, 0, msg, 0, at_line, at_col)
+            zero = constant_int(0_i8, TY_I8)
+            pc = emit(OP_ALOADX, procs(cur_proc)%rstore, procs(cur_proc)%ralloc_arr, zero%slot, 0, 0, at_line, at_col)
+            msg = new_string('function "'//procs(cur_proc)%name//'" returns without setting its result "'// &
+                             procs(cur_proc)%rname//'"')
+            pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
+        else if (procs(cur_proc)%rrank == 0) then
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
         else
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, 0, msg, 0, at_line, at_col)
@@ -824,7 +852,14 @@ contains
                            int_str(int(merge(0, procs(pid)%drank(i), procs(pid)%dptr_scalar(i)), i8)))
         end if
         if (nodes(k)%kind == N_NAME .and. id == 0) id = lookup(nodes(k)%name)
+        ! (An ALLOCATABLE scalar, its use already made a use of its element.)
+        if (nodes(k)%kind == N_CALL .and. nodes(k)%ival == -1 .and. id == 0) id = lookup(nodes(k)%name)
         if (id == 0) call alloc_error()
+        if (procs(pid)%dalloc(i) .and. (syms(id)%alloc_scalar .neqv. procs(pid)%dalloc_scalar(i))) then
+            if (procs(pid)%dalloc_scalar(i)) call error('argument "'//procs(pid)%dname(i)%s//'" of '//what// &
+                                                        ' is an ALLOCATABLE scalar, so it must be an ALLOCATABLE scalar variable')
+            call alloc_error()
+        end if
         if (.not. (syms(id)%is_alloc .or. syms(id)%is_pointer) .or. syms(id)%rank == 0 .or. syms(id)%proc > 0) &
             call alloc_error()
         if (syms(id)%is_pointer .neqv. procs(pid)%dpointer(i)) call alloc_error()

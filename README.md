@@ -479,6 +479,16 @@ Limits:
 - ALLOCATABLE scalars of derived type, `type(t), allocatable :: x`, with
   ALLOCATE (STAT=, SOURCE=), DEALLOCATE, ALLOCATED and assignment, which
   allocates.
+- ALLOCATABLE scalars of intrinsic type (`integer, allocatable :: n`,
+  `real(dp), allocatable :: x`), as local, module and main-program
+  variables, dummy arguments (INTENT(OUT) ones are deallocated on entry) and
+  function results: ALLOCATE (STAT=, SOURCE=, MOLD=, ERRMSG=), DEALLOCATE,
+  ALLOCATED, MOVE_ALLOC and assignment, which allocates. Using one that is
+  not allocated is a run-time error that says so.
+- Typed ALLOCATE with an intrinsic type: `allocate (character(len=n) :: s)`
+  for deferred-length scalars and arrays, `allocate (real(dp) :: x)`.
+  SOURCE= and MOLD= also give an array its shape (`allocate (a, source=b)`),
+  ERRMSG= gets gfortran's messages, and MOVE_ALLOC takes STAT= and ERRMSG=.
 - FINAL subroutines: `final :: release, release_all`, for scalars, arrays
   (the FINAL subroutine of the array's rank, or an ELEMENTAL one) and
   polymorphic objects (by dynamic type). As in gfortran, an object is
@@ -687,7 +697,7 @@ one may not.
 - ALLOCATABLE dummy arrays (`integer, allocatable, intent(inout) :: v(:)`),
   which may be allocated, reallocated or deallocated by the procedure;
   `intent(out)` ones are deallocated on entry. The actual argument must be an
-  ALLOCATABLE array. `call move_alloc(from, to)`.
+  ALLOCATABLE array. `call move_alloc(from, to [, stat, errmsg])`.
 - Dummy arrays may also be assumed-shape (`x(:)`, `a(:, :)`, `v(0:)`). The
   type and kind of an argument must match exactly, as the standard requires.
   Keyword arguments are allowed in calls.
