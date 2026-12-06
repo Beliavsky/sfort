@@ -40,7 +40,7 @@ module sf_ast
                                   DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048, &
                                   DECL_CLASS = 4096, DECL_EXTERNAL = 8192, DECL_POINTER = 16384, &
                                   DECL_TARGET = 32768, DECL_NOPASS = 65536, DECL_PASS = 131072, &
-                                  DECL_VALUE = 262144
+                                  DECL_VALUE = 262144, DECL_VOLATILE = 524288, DECL_CONTIGUOUS = 1048576
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
     ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).

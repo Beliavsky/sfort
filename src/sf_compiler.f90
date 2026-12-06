@@ -63,6 +63,8 @@ module sf_compiler
         ! statement that uses it.
         integer :: win_h = 0, win_idx = 0
         logical :: is_param = .false.
+        ! A CONTIGUOUS pointer, which cannot point to a section with strides.
+        logical :: contiguous = .false.
         logical :: active_do = .false.
         ! Arrays: rank > 0, arr = array number.
         integer :: rank = 0, arr = 0
@@ -1831,6 +1833,12 @@ module sf_compiler
 
         module logical function in_pure()
         end function in_pure
+
+        module subroutine check_volatile_contiguous(attrs, shape, nm, dummy, pure_unit)
+            integer, intent(in) :: attrs, shape
+            character(*), intent(in) :: nm
+            logical, intent(in) :: dummy, pure_unit
+        end subroutine check_volatile_contiguous
 
         module function unit_name() result(s)
             character(:), allocatable :: s

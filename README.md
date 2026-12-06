@@ -340,6 +340,8 @@ Limits:
   whose results have the constant's bits, and as arguments of `iand`, `ior`,
   `ieor`, `bge`, `bgt`, `ble`, `blt`, `dshiftl`, `dshiftr` and `merge_bits`,
   where they take the kind of the other argument.
+- The VOLATILE and CONTIGUOUS attributes and statements, with the standard's
+  checks (both have no effect on how sfort runs a program).
 - Derived types without components (`type :: t; end type t`), for example
   as base types with type-bound procedures.
 - `storage_size` of intrinsic types, CHARACTER values and derived types

@@ -59,8 +59,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | SAVE | F77 or earlier | ✅ | In a recursive procedure, a SAVE variable is shared by all activations | module_variables, external_procedures, recursive_save |
 | VALUE attribute | F2003; arrays F2008 | ✅ | Scalars and arrays (not assumed-size) of intrinsic type (CHARACTER of constant length) and of derived types without ALLOCATABLE or POINTER components, as an attribute or a VALUE statement, also OPTIONAL and in PURE and ELEMENTAL procedures. gfortran does not accept VALUE arrays; their test was checked with ifx | value_dummies, value_arrays, value_len_star, value_intent_out, value_not_dummy, value_array |
 | PROTECTED attribute | F2003 | ✅ |  | module_variables |
-| CONTIGUOUS attribute | F2008 | ❌ |  | unsupported_contiguous |
-| VOLATILE attribute | F2003 | ❌ |  | unsupported_volatile |
+| CONTIGUOUS attribute | F2008 | ✅ | Attribute and statement, for array pointers (and pointer components) and assumed-shape dummies; a CONTIGUOUS pointer cannot point to a section with a constant stride other than 1, as in gfortran | volatile_contiguous, contiguous_explicit_shape, contiguous_allocatable, contiguous_scalar_pointer, contiguous_strided_target, contiguous_twice, contiguous_assumed_size, contiguous_component |
+| VOLATILE attribute | F2003 | ✅ | Attribute and statement, also for variables of a module or the host; not for PARAMETERs, components or in PURE procedures. It has no effect, since the VM always reads variables from their storage | volatile_contiguous, volatile_parameter, volatile_pure_local, volatile_component |
 | Statement labels | F77 or earlier | ✅ |  | labels, f77_labels |
 | Construct and procedure endings | Mixed | ✅ |  | syntax_forms |
 | COMMON blocks | F77 or earlier | ❌ |  | unsupported_common |

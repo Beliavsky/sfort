@@ -945,7 +945,7 @@ contains
         case ('open', 'close', 'inquire', 'rewind', 'backspace', 'endfile', 'flush')
             s = parse_io_control(kw)
         case ('dimension', 'allocatable', 'parameter', 'save', 'intrinsic', 'target', 'optional', 'intent', &
-              'external', 'pointer', 'value')
+              'external', 'pointer', 'value', 'volatile', 'contiguous')
             s = parse_attr_stmt(kw)
         case ('data')
             s = parse_data()
@@ -1628,6 +1628,9 @@ contains
             do j = 1, nkids(s)
                 e = kid(s, j)
                 k = find_decl(nodes(e)%name)
+                ! VOLATILE for a variable of the host or of a module, which has
+                ! no effect in sfort.
+                if (k == 0 .and. nodes(s)%name == 'volatile') cycle
                 if (k == 0) then
                     k = new_node(N_DECL, nodes(e)%line, nodes(e)%col)
                     nodes(k)%op = BASE_IMPLICIT
@@ -1663,6 +1666,12 @@ contains
                     nodes(k)%ival = ior(nodes(k)%ival, int(DECL_OPTIONAL, i8))
                 case ('value')
                     nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VALUE, i8))
+                case ('volatile')
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VOLATILE, i8))
+                case ('contiguous')
+                    if (iand(nodes(k)%ival, int(DECL_CONTIGUOUS, i8)) /= 0) call die(nodes(e)%line, nodes(e)%col, &
+                        'CONTIGUOUS is given twice for "'//nodes(e)%name//'"', EXIT_SOURCE_ERROR)
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_CONTIGUOUS, i8))
                 case ('intent')
                     if (iand(nodes(k)%ival, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) &
                         call die(nodes(e)%line, nodes(e)%col, 'the INTENT of "'//nodes(e)%name//'" is given twice', &
@@ -1890,6 +1899,11 @@ contains
                 attrs = ior(attrs, DECL_SAVE)
             case ('value')
                 attrs = ior(attrs, DECL_VALUE)
+            case ('volatile')
+                attrs = ior(attrs, DECL_VOLATILE)
+            case ('contiguous')
+                if (iand(attrs, DECL_CONTIGUOUS) /= 0) call error_here('CONTIGUOUS is given twice')
+                attrs = ior(attrs, DECL_CONTIGUOUS)
             case ('intent')
                 call expect_op('(')
                 if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &

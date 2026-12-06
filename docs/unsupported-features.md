@@ -14,8 +14,6 @@ supported); the notes say what is missing.
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |
-| CONTIGUOUS attribute | F2008 | ❌ |  |
-| VOLATILE attribute | F2003 | ❌ |  |
 | COMMON blocks | F77 or earlier | ❌ |  |
 | BLOCK DATA | F77 or earlier | ❌ |  |
 | EQUIVALENCE | F77 or earlier | ❌ |  |

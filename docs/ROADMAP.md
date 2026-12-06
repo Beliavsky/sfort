@@ -162,6 +162,8 @@ To do:
 
 - Derived types without components.
 
+- VOLATILE and CONTIGUOUS attributes.
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

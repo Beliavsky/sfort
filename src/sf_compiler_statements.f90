@@ -12,9 +12,18 @@ contains
         integer :: base, k, ty, i, e, id, slot, shape, pc
         logical :: is_param, is_alloc
         character(:), allocatable :: name
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            if (is_dummy_or_result(nodes(e)%name)) cycle
+            shape = nodes(e)%b
+            if (shape == 0) shape = nodes(s)%b
+            call locate(e)
+            call check_volatile_contiguous(int(nodes(s)%ival), shape, nodes(e)%name, .false., in_pure())
+        end do
         if (nodes(s)%op == BASE_DERIVED) then
             call declare_dt(s)
             call mark_targets()
+            call mark_contiguous()
             return
         end if
         if (nodes(s)%op == BASE_PROCEDURE) then
@@ -141,7 +150,17 @@ contains
             call set_protected(name, int(nodes(s)%ival))
         end do
         call mark_targets()
+        call mark_contiguous()
     contains
+        subroutine mark_contiguous()
+            integer :: q, qid
+            if (iand(int(nodes(s)%ival), DECL_CONTIGUOUS) == 0) return
+            do q = 1, nkids(s)
+                qid = find_in_scope(cur_scope, nodes(kid(s, q))%name)
+                if (qid > 0) syms(qid)%contiguous = .true.
+            end do
+        end subroutine mark_contiguous
+
         subroutine mark_targets()
             integer :: j, t
             if (iand(int(nodes(s)%ival), DECL_TARGET) /= 0) then
@@ -209,6 +228,27 @@ contains
 
     ! A PROTECTED attribute: the variable (and, for a structure, its
     ! components) cannot be changed outside its module.
+    ! VOLATILE and CONTIGUOUS are checked; neither changes what sfort does:
+    ! the VM reads every variable from its storage, and how an array is
+    ! stored is not visible except through pointers to sections.
+    module subroutine check_volatile_contiguous(attrs, shape, nm, dummy, pure_unit)
+        integer, intent(in) :: attrs, shape
+        character(*), intent(in) :: nm
+        logical, intent(in) :: dummy, pure_unit
+        logical :: ok
+        if (iand(attrs, DECL_VOLATILE) /= 0) then
+            if (iand(attrs, DECL_PARAMETER) /= 0) call error('PARAMETER "'//nm//'" cannot be VOLATILE')
+            if (pure_unit) call error('"'//nm//'" cannot be VOLATILE in a PURE or ELEMENTAL procedure')
+        end if
+        if (iand(attrs, DECL_CONTIGUOUS) /= 0) then
+            ok = shape /= 0 .and. iand(attrs, DECL_ALLOCATABLE + DECL_PARAMETER) == 0
+            if (ok) ok = is_assumed_shape(shape)
+            if (ok .and. iand(attrs, DECL_POINTER) == 0) ok = dummy
+            if (.not. ok) call error('"'//nm//'" has the CONTIGUOUS attribute but is not an array pointer or '// &
+                                     'an assumed-shape array')
+        end if
+    end subroutine check_volatile_contiguous
+
     module subroutine set_protected(name, attrs)
         character(*), intent(in) :: name
         integer, intent(in) :: attrs
@@ -953,11 +993,27 @@ contains
         else
             if (syms(id)%ptr_scalar .or. r /= syms(id)%rank) &
                 call error('pointer "'//syms(id)%name//'" and its target differ in rank')
+            if (syms(id)%contiguous) call check_contiguous_target()
             ss = eval_subscripts(v, vid)
             call locate(v)
             call emit_section(syms(vid)%arr, ss)
             pc = emit(OP_PASSOC_SEC, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
         end if
+    contains
+        ! A CONTIGUOUS pointer cannot point to a section whose stride is a
+        ! constant other than 1 (as gfortran checks at compile time).
+        subroutine check_contiguous_target()
+            integer :: q, sub
+            do q = 1, nkids(v)
+                sub = kid(v, q)
+                if (nodes(sub)%kind /= N_RANGE) cycle
+                if (nodes(sub)%c == 0) cycle
+                if (.not. is_const_scalar(nodes(sub)%c)) cycle
+                if (const_int(nodes(sub)%c) == 1) cycle
+                call error_at(sub, 'CONTIGUOUS pointer "'//syms(id)%name//'" cannot point to a section '// &
+                              'with strides, which is not contiguous')
+            end do
+        end subroutine check_contiguous_target
     end subroutine gen_ptr_assign
 
     module logical function is_dummy_symbol(id)

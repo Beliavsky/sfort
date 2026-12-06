@@ -242,6 +242,12 @@ them as unsigned 128-bit numbers (gfortran's largest kind). An element loop
 does not prepare a BOZ argument, so the intrinsic sees it in each element.
 Anywhere else it is an error, as in gfortran.
 
+VOLATILE and CONTIGUOUS are only checked. The VM reads every variable from
+its storage when it is used, so VOLATILE changes nothing; an array argument
+is the same whether or not it is copied in and out, so CONTIGUOUS changes
+nothing either, except that a CONTIGUOUS pointer (`sym%contiguous`) cannot
+be associated with a section whose stride is a constant other than 1.
+
 A derived type without components has one hidden LOGICAL leaf, `$empty`, so
 that its variables have storage like any other structure. Constructors, I/O
 items and STORAGE_SIZE skip it.

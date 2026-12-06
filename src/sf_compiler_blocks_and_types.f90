@@ -663,6 +663,16 @@ contains
             is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
             is_ptr = iand(attrs, DECL_POINTER) /= 0
             if (iand(attrs, DECL_PARAMETER) /= 0) call error('a component cannot be a PARAMETER')
+            if (iand(attrs, DECL_VOLATILE) /= 0) call error('a component cannot be VOLATILE')
+            if (iand(attrs, DECL_CONTIGUOUS) /= 0) then
+                do j = 1, nkids(d)
+                    e = kid(d, j)
+                    shape = nodes(e)%b
+                    if (shape == 0) shape = nodes(d)%b
+                    if (.not. is_ptr .or. shape == 0) call error_at(e, 'component "'//nodes(e)%name// &
+                        '" has the CONTIGUOUS attribute but is not an array pointer')
+                end do
+            end if
             if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_OPTIONAL) /= 0) &
                 call error('INTENT and OPTIONAL are only for dummy arguments')
             comp_private = iand(attrs, DECL_PRIVATE) /= 0 .or. (nodes(n)%c == 1 .and. iand(attrs, DECL_PUBLIC) == 0)
