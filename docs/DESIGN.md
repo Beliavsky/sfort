@@ -235,7 +235,16 @@ A BOZ literal constant is one token (its letter and digits) and an `N_BOZ`
 node. It is never a value on its own: DATA stores its low bits as an INTEGER
 of the variable's kind, and INT, REAL, DBLE and CMPLX turn it into a constant
 of the result kind at compile time (REAL by reinterpreting the low 32 or 64
-bits). Anywhere else it is an error, as in gfortran.
+bits). In IAND, IOR, IEOR, DSHIFTL, DSHIFTR and MERGE_BITS it becomes an
+INTEGER constant of the other argument's kind; when both arguments of BGE,
+BGT, BLE or BLT are BOZ constants, the result is a constant from comparing
+them as unsigned 128-bit numbers (gfortran's largest kind). An element loop
+does not prepare a BOZ argument, so the intrinsic sees it in each element.
+Anywhere else it is an error, as in gfortran.
+
+A derived type without components has one hidden LOGICAL leaf, `$empty`, so
+that its variables have storage like any other structure. Constructors, I/O
+items and STORAGE_SIZE skip it.
 
 A VALUE dummy is INTENT(IN) to its callers, which already copy a scalar
 argument into the procedure's own storage; only its symbol in the procedure's

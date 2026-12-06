@@ -333,8 +333,10 @@ contains
         logical :: user
         integer :: d
         if (rank_of(n) == 0) then
-            ! (A scalar structure is passed as it is to the elemental procedure.)
+            ! (A scalar structure is passed as it is to the elemental procedure,
+            ! and the intrinsic turns a BOZ literal constant into a constant.)
             if (is_struct(n, d)) return
+            if (nodes(n)%kind == N_BOZ) return
             v = gen_expr(n)
             call record_prep(n, lid, 1, v)
             return

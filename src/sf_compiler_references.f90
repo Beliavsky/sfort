@@ -1900,6 +1900,8 @@ contains
         integer(i8) :: pos(MAX_RANK)
         dt = sr%dt
         do c = 1, dtypes(dt)%ncomp
+            ! (The placeholder of a type without components is not an item.)
+            if (dtypes(dt)%comps(c)%name == '$empty') cycle
             if (hidden_component(dt, c)) &
                 call error('an input or output item of '//dt_name(dt)//' cannot be used here: its component "'// &
                            dtypes(dt)%comps(c)%name//'" is PRIVATE to its module')

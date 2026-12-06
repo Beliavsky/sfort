@@ -13,7 +13,6 @@ supported); the notes say what is missing.
 | Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
-| BOZ literal constants | F2003 | 🟡 | `b'..'`, `o'..'` and `z'..'` (either quote) as DATA values for INTEGER variables (F90) and as arguments of INT, REAL, DBLE and CMPLX (F2003), with their bits as the value, cut or padded on the left; not the F2008 uses (IAND, BGE, ...) or the nonstandard `x'..'` and `'..'z` forms. gfortran's range errors for BOZ values that are a REAL(8) Infinity or NaN are not reproduced |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |
 | CONTIGUOUS attribute | F2008 | ❌ |  |
 | VOLATILE attribute | F2003 | ❌ |  |

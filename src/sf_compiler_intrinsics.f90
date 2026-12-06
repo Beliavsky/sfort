@@ -767,7 +767,7 @@ contains
         integer, intent(in) :: n
         type(val_t) :: v
         character(:), allocatable :: name
-        integer :: nargs, i, a, kind_node, pc, op, f, k, t, id, sel, spec_arg, spec_result
+        integer :: nargs, i, a, kind_node, pc, op, f, k, t, id, sel, spec_arg, spec_result, boz_k
         integer :: args(16)
         type(val_t) :: x, y, z, ln, tp
 
@@ -858,17 +858,51 @@ contains
 
         ! A specific name of older code (IABS, DSQRT, AMAX1, ...): the generic
         ! function, for arguments of the one type it accepts.
-        ! BOZ literal constants (F2003) are arguments of INT, REAL, DBLE and CMPLX
-        ! only; their bits are the value's (padded with zeros or cut on the left).
+        ! BOZ literal constants are arguments of INT, REAL, DBLE and CMPLX (F2003)
+        ! and of the bit intrinsics below (F2008); their bits are the value's
+        ! (padded with zeros or cut on the left).
+        boz_k = 0
         do i = 1, nargs
             if (nodes(args(i))%kind /= N_BOZ) cycle
             select case (name)
-            case ('int', 'real', 'dble', 'cmplx')
+            case ('int', 'real', 'dble', 'cmplx', 'merge_bits')
+            case ('iand', 'ior', 'ieor', 'bge', 'bgt', 'ble', 'blt', 'dshiftl', 'dshiftr')
+                if (i > 2) call error_at(args(i), 'the SHIFT argument of '//upper(name)// &
+                                         ' cannot be a BOZ literal constant')
             case default
-                call error_at(args(i), 'a BOZ literal constant can only be a DATA value or an argument of '// &
-                              'INT, REAL, DBLE or CMPLX')
+                call error_at(args(i), BOZ_PLACES)
             end select
         end do
+        select case (name)
+        case ('iand', 'ior', 'ieor', 'bge', 'bgt', 'ble', 'blt', 'merge_bits', 'dshiftl', 'dshiftr')
+            if (nargs >= 2) then
+                ! A BOZ I or J (or MASK) takes the kind of the other of I and J.
+                if (nodes(args(1))%kind == N_BOZ .and. nodes(args(2))%kind == N_BOZ) then
+                    if (name(1:1) /= 'b') call error_at(args(2), 'the I and J arguments of '//upper(name)// &
+                                                         ' cannot both be BOZ literal constants')
+                    ! Both compared as unsigned numbers of the largest kind.
+                    call want_args(2)
+                    i = boz_compare(args(1), args(2))
+                    v%ty = TY_L
+                    select case (name)
+                    case ('bge'); v%slot = new_slot(BANK_LOGICAL, '', .true., lval=i >= 0)
+                    case ('bgt'); v%slot = new_slot(BANK_LOGICAL, '', .true., lval=i > 0)
+                    case ('ble'); v%slot = new_slot(BANK_LOGICAL, '', .true., lval=i <= 0)
+                    case default; v%slot = new_slot(BANK_LOGICAL, '', .true., lval=i < 0)
+                    end select
+                    return
+                end if
+                if (nodes(args(1))%kind == N_BOZ .or. nodes(args(2))%kind == N_BOZ .or. &
+                    (name == 'merge_bits' .and. nargs >= 3)) then
+                    a = args(merge(2, 1, nodes(args(1))%kind == N_BOZ))
+                    t = arg_type(a)
+                    call locate(n)
+                    if (.not. is_int(t)) call error('the arguments of '//upper(name)// &
+                                                    ' must be INTEGER, not '//type_name(t))
+                    boz_k = kind_of(t)
+                end if
+            end if
+        end select
         if (kind_node /= 0) then
             if (nodes(kind_node)%kind == N_BOZ) call error_at(kind_node, 'a BOZ literal constant cannot be a KIND')
         end if
@@ -1454,6 +1488,10 @@ contains
         recursive function int_arg(i) result(r)
             integer, intent(in) :: i
             type(val_t) :: r
+            if (nodes(args(i))%kind == N_BOZ .and. boz_k > 0) then
+                r = constant_int(boz_int(args(i), boz_k), int_type(boz_k))
+                return
+            end if
             r = gen_expr(args(i))
             call locate(n)
             if (.not. is_int(r%ty)) &
@@ -1754,6 +1792,8 @@ contains
         bytes = 0
         align = 1
         do c = 1, dtypes(dt)%ncomp
+            ! (The placeholder of a type without components takes no storage.)
+            if (dtypes(dt)%comps(c)%name == '$empty') cycle
             associate (cp => dtypes(dt)%comps(c))
                 if (cp%alloc .or. cp%ptr_dt /= 0) call unsupported()
                 do m = cp%leaf0, cp%leaf0 + cp%nleaf - 1
@@ -1906,6 +1946,50 @@ contains
             value = transfer(bits, 1.0_dp)
         end if
     end function boz_real
+
+    ! The order of BOZ literal constants a and b as unsigned numbers of 128 bits
+    ! (gfortran's largest INTEGER kind): -1, 0 or 1.
+    module integer function boz_compare(a, b) result(c)
+        integer, intent(in) :: a, b
+        character(:), allocatable :: x, y
+        x = boz_binary(a)
+        y = boz_binary(b)
+        if (len(x) /= len(y)) then
+            c = merge(-1, 1, len(x) < len(y))
+        else if (x == y) then
+            c = 0
+        else
+            c = merge(-1, 1, llt(x, y))
+        end if
+    end function boz_compare
+
+    ! The bits of BOZ literal constant n as a string of 0s and 1s, at most 128
+    ! of them, without leading zeros.
+    function boz_binary(n) result(bits)
+        integer, intent(in) :: n
+        character(:), allocatable :: bits, text
+        integer :: i, d, width, b
+        text = nodes(n)%name
+        select case (text(1:1))
+        case ('b'); width = 1
+        case ('o'); width = 3
+        case default; width = 4
+        end select
+        bits = ''
+        do i = 2, len(text)
+            d = index('0123456789abcdef', text(i:i)) - 1
+            do b = width - 1, 0, -1
+                bits = bits//merge('1', '0', btest(d, b))
+            end do
+        end do
+        if (len(bits) > 128) bits = bits(len(bits) - 127:)
+        i = verify(bits, '0')
+        if (i == 0) then
+            bits = ''
+        else
+            bits = bits(i:)
+        end if
+    end function boz_binary
 
     ! The low 64 bits of BOZ literal constant n.
     integer(i8) function boz_bits(n) result(value)

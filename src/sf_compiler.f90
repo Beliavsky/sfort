@@ -42,6 +42,9 @@ module sf_compiler
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9
+    ! Where a BOZ literal constant may appear, for error messages.
+    character(*), parameter :: BOZ_PLACES = 'a BOZ literal constant can only be a DATA value or an argument of '// &
+        'INT, REAL, DBLE, CMPLX, IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, DSHIFTR or MERGE_BITS'
 
     type :: val_t
         integer :: slot = 0, ty = TY_NONE
@@ -1106,6 +1109,10 @@ module sf_compiler
         module real(dp) function boz_real(n, k) result(value)
             integer, intent(in) :: n, k
         end function boz_real
+
+        module integer function boz_compare(a, b) result(c)
+            integer, intent(in) :: a, b
+        end function boz_compare
 
         module recursive subroutine gen_stmt(s)
             integer, intent(in) :: s

@@ -215,6 +215,9 @@ contains
                         call boz_constant()
                         cycle
                     end if
+                    if (index('xX', c) > 0 .and. (src(i:i) == "'" .or. src(i:i) == '"')) &
+                        call die(line, col, 'a hexadecimal BOZ literal constant is written with Z, not the '// &
+                                 'nonstandard X', EXIT_SOURCE_ERROR)
                 end if
                 call push(tl, T_NAME, lower(src(start:i - 1)), line, col)
             else if (is_digit(c) .or. (c == '.' .and. i < n .and. is_digit(src(min(i + 1, n):min(i + 1, n))))) then
@@ -294,6 +297,15 @@ contains
                         i = i + 1
                     end if
                 end do
+                if (i <= n) then
+                    if (index('bozxBOZX', src(i:i)) > 0) then
+                        if (i == n) then
+                            call postfix_boz()
+                        else if (.not. is_name_char(src(i + 1:i + 1))) then
+                            call postfix_boz()
+                        end if
+                    end if
+                end if
                 call push(tl, T_STR, buf, line, col)
             else if (c == '.') then
                 call dot_word(src, i, word, next)
@@ -363,6 +375,11 @@ contains
                 verify(digits, allowed))//'" is not a valid digit in a BOZ literal constant', EXIT_SOURCE_ERROR)
             call push(tl, T_BOZ, letter//digits, line, col)
         end subroutine boz_constant
+
+        subroutine postfix_boz()
+            call die(line, col, 'a BOZ literal constant is written with its letter first, as in z''ff'', '// &
+                     'not in the nonstandard form ''ff''z', EXIT_SOURCE_ERROR)
+        end subroutine postfix_boz
     end subroutine tokenize
 
 end module sf_lexer

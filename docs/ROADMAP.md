@@ -157,8 +157,10 @@ To do:
 
 - NORM2 and STORAGE_SIZE.
 
-- BOZ literal constants in DATA and in INT, REAL, DBLE and CMPLX (F90 and
-  F2003); F2008's uses in bit intrinsics such as IAND are not supported yet.
+- BOZ literal constants in DATA, in INT, REAL, DBLE and CMPLX, and in the
+  bit intrinsics (F90, F2003 and F2008).
+
+- Derived types without components.
 
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 

@@ -336,8 +336,12 @@ Limits:
   scalar shift). `norm2` (with or without `dim`), computed as gfortran
   computes it, so results agree to the last bit.
 - BOZ literal constants (`z'ff'`, `b'101'`, `o'17'`) as DATA values for
-  INTEGER variables and as arguments of `int`, `real`, `dble` and `cmplx`,
-  whose results have the constant's bits.
+  INTEGER variables, as arguments of `int`, `real`, `dble` and `cmplx`,
+  whose results have the constant's bits, and as arguments of `iand`, `ior`,
+  `ieor`, `bge`, `bgt`, `ble`, `blt`, `dshiftl`, `dshiftr` and `merge_bits`,
+  where they take the kind of the other argument.
+- Derived types without components (`type :: t; end type t`), for example
+  as base types with type-bound procedures.
 - `storage_size` of intrinsic types, CHARACTER values and derived types
   (laid out as gfortran lays them out: components in order at multiples of
   their alignment), with `kind`; not of types with ALLOCATABLE or POINTER

@@ -815,7 +815,6 @@ contains
         end do
         comp_private = .false.
         call locate(n)
-        if (dtypes(dt)%nleaf == 0 .and. .not. dtypes(dt)%abstract) call error('a type must have at least one component')
         if (dtypes(dt)%nleaf == 0) then
             ! (With a default value, so that constructors need not give it.)
             fv = logical_const(.false.)

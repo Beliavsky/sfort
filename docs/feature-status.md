@@ -47,7 +47,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | CHARACTER literals continued across lines | Mixed | ✅ | Free form | feature_char_continued |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it | no_main_program |
 | One-word keywords (`ENDIF`, `ELSEIF`, `SELECTCASE`, `DOUBLEPRECISION`, ...) | Mixed | ✅ |  | feature_one_word |
-| BOZ literal constants | F2003 | 🟡 | `b'..'`, `o'..'` and `z'..'` (either quote) as DATA values for INTEGER variables (F90) and as arguments of INT, REAL, DBLE and CMPLX (F2003), with their bits as the value, cut or padded on the left; not the F2008 uses (IAND, BGE, ...) or the nonstandard `x'..'` and `'..'z` forms. gfortran's range errors for BOZ values that are a REAL(8) Infinity or NaN are not reproduced | boz_constants, boz_module_data, boz_assign, boz_output, boz_initializer, boz_bit_intrinsic, boz_data_real, boz_bad_digit, boz_empty, boz_kind |
+| BOZ literal constants | F90; F2003; F2008 | ✅ | `b'..'`, `o'..'` and `z'..'` (either quote) as DATA values for INTEGER variables (F90), arguments of INT, REAL, DBLE and CMPLX (F2003) and of IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, DSHIFTR and MERGE_BITS (F2008, taking the kind of the other argument), with their bits as the value, cut or padded on the left. As in gfortran by default, the nonstandard `x'..'` and `'..'z` forms are errors. gfortran's range errors for BOZ values that are a REAL(8) Infinity are not reproduced | boz_constants, boz_module_data, boz_bit_intrinsics, boz_assign, boz_output, boz_initializer, boz_bit_intrinsic, boz_data_real, boz_bad_digit, boz_empty, boz_kind, boz_both_args, boz_shift_arg, boz_bit_real, boz_x_prefix, boz_postfix |
 | `ENDFILE` and `FLUSH` statements | Mixed | ✅ |  | feature_endfile_flush |
 | Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | ✅ |  | named_constructs, block_associate, select_case, if_name_mismatch, if_name_missing_end |
 | Case-insensitive names | F90 | ✅ |  | feature_case_names |
@@ -194,6 +194,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Default input of a scalar derived object | F90 | ✅ |  | feature_default_input_derived |
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type | derived_initial_values, feature_derived_param, feature_derived_init_save, dt_parameter_assign, dt_initial_array |
 | Type extension (EXTENDS) | F2003 | ✅ |  | type_extension |
+| Derived types without components | F95 | ✅ | Constructors, assignment, extension, type-bound procedures and polymorphism; as I/O items they give no values, and their STORAGE_SIZE is 0 | empty_types, empty_types_io, empty_type_polymorphic |
 | TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |  |
 | CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |  |
 | CLASS(*) | F2003 | ✅ |  | unlimited_polymorphic |
