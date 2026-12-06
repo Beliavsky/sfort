@@ -171,10 +171,11 @@ module sf_bytecode
                                   S_GETCWD = 15, S_GETCWD_STATUS = 16, S_ARG_COUNT = 17, S_ARG_VALUE = 18, &
                                   S_ARG_LENGTH = 19, S_ARG_STATUS = 20, S_CMD_VALUE = 21, S_CMD_LENGTH = 22, &
                                   S_CMD_STATUS = 23, S_ENV_VALUE = 24, S_ENV_LENGTH = 25, S_ENV_STATUS = 26, &
-                                  S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30
+                                  S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30, &
+                                  S_NORM2 = 31
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
-                                  R_COUNT = 5, R_ANY = 6, R_ALL = 7
+                                  R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8
     ! OP_CFUNC selects a CHARACTER intrinsic with field c.
     integer, parameter, public :: CF_LEN = 1, CF_LEN_TRIM = 2, CF_TRIM = 3, CF_ADJUSTL = 4, CF_ADJUSTR = 5, &
                                   CF_INDEX = 6, CF_SCAN = 7, CF_VERIFY = 8, CF_REPEAT = 9, CF_ACHAR = 10, &

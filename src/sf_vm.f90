@@ -714,6 +714,12 @@ contains
             call execute_command_line(getc(a), exitstat=exec_exit, cmdstat=exec_cmdstat, cmdmsg=exec_msg)
             if (exec_cmdstat /= 0 .and. k == 0) call fail('EXECUTE_COMMAND_LINE could not run "'//getc(a)//'": '// &
                                                           trim(exec_msg))
+        case (S_NORM2)
+            ! NORM2 of the whole array a, of kind k.
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            call require_defined(a)
+            rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
+            rdf(s) = .true.
         case (S_EXEC_EXIT)
             call seti(s, int(exec_exit, i8))
         case (S_EXEC_CMDSTAT)
@@ -3097,6 +3103,10 @@ contains
                     end do
                     arrs(d)%iv(dst) = iacc
                 case (BANK_REAL)
+                    if (which == R_NORM2) then
+                        arrs(d)%rv(dst) = norm2_of(arrs(a)%rv, il + lstride*e*ih + 1, lstride, e, k, .false.)
+                        cycle
+                    end if
                     select case (which)
                     case (R_SUM); racc = 0
                     case (R_PRODUCT); racc = 1
@@ -3156,6 +3166,40 @@ contains
             huge_real = huge(1.0_dp)
         end if
     end function huge_real
+
+    ! NORM2 of the n elements x(first), x(first + stride), ... of kind k, as
+    ! gfortran computes it: a sum of squares scaled by the largest magnitude
+    ! so far (starting from 1), each operation rounded to kind k. When the
+    ! scale grows, the code gfortran generates inline for a whole array
+    ! (whole) computes r*(v*v), while libgfortran's DIM= form computes
+    ! (r*v)*v; the last bit can differ.
+    real(dp) function norm2_of(x, first, stride, n, k, whole) result(r)
+        real(dp), intent(in) :: x(:)
+        integer(i8), intent(in) :: first, stride, n
+        integer, intent(in) :: k
+        logical, intent(in) :: whole
+        real(dp) :: scale, absx, val
+        integer(i8) :: i
+        r = 0
+        scale = 1
+        do i = 0, n - 1
+            if (x(first + i*stride) == 0) cycle
+            absx = abs(x(first + i*stride))
+            if (scale < absx) then
+                val = round_kind(scale/absx, k)
+                if (whole) then
+                    r = round_kind(1 + round_kind(r*round_kind(val*val, k), k), k)
+                else
+                    r = round_kind(1 + round_kind(round_kind(r*val, k)*val, k), k)
+                end if
+                scale = absx
+            else
+                val = round_kind(absx/scale, k)
+                r = round_kind(r + round_kind(val*val, k), k)
+            end if
+        end do
+        r = round_kind(scale*round_kind(sqrt(r), k), k)
+    end function norm2_of
 
     real(dp) function round_kind(v, k)
         real(dp), intent(in) :: v

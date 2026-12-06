@@ -155,6 +155,8 @@ To do:
 
 - The VALUE attribute for scalar and array dummy arguments.
 
+- NORM2 and STORAGE_SIZE.
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

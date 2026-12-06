@@ -223,6 +223,14 @@ and pay nothing for this. A SAVE variable (or one with an initial value) of a
 recursive procedure is in its frame's `keep` list, so restoring a frame
 leaves it as the returning activation left it: all activations share it.
 
+NORM2 is the sum of squares scaled by the largest magnitude so far
+(starting from 1, so squares of tiny values underflow, as in gfortran), each
+operation rounded to the kind. When the scale grows, gfortran's inline code
+for a whole array computes `r*(v*v)` and libgfortran's DIM= form `(r*v)*v`,
+so the VM does the same in each case; random tests showed both orders matter
+in the last bit. STORAGE_SIZE is a constant computed from the type at compile
+time (except `8*len(x)` for CHARACTER).
+
 A VALUE dummy is INTENT(IN) to its callers, which already copy a scalar
 argument into the procedure's own storage; only its symbol in the procedure's
 body drops the INTENT(IN) flag, so the procedure may change its copy. The

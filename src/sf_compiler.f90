@@ -2346,6 +2346,21 @@ module sf_compiler
             type(val_t) :: v
         end function gen_char_intrinsic
 
+        module recursive function gen_storage_size(n) result(v)
+            integer, intent(in) :: n
+            type(val_t) :: v
+        end function gen_storage_size
+
+        module subroutine scalar_layout(ty, clen, bytes, align)
+            integer, intent(in) :: ty, clen
+            integer(i8), intent(out) :: bytes, align
+        end subroutine scalar_layout
+
+        module recursive subroutine type_layout(dt, bytes, align)
+            integer, intent(in) :: dt
+            integer(i8), intent(out) :: bytes, align
+        end subroutine type_layout
+
         module recursive integer function value_type(a) result(t)
             integer, intent(in) :: a
         end function value_type

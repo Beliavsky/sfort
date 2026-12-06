@@ -128,8 +128,7 @@ supported); the notes say what is missing.
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only |
 | Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) |
-| `NORM2` | F2008 | ❌ |  |
-| `STORAGE_SIZE` | F2008 | ❌ |  |
+| `STORAGE_SIZE` | F2008 | 🟡 | Intrinsic types, CHARACTER (also of run-time length) and derived types laid out as gfortran lays them out; not types with ALLOCATABLE or POINTER components |
 | `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  |
 
 ## Parallel features

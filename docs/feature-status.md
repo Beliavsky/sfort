@@ -286,8 +286,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | `MERGE` | F90 | ✅ | Of structures too, with a scalar mask | arrays_intrinsics, merge_derived |
 | `DOT_PRODUCT` | F90 | ✅ |  | arrays_intrinsics |
 | `MATMUL` | F90 | ✅ |  | arrays_intrinsics |
-| `NORM2` | F2008 | ❌ |  | unsupported_norm2 |
-| `STORAGE_SIZE` | F2008 | ❌ |  | unsupported_storage_size |
+| `NORM2` | F2008 | ✅ | With or without DIM=, bit for bit as gfortran computes it | norm2_storage_size, norm2_rounding, norm2_dim1, norm2_integer |
+| `STORAGE_SIZE` | F2008 | 🟡 | Intrinsic types, CHARACTER (also of run-time length) and derived types laid out as gfortran lays them out; not types with ALLOCATABLE or POINTER components | norm2_storage_size, storage_size_alloc_comp |
 | `TRANSFER`, `IS_CONTIGUOUS` | Mixed | ❌ |  | unsupported_is_contiguous |
 | `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | ✅ | The host compiler's generator, so a seed given with PUT= gives the numbers gfortran gives | random_array, intrinsic_subroutines2, feature_random_seed_args, random_seed_put_short, random_seed_two_args |
 | `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | ✅ |  | intrinsic_subroutines, intrinsic_subroutines2, feature_date_and_time, date_and_time_values_short |

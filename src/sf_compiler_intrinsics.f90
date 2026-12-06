@@ -52,6 +52,14 @@ contains
             if (actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             if (actual(2) /= 0) call check_dim_one(actual(2))
             v = gen_reduction(name, actual(1), 0)
+        case ('norm2')
+            if (actual(2) /= 0) call check_dim_one(actual(2))
+            if (rank_of(actual(1)) == 0) call error('the X argument of NORM2 must be an array')
+            x = gen_array(actual(1), TY_NONE)
+            call locate(n)
+            if (.not. is_real(x%ty)) call error('the argument of NORM2 must be REAL, not '//type_name(x%ty))
+            v = temp(x%ty)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, 0, S_NORM2, kind_of(x%ty), at_line, at_col)
         case ('maxloc', 'minloc', 'findloc')
             if (name == 'findloc') then
                 if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
@@ -608,11 +616,13 @@ contains
             t = new_temp_array(1, TY_I4)
             pc = emit(OP_BOUNDS_ARRAY, t, a, 0, which, 0, at_line, at_col)
             av = val_t(t, TY_I4)
-        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all')
+        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2')
             if (name == 'count' .and. actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             src = gen_array(actual(1), TY_NONE)
             call locate(n)
-            if (name /= 'count' .and. actual(3) /= 0) then
+            if (name == 'norm2' .and. .not. is_real(src%ty)) &
+                call error('the argument of NORM2 must be REAL, not '//type_name(src%ty))
+            if (name /= 'count' .and. name /= 'norm2' .and. actual(3) /= 0) then
                 ! Masked-out elements become the identity of the reduction.
                 if (.not. is_numeric(src%ty)) &
                     call error('the argument of '//upper(name)//' must be numeric, not '//type_name(src%ty))
@@ -632,6 +642,8 @@ contains
             case ('count')
                 if (src%ty /= TY_L) call error('the argument of COUNT must be LOGICAL')
                 rt = TY_I4
+            case ('norm2')
+                rt = src%ty
             case default
                 if (src%ty /= TY_L) call error('the argument of '//upper(name)//' must be LOGICAL')
                 rt = TY_L
@@ -642,6 +654,7 @@ contains
             case ('maxval'); which = R_MAXVAL
             case ('minval'); which = R_MINVAL
             case ('count'); which = R_COUNT
+            case ('norm2'); which = R_NORM2
             case ('any'); which = R_ANY
             case default; which = R_ALL
             end select
@@ -787,6 +800,10 @@ contains
             y = constant_int(merge(-1_i8, -2_i8, name == 'is_iostat_end'), TY_I8)
             v = temp(TY_L)
             pc = emit(OP_IEQ, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            return
+        end if
+        if (name == 'storage_size') then
+            v = gen_storage_size(n)
             return
         end if
         if (name == 'present') then
@@ -1609,6 +1626,120 @@ contains
     ! whose argument is not evaluated and may be a variable even in a constant
     ! expression).
     ! The type of expression a, scalar or array, without keeping its code.
+    ! STORAGE_SIZE(a [, kind]): the size in bits of an element of a, which is
+    ! not evaluated. Derived types are laid out as gfortran lays them out:
+    ! components in order, each at a multiple of its alignment, the whole
+    ! padded to a multiple of the largest alignment.
+    module recursive function gen_storage_size(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        integer :: a, kn, i, k, ty, dt, ln, mul, eight, rt
+        integer(i8) :: bytes, align
+        a = 0
+        kn = 0
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind == N_KWARG) then
+                select case (nodes(k)%name)
+                case ('a'); a = nodes(k)%a
+                case ('kind'); kn = nodes(k)%a
+                case default; call error_at(k, 'STORAGE_SIZE has no argument '//upper(nodes(k)%name)//'=')
+                end select
+            else if (i == 1) then
+                a = k
+            else if (i == 2) then
+                kn = k
+            else
+                call error_at(n, 'STORAGE_SIZE takes 1 or 2 arguments')
+            end if
+        end do
+        if (a == 0) call error_at(n, 'STORAGE_SIZE requires the A argument')
+        rt = TY_I4
+        if (kn /= 0) then
+            select case (int(const_int(kn)))
+            case (4); rt = TY_I4
+            case (8); rt = TY_I8
+            case default; call error_at(kn, 'the KIND of STORAGE_SIZE must be 4 or 8')
+            end select
+        end if
+        call locate(n)
+        if (is_struct(a, dt)) then
+            call type_layout(dt, bytes, align)
+            v = constant_int(8*bytes, rt)
+            return
+        end if
+        ty = value_type(a)
+        if (ty == TY_STR) then
+            ! 8 * LEN(a), known only at run time for some lengths.
+            ln = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(ln)%name = 'len'
+            call add_kid(ln, a)
+            eight = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(eight)%name = '8'
+            nodes(eight)%ival = 8
+            mul = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+            nodes(mul)%op = OP_MUL
+            nodes(mul)%a = eight
+            nodes(mul)%b = ln
+            v = convert(gen_expr(mul), rt)
+            return
+        end if
+        call scalar_layout(ty, 0, bytes, align)
+        v = constant_int(8*bytes, rt)
+    end function gen_storage_size
+
+    ! Size and alignment in bytes of an object of type ty (a CHARACTER of
+    ! length clen).
+    module subroutine scalar_layout(ty, clen, bytes, align)
+        integer, intent(in) :: ty, clen
+        integer(i8), intent(out) :: bytes, align
+        select case (ty)
+        case (TY_I4, TY_R4, TY_L); bytes = 4; align = 4
+        case (TY_I8, TY_R8); bytes = 8; align = 8
+        case (TY_C4); bytes = 8; align = 4
+        case (TY_C8); bytes = 16; align = 8
+        case (TY_STR); bytes = max(clen, 0); align = 1
+        case default
+            call error('STORAGE_SIZE of a '//type_name(ty)//' is not supported yet')
+        end select
+    end subroutine scalar_layout
+
+    module recursive subroutine type_layout(dt, bytes, align)
+        integer, intent(in) :: dt
+        integer(i8), intent(out) :: bytes, align
+        integer :: c, m
+        integer(i8) :: cb, ca, cnt
+        bytes = 0
+        align = 1
+        do c = 1, dtypes(dt)%ncomp
+            associate (cp => dtypes(dt)%comps(c))
+                if (cp%alloc .or. cp%ptr_dt /= 0) call unsupported()
+                do m = cp%leaf0, cp%leaf0 + cp%nleaf - 1
+                    if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%deferred .or. &
+                        dtypes(dt)%leaves(m)%pointer .or. dtypes(dt)%leaves(m)%ptr_dt /= 0 .or. &
+                        dtypes(dt)%leaves(m)%ragged .or. dtypes(dt)%leaves(m)%pproc /= 0 .or. &
+                        dtypes(dt)%leaves(m)%is_class .or. dtypes(dt)%leaves(m)%is_any) call unsupported()
+                end do
+                if (cp%dt /= 0) then
+                    call type_layout(cp%dt, cb, ca)
+                else
+                    call scalar_layout(dtypes(dt)%leaves(cp%leaf0)%ty, dtypes(dt)%leaves(cp%leaf0)%clen, cb, ca)
+                end if
+                cnt = 1
+                if (cp%rank > 0) cnt = product(cp%ext(1:cp%rank))
+                if (ca > 1) bytes = ((bytes + ca - 1)/ca)*ca
+                bytes = bytes + cb*cnt
+                align = max(align, ca)
+            end associate
+        end do
+        if (align > 1) bytes = ((bytes + align - 1)/align)*align
+    contains
+        subroutine unsupported()
+            call error('STORAGE_SIZE of '//dt_name(dt)//' is not supported yet, since it has ALLOCATABLE or '// &
+                       'POINTER components')
+        end subroutine unsupported
+    end subroutine type_layout
+
     module recursive integer function value_type(a) result(t)
         integer, intent(in) :: a
         integer :: saved

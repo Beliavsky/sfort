@@ -333,7 +333,12 @@ Limits:
   `dim`), `maxloc`, `minloc`, `findloc` (with `mask` and `back`, and `dim`
   for rank 1), `dot_product`, `matmul`, `transpose`, `reshape`, `merge`,
   `pack` (with `vector`), `unpack`, `spread`, `cshift` and `eoshift` (with a
-  scalar shift). `merge` (with a scalar mask) and `pack` also take
+  scalar shift). `norm2` (with or without `dim`), computed as gfortran
+  computes it, so results agree to the last bit.
+- `storage_size` of intrinsic types, CHARACTER values and derived types
+  (laid out as gfortran lays them out: components in order at multiples of
+  their alignment), with `kind`; not of types with ALLOCATABLE or POINTER
+  components. `merge` (with a scalar mask) and `pack` also take
   structures.
 - WHERE statements and constructs with ELSEWHERE (mask) and ELSEWHERE; each
   mask is evaluated once, before the assignments it controls.

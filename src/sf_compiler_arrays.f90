@@ -35,7 +35,7 @@ contains
         select case (name)
         case ('size', 'lbound', 'ubound', 'shape', 'allocated', 'sum', 'product', 'maxval', 'minval', &
               'count', 'any', 'all', 'dot_product', 'maxloc', 'minloc', 'matmul', 'transpose', 'reshape', &
-              'pack', 'unpack', 'spread', 'cshift', 'eoshift', 'findloc')
+              'pack', 'unpack', 'spread', 'cshift', 'eoshift', 'findloc', 'norm2')
             is_array_intrinsic = .true.
         case default
             is_array_intrinsic = .false.
@@ -92,6 +92,7 @@ contains
         case ('shape'); d(1:2) = [character(8) :: 'source', 'kind']; nd = 2; nreq = 1
         case ('allocated'); d(1) = 'array'; nd = 1; nreq = 1
         case ('sum', 'product', 'maxval', 'minval'); d(1:3) = [character(8) :: 'array', 'dim', 'mask']; nd = 3; nreq = 1
+        case ('norm2'); d(1:2) = [character(8) :: 'x', 'dim']; nd = 2; nreq = 1
         case ('count'); d(1:3) = [character(8) :: 'mask', 'dim', 'kind']; nd = 3; nreq = 1
         case ('any', 'all'); d(1:2) = [character(8) :: 'mask', 'dim']; nd = 2; nreq = 1
         case ('dot_product'); d(1:2) = [character(8) :: 'vector_a', 'vector_b']; nd = 2; nreq = 2
@@ -220,7 +221,7 @@ contains
             if (actual(2) == 0) r = 1
         case ('shape')
             r = 1
-        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all')
+        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2')
             if (actual(2) /= 0) r = max(rank_of(actual(1)) - 1, 0)
         case ('maxloc', 'minloc')
             r = 1
