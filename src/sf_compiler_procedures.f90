@@ -113,6 +113,21 @@ contains
             if (.not. is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
             call value_array_copy(i)
         end do
+        ! Assumed-shape dummies, for IS_CONTIGUOUS: a CONTIGUOUS one is a copy
+        ! in gfortran, so it is contiguous whatever its actual argument was.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
+            if (procs(pid)%dshape(i) /= 0 .or. procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) cycle
+            if (is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
+            id = find_in_scope(cur_scope, procs(pid)%dname(i)%s)
+            if (id == 0) cycle
+            if (contig_dummy(procs(pid)%dname(i)%s)) then
+                syms(id)%contiguous = .true.
+                pc = emit(OP_CALL_INTRINSIC, 0, syms(id)%arr, 0, S_DENSE, 0, at_line, at_col)
+            else
+                syms(id)%assumed_shape = .true.
+            end if
+        end do
         ! Derived-type dummies: a symbol for the structure, whose leaves are above.
         do i = 1, procs(pid)%ono
             if (procs(pid)%odt(i) == 0) cycle
@@ -257,6 +272,16 @@ contains
     contains
         ! Dummy i: a local ALLOCATABLE array named as the dummy, assigned the
         ! actual argument's values (when present).
+        logical function contig_dummy(nm) result(yes)
+            character(*), intent(in) :: nm
+            integer :: q
+            yes = .false.
+            if (.not. allocated(procs(pid)%contig_names)) return
+            do q = 1, size(procs(pid)%contig_names)
+                if (procs(pid)%contig_names(q)%s == nm) yes = .true.
+            end do
+        end function contig_dummy
+
         subroutine value_array_copy(i)
             integer, intent(in) :: i
             integer :: d, arr, lid, hid, t, v, jf

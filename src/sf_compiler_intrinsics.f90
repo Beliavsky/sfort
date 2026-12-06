@@ -806,6 +806,10 @@ contains
             v = gen_storage_size(n)
             return
         end if
+        if (name == 'is_contiguous') then
+            v = gen_is_contiguous(n)
+            return
+        end if
         if (name == 'present') then
             if (nkids(n) /= 1) call error('PRESENT requires 1 argument')
             a = kid(n, 1)
@@ -1922,6 +1926,119 @@ contains
             v = constant_int(int(8*kind_of(t), i8), int_type(kind_of(t)))
         end select
     end function inquiry
+
+    ! ------------------------------------------------------------ IS_CONTIGUOUS
+    ! As gfortran answers it: an expression, a vector-subscripted section, a
+    ! CONTIGUOUS object, or a section that is "simply contiguous" (strides of
+    ! 1, and after the first partial dimension only single elements) of an
+    ! array that is, is contiguous. Otherwise memory strides are checked at
+    ! run time; they differ from the dense ones only for an assumed-shape
+    ! dummy whose actual argument was a section.
+    module recursive function gen_is_contiguous(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        type(subs_t) :: ss
+        integer :: a, id, pc, dm, sub, first_partial
+        logical :: simple
+        if (nkids(n) /= 1) call error('IS_CONTIGUOUS requires 1 argument')
+        a = kid(n, 1)
+        if (nodes(a)%kind == N_KWARG) then
+            if (nodes(a)%name /= 'array') call error_at(a, 'IS_CONTIGUOUS has no argument '// &
+                                                        upper(nodes(a)%name)//'=')
+            a = nodes(a)%a
+        end if
+        if (rank_of(a) == 0) call error_at(a, 'the argument of IS_CONTIGUOUS must be an array')
+        v%ty = TY_L
+        if (nodes(n)%ival == IS_CONTIG_NO) then
+            v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.false.)
+            return
+        end if
+        id = 0
+        if (nodes(a)%kind == N_NAME .or. nodes(a)%kind == N_CALL) then
+            id = lookup(nodes(a)%name)
+            if (id > 0) then
+                if (syms(id)%proc > 0 .or. syms(id)%is_type) id = 0
+            end if
+            if (id > 0) then
+                if (syms(id)%ty == TY_DT) then
+                    if (syms(id)%arr == 0) id = proxy_leaf(id)
+                end if
+            end if
+        end if
+        if (id == 0) then
+            ! An expression: its value is a new array.
+            v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.true.)
+            return
+        end if
+        if (nodes(a)%kind == N_NAME) then
+            if (syms(id)%contiguous .or. .not. syms(id)%assumed_shape) then
+                v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.true.)
+            else
+                v%slot = new_slot(BANK_LOGICAL, '', .false.)
+                pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%arr, 0, S_CONTIG_ARR, 0, at_line, at_col)
+            end if
+            return
+        end if
+        ! A section: simply contiguous?
+        simple = syms(id)%contiguous .or. .not. (syms(id)%assumed_shape .or. syms(id)%is_pointer)
+        first_partial = 0
+        do dm = 1, nkids(a)
+            sub = kid(a, dm)
+            if (nodes(sub)%kind /= N_RANGE) then
+                if (rank_of(sub) > 0) then
+                    ! A vector subscript: the value is a copy.
+                    v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.true.)
+                    return
+                end if
+                ! A scalar subscript: one element of this dimension.
+                if (first_partial == 0) first_partial = dm
+                cycle
+            end if
+            if (nodes(sub)%c /= 0) then
+                if (.not. is_const_scalar(nodes(sub)%c)) then
+                    simple = .false.
+                else if (const_int(nodes(sub)%c) /= 1) then
+                    simple = .false.
+                end if
+            end if
+            if (first_partial == 0) then
+                if (nodes(sub)%a /= 0 .or. nodes(sub)%b /= 0) first_partial = dm
+            else if (.not. single_element(sub)) then
+                simple = .false.
+            end if
+        end do
+        call locate(n)
+        if (simple) then
+            v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.true.)
+            return
+        end if
+        ss = eval_subscripts(a, id)
+        call locate(n)
+        call emit_section(syms(id)%arr, ss)
+        v%slot = new_slot(BANK_LOGICAL, '', .false.)
+        pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 0, S_CONTIG_SEC, 0, at_line, at_col)
+    contains
+        ! lo:hi with constant bounds that are equal.
+        logical function single_element(r) result(yes)
+            integer, intent(in) :: r
+            yes = .false.
+            if (nodes(r)%a == 0 .or. nodes(r)%b == 0) return
+            if (.not. (const_tree(nodes(r)%a) .and. const_tree(nodes(r)%b))) return
+            yes = const_int(nodes(r)%a) == const_int(nodes(r)%b)
+            call locate(n)
+        end function single_element
+
+        ! An INTEGER expression of literals and named constants.
+        recursive logical function const_tree(e) result(yes)
+            integer, intent(in) :: e
+            select case (nodes(e)%kind)
+            case (N_BINARY)
+                yes = const_tree(nodes(e)%a) .and. const_tree(nodes(e)%b)
+            case default
+                yes = is_const_scalar(e)
+            end select
+        end function const_tree
+    end function gen_is_contiguous
 
     ! ------------------------------------------------------------ BOZ literal constants
     ! The value of BOZ literal constant n as an INTEGER of kind k: its low 8*k

@@ -42,6 +42,9 @@ module sf_compiler
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9
+    ! An IS_CONTIGUOUS call (its ival) whose argument is a component of an
+    ! array of structures, which is not contiguous.
+    integer, parameter :: IS_CONTIG_NO = -71
     ! Where a BOZ literal constant may appear, for error messages.
     character(*), parameter :: BOZ_PLACES = 'a BOZ literal constant can only be a DATA value or an argument of '// &
         'INT, REAL, DBLE, CMPLX, IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, DSHIFTR or MERGE_BITS'
@@ -65,6 +68,8 @@ module sf_compiler
         logical :: is_param = .false.
         ! A CONTIGUOUS pointer, which cannot point to a section with strides.
         logical :: contiguous = .false.
+        ! An assumed-shape dummy (not CONTIGUOUS): it may be a section with strides.
+        logical :: assumed_shape = .false.
         logical :: active_do = .false.
         ! Arrays: rank > 0, arr = array number.
         integer :: rank = 0, arr = 0
@@ -141,6 +146,8 @@ module sf_compiler
         ! Dummies with the VALUE attribute, as declared: INTENT(IN) to callers
         ! (each gets a copy), but the procedure may change its copy.
         type(name_t), allocatable :: value_names(:)
+        ! Dummies with the CONTIGUOUS attribute.
+        type(name_t), allocatable :: contig_names(:)
         integer, allocatable :: odt(:), orank(:), ointent(:), ofirst(:)
         ! A derived-type result: its type and the storage of its leaves.
         integer :: rdt = 0
@@ -1103,6 +1110,11 @@ module sf_compiler
             integer, intent(in) :: ty
             type(val_t) :: v
         end function constant_real
+
+        module recursive function gen_is_contiguous(n) result(v)
+            integer, intent(in) :: n
+            type(val_t) :: v
+        end function gen_is_contiguous
 
         module integer(i8) function boz_int(n, k) result(value)
             integer, intent(in) :: n, k

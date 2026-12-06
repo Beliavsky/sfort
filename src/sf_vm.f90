@@ -50,6 +50,10 @@ module sf_vm
         ! A box: how often it was written back. A window: the box it is bound
         ! to and that count when it was bound.
         integer :: ver = 0, box = 0
+        ! A copy of a section bound to an assumed-shape dummy: the section's
+        ! memory strides in its array, for IS_CONTIGUOUS (otherwise mult).
+        logical :: strided = .false.
+        integer(i8) :: mstride(MAX_RANK) = 0
     end type arr_t
 
     type(arr_t), allocatable, target :: arrs(:)
@@ -720,6 +724,13 @@ contains
             call require_defined(a)
             rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
             rdf(s) = .true.
+        case (S_CONTIG_ARR, S_CONTIG_SEC)
+            ! IS_CONTIGUOUS of array a or of the current section.
+            lb(s) = contiguous_now(merge(a, 0, which == S_CONTIG_ARR))
+            ldf(s) = .true.
+        case (S_DENSE)
+            ! A CONTIGUOUS dummy: a copy in gfortran, so contiguous.
+            arrs(a)%strided = .false.
         case (S_EXEC_EXIT)
             call seti(s, int(exec_exit, i8))
         case (S_EXEC_CMDSTAT)
@@ -1702,6 +1713,7 @@ contains
         integer(i8) :: n
         integer :: r, dm, ios
         r = arrs(id)%rank
+        arrs(id)%strided = .false.
         n = 1
         do dm = 1, r
             if (ext(dm) > 0) then
@@ -1793,6 +1805,8 @@ contains
         arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
         arrs(d)%lo(1:r) = prog%arrays(d)%lo(1:r)
         arrs(d)%alloc = .true.
+        arrs(d)%strided = arrs(a)%strided
+        arrs(d)%mstride(1:r) = arrs(a)%mstride(1:r)
     end subroutine bind
 
     ! ------------------------------------------------------------ boxes
@@ -2572,6 +2586,7 @@ contains
         integer :: s
         s = sec_arr
         call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .true.)
+        call sec_strides(d)
         n = sec_size()
         pos = 0
         do t = 1, n
@@ -2917,12 +2932,70 @@ contains
         end do
     end subroutine sec_advance
 
+    ! Copy d of the current section remembers the section's memory strides
+    ! (none for a vector subscript, whose copy is like an expression's).
+    subroutine sec_strides(d)
+        integer, intent(in) :: d
+        integer :: dm, r
+        r = 0
+        do dm = 1, arrs(sec_arr)%rank
+            select case (sec_kind(dm))
+            case (2)
+                r = r + 1
+                arrs(d)%mstride(r) = mem_stride(sec_arr, dm)*sec_step(dm)
+            case (3)
+                return
+            end select
+        end do
+        arrs(d)%strided = .true.
+    end subroutine sec_strides
+
+    ! The memory stride of dimension dm of array a.
+    integer(i8) function mem_stride(a, dm) result(st)
+        integer, intent(in) :: a, dm
+        if (arrs(a)%strided) then
+            st = arrs(a)%mstride(dm)
+        else
+            st = arrs(a)%mult(dm)
+        end if
+    end function mem_stride
+
+    ! IS_CONTIGUOUS as gfortran's run-time test: each dimension's memory
+    ! stride is the product of the extents before it. For array a, or (a = 0)
+    ! the current section.
+    logical function contiguous_now(a) result(yes)
+        integer, intent(in) :: a
+        integer(i8) :: cum
+        integer :: dm
+        yes = .true.
+        cum = 1
+        if (a /= 0) then
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            do dm = 1, arrs(a)%rank
+                if (mem_stride(a, dm) /= cum) yes = .false.
+                cum = cum*arrs(a)%ext(dm)
+            end do
+            return
+        end if
+        do dm = 1, arrs(sec_arr)%rank
+            select case (sec_kind(dm))
+            case (2)
+                if (mem_stride(sec_arr, dm)*sec_step(dm) /= cum) yes = .false.
+                cum = cum*sec_cnt(dm)
+            case (3)
+                yes = .true.
+                return
+            end select
+        end do
+    end function contiguous_now
+
     subroutine sec_get(d)
         integer, intent(in) :: d
         integer(i8) :: pos(MAX_RANK), t, n, off
         integer :: s
         s = sec_arr
         call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+        call sec_strides(d)
         n = sec_size()
         pos = 0
         do t = 1, n

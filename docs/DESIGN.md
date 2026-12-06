@@ -248,6 +248,22 @@ is the same whether or not it is copied in and out, so CONTIGUOUS changes
 nothing either, except that a CONTIGUOUS pointer (`sym%contiguous`) cannot
 be associated with a section whose stride is a constant other than 1.
 
+IS_CONTIGUOUS gives gfortran's answers, although sfort copies every section
+it passes to a dummy. The copy of a section remembers the section's memory
+strides in its array (`arr_t%strided`, `mstride`, set by `OP_SEC_GET` and
+`OP_SEC_GETX`, carried by `OP_BIND`, composed when a section of such a dummy
+is copied again, and cleared on entry for a CONTIGUOUS dummy, which gfortran
+copies). The compiler answers true without a run-time test where gfortran
+does: for expressions, vector subscripts and CONTIGUOUS objects, and for
+sections that are simply contiguous (strides of 1, and after the first partial
+dimension only scalar subscripts or `k:k` with constant bounds) of arrays that
+are not pointers or assumed-shape dummies. Otherwise the VM checks, as
+libgfortran does, that each dimension's memory stride is the product of the
+extents before it. A component taken across an array of structures (`a%x`
+for an array `a`) is never contiguous in gfortran, whose stride is the size
+of the type; the canonicalization pass marks such calls, since their leaves
+are separate dense arrays in sfort.
+
 A derived type without components has one hidden LOGICAL leaf, `$empty`, so
 that its variables have storage like any other structure. Constructors, I/O
 items and STORAGE_SIZE skip it.

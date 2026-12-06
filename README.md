@@ -341,7 +341,9 @@ Limits:
   `ieor`, `bge`, `bgt`, `ble`, `blt`, `dshiftl`, `dshiftr` and `merge_bits`,
   where they take the kind of the other argument.
 - The VOLATILE and CONTIGUOUS attributes and statements, with the standard's
-  checks (both have no effect on how sfort runs a program).
+  checks (both have no effect on how sfort runs a program), and
+  `is_contiguous`, which gives gfortran's answers, also for assumed-shape
+  dummies whose actual arguments were sections with strides.
 - Derived types without components (`type :: t; end type t`), for example
   as base types with type-bound procedures.
 - `storage_size` of intrinsic types, CHARACTER values and derived types

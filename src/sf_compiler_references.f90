@@ -2,6 +2,8 @@
 ! Part of the compiler (see sf_compiler.f90): references.
 submodule (sf_compiler) sf_compiler_references
     implicit none
+    ! The IS_CONTIGUOUS call whose keyword argument is being canonicalized.
+    integer :: contig_call = 0
 
 contains
 
@@ -511,6 +513,7 @@ contains
         end if
         if (nodes(n)%a /= 0) then
             call canon_tree(nodes(n)%a)
+            if (nodes(n)%kind == N_KWARG .and. contig_call /= 0) call component_contiguity(contig_call, nodes(n)%a)
             r = canon_leaf(nodes(n)%a)
             nodes(n)%a = r
         end if
@@ -531,7 +534,15 @@ contains
         end if
         do i = 1, nkids(n)
             k = kid(n, i)
-            call canon_tree(k)
+            if (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'is_contiguous') then
+                ! (A keyword argument's value is marked as it is canonicalized.)
+                contig_call = n
+                call canon_tree(k)
+                contig_call = 0
+                call component_contiguity(n, k)
+            else
+                call canon_tree(k)
+            end if
             r = canon_leaf(k)
             nodes(n)%kids(i) = r
         end do
@@ -544,6 +555,33 @@ contains
         end if
         if (ngenerics > 0 .or. ntgens_total > 0) call resolve_generic_use(n)
     end subroutine canon_tree
+
+    ! IS_CONTIGUOUS of a component taken across an array of structures,
+    ! as in a%x for an array a: never contiguous in gfortran (its stride is
+    ! the size of the type). Marked on the call (ival = IS_CONTIG_NO).
+    subroutine component_contiguity(call, arg)
+        integer, intent(in) :: call, arg
+        type(sref_t) :: sr
+        logical :: found
+        integer :: lev, j, q, ra
+        q = arg
+        if (nodes(q)%kind == N_KWARG) q = nodes(q)%a
+        if (nodes(q)%kind /= N_COMPONENT .or. nodes(q)%c /= 0) return
+        call resolve(q, sr, found)
+        if (.not. found) return
+        do lev = 1, sr%nlev - 1
+            if (sr%lev_node(lev) == 0) then
+                ra = sr%lev_rank(lev)
+            else
+                ra = 0
+                do j = 1, nkids(sr%lev_node(lev))
+                    if (nodes(kid(sr%lev_node(lev), j))%kind == N_RANGE .or. &
+                        rank_of(kid(sr%lev_node(lev), j)) > 0) ra = ra + 1
+                end do
+            end if
+            if (ra > 0) nodes(call)%ival = IS_CONTIG_NO
+        end do
+    end subroutine component_contiguity
 
     module recursive subroutine canon_fields(n)
         integer, intent(in) :: n

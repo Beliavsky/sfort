@@ -1080,6 +1080,10 @@ contains
                 end do
                 if (j > 0) call check_volatile_contiguous(attrs, shape, nm, .true., &
                                                           procs(pid)%pure)
+                if (j > 0 .and. iand(attrs, DECL_CONTIGUOUS) /= 0) then
+                    if (.not. allocated(procs(pid)%contig_names)) allocate (procs(pid)%contig_names(0))
+                    procs(pid)%contig_names = [procs(pid)%contig_names, name_t(nm)]
+                end if
                 if (j > 0 .and. iand(attrs, DECL_EXTERNAL) /= 0) then
                     ! A dummy procedure with an implicit interface (a function of
                     ! type ty, or a subroutine or function of unknown type).

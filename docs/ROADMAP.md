@@ -162,7 +162,7 @@ To do:
 
 - Derived types without components.
 
-- VOLATILE and CONTIGUOUS attributes.
+- VOLATILE and CONTIGUOUS attributes; IS_CONTIGUOUS.
 
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
