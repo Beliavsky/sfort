@@ -991,7 +991,8 @@ contains
         case ('enum')
             s = parse_enum()
         case ('enumeration')
-            call error_here('named enumeration types (ENUMERATION TYPE, Fortran 2023) are not supported')
+            if (.not. is_word(1, 'type')) call error_here('expected ENUMERATION TYPE')
+            s = parse_enum_type()
         case ('enumerator')
             call error_here('an ENUMERATOR statement must be inside ENUM, BIND(C) ... END ENUM')
         case default
@@ -1645,7 +1646,7 @@ contains
         spec_end = n + 1
         do i = 1, n
             select case (nodes(kid(unit, i))%kind)
-            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE)
             case default
                 spec_end = i
                 exit
@@ -3214,6 +3215,65 @@ contains
         end do
     end subroutine parse_components
 
+    ! ENUMERATION TYPE [[, access] ::] name, ENUMERATOR [::] names, ...,
+    ! END ENUMERATION TYPE [name] (F2023).
+    integer function parse_enum_type() result(s)
+        integer :: e
+        character(:), allocatable :: attr
+        s = new_node(N_ENUM_TYPE, cur_line(), cur_col())
+        p = p + 2
+        if (is_op(0, ',')) then
+            p = p + 1
+            attr = expect_name('PUBLIC or PRIVATE')
+            select case (attr)
+            case ('public'); nodes(s)%ival = 2
+            case ('private'); nodes(s)%ival = 1
+            case default
+                call error_here('an enumeration type can only be PUBLIC or PRIVATE, not '//upper_kw(attr))
+            end select
+            if (.not. is_op(0, '::')) call error_here('expected "::" after the attributes'//found())
+        end if
+        if (is_op(0, '::')) p = p + 1
+        nodes(s)%name = expect_name('the name of the enumeration type')
+        call expect_eos()
+        do
+            call skip_eos()
+            if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END ENUMERATION TYPE')
+            if ((is_word(0, 'end') .and. is_word(1, 'enumeration')) .or. is_word(0, 'endenumeration')) exit
+            if (is_word(0, 'end') .or. block_end() /= S_NONE) call error_here('missing END ENUMERATION TYPE')
+            if (.not. is_word(0, 'enumerator')) &
+                call error_here('only ENUMERATOR statements can be inside an ENUMERATION TYPE'//found())
+            p = p + 1
+            if (is_op(0, '::')) p = p + 1
+            do
+                if (tk(0) /= T_NAME) call error_here('expected an enumerator name'//found())
+                e = new_node(N_ENTITY, cur_line(), cur_col())
+                nodes(e)%name = tx(0)
+                p = p + 1
+                if (is_op(0, '=')) call error_here('the enumerators of an enumeration type cannot be given values')
+                if (is_op(0, '(')) call error_here('an enumerator cannot be an array')
+                call add_kid(s, e)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_eos()
+        end do
+        if (nkids(s) == 0) call error_here('an enumeration type must have at least one ENUMERATOR')
+        if (is_word(0, 'endenumeration')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (.not. is_word(0, 'type')) call error_here('expected END ENUMERATION TYPE'//found())
+        p = p + 1
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= nodes(s)%name) call error_here('END ENUMERATION TYPE does not name this type, "'// &
+                                                       nodes(s)%name//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+    end function parse_enum_type
+
     ! TYPE [, attributes] [::] name, component declarations, END TYPE [name].
     integer function parse_type_def() result(s)
         integer :: line, col, d, stop_at
@@ -3420,6 +3480,13 @@ contains
                 end if
             case ('double')
                 if ((is_word(1, 'precision') .or. is_word(1, 'complex')) .and. is_op(2, '::')) j = 2
+            case default
+                ! [name :: ...]: a derived or enumeration type.
+                if (is_op(1, '::')) then
+                    nodes(e)%op = BASE_DERIVED
+                    nodes(e)%name = tx(0)
+                    p = p + 2
+                end if
             end select
             if (j > 0) then
                 select case (tx(0))

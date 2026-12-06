@@ -17,7 +17,7 @@ supported); the notes say what is missing.
 | COMMON blocks | F77 or earlier | ❌ |  |
 | BLOCK DATA | F77 or earlier | ❌ |  |
 | EQUIVALENCE | F77 or earlier | ❌ |  |
-| Named enum types (Fortran 2023) | F2023 | ❌ | gfortran does not support it either |
+| Named enum types (Fortran 2023) | F2023 | 🟡 | `ENUMERATION TYPE` with PUBLIC/PRIVATE; enumerators are constants of the type with ordinals from 1; the constructor `t(i)`, `==` ... `>=` within one type, INT, HUGE, NEXT and PREVIOUS (with STAT, elemental), SELECT CASE, typed constructors `[t :: ...]`, variables, arrays, components, dummies and results, generic resolution, formatted I/B/O/Z input and output (list-directed is not allowed). Not POINTER or ALLOCATABLE components, array default values of components, array READ items or an array STAT. gfortran and ifx do not support them; the expected outputs were checked with rfortran |
 
 ## Types and kinds
 

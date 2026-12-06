@@ -551,7 +551,7 @@ contains
         case ('integer', 'real', 'double', 'doubleprecision', 'complex', 'character', 'logical', 'class', &
               'procedure', 'parameter', 'dimension', 'allocatable', 'save', 'external', 'intrinsic', 'target', &
               'pointer', 'data', 'interface', 'abstract', 'enum', 'public', 'private', 'protected', 'optional', &
-              'namelist', 'common', 'equivalence', 'type')
+              'namelist', 'common', 'equivalence', 'type', 'enumeration')
             ! Not an assignment to a variable of that name.
             rest = adjustl(t(len(w1) + 1:))
             if (len(rest) > 0) then
@@ -641,7 +641,7 @@ contains
         select case (w1)
         case ('end', 'enddo', 'endif', 'endselect', 'endblock', 'endassociate', 'endwhere', 'endforall', &
               'endtype', 'endinterface', 'endmodule', 'endsubmodule', 'endfunction', 'endsubroutine', &
-              'endprogram', 'endenum')
+              'endprogram', 'endenum', 'endenumeration')
             d = d - 1
         case ('do')
             if (len(w2) > 0) then
@@ -658,6 +658,8 @@ contains
             if (ends_with_word(t, 'then')) d = d + 1
         case ('select', 'selectcase', 'selecttype', 'associate', 'enum', 'interface', 'submodule')
             d = d + 1
+        case ('enumeration')
+            if (w2 == 'type') d = d + 1
         case ('block')
             if (w2 /= 'data') d = d + 1
         case ('abstract')

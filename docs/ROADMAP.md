@@ -166,6 +166,9 @@ To do:
 
 - ENUM, BIND(C) enumerators.
 
+- Fortran 2023 enumeration types (no reference compiler supports them yet;
+  outputs were checked with rfortran).
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

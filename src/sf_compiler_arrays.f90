@@ -23,7 +23,7 @@ contains
               'alog', 'dlog', 'clog', 'alog10', 'dlog10', 'dsin', 'csin', 'dcos', 'ccos', 'dtan', 'dasin', &
               'dacos', 'datan', 'datan2', 'dsinh', 'dcosh', 'dtanh', 'amod', 'dmod', 'isign', 'dsign', 'idim', &
               'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &
-              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan')
+              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan', 'next', 'previous')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -814,7 +814,13 @@ contains
         t = new_temp_array(1, TY_NONE)
         ty = TY_NONE
         typed = nodes(n)%op /= 0
-        if (typed) ty = base_type(nodes(n)%op, nodes(n)%a)
+        if (nodes(n)%op == BASE_DERIVED) then
+            ty = enum_decl_type(nodes(n)%name)
+            if (ty == 0) call error_at(n, 'an array constructor with a derived type-spec, ['//nodes(n)%name// &
+                                       ' :: ...], is not supported yet')
+        else if (typed) then
+            ty = base_type(nodes(n)%op, nodes(n)%a)
+        end if
         if (typed .and. ty == TY_STR) then
             ! [character(len=n) :: ...]: elements padded or truncated to n.
             prog%arrays(t)%clen = 1

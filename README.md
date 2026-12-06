@@ -345,7 +345,9 @@ Limits:
   `is_contiguous`, which gives gfortran's answers, also for assumed-shape
   dummies whose actual arguments were sections with strides.
 - `enum, bind(c)` ... `end enum` with `enumerator` statements, whose
-  enumerators are INTEGER named constants.
+  enumerators are INTEGER named constants, and Fortran 2023 enumeration
+  types (`enumeration type :: colour`), with their constructor, comparisons,
+  INT, HUGE, NEXT, PREVIOUS, SELECT CASE and formatted I/O.
 - Derived types without components (`type :: t; end type t`), for example
   as base types with type-bound procedures.
 - `storage_size` of intrinsic types, CHARACTER values and derived types

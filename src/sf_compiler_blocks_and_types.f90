@@ -25,6 +25,7 @@ contains
             select case (nodes(k)%kind)
             case (N_DECL); call declare(k)
             case (N_TYPEDEF); call compile_typedef(k)
+            case (N_ENUM_TYPE); call compile_enum_type(k)
             case (N_USE); call import_use(k)
             case (N_DATA); call gen_data(k)
             case (N_IMPLICIT_NONE); call error('IMPLICIT statements are not allowed in a BLOCK')
@@ -609,9 +610,47 @@ contains
         call locate(shape)
     end subroutine constant_shape
 
+    ! ENUMERATION TYPE (F2023): the type's name, and its enumerators as named
+    ! constants of the type whose values are their ordinals. Compiled again
+    ! (as in the scratch scope of a procedure's signature), it is the same type.
+    module subroutine compile_enum_type(n)
+        integer, intent(in) :: n
+        type(enum_t), allocatable :: tmp(:)
+        integer :: eid, sid, k, e
+        eid = nodes(n)%branches
+        if (eid == 0) then
+            if (.not. allocated(enums)) allocate (enums(8))
+            if (nenums == size(enums)) then
+                allocate (tmp(2*nenums))
+                tmp(1:nenums) = enums(1:nenums)
+                call move_alloc(tmp, enums)
+            end if
+            nenums = nenums + 1
+            eid = nenums
+            enums(eid)%name = nodes(n)%name
+            enums(eid)%n = nkids(n)
+            nodes(n)%branches = eid
+        end if
+        call locate(n)
+        if (find_in_scope(cur_scope, nodes(n)%name) > 0) call error('"'//nodes(n)%name//'" is already declared')
+        sid = add_symbol(nodes(n)%name, TY_NONE, 0, .false.)
+        syms(sid)%enum = eid
+        if (nodes(n)%ival /= 0 .and. .not. in_module) &
+            call error('PUBLIC and PRIVATE attributes are only allowed in a module')
+        if (nodes(n)%ival == 1) syms(sid)%access = 2
+        if (nodes(n)%ival == 2) syms(sid)%access = 1
+        do k = 1, nkids(n)
+            e = kid(n, k)
+            call locate(e)
+            if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
+            sid = add_symbol(nodes(e)%name, TY_ENUM0 + eid, &
+                             new_slot(BANK_INT, nodes(e)%name, .true., ival=int(k, i8)), .true.)
+        end do
+    end subroutine compile_enum_type
+
     module subroutine compile_typedef(n)
         integer, intent(in) :: n
-        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot
+        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
         logical :: is_alloc, deferred, is_ptr, owned
         integer :: pdt
@@ -662,6 +701,10 @@ contains
             attrs = int(nodes(d)%ival)
             is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
             is_ptr = iand(attrs, DECL_POINTER) /= 0
+            enum_ty = 0
+            if (nodes(d)%op == BASE_DERIVED) enum_ty = enum_decl_type(nodes(d)%name)
+            if (enum_ty /= 0 .and. (is_alloc .or. is_ptr)) &
+                call error('ALLOCATABLE and POINTER components of an enumeration type are not supported yet')
             if (iand(attrs, DECL_PARAMETER) /= 0) call error('a component cannot be a PARAMETER')
             if (iand(attrs, DECL_VOLATILE) /= 0) call error('a component cannot be VOLATILE')
             if (iand(attrs, DECL_CONTIGUOUS) /= 0) then
@@ -699,7 +742,7 @@ contains
                 end do
                 cycle
             end if
-            if (nodes(d)%op == BASE_DERIVED .and. nodes(d)%name == '*') then
+            if (nodes(d)%op == BASE_DERIVED .and. nodes(d)%name == '*' .and. enum_ty == 0) then
                 ! CLASS(*), ALLOCATABLE or POINTER component: its value.
                 if (.not. (is_alloc .or. is_ptr)) call error('a CLASS(*) component must be ALLOCATABLE or a POINTER')
                 do j = 1, nkids(d)
@@ -716,13 +759,13 @@ contains
                 cycle
             end if
             owned = .false.
-            if (nodes(d)%op == BASE_DERIVED .and. is_alloc .and. nodes(d)%b == 0) then
+            if (nodes(d)%op == BASE_DERIVED .and. is_alloc .and. nodes(d)%b == 0 .and. enum_ty == 0) then
                 owned = .true.
                 do j = 1, nkids(d)
                     if (nodes(kid(d, j))%b /= 0) owned = .false.
                 end do
             end if
-            if (nodes(d)%op == BASE_DERIVED .and. (is_ptr .or. owned)) then
+            if (nodes(d)%op == BASE_DERIVED .and. (is_ptr .or. owned) .and. enum_ty == 0) then
                 ! A pointer to a derived type (this one, for a linked list): its
                 ! handle, an INTEGER.
                 if (nodes(d)%name == nodes(n)%name) then
@@ -753,14 +796,18 @@ contains
                 end do
                 cycle
             end if
-            if (nodes(d)%op == BASE_DERIVED) then
+            if (nodes(d)%op == BASE_DERIVED .and. enum_ty == 0) then
                 if (nodes(d)%name == nodes(n)%name) &
                     call error('a type cannot contain a component of its own type, except a pointer')
                 cdt = find_type(nodes(d)%name)
                 if (cdt == dt) call error('a type cannot contain a component of its own type')
                 ty = TY_DT
             else
-                ty = base_type(nodes(d)%op, nodes(d)%a)
+                if (enum_ty /= 0) then
+                    ty = enum_ty
+                else
+                    ty = base_type(nodes(d)%op, nodes(d)%a)
+                end if
                 if (ty == TY_STR .and. iand(attrs, DECL_LEN_COLON) /= 0) then
                     if (.not. is_alloc) call error('a CHARACTER component of deferred length (len=:) must be ALLOCATABLE')
                     deferred = .true.

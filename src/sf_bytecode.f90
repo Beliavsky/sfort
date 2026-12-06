@@ -172,7 +172,8 @@ module sf_bytecode
                                   S_ARG_LENGTH = 19, S_ARG_STATUS = 20, S_CMD_VALUE = 21, S_CMD_LENGTH = 22, &
                                   S_CMD_STATUS = 23, S_ENV_VALUE = 24, S_ENV_LENGTH = 25, S_ENV_STATUS = 26, &
                                   S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30, &
-                                  S_NORM2 = 31, S_CONTIG_ARR = 32, S_CONTIG_SEC = 33, S_DENSE = 34
+                                  S_NORM2 = 31, S_CONTIG_ARR = 32, S_CONTIG_SEC = 33, S_DENSE = 34, &
+                                  S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8

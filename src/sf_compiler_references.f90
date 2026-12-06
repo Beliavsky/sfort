@@ -2677,12 +2677,18 @@ contains
         integer(i8), allocatable :: ilo(:), ihi(:)
         type(string_t), allocatable :: slo(:), shi(:)
         logical, allocatable :: has_lo(:), has_hi(:), lval(:)
-        integer :: nseen, item_line, item_col
+        integer :: nseen, item_line, item_col, sel_enum
         call locate(s)
         if (rank_of(nodes(s)%a) > 0) call error_at(nodes(s)%a, 'the SELECT CASE expression must be a scalar')
         sel = gen_expr(nodes(s)%a)
         call locate(s)
-        if (is_int(sel%ty)) then
+        sel_enum = 0
+        if (is_enum(sel%ty)) then
+            ! An enumeration type (F2023): its ordinals, as INTEGER values.
+            sel_enum = sel%ty
+            kind_sel = 1
+            sel = val_t(sel%slot, TY_I8)
+        else if (is_int(sel%ty)) then
             kind_sel = 1
             sel = convert(sel, TY_I8)
         else if (sel%ty == TY_STR) then
@@ -2799,7 +2805,12 @@ contains
             call check_case_type(e)
             select case (kind_sel)
             case (1)
-                iv = const_int(e)
+                if (sel_enum /= 0) then
+                    slot = const_value(e, sel_enum, '')
+                    iv = prog%iinit(slot)
+                else
+                    iv = const_int(e)
+                end if
                 v = constant_int(iv, TY_I8)
                 if (lower) then
                     ilo(k) = iv
@@ -2844,7 +2855,12 @@ contains
             cur_loop = saved_loop
             call locate(e)
             select case (kind_sel)
-            case (1); if (is_int(probe%ty)) return
+            case (1)
+                if (sel_enum /= 0) then
+                    if (probe%ty == sel_enum) return
+                else if (is_int(probe%ty)) then
+                    return
+                end if
             case (2); if (probe%ty == TY_STR) return
             case default; if (probe%ty == TY_L) return
             end select
@@ -2855,7 +2871,9 @@ contains
         function sel_type_name() result(w)
             character(:), allocatable :: w
             select case (kind_sel)
-            case (1); w = 'INTEGER'
+            case (1)
+                w = 'INTEGER'
+                if (sel_enum /= 0) w = type_name(sel_enum)
             case (2); w = 'CHARACTER'
             case default; w = 'LOGICAL'
             end select

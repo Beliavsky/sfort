@@ -9,9 +9,11 @@ contains
     module subroutine declare(s)
         integer, intent(in) :: s
         logical :: keep
-        integer :: base, k, ty, i, e, id, slot, shape, pc
+        integer :: base, k, ty, i, e, id, slot, shape, pc, enum_ty
         logical :: is_param, is_alloc
         character(:), allocatable :: name
+        enum_ty = 0
+        if (nodes(s)%op == BASE_DERIVED) enum_ty = enum_decl_type(nodes(s)%name)
         do i = 1, nkids(s)
             e = kid(s, i)
             if (is_dummy_or_result(nodes(e)%name)) cycle
@@ -20,7 +22,7 @@ contains
             call locate(e)
             call check_volatile_contiguous(int(nodes(s)%ival), shape, nodes(e)%name, .false., in_pure())
         end do
-        if (nodes(s)%op == BASE_DERIVED) then
+        if (nodes(s)%op == BASE_DERIVED .and. enum_ty == 0) then
             call declare_dt(s)
             call mark_targets()
             call mark_contiguous()
@@ -72,6 +74,8 @@ contains
             if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
             ty = TY_L
         end select
+        ! TYPE(name) of an enumeration type: stored as INTEGER(4) ordinals.
+        if (enum_ty /= 0) ty = enum_ty
         is_param = iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0
         is_alloc = iand(int(nodes(s)%ival), DECL_ALLOCATABLE) /= 0
         call char_length(s, is_param, is_alloc)

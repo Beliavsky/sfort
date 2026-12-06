@@ -20,7 +20,7 @@ module sf_ast
                                   N_SELECT = 41, N_CASE = 42, N_READ = 43, N_TYPEDEF = 44, N_WHERE = 45, N_IOCTL = 46, N_CPLX = 47, N_CONTAINS = 48, N_BINDING = 49, N_ATTR = 50, N_DATA = 51, N_DATA_SET = 52, N_INTERFACE = 53, N_GOTO = 54, N_ARITH_IF = 55, &
                                   N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59, &
                                   N_SELECT_TYPE = 60, N_TYPE_GUARD = 61, N_FORALL = 62, N_FORALL_SPEC = 63, &
-                                  N_FORALL_PUSH = 64
+                                  N_FORALL_PUSH = 64, N_ENUM_TYPE = 65
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -54,6 +54,9 @@ module sf_ast
     !   N_INTERFACE op = 1 for an ABSTRACT INTERFACE.
     !   N_PTR_ASSIGN: a => b (a = the pointer, b = the target or null()).
     !   N_NULLIFY: kids = pointers.
+    !   N_ENUM_TYPE: ENUMERATION TYPE name (F2023); kids = N_ENTITY enumerators
+    !           in order; ival = 1 PRIVATE, 2 PUBLIC; branches = its number once
+    !           compiled (so that compiling it again gives the same type).
     !   An N_ENTITY's initializer "=> null()" is in a, with ival = 1; an
     !   enumerator of ENUM, BIND(C) has ival = 2 (its value in a).
     !   N_BLOCK: name = construct name, kids = specification statements, then

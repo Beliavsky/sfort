@@ -559,7 +559,7 @@ contains
                 ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
                 call do_stop(d == 1, k, a)
             case (OP_CALL_INTRINSIC)
-                call call_intrinsic(c, d, k, a)
+                call call_intrinsic(c, d, k, a, b)
             case (OP_NATIVE)
                 call native_op(a, b)
             case (OP_CALL)
@@ -673,10 +673,11 @@ contains
     ! The host compiler's own routines are called with arguments of the
     ! program's kinds, so results (and the random number sequence) are the same
     ! as in a program compiled by that compiler.
-    subroutine call_intrinsic(which, s, k, a)
+    subroutine call_intrinsic(which, s, k, a, b)
         !GCC$ ATTRIBUTES NOINLINE :: call_intrinsic
-        ! a: the slot of an input (an argument number, a variable's name).
-        integer, intent(in) :: which, s, k, a
+        ! a: the slot of an input (an argument number, a variable's name);
+        ! b: a second one (or 0).
+        integer, intent(in) :: which, s, k, a, b
         real(sp) :: x4
         real(dp) :: x8
         integer(i4) :: n4
@@ -724,6 +725,30 @@ contains
             call require_defined(a)
             rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
             rdf(s) = .true.
+        case (S_ENUM_MAKE)
+            ! An enumeration constructor: ordinal geti(a) of k enumerators.
+            ! (b = 1: a value read.)
+            n8 = geti(a)
+            if (n8 < 1 .or. n8 > k) then
+                if (b == 1) call fail('the value '//int_str(n8)//' read for an enumeration type is not from 1 to '// &
+                                      int_str(int(k, i8)))
+                call fail('the ordinal '//int_str(n8)//' of an enumeration constructor is not from 1 to '// &
+                          int_str(int(k, i8)))
+            end if
+            call seti(s, n8)
+        case (S_ENUM_NEXT, S_ENUM_PREV)
+            ! NEXT or PREVIOUS of enumerator geti(a) of k; STAT slot b (or 0).
+            n8 = geti(a) + merge(1, -1, which == S_ENUM_NEXT)
+            if (n8 < 1 .or. n8 > k) then
+                if (b == 0) call fail(trim(merge('NEXT    ', 'PREVIOUS', which == S_ENUM_NEXT))// &
+                                      ' of the '//trim(merge('last ', 'first', which == S_ENUM_NEXT))// &
+                                      ' enumerator of its type')
+                call seti(b, 1_i8)
+                n8 = geti(a)
+            else if (b /= 0) then
+                call seti(b, 0_i8)
+            end if
+            call seti(s, n8)
         case (S_CONTIG_ARR, S_CONTIG_SEC)
             ! IS_CONTIGUOUS of array a or of the current section.
             lb(s) = contiguous_now(merge(a, 0, which == S_CONTIG_ARR))

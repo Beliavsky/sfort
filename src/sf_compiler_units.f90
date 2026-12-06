@@ -197,6 +197,10 @@ contains
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 seen_decl = .true.
                 call compile_typedef(s)
+            case (N_ENUM_TYPE)
+                if (.not. in_spec) call error('type definitions must come before executable statements')
+                seen_decl = .true.
+                call compile_enum_type(s)
             case (N_DATA)
                 call gen_data(s)
             case (N_INTERFACE)
@@ -336,6 +340,9 @@ contains
             case (N_TYPEDEF)
                 seen_decl = .true.
                 call compile_typedef(s)
+            case (N_ENUM_TYPE)
+                seen_decl = .true.
+                call compile_enum_type(s)
             case (N_DECL)
                 seen_decl = .true.
                 call declare(s)
@@ -818,7 +825,8 @@ contains
                 return
             end if
             if (syms(old)%proc == s0%proc .and. syms(old)%slot == s0%slot .and. syms(old)%arr == s0%arr .and. &
-                syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type)) return
+                syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type) .and. &
+                syms(old)%enum == s0%enum) return
             call error('"'//local//'" is already declared')
         end if
         nid = add_symbol(local, s0%ty, s0%slot, s0%is_param)
@@ -828,6 +836,8 @@ contains
         syms(nid)%proc = s0%proc
         syms(nid)%dt = s0%dt
         syms(nid)%is_type = s0%is_type
+        syms(nid)%enum = s0%enum
+        syms(nid)%contiguous = s0%contiguous
         syms(nid)%is_global = s0%is_global
         syms(nid)%cdeferred = s0%cdeferred
         syms(nid)%is_protected = s0%protected_decl .or. s0%is_protected
@@ -1006,7 +1016,11 @@ contains
             end do
         end do
         procs(pid)%rty = TY_NONE
-        if (nodes(f)%c == BASE_DERIVED) then
+        k = 0
+        if (nodes(f)%c == BASE_DERIVED) k = enum_decl_type(nodes(nodes(f)%d)%name)
+        if (k /= 0) then
+            procs(pid)%rty = k
+        else if (nodes(f)%c == BASE_DERIVED) then
             procs(pid)%rty = TY_DT
             procs(pid)%rdt = find_type(nodes(nodes(f)%d)%name)
             if (procs(pid)%rdt == 0) call error_at(nodes(f)%d, 'unknown type "'//nodes(nodes(f)%d)%name//'"')
@@ -1036,6 +1050,9 @@ contains
             case (N_USE); call import_use(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
+            case (N_ENUM_TYPE)
+                ! Its type and enumerators, for the arguments' declarations.
+                call compile_enum_type(s)
             case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE); cycle
             case default; exit
             end select
@@ -1043,7 +1060,7 @@ contains
         do k = 1, nkids(f)
             s = kid(f, k)
             if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
-                nodes(s)%kind == N_INTERFACE) cycle
+                nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -1058,6 +1075,8 @@ contains
                 ! CLASS(*): an INTEGER(8) value.
                 ty = TY_I8
                 any_decl = .true.
+            else if (nodes(s)%op == BASE_DERIVED .and. enum_decl_type(nodes(s)%name) /= 0) then
+                ty = enum_decl_type(nodes(s)%name)
             else if (nodes(s)%op == BASE_DERIVED) then
                 sdt = find_type(nodes(s)%name)
                 ty = TY_DT
@@ -2504,7 +2523,7 @@ contains
             integer :: k
             do k = 1, nkids(n)
                 select case (nodes(kid(n, k))%kind)
-                case (N_CONTAINS, N_INTERFACE, N_TYPEDEF)
+                case (N_CONTAINS, N_INTERFACE, N_TYPEDEF, N_ENUM_TYPE)
                 case default
                     call refs(kid(n, k))
                 end select
@@ -2534,7 +2553,7 @@ contains
                 end if
             case (N_ASSIGN)
                 call add_edge(cur, np + name_id('assignment(=)'))
-            case (N_FUNCTION, N_CONTAINS, N_INTERFACE, N_TYPEDEF)
+            case (N_FUNCTION, N_CONTAINS, N_INTERFACE, N_TYPEDEF, N_ENUM_TYPE)
                 return
             end select
             call refs(nodes(n)%a)

@@ -270,6 +270,22 @@ declaration (kind 4, C_INT), whose entities are the enumerators in order
 `previous + 1` (or 0 for the first), so overflow and the value's type are
 checked like any constant expression's.
 
+An enumeration type (F2023) is a type of its own, `TY_ENUM0 + n` for the
+n-th one (`enums(n)` has its name and number of enumerators), stored like
+INTEGER(4): a value is its ordinal, from 1. Since its type code is its own,
+the checks that types match reject mixing it with INTEGER or another
+enumeration type without special cases, and arithmetic rejects it as not
+numeric. The type's name has `sym%enum`; `TYPE(name)` in declarations,
+dummies, results, components and typed constructors looks it up
+(`enum_decl_type`). Comparisons compare ordinals; SELECT CASE treats them as
+INTEGER selectors once the CASE values' type is checked. The constructor
+`name(i)`, NEXT and PREVIOUS check their range in the VM (`S_ENUM_MAKE`,
+`S_ENUM_NEXT`, `S_ENUM_PREV`), so constant uses fail at compile time.
+Formatted I/O edits the ordinal (a value read is checked); list-directed I/O
+of these values is an error, as F2023 requires. The definition node keeps its
+type's number, so compiling it again (in a procedure's signature scope)
+gives the same type.
+
 A derived type without components has one hidden LOGICAL leaf, `$empty`, so
 that its variables have storage like any other structure. Constructors, I/O
 items and STORAGE_SIZE skip it.

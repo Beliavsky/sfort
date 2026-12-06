@@ -631,7 +631,9 @@ contains
         end if
         call locate(s)
         pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
+        io_list_directed = fn == 0 .and. nodes(s)%name /= 'unformatted'
         call print_items(s)
+        io_list_directed = .false.
         call locate(s)
         if (internal) then
             rv = temp(TY_STR)
@@ -736,7 +738,9 @@ contains
         call locate(s)
         if (noadv == 1 .or. msl /= 0 .or. adv /= 0) pc = emit(OP_READ_OPTS, adv, noadv, szl, msl, 0, at_line, at_col)
         pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
+        io_list_directed = fn == 0 .and. nodes(s)%name /= 'unformatted'
         call read_items(s)
+        io_list_directed = .false.
         call locate(s)
         pc = emit(OP_READ_END, 0, 0, 0, 0, 0, at_line, at_col)
         if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .true.)
@@ -995,6 +999,8 @@ contains
         if (syms(id)%is_param) call error('cannot read into PARAMETER "'//syms(id)%name//'"')
         call check_not_intent_in(id)
         if (syms(id)%active_do) call error('cannot read into DO variable "'//syms(id)%name//'" inside its loop')
+        if (syms(id)%rank > 0 .and. is_enum(syms(id)%ty) .and. rank_of(n) > 0) &
+            call error('reading an array of '//type_name(syms(id)%ty)//' is not supported yet; read its elements')
         if (nodes(n)%kind == N_NAME) then
             if (syms(id)%rank > 0) then
                 pc = emit(OP_READ_ARRAY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
@@ -1031,6 +1037,14 @@ contains
         integer, intent(in) :: slot, ty
         logical, intent(in) :: deferred
         integer :: pc
+        if (is_enum(ty)) then
+            ! Its ordinal, with an I edit descriptor (F2023), checked.
+            if (io_list_directed) call error('a variable of '//type_name(ty)//' cannot be a list-directed input '// &
+                                             'item; read with an I edit descriptor')
+            pc = emit(OP_READ_INT, slot, 0, 0, 0, 4, at_line, at_col)
+            pc = emit(OP_CALL_INTRINSIC, slot, slot, 1, S_ENUM_MAKE, enums(ty - TY_ENUM0)%n, at_line, at_col)
+            return
+        end if
         select case (ty)
         case (TY_I4, TY_I8); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
@@ -1078,10 +1092,14 @@ contains
             if (rank_of(item) > 0) then
                 v = gen_array(item, TY_NONE)
                 call locate(item)
+                call check_enum_item(v%ty)
                 pc = emit(OP_PRINT_ARRAY, 0, v%slot, 0, 0, 0, at_line, at_col)
             else
                 v = gen_expr(item)
                 call locate(item)
+                call check_enum_item(v%ty)
+                ! Formatted, a value of an enumeration type is its ordinal.
+                if (is_enum(v%ty)) v%ty = TY_I4
                 select case (v%ty)
                 case (TY_I4, TY_I8)
                     pc = emit(OP_PRINT_INT, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
@@ -1097,6 +1115,13 @@ contains
             end if
             exit
         end do
+    contains
+        subroutine check_enum_item(ty)
+            integer, intent(in) :: ty
+            if (is_enum(ty) .and. io_list_directed) &
+                call error('a value of '//type_name(ty)//' cannot be a list-directed output item; '// &
+                           'use INT for its ordinal, or an I edit descriptor')
+        end subroutine check_enum_item
     end subroutine print_one
 
     module recursive subroutine gen_stop(s)
@@ -1154,6 +1179,10 @@ contains
             v%ty = TY_STR
             v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
         case (N_NAME)
+            id = lookup(nodes(n)%name)
+            if (id > 0) then
+                if (syms(id)%enum > 0) call error('"'//syms(id)%name//'" is an enumeration type, not a value')
+            end if
             id = named(n)
             if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
                 call error('the structure "'//syms(id)%name//'" cannot be used here; refer to one of its components')
@@ -1172,6 +1201,10 @@ contains
         case (N_CALL)
             id = lookup(nodes(n)%name)
             if (id > 0) then
+                if (syms(id)%enum > 0) then
+                    v = gen_enum_ctor(n, syms(id)%enum)
+                    return
+                end if
                 if (syms(id)%is_type) call error('a structure constructor such as '//nodes(n)%name// &
                                                  '(...) can only be assigned, passed as an argument or printed')
                 if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
@@ -1453,6 +1486,13 @@ contains
             if (x%ty == TY_STR .and. y%ty == TY_STR) then
                 v = temp(TY_L)
                 pc = emit(OP_CCMP, v%slot, x%slot, y%slot, op - OP_EQ + 1, 0, at_line, at_col)
+                return
+            end if
+            if (is_enum(x%ty) .or. is_enum(y%ty)) then
+                ! Values of one enumeration type compare by their ordinals.
+                if (x%ty /= y%ty) call error('cannot compare '//type_name(x%ty)//' with '//type_name(y%ty))
+                v = temp(TY_L)
+                pc = emit(compare_op(op, .true.), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
                 return
             end if
             if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &

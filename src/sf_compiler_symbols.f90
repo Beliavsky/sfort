@@ -36,9 +36,26 @@ contains
         case (TY_L); s = 'LOGICAL'
         case (TY_STR); s = 'CHARACTER'
         case (TY_DT); s = 'derived type'
-        case default; s = 'untyped'
+        case default
+            s = 'untyped'
+            if (is_enum(ty)) s = 'TYPE('//enums(ty - TY_ENUM0)%name//')'
         end select
     end function type_name
+
+    module logical function is_enum(ty)
+        integer, intent(in) :: ty
+        is_enum = ty > TY_ENUM0
+    end function is_enum
+
+    ! The type of TYPE(name) when name is an enumeration type, or 0.
+    module integer function enum_decl_type(name) result(ty)
+        character(*), intent(in) :: name
+        integer :: id
+        ty = 0
+        id = lookup(name)
+        if (id == 0) return
+        if (syms(id)%enum > 0) ty = TY_ENUM0 + syms(id)%enum
+    end function enum_decl_type
 
     module function upper(s) result(r)
         character(*), intent(in) :: s
@@ -88,7 +105,7 @@ contains
 
     module integer function bank_of(ty)
         integer, intent(in) :: ty
-        if (is_int(ty)) then
+        if (is_int(ty) .or. ty > TY_ENUM0) then
             bank_of = BANK_INT
         else if (is_real(ty)) then
             bank_of = BANK_REAL

@@ -1,0 +1,7 @@
+enumeration type :: dir
+  enumerator :: north, south
+end enumeration type
+type(dir) :: d
+d = south
+print *, int(d), storage_size(d), d == south
+write (*, '(i0)') next(north)

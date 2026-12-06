@@ -810,6 +810,10 @@ contains
             v = gen_is_contiguous(n)
             return
         end if
+        if (name == 'next' .or. name == 'previous') then
+            v = gen_enum_step(n)
+            return
+        end if
         if (name == 'present') then
             if (nkids(n) /= 1) call error('PRESENT requires 1 argument')
             a = kid(n, 1)
@@ -925,6 +929,33 @@ contains
                 end if
                 return
             end if
+        end if
+
+        ! An enumeration type (F2023): INT gives the ordinal, HUGE the last
+        ! enumerator; other numeric inquiries do not apply.
+        if (nargs >= 1) then
+            select case (name)
+            case ('int', 'huge', 'kind', 'digits', 'range', 'bit_size', 'radix', 'precision', 'tiny', 'epsilon', &
+                  'maxexponent', 'minexponent')
+                t = arg_type(args(1))
+                call locate(n)
+                if (is_enum(t)) then
+                    call want_args(1)
+                    if (name == 'int') then
+                        k = 4
+                        if (kind_node /= 0) k = supported_kind('INTEGER')
+                        x = gen_expr(args(1))
+                        call locate(n)
+                        v = convert(val_t(x%slot, TY_I4), int_type(k))
+                    else if (name == 'huge') then
+                        v%ty = t
+                        v%slot = new_slot(BANK_INT, '', .true., ival=int(enums(t - TY_ENUM0)%n, i8))
+                    else
+                        call error(upper(name)//' is not defined for '//type_name(t))
+                    end if
+                    return
+                end if
+            end select
         end if
 
         call specific_name(name, spec_arg, spec_result)
@@ -1784,7 +1815,10 @@ contains
         case (TY_C8); bytes = 16; align = 8
         case (TY_STR); bytes = max(clen, 0); align = 1
         case default
-            call error('STORAGE_SIZE of a '//type_name(ty)//' is not supported yet')
+            ! An enumeration type: its INTEGER(4) ordinal.
+            if (.not. is_enum(ty)) call error('STORAGE_SIZE of a '//type_name(ty)//' is not supported yet')
+            bytes = 4
+            align = 4
         end select
     end subroutine scalar_layout
 
@@ -1926,6 +1960,84 @@ contains
             v = constant_int(int(8*kind_of(t), i8), int_type(kind_of(t)))
         end select
     end function inquiry
+
+    ! ------------------------------------------------------------ enumeration types
+    ! name(i) for enumeration type eid: the enumerator with ordinal i,
+    ! checked when the program runs (or when it is compiled, if constant).
+    module recursive function gen_enum_ctor(n, eid) result(v)
+        integer, intent(in) :: n, eid
+        type(val_t) :: v
+        type(val_t) :: x
+        integer :: a, pc
+        if (nkids(n) /= 1) call error_at(n, 'the enumeration constructor '//enums(eid)%name// &
+                                         '(i) takes one INTEGER ordinal')
+        a = kid(n, 1)
+        if (nodes(a)%kind == N_KWARG .or. nodes(a)%kind == N_RANGE) &
+            call error_at(a, 'the enumeration constructor '//enums(eid)%name//'(i) takes one INTEGER ordinal')
+        if (rank_of(a) > 0) call error_at(a, 'the ordinal of an enumeration constructor must be a scalar')
+        x = gen_expr(a)
+        call locate(n)
+        if (.not. is_int(x%ty)) call error('the ordinal of '//enums(eid)%name//'(i) must be INTEGER, not '// &
+                                           type_name(x%ty))
+        v = temp(TY_ENUM0 + eid)
+        pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, 0, S_ENUM_MAKE, enums(eid)%n, at_line, at_col)
+    end function gen_enum_ctor
+
+    ! NEXT(A [, STAT]) and PREVIOUS(A [, STAT]) (F2023): the adjacent
+    ! enumerator. At the last (first) one the result is A and STAT is 1, or,
+    ! without STAT, the program stops with an error; STAT is 0 otherwise.
+    module recursive function gen_enum_step(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        type(val_t) :: x
+        integer :: i, a, stat, k, pc, hid, hn, slot, t
+        a = 0
+        stat = 0
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind == N_KWARG) then
+                select case (nodes(k)%name)
+                case ('a'); a = nodes(k)%a
+                case ('stat'); stat = nodes(k)%a
+                case default
+                    call error_at(k, upper(nodes(n)%name)//' has no argument '//upper(nodes(k)%name)//'=')
+                end select
+            else if (i == 1 .and. a == 0) then
+                a = k
+            else if (i == 2 .and. stat == 0) then
+                stat = k
+            else
+                call error_at(k, 'too many arguments for '//upper(nodes(n)%name))
+            end if
+        end do
+        call locate(n)
+        if (a == 0) call error(upper(nodes(n)%name)//' requires the argument A')
+        x = gen_expr(a)
+        call locate(n)
+        if (.not. is_enum(x%ty)) call error('the argument of '//upper(nodes(n)%name)// &
+                                            ' must be of an enumeration type, not '//type_name(x%ty))
+        slot = 0
+        if (stat /= 0) then
+            if (rank_of(stat) > 0) call error_at(stat, 'an array STAT for '//upper(nodes(n)%name)// &
+                                                 ' is not supported yet')
+            t = arg_type(stat)
+            call locate(n)
+            if (.not. is_int(t)) call error_at(stat, 'the STAT argument of '//upper(nodes(n)%name)// &
+                                               ' must be an INTEGER variable')
+            nhidden = nhidden + 1
+            hid = add_symbol('$st'//int_str(int(nhidden, i8)), TY_I4, new_slot(BANK_INT, '', .false.), .false.)
+            slot = syms(hid)%slot
+        end if
+        v = temp(x%ty)
+        pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, slot, &
+                  merge(S_ENUM_NEXT, S_ENUM_PREV, nodes(n)%name == 'next'), enums(x%ty - TY_ENUM0)%n, at_line, at_col)
+        if (stat /= 0) then
+            hn = new_node(N_NAME, nodes(stat)%line, nodes(stat)%col)
+            nodes(hn)%name = syms(hid)%name
+            call emit_assignment(stat, hn)
+            call locate(n)
+        end if
+    end function gen_enum_step
 
     ! ------------------------------------------------------------ IS_CONTIGUOUS
     ! As gfortran answers it: an expression, a vector-subscripted section, a

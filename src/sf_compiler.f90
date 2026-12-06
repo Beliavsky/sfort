@@ -42,6 +42,9 @@ module sf_compiler
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9
+    ! An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
+    ! are INTEGER(4) ordinals, from 1.
+    integer, parameter :: TY_ENUM0 = 100
     ! An IS_CONTIGUOUS call (its ival) whose argument is a component of an
     ! array of structures, which is not contiguous.
     integer, parameter :: IS_CONTIG_NO = -71
@@ -68,6 +71,8 @@ module sf_compiler
         logical :: is_param = .false.
         ! A CONTIGUOUS pointer, which cannot point to a section with strides.
         logical :: contiguous = .false.
+        ! The name of an enumeration type: its number.
+        integer :: enum = 0
         ! An assumed-shape dummy (not CONTIGUOUS): it may be a section with strides.
         logical :: assumed_shape = .false.
         logical :: active_do = .false.
@@ -340,6 +345,9 @@ module sf_compiler
     type(construct_t), allocatable :: cstack(:)
     integer :: depth = 0
     logical :: const_mode = .false.
+    ! The I/O statement being compiled is list-directed (format *), in which
+    ! values of an enumeration type cannot be items (F2023).
+    logical :: io_list_directed = .false.
     ! Source position of the statement or expression being compiled.
     integer :: at_line = 0, at_col = 0
 
@@ -485,6 +493,14 @@ module sf_compiler
     logical :: static_decl = .false.
     type(dtype_t), allocatable :: dtypes(:)
     integer :: ndtypes = 0
+
+    ! Enumeration types: name and number of enumerators.
+    type :: enum_t
+        character(:), allocatable :: name
+        integer :: n = 0
+    end type enum_t
+    type(enum_t), allocatable :: enums(:)
+    integer :: nenums = 0
     ! Hidden variables (structure temporaries, constants) and the last
     ! structure function result fetched.
     integer :: nhidden = 0
@@ -1259,6 +1275,28 @@ module sf_compiler
         module subroutine compile_typedef(n)
             integer, intent(in) :: n
         end subroutine compile_typedef
+
+        module subroutine compile_enum_type(n)
+            integer, intent(in) :: n
+        end subroutine compile_enum_type
+
+        module logical function is_enum(ty)
+            integer, intent(in) :: ty
+        end function is_enum
+
+        module integer function enum_decl_type(name) result(ty)
+            character(*), intent(in) :: name
+        end function enum_decl_type
+
+        module recursive function gen_enum_ctor(n, eid) result(v)
+            integer, intent(in) :: n, eid
+            type(val_t) :: v
+        end function gen_enum_ctor
+
+        module recursive function gen_enum_step(n) result(v)
+            integer, intent(in) :: n
+            type(val_t) :: v
+        end function gen_enum_step
 
         module subroutine make_heap(dt)
             integer, intent(in) :: dt
