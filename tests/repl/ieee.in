@@ -1,0 +1,7 @@
+use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, nan => ieee_is_nan, ieee_class, ieee_class_type, ieee_positive_inf, operator(==)
+real :: x
+x = ieee_value(x, ieee_quiet_nan)
+print *, nan(x), nan([1.0, x])
+type(ieee_class_type) :: c
+c = ieee_class(ieee_value(x, ieee_positive_inf))
+print *, c == ieee_positive_inf, c == ieee_quiet_nan

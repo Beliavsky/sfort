@@ -169,6 +169,12 @@ To do:
 - Fortran 2023 enumeration types (no reference compiler supports them yet;
   outputs were checked with rfortran).
 
+- IEEE_ARITHMETIC: values, classes, inquiries and the functions of REAL
+  arguments (F2003 and F2018). Still to come: IEEE_GET/SET_ROUNDING_MODE and
+  the underflow mode (the VM's own arithmetic must keep rounding to nearest),
+  then IEEE_EXCEPTIONS (flags and halting, kept apart from the flags the VM
+  raises itself, and gfortran's note on signalling exceptions at STOP).
+
 - SELECT CASE on INTEGER, CHARACTER and LOGICAL expressions.
 
 - Derived types with scalar, constant-shape array and nested components,

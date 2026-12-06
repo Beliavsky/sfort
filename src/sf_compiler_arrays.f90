@@ -8,6 +8,11 @@ contains
     ! ------------------------------------------------------------ arrays: classification
     module logical function is_elemental(name)
         character(*), intent(in) :: name
+        if (is_ieee_call(name)) then
+            ! All but the inquiries.
+            is_elemental = index(name, '$ieee_support_') /= 1 .and. name /= '$ieee_selected_real_kind'
+            return
+        end if
         select case (name)
         case ('abs', 'sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', &
               'sinh', 'cosh', 'tanh', 'aint', 'anint', 'mod', 'modulo', 'sign', 'dim', 'min', 'max', &
@@ -52,6 +57,7 @@ contains
         integer :: i, j, arg, pos
         character(:), allocatable :: fname
         fname = upper(nodes(n)%name)
+        if (fname(1:1) == '$') fname = fname(2:)
         if (present(user)) fname = 'function "'//nodes(n)%name//'"'
         if (present(constructor)) fname = 'type('//nodes(n)%name//')'
         actual = 0
@@ -165,6 +171,7 @@ contains
                 if (found .and. sr%dt /= 0) r = struct_rank(sr)
             end block
         case (N_CALL)
+            call ieee_resolve(n)
             id = lookup(nodes(n)%name)
             if (id > 0) then
                 if (syms(id)%is_type) return

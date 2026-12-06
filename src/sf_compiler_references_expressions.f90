@@ -1039,6 +1039,7 @@ contains
         integer :: pc
         if (is_enum(ty)) then
             ! Its ordinal, with an I edit descriptor (F2023), checked.
+            call check_opaque(ty, 'an input item')
             if (io_list_directed) call error('a variable of '//type_name(ty)//' cannot be a list-directed input '// &
                                              'item; read with an I edit descriptor')
             pc = emit(OP_READ_INT, slot, 0, 0, 0, 4, at_line, at_col)
@@ -1118,6 +1119,7 @@ contains
     contains
         subroutine check_enum_item(ty)
             integer, intent(in) :: ty
+            call check_opaque(ty, 'an output item')
             if (is_enum(ty) .and. io_list_directed) &
                 call error('a value of '//type_name(ty)//' cannot be a list-directed output item; '// &
                            'use INT for its ordinal, or an I edit descriptor')
@@ -1182,6 +1184,8 @@ contains
             id = lookup(nodes(n)%name)
             if (id > 0) then
                 if (syms(id)%enum > 0) call error('"'//syms(id)%name//'" is an enumeration type, not a value')
+                if (syms(id)%ieee > 0) call error('"'//syms(id)%name//'" is a procedure of IEEE_ARITHMETIC; '// &
+                                                  'call it with arguments')
             end if
             id = named(n)
             if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
@@ -1199,6 +1203,7 @@ contains
         case (N_BINARY)
             v = gen_binary(n)
         case (N_CALL)
+            call ieee_resolve(n)
             id = lookup(nodes(n)%name)
             if (id > 0) then
                 if (syms(id)%enum > 0) then
@@ -1491,6 +1496,13 @@ contains
             if (is_enum(x%ty) .or. is_enum(y%ty)) then
                 ! Values of one enumeration type compare by their ordinals.
                 if (x%ty /= y%ty) call error('cannot compare '//type_name(x%ty)//' with '//type_name(y%ty))
+                if (enums(x%ty - TY_ENUM0)%opaque) then
+                    if (op /= OP_EQ .and. op /= OP_NE) &
+                        call error('values of '//type_name(x%ty)//' can only be compared with == and /=')
+                    if (lookup('operator('//op_symbol(op)//')') == 0) &
+                        call error('OPERATOR('//op_symbol(op)//') of IEEE_ARITHMETIC is not accessible; '// &
+                                   'add it to the ONLY list')
+                end if
                 v = temp(TY_L)
                 pc = emit(compare_op(op, .true.), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
                 return

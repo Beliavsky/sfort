@@ -772,6 +772,10 @@ contains
         type(val_t) :: x, y, z, ln, tp
 
         name = nodes(n)%name
+        if (is_ieee_call(name)) then
+            v = gen_ieee(n)
+            return
+        end if
         id = lookup(name)
         if (id > 0) then
             ! (A generic that extends an intrinsic falls back to the intrinsic.)
@@ -941,6 +945,7 @@ contains
                 call locate(n)
                 if (is_enum(t)) then
                     call want_args(1)
+                    call check_opaque(t, 'an argument of '//upper(name))
                     if (name == 'int') then
                         k = 4
                         if (kind_node /= 0) k = supported_kind('INTEGER')
@@ -1969,6 +1974,9 @@ contains
         type(val_t) :: v
         type(val_t) :: x
         integer :: a, pc
+        call locate(n)
+        if (enums(eid)%opaque) call error(enums(eid)%name//' has no public constructor; its values are '// &
+                                          'the named constants of IEEE_ARITHMETIC')
         if (nkids(n) /= 1) call error_at(n, 'the enumeration constructor '//enums(eid)%name// &
                                          '(i) takes one INTEGER ordinal')
         a = kid(n, 1)
@@ -2016,6 +2024,7 @@ contains
         call locate(n)
         if (.not. is_enum(x%ty)) call error('the argument of '//upper(nodes(n)%name)// &
                                             ' must be of an enumeration type, not '//type_name(x%ty))
+        call check_opaque(x%ty, 'an argument of '//upper(nodes(n)%name))
         slot = 0
         if (stat /= 0) then
             if (rank_of(stat) > 0) call error_at(stat, 'an array STAT for '//upper(nodes(n)%name)// &

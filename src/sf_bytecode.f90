@@ -174,6 +174,17 @@ module sf_bytecode
                                   S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30, &
                                   S_NORM2 = 31, S_CONTIG_ARR = 32, S_CONTIG_SEC = 33, S_DENSE = 34, &
                                   S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37
+    ! IEEE_ARITHMETIC: a (and b) are REAL arguments of kind k. Classes are
+    ! ordinals: 1 signaling NaN, 2 quiet NaN, 3 -Inf, 4 negative normal,
+    ! 5 negative subnormal, 6 -0, 7 +0, 8 positive subnormal, 9 positive
+    ! normal, 10 +Inf, 11 other. S_IEEE_FMA_C keeps the C of the IEEE_FMA
+    ! that follows it.
+    integer, parameter, public :: S_IEEE_IS_NAN = 40, S_IEEE_IS_FINITE = 41, S_IEEE_IS_NEGATIVE = 42, &
+                                  S_IEEE_IS_NORMAL = 43, S_IEEE_SIGNBIT = 44, S_IEEE_UNORDERED = 45, &
+                                  S_IEEE_CLASS = 46, S_IEEE_VALUE = 47, S_IEEE_COPY_SIGN = 48, &
+                                  S_IEEE_NEXT_AFTER = 49, S_IEEE_LOGB = 50, S_IEEE_SCALB = 51, S_IEEE_REM = 52, &
+                                  S_IEEE_RINT = 53, S_IEEE_FMA_C = 54, S_IEEE_FMA = 55, S_IEEE_MAX_NUM = 56, &
+                                  S_IEEE_MIN_NUM = 57, S_IEEE_MAX_NUM_MAG = 58, S_IEEE_MIN_NUM_MAG = 59
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8

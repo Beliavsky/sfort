@@ -73,6 +73,9 @@ module sf_compiler
         logical :: contiguous = .false.
         ! The name of an enumeration type: its number.
         integer :: enum = 0
+        ! A procedure or operator of the intrinsic module IEEE_ARITHMETIC:
+        ! its number in IEEE_NAMES.
+        integer :: ieee = 0
         ! An assumed-shape dummy (not CONTIGUOUS): it may be a section with strides.
         logical :: assumed_shape = .false.
         logical :: active_do = .false.
@@ -485,7 +488,7 @@ module sf_compiler
     ! Calls between functions: caller, callee and the source position.
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
-    integer :: env_scope = 0
+    integer :: env_scope = 0, ieee_scope = 0
     ! Compiling the specification part of a module.
     logical :: in_module = .false.
     ! The entity being declared has static storage: in a module or the main
@@ -498,6 +501,9 @@ module sf_compiler
     type :: enum_t
         character(:), allocatable :: name
         integer :: n = 0
+        ! IEEE_CLASS_TYPE and IEEE_ROUND_TYPE: values that can only be
+        ! assigned and compared with == and /=.
+        logical :: opaque = .false.
     end type enum_t
     type(enum_t), allocatable :: enums(:)
     integer :: nenums = 0
@@ -1297,6 +1303,27 @@ module sf_compiler
             integer, intent(in) :: n
             type(val_t) :: v
         end function gen_enum_step
+
+        module integer function intrinsic_ieee() result(sc)
+        end function intrinsic_ieee
+
+        module subroutine ieee_resolve(n)
+            integer, intent(in) :: n
+        end subroutine ieee_resolve
+
+        module logical function is_ieee_call(name)
+            character(*), intent(in) :: name
+        end function is_ieee_call
+
+        module recursive function gen_ieee(n) result(v)
+            integer, intent(in) :: n
+            type(val_t) :: v
+        end function gen_ieee
+
+        module subroutine check_opaque(ty, what)
+            integer, intent(in) :: ty
+            character(*), intent(in) :: what
+        end subroutine check_opaque
 
         module subroutine make_heap(dt)
             integer, intent(in) :: dt

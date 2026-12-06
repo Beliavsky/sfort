@@ -300,6 +300,7 @@ contains
         type(generic_t), allocatable :: tmp(:)
         type(name_t), allocatable :: ntmp(:)
         integer, allocatable :: ptmp(:)
+        integer :: ieee_op
         if (nodes(s)%op == 1) then
             ! An abstract interface: a procedure without a body, called only
             ! through dispatch for a DEFERRED binding.
@@ -319,8 +320,13 @@ contains
         gid = 0
         id = find_in_scope(cur_scope, nodes(s)%name)
         if (id > 0) gid = syms(id)%gen
-        if (id > 0 .and. gid == 0) call error('"'//nodes(s)%name//'" is already declared, so it cannot be a '// &
-                                              'generic name here')
+        ! OPERATOR(==) or (/=) of IEEE_ARITHMETIC: this generic is added to it.
+        ieee_op = 0
+        if (id > 0 .and. gid == 0) then
+            if (syms(id)%ieee > 0) ieee_op = id
+        end if
+        if (id > 0 .and. gid == 0 .and. ieee_op == 0) &
+            call error('"'//nodes(s)%name//'" is already declared, so it cannot be a generic name here')
         ! A generic imported by USE is extended by a new one of this scope,
         ! which starts with its specifics.
         imported = 0
@@ -349,6 +355,8 @@ contains
                 call resolve_generic(imported)
                 generics(gid)%pids = generics(imported)%pids
                 syms(id)%gen = gid
+            else if (ieee_op > 0) then
+                syms(ieee_op)%gen = gid
             else
                 j = lookup(nodes(s)%name)
                 if (j > 0) then

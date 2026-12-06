@@ -429,6 +429,7 @@ contains
         integer, intent(in) :: n
         integer :: i, k, r, comp
         if (n == 0) return
+        call ieee_resolve(n)
         ! A reference into a heap of objects is already canonical: its last
         ! subscript is a handle, not a pointer to dereference.
         if (nodes(n)%kind == N_CALL) then
@@ -2383,6 +2384,15 @@ contains
         integer :: ndummy, nrequired
         type(val_t) :: v, v2
         name = nodes(s)%name
+        if (is_ieee_call(name)) then
+            call locate(s)
+            if (any(name == ['$ieee_get_rounding_mode ', '$ieee_set_rounding_mode ', '$ieee_get_underflow_mode', &
+                             '$ieee_set_underflow_mode', '$ieee_get_flag          ', '$ieee_set_flag          ', &
+                             '$ieee_get_halting_mode  ', '$ieee_set_halting_mode  ', '$ieee_get_status        ', &
+                             '$ieee_set_status        ', '$ieee_get_modes         ', '$ieee_set_modes         '])) &
+                call error(upper(name(2:))//' is not supported yet')
+            call error(upper(name(2:))//' is a function, not a subroutine')
+        end if
         if (name == 'move_alloc') then
             call gen_move_alloc(s)
             return
@@ -2685,6 +2695,7 @@ contains
         sel_enum = 0
         if (is_enum(sel%ty)) then
             ! An enumeration type (F2023): its ordinals, as INTEGER values.
+            call check_opaque(sel%ty, 'a SELECT CASE expression')
             sel_enum = sel%ty
             kind_sel = 1
             sel = val_t(sel%slot, TY_I8)

@@ -797,10 +797,123 @@ contains
             end if
             ib(s) = n8
             idf(s) = .true.
+        case (S_IEEE_IS_NAN:S_IEEE_MIN_NUM_MAG)
+            call ieee_op(which, s, k, a, b)
         case default
             call fail('internal error: unknown intrinsic subroutine')
         end select
     end subroutine call_intrinsic
+
+    ! A function of IEEE_ARITHMETIC, computed by the host's, of REAL slots a
+    ! and b of kind k. A REAL(4) is kept as a REAL(8), whose class is its
+    ! own except for subnormals; a signaling NaN of kind 4 is kept as one of
+    ! kind 8, which converting would make quiet.
+    subroutine ieee_op(which, s, k, a, b)
+        use, intrinsic :: ieee_arithmetic
+        integer, intent(in) :: which, s, k, a, b
+        real(dp) :: x, y
+        real(sp) :: x4, y4
+        type(ieee_class_type) :: c
+        integer :: j
+        real(dp), save :: fma_c = 0
+        x = 0
+        y = 0
+        if (which /= S_IEEE_VALUE) x = getr(a)
+        if (b /= 0) then
+            if (which == S_IEEE_SCALB) then
+                y = 0
+            else
+                y = getr(b)
+            end if
+        end if
+        x4 = 0
+        y4 = 0
+        if (k == 4) then
+            if (ieee_is_finite(x)) x4 = real(x, sp)
+            if (ieee_is_finite(y)) y4 = real(y, sp)
+        end if
+        select case (which)
+        case (S_IEEE_IS_NAN); call setl(s, ieee_is_nan(x))
+        case (S_IEEE_IS_FINITE); call setl(s, ieee_is_finite(x))
+        case (S_IEEE_IS_NEGATIVE); call setl(s, ieee_is_negative(x))
+        case (S_IEEE_SIGNBIT); call setl(s, ieee_signbit(x))
+        case (S_IEEE_UNORDERED); call setl(s, ieee_unordered(x, y))
+        case (S_IEEE_IS_NORMAL)
+            if (k == 4 .and. ieee_is_finite(x)) then
+                call setl(s, ieee_is_normal(x4))
+            else
+                call setl(s, ieee_is_normal(x))
+            end if
+        case (S_IEEE_CLASS)
+            c = ieee_class(x)
+            if (k == 4 .and. ieee_is_finite(x)) c = ieee_class(x4)
+            do j = 1, 11
+                if (c == class_of(j)) exit
+            end do
+            call seti(s, int(min(j, 11), i8))
+        case (S_IEEE_VALUE)
+            j = int(geti(a))
+            if (k == 4 .and. j /= 1) then
+                call setr(s, real(ieee_value(x4, class_of(j)), dp), 4)
+            else
+                ! (A signaling NaN of kind 4 stays one as kind 8.)
+                rb(s) = ieee_value(x, class_of(j))
+                rdf(s) = .true.
+            end if
+        case (S_IEEE_COPY_SIGN); call setr(s, ieee_copy_sign(x, y), k)
+        case (S_IEEE_REM); call setr(s, ieee_rem(x, y), k)
+        case (S_IEEE_RINT); call setr(s, ieee_rint(x), k)
+        case (S_IEEE_NEXT_AFTER)
+            ! Y is converted to the kind of X, as by gfortran.
+            if (k == 4) then
+                call setr(s, real(ieee_next_after(real(x, sp), real(y, sp)), dp), 4)
+            else
+                call setr(s, ieee_next_after(x, y), 8)
+            end if
+        case (S_IEEE_LOGB)
+            if (k == 4) then
+                call setr(s, real(ieee_logb(real(x, sp)), dp), 4)
+            else
+                call setr(s, ieee_logb(x), 8)
+            end if
+        case (S_IEEE_SCALB)
+            j = int(max(min(geti(b), 100000_i8), -100000_i8))
+            if (k == 4) then
+                call setr(s, real(ieee_scalb(real(x, sp), j), dp), 4)
+            else
+                call setr(s, ieee_scalb(x, j), 8)
+            end if
+        case (S_IEEE_FMA_C)
+            fma_c = x
+        case (S_IEEE_FMA)
+            if (k == 4) then
+                call setr(s, real(ieee_fma(real(x, sp), real(y, sp), real(fma_c, sp)), dp), 4)
+            else
+                call setr(s, ieee_fma(x, y, fma_c), 8)
+            end if
+        case (S_IEEE_MAX_NUM); call setr(s, ieee_max_num(x, y), k)
+        case (S_IEEE_MIN_NUM); call setr(s, ieee_min_num(x, y), k)
+        case (S_IEEE_MAX_NUM_MAG); call setr(s, ieee_max_num_mag(x, y), k)
+        case (S_IEEE_MIN_NUM_MAG); call setr(s, ieee_min_num_mag(x, y), k)
+        end select
+    contains
+        type(ieee_class_type) function class_of(ordinal) result(cl)
+            integer, intent(in) :: ordinal
+            select case (ordinal)
+            case (1); cl = ieee_signaling_nan
+            case (2); cl = ieee_quiet_nan
+            case (3); cl = ieee_negative_inf
+            case (4); cl = ieee_negative_normal
+            case (5); cl = ieee_negative_denormal
+            case (6); cl = ieee_negative_zero
+            case (7); cl = ieee_positive_zero
+            case (8); cl = ieee_positive_denormal
+            case (9); cl = ieee_positive_normal
+            case (10); cl = ieee_positive_inf
+            case default; cl = ieee_other_value
+            end select
+        end function class_of
+    end subroutine ieee_op
 
     ! Whether the ADVANCE= value in slot s is 'NO' (it must be 'YES' or 'NO').
     logical function advance_no(s)

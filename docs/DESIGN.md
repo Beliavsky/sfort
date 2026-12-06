@@ -286,6 +286,24 @@ of these values is an error, as F2023 requires. The definition node keeps its
 type's number, so compiling it again (in a procedure's signature scope)
 gives the same type.
 
+The intrinsic module IEEE_ARITHMETIC is a scope made on first USE
+(`intrinsic_ieee`, in `sf_compiler_ieee`). Its procedures are symbols marked
+with `sym%ieee`, their number in `IEEE_NAMES`; a call through any local name
+(after ONLY or a rename) is rewritten to the hidden name `$ieee_...` when it
+is first seen (`ieee_resolve`, from `canon_tree`, `rank_of` and `gen_expr`),
+and `gen_call` passes such calls to `gen_ieee`. `is_elemental` treats all
+but the inquiries as elemental. IEEE_CLASS_TYPE and IEEE_ROUND_TYPE are
+enumeration types marked `opaque`: assignment and `==`/`/=` work as for any
+enumeration type (`==` only if OPERATOR(==) is accessible, as in gfortran),
+while constructors, ordering, INT, NEXT, I/O and SELECT CASE are rejected
+(`check_opaque`). The VM computes each function with the host's
+IEEE_ARITHMETIC (`S_IEEE_*`, in `ieee_op`), so results are gfortran's. A
+REAL(4) is held as a REAL(8), so classification uses the REAL(8) value
+(where a signaling NaN stays signaling) except to tell normal from
+subnormal; IEEE_FMA passes its third argument in a preceding instruction.
+The functions are not constant expressions, except IEEE_SELECTED_REAL_KIND,
+as in gfortran.
+
 A derived type without components has one hidden LOGICAL leaf, `$empty`, so
 that its variables have storage like any other structure. Constructors, I/O
 items and STORAGE_SIZE skip it.

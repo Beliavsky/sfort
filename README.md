@@ -348,6 +348,16 @@ Limits:
   enumerators are INTEGER named constants, and Fortran 2023 enumeration
   types (`enumeration type :: colour`), with their constructor, comparisons,
   INT, HUGE, NEXT, PREVIOUS, SELECT CASE and formatted I/O.
+- The intrinsic module IEEE_ARITHMETIC: `ieee_value`, `ieee_class` and the
+  `ieee_class_type` constants (compared with `==` and `/=`), `ieee_is_nan`,
+  `ieee_is_finite`, `ieee_is_negative`, `ieee_is_normal`, `ieee_signbit`,
+  `ieee_unordered`, `ieee_copy_sign`, `ieee_next_after`, `ieee_logb`,
+  `ieee_scalb`, `ieee_rem`, `ieee_rint`, `ieee_fma`, `ieee_max_num` and
+  `ieee_min_num` (and their `_mag` forms), the `ieee_quiet_*` and
+  `ieee_signaling_*` comparisons, the `ieee_support_*` inquiries and
+  `ieee_selected_real_kind`, elemental where the standard says so, with
+  gfortran's results (the VM computes them with gfortran's own module).
+  Not yet: rounding and underflow modes, and IEEE_EXCEPTIONS.
 - Derived types without components (`type :: t; end type t`), for example
   as base types with type-bound procedures.
 - `storage_size` of intrinsic types, CHARACTER values and derived types
@@ -766,7 +776,8 @@ not supported yet`. Only kinds 4 and 8 exist, so `selected_int_kind` and
   one expression or assignment, and use of an unallocated array are runtime
   errors that name the array, the index and the bounds.
 - REAL arithmetic follows IEEE rules, as compiled code does: `1.0/0.0` is
-  Infinity and `sqrt(-1.0)` is NaN.
+  Infinity and `sqrt(-1.0)` is NaN. (The exceptions this signals are not
+  recorded: IEEE_EXCEPTIONS is not supported yet.)
 - A DO variable cannot be assigned inside its loop.
 
 ## Tests

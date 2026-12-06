@@ -770,10 +770,18 @@ contains
         do i = 1, nmods
             if (mods(i)%name == mname) msc = mods(i)%scope
         end do
-        if (nodes(u)%op == 1 .or. (msc == 0 .and. mname == 'iso_fortran_env')) then
-            if (mname /= 'iso_fortran_env') &
-                call error('intrinsic module "'//mname//'" is not supported; only ISO_FORTRAN_ENV is')
-            msc = intrinsic_env()
+        if (nodes(u)%op == 1 .or. (msc == 0 .and. (mname == 'iso_fortran_env' .or. mname == 'ieee_arithmetic'))) then
+            select case (mname)
+            case ('iso_fortran_env')
+                msc = intrinsic_env()
+            case ('ieee_arithmetic')
+                msc = intrinsic_ieee()
+            case ('ieee_exceptions', 'ieee_features')
+                call error('intrinsic module "'//mname//'" is not supported yet')
+            case default
+                call error('intrinsic module "'//mname//'" is not supported; only ISO_FORTRAN_ENV and '// &
+                           'IEEE_ARITHMETIC are')
+            end select
         end if
         if (msc == 0) call error('module "'//mname//'" is not defined; a module must come before its use')
         if (nodes(u)%ival == 1) then
@@ -819,6 +827,13 @@ contains
         s0 = syms(id)
         old = find_in_scope(cur_scope, local)
         if (old > 0) then
+            ! OPERATOR(==) and (/=) of IEEE_ARITHMETIC beside generics of the same name.
+            if (s0%ieee > 0 .and. s0%gen == 0 .and. index(s0%name, 'operator(') == 1) return
+            if (syms(old)%ieee > 0 .and. syms(old)%gen == 0 .and. s0%gen > 0 .and. &
+                index(local, 'operator(') == 1) then
+                syms(old)%gen = s0%gen
+                return
+            end if
             if (syms(old)%gen > 0 .and. s0%gen > 0) then
                 ! The same generic name from two modules: one generic with both.
                 if (syms(old)%gen /= s0%gen) syms(old)%gen = merged_generic(syms(old)%gen, s0%gen, local)
@@ -826,7 +841,7 @@ contains
             end if
             if (syms(old)%proc == s0%proc .and. syms(old)%slot == s0%slot .and. syms(old)%arr == s0%arr .and. &
                 syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type) .and. &
-                syms(old)%enum == s0%enum) return
+                syms(old)%enum == s0%enum .and. syms(old)%ieee == s0%ieee) return
             call error('"'//local//'" is already declared')
         end if
         nid = add_symbol(local, s0%ty, s0%slot, s0%is_param)
@@ -837,6 +852,7 @@ contains
         syms(nid)%dt = s0%dt
         syms(nid)%is_type = s0%is_type
         syms(nid)%enum = s0%enum
+        syms(nid)%ieee = s0%ieee
         syms(nid)%contiguous = s0%contiguous
         syms(nid)%is_global = s0%is_global
         syms(nid)%cdeferred = s0%cdeferred

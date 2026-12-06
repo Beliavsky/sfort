@@ -32,7 +32,8 @@ supported); the notes say what is missing.
 | `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. Only kinds 4 and 8 exist, so SELECTED_INT_KIND and SELECTED_REAL_KIND never return 1, 2, 10 or 16 as gfortran does |
 | ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ...); not COMPILER_VERSION or COMPILER_OPTIONS |
 | ISO_C_BINDING and C procedure bindings | F2003; descriptors F2018; C_F_POINTER LOWER F2023 | ❌ | A native module may use it inside, since gfortran compiles it |
-| IEEE_ARITHMETIC | F2003 | ❌ |  |
+| IEEE_ARITHMETIC | F2003; F2018 functions | 🟡 | IEEE_VALUE, IEEE_CLASS with the IEEE_CLASS_TYPE constants (including the F2018 SUBNORMAL names) and `==`/`/=`, IEEE_ROUND_TYPE constants, IEEE_IS_NAN, IEEE_IS_FINITE, IEEE_IS_NEGATIVE, IEEE_IS_NORMAL, IEEE_SIGNBIT, IEEE_UNORDERED, IEEE_COPY_SIGN, IEEE_NEXT_AFTER, IEEE_LOGB, IEEE_SCALB, IEEE_REM, IEEE_RINT, IEEE_FMA, IEEE_MAX_NUM, IEEE_MIN_NUM, IEEE_MAX_NUM_MAG, IEEE_MIN_NUM_MAG, the IEEE_QUIET_* and IEEE_SIGNALING_* comparisons, the IEEE_SUPPORT_* inquiries and IEEE_SELECTED_REAL_KIND, elemental, through ONLY and renames, with gfortran's results. Not the rounding and underflow modes (IEEE_GET/SET_ROUNDING_MODE, ...), IEEE_RINT's ROUND argument, or IEEE_INT and IEEE_REAL (which gfortran also lacks) |
+| IEEE_EXCEPTIONS and IEEE_FEATURES | F2003 | ❌ | Exception flags and halting are not recorded |
 
 ## Control flow
 
