@@ -91,16 +91,18 @@ contains
                 if (procs(pid)%dpointer(i)) then
                     pc = emit(OP_PNULLIFY, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 else if (procs(pid)%dalloc(i)) then
+                    ! (The boxes of an ALLOCATABLE array of structures go first.)
+                    if (box_dummy(pid, i)) pc = emit(OP_BOX_CLEAR, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                     pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 else if (procs(pid)%drank(i) == 0) then
                     pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
                 else if (procs(pid)%dopt(i)) then
                     ! Only a present OPTIONAL array can be made undefined.
                     jf = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
-                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(out_op(i), 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                     call patch_target(jf, prog%nc + 1)
                 else
-                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(out_op(i), 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 end if
             end if
         end do
@@ -150,6 +152,7 @@ contains
                     syms(j)%box_rank = dtypes(procs(pid)%odt(i))%leaves(k)%box_rank
                     syms(j)%box_ty = dtypes(procs(pid)%odt(i))%leaves(k)%ty
                     syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
+                    syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
                 end do
             else
                 ! An array of structures: its ALLOCATABLE array leaves are box numbers.
@@ -161,6 +164,7 @@ contains
                     syms(j)%box_rank = dtypes(procs(pid)%odt(i))%leaves(k)%rank
                     syms(j)%box_ty = dtypes(procs(pid)%odt(i))%leaves(k)%ty
                     syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
+                    syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
                 end do
             end if
         end do
@@ -182,11 +186,13 @@ contains
                 if (procs(pid)%dpointer(i)) then
                     pc = emit(OP_PNULLIFY, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 else if (procs(pid)%dalloc(i)) then
+                    ! (The boxes of an ALLOCATABLE array of structures go first.)
+                    if (box_dummy(pid, i)) pc = emit(OP_BOX_CLEAR, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                     pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 else if (procs(pid)%drank(i) == 0) then
                     pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(procs(pid)%dty(i)), 0, 0, at_line, at_col)
                 else
-                    pc = emit(OP_AUNDEF, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                    pc = emit(out_op(i), 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                 end if
             end do
         end do
@@ -290,6 +296,14 @@ contains
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
     contains
+        ! How INTENT(OUT) array dummy i becomes undefined: box numbers are
+        ! released (the components unallocated), other arrays undefined.
+        integer function out_op(i) result(op)
+            integer, intent(in) :: i
+            op = OP_AUNDEF
+            if (box_dummy(pid, i)) op = OP_BOX_CLEAR
+        end function out_op
+
         ! Dummy i: a local ALLOCATABLE array named as the dummy, assigned the
         ! actual argument's values (when present).
         logical function contig_dummy(nm) result(yes)

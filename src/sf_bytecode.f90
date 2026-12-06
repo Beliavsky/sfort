@@ -118,8 +118,9 @@ module sf_bytecode
         ! boxes, the ALLOCATABLE array components of the elements of arrays of
         ! structures: array a holds box numbers (0 for unallocated); window
         ! d is bound to the box of element ib(b) + 1 of a, and written back
-        ! to it if changed; a deep copy of the boxes of array a into array d
-        OP_BOX_BIND = 275, OP_BOX_UNBIND = 276, OP_BOX_COPY = 277, &
+        ! to it if changed; a deep copy of the boxes of array a into array d;
+        ! every box of array a released (all unallocated, as for INTENT(OUT))
+        OP_BOX_BIND = 275, OP_BOX_UNBIND = 276, OP_BOX_COPY = 277, OP_BOX_CLEAR = 278, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

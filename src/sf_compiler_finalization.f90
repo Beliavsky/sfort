@@ -472,6 +472,27 @@ contains
         end do
     end function final_out
 
+    ! Whether dummy i (a leaf) of pid holds box numbers: an ALLOCATABLE
+    ! component of each element of an array of structures (or of an array
+    ! component of a structure).
+    module logical function box_dummy(pid, i) result(yes)
+        integer, intent(in) :: pid, i
+        integer :: j, k
+        type(leaf_t) :: lf
+        yes = .false.
+        do j = 1, procs(pid)%ono
+            if (procs(pid)%odt(j) == 0) cycle
+            if (i < procs(pid)%ofirst(j) .or. i >= procs(pid)%ofirst(j) + dtypes(procs(pid)%odt(j))%nleaf) cycle
+            k = i - procs(pid)%ofirst(j) + 1
+            lf = dtypes(procs(pid)%odt(j))%leaves(k)
+            if (procs(pid)%orank(j) == 0) then
+                yes = lf%ragged
+            else
+                yes = lf%alloc .and. lf%ptr_dt == 0
+            end if
+        end do
+    end function box_dummy
+
     ! Whether call statement s has an array argument.
     module logical function has_array_arg(s) result(yes)
         integer, intent(in) :: s
@@ -1474,7 +1495,6 @@ contains
                     call error('array component "'//cname//'" of '//dt_name(cdt)//', which has POINTER or '// &
                                'nested ALLOCATABLE components, is not supported yet')
                 r = lf%rank
-                if (lf%alloc_scalar .and. crank > 0) call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
                 if (lf%alloc .and. crank > 0) then
                     ! Each element of the array component has its own array.
                     lf%ragged = .true.
@@ -1781,9 +1801,9 @@ contains
             syms(id)%box_rank = lf%box_rank
             syms(id)%box_ty = lf%ty
             syms(id)%box_clen = lf%clen
+            syms(id)%box_scalar = lf%alloc_scalar
             return
         end if
-        if (lf%alloc_scalar .and. r > 0) call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
         if (lf%alloc .and. r > 0 .and. lf%ptr_dt == 0) then
             ! An ALLOCATABLE array of each element: box numbers, 0 (none) at first.
             arr = new_array(full, r)
@@ -1809,6 +1829,7 @@ contains
             syms(id)%box_rank = lf%rank
             syms(id)%box_ty = lf%ty
             syms(id)%box_clen = lf%clen
+            syms(id)%box_scalar = lf%alloc_scalar
             return
         end if
         if (lf%alloc .and. r > 0) &

@@ -701,8 +701,15 @@ with an ALLOCATABLE scalar result keeps it as such an array
 so callers are unchanged. An ALLOCATABLE scalar component is a leaf of the
 same kind (`leaf%alloc_scalar`), so structure assignment copies it with
 `OP_ASSIGN_ALLOC` and a constructor allocates it (`assign_leaf`). In an
-array of structures its leaf would be a box per element, which is not
-supported yet. Deferred-length CHARACTER scalars stay CHARACTER
+array of structures its leaf holds box numbers, as for an ALLOCATABLE array
+component, with boxes of rank 1 (`sym%box_scalar`); the window on an
+element's box is itself an ALLOCATABLE scalar, so `deref` applies to it.
+`OP_AMOVE` keeps a window's box number, so MOVE_ALLOC into or out of an
+element's component writes back when the window is unbound (MOVE_ALLOC,
+flagged in field b, also takes the storage from the source's box, which
+an argument passed with `OP_AMOVE` only borrows). An INTENT(OUT) array of
+structures releases every box of each such leaf (`OP_BOX_CLEAR`).
+Deferred-length CHARACTER scalars stay CHARACTER
 slots whose "unallocated" is "undefined"; a typed ALLOCATE gives one blanks
 of the length, and gives a deferred-length array its element length
 (`OP_ACLEN`).

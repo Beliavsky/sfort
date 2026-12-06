@@ -64,6 +64,8 @@ module sf_compiler
         ! the structures), each box an array of box_rank, box_ty, box_clen.
         logical :: ragged = .false.
         integer :: box_rank = 0, box_ty = 0, box_clen = -1
+        ! (Each box an ALLOCATABLE scalar component: one element, rank 1.)
+        logical :: box_scalar = .false.
         ! A window (on the box of one element, which win_idx, a reference to
         ! that element of ragged array win_h, gives); bound for each
         ! statement that uses it.
@@ -1527,6 +1529,10 @@ module sf_compiler
         module logical function final_out(pid, i) result(yes)
             integer, intent(in) :: pid, i
         end function final_out
+
+        module logical function box_dummy(pid, i) result(yes)
+            integer, intent(in) :: pid, i
+        end function box_dummy
 
         module logical function has_array_arg(s) result(yes)
             integer, intent(in) :: s

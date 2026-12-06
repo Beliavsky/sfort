@@ -177,6 +177,9 @@ contains
             end if
         end do
         w = new_window(syms(sid)%name, nb, syms(sid)%box_ty, syms(sid)%box_clen, syms(sid)%arr, idx)
+        ! (A window on an ALLOCATABLE scalar component is one too.)
+        syms(w)%alloc_scalar = syms(sid)%box_scalar
+        prog%arrays(syms(w)%arr)%is_scalar = syms(sid)%box_scalar
         if (whole) then
             r = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
             nodes(r)%name = syms(w)%name
@@ -253,6 +256,8 @@ contains
             syms(w)%is_alloc = .true.
             syms(w)%win_h = syms(k)%arr
             syms(w)%win_idx = idx
+            syms(w)%alloc_scalar = syms(k)%box_scalar
+            prog%arrays(arr)%is_scalar = syms(k)%box_scalar
             if (.not. canonicalizing) call bind_window(w)
         end do
         whole = .true.
@@ -454,7 +459,18 @@ contains
             nodes(n)%kind == N_DEALLOCATE .or. (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'associated') .or. &
             (nodes(n)%kind == N_CALL .and. nodes(n)%name == 'allocated') .or. &
             (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%name == 'move_alloc')) then
-            ! The pointers themselves, not their targets.
+            ! The pointers themselves, not their targets (but SOURCE=, MOLD=
+            ! and the like of ALLOCATE are values).
+            if (nodes(n)%kind == N_ALLOCATE .or. nodes(n)%kind == N_DEALLOCATE) then
+                do i = 1, nkids(n)
+                    k = kid(n, i)
+                    if (nodes(k)%kind /= N_KWARG) cycle
+                    if (nodes(k)%name /= 'source' .and. nodes(k)%name /= 'mold') cycle
+                    call canon_tree(nodes(k)%a)
+                    r = canon_leaf(nodes(k)%a)
+                    nodes(k)%a = r
+                end do
+            end if
             keep_pointers = .true.
             call canon_fields(n)
             keep_pointers = .false.
@@ -1174,8 +1190,10 @@ contains
             call add_kid(al, k)
             call gen_allocate(al)
         else if (nkids(cons) == nplain .and. all_plain()) then
-            k = syms(lookup(syms(id)%name//'%'//dtypes(dt)%leaves(1)%path))%arr
-            n = prog%arrays(k)%ext(dtypes(dt)%leaves(1)%rank + 1)
+            ! (The structures' dimension is the last; box numbers have no others.)
+            j = lookup(syms(id)%name//'%'//dtypes(dt)%leaves(1)%path)
+            k = syms(j)%arr
+            n = prog%arrays(k)%ext(syms(j)%rank)
             if (prog%arrays(k)%is_static .and. n /= nplain) &
                 call error('the array constructor has '//int_str(int(nplain, i8))//' elements, but "'// &
                            syms(id)%name//'" has '//int_str(n))
@@ -2400,7 +2418,7 @@ contains
             (syms(ids(1))%alloc_scalar .neqv. syms(ids(2))%alloc_scalar)) &
             call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
         call locate(s)
-        pc = emit(OP_AMOVE, syms(ids(2))%arr, syms(ids(1))%arr, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_AMOVE, syms(ids(2))%arr, syms(ids(1))%arr, 1, 0, 0, at_line, at_col)
         ! STAT= and ERRMSG= (F2018): MOVE_ALLOC cannot fail here, so STAT is 0
         ! and ERRMSG is unchanged.
         if (actual(4) /= 0) then

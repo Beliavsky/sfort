@@ -477,6 +477,8 @@ contains
                 call box_unbind(d, a, ib(b) + 1)
             case (OP_BOX_COPY)
                 call box_copy(d, a)
+            case (OP_BOX_CLEAR)
+                call box_clear(a)
             case (OP_RMODEL)
                 select case (c)
                 case (MD_EXPONENT)
@@ -576,7 +578,7 @@ contains
             case (OP_FRAME_RESTORE)
                 call frame_restore(a)
             case (OP_AMOVE)
-                call amove(d, a)
+                call amove(d, a, b /= 0)
             case (OP_BIND_AT)
                 call bind_at(d, a, b)
             case (OP_UNBIND_AT)
@@ -1999,8 +2001,9 @@ contains
             b = box_new()
             arrs(a)%iv(i) = b
             if (arrs(a)%tracked) call mark_defined(a, i)
-        else if (arrs(d)%owner) then
-            ! New storage: the box's old storage goes.
+        else if (arrs(d)%owner .and. boxes(b)%owner) then
+            ! New storage: the box's old storage goes (unless it was moved
+            ! out of the box, by MOVE_ALLOC or to an ALLOCATABLE dummy).
             call storage_free(boxes(b))
         end if
         call share(boxes(b), arrs(d))
@@ -2026,6 +2029,18 @@ contains
             if (arrs(a)%iv(i) /= 0) arrs(d)%iv(i) = box_clone(int(arrs(a)%iv(i)))
         end do
     end subroutine box_copy
+
+    ! Every box of array a released: each element's component unallocated.
+    subroutine box_clear(a)
+        integer, intent(in) :: a
+        integer(i8) :: i
+        if (.not. arrs(a)%alloc) return
+        do i = 1, arrs(a)%n
+            if (arrs(a)%iv(i) /= 0) call box_release(int(arrs(a)%iv(i)))
+            arrs(a)%iv(i) = 0
+            if (arrs(a)%tracked) call mark_defined(a, i)
+        end do
+    end subroutine box_clear
 
     integer function box_clone(b) result(c)
         integer, intent(in) :: b
@@ -3934,11 +3949,29 @@ contains
 
     ! Array entry d takes over entry a (storage, bounds and defined flags);
     ! a becomes empty.
-    subroutine amove(d, a)
+    ! A window (on the box of an element of an array of structures) keeps
+    ! its box and version, so that unbinding it writes the result back. For
+    ! MOVE_ALLOC (take), storage taken from a window's box is no longer the
+    ! box's to free; an argument passed this way comes back, or is only lent.
+    subroutine amove(d, a, take)
         integer, intent(in) :: d, a
+        logical, intent(in) :: take
+        integer :: dbox, dver, abox, aver
+        dbox = arrs(d)%box
+        dver = arrs(d)%ver
+        abox = arrs(a)%box
+        aver = arrs(a)%ver
         if (arrs(d)%alloc) call arr_free(d)
+        if (take .and. abox /= 0 .and. arrs(a)%alloc .and. .not. arrs(a)%owner) then
+            boxes(abox)%owner = .false.
+            arrs(a)%owner = .true.
+        end if
         arrs(d) = arrs(a)
+        arrs(d)%box = dbox
+        arrs(d)%ver = dver
         call reset_entry(a)
+        arrs(a)%box = abox
+        arrs(a)%ver = aver
     end subroutine amove
 
     ! An IOMSG= variable gets a message, fitted to its length (as in gfortran,

@@ -485,8 +485,9 @@ Limits:
   function results: ALLOCATE (STAT=, SOURCE=, MOLD=, ERRMSG=), DEALLOCATE,
   ALLOCATED, MOVE_ALLOC and assignment, which allocates. Using one that is
   not allocated is a run-time error that says so. They may also be
-  components (`integer, allocatable :: age` in a type), in structures
-  that are not elements of arrays: constructors allocate them (or leave them
+  components (`integer, allocatable :: age` in a type), also in arrays of
+  structures (`list(i)%age`, one element at a time, as for ALLOCATABLE
+  array components): constructors allocate them (or leave them
   unallocated when given an unallocated variable, as the standard says,
   where gfortran and ifx crash), and structure assignment copies them.
 - Typed ALLOCATE with an intrinsic type: `allocate (character(len=n) :: s)`

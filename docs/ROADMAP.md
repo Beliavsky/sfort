@@ -174,8 +174,8 @@ To do:
 
 - ALLOCATABLE scalars of intrinsic type (variables, dummies, results);
   typed ALLOCATE with intrinsic types; MOLD= and ERRMSG=; MOVE_ALLOC with
-  STAT= and ERRMSG=; ALLOCATABLE scalar components of intrinsic type. Next:
-  those components in arrays of structures, and MOLD= for derived types.
+  STAT= and ERRMSG=; ALLOCATABLE scalar components of intrinsic type, also
+  in arrays of structures. Next: MOLD= for derived types.
 
 - IEEE_ARITHMETIC: values, classes, inquiries and the functions of REAL
   arguments (F2003 and F2018). Still to come: IEEE_GET/SET_ROUNDING_MODE and

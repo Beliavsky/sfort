@@ -868,6 +868,7 @@ contains
         syms(nid)%pslot = s0%pslot
         syms(nid)%ragged = s0%ragged
         syms(nid)%box_rank = s0%box_rank
+        syms(nid)%box_scalar = s0%box_scalar
         syms(nid)%box_ty = s0%box_ty
         syms(nid)%box_clen = s0%box_clen
         ! A structure variable brings its components, under the local name,
@@ -1940,8 +1941,6 @@ contains
                         nlo(1:nrank(k), k) = dtypes(dt)%leaves(m)%lo(dtypes(dt)%leaves(m)%box_rank + 1:r)
                         cycle
                     end if
-                    if (dtypes(dt)%leaves(m)%alloc_scalar .and. procs(pid)%drank(j) > 0) &
-                        call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
                     if (dtypes(dt)%leaves(m)%alloc .and. procs(pid)%drank(j) > 0 .and. &
                         dtypes(dt)%leaves(m)%ptr_dt == 0) then
                         ! An ALLOCATABLE array of each element: box numbers.
