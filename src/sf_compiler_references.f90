@@ -435,6 +435,9 @@ contains
         integer :: i, k, r, comp
         if (n == 0) return
         call ieee_resolve(n)
+        if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) call check_simple_ref(n)
+        ! Multiple subscripts (F2023): as ordinary ones.
+        if (nodes(n)%kind == N_CALL) call expand_multi(n)
         ! A structure constructor of a parameterized type: of its instance.
         if (nodes(n)%kind == N_CALL) call resolve_pdt_decl(n)
         ! A reference into a heap of objects is already canonical: its last
@@ -463,6 +466,12 @@ contains
             (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%name == 'move_alloc')) then
             ! The pointers themselves, not their targets (but SOURCE=, MOLD=
             ! and the like of ALLOCATE are values).
+            if (nodes(n)%kind == N_ALLOCATE) then
+                ! Array bounds (F2023): allocate (a(lo:hi)).
+                do i = 1, nkids(n)
+                    if (nodes(kid(n, i))%kind == N_CALL) call expand_bounds(kid(n, i))
+                end do
+            end if
             if (nodes(n)%kind == N_ALLOCATE .or. nodes(n)%kind == N_DEALLOCATE) then
                 do i = 1, nkids(n)
                     k = kid(n, i)
@@ -2205,12 +2214,36 @@ contains
         if (cur_proc > 0) in_pure = procs(cur_proc)%pure
     end function in_pure
 
+    module logical function in_simple()
+        in_simple = .false.
+        if (cur_proc > 0) in_simple = procs(cur_proc)%simple
+    end function in_simple
+
+    ! In a SIMPLE procedure (F2023), name node n may not be a variable of
+    ! its host or of a module (named constants are fine).
+    module subroutine check_simple_ref(n)
+        integer, intent(in) :: n
+        integer :: id
+        if (.not. in_simple()) return
+        if (len(nodes(n)%name) == 0) return
+        if (nodes(n)%name(1:1) == '$') return
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (syms(id)%proc > 0 .or. syms(id)%is_type .or. syms(id)%is_param) return
+        if (syms(id)%is_global .or. (procs(cur_proc)%host >= 0 .and. syms(id)%scope /= procs(cur_proc)%body_scope &
+                                     .and. syms(id)%scope < procs(cur_proc)%body_scope)) &
+            call error_at(n, unit_name()//' cannot use "'//syms(id)%name//'", a variable of its host or a module')
+    end subroutine check_simple_ref
+
     module function unit_name() result(s)
         character(:), allocatable :: s
+        character(:), allocatable :: kw
+        kw = 'pure'
+        if (procs(cur_proc)%simple) kw = 'simple'
         if (procs(cur_proc)%is_sub) then
-            s = 'pure subroutine "'//procs(cur_proc)%name//'"'
+            s = kw//' subroutine "'//procs(cur_proc)%name//'"'
         else
-            s = 'pure function "'//procs(cur_proc)%name//'"'
+            s = kw//' function "'//procs(cur_proc)%name//'"'
         end if
     end function unit_name
 
@@ -2234,6 +2267,8 @@ contains
         sname = procs(pid)%name
         if (in_pure() .and. .not. procs(pid)%pure) &
             call error('"'//sname//'" is not pure, so '//unit_name()//' cannot call it')
+        if (in_simple() .and. .not. procs(pid)%simple) &
+            call error('"'//sname//'" is not simple, so '//unit_name()//' cannot call it')
         if (concurrent_depth > 0 .and. .not. procs(pid)%pure) &
             call error('"'//sname//'" is not pure, so a DO CONCURRENT construct cannot call it')
         call check_external_interface(s, pid)

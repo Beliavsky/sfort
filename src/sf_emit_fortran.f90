@@ -966,6 +966,19 @@ contains
     end function shape_text
 
     ! The kids of n (arguments, objects, specifiers), separated by commas.
+    ! Element p of the rank-1 array v of a multiple subscript: an item of
+    ! an array constructor, or v(lbound(v, 1) + p - 1).
+    recursive function part_text(v, p) result(s)
+        integer, intent(in) :: v, p
+        character(:), allocatable :: s
+        if (nodes(v)%kind == N_ARRAY_CONS) then
+            s = expr_text(kid(v, p))
+        else
+            s = expr_text(v)
+            s = s//'(lbound('//s//', 1) + '//int_str(int(p - 1, i8))//')'
+        end if
+    end function part_text
+
     recursive function list_text(n) result(s)
         integer, intent(in) :: n
         character(:), allocatable :: s
@@ -1109,7 +1122,7 @@ contains
         integer, intent(in) :: e
         character(:), allocatable :: s
         character(:), allocatable :: nm, args
-        integer :: p
+        integer :: p, x
         s = ''
         if (e == 0) return
         select case (nodes(e)%kind)
@@ -1122,6 +1135,14 @@ contains
             s = quoted(nodes(e)%name)
         case (N_BOZ)
             s = nodes(e)%name(1:1)//"'"//nodes(e)%name(2:)//"'"
+            if (ann(e)%boz_wrap) then
+                ! (Where F2023 gives it the type of its target.)
+                if (ann(e)%ty == TT_INT) then
+                    s = 'int('//s//', '//int_str(int(ann(e)%kind, i8))//')'
+                else
+                    s = 'real('//s//', '//int_str(int(ann(e)%kind, i8))//')'
+                end if
+            end if
         case (N_CPLX)
             s = '('//expr_text(nodes(e)%a)//', '//expr_text(nodes(e)%b)//')'
         case (N_NAME)
@@ -1177,6 +1198,21 @@ contains
             end if
         case (N_KWARG)
             s = nodes(e)%name//'='//expr_text(nodes(e)%a)
+        case (N_MULTI)
+            ! @v (F2023): v's elements as subscripts, one by one.
+            s = ''
+            do p = 1, int(ann(e)%pval)
+                if (p > 1) s = s//', '
+                x = nodes(e)%a
+                if (nodes(x)%kind == N_RANGE) then
+                    if (nodes(x)%a /= 0) s = s//part_text(nodes(x)%a, p)
+                    s = s//':'
+                    if (nodes(x)%b /= 0) s = s//part_text(nodes(x)%b, p)
+                    if (nodes(x)%c /= 0) s = s//':'//part_text(nodes(x)%c, p)
+                else
+                    s = s//part_text(x, p)
+                end if
+            end do
         case (N_RANGE)
             if (nodes(e)%a /= 0) s = expr_text(nodes(e)%a)
             s = s//':'

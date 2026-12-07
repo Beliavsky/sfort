@@ -723,6 +723,15 @@ argument out: `call bump((a < 0 ? x : y), (a < 0 ? 5.0 : .nil.))`. gfortran
 17 supports only the scalar expressions, and crashes on some of those;
 `sfort --compile` writes them all as IF constructs.
 
+Other Fortran 2023 features, which gfortran 17 lacks: BOZ constants assigned
+to (or initializing) INTEGER and REAL entities and in typed array
+constructors; TYPEOF and CLASSOF declarations; the RANK clause
+(`real, rank(2), allocatable :: a`); array bounds given as arrays
+(`real :: a([1,1]:[2,3])`, `allocate (b(lo:hi))`); multiple subscripts
+(`a(@v)`, `a(@lo:hi)`); SIMPLE procedures; and the AT, LZ, LZS and LZP
+edit descriptors. Their expected outputs were checked with rfortran or ifx
+where those have the feature.
+
 Fortran 2023's other intrinsics: the degree and half-revolution
 trigonometric functions (`sind`, `acosd`, `atan2d`, `sinpi`, `atan2pi`, ...;
 constant arguments are folded correctly rounded, as gfortran folds them),

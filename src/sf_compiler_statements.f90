@@ -6,12 +6,84 @@ submodule (sf_compiler) sf_compiler_statements
 contains
 
     ! ------------------------------------------------------------ declarations
+    ! TYPEOF(x) or CLASSOF(x) (F2023) that the parser left (x declared
+    ! elsewhere, as by USE): declaration d gets x's type from its symbol, a
+    ! CHARACTER one the length LEN(x) (or deferred, if x's is).
+    module subroutine typeof_from_symbol(d)
+        integer, intent(in) :: d
+        integer :: id, ty, k
+        character(:), allocatable :: x
+        logical :: classof
+        if (nodes(d)%op /= BASE_TYPEOF) return
+        x = nodes(d)%name
+        classof = iand(nodes(d)%ival, int(DECL_CLASS, i8)) /= 0
+        id = lookup(x)
+        if (id == 0) call error_at(d, '"'//x//'" must be declared before TYPEOF('//x//') or CLASSOF('//x//')')
+        if (syms(id)%proc > 0 .or. syms(id)%is_type) &
+            call error_at(d, 'TYPEOF and CLASSOF need a variable or named constant, and "'//x//'" is not')
+        ty = syms(id)%ty
+        if (classof .and. ty /= TY_DT) &
+            call error_at(d, 'CLASSOF needs an object of derived type, and "'//x//'" is not')
+        if (ty == TY_DT) then
+            if (syms(id)%is_any) call error_at(d, 'TYPEOF cannot name the unlimited polymorphic "'//x//'"')
+            nodes(d)%op = BASE_DERIVED
+            nodes(d)%name = dtypes(syms(id)%dt)%name
+            return
+        end if
+        if (ty == TY_STR) then
+            nodes(d)%op = BASE_CHARACTER
+            if (syms(id)%cdeferred .or. (syms(id)%rank > 0 .and. syms(id)%is_alloc)) then
+                nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_COLON, i8))
+            else if (.not. is_dummy_or_result(x) .and. known_len() >= 0) then
+                k = new_node(N_INT, nodes(d)%line, nodes(d)%col)
+                nodes(k)%name = int_str(int(known_len(), i8))
+                nodes(d)%c = k
+            else
+                k = new_node(N_CALL, nodes(d)%line, nodes(d)%col)
+                nodes(k)%name = 'len'
+                call add_kid(k, name_node_of(id))
+                nodes(d)%c = k
+            end if
+            return
+        end if
+        if (ty == TY_L) then
+            nodes(d)%op = BASE_LOGICAL
+        else if (is_complex(ty)) then
+            nodes(d)%op = BASE_COMPLEX
+        else if (is_real(ty)) then
+            nodes(d)%op = BASE_REAL
+        else if (is_int(ty)) then
+            nodes(d)%op = BASE_INTEGER
+        else
+            call error_at(d, 'TYPEOF('//x//') is not supported yet for its type')
+        end if
+        k = new_node(N_INT, nodes(d)%line, nodes(d)%col)
+        nodes(k)%name = int_str(int(kind_of(ty), i8))
+        nodes(d)%a = k
+    contains
+        ! A fixed CHARACTER length of x, or -1.
+        integer function known_len() result(n)
+            n = -1
+            if (syms(id)%rank > 0) then
+                if (syms(id)%arr > 0) n = prog%arrays(syms(id)%arr)%clen
+            else if (syms(id)%slot > 0) then
+                if (allocated(prog%cinit(syms(id)%slot)%s)) n = len(prog%cinit(syms(id)%slot)%s)
+            end if
+        end function known_len
+    end subroutine typeof_from_symbol
+
     module subroutine declare(s)
         integer, intent(in) :: s
         logical :: keep
         integer :: base, k, ty, i, e, id, slot, shape, pc, enum_ty
         logical :: is_param, is_alloc
         character(:), allocatable :: name
+        call typeof_from_symbol(s)
+        ! Array bounds (F2023): a(lo:hi), lo and hi rank-1 arrays.
+        if (nodes(s)%b /= 0) call expand_bounds(nodes(s)%b)
+        do i = 1, nkids(s)
+            if (nodes(kid(s, i))%b /= 0) call expand_bounds(nodes(kid(s, i))%b)
+        end do
         if (iand(int(nodes(s)%ival), DECL_KIND + DECL_LEN) /= 0) &
             call error_at(s, 'KIND and LEN are only for the type parameters of a parameterized derived type')
         enum_ty = 0
@@ -450,7 +522,7 @@ contains
         const_mode = .true.
         prog%arrays(arr)%has_init = .true.
         if (implied) prog%arrays(arr)%is_allocatable = .true.
-        call assign_whole_array(arr, ty, r, implied, rhs, name)
+        call assign_whole_array(arr, ty, r, implied, boz_as(rhs, ty), name)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
         call vm_run(saved + 1, .true.)
         n = arrs(arr)%n
@@ -493,7 +565,7 @@ contains
         const_mode = .true.
         call locate(n)
         if (rank_of(n) > 0) call error_at(n, 'an array cannot initialize the scalar "'//name//'"')
-        v = gen_expr(n)
+        v = gen_expr(boz_as(n, ty))
         if ((ty == TY_STR) .neqv. (v%ty == TY_STR)) &
             call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
         if (ty == TY_L .neqv. v%ty == TY_L) &
@@ -664,8 +736,13 @@ contains
                     call gen_sub_call(s, syms(id)%proc)
                 end if
             else
-                if (in_pure() .and. nodes(s)%name /= 'move_alloc') &
+                ! (MOVE_ALLOC, MVBITS, SPLIT and TOKENIZE are simple, so pure.)
+                if (in_pure() .and. .not. any(nodes(s)%name == ['move_alloc', 'split     ', 'tokenize  ', &
+                                                               'mvbits    '])) then
+                    if (in_simple()) &
+                        call error('"'//nodes(s)%name//'" is not simple, so '//unit_name()//' cannot call it')
                     call error('"'//nodes(s)%name//'" is not pure, so '//unit_name()//' cannot call it')
+                end if
                 if (concurrent_depth > 0 .and. nodes(s)%name /= 'move_alloc' .and. nodes(s)%name /= 'mvbits') &
                     call error('"'//nodes(s)%name//'" is not pure, so a DO CONCURRENT construct cannot call it')
                 call gen_call_stmt(s)

@@ -595,6 +595,29 @@ conditional expression of an assignment, CALL or PRINT before its statement
 into a temporary, since gfortran 17 lacks those of arrays and miscompiles
 some others.
 
+## Fortran 2023 syntax
+
+- BOZ constants where F2023 gives them a type (an assignment's value, an
+  initializer, an item of a typed array constructor) become INT(z'..', KIND=k)
+  or REAL (`boz_as`); the typing pass marks them (`ann%boz_wrap`) so that the
+  backend writes the same.
+- A multiple subscript, `@v` or `@lo:hi:st`, is an N_MULTI node; `canon_tree`
+  expands it (`expand_multi`) into ordinary subscripts: the items of a
+  constructor, `v(lbound(v,1)+i-1)` for a variable, or `$elem(e, i)` (element
+  i of an array value) for another expression. Array bounds given as arrays,
+  in declarations and ALLOCATE, become multiple subscripts first
+  (`expand_bounds`).
+- TYPEOF(x) and CLASSOF(x) parse as BASE_TYPEOF; after parsing,
+  `resolve_typeofs` copies the type spec of x's declaration in the unit or a
+  host, and the compiler builds the rest from x's symbol
+  (`typeof_from_symbol`). The RANK clause becomes a shape of colons in the
+  parser (a named constant for the rank is found by the same pass).
+- SIMPLE sets FN_PURE and FN_SIMPLE; `check_simple_ref` (in `canon_tree`)
+  rejects host and module variables, and calls must be to simple procedures.
+- AT and the LZ modes are handled in sf_format: AT trims the value; LZS and
+  LZP adjust the zero before the decimal symbol of the host's F, E, D or G
+  text (`leading_zero`).
+
 ## Fortran 2023 intrinsics
 
 The degree and half-revolution functions are OP_RFUNC codes (and OP_RATAN2D

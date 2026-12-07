@@ -2,6 +2,8 @@
 ! Part of the compiler (see sf_compiler.f90): references expressions.
 submodule (sf_compiler) sf_compiler_references_expressions
     implicit none
+    ! (While array bounds, not subscripts, are expanded: for messages.)
+    logical :: bounds_context = .false.
 
 contains
 
@@ -750,6 +752,260 @@ contains
     end subroutine gen_read
 
     ! A unit or similar value that is a constant: a literal or a named constant.
+    ! A BOZ literal constant n where F2023 allows one, given a type: the
+    ! expression of an intrinsic assignment, the initialization of an INTEGER
+    ! or REAL entity, an item of an INTEGER or REAL array constructor. Its
+    ! value is INT(n, KIND=k) or REAL(n, KIND=k) for that type, so this
+    ! gives that call (or n itself, for another type, whose error then
+    ! says where a BOZ constant may be).
+    ! Multiple subscripts (F2023) of array reference n, a(1, @v) or a(@lo:hi),
+    ! as ordinary subscripts: @v stands for v(1), ..., v(k), k its size, or
+    ! the items of an array constructor. With one @, k is the rank left by
+    ! the other subscripts; with more, each needs a size known here. An
+    ! expression other than a variable gives $elem(e, i) (element i, 0-based
+    ! from the first): it is evaluated for each subscript.
+    module recursive subroutine expand_multi(n)
+        integer, intent(in) :: n
+        integer :: i, j, id, nmulti, nother, rank, total, k, m, x, q
+        integer, allocatable :: newkids(:), sizes(:)
+        logical :: any_multi
+        any_multi = .false.
+        do i = 1, nkids(n)
+            if (nodes(kid(n, i))%kind == N_MULTI) any_multi = .true.
+        end do
+        if (.not. any_multi) return
+        if (nodes(n)%kind == N_SHAPE) then
+            ! (Array bounds of a declaration: each size must be known.)
+            rank = -1
+        else
+            id = lookup(nodes(n)%name)
+            if (id == 0) call error_at(n, '"'//nodes(n)%name//'" is not an array, so it cannot have a multiple '// &
+                                       'subscript (@)')
+            rank = syms(id)%rank
+            if (rank == 0 .or. syms(id)%proc > 0) &
+                call error_at(n, '"'//nodes(n)%name//'" is not an array, so it cannot have a multiple '// &
+                              'subscript (@)')
+        end if
+        nmulti = 0
+        nother = 0
+        allocate (sizes(nkids(n)))
+        sizes = 0
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind /= N_MULTI) then
+                nother = nother + 1
+                cycle
+            end if
+            nmulti = nmulti + 1
+            sizes(i) = known_size(k)
+        end do
+        if (rank < 0) then
+            do i = 1, nkids(n)
+                if (nodes(kid(n, i))%kind == N_MULTI .and. sizes(i) < 0) &
+                    call error_at(kid(n, i), 'array bounds of a declaration need a size known at compile time '// &
+                                  '(an array constructor or an explicit-shape array)')
+            end do
+            rank = nother + sum(max(sizes, 0))
+        else if (nmulti == 1) then
+            do i = 1, nkids(n)
+                if (nodes(kid(n, i))%kind == N_MULTI) then
+                    if (sizes(i) >= 0 .and. sizes(i) /= rank - nother) then
+                        if (bounds_context) call error_at(kid(n, i), 'the array bounds give '// &
+                                                          int_str(int(sizes(i), i8))//' dimensions where "'// &
+                                                          nodes(n)%name//'" has '//int_str(int(rank - nother, i8)))
+                        call error_at(kid(n, i), 'the multiple subscript gives '//int_str(int(sizes(i), i8))// &
+                                      ' subscripts where "'//nodes(n)%name//'" needs '// &
+                                      int_str(int(rank - nother, i8)))
+                    end if
+                    sizes(i) = rank - nother
+                end if
+            end do
+        else
+            do i = 1, nkids(n)
+                if (nodes(kid(n, i))%kind == N_MULTI .and. sizes(i) < 0) &
+                    call error_at(kid(n, i), 'with more than one multiple subscript, each needs a size known '// &
+                                  'at compile time (an array constructor or an explicit-shape array)')
+            end do
+        end if
+        total = nother + sum(max(sizes, 0))
+        if (total /= rank) call error_at(n, '"'//nodes(n)%name//'" has rank '//int_str(int(rank, i8))// &
+                                         ', but its subscripts give '//int_str(int(total, i8)))
+        allocate (newkids(total))
+        m = 0
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind /= N_MULTI) then
+                m = m + 1
+                newkids(m) = k
+                cycle
+            end if
+            x = nodes(k)%a
+            do j = 1, sizes(i)
+                m = m + 1
+                if (nodes(x)%kind == N_RANGE) then
+                    q = new_node(N_RANGE, nodes(x)%line, nodes(x)%col)
+                    if (nodes(x)%a /= 0) nodes(q)%a = part(nodes(x)%a, j)
+                    if (nodes(x)%b /= 0) nodes(q)%b = part(nodes(x)%b, j)
+                    if (nodes(x)%c /= 0) nodes(q)%c = part(nodes(x)%c, j)
+                    newkids(m) = q
+                else
+                    newkids(m) = part(x, j)
+                end if
+            end do
+        end do
+        nodes(n)%kids = newkids
+        nodes(n)%nk = total
+    contains
+        ! The size of a multiple subscript's arrays, if known here (else -1).
+        integer function known_size(mk) result(sz)
+            integer, intent(in) :: mk
+            integer :: e
+            e = nodes(mk)%a
+            if (nodes(e)%kind == N_RANGE) then
+                sz = -1
+                if (nodes(e)%a /= 0) sz = max(sz, size_of(nodes(e)%a))
+                if (nodes(e)%b /= 0) sz = max(sz, size_of(nodes(e)%b))
+                if (nodes(e)%c /= 0) sz = max(sz, size_of(nodes(e)%c))
+            else
+                sz = size_of(e)
+            end if
+        end function known_size
+
+        integer function size_of(e) result(sz)
+            integer, intent(in) :: e
+            integer :: vid, q2
+            sz = -1
+            if (nodes(e)%kind == N_ARRAY_CONS) then
+                do q2 = 1, nkids(e)
+                    if (nodes(kid(e, q2))%kind == N_IMPLIED_DO) return
+                end do
+                sz = nkids(e)
+            else if (nodes(e)%kind == N_NAME) then
+                vid = lookup(nodes(e)%name)
+                if (vid == 0) return
+                if (syms(vid)%rank /= 1 .or. syms(vid)%arr == 0) return
+                if (syms(vid)%is_alloc .or. syms(vid)%is_pointer .or. syms(vid)%assumed_shape) return
+                if (prog%arrays(syms(vid)%arr)%ext(1) > 0) sz = int(prog%arrays(syms(vid)%arr)%ext(1))
+            end if
+        end function size_of
+
+        ! Subscript jj of the rank-1 INTEGER array expression e (a scalar:
+        ! itself, for each).
+        integer function part(e, jj) result(r)
+            integer, intent(in) :: e, jj
+            integer :: ix, vid, sm
+            if (nodes(e)%kind == N_INT) then
+                r = e
+                return
+            end if
+            if (nodes(e)%kind == N_ARRAY_CONS .and. size_of(e) >= jj .and. nodes(e)%op == 0) then
+                r = kid(e, jj)
+                return
+            end if
+            if (nodes(e)%kind == N_NAME) then
+                vid = lookup(nodes(e)%name)
+                if (vid > 0) then
+                    if (syms(vid)%rank /= 1) call error_at(e, 'a multiple subscript must be an INTEGER array '// &
+                                                           'of rank 1')
+                    ! v(lbound(v, 1) + jj - 1)
+                    r = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+                    nodes(r)%name = nodes(e)%name
+                    ix = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+                    nodes(ix)%name = 'lbound'
+                    call add_kid(ix, e)
+                    call add_kid(ix, int_node(1))
+                    sm = new_node(N_BINARY, nodes(e)%line, nodes(e)%col)
+                    nodes(sm)%op = OP_ADD
+                    nodes(sm)%a = ix
+                    nodes(sm)%b = int_node(jj - 1)
+                    call add_kid(r, sm)
+                    return
+                end if
+            end if
+            if (rank_of(e) /= 1) call error_at(e, 'a multiple subscript must be an INTEGER array of rank 1')
+            r = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+            nodes(r)%name = '$elem'
+            call add_kid(r, e)
+            call add_kid(r, int_node(jj - 1))
+        end function part
+
+        integer function int_node(v) result(r)
+            integer, intent(in) :: v
+            r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(r)%name = int_str(int(v, i8))
+        end function int_node
+    end subroutine expand_multi
+
+    ! Array bounds (F2023) in the shape list n (an N_SHAPE, or an object of
+    ! ALLOCATE): lo:hi with rank-1 INTEGER arrays lo and hi, or an array hi
+    ! alone (lower bounds 1), stand for size(hi) dimensions; as multiple
+    ! subscripts, then expanded.
+    module recursive subroutine expand_bounds(n)
+        integer, intent(in) :: n
+        integer :: i, k, m, r
+        logical :: any
+        any = .false.
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind == N_RANGE) then
+                if (.not. (array_bound(nodes(k)%a) .or. array_bound(nodes(k)%b))) cycle
+                if (nodes(k)%a == 0) nodes(k)%a = one()
+                m = new_node(N_MULTI, nodes(k)%line, nodes(k)%col)
+                nodes(m)%a = k
+            else if (array_bound(k)) then
+                r = new_node(N_RANGE, nodes(k)%line, nodes(k)%col)
+                nodes(r)%a = one()
+                nodes(r)%b = k
+                m = new_node(N_MULTI, nodes(k)%line, nodes(k)%col)
+                nodes(m)%a = r
+            else
+                cycle
+            end if
+            nodes(n)%kids(i) = m
+            any = .true.
+        end do
+        if (any) then
+            bounds_context = .true.
+            call expand_multi(n)
+            bounds_context = .false.
+        end if
+    contains
+        logical function array_bound(x)
+            integer, intent(in) :: x
+            array_bound = .false.
+            if (x == 0) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_RANGE, N_KWARG, N_MULTI)
+                return
+            end select
+            array_bound = rank_of(x) == 1
+        end function array_bound
+
+        integer function one()
+            one = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(one)%name = '1'
+        end function one
+    end subroutine expand_bounds
+
+    module function boz_as(n, ty) result(c)
+        integer, intent(in) :: n, ty
+        integer :: c, kw, kn
+        c = n
+        if (nodes(n)%kind /= N_BOZ) return
+        if (.not. (is_int(ty) .or. is_real(ty))) return
+        if (is_complex(ty)) return
+        c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(c)%name = merge('int ', 'real', is_int(ty))
+        nodes(c)%name = trim(nodes(c)%name)
+        call add_kid(c, n)
+        kn = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+        nodes(kn)%name = int_str(int(kind_of(ty), i8))
+        kw = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
+        nodes(kw)%name = 'kind'
+        nodes(kw)%a = kn
+        call add_kid(c, kw)
+    end function boz_as
+
     module recursive logical function is_const_scalar(n) result(yes)
         integer, intent(in) :: n
         integer :: id
@@ -1156,6 +1412,7 @@ contains
         integer, intent(in) :: n
         type(val_t) :: v
         integer :: id, pc
+        type(val_t) :: av, x
         call locate(n)
         if (cur_loop /= 0 .and. n <= size(prep_loop)) then
             if (prep_loop(n) == cur_loop) then
@@ -1185,6 +1442,8 @@ contains
             v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
         case (N_COND)
             v = gen_conditional(n)
+        case (N_MULTI)
+            call error_at(n, 'a multiple subscript, @v, can only be a subscript of an array')
         case (N_NAME)
             if (nodes(n)%name == '$nil') call error_at(n, '.NIL. can only be an alternative of a conditional '// &
                                                        'argument in a CALL statement')
@@ -1211,6 +1470,15 @@ contains
             v = gen_binary(n)
         case (N_CALL)
             call ieee_resolve(n)
+            if (nodes(n)%name == '$elem') then
+                ! Element k of an array value (from a multiple subscript).
+                av = gen_array(kid(n, 1), TY_NONE)
+                x = gen_expr(kid(n, 2))
+                call locate(n)
+                v = temp(av%ty)
+                pc = emit(OP_ALOAD, v%slot, av%slot, x%slot, 0, 0, at_line, at_col)
+                return
+            end if
             id = lookup(nodes(n)%name)
             if (id > 0) then
                 if (syms(id)%enum > 0) then

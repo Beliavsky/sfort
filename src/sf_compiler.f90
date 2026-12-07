@@ -49,8 +49,10 @@ module sf_compiler
     ! array of structures, which is not contiguous.
     integer, parameter :: IS_CONTIG_NO = -71
     ! Where a BOZ literal constant may appear, for error messages.
-    character(*), parameter :: BOZ_PLACES = 'a BOZ literal constant can only be a DATA value or an argument of '// &
-        'INT, REAL, DBLE, CMPLX, IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, DSHIFTR or MERGE_BITS'
+    character(*), parameter :: BOZ_PLACES = 'a BOZ literal constant can only be a DATA value, the value '// &
+        'assigned to or initializing an INTEGER or REAL entity, an item of an INTEGER or REAL array '// &
+        'constructor, or an argument of INT, REAL, DBLE, CMPLX, IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, '// &
+        'DSHIFTR or MERGE_BITS'
 
     type :: val_t
         integer :: slot = 0, ty = TY_NONE
@@ -149,6 +151,9 @@ module sf_compiler
         character(:), allocatable :: name, rname
         integer :: node = 0, scope = 0
         logical :: elemental = .false., is_sub = .false., pure = .true.
+        ! SIMPLE (F2023): pure, calling only simple procedures, and using
+        ! no variables of its host or a module.
+        logical :: simple = .false.
         integer :: nd = 0
         type(name_t), allocatable :: dname(:)
         integer, allocatable :: dty(:), drank(:), dstore(:), dintent(:)
@@ -1949,6 +1954,23 @@ module sf_compiler
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
 
+        module subroutine typeof_from_symbol(d)
+            integer, intent(in) :: d
+        end subroutine typeof_from_symbol
+
+        module recursive subroutine expand_bounds(n)
+            integer, intent(in) :: n
+        end subroutine expand_bounds
+
+        module recursive subroutine expand_multi(n)
+            integer, intent(in) :: n
+        end subroutine expand_multi
+
+        module function boz_as(n, ty) result(c)
+            integer, intent(in) :: n, ty
+            integer :: c
+        end function boz_as
+
         module recursive subroutine gen_tokenize(s)
             integer, intent(in) :: s
         end subroutine gen_tokenize
@@ -2052,6 +2074,13 @@ module sf_compiler
 
         module logical function in_pure()
         end function in_pure
+
+        module logical function in_simple()
+        end function in_simple
+
+        module subroutine check_simple_ref(n)
+            integer, intent(in) :: n
+        end subroutine check_simple_ref
 
         module subroutine check_volatile_contiguous(attrs, shape, nm, dummy, pure_unit)
             integer, intent(in) :: attrs, shape

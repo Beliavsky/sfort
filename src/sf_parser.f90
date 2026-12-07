@@ -84,7 +84,157 @@ contains
         end do
         if (.not. have_program) call error_here('the file has no main program')
         call merge_submodules(root)
+        call resolve_typeofs(root, [integer ::])
     end function parse_source
+
+    ! TYPEOF(x) and CLASSOF(x) declarations (F2023) whose x is declared in
+    ! the same unit or BLOCK, or a host (chain, innermost last): x's type
+    ! spec, with its kind and length expressions, which name what is visible
+    ! there too. Others are left for the compiler, which uses x's symbol.
+    recursive subroutine resolve_typeofs(u, chain)
+        integer, intent(in) :: u
+        integer, intent(in) :: chain(:)
+        integer :: j, k
+        do j = 1, nkids(u)
+            k = kid(u, j)
+            select case (nodes(k)%kind)
+            case (N_DECL)
+                if (nodes(k)%op == BASE_TYPEOF) call resolve_typeof(k, [chain, u], 0)
+                if (nodes(k)%b /= 0) then
+                    if (nodes(nodes(k)%b)%ival == 2) then
+                        call rank_shape(nodes(k)%b, [chain, u])
+                        if (nodes(nodes(k)%b)%ival == 3) nodes(k)%b = 0
+                    end if
+                end if
+            case (N_FUNCTION, N_MODULE, N_PROGRAM)
+                if (nodes(u)%kind == N_FILE) then
+                    call resolve_typeofs(k, [integer ::])
+                else
+                    call resolve_typeofs(k, [chain, u])
+                end if
+            case (N_CONTAINS)
+                ! (Its procedures' host is u.)
+                call resolve_typeofs(k, [chain, u])
+            case default
+                call find_blocks(k, [chain, u])
+            end select
+        end do
+    contains
+        recursive subroutine find_blocks(s, ch)
+            integer, intent(in) :: s
+            integer, intent(in) :: ch(:)
+            integer :: q
+            if (s <= 0) return
+            if (nodes(s)%kind == N_BLOCK) then
+                call resolve_typeofs(s, ch)
+                return
+            end if
+            if (nodes(s)%kind < N_PROGRAM) return
+            do q = 1, nkids(s)
+                call find_blocks(kid(s, q), ch)
+            end do
+        end subroutine find_blocks
+    end subroutine resolve_typeofs
+
+    ! A RANK(n) clause's shape sh (N_SHAPE, ival = 2, a = n): with n an
+    ! INTEGER literal, n dimensions ":" (ival 0, or ival 3 for RANK(0), a
+    ! scalar); otherwise left for resolve_typeofs (chain: where to find n).
+    subroutine rank_shape(sh, chain)
+        integer, intent(in) :: sh
+        integer, intent(in), optional :: chain(:)
+        integer :: e, r, j, q, s, src, rng
+        e = nodes(sh)%a
+        r = -1
+        if (nodes(e)%kind == N_INT) then
+            r = int(lit_int(nodes(e)%name))
+        else if (nodes(e)%kind == N_NAME .and. present(chain)) then
+            ! A named constant of the unit or a host, with a literal value.
+            search: do j = size(chain), 1, -1
+                s = chain(j)
+                do q = 1, nkids(s)
+                    src = kid(s, q)
+                    if (nodes(src)%kind /= N_DECL) cycle
+                    if (iand(nodes(src)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                    do rng = 1, nkids(src)
+                        if (nodes(kid(src, rng))%name /= nodes(e)%name) cycle
+                        if (nodes(kid(src, rng))%a == 0) cycle
+                        if (nodes(nodes(kid(src, rng))%a)%kind /= N_INT) cycle
+                        r = int(lit_int(nodes(nodes(kid(src, rng))%a)%name))
+                        exit search
+                    end do
+                end do
+            end do search
+        else if (nodes(e)%kind /= N_NAME) then
+            call error_at_node(e, 'RANK needs an INTEGER literal or a named constant')
+        end if
+        if (r < 0) then
+            if (present(chain)) call error_at_node(e, 'RANK needs an INTEGER literal, or a named constant '// &
+                                                   'with a literal value in this unit or a host')
+            return
+        end if
+        if (r > 15) call error_at_node(e, 'the rank in RANK must be from 0 to 15')
+        nodes(sh)%ival = 0
+        nodes(sh)%nk = 0
+        if (r == 0) nodes(sh)%ival = 3
+        do j = 1, r
+            rng = new_node(N_RANGE, nodes(sh)%line, nodes(sh)%col)
+            call add_kid(sh, rng)
+        end do
+    end subroutine rank_shape
+
+    ! The value of INTEGER literal text, such as 3 or 3_8.
+    integer(i8) function lit_int(text) result(v)
+        character(*), intent(in) :: text
+        integer :: k, ios
+        k = index(text, '_')
+        if (k == 0) k = len(text) + 1
+        read (text(1:k - 1), *, iostat=ios) v
+        if (ios /= 0) v = -1
+    end function lit_int
+
+    subroutine error_at_node(n, msg)
+        integer, intent(in) :: n
+        character(*), intent(in) :: msg
+        call die(nodes(n)%line, nodes(n)%col, msg, EXIT_SOURCE_ERROR)
+    end subroutine error_at_node
+
+    recursive subroutine resolve_typeof(d, chain, depth)
+        integer, intent(in) :: d, depth
+        integer, intent(in) :: chain(:)
+        integer :: i, j, q, s, src
+        character(:), allocatable :: x
+        logical :: classof
+        x = nodes(d)%name
+        classof = iand(nodes(d)%ival, int(DECL_CLASS, i8)) /= 0
+        if (depth > 20) return
+        do i = size(chain), 1, -1
+            s = chain(i)
+            do j = 1, nkids(s)
+                src = kid(s, j)
+                if (nodes(src)%kind /= N_DECL) cycle
+                do q = 1, nkids(src)
+                    if (nodes(kid(src, q))%name /= x) cycle
+                    if (src == d) then
+                        call error_at_node(d, '"'//x//'" cannot be declared with TYPEOF or CLASSOF of itself')
+                    end if
+                    if (nodes(src)%op == BASE_TYPEOF) call resolve_typeof(src, chain(1:i), depth + 1)
+                    if (nodes(src)%op == BASE_TYPEOF) return
+                    if (nodes(src)%op == BASE_IMPLICIT) cycle
+                    if (classof .and. nodes(src)%op /= BASE_DERIVED) &
+                        call error_at_node(d, 'CLASSOF needs an object of derived type, and "'//x//'" is not')
+                    if (.not. classof .and. nodes(src)%name == '*') &
+                        call error_at_node(d, 'TYPEOF cannot name the unlimited polymorphic "'//x//'"')
+                    nodes(d)%op = nodes(src)%op
+                    nodes(d)%a = nodes(src)%a
+                    nodes(d)%c = nodes(src)%c
+                    nodes(d)%d = nodes(src)%d
+                    nodes(d)%name = nodes(src)%name
+                    nodes(d)%ival = ior(nodes(d)%ival, iand(nodes(src)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, i8)))
+                    return
+                end do
+            end do
+        end do
+    end subroutine resolve_typeof
 
     ! Whether the statement here starts a function or subroutine: prefixes
     ! (types, PURE, RECURSIVE, ...) then FUNCTION or SUBROUTINE and a name.
@@ -93,7 +243,8 @@ contains
         starts_procedure = .false.
         if (tk(0) /= T_NAME) return
         select case (tx(0))
-        case ('function', 'subroutine', 'pure', 'elemental', 'impure', 'recursive', 'non_recursive', 'module', 'integer', &
+        case ('function', 'subroutine', 'pure', 'simple', 'elemental', 'impure', 'recursive', 'non_recursive', 'module', &
+              'integer', &
               'real', 'logical', 'double', 'doubleprecision', 'complex', 'doublecomplex', 'character', 'type')
         case default
             return
@@ -653,6 +804,9 @@ contains
             case ('pure')
                 flags = ior(flags, FN_PURE)
                 p = p + 1
+            case ('simple')
+                flags = ior(flags, FN_PURE + FN_SIMPLE)
+                p = p + 1
             case ('elemental')
                 flags = ior(flags, FN_ELEMENTAL)
                 p = p + 1
@@ -732,11 +886,11 @@ contains
             what = 'SUBROUTINE'
             if (base /= 0) call die(line, col, 'a subroutine has no type', EXIT_SOURCE_ERROR)
             if (impure .and. iand(flags, FN_PURE) /= 0) &
-                call die(line, col, 'a subroutine cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
+                call die(line, col, 'a subroutine cannot be both PURE (or SIMPLE) and IMPURE', EXIT_SOURCE_ERROR)
         else
             what = 'FUNCTION'
             if (impure .and. iand(flags, FN_PURE) /= 0) &
-                call die(line, col, 'a function cannot be both PURE and IMPURE', EXIT_SOURCE_ERROR)
+                call die(line, col, 'a function cannot be both PURE (or SIMPLE) and IMPURE', EXIT_SOURCE_ERROR)
         end if
         f = new_node(N_FUNCTION, line, col)
         if (is_sub) nodes(f)%op = 1
@@ -1368,6 +1522,10 @@ contains
         case ('class')
             if (.not. is_op(1, '(')) call error_here('expected ( after CLASS')
             s = parse_declaration()
+        case ('typeof', 'classof')
+            ! TYPEOF(x) and CLASSOF(x) declarations (F2023).
+            if (.not. is_op(1, '(')) call error_here('expected ( after TYPEOF or CLASSOF')
+            s = parse_declaration()
         case ('procedure')
             ! PROCEDURE(interface) [, attributes] :: names
             if (.not. is_op(1, '(')) call error_here('expected ( after PROCEDURE')
@@ -1458,7 +1616,7 @@ contains
             call expect_eos()
         case ('module')
             call error_here('a module cannot be inside a program or procedure')
-        case ('function', 'subroutine', 'pure', 'elemental', 'recursive', 'impure')
+        case ('function', 'subroutine', 'pure', 'simple', 'elemental', 'recursive', 'impure')
             call error_here('a procedure in a program must come after CONTAINS')
         case ('read')
             s = parse_read()
@@ -1683,6 +1841,14 @@ contains
     recursive integer function parse_subscript() result(e)
         integer :: lo, hi, st, l, c
         l = cur_line(); c = cur_col()
+        if (is_op(0, '@')) then
+            ! A multiple subscript (F2023): @v, or @lo:hi:stride.
+            p = p + 1
+            lo = parse_subscript()
+            e = new_node(N_MULTI, l, c)
+            nodes(e)%a = lo
+            return
+        end if
         lo = 0
         if (.not. is_op(0, ':') .and. .not. is_op(0, '::')) then
             lo = parse_expr()
@@ -2410,12 +2576,23 @@ contains
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs
         logical :: has_colons, is_class
         character(:), allocatable :: attr, tname
+        integer :: rexpr
         line = cur_line()
         col = cur_col()
         kind_expr = 0
         targs = 0
-        is_class = tx(0) == 'class'
+        is_class = tx(0) == 'class' .or. tx(0) == 'classof'
         base = 0
+        if (tx(0) == 'typeof' .or. tx(0) == 'classof') then
+            base = BASE_TYPEOF
+            p = p + 1
+            call expect_op('(')
+            tname = expect_name('the name of a data object')
+            if (.not. is_op(0, ')')) call error_here('TYPEOF and CLASSOF of anything but a name are not '// &
+                                                     'supported yet')
+            call expect_op(')')
+            p = p - 1
+        end if
         if (tx(0) == 'procedure') then
             base = BASE_PROCEDURE
             p = p + 1
@@ -2425,7 +2602,7 @@ contains
             call expect_op(')')
             p = p - 1
         end if
-        if (base /= BASE_PROCEDURE) then
+        if (base /= BASE_PROCEDURE .and. base /= BASE_TYPEOF) then
         select case (tx(0))
         case ('integer'); base = BASE_INTEGER
         case ('real'); base = BASE_REAL
@@ -2437,7 +2614,7 @@ contains
         case default; base = BASE_DOUBLE
         end select
         end if
-        if (base /= BASE_PROCEDURE) tname = ''
+        if (base /= BASE_PROCEDURE .and. base /= BASE_TYPEOF) tname = ''
         if (base == BASE_DERIVED) then
             p = p + 1
             call expect_op('(')
@@ -2466,7 +2643,7 @@ contains
         len_flags = 0
         if (base == BASE_CHARACTER) then
             call parse_char_selector(kind_expr, len_expr, len_flags)
-        else if (base == BASE_DERIVED .or. base == BASE_PROCEDURE) then
+        else if (base == BASE_DERIVED .or. base == BASE_PROCEDURE .or. base == BASE_TYPEOF) then
             continue
         else if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX) then
             if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
@@ -2543,6 +2720,18 @@ contains
             case ('nopass')
                 if (base /= BASE_PROCEDURE) call error_here('NOPASS is only for procedure pointer components')
                 attrs = ior(attrs, DECL_NOPASS)
+            case ('rank')
+                ! RANK(n) (F2023): n deferred or assumed dimensions, as
+                ! DIMENSION(:, ...); a named constant n is found later.
+                if (dims /= 0) call error_here('DIMENSION and RANK cannot both be given')
+                call expect_op('(')
+                rexpr = parse_expr()
+                call expect_op(')')
+                dims = new_node(N_SHAPE, nodes(rexpr)%line, nodes(rexpr)%col)
+                nodes(dims)%ival = 2
+                nodes(dims)%a = rexpr
+                call rank_shape(dims)
+                if (nodes(dims)%ival == 3) dims = 0
             case ('pass')
                 if (base /= BASE_PROCEDURE) call error_here('PASS is only for procedure pointer components')
                 if (is_op(0, '(')) call error_here('PASS(name) for procedure pointer components is not supported yet')
@@ -2560,7 +2749,7 @@ contains
         nodes(s)%c = len_expr
         nodes(s)%d = targs
         nodes(s)%ival = attrs
-        if (base == BASE_DERIVED .or. base == BASE_PROCEDURE) nodes(s)%name = tname
+        if (base == BASE_DERIVED .or. base == BASE_PROCEDURE .or. base == BASE_TYPEOF) nodes(s)%name = tname
         do
             if (tk(0) /= T_NAME) call error_here('expected a variable name'//found())
             e = new_node(N_ENTITY, cur_line(), cur_col())

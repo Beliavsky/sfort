@@ -982,6 +982,7 @@ contains
             call error('ELEMENTAL procedures cannot be RECURSIVE')
         procs(pid)%pure = iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) /= 0 .and. &
                           iand(int(nodes(f)%ival), FN_IMPURE) == 0
+        procs(pid)%simple = iand(int(nodes(f)%ival), FN_SIMPLE) /= 0
         what = 'function "'//fname//'"'
         if (procs(pid)%is_sub) what = 'subroutine "'//fname//'"'
         procs(pid)%nd = nd
@@ -1102,6 +1103,7 @@ contains
             end if
             sdt = 0
             any_decl = .false.
+            call typeof_from_symbol(s)
             if (nodes(s)%op == BASE_DERIVED .and. nodes(s)%name == '*') then
                 ! CLASS(*): an INTEGER(8) value.
                 ty = TY_I8

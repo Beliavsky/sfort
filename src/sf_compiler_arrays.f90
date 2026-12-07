@@ -874,6 +874,7 @@ contains
             if (nodes(item)%kind == N_IMPLIED_DO) then
                 call gen_implied_do(item, 2, t, ty, typed)
             else if (rank_of(item) == 0) then
+                if (typed) item = boz_as(item, ty)
                 v = gen_expr(item)
                 call locate(item)
                 call item_type(v%ty)

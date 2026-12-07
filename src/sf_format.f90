@@ -27,7 +27,8 @@ module sf_format
 
     integer, parameter :: ED_DATA = 1, ED_STR = 2, ED_X = 3, ED_TL = 4, ED_TR = 5, ED_T = 6, &
                           ED_SLASH = 7, ED_COLON = 8, ED_SCALE = 9, ED_SIGN = 10, ED_ROUND = 11, &
-                          ED_DECIMAL = 12, ED_GSTART = 13, ED_GEND = 14, ED_END = 15, ED_BLANK = 16
+                          ED_DECIMAL = 12, ED_GSTART = 13, ED_GEND = 14, ED_END = 15, ED_BLANK = 16, &
+                          ED_LZ = 17
 
     type :: edit_t
         integer :: kind = 0
@@ -62,6 +63,9 @@ module sf_format
     character(:), allocatable :: rec
     integer :: rlen = 0, col = 0
     character(:), allocatable :: sign_mode, round_mode, decimal_mode
+    ! LZS or LZP (F2023): the optional zero before the decimal symbol of
+    ! F, E, D and G output left out or written; '' or LZ: as gfortran does.
+    character(:), allocatable :: lz_mode
     ! BN or BZ: whether blanks in an input field are ignored or zeros.
     character(:), allocatable :: blank_mode
     integer :: scale = 0
@@ -87,7 +91,7 @@ module sf_format
         integer :: dest_unit = 6, nrecords = 0
         integer :: gstart(64), gleft(64)
         logical :: capturing = .false., dest_advance = .true.
-        character(:), allocatable :: rec, sign_mode, round_mode, decimal_mode
+        character(:), allocatable :: rec, sign_mode, round_mode, decimal_mode, lz_mode
     end type fmt_state_t
     type(fmt_state_t) :: saved(16)
     integer :: nsaved = 0
@@ -272,6 +276,7 @@ contains
         sign_mode = ''
         round_mode = ''
         decimal_mode = ''
+        lz_mode = ''
         scale = 0
     end subroutine fmt_in_begin
 
@@ -296,7 +301,7 @@ contains
         if (len(fmt_error) > 0) return
         w = f%e(at)%w
         if (w < 0) w = clen
-        if (w == 0) then
+        if (w == 0 .or. f%e(at)%text == 'AT') then
             fmt_error = 'the edit descriptor '//f%e(at)%text//' cannot be used for input'
             return
         end if
@@ -492,6 +497,8 @@ contains
         if (allocated(sign_mode)) saved(nsaved)%sign_mode = sign_mode
         if (allocated(round_mode)) saved(nsaved)%round_mode = round_mode
         if (allocated(decimal_mode)) saved(nsaved)%decimal_mode = decimal_mode
+        saved(nsaved)%lz_mode = ''
+        if (allocated(lz_mode)) saved(nsaved)%lz_mode = lz_mode
     end subroutine fmt_push
 
     subroutine fmt_pop()
@@ -509,6 +516,7 @@ contains
         sign_mode = saved(nsaved)%sign_mode
         round_mode = saved(nsaved)%round_mode
         decimal_mode = saved(nsaved)%decimal_mode
+        lz_mode = saved(nsaved)%lz_mode
         nsaved = nsaved - 1
     end subroutine fmt_pop
 
@@ -710,6 +718,19 @@ contains
             ok = .true.
             two = '  '
             if (i + 1 <= len(text)) two = upper_char(text(i:i))//upper_char(text(i + 1:i + 1))
+            if (two == 'LZ') then
+                ! LZ, LZS, LZP (F2023).
+                call add(ED_LZ)
+                fmt%e(fmt%ne)%text = 'LZ'
+                i = i + 2
+                if (i <= len(text)) then
+                    if (upper_char(text(i:i)) == 'S' .or. upper_char(text(i:i)) == 'P') then
+                        fmt%e(fmt%ne)%text = 'LZ'//upper_char(text(i:i))
+                        i = i + 1
+                    end if
+                end if
+                return
+            end if
             select case (two)
             case ('SP', 'SS')
                 call add(ED_SIGN)
@@ -751,6 +772,18 @@ contains
                 if (upper_char(text(i:i)) == 'N' .or. upper_char(text(i:i)) == 'S') then
                     name = 'E'//upper_char(text(i:i))
                     i = i + 1
+                end if
+            end if
+            if (c == 'A' .and. i <= len(text)) then
+                ! AT (F2023): the value without trailing blanks; no width.
+                if (upper_char(text(i:i)) == 'T') then
+                    name = 'AT'
+                    i = i + 1
+                    call skip_blanks()
+                    if (is_digit()) then
+                        call fail_at('AT cannot have a width')
+                        return
+                    end if
                 end if
             end if
             select case (c)
@@ -943,6 +976,7 @@ contains
         sign_mode = ''
         round_mode = ''
         decimal_mode = ''
+        lz_mode = ''
         scale = 0
         fmt_error = ''
     end subroutine fmt_begin
@@ -1049,6 +1083,7 @@ contains
         case (ED_ROUND); round_mode = e%text
         case (ED_DECIMAL); decimal_mode = e%text
         case (ED_BLANK); blank_mode = e%text
+        case (ED_LZ); lz_mode = e%text
         end select
     end subroutine control
 
@@ -1200,8 +1235,58 @@ contains
             fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
             return
         end if
+        if (allocated(lz_mode)) then
+            if (lz_mode == 'LZS' .or. lz_mode == 'LZP') call leading_zero(f%e(at), buf)
+        end if
         call put_field(f%e(at), buf)
     end subroutine fmt_real
+
+    ! LZS: no zero before the decimal symbol when it is the only digit there
+    ! (0.25 as .25, the field right-justified); LZP: that zero written (.25,
+    ! where gfortran leaves it out for want of room, as 0.25, or asterisks if
+    ! the field has no room).
+    subroutine leading_zero(e, buf)
+        type(edit_t), intent(in) :: e
+        character(*), intent(inout) :: buf
+        character(:), allocatable :: t
+        integer :: w, k, d
+        if (e%text(1:min(2, len(e%text))) == 'EN' .or. e%text(1:min(2, len(e%text))) == 'ES') return
+        w = e%w
+        if (w > 0) then
+            t = buf(1:w)
+        else
+            t = trim(buf)
+        end if
+        if (index(t, '*') > 0) return
+        k = verify(t, ' ')
+        if (k == 0) return
+        if (t(k:k) == '-' .or. t(k:k) == '+') k = k + 1
+        if (k > len(t)) return
+        ! d: where the decimal symbol is, if it starts the digits or follows
+        ! a lone zero.
+        if (lz_mode == 'LZS') then
+            if (k + 2 > len(t)) return
+            if (t(k:k) /= '0') return
+            if (t(k + 1:k + 1) /= '.' .and. t(k + 1:k + 1) /= ',') return
+            if (index('0123456789', t(k + 2:k + 2)) == 0) return
+            t = ' '//t(1:k - 1)//t(k + 1:)
+            if (w <= 0) t = adjustl(t)
+            if (w <= 0) t = trim(t)
+        else
+            d = k
+            if (t(d:d) /= '.' .and. t(d:d) /= ',') return
+            if (w > 0) then
+                if (t(1:1) /= ' ') then
+                    t = repeat('*', w)
+                else
+                    t = t(2:k - 1)//'0'//t(k:)
+                end if
+            else
+                t = t(1:k - 1)//'0'//t(k:)
+            end if
+        end if
+        buf = t
+    end subroutine leading_zero
 
     subroutine fmt_logical(v)
         logical, intent(in) :: v
@@ -1235,7 +1320,9 @@ contains
             if (.not. type_error(f%e(at), 'CHARACTER')) return
         end select
         w = f%e(at)%w
-        if (w <= 0) then
+        if (f%e(at)%text == 'AT') then
+            call put(trim(s))
+        else if (w <= 0) then
             call put(s)
         else if (w >= len(s)) then
             call put(repeat(' ', w - len(s))//s)

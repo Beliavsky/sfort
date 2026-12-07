@@ -492,6 +492,8 @@ contains
         user_assign = .false.
         t = nodes(s)%a
         call locate(t)
+        ! x = z'ff' (F2023): x = INT(z'ff', KIND(x)), or REAL.
+        if (nodes(nodes(s)%b)%kind == N_BOZ) nodes(s)%b = boz_as(nodes(s)%b, value_type(t))
         ! x%n = ..., n a type parameter (a constant, or a hidden component).
         if ((nodes(t)%kind == N_INT .or. nodes(t)%kind == N_NAME) .and. nodes(t)%op == -7) &
             call error('a type parameter cannot be assigned')

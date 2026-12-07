@@ -229,6 +229,12 @@ To do:
 - Submodules (F2008), merged into their modules by the parser.
 - TRANSFER (not of derived types yet).
 - Conditional expressions and arguments (F2023).
+- F2023 BOZ constants in assignments, initializers and typed constructors;
+  TYPEOF and CLASSOF; the RANK clause; array bounds as arrays; multiple
+  subscripts (@); SIMPLE procedures; AT, LZ, LZS and LZP edit descriptors.
+  Still to do: LEADING_ZERO= in OPEN and WRITE, array bounds from dummy
+  arrays and in pointer remapping, TYPEOF of a data-ref, and the backend's
+  writing of array bounds, AT and LZ (gfortran lacks them).
 - The F2023 intrinsics SIND ... ATAN2PI, SELECTED_LOGICAL_KIND, SPLIT,
   TOKENIZE and IEEE_MAX ... IEEE_MIN_MAG. (The Fortran backend supplies
   TOKENIZE, which gfortran lacks, in a generated module; not yet IEEE_MAX,

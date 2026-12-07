@@ -34,6 +34,10 @@ module sf_typing
         ! A CALL of an intrinsic that gfortran does not have yet (TOKENIZE),
         ! which the backend supplies (sfort_tokenize).
         logical :: helper = .false.
+        ! A BOZ constant that takes the type of what it is assigned to (or
+        ! initializes, or is an item of a typed array constructor), F2023:
+        ! the backend writes INT(z'..', KIND=k) or REAL.
+        logical :: boz_wrap = .false.
     end type tinfo_t
 
     ! An instance of a parameterized derived type (its TYPE definition node,
@@ -621,6 +625,12 @@ contains
         type(tinfo_t) :: t
         integer(i8) :: v
         logical :: ok
+        if (nodes(st)%op == BASE_TYPEOF) then
+            ! (Of an entity of another unit: the parser gives the others a
+            ! type spec.)
+            call fail(st, 'TYPEOF or CLASSOF of a USE-associated entity is not translated yet')
+            return
+        end if
         if (iand(nodes(st)%ival, int(DECL_CLASS, i8)) /= 0 .and. nodes(st)%name == '*') then
             call fail(st, 'CLASS(*) is not translated yet')
             return
@@ -888,7 +898,8 @@ contains
 
     recursive subroutine declare_type(st, s)
         integer, intent(in) :: st, s
-        integer :: id, cs, j, c, p, k, n
+        integer :: id, cs, j, c, p, k, n, j2, k2, id2
+        type(tinfo_t) :: tb
         id = add_sym(nodes(st)%name, s, W_TYPE)
         syms(id)%pnode = st
         syms(id)%t%ty = TT_DERIVED
@@ -941,6 +952,15 @@ contains
                     cycle
                 end if
                 call declare(c, cs)
+                ! (A BOZ default value takes the component's type.)
+                do j2 = 1, nkids(c)
+                    k2 = kid(c, j2)
+                    if (nodes(k2)%a == 0 .or. nodes(k2)%ival /= 0) cycle
+                    if (nodes(nodes(k2)%a)%kind /= N_BOZ) cycle
+                    tb = type_expr(nodes(k2)%a)
+                    id2 = find_in(nodes(k2)%name, cs)
+                    if (id2 > 0) call mark_boz(nodes(k2)%a, syms(id2)%t)
+                end do
             case default
                 call fail(c, 'type-bound procedures are not translated yet')
             end select
@@ -991,7 +1011,8 @@ contains
 
     recursive subroutine type_stmt(st)
         integer, intent(in) :: st
-        integer :: j, k, arm
+        integer :: j, k, arm, id
+        type(tinfo_t) :: ta
         type(tinfo_t) :: t
         logical :: enum_sel
         if (nodes(st)%label /= 0) call note_label(st)
@@ -1013,7 +1034,11 @@ contains
         case (N_DECL)
             do j = 1, nkids(st)
                 k = kid(st, j)
-                if (nodes(k)%a /= 0 .and. nodes(k)%ival == 0) t = type_expr(nodes(k)%a)
+                if (nodes(k)%a /= 0 .and. nodes(k)%ival == 0) then
+                    t = type_expr(nodes(k)%a)
+                    id = lookup(nodes(k)%name, cur_scope)
+                    if (id > 0) call mark_boz(nodes(k)%a, syms(id)%t)
+                end if
                 if (nodes(k)%b /= 0) call type_shape(nodes(k)%b)
             end do
             if (nodes(st)%b /= 0) call type_shape(nodes(st)%b)
@@ -1021,7 +1046,8 @@ contains
         case (N_ASSIGN)
             hoist_ok = no_hoist == 0
             t = type_expr(nodes(st)%a)
-            t = type_expr(nodes(st)%b)
+            ta = type_expr(nodes(st)%b)
+            call mark_boz(nodes(st)%b, t)
             hoist_ok = .false.
             call constructor_moves(st)
         case (N_IF, N_WHERE)
@@ -1320,6 +1346,26 @@ contains
         end do
     end function refers_to
 
+    ! BOZ constant x (F2023) takes type t, if INTEGER or REAL.
+    recursive subroutine mark_boz(x, t)
+        integer, intent(in) :: x
+        type(tinfo_t), intent(in) :: t
+        integer :: j
+        if (x == 0) return
+        if (nodes(x)%kind == N_IMPLIED_DO) then
+            ! (The items of an implied DO in a typed array constructor.)
+            do j = 1, nkids(x)
+                call mark_boz(kid(x, j), t)
+            end do
+            return
+        end if
+        if (nodes(x)%kind /= N_BOZ) return
+        if (t%ty /= TT_INT .and. t%ty /= TT_REAL) return
+        ann(x)%boz_wrap = .true.
+        ann(x)%ty = t%ty
+        ann(x)%kind = t%kind
+    end subroutine mark_boz
+
     ! A conditional argument with .NIL. leaves its argument out: a positional
     ! one followed by other positional arguments would need their keywords.
     subroutine check_nil_arg(st, j)
@@ -1529,6 +1575,7 @@ contains
             end if
             do j = 1, nkids(e)
                 ta = type_expr(kid(e, j))
+                if (nodes(e)%op /= 0) call mark_boz(kid(e, j), t)
                 if (j == 1 .and. nodes(e)%op == 0) then
                     t = ta
                     if (nodes(kid(e, j))%kind == N_IMPLIED_DO) t = ann(kid(e, j))
@@ -1549,6 +1596,11 @@ contains
             t%rank = 0
         case (N_COMPONENT)
             t = type_component(e)
+        case (N_MULTI)
+            ! (A subscript; its count is set by count_multi.)
+            ta = type_expr(nodes(e)%a)
+            if (ann(e)%pval <= 0) call fail(e, 'this multiple subscript is not translated yet')
+            t%pval = ann(e)%pval
         case (N_COND)
             ! (c ? a : b): the alternatives' type; one with arrays is computed
             ! before its statement, which must allow that.
@@ -1661,6 +1713,65 @@ contains
         t%rank = t%rank + tp%rank
     end function type_component
 
+    ! The multiple subscripts (F2023) of array reference e, of rank rank:
+    ! each N_MULTI gets the number of subscripts it stands for (ann%pval),
+    ! which the emitter writes out; a variable or an array constructor.
+    subroutine count_multi(e, rank)
+        integer, intent(in) :: e, rank
+        integer :: j, k, nother, nmulti, x
+        integer, allocatable :: sz(:)
+        allocate (sz(nkids(e)))
+        sz = -1
+        nother = 0
+        nmulti = 0
+        do j = 1, nkids(e)
+            k = kid(e, j)
+            if (nodes(k)%kind /= N_MULTI) then
+                nother = nother + 1
+                cycle
+            end if
+            nmulti = nmulti + 1
+            x = nodes(k)%a
+            if (nodes(x)%kind == N_RANGE) then
+                sz(j) = max(part_size(nodes(x)%a), part_size(nodes(x)%b), part_size(nodes(x)%c))
+            else
+                sz(j) = part_size(x)
+            end if
+            if (sz(j) == -2) then
+                call fail(k, 'a multiple subscript of this expression is not translated yet')
+                return
+            end if
+        end do
+        if (nmulti == 0) return
+        if (nmulti == 1) then
+            do j = 1, nkids(e)
+                if (nodes(kid(e, j))%kind == N_MULTI) sz(j) = rank - nother
+            end do
+        else if (any(sz < 0 .and. [(nodes(kid(e, j))%kind == N_MULTI, j = 1, nkids(e))])) then
+            call fail(e, 'several multiple subscripts of unknown sizes are not translated yet')
+            return
+        end if
+        do j = 1, nkids(e)
+            if (nodes(kid(e, j))%kind == N_MULTI) ann(kid(e, j))%pval = sz(j)
+        end do
+    contains
+        ! -1 unknown, -2 not translatable, -3 absent.
+        integer function part_size(p) result(n)
+            integer, intent(in) :: p
+            integer :: q
+            n = -3
+            if (p == 0) return
+            n = -1
+            if (nodes(p)%kind == N_NAME) return
+            n = -2
+            if (nodes(p)%kind /= N_ARRAY_CONS .or. nodes(p)%op /= 0) return
+            do q = 1, nkids(p)
+                if (nodes(kid(p, q))%kind == N_IMPLIED_DO) return
+            end do
+            n = nkids(p)
+        end function part_size
+    end subroutine count_multi
+
     ! name(args): an array element or section, a substring, a function call.
     recursive function type_call(e) result(t)
         integer, intent(in) :: e
@@ -1680,10 +1791,15 @@ contains
                     end do
                     return
                 end if
+                call count_multi(e, t%rank)
                 r = 0
                 do j = 1, nkids(e)
                     ta = type_expr(kid(e, j))
-                    if (nodes(kid(e, j))%kind == N_RANGE .or. ta%rank > 0) r = r + 1
+                    if (nodes(kid(e, j))%kind == N_MULTI) then
+                        if (nodes(nodes(kid(e, j))%a)%kind == N_RANGE) r = r + int(ann(kid(e, j))%pval)
+                    else if (nodes(kid(e, j))%kind == N_RANGE .or. ta%rank > 0) then
+                        r = r + 1
+                    end if
                 end do
                 t%rank = r
                 return
@@ -2033,7 +2149,7 @@ contains
             t%rank = maxr
         case ('kind', 'digits', 'precision', 'range', 'radix', 'minexponent', 'maxexponent', 'bit_size', &
               'storage_size', 'selected_int_kind', 'selected_real_kind', 'command_argument_count', 'size', &
-              'selected_logical_kind', &
+              'selected_logical_kind', 'rank', &
               'new_line_count')
             t%ty = TT_INT
             t%kind = 4

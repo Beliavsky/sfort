@@ -1,0 +1,6 @@
+[abc]
+[abc       ]
+x,longer,
+value 42
+deferred|
+<x><longer><>

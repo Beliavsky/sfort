@@ -47,7 +47,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | CHARACTER literals continued across lines | Mixed | ✅ | Free form | feature_char_continued |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it | no_main_program |
 | One-word keywords (`ENDIF`, `ELSEIF`, `SELECTCASE`, `DOUBLEPRECISION`, ...) | Mixed | ✅ |  | feature_one_word |
-| BOZ literal constants | F90; F2003; F2008 | ✅ | `b'..'`, `o'..'` and `z'..'` (either quote) as DATA values for INTEGER variables (F90), arguments of INT, REAL, DBLE and CMPLX (F2003) and of IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, DSHIFTR and MERGE_BITS (F2008, taking the kind of the other argument), with their bits as the value, cut or padded on the left. As in gfortran by default, the nonstandard `x'..'` and `'..'z` forms are errors. gfortran's range errors for BOZ values that are a REAL(8) Infinity are not reproduced | boz_constants, boz_module_data, boz_bit_intrinsics, boz_assign, boz_output, boz_initializer, boz_bit_intrinsic, boz_data_real, boz_bad_digit, boz_empty, boz_kind, boz_both_args, boz_shift_arg, boz_bit_real, boz_x_prefix, boz_postfix |
+| BOZ literal constants | F90; F2003; F2008; F2023 | ✅ | `b'..'`, `o'..'` and `z'..'` (either quote) as DATA values for INTEGER variables (F90), the value assigned to or initializing an INTEGER or REAL variable, named constant or component and items of INTEGER and REAL array constructors (F2023, as INT or REAL of the target's kind, so a REAL takes the bits; checked with ifx), arguments of INT, REAL, DBLE and CMPLX (F2003) and of IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, DSHIFTR and MERGE_BITS (F2008, taking the kind of the other argument), with their bits as the value, cut or padded on the left. As in gfortran by default, the nonstandard `x'..'` and `'..'z` forms are errors. gfortran's range errors for BOZ values that are a REAL(8) Infinity are not reproduced | boz_constants, boz_module_data, boz_bit_intrinsics, boz_assign, boz_output, boz_initializer, boz_bit_intrinsic, boz_data_real, boz_bad_digit, boz_empty, boz_kind, boz_both_args, boz_shift_arg, boz_bit_real, boz_x_prefix, boz_postfix, boz_f2023, boz_expression, boz_untyped_constructor |
 | `ENDFILE` and `FLUSH` statements | Mixed | ✅ |  | feature_endfile_flush |
 | Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | ✅ |  | named_constructs, block_associate, select_case, if_name_mismatch, if_name_missing_end |
 | Case-insensitive names | F90 | ✅ |  | feature_case_names |
@@ -117,6 +117,9 @@ revisions; **N/A** is compiler behavior rather than language.
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
 | Explicit-shape arrays, ranks 1–15 | Mixed | ✅ |  | arrays_basic, arrays_rank3 |
+| RANK clause, `real, rank(2), allocatable :: a` | F2023 | ✅ | For ALLOCATABLE, POINTER and assumed-shape arrays; the rank a literal or a named constant (with a literal value) of the unit or a host; RANK(0) a scalar | rank_clause, rank_clause_dimension, rank_clause_unknown, rank_clause_too_big |
+| Array bounds as arrays, `a(lo:hi)` with rank-1 `lo` and `hi` | F2023 | 🟡 | In declarations, when the bound arrays' sizes are known at compile time (constructors, explicit-shape arrays), and in ALLOCATE; not from dummy arrays in a declaration, and not in pointer bounds remapping. `--compile` cannot write them yet | array_bounds_f2023, array_bounds_dummy, array_bounds_allocate_rank |
+| Multiple subscripts, `a(@v)` and `a(@lo:hi)` | F2023 | ✅ | With other subscripts, as values and variables, from variables, constructors and other expressions (evaluated for each subscript); several `@` need sizes known at compile time. Checked with rfortran; `--compile` writes those of variables and constructors | multiple_subscripts, multiple_subscripts_expr, multiple_subscript_count, multiple_subscript_scalar, multiple_subscript_alone, multiple_subscript_unknown_sizes, multiple_subscript_rank |
 | Explicit lower bounds | F77 or earlier | ✅ |  | arrays_basic |
 | Assumed-shape dummies `x(:)` | F90 | ✅ |  | allocatable_components, character_arrays |
 | Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type | assumed_rank, select_rank, assumed_rank_subscript, assumed_rank_assign, assumed_rank_pass, assumed_rank_local |
@@ -198,8 +201,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type | derived_initial_values, feature_derived_param, feature_derived_init_save, dt_parameter_assign, dt_initial_array |
 | Type extension (EXTENDS) | F2003 | ✅ |  | type_extension |
 | Derived types without components | F95 | ✅ | Constructors, assignment, extension, type-bound procedures and polymorphism; as I/O items they give no values, and their STORAGE_SIZE is 0 | empty_types, empty_types_io, empty_type_polymorphic |
-| TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |  |
-| CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |  |
+| TYPEOF declarations | F2023 | ✅ | `typeof(x)` of a variable or named constant of the unit, a host, a BLOCK's host or a module, with its kind and length (deferred stays deferred); not of a data-ref other than a name. gfortran does not have it; `--compile` writes the type spec for local and host entities | typeof_classof, typeof_local, typeof_undeclared, typeof_self, typeof_expression, typeof_procedure |
+| CLASSOF declarations | F2023 | ✅ | `classof(x)` for x of derived type, as `class(t)` | typeof_classof, typeof_local, classof_intrinsic |
 | CLASS(*) | F2003 | ✅ |  | unlimited_polymorphic |
 | Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_obj |
 | Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= | dynamic_dispatch, unsupported_alloc_mold_poly |
@@ -219,6 +222,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Named (keyword) arguments | F90 | ✅ |  | subroutines |
 | OPTIONAL and PRESENT | F90 | ✅ |  | optional_args, optional_allocatable, optional_derived, elemental_optional |
 | PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only. Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures | elemental_subroutines, impure_elemental, elemental_derived_args, elemental_derived_results, elemental_struct_sections, elemental_scalar_struct, elemental_component_struct, elemental_vector_subscript_struct, elemental_rank2_struct_section, elemental_results_expr_args, unsupported_elemental_rank2 |
+| SIMPLE procedures | F2023 | ✅ | Pure, calling only simple procedures (intrinsics included), and using no variables of the host or a module; `--compile` writes PURE | simple_procedures, simple_module_variable, simple_host_variable, simple_calls_pure, simple_impure |
 | RECURSIVE | F90 | ✅ | A procedure that calls itself directly without RECURSIVE is a compile-time error, as in gfortran; one on a cycle of calls through other procedures is made RECURSIVE, as Fortran 2018 makes procedures by default | recursion, implicit_recursion, function_recurse |
 | Internal procedures with host association | F90 | ✅ |  | internal_procedures, internal_procedures2 |
 | Generic interfaces | F90 | ✅ | A module may extend a generic name or operator it imports; a generic may extend an intrinsic such as REPEAT | generic_interfaces, generic_extend_imported, generic_extends_intrinsic |
@@ -244,6 +248,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | Formatted output: A, I, F, L, X, `/`, `:`, I0, F0.d | Mixed | ✅ |  | formatted_output |
 | E, ES, EN, D and G edit descriptors, including Ew.dEe, G0 and G0.d | Mixed | ✅ |  | formatted_output, feature_format_e |
 | B, O, Z edit descriptors | F90 | ✅ |  | formatted_output |
+| AT edit descriptor | F2023 | ✅ | Output only, as the standard says; checked with ifx and rfortran | at_edit, at_edit_width, at_edit_input |
+| LZ, LZS and LZP edit descriptors, and LEADING_ZERO= | F2023 | 🟡 | The edit descriptors, for REAL F, E, D and G output (not COMPLEX); not the LEADING_ZERO= specifier of OPEN and WRITE | leading_zero_edits |
 | T, TL, TR, SP, SS, S, BN, BZ, kP edit descriptors | F77 or earlier | ✅ |  | formatted_output |
 | Format reversion | F77 or earlier | ✅ |  | formatted_output |
 | DC decimal comma; RU, RD, RZ, RN, RC, RP rounding modes | F2003 | ✅ |  | feature_format_rounding |
@@ -292,7 +298,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | `MATMUL` | F90 | ✅ |  | arrays_intrinsics |
 | `NORM2` | F2008 | ✅ | With or without DIM=, bit for bit as gfortran computes it | norm2_storage_size, norm2_rounding, norm2_dim1, norm2_integer |
 | `STORAGE_SIZE` | F2008 | 🟡 | Intrinsic types, CHARACTER (also of run-time length) and derived types laid out as gfortran lays them out; not types with ALLOCATABLE or POINTER components | norm2_storage_size, storage_size_alloc_comp |
-| `IS_CONTIGUOUS` | F2008 | ✅ | As gfortran answers it: true for expressions, vector-subscripted sections and CONTIGUOUS objects, and for "simply contiguous" sections (strides of 1, and after the first partial dimension only single elements with constant bounds); otherwise from memory strides at run time, which an assumed-shape dummy takes from a section passed to it. A component taken across an array of structures is never contiguous | is_contiguous, is_contiguous_runtime, is_contiguous_static, is_contiguous_calls, is_contiguous_components, is_contiguous_scalar |
+| `IS_CONTIGUOUS` | F2008 | ✅ | As gfortran answers it: true for expressions and CONTIGUOUS objects, false for vector-subscripted sections, and for "simply contiguous" sections (strides of 1, and after the first partial dimension only single elements with constant bounds); otherwise from memory strides at run time, which an assumed-shape dummy takes from a section passed to it. A component taken across an array of structures is never contiguous | is_contiguous, is_contiguous_runtime, is_contiguous_static, is_contiguous_calls, is_contiguous_components, is_contiguous_scalar |
 | `RANDOM_NUMBER`, `RANDOM_SEED` | F90 | ✅ | The host compiler's generator, so a seed given with PUT= gives the numbers gfortran gives | random_array, intrinsic_subroutines2, feature_random_seed_args, random_seed_put_short, random_seed_two_args |
 | `CPU_TIME`, `SYSTEM_CLOCK`, `DATE_AND_TIME` | Mixed | ✅ |  | intrinsic_subroutines, intrinsic_subroutines2, feature_date_and_time, date_and_time_values_short |
 | `GET_COMMAND_ARGUMENT`, `GET_ENVIRONMENT_VARIABLE` | F2003 | ✅ | Also the GNU extensions `GETCWD` and `ISNAN` | command_line_intrinsics, isnan_extension |

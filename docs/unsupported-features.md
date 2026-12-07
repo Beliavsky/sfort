@@ -46,6 +46,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
+| Array bounds as arrays, `a(lo:hi)` with rank-1 `lo` and `hi` | F2023 | 🟡 | In declarations, when the bound arrays' sizes are known at compile time (constructors, explicit-shape arrays), and in ALLOCATE; not from dummy arrays in a declaration, and not in pointer bounds remapping. `--compile` cannot write them yet |
 | Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type |
 | TRANSFER | F90 | 🟡 | INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER sources and molds of every kind sfort has, scalar and array, with SIZE; the bytes are those of compiled code (gfortran's layout). Not derived types |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE |
@@ -68,8 +69,6 @@ supported); the notes say what is missing.
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays. ALLOCATABLE dummy arrays of derived type; `(x)` passes a copy |
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type |
-| TYPEOF declarations | F2023 | ❌ | gfortran does not support it either |
-| CLASSOF declarations | F2023 | ❌ | gfortran does not support it either |
 | Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= |
 | Polymorphic ALLOCATABLE arrays and CLASS(*) ALLOCATABLE objects | F2003; MOLD F2008; assumed rank F2018 | 🟡 | Rank 1 only; not arrays of CLASS(*) |
@@ -92,6 +91,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
+| LZ, LZS and LZP edit descriptors, and LEADING_ZERO= | F2023 | 🟡 | The edit descriptors, for REAL F, E, D and G output (not COMPLEX); not the LEADING_ZERO= specifier of OPEN and WRITE |
 | OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | ERR= on these statements and INQUIRE; RECL= with FILE=; not DELIM=, PAD=, BLANK= and other OPEN specifiers |
 | Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access |
 | NAMELIST | Mixed | ❌ |  |

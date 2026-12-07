@@ -10,7 +10,8 @@ module sf_ast
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
                                   N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
                                   N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13, &
-                                  N_SUBSTR = 14, N_COMPONENT = 15, N_BOZ = 16, N_COND = 17
+                                  N_SUBSTR = 14, N_COMPONENT = 15, N_BOZ = 16, N_COND = 17, &
+                                  N_MULTI = 18
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
@@ -37,7 +38,10 @@ module sf_ast
     ! Declared base types (N_DECL op)
     integer, parameter, public :: BASE_INTEGER = 1, BASE_REAL = 2, BASE_LOGICAL = 3, BASE_DOUBLE = 4, &
                                   BASE_CHARACTER = 5, BASE_DERIVED = 6, BASE_COMPLEX = 7, BASE_DCOMPLEX = 8, &
-                                  BASE_IMPLICIT = 9, BASE_PROCEDURE = 10
+                                  BASE_IMPLICIT = 9, BASE_PROCEDURE = 10, BASE_TYPEOF = 11
+    ! BASE_TYPEOF: TYPEOF(x) or CLASSOF(x) (F2023, DECL_CLASS), name = x. The
+    ! parser gives it x's type when x is declared in the unit or a host
+    ! (resolve_typeofs); the compiler, from x's symbol otherwise.
     ! Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
@@ -54,6 +58,8 @@ module sf_ast
     ! interface is that of its interface body; a procedure merged into its
     ! module from a submodule (see merge_submodules in sf_parser).
     integer, parameter, public :: FN_MODULE = 16, FN_MODPROC = 32, FN_FROMSUB = 64
+    ! SIMPLE (F2023): also FN_PURE.
+    integer, parameter, public :: FN_SIMPLE = 128
     ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
     integer, parameter, public :: IMPLICIT_NONE_TYPE = 1, IMPLICIT_NONE_EXTERNAL = 2
 
@@ -132,6 +138,8 @@ module sf_ast
     !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
     !           entities, none for the module's default.
     !   N_SELECT: name = construct name, a = selector expression, kids = N_CASE.
+    !   N_MULTI: a multiple subscript (F2023), @v (a = v) or @lo:hi:st (a = an
+    !   N_RANGE of rank-1 arrays), standing for size(v) subscripts.
     !   N_COND: a conditional expression (F2023), (c1 ? e1 : c2 ? e2 : e):
     !           kids = c1, e1, c2, e2, ..., e (an odd number). As an actual
     !           argument a consequent may be N_NAME "$nil" (.NIL.: absent).
