@@ -13,7 +13,7 @@ supported); the notes say what is missing.
 | Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
-| Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type |
+| Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type, and arrays of structures of types without ALLOCATABLE or POINTER components |
 | COMMON blocks | F77 or earlier | ❌ |  |
 | BLOCK DATA | F77 or earlier | ❌ |  |
 | EQUIVALENCE | F77 or earlier | ❌ |  |
@@ -55,19 +55,19 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays and intrinsic scalars (not derived types); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type (not polymorphic ones); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers |
-| Pointer bounds remapping | F2003 | ❌ |  |
+| Pointer bounds remapping | F2003 | 🟡 | Lower bounds, `p(0:) => a`, and remapping, `p(1:2, 1:3) => a`, for pointers to intrinsic types; a remapped target of rank 1 (a whole array or a contiguous section). Not pointers to derived types, or remapping a target of higher rank |
 | CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables |
 
 ## Derived types
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays and as procedure arguments; not elsewhere |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments and in output; not elsewhere in expressions |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays. ALLOCATABLE dummy arrays of derived type; `(x)` passes a copy |
-| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type |
+| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type, and arrays (PARAMETER tables of constructors, one constructor for every element), of types without ALLOCATABLE or POINTER components. Default values of array components, `real :: r(3) = [1., 2., 3.]` |
 | Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= |
 | Polymorphic ALLOCATABLE arrays and CLASS(*) ALLOCATABLE objects | F2003; MOLD F2008; assumed rank F2018 | 🟡 | Rank 1 only; not arrays of CLASS(*) |

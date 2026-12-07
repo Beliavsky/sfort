@@ -1481,6 +1481,17 @@ contains
         integer :: id, vid, pc, idx, r, hd, hdt
         type(subs_t) :: ss
         call locate(t)
+        if (nodes(t)%kind == N_CALL) then
+            ! p(lo:) => t or p(lo:hi, ...) => t (F2003): bounds for the pointer.
+            id = lookup(nodes(t)%name)
+            if (id > 0) then
+                if (syms(id)%is_pointer .and. syms(id)%rank > 0 .and. .not. syms(id)%ptr_scalar .and. &
+                    syms(id)%ppc_iface == 0) then
+                    call ptr_with_bounds(id)
+                    return
+                end if
+            end if
+        end if
         if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) then
             id = lookup(nodes(t)%name)
             if (id > 0) then
@@ -1573,6 +1584,84 @@ contains
             pc = emit(OP_PASSOC_SEC, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
         end if
     contains
+        ! Pointer id with bounds t: lower bounds alone (the target's shape),
+        ! or lower and upper bounds for each dimension, remapping the
+        ! elements of a contiguous target of any rank.
+        recursive subroutine ptr_with_bounds(id)
+            integer, intent(in) :: id
+            integer :: q, sub, pn, nr, nlo, tid
+            type(val_t) :: lo, hi, sz, one, dq
+            type(subs_t) :: ts
+            logical :: remap
+            if (syms(id)%ty == TY_DT) call error('bounds for a pointer to derived type are not supported yet')
+            if (nkids(t) /= syms(id)%rank) call error('pointer "'//syms(id)%name//'" has rank '// &
+                                                    int_str(int(syms(id)%rank, i8))//', but '// &
+                                                    int_str(int(nkids(t), i8))//' bounds are given')
+            nr = 0
+            nlo = 0
+            do q = 1, nkids(t)
+                sub = kid(t, q)
+                if (nodes(sub)%kind /= N_RANGE .or. nodes(sub)%a == 0 .or. nodes(sub)%c /= 0) &
+                    call error_at(sub, 'the bounds of a pointer are lo: or lo:hi')
+                if (nodes(sub)%b /= 0) then
+                    nr = nr + 1
+                else
+                    nlo = nlo + 1
+                end if
+            end do
+            if (nr > 0 .and. nlo > 0) call error('the bounds of a pointer are all lo: or all lo:hi')
+            remap = nr > 0
+            pn = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+            nodes(pn)%name = nodes(t)%name
+            if (.not. remap) then
+                ! The usual association, then the lower bounds.
+                call gen_ptr_assign(pn, v)
+            else
+                ! Its storage: the target's elements (rank 1, or contiguous).
+                call locate(v)
+                if (nodes(v)%kind /= N_NAME .and. nodes(v)%kind /= N_CALL) &
+                    call error('the target of => must be a variable or a pointer')
+                tid = lookup(nodes(v)%name)
+                if (tid == 0) call error('"'//nodes(v)%name//'" is not declared')
+                if (syms(tid)%ty /= syms(id)%ty) call error('pointer "'//syms(id)%name//'" is '// &
+                                                            type_name(syms(id)%ty)//', but its target is '// &
+                                                            type_name(syms(tid)%ty))
+                if (syms(tid)%rank == 0 .or. rank_of(v) == 0) call error('the target of a pointer with bounds '// &
+                                                                         'must be an array')
+                if (.not. (syms(tid)%is_pointer .or. syms(tid)%is_target .or. is_dummy_symbol(tid))) &
+                    call error('"'//syms(tid)%name//'" needs the TARGET attribute to be the target of a pointer')
+                if (rank_of(v) > 1) call error('the target of a pointer with lower and upper bounds must have '// &
+                                               'rank 1 (sfort does not remap other targets yet)')
+                if (nodes(v)%kind == N_NAME) then
+                    pc = emit(OP_PASSOC, syms(id)%arr, syms(tid)%arr, 0, 0, 0, at_line, at_col)
+                else
+                    ts = eval_subscripts(v, tid)
+                    call locate(v)
+                    call emit_section(syms(tid)%arr, ts)
+                    pc = emit(OP_PASSOC_SEC, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
+                end if
+            end if
+            one = constant_int(1_i8, TY_I8)
+            do q = 1, nkids(t)
+                sub = kid(t, q)
+                lo = convert(gen_expr(nodes(sub)%a), TY_I8)
+                if (remap) then
+                    hi = convert(gen_expr(nodes(sub)%b), TY_I8)
+                else
+                    ! hi = lo + size(p, q) - 1
+                    sz = temp(TY_I8)
+                    dq = constant_int(int(q, i8), TY_I4)
+                    pc = emit(OP_SIZE, sz%slot, syms(id)%arr, dq%slot, 0, 0, at_line, at_col)
+                    hi = temp(TY_I8)
+                    pc = emit(OP_IADD, hi%slot, lo%slot, sz%slot, 0, 8, at_line, at_col)
+                    pc = emit(OP_ISUB, hi%slot, hi%slot, one%slot, 0, 8, at_line, at_col)
+                end if
+                call locate(t)
+                pc = emit(OP_ADIM, 0, q, lo%slot, hi%slot, 0, at_line, at_col)
+            end do
+            pc = emit(OP_REBOUND, syms(id)%arr, 0, 0, 0, 2, at_line, at_col)
+        end subroutine ptr_with_bounds
+
         ! A CONTIGUOUS pointer cannot point to a section whose stride is a
         ! constant other than 1 (as gfortran checks at compile time).
         subroutine check_contiguous_target()

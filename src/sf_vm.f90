@@ -697,6 +697,18 @@ contains
             case (OP_SHIFT_OPTS)
                 shift_arr = a
                 bound_arr = b
+            case (OP_AFILL_PAT)
+                block
+                    integer(i8) :: ii, np
+                    np = arrs(b)%n
+                    if (np > 0) then
+                        do ii = 1, arrs(a)%n
+                            call copy_one(a, ii, b, mod(ii - 1, np) + 1)
+                        end do
+                        if (arrs(a)%tracked) arrs(a)%ndef = arrs(a)%n
+                        if (associated(arrs(a)%def)) arrs(a)%def = .true.
+                    end if
+                end block
             case (OP_OUT_OF_RANGE)
                 call setl(d, out_of_range_op(a, b, c, k))
             case (OP_BESSEL3)
@@ -1835,7 +1847,13 @@ contains
         case (OP_SEC_SETX)
             call sec_setx(a)
         case (OP_SEC_SHAPE)
-            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+            ! (a: a whole component of an element, whose array's lower
+            ! bounds, of its first dimensions, are the component's.)
+            if (a /= 0) then
+                call arr_allocate(d, arrs(a)%lo, sec_shape(), .false.)
+            else
+                call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+            end if
 
         ! ---------------------------------------------------- array intrinsics
         case (OP_SIZE)
@@ -2412,6 +2430,7 @@ contains
             call slice(d, sec_arr, off, last)
             ext = sec_shape()
             r = arrs(d)%rank
+            off = n
             n = 1
             do dm = 1, r
                 arrs(d)%lo(dm) = 1
@@ -2419,6 +2438,9 @@ contains
                 arrs(d)%mult(dm) = n
                 n = n*ext(dm)
             end do
+            ! (The section's elements, whatever the pointer's rank, which
+            ! a pointer with bounds may change.)
+            n = off
             arrs(d)%n = n
             arrs(d)%ndef = n
             arrs(d)%alloc = .true.
@@ -2645,6 +2667,7 @@ contains
         n = per*count
         if (.not. arrs(a)%alloc) then
             arrs(a)%lo(1:r) = 1
+            arrs(a)%lo(1:r - 1) = prog%arrays(a)%lo(1:r - 1)
             arrs(a)%ext(1:r - 1) = prog%arrays(a)%ext(1:r - 1)
             arrs(a)%ext(r) = 0
             arrs(a)%n = 0
@@ -2794,11 +2817,18 @@ contains
             ext(r) = 0
             if (n > 0) ext(r) = avail/n
         end if
+        if (k == 2 .and. arrs(d)%strided) then
+            ! (A pointer, with its bounds: over its target's elements, which
+            ! must be contiguous.)
+            call fail('the target of pointer "'//aname(d)//'" with bounds must be contiguous')
+        end if
         n = 1
         do dm = 1, r
             arrs(d)%mult(dm) = n
             n = n*ext(dm)
         end do
+        if (n > avail .and. k == 2) call fail('the bounds of pointer "'//aname(d)//'" give '//int_str(n)// &
+                                              ' elements, more than the '//int_str(avail)//' of its target')
         if (n > avail) call fail('dummy array "'//aname(d)//'" has '//int_str(n)//' elements, more than the '// &
                                  int_str(avail)//' of its actual argument')
         arrs(d)%lo(1:r) = pend_lo(1:r)

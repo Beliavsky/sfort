@@ -1989,8 +1989,6 @@ contains
         if (is_op(0, '=>')) then
             ! Pointer assignment.
             p = p + 1
-            if (nodes(target)%kind == N_CALL) &
-                call error_here('pointer assignment with bounds, as in p(1:n) => t, is not supported yet')
             value = parse_expr()
             call expect_eos()
             s = new_node(N_PTR_ASSIGN, line, col)

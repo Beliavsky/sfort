@@ -118,7 +118,23 @@ contains
         t = new_temp_array(rank_of(arg), syms(id)%ty)
         if (syms(id)%ty == TY_STR) prog%arrays(t)%clen = prog%arrays(syms(id)%arr)%clen
         call emit_section(syms(id)%arr, ss)
-        pc = emit(OP_SEC_SHAPE, t, 0, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_SEC_SHAPE, t, whole_component(), 0, 0, 0, at_line, at_col)
+    contains
+        ! A whole array component of an element (a(2)%k): every range is one
+        ! leaf_node made for the component's own dimensions, which come
+        ! first. Its array, then, whose bounds the result takes.
+        integer function whole_component() result(src)
+            integer :: j, nr
+            src = 0
+            nr = 0
+            do j = 1, nkids(arg)
+                if (nodes(kid(arg, j))%kind == N_RANGE) then
+                    if (nodes(kid(arg, j))%op /= 1 .or. j /= nr + 1) return
+                    nr = nr + 1
+                end if
+            end do
+            if (nr > 0) src = syms(id)%arr
+        end function whole_component
     end function section_shape
 
     module recursive function array_inquiry(name, arg, dnode) result(v)

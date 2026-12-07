@@ -623,6 +623,21 @@ some others.
   sfort_c<k>, and written as an implied DO over it), or, for scalar items,
   those that `data_edits_for` (sf_format) finds meet AT.
 
+## Derived-type defaults, initial values and pointer bounds
+
+An array component's array default is a static array (`leaf_t%init_arr`)
+whose elements `fill_default` copies into each object's elements in turn
+(OP_AFILL_PAT at run time, or the static data). An initialized array of
+structures (or a PARAMETER table) is the assignment of its initializer, run
+at compile time; each leaf's values become its static data
+(`initial_struct_array`). The heap of a type (for objects allocated through
+pointers) records the extents of array components, which OP_HEAP_GROW keeps
+for each object. `leaf_node` marks the implicit ranges of a whole array
+component (op = 1), so that LBOUND and UBOUND of `a(2)%k` give its declared
+bounds (`section_shape`). A pointer with bounds (`p(0:) => a`, `p(1:2, 1:3)
+=> a`) is associated with its target, then given the bounds with OP_ADIM and
+OP_REBOUND (k = 2).
+
 ## Array intrinsics with DIM= and options
 
 MAXLOC, MINLOC and FINDLOC with DIM= on arrays of rank 2 or more are

@@ -55,7 +55,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | DIMENSION attribute | F90 | ✅ |  | arrays_basic |
 | INTENT | F90 | ✅ | Functions may have INTENT(OUT) and INTENT(INOUT) arguments, except PURE and ELEMENTAL ones; a function argument without INTENT is treated as INTENT(IN) | subroutines, feature_intent_spellings, function_out_arguments, feature_func_intent_out, function_inout_pure, function_out_constant |
 | PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
-| Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type; not arrays of derived type | initializers, derived_initial_values, feature_derived_init_save, dt_initial_array |
+| Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type, and arrays of structures of types without ALLOCATABLE or POINTER components | initializers, derived_initial_values, feature_derived_init_save, derived_array_initial |
 | SAVE | F77 or earlier | ✅ | In a recursive procedure, a SAVE variable is shared by all activations | module_variables, external_procedures, recursive_save |
 | VALUE attribute | F2003; arrays F2008 | ✅ | Scalars and arrays (not assumed-size) of intrinsic type (CHARACTER of constant length) and of derived types without ALLOCATABLE or POINTER components, as an attribute or a VALUE statement, also OPTIONAL and in PURE and ELEMENTAL procedures. gfortran does not accept VALUE arrays; their test was checked with ifx | value_dummies, value_arrays, value_len_star, value_intent_out, value_not_dummy, value_array |
 | PROTECTED attribute | F2003 | ✅ |  | module_variables |
@@ -148,13 +148,13 @@ revisions; **N/A** is compiler behavior rather than language.
 | ALLOCATABLE scalars | F2003 | ✅ | Of derived and intrinsic type: variables, dummy arguments and function results | allocatable_scalars_dt, alloc_scalars, alloc_scalar_args, alloc_scalar_results, alloc_scalar_twice, alloc_scalar_unallocated, alloc_scalar_deallocate, alloc_scalar_actual, alloc_scalar_array_actual, alloc_scalar_result_unset, allocate_source_alloc_scalar |
 | Reallocation on assignment | F2003 | ✅ |  | arrays_allocatable |
 | MOVE_ALLOC | F2003; STAT/ERRMSG F2018 | ✅ | Arrays and ALLOCATABLE scalars; STAT= is 0 and ERRMSG= is unchanged, since it cannot fail | allocatable_components, alloc_scalars, alloc_typed, move_alloc_scalar_array, move_alloc_array_struct_components |
-| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays and intrinsic scalars (not derived types); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages | allocatable_scalars_dt, arrays_allocatable, alloc_typed, alloc_source_and_mold, alloc_mold_rank, unsupported_alloc_mold_poly |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type (not polymorphic ones); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages | allocatable_scalars_dt, arrays_allocatable, alloc_typed, alloc_source_and_mold, alloc_mold_rank, allocate_mold_derived, allocate_mold_wrong_type, unsupported_alloc_mold_poly |
 | Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | ✅ | With a derived type (`allocate (circle :: s)`) or an intrinsic one, which must be the object's type; CHARACTER gives a deferred-length scalar or array its length | type_extension, alloc_typed, alloc_typed_mismatch, alloc_deferred_no_length |
 | DEALLOCATE | F90 | ✅ |  | arrays_allocatable |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers | pointers, unsupported_strided_ptr, unsupported_poly_ptr_obj |
 | NULLIFY, `NULL()`, ASSOCIATED with one or two arguments | Mixed | ✅ |  | pointers |
 | ALLOCATE of a POINTER | F90 | ✅ |  | pointers, linked_structures |
-| Pointer bounds remapping | F2003 | ❌ |  | unsupported_ptr_remap, unsupported_ptr_lbound |
+| Pointer bounds remapping | F2003 | 🟡 | Lower bounds, `p(0:) => a`, and remapping, `p(1:2, 1:3) => a`, for pointers to intrinsic types; a remapped target of rank 1 (a whole array or a contiguous section). Not pointers to derived types, or remapping a target of higher rank | pointer_bounds, pointer_bounds_too_many, pointer_bounds_mixed, pointer_bounds_count |
 | CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables | feature_char_ptr, linked_structures, pointer_struct_array, dtptr_array |
 
 ## CHARACTER
@@ -179,7 +179,7 @@ revisions; **N/A** is compiler behavior rather than language.
 |---|---|---|---|---|
 | Scalar components and default initialization | Mixed | ✅ |  | derived_types |
 | Structure constructors, including keyword components | Mixed | ✅ |  | struct_constructors |
-| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays and as procedure arguments; not elsewhere | feature_derived_ctor_arr, derived_array_constructor_arg, unsupported_ctor_outside_assign |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments and in output; not elsewhere in expressions | feature_derived_ctor_arr, derived_array_constructor_arg, derived_typed_constructor, unsupported_ctor_outside_assign |
 | Array, ALLOCATABLE and POINTER components | Mixed | ✅ |  | allocatable_components, pointers |
 | Recursive derived types (linked lists, trees) | Mixed | ✅ |  | linked_structures, final_recursive |
 | Nested derived-type components | F90 | ✅ |  | derived_types |
@@ -198,7 +198,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Functions declared with a derived-type prefix (`type(t) function f()`) | F90 | ✅ |  | function_prefixes |
 | Output of a whole derived object (`print *, obj`) | F90 | ✅ | Also sections of arrays of structures, in output and input | struct_array_io, io_struct_sections_out, io_struct_sections_in |
 | Default input of a scalar derived object | F90 | ✅ |  | feature_default_input_derived |
-| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type; not arrays of derived type | derived_initial_values, feature_derived_param, feature_derived_init_save, dt_parameter_assign, dt_initial_array |
+| Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type, and arrays (PARAMETER tables of constructors, one constructor for every element), of types without ALLOCATABLE or POINTER components. Default values of array components, `real :: r(3) = [1., 2., 3.]` | derived_initial_values, feature_derived_param, feature_derived_init_save, dt_parameter_assign, derived_array_initial, derived_array_initial_save, derived_parameter_array_assign, derived_array_initial_allocatable, component_array_defaults |
 | Type extension (EXTENDS) | F2003 | ✅ |  | type_extension |
 | Derived types without components | F95 | ✅ | Constructors, assignment, extension, type-bound procedures and polymorphism; as I/O items they give no values, and their STORAGE_SIZE is 0 | empty_types, empty_types_io, empty_type_polymorphic |
 | TYPEOF declarations | F2023 | ✅ | `typeof(x)` of a variable or named constant of the unit, a host, a BLOCK's host or a module, with its kind and length (deferred stays deferred); not of a data-ref other than a name. gfortran does not have it; `--compile` writes the type spec for local and host entities | typeof_classof, typeof_local, typeof_undeclared, typeof_self, typeof_expression, typeof_procedure |

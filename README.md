@@ -562,6 +562,15 @@ Limits:
   sized on entry, as automatic arrays are.
   (gfortran 17 crashes on several of these programs; ifx agrees with sfort.)
 
+Derived types also have: default values for array components
+(`real :: r(3) = [1., 2., 3.]`); initial values for arrays of structures,
+including PARAMETER tables (`type(elem), parameter :: table(3) =
+[elem(1, 'H'), ...]`); ALLOCATE with MOLD= of a structure; array
+constructors with a type-spec (`list = [t ::]`, then `list = [list, t(k)]`);
+and LBOUND and UBOUND of a component of an element (`a(2)%k`) give the
+component's declared bounds. Pointers to intrinsic types take bounds:
+`q(0:) => a` and `p(1:2, 1:3) => a`.
+
 Not yet: CLASS arrays
 of rank above 1, assignment to a whole CLASS array, SELECT TYPE of a whole
 CLASS array, arrays of CLASS(*), CLASS(*) function results, parameterized

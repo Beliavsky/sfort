@@ -1032,8 +1032,21 @@ contains
             if (mold /= 0 .and. (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL)) then
                 id = lookup(nodes(k)%name)
                 if (id > 0) then
-                    if (syms(id)%ty == TY_DT .or. syms(id)%is_class .or. syms(id)%ptr_dt /= 0) &
-                        call error('MOLD= for an object of derived type is not supported yet')
+                    if (syms(id)%is_class .or. (syms(id)%ptr_dt /= 0 .and. syms(id)%is_class)) &
+                        call error('MOLD= for a polymorphic object is not supported yet')
+                    if (syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0) then
+                        ! TYPE(t): MOLD gives only the shape (its type must
+                        ! be t's); the object is default-initialized, as by
+                        ! a plain ALLOCATE.
+                        if (.not. same_struct_type(id, mold)) &
+                            call error('MOLD= must have the type of the object allocated')
+                        if (nodes(k)%kind == N_NAME .and. syms(id)%rank > 0) then
+                            if (rank_of(mold) /= syms(id)%rank) &
+                                call error('MOLD= must have the rank of the array allocated')
+                            nodes(s)%kids(i) = bounds_from(k, mold, syms(id)%rank)
+                        end if
+                        k = kid(s, i)
+                    end if
                 end if
             end if
             if (nodes(k)%kind == N_NAME .and. nodes(s)%kind == N_DEALLOCATE .and. nfinals_total > 0) then
@@ -1406,9 +1419,44 @@ contains
                     ipc = emit(OP_ADIM, 0, r + dm, lo(dm)%slot, hi(dm)%slot, 0, at_line, at_col)
                 end do
                 ipc = emit(OP_ALLOC, 0, syms(lid)%arr, stat, 0, 0, at_line, at_col)
-                if (lf%init_slot /= 0) ipc = emit(OP_AFILL, 0, syms(lid)%arr, lf%init_slot, 0, 0, at_line, at_col)
+                call fill_default(syms(lid)%arr, lf, .false.)
             end do
         end subroutine allocate_dt
+        ! Whether MOLD node m is a structure of the type of object id.
+        logical function same_struct_type(id, m) result(yes)
+            integer, intent(in) :: id, m
+            integer :: mdt
+            yes = .false.
+            if (.not. is_struct(m, mdt)) return
+            yes = mdt == syms(id)%dt .or. mdt == syms(id)%ptr_dt
+        end function same_struct_type
+
+        ! Item k (an array's name) with the bounds of m: name(lbound(m, 1):
+        ! ubound(m, 1), ...).
+        integer function bounds_from(k, m, r) result(c)
+            integer, intent(in) :: k, m, r
+            integer :: j, rg
+            c = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+            nodes(c)%name = nodes(k)%name
+            do j = 1, r
+                rg = new_node(N_RANGE, nodes(k)%line, nodes(k)%col)
+                nodes(rg)%a = inquiry_node('lbound', m, j)
+                nodes(rg)%b = inquiry_node('ubound', m, j)
+                call add_kid(c, rg)
+            end do
+        end function bounds_from
+
+        integer function inquiry_node(fn, m, j) result(q)
+            character(*), intent(in) :: fn
+            integer, intent(in) :: m, j
+            integer :: dn
+            q = new_node(N_CALL, nodes(m)%line, nodes(m)%col)
+            nodes(q)%name = fn
+            call add_kid(q, m)
+            dn = new_node(N_INT, nodes(m)%line, nodes(m)%col)
+            nodes(dn)%name = int_str(int(j, i8))
+            call add_kid(q, dn)
+        end function inquiry_node
         ! For an ALLOCATABLE handle sh (of item ak): the check that it is not
         ! allocated yet, and the jump over the allocation when it is (0 for a
         ! pointer, which may be allocated again).

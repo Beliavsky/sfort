@@ -111,6 +111,8 @@ contains
             nodes(e)%name = full
             do j = 1, inner
                 sub = new_node(N_RANGE, at_line, at_col)
+                ! (The whole component: its bounds are its own.)
+                nodes(sub)%op = 1
                 call add_kid(e, sub)
             end do
             do lev = sr%nlev, 1, -1
@@ -121,6 +123,8 @@ contains
                 else
                     do j = 1, sr%lev_rank(lev)
                         sub = new_node(N_RANGE, at_line, at_col)
+                        ! (The rightmost part, whole: its bounds are its own.)
+                        if (lev == sr%nlev .and. m == 0) nodes(sub)%op = 1
                         call add_kid(e, sub)
                     end do
                 end if
@@ -802,6 +806,14 @@ contains
             return
         end if
         if (nodes(n)%kind == N_ARRAY_CONS) then
+            ! [t :: ...]: of type t (not an enumeration type's).
+            if (nodes(n)%op == BASE_DERIVED) then
+                if (enum_decl_type(nodes(n)%name) == 0) then
+                    dt = find_type(nodes(n)%name)
+                    yes = dt > 0
+                    return
+                end if
+            end if
             ! An array constructor of structures, judged by its first item.
             if (nkids(n) == 0) return
             if (nodes(kid(n, 1))%kind == N_IMPLIED_DO) return
@@ -1150,7 +1162,13 @@ contains
         id = lookup(nodes(t)%name)
         if (syms(id)%rank /= 1) call error('an array constructor can only be assigned to an array of rank 1')
         call check_not_intent_in(id)
-        if (nodes(cons)%op /= 0) call error('a type-spec in an array constructor of derived type is not supported yet')
+        if (nodes(cons)%op /= 0) then
+            ! [t :: ...]: of the array's type.
+            if (nodes(cons)%op /= BASE_DERIVED) call error('an array constructor of '//dt_name(dt)// &
+                                                         ' cannot have an intrinsic type-spec')
+            if (find_type(nodes(cons)%name) /= dt) call error('the type-spec of this array constructor is not '// &
+                                                             'the type of "'//syms(id)%name//'"')
+        end if
         if (refers_to(cons, syms(id)%name)) then
             ! The constructor uses its target, as in x = [x, y]: it is built in
             ! a hidden array first.
@@ -1500,7 +1518,7 @@ contains
                                 call clear_leaf(leaf_node(tr, m), dtypes(dt)%leaves(m))
                                 cycle
                             end if
-                            if (dtypes(dt)%leaves(m)%init_slot == 0) &
+                            if (.not. has_default(dtypes(dt)%leaves(m))) &
                                 call error_at(src, 'component "'//dtypes(dt)%comps(c)%name//'" of '//dt_name(dt)// &
                                               ' has no default value, so the constructor must give it')
                             call emit_assignment(leaf_node(tr, m), constant_node(dtypes(dt)%leaves(m)))
@@ -1628,7 +1646,7 @@ contains
                 if (.not. hidden_component(dt, c)) cycle
                 ! An omitted PRIVATE component needs its default value.
                 if (dtypes(dt)%comps(c)%dt == 0 .and. dtypes(dt)%comps(c)%ptr_dt == 0) then
-                    if (dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%init_slot == 0 .and. .not. &
+                    if (.not. has_default(dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)) .and. .not. &
                         (dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc .or. &
                          dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%deferred .or. &
                          dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%pointer)) &
@@ -1688,7 +1706,7 @@ contains
                         call clear_leaf(leaf_node(tr, m), dtypes(dt)%leaves(m))
                         cycle
                     end if
-                    if (dtypes(dt)%leaves(m)%init_slot == 0) &
+                    if (.not. has_default(dtypes(dt)%leaves(m))) &
                         call error_at(own, 'component "'//dtypes(dt)%comps(c)%name//'" of '//dt_name(dt)// &
                                       ' has no default value, so the constructor must give it')
                     call emit_assignment(leaf_node(tr, m), constant_node(dtypes(dt)%leaves(m)))
@@ -1857,9 +1875,60 @@ contains
         integer :: e, id
         nhidden = nhidden + 1
         id = add_symbol('$c'//int_str(int(nhidden, i8)), lf%ty, lf%init_slot, .true.)
+        if (lf%init_arr /= 0) then
+            ! (An array default: a named constant array.)
+            syms(id)%rank = prog%arrays(lf%init_arr)%rank
+            syms(id)%arr = lf%init_arr
+        end if
         e = new_node(N_NAME, at_line, at_col)
         nodes(e)%name = syms(id)%name
     end function constant_node
+
+    module logical function has_default(lf)
+        type(leaf_t), intent(in) :: lf
+        has_default = lf%init_slot /= 0 .or. lf%init_arr /= 0
+    end function has_default
+
+    ! The elements of leaf array arr take the default value of leaf lf (a
+    ! scalar one in each, or an array one in turn for each object): in the
+    ! static data, or by code.
+    module subroutine fill_default(arr, lf, static)
+        integer, intent(in) :: arr
+        type(leaf_t), intent(in) :: lf
+        logical, intent(in) :: static
+        integer :: pc, p
+        integer(i8) :: n, np
+        if (.not. has_default(lf)) return
+        if (.not. static) then
+            if (lf%init_arr /= 0) then
+                pc = emit(OP_AFILL_PAT, 0, arr, lf%init_arr, 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_AFILL, 0, arr, lf%init_slot, 0, 0, at_line, at_col)
+            end if
+            return
+        end if
+        n = product(prog%arrays(arr)%ext(1:prog%arrays(arr)%rank))
+        prog%arrays(arr)%has_init = .true.
+        if (lf%init_slot /= 0) then
+            select case (bank_of(lf%ty))
+            case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), 1, int(n))
+            case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), 1, int(n))
+            case (BANK_COMPLEX); prog%arrays(arr)%zv = spread(prog%zinit(lf%init_slot), 1, int(n))
+            case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), 1, int(n))
+            case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), 1, int(n))
+            end select
+            return
+        end if
+        p = lf%init_arr
+        np = max(1_i8, product(prog%arrays(p)%ext(1:prog%arrays(p)%rank)))
+        select case (bank_of(lf%ty))
+        case (BANK_INT); prog%arrays(arr)%iv = reshape(spread(prog%arrays(p)%iv, 2, int(n/np)), [n])
+        case (BANK_REAL); prog%arrays(arr)%rv = reshape(spread(prog%arrays(p)%rv, 2, int(n/np)), [n])
+        case (BANK_COMPLEX); prog%arrays(arr)%zv = reshape(spread(prog%arrays(p)%zv, 2, int(n/np)), [n])
+        case (BANK_CHAR); prog%arrays(arr)%sv = reshape(spread(prog%arrays(p)%sv, 2, int(n/np)), [n])
+        case default; prog%arrays(arr)%lv = reshape(spread(prog%arrays(p)%lv, 2, int(n/np)), [n])
+        end select
+    end subroutine fill_default
 
     ! A leaf of a scalar component of array variable id, to stand for it in
     ! SIZE, LBOUND, UBOUND, SHAPE and ALLOCATED.

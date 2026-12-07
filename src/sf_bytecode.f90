@@ -158,6 +158,9 @@ module sf_bytecode
         ! slot a (c = its kind, plus 100 if REAL), MOLD's kind k (plus 100 if
         ! REAL), b = the ROUND slot or 0
         OP_OUT_OF_RANGE = 292, &
+        ! Array a filled with the elements of array b, over and over (the
+        ! array default of a component, for each object of an array)
+        OP_AFILL_PAT = 293, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

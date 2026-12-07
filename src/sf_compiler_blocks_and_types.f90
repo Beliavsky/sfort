@@ -1155,7 +1155,7 @@ contains
 
     module recursive subroutine compile_typedef(n)
         integer, intent(in) :: n
-        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty
+        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty, parr
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
         logical :: is_alloc, deferred, is_ptr, owned
         integer :: pdt, home
@@ -1384,15 +1384,30 @@ contains
                     cycle
                 end if
                 slot = 0
+                parr = 0
                 if (nodes(e)%a /= 0) then
                     if (is_alloc) call error('an ALLOCATABLE component cannot have a default value')
                     if (cdt /= 0) call error('a default value for a derived-type component is not supported yet')
-                    if (rank_of(nodes(e)%a) > 0) call error('the default value of a component must be a scalar')
-                    slot = const_value(nodes(e)%a, ty, cname)
-                    if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, clen)
+                    if (rank_of(nodes(e)%a) > 0) then
+                        ! An array default: a static array of the
+                        ! component's shape.
+                        if (shape == 0) call error('the default value of the scalar component "'//cname// &
+                                                   '" must be a scalar')
+                        parr = new_array('', nkids(shape))
+                        call set_array_type(parr, ty)
+                        if (ty == TY_STR) prog%arrays(parr)%clen = clen
+                        prog%arrays(parr)%lo(1:nkids(shape)) = lo(1:nkids(shape))
+                        prog%arrays(parr)%ext(1:nkids(shape)) = ext(1:nkids(shape))
+                        prog%arrays(parr)%is_static = .true.
+                        call init_array(parr, ty, nkids(shape), nodes(e)%a, cname, .false.)
+                    else
+                        slot = const_value(nodes(e)%a, ty, cname)
+                        if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, clen)
+                    end if
                 end if
                 call add_component(dt, cname, ty, cdt, nkids_or_zero(shape), lo, ext, clen, slot, &
                                    is_alloc .and. .not. deferred, deferred, .false., .false.)
+                if (parr /= 0) dtypes(dt)%leaves(dtypes(dt)%nleaf)%init_arr = parr
             end do
         end do
         if (pdt_home > 0) then
@@ -1446,7 +1461,7 @@ contains
     ! in an array of structures: then pointers to the type are not supported).
     module subroutine make_heap(dt)
         integer, intent(in) :: dt
-        integer :: m, sh, rg, root, arr, id, lid, pid, plid
+        integer :: m, sh, rg, root, arr, id, lid, pid, plid, k
         logical :: saved_static
         character(:), allocatable :: pname
         do m = 1, dtypes(dt)%nleaf
@@ -1493,6 +1508,13 @@ contains
                     syms(lid)%arr = syms(plid)%arr
                     cycle
                 end if
+            end if
+            ! (The extents of an array component, which OP_HEAP_GROW keeps
+            ! for each object.)
+            if (dtypes(dt)%leaves(m)%rank > 0 .and. .not. dtypes(dt)%leaves(m)%alloc) then
+                k = dtypes(dt)%leaves(m)%rank
+                prog%arrays(syms(lid)%arr)%lo(1:k) = dtypes(dt)%leaves(m)%lo(1:k)
+                prog%arrays(syms(lid)%arr)%ext(1:k) = dtypes(dt)%leaves(m)%ext(1:k)
             end if
             call add_col(syms(lid)%arr)
         end do

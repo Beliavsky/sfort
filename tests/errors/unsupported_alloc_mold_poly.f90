@@ -17,4 +17,4 @@ type is (b)
 end select
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: unsupported_alloc_mold_poly.f90:13:11: error: MOLD= for an object of derived type is not supported yet
+! EXPECT-STDERR: unsupported_alloc_mold_poly.f90:13:11: error: MOLD= for a polymorphic object is not supported yet

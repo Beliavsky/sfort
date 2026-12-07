@@ -206,14 +206,13 @@ contains
             if (procs(pid)%odt(j) == 0 .or. procs(pid)%ointent(j) /= INTENT_OUT) cycle
             do i = procs(pid)%ofirst(j), procs(pid)%ofirst(j) + dtypes(procs(pid)%odt(j))%nleaf - 1
                 k = i - procs(pid)%ofirst(j) + 1
-                if (dtypes(procs(pid)%odt(j))%leaves(k)%init_slot == 0) cycle
+                if (.not. has_default(dtypes(procs(pid)%odt(j))%leaves(k))) cycle
                 if (procs(pid)%drank(i) == 0 .and. procs(pid)%dshape(i) == 0 .and. .not. procs(pid)%dpointer(i) &
                     .and. .not. procs(pid)%dalloc(i)) then
                     pc = emit(mov_op(procs(pid)%dty(i)), procs(pid)%dstore(i), &
                               dtypes(procs(pid)%odt(j))%leaves(k)%init_slot, 0, 0, 0, at_line, at_col)
                 else if (procs(pid)%drank(i) > 0 .and. .not. procs(pid)%dpointer(i) .and. .not. procs(pid)%dalloc(i)) then
-                    pc = emit(OP_AFILL, 0, procs(pid)%dstore(i), dtypes(procs(pid)%odt(j))%leaves(k)%init_slot, &
-                              0, 0, at_line, at_col)
+                    call fill_default(procs(pid)%dstore(i), dtypes(procs(pid)%odt(j))%leaves(k), .false.)
                 end if
             end do
         end do
@@ -449,7 +448,7 @@ contains
                 syms(id)%rank = lf%rank
                 syms(id)%arr = st
                 call allocate_constant(st, lf%lo, lf%ext, lf%rank)
-                if (lf%init_slot /= 0) pc = emit(OP_AFILL, 0, st, lf%init_slot, 0, 0, at_line, at_col)
+                call fill_default(st, lf, .false.)
             end if
         end do
     end subroutine declare_result_leaves

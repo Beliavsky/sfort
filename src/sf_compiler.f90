@@ -239,8 +239,10 @@ module sf_compiler
         character(:), allocatable :: path
         integer :: ty = 0, clen = -1, rank = 0
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
-        ! A constant slot with the default value, or 0.
-        integer :: init_slot = 0
+        ! A constant slot with the default value, or 0; for an array
+        ! component given an array default, a static array of its values
+        ! (init_arr), copied into each object's elements in turn.
+        integer :: init_slot = 0, init_arr = 0
         ! An ALLOCATABLE array component, or a deferred-length CHARACTER one.
         logical :: alloc = .false., deferred = .false.
         ! Ragged: an ALLOCATABLE array component of the elements of an array
@@ -1765,7 +1767,7 @@ module sf_compiler
             type(leaf_t), intent(in) :: lf
         end subroutine push_leaf_def
 
-        module subroutine declare_dt(s)
+        module recursive subroutine declare_dt(s)
             integer, intent(in) :: s
         end subroutine declare_dt
 
@@ -2043,6 +2045,16 @@ module sf_compiler
             integer, intent(in) :: t
             type(leaf_t), intent(in) :: lf
         end subroutine clear_leaf
+
+        module logical function has_default(lf)
+            type(leaf_t), intent(in) :: lf
+        end function has_default
+
+        module subroutine fill_default(arr, lf, static)
+            integer, intent(in) :: arr
+            type(leaf_t), intent(in) :: lf
+            logical, intent(in) :: static
+        end subroutine fill_default
 
         module function constant_node(lf) result(e)
             type(leaf_t), intent(in) :: lf

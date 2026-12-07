@@ -997,7 +997,7 @@ contains
         el = heap_element(dt, name_node_of(one))
         call resolve(el, sr, found)
         do m = 1, dtypes(dt)%nleaf
-            if (dtypes(dt)%leaves(m)%init_slot /= 0) &
+            if (has_default(dtypes(dt)%leaves(m))) &
                 call emit_assignment(leaf_node(sr, m), constant_node(dtypes(dt)%leaves(m)))
         end do
     end subroutine heap_new
@@ -1529,15 +1529,38 @@ contains
     end subroutine push_leaf_def
 
     ! TYPE(t) declarations of variables.
-    module subroutine declare_dt(s)
+    module recursive subroutine declare_dt(s)
         integer, intent(in) :: s
-        integer :: dt, i, e, shape, attrs, id, pc, m
+        integer :: dt, i, e, shape, attrs, id, pc, m, s1, s2
         logical :: is_param
         character(:), allocatable :: name
         call locate(s)
         if (nodes(s)%name == '*') then
             call declare_any(s)
             return
+        end if
+        if (iand(int(nodes(s)%ival), DECL_ALLOCATABLE) /= 0 .and. nodes(s)%b == 0 .and. nkids(s) > 1 .and. &
+            .not. alloc_scalars(s)) then
+            ! ALLOCATABLE scalars and arrays in one statement: each kind
+            ! declared as by a statement of its own.
+            s1 = new_node(N_DECL, nodes(s)%line, nodes(s)%col)
+            s2 = new_node(N_DECL, nodes(s)%line, nodes(s)%col)
+            nodes(s1) = nodes(s)
+            nodes(s2) = nodes(s)
+            nodes(s1)%nk = 0
+            nodes(s2)%nk = 0
+            do i = 1, nkids(s)
+                if (nodes(kid(s, i))%b == 0) then
+                    call add_kid(s1, kid(s, i))
+                else
+                    call add_kid(s2, kid(s, i))
+                end if
+            end do
+            if (nkids(s1) > 0 .and. nkids(s2) > 0) then
+                call declare_dt(s1)
+                call declare_dt(s2)
+                return
+            end if
         end if
         call resolve_pdt_decl(s)
         dt = find_type(nodes(s)%name)
@@ -1642,9 +1665,12 @@ contains
                 call pdt_runtime_init(name, dt, pdt_runtime_list(s), shape)
             end if
             if (nodes(e)%a /= 0) then
-                if (shape /= 0) call error('initial values of arrays of derived type are not supported yet')
                 if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('an ALLOCATABLE variable cannot have an initial value')
-                call initial_struct(name, dt, nodes(e)%a)
+                if (shape /= 0) then
+                    call initial_struct_array(name, dt, nodes(e)%a)
+                else
+                    call initial_struct(name, dt, nodes(e)%a)
+                end if
             end if
             if (is_param) then
                 ! The object and each of its components are constants.
@@ -1658,6 +1684,58 @@ contains
             call register_local(name, dt, .false., attrs)
         end do
     contains
+        ! The initial value of array of structures prefix: the assignment
+        ! of ex (a structure constructor for every element, or an array
+        ! constructor of them), run now, its leaves' values becoming their
+        ! static data.
+        subroutine initial_struct_array(prefix, t, ex)
+            character(*), intent(in) :: prefix
+            integer, intent(in) :: t, ex
+            integer :: saved, saved_loop, asg, tn, pc, m, a
+            integer(i8) :: n
+            logical :: saved_mode
+            do m = 1, dtypes(t)%nleaf
+                if (dtypes(t)%leaves(m)%alloc .or. dtypes(t)%leaves(m)%pointer .or. dtypes(t)%leaves(m)%deferred) &
+                    call error_at(ex, 'an initial value of an array of a type with ALLOCATABLE or POINTER '// &
+                                  'components is not supported yet')
+            end do
+            saved = prog%nc
+            saved_mode = const_mode
+            saved_loop = cur_loop
+            cur_loop = 0
+            ! (Not const_mode, which would refuse the variable assigned.)
+            const_mode = .false.
+            ! (So that the run allocates the leaves' static arrays.)
+            do m = 1, dtypes(t)%nleaf
+                prog%arrays(syms(lookup(prefix//'%'//dtypes(t)%leaves(m)%path))%arr)%has_init = .true.
+            end do
+            tn = new_node(N_NAME, nodes(ex)%line, nodes(ex)%col)
+            nodes(tn)%name = prefix
+            asg = new_node(N_ASSIGN, nodes(ex)%line, nodes(ex)%col)
+            nodes(asg)%a = tn
+            nodes(asg)%b = ex
+            call locate(ex)
+            call gen_assign(asg)
+            pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+            call vm_run(saved + 1, .true.)
+            do m = 1, dtypes(t)%nleaf
+                a = syms(lookup(prefix//'%'//dtypes(t)%leaves(m)%path))%arr
+                if (.not. arrs(a)%alloc) cycle
+                n = arrs(a)%n
+                prog%arrays(a)%has_init = .true.
+                select case (prog%arrays(a)%bank)
+                case (BANK_INT); prog%arrays(a)%iv = arrs(a)%iv(1:n)
+                case (BANK_REAL); prog%arrays(a)%rv = arrs(a)%rv(1:n)
+                case (BANK_COMPLEX); prog%arrays(a)%zv = arrs(a)%zv(1:n)
+                case (BANK_CHAR); prog%arrays(a)%sv = arrs(a)%sv(1:n)
+                case default; prog%arrays(a)%lv = arrs(a)%lv(1:n)
+                end select
+            end do
+            call truncate_code(saved)
+            const_mode = saved_mode
+            cur_loop = saved_loop
+        end subroutine initial_struct_array
+
         ! The initial value of variable prefix of type t: structure
         ! constructor ex, whose components are constant expressions (or
         ! constructors of nested types), evaluated now into the static storage
@@ -1707,7 +1785,7 @@ contains
                     do k = dtypes(t)%comps(c)%leaf0, dtypes(t)%comps(c)%leaf0 + dtypes(t)%comps(c)%nleaf - 1
                         if (dtypes(t)%leaves(k)%alloc .or. dtypes(t)%leaves(k)%deferred .or. &
                             dtypes(t)%leaves(k)%pointer) cycle
-                        if (dtypes(t)%leaves(k)%init_slot == 0) &
+                        if (.not. has_default(dtypes(t)%leaves(k))) &
                             call error_at(ex, 'component "'//dtypes(t)%comps(c)%name//'" of '//dt_name(t)// &
                                           ' has no default value, so the constructor must give it')
                     end do
@@ -1929,20 +2007,10 @@ contains
             prog%arrays(arr)%is_static = .true.
             prog%arrays(arr)%lo(1:total) = lo(1:total)
             prog%arrays(arr)%ext(1:total) = ext(1:total)
-            if (lf%init_slot /= 0) then
-                n = product(ext(1:total))
-                prog%arrays(arr)%has_init = .true.
-                select case (bank_of(lf%ty))
-                case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), 1, int(n))
-                case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), 1, int(n))
-                case (BANK_COMPLEX); prog%arrays(arr)%zv = spread(prog%zinit(lf%init_slot), 1, int(n))
-                case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), 1, int(n))
-                case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), 1, int(n))
-                end select
-            end if
+            call fill_default(arr, lf, .true.)
         else
             call allocate_constant(arr, lo, ext, total)
-            if (lf%init_slot /= 0) pc = emit(OP_AFILL, 0, arr, lf%init_slot, 0, 0, at_line, at_col)
+            call fill_default(arr, lf, .false.)
         end if
         id = add_symbol(full, lf%ty, 0, .false.)
         syms(id)%rank = total

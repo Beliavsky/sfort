@@ -240,6 +240,10 @@ To do:
 - NAMELIST input and output (not yet arrays of derived type or internal-file
   output).
 - IANY, IALL, IPARITY and PARITY.
+- Derived types: array component defaults, initialized arrays and PARAMETER
+  tables of structures, MOLD= of a structure, typed constructors [t :: ...],
+  bounds of components of elements; pointer bounds and remapping.
+  (Array components of pointer-allocated objects, once of size 0, are fixed.)
 - DIM= for MAXLOC, MINLOC and FINDLOC on any rank; RESHAPE's PAD= and
   ORDER=; array SHIFT and BOUNDARY for CSHIFT and EOSHIFT; nested WHERE; the
   three-argument BESSEL_JN and BESSEL_YN; OUT_OF_RANGE.
