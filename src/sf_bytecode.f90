@@ -143,6 +143,21 @@ module sf_bytecode
         ! slot of the group's name)
         ! write or read the group
         OP_NML_ITEM = 285, OP_NML_WRITE = 286, OP_NML_READ = 287, &
+        ! MAXLOC (c = 1), MINLOC (2) or FINDLOC (3) along dimension ib(b) of
+        ! array a, into array d; OP_LOC_OPTS first: a = MASK array or 0, b =
+        ! VALUE slot (FINDLOC), c = 1 for BACK=.true., k = a scalar MASK slot
+        OP_LOC_DIM = 288, OP_LOC_OPTS = 289, &
+        ! Before OP_CSHIFT or OP_EOSHIFT: a = array of the shifts, b = array
+        ! of the boundaries (EOSHIFT), each one per line along DIM, or 0
+        OP_SHIFT_OPTS = 290, &
+        ! BESSEL_JN(N1, N2, X) (k = 10*kind) or BESSEL_YN (k = 10*kind + 1):
+        ! array d of the values for orders ib(a) to ib(b) at rb(c); k + 100 for
+        ! constant arguments, which gfortran folds by its own recurrence
+        OP_BESSEL3 = 291, &
+        ! OUT_OF_RANGE(X, MOLD [, ROUND]) (F2018): LOGICAL d for the value in
+        ! slot a (c = its kind, plus 100 if REAL), MOLD's kind k (plus 100 if
+        ! REAL), b = the ROUND slot or 0
+        OP_OUT_OF_RANGE = 292, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

@@ -170,6 +170,11 @@ module sf_vm
     end type nml_ent_t
     type(nml_ent_t), allocatable :: nml_ents(:)
     integer :: nnml = 0
+    ! The options of the next OP_LOC_DIM (see OP_LOC_OPTS).
+    integer :: loc_mask = 0, loc_value = 0, loc_mask_scalar = 0
+    logical :: loc_back = .false.
+    ! The array SHIFT and BOUNDARY of the next CSHIFT or EOSHIFT, or 0.
+    integer :: shift_arr = 0, bound_arr = 0
     character(:), allocatable :: rd_gmsg, rd_msg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
@@ -689,6 +694,50 @@ contains
                 next_wr_iomsg = a
             case (OP_IO_MODE)
                 pend_mode(a) = mode_value(a, getc(b), 'a READ or WRITE statement')
+            case (OP_SHIFT_OPTS)
+                shift_arr = a
+                bound_arr = b
+            case (OP_OUT_OF_RANGE)
+                call setl(d, out_of_range_op(a, b, c, k))
+            case (OP_BESSEL3)
+                block
+                    integer(i8) :: lo1(MAX_RANK), ex1(MAX_RANK), n1, n2
+                    n1 = geti(a)
+                    n2 = geti(b)
+                    if (n1 < 0) call fail('N1 of BESSEL_'//merge('JN', 'YN', mod(k, 10) == 0)//' is negative')
+                    lo1 = 1
+                    ex1 = 0
+                    ex1(1) = max(0_i8, n2 - n1 + 1)
+                    call arr_allocate(d, lo1, ex1, .false.)
+                    if (ex1(1) > 0 .and. k >= 100) then
+                        call bessel_fold(d, int(n1), int(n2), getr(c), mod(k, 100))
+                    else if (ex1(1) > 0) then
+                        if (k/10 == 4) then
+                            if (mod(k, 10) == 0) then
+                                arrs(d)%rv(1:ex1(1)) = real(bessel_jn(int(n1), int(n2), real(getr(c), sp)), dp)
+                            else
+                                arrs(d)%rv(1:ex1(1)) = real(bessel_yn(int(n1), int(n2), real(getr(c), sp)), dp)
+                            end if
+                        else
+                            if (mod(k, 10) == 0) then
+                                arrs(d)%rv(1:ex1(1)) = bessel_jn(int(n1), int(n2), getr(c))
+                            else
+                                arrs(d)%rv(1:ex1(1)) = bessel_yn(int(n1), int(n2), getr(c))
+                            end if
+                        end if
+                    end if
+                end block
+            case (OP_LOC_OPTS)
+                loc_mask = a
+                loc_value = b
+                loc_back = c == 1
+                loc_mask_scalar = k
+            case (OP_LOC_DIM)
+                call loc_dim(d, a, int(geti(b)), c)
+                loc_mask = 0
+                loc_value = 0
+                loc_back = .false.
+                loc_mask_scalar = 0
             case (OP_NML_ITEM)
                 if (.not. allocated(nml_ents)) allocate (nml_ents(16))
                 if (nnml == size(nml_ents)) then
@@ -1813,7 +1862,7 @@ contains
         case (OP_TRANSPOSE)
             call transpose_op(d, a)
         case (OP_RESHAPE)
-            call reshape_op(d, a, b)
+            call reshape_op(d, a, b, c, k)
         case (OP_ACON_BEGIN)
             call acon_begin(d)
         case (OP_ACON_PUSH)
@@ -3647,8 +3696,8 @@ contains
         end do
     end subroutine transpose_op
 
-    subroutine reshape_op(d, a, s)
-        integer, intent(in) :: d, a, s
+    subroutine reshape_op(d, a, s, pad, order)
+        integer, intent(in) :: d, a, s, pad, order
         integer(i8) :: one(MAX_RANK), ext(MAX_RANK), n
         integer :: dm
         if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -3666,10 +3715,23 @@ contains
             ext(dm) = arrs(s)%iv(dm)
             n = n*ext(dm)
         end do
-        if (n > arrs(a)%n) call fail('RESHAPE needs '//int_str(n)//' elements but its SOURCE has '// &
-                                     int_str(arrs(a)%n))
+        if (pad /= 0) then
+            if (.not. arrs(pad)%alloc) call not_allocated(pad)
+            call require_defined(pad)
+            if (n > arrs(a)%n .and. arrs(pad)%n == 0) call fail('the PAD argument of RESHAPE is empty')
+        end if
+        if (n > arrs(a)%n .and. pad == 0) call fail('RESHAPE needs '//int_str(n)//' elements but its SOURCE has '// &
+                                                    int_str(arrs(a)%n))
+        if (order /= 0) then
+            if (.not. arrs(order)%alloc) call not_allocated(order)
+            call require_defined(order)
+        end if
         call arr_allocate(d, one, ext, .false.)
         if (n == 0) return
+        if (pad /= 0 .or. order /= 0) then
+            call reshape_general()
+            return
+        end if
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(d)%iv(1:n) = arrs(a)%iv(1:n)
         case (BANK_REAL); arrs(d)%rv(1:n) = arrs(a)%rv(1:n)
@@ -3677,6 +3739,52 @@ contains
         case (BANK_CHAR); arrs(d)%sv(1:n) = arrs(a)%sv(1:n)
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
+    contains
+        ! The elements of SOURCE then PAD (repeated), into the result in
+        ! the subscript order ORDER(1), ORDER(2), ... (the first varying
+        ! fastest).
+        subroutine reshape_general()
+            integer :: perm(MAX_RANK), r, q, w
+            integer(i8) :: idx(MAX_RANK), kk, di, si
+            logical :: seen(MAX_RANK)
+            r = arrs(d)%rank
+            do q = 1, r
+                perm(q) = q
+            end do
+            if (order /= 0) then
+                if (arrs(order)%n /= r) call fail('the ORDER argument of RESHAPE must have '// &
+                                                  int_str(int(r, i8))//' elements')
+                seen = .false.
+                do q = 1, r
+                    w = int(arrs(order)%iv(q))
+                    if (w < 1 .or. w > r) call fail('the ORDER argument of RESHAPE is not a permutation of 1 to '// &
+                                                    int_str(int(r, i8)))
+                    if (seen(w)) call fail('the ORDER argument of RESHAPE is not a permutation of 1 to '// &
+                                           int_str(int(r, i8)))
+                    seen(w) = .true.
+                    perm(q) = w
+                end do
+            end if
+            idx = 0
+            do kk = 1, n
+                di = 1
+                do q = 1, r
+                    di = di + idx(q)*arrs(d)%mult(q)
+                end do
+                if (kk <= arrs(a)%n) then
+                    call copy_one(d, di, a, kk)
+                else
+                    si = mod(kk - arrs(a)%n - 1, arrs(pad)%n) + 1
+                    call copy_one(d, di, pad, si)
+                end if
+                do q = 1, r
+                    w = perm(q)
+                    idx(w) = idx(w) + 1
+                    if (idx(w) < ext(w)) exit
+                    idx(w) = 0
+                end do
+            end do
+        end subroutine reshape_general
     end subroutine reshape_op
 
     ! Element di of array d becomes element si of array s (1-based).
@@ -3757,13 +3865,29 @@ contains
     ! blanks or .false.).
     subroutine shift_op(op, d, a, ss, sd, sb)
         integer, intent(in) :: op, d, a, ss, sd, sb
-        integer(i8) :: one(MAX_RANK), lstride, e, nouter, il, ih, j, src, dst, sh, t
-        integer :: dm, k
+        integer(i8) :: one(MAX_RANK), lstride, e, nouter, il, ih, j, src, dst, sh, t, line
+        integer :: dm, k, sa, ba
         if (.not. arrs(a)%alloc) call not_allocated(a)
         call require_defined(a)
         dm = 1
         if (sd /= 0) dm = dim_arg(a, sd)
-        sh = geti(ss)
+        ! (An array SHIFT or BOUNDARY: an element for each line.)
+        sa = shift_arr
+        ba = bound_arr
+        shift_arr = 0
+        bound_arr = 0
+        sh = 0
+        if (sa == 0) sh = geti(ss)
+        do k = 1, 2
+            if (merge(sa, ba, k == 1) == 0) cycle
+            associate (x => merge(sa, ba, k == 1))
+                if (.not. arrs(x)%alloc) call not_allocated(x)
+                call require_defined(x)
+                if (arrs(x)%n * arrs(a)%ext(dm) /= arrs(a)%n .and. arrs(a)%n > 0) &
+                    call fail('the '//trim(merge('SHIFT   ', 'BOUNDARY', k == 1))//' argument does not have the '// &
+                              'shape of the array without dimension '//int_str(int(dm, i8)))
+            end associate
+        end do
         one = 1
         call arr_allocate(d, one, arrs(a)%ext, .false.)
         lstride = arrs(a)%mult(dm)
@@ -3776,11 +3900,17 @@ contains
             do j = 0, e - 1
                 do il = 0, lstride - 1
                     dst = il + lstride*(j + e*ih) + 1
+                    line = il + lstride*ih + 1
+                    if (sa /= 0) sh = arrs(sa)%iv(line)
                     t = j + sh
                     if (op == OP_CSHIFT) then
                         t = modulo(t, e)
                     else if (t < 0 .or. t >= e) then
-                        call set_boundary(d, dst, sb, a)
+                        if (ba /= 0) then
+                            call copy_one(d, dst, ba, line)
+                        else
+                            call set_boundary(d, dst, sb, a)
+                        end if
                         cycle
                     end if
                     src = il + lstride*(t + e*ih) + 1
@@ -4067,6 +4197,230 @@ contains
     ! elements of rank-1 array d, of d's type: size_slot elements, or with
     ! one = 1 a single one, or enough to hold them all. Bytes beyond the
     ! source's are zero.
+    ! OUT_OF_RANGE: the value in slot a (xk: kind, + 100 if REAL) for type
+    ! mk (kind, + 100 if REAL); rs = ROUND slot or 0.
+    logical function out_of_range_op(a, rs, xk, mk) result(oor)
+        integer, intent(in) :: a, rs, xk, mk
+        real(qp) :: v, hi
+        integer(i8) :: iv
+        logical :: rnd
+        oor = .false.
+        if (xk < 100) then
+            iv = geti(a)
+            if (mk < 100) then
+                if (mk == 4) oor = iv > huge(1_i4) .or. iv < -huge(1_i4) - 1
+            else
+                hi = merge(real(huge(1.0_sp), qp), real(huge(1.0_dp), qp), mk == 104)
+                oor = abs(real(iv, qp)) > hi
+            end if
+            return
+        end if
+        if (ieee_is_nan(getr(a))) then
+            oor = mk < 100
+            return
+        end if
+        v = real(getr(a), qp)
+        if (mk >= 100) then
+            ! (An infinity is a value of every REAL kind.)
+            if (abs(v) > real(huge(1.0_dp), qp)) return
+            if (mk == 104) oor = abs(v) > real(huge(1.0_sp), qp)
+            return
+        end if
+        rnd = .false.
+        if (rs /= 0) rnd = getl(rs)
+        if (rnd) then
+            v = anint(v)
+        else
+            v = aint(v)
+        end if
+        if (mk == 4) then
+            oor = v > real(huge(1_i4), qp) .or. v < -real(huge(1_i4), qp) - 1
+        else
+            oor = v > real(huge(1_i8), qp) .or. v < -real(huge(1_i8), qp) - 1
+        end if
+    end function out_of_range_op
+
+    ! BESSEL_JN(N1, N2, X) or BESSEL_YN of constant arguments, as gfortran
+    ! folds them: the two orders a recurrence starts from (N2 and N2-1 for
+    ! JN, going down; N1 and N1+1 for YN, going up) correctly rounded, then
+    ! the recurrence in the result's precision, (2/X)*k*last1 - last2.
+    subroutine bessel_fold(d, n1, n2, x, kk)
+        integer, intent(in) :: d, n1, n2, kk
+        real(dp), intent(in) :: x
+        integer :: i, m
+        logical :: jn
+        real(sp) :: s1, s2, st, sx2
+        real(dp) :: d1, d2, dt, dx2
+        jn = mod(kk, 10) == 0
+        m = n2 - n1 + 1
+        if (x == 0) then
+            ! (J0(0) = 1 and Jn(0) = 0; Yn(0) is -Infinity.)
+            do i = 1, m
+                if (jn) then
+                    call put(i, merge(1.0_dp, 0.0_dp, n1 + i - 1 == 0))
+                else
+                    call put(i, ieee_value(1.0_dp, ieee_negative_inf))
+                end if
+            end do
+            return
+        end if
+        if (kk/10 == 4) then
+            s2 = real(start(merge(n2, n1, jn)), sp)
+            call put(merge(m, 1, jn), real(s2, dp))
+            if (m == 1) return
+            s1 = real(start(merge(n2 - 1, n1 + 1, jn)), sp)
+            call put(merge(m - 1, 2, jn), real(s1, dp))
+            sx2 = 2.0_sp/real(x, sp)
+            do i = 2, m - 1
+                st = sx2*real(merge(n2 - i + 1, n1 + i - 1, jn), sp)
+                st = st*s1
+                st = st - s2
+                call put(merge(m - i, i + 1, jn), real(st, dp))
+                s2 = s1
+                s1 = st
+            end do
+        else
+            d2 = real(start(merge(n2, n1, jn)), dp)
+            call put(merge(m, 1, jn), d2)
+            if (m == 1) return
+            d1 = real(start(merge(n2 - 1, n1 + 1, jn)), dp)
+            call put(merge(m - 1, 2, jn), d1)
+            dx2 = 2.0_dp/x
+            do i = 2, m - 1
+                dt = dx2*real(merge(n2 - i + 1, n1 + i - 1, jn), dp)
+                dt = dt*d1
+                dt = dt - d2
+                call put(merge(m - i, i + 1, jn), dt)
+                d2 = d1
+                d1 = dt
+            end do
+        end if
+    contains
+        real(qp) function start(n) result(r)
+            integer, intent(in) :: n
+            if (jn) then
+                r = bessel_jn(n, real(x, qp))
+            else
+                r = bessel_yn(n, real(x, qp))
+            end if
+        end function start
+
+        subroutine put(i, v)
+            integer, intent(in) :: i
+            real(dp), intent(in) :: v
+            arrs(d)%rv(i) = v
+        end subroutine put
+    end subroutine bessel_fold
+
+    ! ------------------------------------------------------------ MAXLOC, MINLOC, FINDLOC with DIM=
+    ! Along dimension dm of array a: for each line, the position (from 1) of
+    ! the first largest (which = 1) or smallest (2) element, or of the first
+    ! equal to the value (3), among those the mask keeps; the last one with
+    ! BACK=.true.; 0 if none. A REAL line of NaNs only gives its first kept
+    ! position, as gfortran does.
+    subroutine loc_dim(d, a, dm, which)
+        integer, intent(in) :: d, a, dm, which
+        integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lstride, e, nouter, ih, il, jj, src, best, first
+        integer :: r, j, k
+        logical :: better, keep
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        r = arrs(a)%rank
+        if (dm < 1 .or. dm > r) call fail('DIM='//int_str(int(dm, i8))//' is out of range for an array of rank '// &
+                                          int_str(int(r, i8)))
+        if (loc_mask /= 0) then
+            if (arrs(loc_mask)%n /= arrs(a)%n) call fail('the MASK argument does not conform to the array')
+        end if
+        one = 1
+        ext = 0
+        j = 0
+        do k = 1, r
+            if (k /= dm) then
+                j = j + 1
+                ext(j) = arrs(a)%ext(k)
+            end if
+        end do
+        call arr_allocate(d, one, ext, .false.)
+        lstride = arrs(a)%mult(dm)
+        e = arrs(a)%ext(dm)
+        nouter = 1
+        do k = dm + 1, r
+            nouter = nouter*arrs(a)%ext(k)
+        end do
+        do ih = 0, nouter - 1
+            do il = 0, lstride - 1
+                best = 0
+                first = 0
+                do jj = 0, e - 1
+                    src = il + lstride*(jj + e*ih) + 1
+                    keep = .true.
+                    if (loc_mask /= 0) keep = arrs(loc_mask)%lv(src)
+                    if (loc_mask_scalar /= 0) keep = keep .and. getl(loc_mask_scalar)
+                    if (.not. keep) cycle
+                    if (first == 0) first = jj + 1
+                    if (which == 3) then
+                        if (equal_value(src)) then
+                            best = jj + 1
+                            if (.not. loc_back) exit
+                        end if
+                        cycle
+                    end if
+                    if (best == 0) then
+                        better = .not. is_nan_at(src)
+                    else
+                        better = beats(src, il + lstride*(best - 1 + e*ih) + 1)
+                    end if
+                    if (better) best = jj + 1
+                end do
+                if (which /= 3 .and. best == 0) best = first
+                arrs(d)%iv(il + lstride*ih + 1) = best
+            end do
+        end do
+    contains
+        logical function is_nan_at(i)
+            integer(i8), intent(in) :: i
+            is_nan_at = .false.
+            if (arrs(a)%bank == BANK_REAL) is_nan_at = ieee_is_nan(arrs(a)%rv(i))
+        end function is_nan_at
+
+        ! Element i is larger (MAXLOC) or smaller (MINLOC) than element b, or
+        ! equal with BACK=.true.
+        logical function beats(i, b)
+            integer(i8), intent(in) :: i, b
+            select case (arrs(a)%bank)
+            case (BANK_INT)
+                if (which == 1) then
+                    beats = arrs(a)%iv(i) > arrs(a)%iv(b) .or. (loc_back .and. arrs(a)%iv(i) == arrs(a)%iv(b))
+                else
+                    beats = arrs(a)%iv(i) < arrs(a)%iv(b) .or. (loc_back .and. arrs(a)%iv(i) == arrs(a)%iv(b))
+                end if
+            case (BANK_REAL)
+                if (which == 1) then
+                    beats = arrs(a)%rv(i) > arrs(a)%rv(b) .or. (loc_back .and. arrs(a)%rv(i) == arrs(a)%rv(b))
+                else
+                    beats = arrs(a)%rv(i) < arrs(a)%rv(b) .or. (loc_back .and. arrs(a)%rv(i) == arrs(a)%rv(b))
+                end if
+            case default
+                if (which == 1) then
+                    beats = arrs(a)%sv(i)%s > arrs(a)%sv(b)%s .or. (loc_back .and. arrs(a)%sv(i)%s == arrs(a)%sv(b)%s)
+                else
+                    beats = arrs(a)%sv(i)%s < arrs(a)%sv(b)%s .or. (loc_back .and. arrs(a)%sv(i)%s == arrs(a)%sv(b)%s)
+                end if
+            end select
+        end function beats
+
+        logical function equal_value(i)
+            integer(i8), intent(in) :: i
+            select case (arrs(a)%bank)
+            case (BANK_INT); equal_value = arrs(a)%iv(i) == geti(loc_value)
+            case (BANK_REAL); equal_value = arrs(a)%rv(i) == getr(loc_value)
+            case (BANK_COMPLEX); equal_value = arrs(a)%zv(i) == getz(loc_value)
+            case (BANK_LOGICAL); equal_value = arrs(a)%lv(i) .eqv. getl(loc_value)
+            case default; equal_value = arrs(a)%sv(i)%s == getc(loc_value)
+            end select
+        end function equal_value
+    end subroutine loc_dim
+
     ! ------------------------------------------------------------ connection modes
     ! The value of mode specifier code, upper case, checked (in what).
     function mode_value(code, text, what) result(v)

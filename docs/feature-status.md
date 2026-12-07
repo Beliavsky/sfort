@@ -133,7 +133,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Sections with runtime bounds | F90 | ✅ |  | arrays_basic |
 | Vector subscripts | F90 | ✅ |  | arrays_basic |
 | Whole-array arithmetic and elemental intrinsics | F90 | ✅ | REAL array expressions and reductions run as vector loops | arrays_basic, vector_loops |
-| WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE | array_features, unsupported_nested_where |
+| WHERE, ELSEWHERE, nested WHERE | Mixed | ✅ | Masked ELSEWHERE and nested WHERE constructs and statements, each under its enclosing control mask | array_features, nested_where, arrayf_where_statement |
 | FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side uses its target only as the element assigned, as in `x(i)%c = f(x(i)%c)`; not an assignment to a section that its right side uses, or WHERE inside | forall, feature_forall, forall_own_element, forall_dependent_section, forall_where_inside, forall_bounds_use_index |
 | Empty arrays | F90 | ✅ |  | arrays_edge, feature_empty_arrays |
 | `SIZE`, `SHAPE`, `LBOUND`, `UBOUND` | F90 | ✅ |  | arrays_intrinsics |
@@ -279,10 +279,10 @@ revisions; **N/A** is compiler behavior rather than language.
 | `AINT`, `ANINT`, and `INT` with a KIND argument | Mixed | ✅ |  | feature_aint_int_kind |
 | `SIGN`, `DIM`, `DPROD` | F77 or earlier | ✅ |  | real_ops, feature_sign_dim_dprod, intrinsics_model, dprod_kind |
 | `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ✅ |  | intrinsics_math2008 |
-| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | 🟡 | Not the three-argument forms of BESSEL_JN and BESSEL_YN | intrinsics_math2008, bessel_jn_three_args |
+| Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | ✅ | The three-argument forms too: gfortran's library values, and for constant arguments its compile-time recurrence | intrinsics_math2008, bessel_three_args, bessel_three_args_constant, bessel_three_args_array |
 | `ERFC_SCALED` | F2008 | ✅ |  | intrinsics_math2008 |
 | Specific names (`IABS`, `FLOAT`, `DSQRT`, `AMOD`, `ISIGN`, `MAX0`, ...) | F77 or earlier | ✅ | Each accepts only its own argument type, as the standard says | intrinsics_specific, feature_specific_names, specific_name_type |
-| `OUT_OF_RANGE` | F2023 | ❌ |  | unsupported_out_of_range |
+| `OUT_OF_RANGE` | F2018 | ✅ | INTEGER and REAL values and molds of each kind sfort has, ROUND=, elemental. gfortran 17 gets two cases wrong (REAL(4) values for INTEGER(8) at run time, and constants with ROUND=); sfort gives the standard's answers, as ifx does | out_of_range_intrinsic, out_of_range_gfortran_bugs, out_of_range_round_integer, out_of_range_complex |
 | Numeric inquiries (`HUGE`, `TINY`, `EPSILON`, `DIGITS`, `PRECISION`, `RANGE`, ...) | F90 | ✅ | Of array sections too (also `KIND`, `SIZE`, `SHAPE`, the bounds and `LEN`), without reading their elements | inquiry, feature_numeric_inquiry, inquiry_sections |
 | Floating-point model (`FRACTION`, `EXPONENT`, `SCALE`, `NEAREST`, `SPACING`, ...) | F90 | ✅ |  | intrinsics_model, feature_fp_model, nearest_zero |
 | Bit intrinsics (`BTEST`, `IAND`, `IOR`, `IEOR`, `NOT`, `IBSET`, `IBCLR`, `IBITS`, `ISHFT`) | F90 | ✅ | Also MVBITS. Arguments out of range, such as a shift larger than the bit size, are run-time errors | intrinsics_bits, feature_bits, intrinsic_subroutines2, bits_ishft_range, bits_ibset_range, bits_ibits_range, bits_kinds_differ, mvbits_range |
@@ -292,8 +292,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ✅ |  | feature_shifts, intrinsics_bits |
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ✅ | With DIM= and MASK= | arrays_intrinsics |
 | `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ✅ | With DIM= and MASK= (PARITY has no MASK) | iany_iall_parity |
-| Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only | arrays_intrinsics, unsupported_locations |
-| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) | arrays_intrinsics, pack_derived, unsupported_transforms |
+| Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | ✅ | DIM= for arrays of any rank, with MASK=, BACK= and NaNs as gfortran treats them; INTEGER, REAL and CHARACTER (FINDLOC also LOGICAL and COMPLEX). KIND= is not supported yet | arrays_intrinsics, array_locations, location_dim, location_dim_nan, maxloc_dim_out_of_range |
+| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Array SHIFT and BOUNDARY for CSHIFT and EOSHIFT, PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) | arrays_intrinsics, array_transforms, reshape_pad_order, shift_arrays, reshape_order_bad, reshape_pad_type, eoshift_boundary_rank, arrayf_cshift_array_shift, pack_derived |
 | `MERGE` | F90 | ✅ | Of structures too, with a scalar mask | arrays_intrinsics, merge_derived |
 | `DOT_PRODUCT` | F90 | ✅ |  | arrays_intrinsics |
 | `MATMUL` | F90 | ✅ |  | arrays_intrinsics |

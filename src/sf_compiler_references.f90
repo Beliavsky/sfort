@@ -436,6 +436,12 @@ contains
         if (n == 0) return
         call ieee_resolve(n)
         if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) call check_simple_ref(n)
+        ! BESSEL_JN(N1, N2, X) and BESSEL_YN: an array, unlike the elemental
+        ! two-argument forms.
+        if (nodes(n)%kind == N_CALL .and. nkids(n) == 3) then
+            if ((nodes(n)%name == 'bessel_jn' .or. nodes(n)%name == 'bessel_yn') .and. lookup(nodes(n)%name) == 0) &
+                nodes(n)%name = '$'//nodes(n)%name//'3'
+        end if
         ! Multiple subscripts (F2023): as ordinary ones.
         if (nodes(n)%kind == N_CALL) call expand_multi(n)
         ! A structure constructor of a parameterized type: of its instance.

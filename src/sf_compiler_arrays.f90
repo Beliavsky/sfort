@@ -30,7 +30,7 @@ contains
               'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &
               'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan', 'next', 'previous', 'sind', 'cosd', &
               'tand', 'asind', 'acosd', 'atand', 'atan2d', 'sinpi', 'cospi', 'tanpi', 'asinpi', 'acospi', &
-              'atanpi', 'atan2pi')
+              'atanpi', 'atan2pi', 'out_of_range')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -43,7 +43,7 @@ contains
         case ('size', 'lbound', 'ubound', 'shape', 'allocated', 'sum', 'product', 'maxval', 'minval', &
               'count', 'any', 'all', 'dot_product', 'maxloc', 'minloc', 'matmul', 'transpose', 'reshape', &
               'pack', 'unpack', 'spread', 'cshift', 'eoshift', 'findloc', 'norm2', 'transfer', 'iany', 'iall', &
-              'iparity', 'parity')
+              'iparity', 'parity', '$bessel_jn3', '$bessel_yn3')
             is_array_intrinsic = .true.
         case default
             is_array_intrinsic = .false.
@@ -117,6 +117,7 @@ contains
         case ('eoshift'); d(1:4) = [character(8) :: 'array', 'shift', 'boundary', 'dim']; nd = 4; nreq = 2
         case ('findloc'); d = [character(8) :: 'array', 'value', 'dim', 'mask', 'kind', 'back']; nd = 6; nreq = 2
         case ('transfer'); d(1:3) = [character(8) :: 'source', 'mold', 'size']; nd = 3; nreq = 2
+        case ('$bessel_jn3', '$bessel_yn3'); d(1:3) = [character(8) :: 'n1', 'n2', 'x']; nd = 3; nreq = 3
         case default; d(1:4) = [character(8) :: 'source', 'shape', 'pad', 'order']; nd = 4; nreq = 2
         end select
         actual = 0
@@ -277,6 +278,8 @@ contains
             ! A scalar for a scalar MOLD without SIZE, else rank 1.
             r = 0
             if (actual(3) /= 0 .or. rank_of(actual(2)) > 0) r = 1
+        case ('$bessel_jn3', '$bessel_yn3')
+            r = 1
         end select
     end function intrinsic_rank
 

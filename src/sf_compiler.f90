@@ -1957,6 +1957,11 @@ module sf_compiler
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
 
+        module recursive function loc_along_dim(which, src, dim, mask, value, back) result(av)
+            integer, intent(in) :: which, src, dim, mask, value, back
+            type(val_t) :: av
+        end function loc_along_dim
+
         module subroutine declare_namelist(s)
             integer, intent(in) :: s
         end subroutine declare_namelist

@@ -12,10 +12,18 @@ contains
     ! mask (this mask and not any earlier one) is true.
     module recursive subroutine gen_where(s)
         integer, intent(in) :: s
+        call where_under(s, 0, 0)
+    end subroutine gen_where
+
+    ! WHERE construct s inside another whose control mask is outer (a
+    ! LOGICAL array of rank outer_r, or 0 at the outermost): its masks only
+    ! select among the elements outer selects.
+    recursive subroutine where_under(s, outer, outer_r)
+        integer, intent(in) :: s, outer, outer_r
         integer :: i, j, arm, st, rem, cur, mk, r
         type(val_t) :: mv
-        rem = 0
-        r = 0
+        rem = outer
+        r = outer_r
         do i = 1, nkids(s)
             arm = kid(s, i)
             call locate(arm)
@@ -39,12 +47,17 @@ contains
             do j = 1, nkids(arm)
                 st = kid(arm, j)
                 call locate(st)
-                if (nodes(st)%kind == N_WHERE) call error('nested WHERE constructs are not supported yet')
-                if (nodes(st)%kind /= N_ASSIGN) call error('only assignments can appear in a WHERE construct')
+                if (nodes(st)%kind == N_WHERE) then
+                    ! (A nested WHERE: under this block's control mask.)
+                    call where_under(st, cur, r)
+                    cycle
+                end if
+                if (nodes(st)%kind /= N_ASSIGN) call error('only assignments and WHERE constructs can appear in '// &
+                                                           'a WHERE construct')
                 call masked_assign(st, cur, r)
             end do
         end do
-    end subroutine gen_where
+    end subroutine where_under
 
     ! A new LOGICAL array: rem .and. mk (rem = 0: just mk), with mk negated
     ! when negate is true.

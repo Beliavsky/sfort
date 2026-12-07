@@ -623,6 +623,21 @@ some others.
   sfort_c<k>, and written as an implied DO over it), or, for scalar items,
   those that `data_edits_for` (sf_format) finds meet AT.
 
+## Array intrinsics with DIM= and options
+
+MAXLOC, MINLOC and FINDLOC with DIM= on arrays of rank 2 or more are
+OP_LOC_DIM, after OP_LOC_OPTS (MASK=, VALUE=, BACK=), scanning each line
+along the dimension as OP_REDUCE_DIM does. RESHAPE's PAD= and ORDER= are
+fields c and k of OP_RESHAPE; CSHIFT's and EOSHIFT's array SHIFT and
+BOUNDARY come with OP_SHIFT_OPTS, an element per line. Nested WHERE
+constructs compile with the enclosing block's control mask as the starting
+"not yet handled" mask (`where_under`). BESSEL_JN(N1, N2, X) is renamed to
+an array intrinsic ($bessel_jn3) in `canon_tree`; OP_BESSEL3 calls
+gfortran's own three-argument functions, and for constant arguments repeats
+gfortran's compile-time recurrence (`bessel_fold`): the two starting orders
+correctly rounded (from REAL(16)), then (2/X)*k*last1 - last2 in the
+result's precision. OUT_OF_RANGE is OP_OUT_OF_RANGE, compared in REAL(16).
+
 ## NAMELIST
 
 A NAMELIST statement is an N_NAMELIST of groups; each group is a symbol

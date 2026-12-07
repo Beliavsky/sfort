@@ -296,6 +296,58 @@ contains
 
     ! Scan for MAXLOC or MINLOC: bi receives the 0-based linear index of the
     ! first extreme element, or -1; first is the array giving the shape.
+    ! MAXLOC (which = 1), MINLOC (2) or FINDLOC (3) with DIM= of an array of
+    ! rank 2 or more: OP_LOC_DIM, an array of rank one less.
+    module recursive function loc_along_dim(which, src, dim, mask, value, back) result(av)
+        integer, intent(in) :: which, src, dim, mask, value, back
+        type(val_t) :: av
+        type(val_t) :: x, dv, mv, vv, bv
+        integer :: t, pc, marr, mscal, bk
+        character(len=7) :: nm
+        nm = merge('MAXLOC ', 'MINLOC ', which == 1)
+        if (which == 3) nm = 'FINDLOC'
+        x = gen_array(src, TY_NONE)
+        call locate(src)
+        if (which /= 3 .and. (x%ty == TY_L .or. is_complex(x%ty))) &
+            call error('the ARRAY argument of '//trim(nm)//' must be INTEGER, REAL or CHARACTER')
+        dv = gen_expr(dim)
+        call locate(dim)
+        if (.not. is_int(dv%ty) .or. rank_of(dim) > 0) call error('DIM must be an INTEGER scalar')
+        marr = 0
+        mscal = 0
+        if (mask /= 0) then
+            if (rank_of(mask) > 0) then
+                mv = gen_array(mask, TY_NONE)
+                marr = mv%slot
+            else
+                mv = gen_expr(mask)
+                mscal = mv%slot
+            end if
+            call locate(mask)
+            if (mv%ty /= TY_L) call error('the MASK argument of '//trim(nm)//' must be LOGICAL')
+        end if
+        vv%slot = 0
+        if (which == 3) then
+            if (rank_of(value) > 0) call error_at(value, 'the VALUE argument of FINDLOC must be a scalar')
+            vv = gen_expr(value)
+            call locate(value)
+            if ((vv%ty == TY_L) .neqv. (x%ty == TY_L) .or. (vv%ty == TY_STR) .neqv. (x%ty == TY_STR)) &
+                call error('the VALUE argument of FINDLOC must be of a type comparable with its ARRAY')
+            if (x%ty /= TY_L .and. x%ty /= TY_STR) vv = convert(vv, common_type(x%ty, vv%ty))
+            if (x%ty /= TY_L .and. x%ty /= TY_STR .and. vv%ty /= x%ty) x = convert_array(x, vv%ty)
+        end if
+        bk = 0
+        if (back /= 0) then
+            bv = val_t(const_value(back, TY_L, 'BACK'), TY_L)
+            if (prog%linit(bv%slot)) bk = 1
+        end if
+        call locate(src)
+        t = new_temp_array(rank_of(src) - 1, TY_I4)
+        pc = emit(OP_LOC_OPTS, 0, marr, vv%slot, bk, mscal, at_line, at_col)
+        pc = emit(OP_LOC_DIM, t, x%slot, dv%slot, which, 0, at_line, at_col)
+        av = val_t(t, TY_I4)
+    end function loc_along_dim
+
     module recursive subroutine gen_location(name, src, mask, bi, first, value, back_node)
         character(*), intent(in) :: name
         integer, intent(in) :: src, mask
@@ -636,8 +688,8 @@ contains
     module recursive function gen_array_intrinsic_array(n) result(av)
         integer, intent(in) :: n
         type(val_t) :: av
-        integer :: actual(6), pc, a, t, which, rt, first, ct, id
-        type(val_t) :: src, dv, bi, x, y, shp
+        integer :: actual(6), pc, a, t, which, rt, first, ct, id, sarr, barr
+        type(val_t) :: src, dv, bi, x, y, shp, padv, ordv
         character(:), allocatable :: name
         name = nodes(n)%name
         call array_args(n, actual)
@@ -729,12 +781,18 @@ contains
             pc = emit(OP_REDUCE_DIM, t, src%slot, dv%slot, which, 0, at_line, at_col)
             av = val_t(t, rt)
         case ('maxloc', 'minloc', 'findloc')
+            if (name == 'findloc' .and. actual(3) /= 0) then
+                av = loc_along_dim(3, actual(1), actual(3), actual(4), actual(2), actual(6))
+                return
+            end if
+            if (name /= 'findloc' .and. actual(2) /= 0) then
+                av = loc_along_dim(merge(1, 2, name == 'maxloc'), actual(1), actual(2), actual(3), 0, actual(5))
+                return
+            end if
             if (name == 'findloc') then
-                if (actual(3) /= 0) call error('DIM= for FINDLOC is only supported for rank-1 arrays')
                 if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
                 call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
             else
-                if (actual(2) /= 0) call error('DIM= for '//upper(name)//' is only supported for rank-1 arrays')
                 if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
                 call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
             end if
@@ -772,11 +830,26 @@ contains
             end if
         case ('cshift', 'eoshift')
             if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
-            if (rank_of(actual(2)) > 0) call error('an array SHIFT for '//upper(name)//' is not supported yet')
             src = gen_array(actual(1), TY_NONE)
-            y = gen_expr(actual(2))
+            ! SHIFT (and BOUNDARY): a scalar, or an array of rank one less
+            ! than ARRAY's, an element for each line along DIM.
+            sarr = 0
+            barr = 0
+            if (rank_of(actual(2)) > 0) then
+                if (rank_of(actual(2)) /= rank_of(actual(1)) - 1) &
+                    call error_at(actual(2), 'the SHIFT argument of '//upper(name)//' must be a scalar or have '// &
+                                  'rank '//int_str(int(rank_of(actual(1)) - 1, i8)))
+                y = gen_array(actual(2), TY_NONE)
+                call locate(n)
+                if (.not. is_int(y%ty)) call error('the SHIFT argument of '//upper(name)//' must be INTEGER')
+                sarr = y%slot
+                y = constant_int(0_i8, TY_I8)
+            else
+                y = gen_expr(actual(2))
+            end if
             call locate(n)
             if (.not. is_int(y%ty)) call error('the SHIFT argument of '//upper(name)//' must be INTEGER')
+
             which = 0
             a = 0
             if (name == 'cshift') then
@@ -789,8 +862,16 @@ contains
                     dv = gen_expr(actual(4))
                     which = dv%slot
                 end if
-                if (actual(3) /= 0) then
-                    if (rank_of(actual(3)) > 0) call error('an array BOUNDARY for EOSHIFT is not supported yet')
+                if (actual(3) /= 0 .and. rank_of(actual(3)) > 0) then
+                    if (rank_of(actual(3)) /= rank_of(actual(1)) - 1) &
+                        call error_at(actual(3), 'the BOUNDARY argument of EOSHIFT must be a scalar or have rank '// &
+                                      int_str(int(rank_of(actual(1)) - 1, i8)))
+                    x = gen_array(actual(3), TY_NONE)
+                    call locate(n)
+                    if (x%ty /= src%ty) &
+                        call error('the BOUNDARY argument of EOSHIFT must have the type and kind of its ARRAY argument')
+                    barr = x%slot
+                else if (actual(3) /= 0) then
                     x = gen_expr(actual(3))
                     call locate(n)
                     if ((x%ty == TY_STR) .neqv. (src%ty == TY_STR) .or. (x%ty == TY_L) .neqv. (src%ty == TY_L)) &
@@ -801,6 +882,7 @@ contains
             end if
             call locate(n)
             t = new_temp_array(rank_of(actual(1)), src%ty)
+            if (sarr /= 0 .or. barr /= 0) pc = emit(OP_SHIFT_OPTS, 0, sarr, barr, 0, 0, at_line, at_col)
             pc = emit(merge(OP_CSHIFT, OP_EOSHIFT, name == 'cshift'), t, src%slot, y%slot, which, a, at_line, at_col)
             av = val_t(t, src%ty)
         case ('transpose')
@@ -812,20 +894,72 @@ contains
             av = val_t(t, src%ty)
         case ('transfer')
             av = transfer_array(n, actual, .false.)
+        case ('$bessel_jn3', '$bessel_yn3')
+            ! BESSEL_JN(N1, N2, X): the orders N1 to N2, as gfortran computes
+            ! them (by recurrence, so not each as BESSEL_JN(N, X)).
+            do which = 1, 3
+                if (rank_of(actual(which)) > 0) call error_at(actual(which), 'the arguments of the three-'// &
+                                                              'argument '//upper(name(2:len(name) - 1))//' must be scalars')
+            end do
+            x = gen_expr(actual(1))
+            y = gen_expr(actual(2))
+            dv = gen_expr(actual(3))
+            call locate(n)
+            if (.not. is_int(x%ty) .or. .not. is_int(y%ty)) &
+                call error('N1 and N2 of '//upper(name(2:len(name) - 1))//' must be INTEGER')
+            if (.not. is_real(dv%ty) .or. is_complex(dv%ty)) call error('X of '//upper(name(2:len(name) - 1))//' must be REAL')
+            t = new_temp_array(1, dv%ty)
+            which = 10*kind_of(dv%ty) + merge(0, 1, name == '$bessel_jn3')
+            if (const_arg(actual(1)) .and. const_arg(actual(2)) .and. const_arg(actual(3))) which = which + 100
+            pc = emit(OP_BESSEL3, t, x%slot, y%slot, dv%slot, which, at_line, at_col)
+            av = val_t(t, dv%ty)
         case ('reshape')
-            if (actual(3) /= 0 .or. actual(4) /= 0) call error('the PAD and ORDER arguments of RESHAPE are not supported yet')
             if (rank_of(actual(1)) == 0) call error('the SOURCE argument of RESHAPE must be an array')
             if (rank_of(actual(2)) /= 1) call error('the SHAPE argument of RESHAPE must be a rank-1 array')
             src = gen_array(actual(1), TY_NONE)
             shp = gen_array(actual(2), TY_NONE)
             call locate(n)
             if (.not. is_int(shp%ty)) call error('the SHAPE argument of RESHAPE must be INTEGER')
+            ! PAD (an array of SOURCE's type) and ORDER (a permutation).
+            padv%slot = 0
+            ordv%slot = 0
+            if (actual(3) /= 0) then
+                if (rank_of(actual(3)) == 0) call error_at(actual(3), 'the PAD argument of RESHAPE must be an array')
+                padv = gen_array(actual(3), TY_NONE)
+                call locate(actual(3))
+                if (padv%ty /= src%ty) call error('the PAD argument of RESHAPE must have the type and kind of SOURCE')
+            end if
+            if (actual(4) /= 0) then
+                if (rank_of(actual(4)) /= 1) call error_at(actual(4), 'the ORDER argument of RESHAPE must be a '// &
+                                                           'rank-1 array')
+                ordv = gen_array(actual(4), TY_NONE)
+                call locate(actual(4))
+                if (.not. is_int(ordv%ty)) call error('the ORDER argument of RESHAPE must be INTEGER')
+            end if
+            call locate(n)
             t = new_temp_array(rank_of(n), src%ty)
-            pc = emit(OP_RESHAPE, t, src%slot, shp%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_RESHAPE, t, src%slot, shp%slot, padv%slot, ordv%slot, at_line, at_col)
             av = val_t(t, src%ty)
         case default
             call error('internal error: '//upper(name)//' has a scalar result')
         end select
+    contains
+        ! A constant expression: a literal, a named constant, or a sign
+        ! and one of those.
+        recursive logical function const_arg(x) result(yes)
+            integer, intent(in) :: x
+            integer :: cid
+            yes = .false.
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL)
+                yes = .true.
+            case (N_NAME)
+                cid = lookup(nodes(x)%name)
+                if (cid > 0) yes = syms(cid)%is_param .and. syms(cid)%rank == 0
+            case (N_UNARY)
+                if (nodes(x)%op /= OP_DEFINED) yes = const_arg(nodes(x)%a)
+            end select
+        end function const_arg
     end function gen_array_intrinsic_array
 
     ! TRANSFER(SOURCE, MOLD [, SIZE]): the bytes of SOURCE (a scalar is
@@ -1245,6 +1379,30 @@ contains
 
         case ('atan2')
             v = real_pair(OP_RATAN2)
+        case ('out_of_range')
+            ! Whether X's value (rounded with ROUND=.true., else truncated,
+            ! for an INTEGER MOLD) cannot be one of MOLD's type and kind;
+            ! MOLD is not evaluated.
+            if (nargs < 2 .or. nargs > 3) call error('OUT_OF_RANGE takes X, MOLD and an optional ROUND')
+            x = numeric_arg(1)
+            if (is_complex(x%ty)) call error('the X argument of OUT_OF_RANGE must be INTEGER or REAL')
+            t = arg_type(args(2))
+            call locate(n)
+            if (.not. (is_int(t) .or. is_real(t)) .or. is_complex(t)) &
+                call error('the MOLD argument of OUT_OF_RANGE must be INTEGER or REAL')
+            if (rank_of(args(2)) > 0) call error('the MOLD argument of OUT_OF_RANGE must be a scalar')
+            sel = 0
+            if (nargs == 3) then
+                if (.not. is_real(x%ty) .or. .not. is_int(t)) &
+                    call error('ROUND is only for a REAL X and an INTEGER MOLD in OUT_OF_RANGE')
+                y = gen_expr(args(3))
+                call locate(n)
+                if (y%ty /= TY_L) call error('the ROUND argument of OUT_OF_RANGE must be LOGICAL')
+                sel = y%slot
+            end if
+            v = temp(TY_L)
+            pc = emit(OP_OUT_OF_RANGE, v%slot, x%slot, sel, kind_of(x%ty) + merge(100, 0, is_real(x%ty)), &
+                      kind_of(t) + merge(100, 0, is_real(t)), at_line, at_col)
         case ('atan2d')
             v = real_pair(OP_RATAN2D, folds())
         case ('atan2pi')

@@ -723,6 +723,12 @@ argument out: `call bump((a < 0 ? x : y), (a < 0 ? 5.0 : .nil.))`. gfortran
 17 supports only the scalar expressions, and crashes on some of those;
 `sfort --compile` writes them all as IF constructs.
 
+MAXLOC, MINLOC and FINDLOC take DIM= for arrays of any rank; RESHAPE takes
+PAD= and ORDER=; CSHIFT and EOSHIFT take arrays of shifts and boundaries;
+WHERE constructs nest; BESSEL_JN and BESSEL_YN have their three-argument
+forms; and OUT_OF_RANGE (F2018) is supported (with the standard's answers in
+two cases where gfortran 17 is wrong).
+
 NAMELIST groups are written and read as gfortran does
 (`namelist /cfg/ n, x, s` then `write (u, nml=cfg)` or `read (u, nml=cfg)`):
 output with repeat counts and gfortran's line breaks; input by name in any

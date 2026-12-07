@@ -240,6 +240,9 @@ To do:
 - NAMELIST input and output (not yet arrays of derived type or internal-file
   output).
 - IANY, IALL, IPARITY and PARITY.
+- DIM= for MAXLOC, MINLOC and FINDLOC on any rank; RESHAPE's PAD= and
+  ORDER=; array SHIFT and BOUNDARY for CSHIFT and EOSHIFT; nested WHERE; the
+  three-argument BESSEL_JN and BESSEL_YN; OUT_OF_RANGE.
 - The F2023 intrinsics SIND ... ATAN2PI, SELECTED_LOGICAL_KIND, SPLIT,
   TOKENIZE and IEEE_MAX ... IEEE_MIN_MAG. (The Fortran backend supplies
   TOKENIZE, which gfortran lacks, in a generated module; not yet IEEE_MAX,

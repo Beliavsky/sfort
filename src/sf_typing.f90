@@ -2268,7 +2268,8 @@ contains
             t%kind = 4
             if (nm == 'len') maxr = 0
             t%rank = maxr
-        case ('btest', 'lge', 'lgt', 'lle', 'llt', 'bge', 'bgt', 'ble', 'blt', 'is_iostat_end', 'is_iostat_eor')
+        case ('btest', 'lge', 'lgt', 'lle', 'llt', 'bge', 'bgt', 'ble', 'blt', 'is_iostat_end', 'is_iostat_eor', &
+              'out_of_range')
             t%ty = TT_LOGICAL
             t%kind = 4
             t%rank = maxr
