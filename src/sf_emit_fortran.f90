@@ -81,6 +81,9 @@ module sf_emit_fortran
     !   call for each alternative, as sfort compiles it.
     integer, allocatable :: hoist_no(:)
     integer :: nhoist = 0
+    ! An array item of a PRINT or WRITE with AT edits (ann%at_lower): its
+    ! temporary, sfort_c<k> (packed to rank 1), indexed by sfort_k.
+    integer, allocatable :: at_no(:)
 
 contains
 
@@ -107,6 +110,9 @@ contains
         allocate (hoist_no(size(nodes)))
         hoist_no = 0
         nhoist = 0
+        if (allocated(at_no)) deallocate (at_no)
+        allocate (at_no(size(nodes)))
+        at_no = 0
         do i = 1, nenum
             call put_blank()
             call emit_enum_module(i)
@@ -516,6 +522,13 @@ contains
             call put(lb//s)
         case (N_PRINT)
             call emit_hoists(st, lb)
+            if (ann(st)%at_lower) then
+                do j = 1, nkids(st)
+                    if (at_no(kid(st, j)) == 0) cycle
+                    call put('sfort_c'//int_str(int(at_no(kid(st, j)), i8))//' = pack('// &
+                             expr_text(kid(st, j))//', .true.)')
+                end do
+            end if
             call put(lb//write_text(st))
         case (N_READ)
             call put(lb//read_text(st))
@@ -1005,11 +1018,20 @@ contains
         integer, intent(in) :: st
         character(:), allocatable :: s
         logical :: unformatted
+        character(:), allocatable :: ft, items
         unformatted = nodes(st)%name == 'unformatted'
+        if (ann(st)%at_lower) then
+            ! AT (F2023): A, with each CHARACTER item trimmed.
+            ft = quoted(at_as_a(nodes(nodes(st)%a)%name))
+            items = at_items(st)
+        else
+            if (.not. unformatted) ft = format_text(nodes(st)%a)
+            items = list_text(st)
+        end if
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
             .not. unformatted .and. nodes(st)%branches == 0) then
-            s = 'print '//format_text(nodes(st)%a)
-            if (nkids(st) > 0) s = s//', '//list_text(st)
+            s = 'print '//ft
+            if (nkids(st) > 0) s = s//', '//items
             return
         end if
         s = 'write ('
@@ -1018,10 +1040,77 @@ contains
         else
             s = s//'*'
         end if
-        if (.not. unformatted) s = s//', '//format_text(nodes(st)%a)
+        if (.not. unformatted) s = s//', '//ft
         s = s//control_specs(st)//')'
-        if (nkids(st) > 0) s = s//' '//list_text(st)
+        if (nkids(st) > 0) s = s//' '//items
     end function write_text
+
+    ! Format text with each AT edit descriptor as A (outside strings).
+    function at_as_a(f) result(s)
+        character(*), intent(in) :: f
+        character(:), allocatable :: s
+        integer :: i
+        character :: q, prev, nxt
+        s = ''
+        q = ' '
+        i = 1
+        do while (i <= len(f))
+            if (q /= ' ') then
+                s = s//f(i:i)
+                if (f(i:i) == q) q = ' '
+                i = i + 1
+                cycle
+            end if
+            if (f(i:i) == '''' .or. f(i:i) == '"') then
+                q = f(i:i)
+                s = s//f(i:i)
+                i = i + 1
+                cycle
+            end if
+            nxt = ' '
+            if (i < len(f)) nxt = f(i + 1:i + 1)
+            if ((f(i:i) == 'a' .or. f(i:i) == 'A') .and. (nxt == 't' .or. nxt == 'T')) then
+                prev = ','
+                if (i > 1) prev = f(i - 1:i - 1)
+                nxt = ')'
+                if (i + 2 <= len(f)) nxt = f(i + 2:i + 2)
+                if (index('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_', prev) == 0 .and. &
+                    index('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789', nxt) == 0) then
+                    s = s//f(i:i)
+                    i = i + 2
+                    cycle
+                end if
+            end if
+            s = s//f(i:i)
+            i = i + 1
+        end do
+    end function at_as_a
+
+    ! The items of a PRINT or WRITE with AT edits: CHARACTER scalars as
+    ! trim(x), CHARACTER arrays as their temporary's elements, trimmed.
+    recursive function at_items(n) result(s)
+        integer, intent(in) :: n
+        character(:), allocatable :: s, nm
+        integer :: j, x
+        s = ''
+        do j = 1, nkids(n)
+            x = kid(n, j)
+            if (j > 1) s = s//', '
+            if (nodes(x)%kind == N_IMPLIED_DO) then
+                s = s//'('//at_items(x)//', '//expr_text(nodes(x)%a)//' = '//expr_text(nodes(x)%b)//', '// &
+                    expr_text(nodes(x)%c)
+                if (nodes(x)%d /= 0) s = s//', '//expr_text(nodes(x)%d)
+                s = s//')'
+            else if (at_no(x) > 0) then
+                nm = 'sfort_c'//int_str(int(at_no(x), i8))
+                s = s//'(trim('//nm//'(sfort_k)), sfort_k = 1, size('//nm//'))'
+            else if (ann(x)%at_trim) then
+                s = s//'trim('//expr_text(x)//')'
+            else
+                s = s//expr_text(x)
+            end if
+        end do
+    end function at_items
 
     recursive function read_text(st) result(s)
         integer, intent(in) :: st
@@ -1348,9 +1437,12 @@ contains
     recursive subroutine declare_hoists(u)
         integer, intent(in) :: u
         integer :: j
+        logical :: need_k
+        need_k = .false.
         do j = 1, nkids(u)
             call scan_stmt(kid(u, j))
         end do
+        if (need_k) call put('integer :: sfort_k')
     contains
         recursive subroutine scan_stmt(st)
             integer, intent(in) :: st
@@ -1363,6 +1455,18 @@ contains
                 do q = 1, nkids(st)
                     call scan_expr(kid(st, q))
                 end do
+                if (ann(st)%at_lower) then
+                    ! (Each CHARACTER array item, packed into a temporary.)
+                    do q = 1, nkids(st)
+                        a = kid(st, q)
+                        if (nodes(a)%kind == N_IMPLIED_DO) cycle
+                        if (ann(a)%ty /= TT_CHAR .or. ann(a)%rank == 0) cycle
+                        nhoist = nhoist + 1
+                        at_no(a) = nhoist
+                        need_k = .true.
+                        call put('character(len=:), allocatable :: sfort_c'//int_str(int(nhoist, i8))//'(:)')
+                    end do
+                end if
             case (N_CALL_STMT)
                 do q = 1, nkids(st)
                     a = kid(st, q)

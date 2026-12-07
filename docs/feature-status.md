@@ -248,7 +248,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Formatted output: A, I, F, L, X, `/`, `:`, I0, F0.d | Mixed | ✅ |  | formatted_output |
 | E, ES, EN, D and G edit descriptors, including Ew.dEe, G0 and G0.d | Mixed | ✅ |  | formatted_output, feature_format_e |
 | B, O, Z edit descriptors | F90 | ✅ |  | formatted_output |
-| AT edit descriptor | F2023 | ✅ | Output only, as the standard says; checked with ifx and rfortran | at_edit, at_edit_width, at_edit_input |
+| AT edit descriptor | F2023 | ✅ | Output only, as the standard says; checked with ifx and rfortran. `--compile` writes A with each item meeting AT trimmed (arrays through a packed temporary), for constant formats; not yet when a format mixes AT with A or G and has array items | at_edit, at_edit_width, at_edit_input |
 | LZ, LZS and LZP edit descriptors, and LEADING_ZERO= | F2023 | 🟡 | The edit descriptors, for REAL F, E, D and G output (not COMPLEX); not the LEADING_ZERO= specifier of OPEN and WRITE | leading_zero_edits |
 | T, TL, TR, SP, SS, S, BN, BZ, kP edit descriptors | F77 or earlier | ✅ |  | formatted_output |
 | Format reversion | F77 or earlier | ✅ |  | formatted_output |

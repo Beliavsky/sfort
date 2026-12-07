@@ -12,6 +12,7 @@
 module sf_typing
     use sf_base, only: i8, int_str
     use sf_ast
+    use sf_format, only: format_t, parse_format, data_edits_for
     implicit none
     private
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
@@ -38,6 +39,12 @@ module sf_typing
         ! initializes, or is an item of a typed array constructor), F2023:
         ! the backend writes INT(z'..', KIND=k) or REAL.
         logical :: boz_wrap = .false.
+        ! A PRINT or WRITE whose constant format has AT edit descriptors
+        ! (F2023), which gfortran lacks: the backend writes A, and trims
+        ! each CHARACTER item (an array's elements through a temporary).
+        logical :: at_lower = .false.
+        ! (Such an item: written trimmed.)
+        logical :: at_trim = .false.
     end type tinfo_t
 
     ! An instance of a parameterized derived type (its TYPE definition node,
@@ -1085,6 +1092,7 @@ contains
                 t = type_expr(kid(st, j))
             end do
             hoist_ok = .false.
+            if (nodes(st)%kind == N_PRINT) call check_at_format(st)
         case (N_CALL_STMT)
             if (nodes(st)%a /= 0) then
                 call fail(st, 'calls of type-bound procedures are not translated yet')
@@ -1345,6 +1353,88 @@ contains
             if (refers_to(kid(e, j), nm)) yes = .true.
         end do
     end function refers_to
+
+    ! A PRINT or WRITE with AT edit descriptors (F2023) in its constant
+    ! format: translatable when every CHARACTER edit is AT (so each CHARACTER
+    ! item meets one, whatever the sizes of arrays) and each item is a
+    ! scalar, a whole array or an implied DO of scalars.
+    subroutine check_at_format(st)
+        integer, intent(in) :: st
+        type(format_t) :: fmt
+        character(:), allocatable :: msg
+        integer :: at, j, nat
+        logical :: other, ok
+        character(len=32), allocatable :: texts(:)
+        if (nodes(st)%a == 0) return
+        if (nodes(nodes(st)%a)%kind /= N_STR) return
+        if (index(lower_text(nodes(nodes(st)%a)%name), 'at') == 0) return
+        call parse_format(nodes(nodes(st)%a)%name, fmt, msg, at)
+        if (len(msg) > 0) return
+        nat = 0
+        other = .false.
+        do j = 1, fmt%ne
+            if (.not. allocated(fmt%e(j)%text)) cycle
+            if (fmt%e(j)%text == 'AT') then
+                nat = nat + 1
+            else if (fmt%e(j)%letter == 'A' .or. fmt%e(j)%letter == 'G') then
+                other = .true.
+            end if
+        end do
+        if (nat == 0) return
+        if (other) then
+            ! AT with A or G: with scalar items only, each item's descriptor
+            ! is known here.
+            do j = 1, nkids(st)
+                if (nodes(kid(st, j))%kind == N_IMPLIED_DO .or. ann(kid(st, j))%rank > 0) then
+                    call fail(st, 'AT with A or G edit descriptors in one format, for array items, is not '// &
+                              'translated yet')
+                    return
+                end if
+            end do
+            allocate (texts(nkids(st)))
+            call data_edits_for(fmt, nkids(st), texts, ok)
+            if (.not. ok) return
+            do j = 1, nkids(st)
+                if (ann(kid(st, j))%ty == TT_CHAR .and. texts(j) == 'AT') ann(kid(st, j))%at_trim = .true.
+            end do
+            ann(st)%at_lower = .true.
+            return
+        end if
+        do j = 1, nkids(st)
+            if (.not. at_item_ok(kid(st, j), .true.)) then
+                call fail(kid(st, j), 'this output item with an AT edit descriptor is not translated yet')
+                return
+            end if
+        end do
+        ann(st)%at_lower = .true.
+    contains
+        recursive logical function at_item_ok(x, top) result(ok)
+            integer, intent(in) :: x
+            logical, intent(in) :: top
+            integer :: q
+            ok = .true.
+            if (nodes(x)%kind == N_IMPLIED_DO) then
+                do q = 1, nkids(x)
+                    if (.not. at_item_ok(kid(x, q), .false.)) ok = .false.
+                end do
+                return
+            end if
+            if (ann(x)%ty == TT_DERIVED) ok = .false.
+            if (ann(x)%ty == TT_CHAR .and. ann(x)%rank > 0 .and. .not. top) ok = .false.
+            ! (Every CHARACTER edit is AT: each such item is trimmed.)
+            if (ann(x)%ty == TT_CHAR .and. ann(x)%rank == 0) ann(x)%at_trim = .true.
+        end function at_item_ok
+
+        function lower_text(s) result(r)
+            character(*), intent(in) :: s
+            character(len(s)) :: r
+            integer :: q
+            r = s
+            do q = 1, len(s)
+                if (s(q:q) >= 'A' .and. s(q:q) <= 'Z') r(q:q) = achar(iachar(s(q:q)) + 32)
+            end do
+        end function lower_text
+    end subroutine check_at_format
 
     ! BOZ constant x (F2023) takes type t, if INTEGER or REAL.
     recursive subroutine mark_boz(x, t)

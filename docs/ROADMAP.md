@@ -234,7 +234,8 @@ To do:
   subscripts (@); SIMPLE procedures; AT, LZ, LZS and LZP edit descriptors.
   Still to do: LEADING_ZERO= in OPEN and WRITE, array bounds from dummy
   arrays and in pointer remapping, TYPEOF of a data-ref, and the backend's
-  writing of array bounds, AT and LZ (gfortran lacks them).
+  writing of array bounds, LZ, and AT mixed with A for array items
+  (gfortran lacks them).
 - The F2023 intrinsics SIND ... ATAN2PI, SELECTED_LOGICAL_KIND, SPLIT,
   TOKENIZE and IEEE_MAX ... IEEE_MIN_MAG. (The Fortran backend supplies
   TOKENIZE, which gfortran lacks, in a generated module; not yet IEEE_MAX,

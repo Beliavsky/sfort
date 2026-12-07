@@ -616,7 +616,12 @@ some others.
   rejects host and module variables, and calls must be to simple procedures.
 - AT and the LZ modes are handled in sf_format: AT trims the value; LZS and
   LZP adjust the zero before the decimal symbol of the host's F, E, D or G
-  text (`leading_zero`).
+  text (`leading_zero`). gfortran lacks AT, so for a PRINT or WRITE with a
+  constant format the backend writes A and trims the items that meet AT
+  (`check_at_format`, `ann%at_lower`, `ann%at_trim`): all CHARACTER items
+  when every CHARACTER edit is AT (an array item packed into a temporary,
+  sfort_c<k>, and written as an implied DO over it), or, for scalar items,
+  those that `data_edits_for` (sf_format) finds meet AT.
 
 ## Fortran 2023 intrinsics
 

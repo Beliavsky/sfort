@@ -20,7 +20,7 @@ module sf_format
     use sf_base
     implicit none
     private
-    public :: put_out, in_keep, in_forget, format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+    public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
@@ -523,6 +523,66 @@ contains
     ! ------------------------------------------------------------ parsing
     ! Parse format text such as "(2F8.4, ' x', I0)". On error, msg is set and
     ! at is the 1-based position in text.
+    ! The data edit descriptor (its text, as AT or F8.3) that each of n
+    ! output items meets with format fmt, reversion included; ok is false if
+    ! the format has no data edit.
+    subroutine data_edits_for(fmt, n, texts, ok)
+        type(format_t), intent(in) :: fmt
+        integer, intent(in) :: n
+        character(len=32), intent(out) :: texts(n)
+        logical, intent(out) :: ok
+        integer :: got, before
+        texts = ''
+        got = 0
+        ok = .false.
+        if (n == 0) then
+            ok = .true.
+            return
+        end if
+        call walk(1, fmt%ne)
+        do while (got < n)
+            before = got
+            call walk(fmt%rev, fmt%ne)
+            if (got == before) return
+        end do
+        ok = .true.
+    contains
+        recursive subroutine walk(a, b)
+            integer, intent(in) :: a, b
+            integer :: j, r, last, k, before2
+            j = a
+            do while (j <= b .and. got < n)
+                select case (fmt%e(j)%kind)
+                case (ED_DATA)
+                    do r = 1, fmt%e(j)%n
+                        if (got == n) exit
+                        got = got + 1
+                        texts(got) = fmt%e(j)%text
+                    end do
+                    j = j + 1
+                case (ED_GSTART)
+                    last = j
+                    do k = j + 1, fmt%ne
+                        if (fmt%e(k)%kind == ED_GEND .and. fmt%e(k)%match == j) then
+                            last = k
+                            exit
+                        end if
+                    end do
+                    r = 0
+                    do while (r < fmt%e(j)%n .and. got < n)
+                        before2 = got
+                        call walk(j + 1, last - 1)
+                        if (got == before2) exit
+                        r = r + 1
+                    end do
+                    j = last + 1
+                case default
+                    j = j + 1
+                end select
+            end do
+        end subroutine walk
+    end subroutine data_edits_for
+
     subroutine parse_format(text, fmt, msg, at)
         character(*), intent(in) :: text
         type(format_t), intent(out) :: fmt
