@@ -804,13 +804,13 @@ contains
             if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
             ty = TY_STR
         case (BASE_INTEGER)
-            if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
             ty = int_type(k)
         case (BASE_REAL, BASE_DOUBLE)
-            if (k /= 4 .and. k /= 8) call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
             ty = real_type(k)
         case (BASE_COMPLEX, BASE_DCOMPLEX)
-            if (k /= 4 .and. k /= 8) call error('COMPLEX kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
             ty = complex_type(k)
         case default
             if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')

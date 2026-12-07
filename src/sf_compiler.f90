@@ -1138,6 +1138,12 @@ module sf_compiler
             integer, intent(in) :: slot, len_node
         end subroutine init_length
 
+        module function kind_message(what, k) result(msg)
+            character(*), intent(in) :: what
+            integer, intent(in) :: k
+            character(:), allocatable :: msg
+        end function kind_message
+
         module function fit_text(s, n) result(r)
             character(*), intent(in) :: s
             integer, intent(in) :: n

@@ -67,13 +67,13 @@ contains
             if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
             ty = TY_STR
         case (BASE_INTEGER)
-            if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
             ty = int_type(k)
         case (BASE_REAL, BASE_DOUBLE)
-            if (k /= 4 .and. k /= 8) call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
             ty = real_type(k)
         case (BASE_COMPLEX, BASE_DCOMPLEX)
-            if (k /= 4 .and. k /= 8) call error('COMPLEX kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
             ty = complex_type(k)
         case default
             if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
@@ -239,6 +239,44 @@ contains
         if (.not. is_int(v%ty)) call error_at(len_node, 'a CHARACTER length must be INTEGER')
         pc = emit(OP_CINIT, slot, v%slot, 0, 0, 0, at_line, at_col)
     end subroutine init_length
+
+    ! Why kind k of type what (INTEGER, REAL, COMPLEX, LOGICAL) cannot be
+    ! used: sfort has kinds 4 and 8 (gfortran also has INTEGER kinds 1, 2
+    ! and 16, REAL kinds 10 and 16); a negative kind is what
+    ! SELECTED_REAL_KIND or SELECTED_INT_KIND gives when no kind fits.
+    module function kind_message(what, k) result(msg)
+        character(*), intent(in) :: what
+        integer, intent(in) :: k
+        character(:), allocatable :: msg, has
+        has = '; sfort has '//what//' kinds 4 and 8'
+        if (k < 0) then
+            select case (k)
+            case (-1)
+                if (what == 'INTEGER') then
+                    msg = 'INTEGER kind -1: no INTEGER kind has the range asked for, as SELECTED_INT_KIND reports'
+                else
+                    msg = what//' kind -1: no REAL kind has the precision asked for, as SELECTED_REAL_KIND reports'
+                end if
+            case (-2)
+                msg = what//' kind -2: no REAL kind has the exponent range asked for, as SELECTED_REAL_KIND reports'
+            case default
+                msg = what//' kind '//int_str(int(k, i8))//': no REAL kind has the precision and range asked for, '// &
+                      'as SELECTED_REAL_KIND reports'
+            end select
+            msg = trim(msg)//has
+            return
+        end if
+        select case (what)
+        case ('REAL', 'COMPLEX')
+            select case (k)
+            case (10); msg = what//' kind 10 (extended precision) is not supported'//has
+            case (16); msg = what//' kind 16 (quadruple precision) is not supported'//has
+            case default; msg = what//' kind '//int_str(int(k, i8))//' is not supported'//has
+            end select
+        case default
+            msg = what//' kind '//int_str(int(k, i8))//' is not supported'//has
+        end select
+    end function kind_message
 
     module function fit_text(s, n) result(r)
         character(*), intent(in) :: s

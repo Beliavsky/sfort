@@ -1325,7 +1325,7 @@ contains
             digits = text
             k = 4
         end if
-        if (k /= 4 .and. k /= 8) call error('INTEGER kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+        if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
         value = 0
         do i = 1, len(digits)
             dig = iachar(digits(i:i)) - iachar('0')
@@ -1381,7 +1381,7 @@ contains
             if (ios /= 0) call error('invalid REAL literal')
             v = constant_real(x8, TY_R8)
         else
-            call error('REAL kind '//int_str(int(k, i8))//' is not supported (use 4 or 8)')
+            call error(kind_message('REAL', k))
         end if
     end function real_literal
 

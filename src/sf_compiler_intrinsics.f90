@@ -1290,6 +1290,10 @@ contains
                 v = constant_int(4_i8, TY_I4)
             else if (int_arg_const(1) <= 18) then
                 v = constant_int(8_i8, TY_I4)
+            else if (int_arg_const(1) <= 38) then
+                ! (gfortran's INTEGER(16), which sfort does not have: a
+                ! declaration of that kind says so.)
+                v = constant_int(16_i8, TY_I4)
             else
                 v = constant_int(-1_i8, TY_I4)
             end if
@@ -1657,7 +1661,7 @@ contains
             kk = int(const_int(kind_node))
             call locate(n)
             if (kk /= 4 .and. kk /= 8) &
-                call error(what//' kind '//int_str(int(kk, i8))//' is not supported (use 4 or 8)')
+                call error(kind_message(what, kk))
         end function supported_kind
 
         integer(i8) function int_arg_const(i)
@@ -1689,9 +1693,15 @@ contains
                 r = constant_int(4_i8, TY_I4)
             else if (prec <= 15 .and. rng <= 307) then
                 r = constant_int(8_i8, TY_I4)
-            else if (prec > 15 .and. rng > 307) then
+            ! gfortran's kinds 10 and 16 (x86-64), which sfort does not have:
+            ! the value is gfortran's, and a declaration of that kind says so.
+            else if (prec <= 18 .and. rng <= 4931) then
+                r = constant_int(10_i8, TY_I4)
+            else if (prec <= 33 .and. rng <= 4931) then
+                r = constant_int(16_i8, TY_I4)
+            else if (prec > 33 .and. rng > 4931) then
                 r = constant_int(-3_i8, TY_I4)
-            else if (prec > 15) then
+            else if (prec > 33) then
                 r = constant_int(-1_i8, TY_I4)
             else
                 r = constant_int(-2_i8, TY_I4)
