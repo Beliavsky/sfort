@@ -552,14 +552,17 @@ Limits:
   structure constructors (`matrix(8, 3)(a, 'tag')`). Each set of values is a
   type of its own. A dummy argument may assume its LEN parameters,
   `type(matrix(8, *))`: one procedure then takes objects of any size, its
-  components taking their shapes and lengths from the actual argument.
+  components taking their shapes and lengths from the actual argument. A
+  local variable (or array) of a procedure may have LEN values known only at
+  run time, `type(matrix(8, n))` with `n` an argument: its components are
+  sized on entry, as automatic arrays are.
   (gfortran 17 crashes on several of these programs; ifx agrees with sfort.)
 
 Not yet: CLASS arrays
 of rank above 1, assignment to a whole CLASS array, SELECT TYPE of a whole
 CLASS array, arrays of CLASS(*), CLASS(*) function results, parameterized
-types with deferred parameters (`:`) or LEN values known only at run time
-for local variables, their type-bound procedures and extension,
+types with deferred parameters (`:`, with ALLOCATE), their type-bound
+procedures and extension,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
 

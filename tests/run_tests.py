@@ -203,8 +203,10 @@ def backend_tests(args, sfort, workdir):
         s_rc, s_out, s_err = run([bexe], os.path.dirname(path), stdin_data)
         # (Executables are removed as the run goes, to keep its disk use small.)
         for e in (bexe, os.path.join(workdir, name[:-4] + ".exe")):
-            if os.path.exists(e):
+            try:
                 os.remove(e)
+            except OSError:
+                pass  # (still locked, by a virus scanner say: the directory goes at the end)
         if s_rc != g_rc or normalize(s_out) != normalize(g_out):
             detail = "exit status: compiled {} gfortran {}\n".format(s_rc, g_rc)
             if normalize(s_out) != normalize(g_out):

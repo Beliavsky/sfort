@@ -386,6 +386,14 @@ module sf_compiler
     integer, allocatable :: pdt_len_tys(:)
     integer(i8), allocatable :: pdt_len_vals(:)
     logical, allocatable :: pdt_len_assumed(:)
+    ! Declarations of local variables whose LEN parameters are known only at
+    ! run time (their type is the instance with "*" for those): the
+    ! declaration, and an N_ARGLIST of the parameters' value expressions.
+    integer, allocatable :: pdt_rt_decl(:), pdt_rt_list(:)
+    integer :: npdt_rt = 0
+    ! Resolving the declarations of a procedure's dummy arguments (before its
+    ! body, when cur_proc is not yet set).
+    logical :: pdt_in_signature = .false.
     type(scope_t), allocatable :: scopes(:)
     integer :: nscopes = 0, cur_scope = 0
     type(construct_t), allocatable :: cstack(:)
@@ -1342,6 +1350,15 @@ module sf_compiler
         module logical function pdt_compatible(ddt, adt) result(yes)
             integer, intent(in) :: ddt, adt
         end function pdt_compatible
+
+        module integer function pdt_runtime_list(s) result(list)
+            integer, intent(in) :: s
+        end function pdt_runtime_list
+
+        module recursive subroutine pdt_runtime_init(name, dt, list, ashape)
+            character(*), intent(in) :: name
+            integer, intent(in) :: dt, list, ashape
+        end subroutine pdt_runtime_init
 
         module subroutine compile_enum_type(n)
             integer, intent(in) :: n

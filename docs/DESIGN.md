@@ -612,9 +612,19 @@ array component of a structure dummy is bound to the actual's array, it
 takes the actual's shape. `pdt_compatible` lets an instance with the same
 KIND and fixed LEN values be passed to it, and `x%n` reads the hidden
 component. Assigning to a type parameter is an error (op = -7 marks the
-reference made from x%n). Values known only at run time for local variables
-(and `:` with ALLOCATE) would need leaves allocated per object, as automatic
-arrays are; not done yet.
+reference made from x%n).
+
+A local variable of a procedure whose LEN values are known only at run time,
+`type(t(8, n))`, has the same instance as an assumed dummy (t(8,*)); its
+declaration's value expressions are kept (`pdt_rt_decl`, `pdt_rt_list`),
+and on entry `pdt_runtime_init` computes them (in the variable's scope),
+stores them in the hidden components, and in a scope where the parameters
+name those values allocates each component whose bounds or length use them,
+as an automatic array or CHARACTER variable is (`allocate_automatic`,
+`OP_ACLEN`, `init_length`); for an array of structures, with the array's
+dimensions after the component's. Deferred parameters (`:`, with ALLOCATE)
+are not done: an ALLOCATABLE structure lives in its type's heap, whose
+leaves are rectangular arrays shared by all objects of the type.
 
 ## Generic interfaces
 

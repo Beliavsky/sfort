@@ -689,9 +689,10 @@ contains
         integer :: id, n, pl, j, k, a, d, ty, npos, saved, sid, dt, inst
         integer(i8), allocatable :: vals(:)
         integer, allocatable :: tys(:)
-        logical, allocatable :: given(:), assumed(:)
+        logical, allocatable :: given(:), assumed(:), runtime(:)
+        integer, allocatable :: rtexpr(:)
         character(:), allocatable :: key, pname, base
-        integer :: nlen
+        integer :: nlen, list
         if (nodes(s)%kind == N_DECL .and. nodes(s)%op /= BASE_DERIVED) return
         base = nodes(s)%name
         id = lookup(base)
@@ -722,9 +723,12 @@ contains
         end if
         n = syms(id)%pdt_node
         pl = nodes(n)%b
-        allocate (vals(nkids(pl)), tys(nkids(pl)), given(nkids(pl)), assumed(nkids(pl)))
+        allocate (vals(nkids(pl)), tys(nkids(pl)), given(nkids(pl)), assumed(nkids(pl)), runtime(nkids(pl)), &
+                  rtexpr(nkids(pl)))
         given = .false.
         assumed = .false.
+        runtime = .false.
+        rtexpr = 0
         vals = 0
         ! The values given, by position or keyword.
         if (nodes(s)%d /= 0) then
@@ -754,9 +758,24 @@ contains
                     given(k) = .true.
                     cycle
                 end if
-                if (.not. is_const_scalar(a)) &
-                    call error_at(a, 'type parameter "'//nodes(kid(pl, k))%name//'" must be a constant for now '// &
-                                  '(values known only at run time are not supported yet)')
+                if (.not. is_const_scalar(a)) then
+                    ! A LEN parameter of a local variable of a procedure may
+                    ! be known only at run time: the variable's type is then
+                    ! the instance with "*" for it, its value set on entry.
+                    d = tparam_decl(n, nodes(kid(pl, k))%name)
+                    if (nodes(s)%kind == N_DECL .and. (cur_proc > 0 .or. pdt_in_signature) .and. &
+                        iand(int(nodes(d)%ival), DECL_LEN) /= 0) then
+                        assumed(k) = .true.
+                        runtime(k) = .true.
+                        rtexpr(k) = a
+                        given(k) = .true.
+                        cycle
+                    end if
+                    if (iand(int(nodes(d)%ival), DECL_LEN) == 0) &
+                        call error_at(a, 'KIND type parameter "'//nodes(kid(pl, k))%name//'" must be a constant')
+                    call error_at(a, 'type parameter "'//nodes(kid(pl, k))%name//'" must be a constant here '// &
+                                  '(a value known only at run time is for local variables of procedures)')
+                end if
                 vals(k) = const_int(a)
                 given(k) = .true.
             end do
@@ -844,9 +863,40 @@ contains
             syms(sid)%is_type = .true.
             syms(sid)%dt = dt
         end if
+        if (any(runtime)) then
+            ! The values for the variable's entry: the expressions given at
+            ! run time (in the variable's scope), constants for the others.
+            list = new_node(N_ARGLIST, nodes(s)%line, nodes(s)%col)
+            do k = 1, nkids(pl)
+                if (runtime(k)) then
+                    a = rtexpr(k)
+                else
+                    a = new_node(N_INT, nodes(s)%line, nodes(s)%col)
+                    nodes(a)%ival = vals(k)
+                    nodes(a)%name = int_str(vals(k))
+                end if
+                call add_kid(list, a)
+            end do
+            call add_runtime(s, list)
+        end if
         nodes(s)%name = key
         nodes(s)%d = 0
     contains
+        subroutine add_runtime(decl, lst)
+            integer, intent(in) :: decl, lst
+            integer, allocatable :: t1(:), t2(:)
+            if (.not. allocated(pdt_rt_decl)) allocate (pdt_rt_decl(8), pdt_rt_list(8))
+            if (npdt_rt == size(pdt_rt_decl)) then
+                allocate (t1(2*npdt_rt), t2(2*npdt_rt))
+                t1(1:npdt_rt) = pdt_rt_decl(1:npdt_rt)
+                t2(1:npdt_rt) = pdt_rt_list(1:npdt_rt)
+                call move_alloc(t1, pdt_rt_decl)
+                call move_alloc(t2, pdt_rt_list)
+            end if
+            npdt_rt = npdt_rt + 1
+            pdt_rt_decl(npdt_rt) = decl
+            pdt_rt_list(npdt_rt) = lst
+        end subroutine add_runtime
         subroutine add_instance(node, k, t)
             integer, intent(in) :: node, t
             character(*), intent(in) :: k
@@ -899,6 +949,112 @@ contains
             end if
         end do
     end function tparam_inquiry
+
+    ! The values of the LEN parameters known only at run time of the
+    ! variables of declaration s (see resolve_pdt_decl), or 0.
+    module integer function pdt_runtime_list(s) result(list)
+        integer, intent(in) :: s
+        integer :: j
+        list = 0
+        do j = 1, npdt_rt
+            if (pdt_rt_decl(j) == s) list = pdt_rt_list(j)
+        end do
+    end function pdt_runtime_list
+
+    ! On entry, local variable name of instance dt whose LEN parameters are
+    ! known only at run time (list: their value expressions, by parameter):
+    ! the values into its hidden components, then each component whose
+    ! bounds or length use them allocated, as an automatic array or
+    ! CHARACTER variable is, with the parameters referring to those values.
+    ! For an array of such structures (ashape: its shape), each component's
+    ! storage has the component's dimensions and then the array's.
+    module recursive subroutine pdt_runtime_init(name, dt, list, ashape)
+        character(*), intent(in) :: name
+        integer, intent(in) :: dt, list, ashape
+        integer :: n, pl, k, j, d, e, saved, sid, shape, lf, pc, q, full, tn, vn, slot, tmp_sc
+        type(val_t) :: v, lv
+        logical :: lendep, shapedep
+        n = dtypes(dt)%pdt_def
+        pl = nodes(n)%b
+        ! The parameters, as the component declarations use them: each value
+        ! computed once, into a slot of its own, and given to the hidden
+        ! components (of every element, for an array).
+        saved = cur_scope
+        cur_scope = push_scope(saved)
+        tmp_sc = cur_scope
+        do k = 1, nkids(pl)
+            if (dtypes(dt)%tpassumed(k)) then
+                ! (The value in the variable's scope, where a dummy argument
+                ! may have the parameter's name.)
+                cur_scope = saved
+                v = gen_expr(kid(list, k))
+                if (.not. is_int(v%ty)) call error_at(kid(list, k), 'a type parameter must be INTEGER')
+                v = convert(v, dtypes(dt)%tptys(k))
+                cur_scope = tmp_sc
+                slot = new_slot(BANK_INT, '', .false.)
+                pc = emit(mov_op(dtypes(dt)%tptys(k)), slot, v%slot, 0, 0, 0, at_line, at_col)
+                sid = add_symbol(nodes(kid(pl, k))%name, dtypes(dt)%tptys(k), slot, .false.)
+                tn = new_node(N_NAME, nodes(list)%line, nodes(list)%col)
+                nodes(tn)%name = name//'%$'//nodes(kid(pl, k))%name
+                vn = new_node(N_NAME, nodes(list)%line, nodes(list)%col)
+                nodes(vn)%name = nodes(kid(pl, k))%name
+                call emit_assignment(tn, vn)
+            else
+                sid = add_symbol(nodes(kid(pl, k))%name, dtypes(dt)%tptys(k), &
+                                 new_slot(BANK_INT, '', .true., ival=dtypes(dt)%tpvals(k)), .true.)
+            end if
+        end do
+        do j = 1, nkids(n)
+            d = kid(n, j)
+            if (nodes(d)%kind /= N_DECL) cycle
+            if (iand(int(nodes(d)%ival), DECL_KIND + DECL_LEN + DECL_ALLOCATABLE + DECL_POINTER) /= 0) cycle
+            do k = 1, nkids(d)
+                e = kid(d, k)
+                shape = nodes(e)%b
+                if (shape == 0) shape = nodes(d)%b
+                lendep = nodes(d)%op == BASE_CHARACTER .and. uses_runtime(nodes(d)%c)
+                shapedep = uses_runtime(shape)
+                if (.not. (lendep .or. shapedep)) cycle
+                if (nodes(d)%op == BASE_DERIVED) &
+                    call error_at(e, 'a component of a parameterized type whose type parameters depend on '// &
+                                  'ones known only at run time is not supported yet')
+                lf = lookup(name//'%'//nodes(e)%name)
+                if (shape /= 0 .or. ashape /= 0) then
+                    if (lendep) then
+                        lv = gen_expr(nodes(d)%c)
+                        pc = emit(OP_ACLEN, syms(lf)%arr, lv%slot, 0, 0, 0, at_line, at_col)
+                    end if
+                    ! The component's dimensions, then the array's.
+                    full = new_node(N_SHAPE, nodes(e)%line, nodes(e)%col)
+                    if (shape /= 0) then
+                        do q = 1, nkids(shape)
+                            call add_kid(full, kid(shape, q))
+                        end do
+                    end if
+                    if (ashape /= 0) then
+                        do q = 1, nkids(ashape)
+                            call add_kid(full, kid(ashape, q))
+                        end do
+                    end if
+                    call allocate_automatic(syms(lf)%arr, full, name//'%'//nodes(e)%name)
+                else
+                    call init_length(syms(lf)%slot, nodes(d)%c)
+                end if
+            end do
+        end do
+        cur_scope = saved
+    contains
+        logical function uses_runtime(x) result(yes)
+            integer, intent(in) :: x
+            integer :: q
+            yes = .false.
+            if (x == 0) return
+            do q = 1, nkids(pl)
+                if (.not. dtypes(dt)%tpassumed(q)) cycle
+                if (refers_to(x, nodes(kid(pl, q))%name)) yes = .true.
+            end do
+        end function uses_runtime
+    end subroutine pdt_runtime_init
 
     ! Whether an argument of type adt can be passed to a dummy of type ddt:
     ! the same type, or instances of the same parameterized type with the

@@ -1541,7 +1541,7 @@ contains
         end if
         call resolve_pdt_decl(s)
         dt = find_type(nodes(s)%name)
-        if (allocated(dtypes(dt)%tpassumed)) then
+        if (allocated(dtypes(dt)%tpassumed) .and. pdt_runtime_list(s) == 0) then
             if (any(dtypes(dt)%tpassumed)) then
                 do i = 1, nkids(s)
                     if (.not. is_dummy_or_result(nodes(kid(s, i))%name)) &
@@ -1627,6 +1627,13 @@ contains
             if (in_pure() .and. .not. is_param .and. (iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0)) &
                 call error('local variable "'//name//'" of '//unit_name()//' cannot have SAVE or an initial value')
             call declare_dt_var(name, dt, shape, iand(attrs, DECL_ALLOCATABLE) /= 0)
+            if (pdt_runtime_list(s) /= 0) then
+                ! Type parameters known only at run time: set on entry.
+                if (static_decl .or. iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) /= 0) &
+                    call error_at(e, 'a variable whose type parameters are known only at run time cannot be '// &
+                                  'SAVE, initialized, ALLOCATABLE or a POINTER')
+                call pdt_runtime_init(name, dt, pdt_runtime_list(s), shape)
+            end if
             if (nodes(e)%a /= 0) then
                 if (shape /= 0) call error('initial values of arrays of derived type are not supported yet')
                 if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('an ALLOCATABLE variable cannot have an initial value')

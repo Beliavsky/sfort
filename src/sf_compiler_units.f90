@@ -1101,7 +1101,9 @@ contains
             else if (nodes(s)%op == BASE_DERIVED .and. enum_decl_type(nodes(s)%name) /= 0) then
                 ty = enum_decl_type(nodes(s)%name)
             else if (nodes(s)%op == BASE_DERIVED) then
+                pdt_in_signature = .true.
                 call resolve_pdt_decl(s)
+                pdt_in_signature = .false.
                 sdt = find_type(nodes(s)%name)
                 ty = TY_DT
             else if (nodes(s)%op == BASE_IMPLICIT) then

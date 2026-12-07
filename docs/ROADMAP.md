@@ -245,10 +245,10 @@ To do:
 - Derived types: allocatable components in arrays of structures, CLASS
   arrays of rank above 1 (and their assignment and SELECT TYPE), CLASS(*)
   arrays and function results, FINAL subroutines of rank 1 for CLASS
-  arrays; parameterized types with deferred parameters (`:` with ALLOCATE)
-  or LEN values known only at run time for local variables, type-bound
-  procedures and extension (constant parameters, constructors and assumed
-  `*` dummies are done).
+  arrays; parameterized types with deferred parameters (`:` with ALLOCATE,
+  which needs heap objects whose leaves differ in size), type-bound
+  procedures and extension (constant parameters, constructors, assumed `*`
+  dummies and run-time values for local variables are done).
 - Pointers: arrays of pointers to derived types with ALLOCATABLE or POINTER
   components, ASSOCIATED with a section as the target, non-contiguous
   section targets, bounds remapping, pointer results (and procedure pointer
