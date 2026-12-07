@@ -611,6 +611,13 @@ hidden ALLOCATABLE array with OP_TOKENIZE (tokens, separators, first or last
 positions), then assigns it to the argument. IEEE_MAX and its relatives are
 computed in the VM, since gfortran's IEEE_ARITHMETIC lacks them.
 
+gfortran 17 lacks TOKENIZE too, so the Fortran backend supplies it: the
+typing pass marks each CALL of the intrinsic (`ann%helper`), and the emitter
+writes a module, sfort_f2023, with a generic sfort_tokenize (the tokens
+form, and the positions form for each INTEGER kind), adds `use sfort_f2023`
+to each unit with such a call, and renames the calls. The code is sfort's
+own, the same algorithm as the VM's `tokenize_op`.
+
 ## TRANSFER
 
 sfort keeps values in typed banks (every INTEGER as 8 bytes, every REAL as a

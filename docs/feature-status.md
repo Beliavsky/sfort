@@ -166,7 +166,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |
 | CHARACTER functions | F77 or earlier | ✅ |  | function_prefixes, character_arrays |
 | String intrinsics | Mixed | ✅ |  | character_basics, feature_string_intrinsics2 |
-| `SPLIT` and `TOKENIZE` | F2023 | ✅ | Both forms of TOKENIZE (tokens and separators, or first and last positions), into ALLOCATABLE arrays; a POS out of range is a run-time error. gfortran 17 has only SPLIT; TOKENIZE was checked with rfortran | split_intrinsic, tokenize_intrinsic, split_pos_range, split_pos_not_integer, tokenize_not_allocatable, tokenize_fixed_length, tokenize_mixed_forms |
+| `SPLIT` and `TOKENIZE` | F2023 | ✅ | Both forms of TOKENIZE (tokens and separators, or first and last positions), into ALLOCATABLE arrays; a POS out of range is a run-time error. gfortran 17 has only SPLIT; TOKENIZE was checked with rfortran, and `--compile` supplies it in a generated module | split_intrinsic, tokenize_intrinsic, split_pos_range, split_pos_not_integer, tokenize_not_allocatable, tokenize_fixed_length, tokenize_mixed_forms |
 | Character codes | Mixed | ✅ |  | feature_char_codes |
 | `LGE`, `LGT`, `LLE`, `LLT` | F77 or earlier | ✅ |  | character_basics |
 

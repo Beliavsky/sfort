@@ -941,8 +941,7 @@ file, what that holds: these are the programs gfortran cannot build as
 written). It also counts the units
 translated and copied, with the reasons for copying. A test with a
 `! BACKEND-SKIP: reason` comment uses a feature that neither gfortran nor
-the backend's translation has yet (TOKENIZE, IEEE_MAX); it is skipped and
-listed.
+the backend's translation has yet (IEEE_MAX); it is skipped and listed.
 
 ## Speed
 

@@ -111,6 +111,10 @@ contains
             call put_blank()
             call emit_enum_module(i)
         end do
+        if (helper_calls(root)) then
+            call put_blank()
+            call emit_helper_module()
+        end if
         pending_subs = [integer ::]
         do i = 1, nkids(root)
             u = kid(root, i)
@@ -398,6 +402,7 @@ contains
         do j = 1, nenum
             if (enum_host(j) == u) call put('use '//enum_mod(j)%s)
         end do
+        if (helper_calls(u)) call put('use sfort_f2023, only: sfort_tokenize')
     end subroutine emit_uses
 
     ! ------------------------------------------------------------------ statements
@@ -529,7 +534,11 @@ contains
                         vals(q) = nodes(vals(q))%a
                     end if
                 end do
-                call emit_call(nodes(st)%name, kws, vals, lb)
+                if (ann(st)%helper) then
+                    call emit_call('sfort_tokenize', kws, vals, lb)
+                else
+                    call emit_call(nodes(st)%name, kws, vals, lb)
+                end if
             end block
         case (N_SELECT)
             enum_sel = enum_count(ann(nodes(st)%a)) > 0
@@ -1499,6 +1508,108 @@ contains
         end do
         call put(lb//'call '//name//'('//s//')')
     end subroutine emit_call
+
+    ! ------------------------------------------------------------------ F2023 intrinsics
+    ! Whether node n's subtree has a CALL of an intrinsic that the backend
+    ! supplies (TOKENIZE, which gfortran does not have yet).
+    recursive logical function helper_calls(n) result(yes)
+        integer, intent(in) :: n
+        integer :: j
+        yes = .false.
+        if (n <= 0) return
+        if (nodes(n)%kind == N_CALL_STMT) then
+            yes = ann(n)%helper
+            return
+        end if
+        ! (Statements are kids of their units and blocks; fields a, b and c
+        ! are expressions, or refer elsewhere.)
+        do j = 1, nkids(n)
+            if (yes) return
+            yes = helper_calls(kid(n, j))
+        end do
+    end function helper_calls
+
+    ! The module of TOKENIZE (F2023), as sfort runs it: a generic
+    ! sfort_tokenize for its two forms, the positions found with SCAN (each
+    ! character of SET delimits a token, so n delimiters give n + 1 tokens,
+    ! empty ones included).
+    subroutine emit_helper_module()
+        integer :: k
+        character(1) :: kc
+        call put('! TOKENIZE (F2023), which gfortran does not have yet.')
+        call put('module sfort_f2023')
+        depth = depth + 1
+        call put('implicit none')
+        call put('private')
+        call put('public :: sfort_tokenize')
+        call put('interface sfort_tokenize')
+        depth = depth + 1
+        call put('module procedure sfort_tokenize_tokens, sfort_tokenize_1, sfort_tokenize_2, '// &
+                 'sfort_tokenize_4, sfort_tokenize_8')
+        depth = depth - 1
+        call put('end interface sfort_tokenize')
+        depth = depth - 1
+        call put('contains')
+        depth = depth + 1
+        call put('pure subroutine sfort_positions(string, set, first, last)')
+        depth = depth + 1
+        call put('character(*), intent(in) :: string, set')
+        call put('integer, allocatable, intent(out) :: first(:), last(:)')
+        call put('integer :: i, n')
+        call put('n = 1')
+        call put('do i = 1, len(string)')
+        call put('    if (scan(string(i:i), set) > 0) n = n + 1')
+        call put('end do')
+        call put('allocate (first(n), last(n))')
+        call put('first(1) = 1')
+        call put('n = 1')
+        call put('do i = 1, len(string)')
+        call put('    if (scan(string(i:i), set) == 0) cycle')
+        call put('    last(n) = i - 1')
+        call put('    n = n + 1')
+        call put('    first(n) = i + 1')
+        call put('end do')
+        call put('last(n) = len(string)')
+        depth = depth - 1
+        call put('end subroutine sfort_positions')
+        call put_blank()
+        call put('pure subroutine sfort_tokenize_tokens(string, set, tokens, separator)')
+        depth = depth + 1
+        call put('character(*), intent(in) :: string, set')
+        call put('character(:), allocatable, intent(out) :: tokens(:)')
+        call put('character(:), allocatable, intent(out), optional :: separator(:)')
+        call put('integer, allocatable :: first(:), last(:)')
+        call put('integer :: i')
+        call put('call sfort_positions(string, set, first, last)')
+        call put('allocate (character(maxval(last - first + 1)) :: tokens(size(first)))')
+        call put('do i = 1, size(first)')
+        call put('    tokens(i) = string(first(i):last(i))')
+        call put('end do')
+        call put('if (present(separator)) then')
+        call put('    allocate (character(1) :: separator(size(first) - 1))')
+        call put('    do i = 1, size(separator)')
+        call put('        separator(i) = string(last(i) + 1:last(i) + 1)')
+        call put('    end do')
+        call put('end if')
+        depth = depth - 1
+        call put('end subroutine sfort_tokenize_tokens')
+        do k = 1, 4
+            kc = achar(iachar('0') + 2**(k - 1))
+            call put_blank()
+            call put('pure subroutine sfort_tokenize_'//kc//'(string, set, first, last)')
+            depth = depth + 1
+            call put('character(*), intent(in) :: string, set')
+            call put('integer('//kc//'), allocatable, intent(out) :: first(:), last(:)')
+            call put('integer, allocatable :: f(:), l(:)')
+            call put('call sfort_positions(string, set, f, l)')
+            call put('first = f')
+            call put('last = l')
+            depth = depth - 1
+            call put('end subroutine sfort_tokenize_'//kc)
+        end do
+        depth = depth - 1
+        call put('end module sfort_f2023')
+    end subroutine emit_helper_module
 
     ! ------------------------------------------------------------------ enumeration types
     ! The enumeration types of the translated units, each with its module's

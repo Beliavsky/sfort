@@ -31,6 +31,9 @@ module sf_typing
         ! A type parameter inquiry (x%n): its value.
         logical :: inquiry = .false.
         integer(i8) :: pval = 0
+        ! A CALL of an intrinsic that gfortran does not have yet (TOKENIZE),
+        ! which the backend supplies (sfort_tokenize).
+        logical :: helper = .false.
     end type tinfo_t
 
     ! An instance of a parameterized derived type (its TYPE definition node,
@@ -1067,6 +1070,8 @@ contains
                     call fail(st, '"'//nodes(st)%name//'" is not a subroutine here')
             else if (.not. intrinsic_subroutine(nodes(st)%name)) then
                 call fail(st, 'subroutine "'//nodes(st)%name//'" is not known here')
+            else if (nodes(st)%name == 'tokenize') then
+                ann(st)%helper = .true.
             end if
             hoist_ok = .true.
             do j = 1, nkids(st)
@@ -1403,7 +1408,7 @@ contains
         select case (name)
         case ('random_number', 'random_seed', 'cpu_time', 'system_clock', 'date_and_time', 'move_alloc', &
               'get_command_argument', 'get_command', 'get_environment_variable', 'execute_command_line', &
-              'mvbits', 'random_init', 'split')
+              'mvbits', 'random_init', 'split', 'tokenize')
             yes = .true.
         case default
             yes = .false.
