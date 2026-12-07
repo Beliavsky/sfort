@@ -724,6 +724,9 @@ contains
             id = find_in_scope(ext_scope, nodes(f)%name)
             pid = 0
             if (id > 0) pid = syms(id)%proc
+            if (pid == 0 .and. iand(nodes(f)%ival, int(FN_MODULE, i8)) /= 0) &
+                call error('separate module procedure "'//nodes(f)%name//'" is not defined: no submodule (or '// &
+                           'the module itself) has MODULE PROCEDURE '//nodes(f)%name)
             if (pid == 0) call error('the interface describes '//what//' "'//nodes(f)%name// &
                                      '", but there is no such external procedure in this file')
             if (procs(pid)%is_sub .neqv. nodes(f)%op == 1) &

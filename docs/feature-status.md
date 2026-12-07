@@ -232,7 +232,7 @@ revisions; **N/A** is compiler behavior rather than language.
 |---|---|---|---|---|
 | USE, ONLY, renaming, PUBLIC and PRIVATE | F90 | ✅ |  | module_access |
 | Separate compilation with `.rmod` interfaces | F90 | ➖ | sfort compiles all the files of a program together |  |
-| Submodules | F2008 | ❌ |  | unsupported_submodule |
+| Submodules | F2008 | ✅ | Separate module procedures (MODULE PROCEDURE, or a full MODULE FUNCTION or SUBROUTINE), nested submodules, submodules in other files or after the main program, and a submodule that uses a module which uses its ancestor. A submodule's own declarations cannot use such a module yet (its procedures can) | submodules, submodule_cycle, submodule_files, submodule_no_ancestor, submodule_no_parent, submodule_no_interface, submodule_private, submodule_undefined_procedure, end_procedure_mismatch, end_submodule_mismatch |
 
 ## Input and output
 

@@ -22,6 +22,9 @@ module sf_emit_fortran
     integer :: nlines = 0, depth = 0
     ! For --verbose: what was translated and what copied, and why.
     character(:), allocatable :: report
+    ! Submodules of modules copied as written, copied at the end (a
+    ! submodule may use a module that comes after its ancestor).
+    integer, allocatable :: pending_subs(:)
 
     ! Operator precedences, lowest first (see prec).
     integer, parameter :: P_DEFINED = 0, P_EQV = 1, P_OR = 2, P_AND = 3, P_NOT = 4, P_REL = 5, &
@@ -94,6 +97,7 @@ contains
             call put_blank()
             call emit_enum_module(i)
         end do
+        pending_subs = [integer ::]
         do i = 1, nkids(root)
             u = kid(root, i)
             call put_blank()
@@ -119,6 +123,10 @@ contains
                     call copy_unit(u, 'program '//nodes(u)%name)
                 end if
             end select
+        end do
+        do i = 1, size(pending_subs)
+            call put_blank()
+            call copy_unit(pending_subs(i), 'submodule '//nodes(pending_subs(i))%name)
         end do
         text = out
         summary = report
@@ -205,6 +213,7 @@ contains
         w = unit_why_node(u)
         why = unit_why(u)
         if (w /= 0) why = why//' (line '//int_str(int(nodes(w)%line, i8))//')'
+        if (len(why) == 0) why = 'with its module'
         call put_comment('! sfort: copied, '//why)
         saved = depth
         depth = 0
@@ -213,6 +222,12 @@ contains
         end do
         depth = saved
         report = report//'copied     '//what//': '//why//achar(10)
+        ! A module's submodules go with it.
+        if (nodes(u)%kind == N_MODULE .and. nodes(u)%op == 0 .and. nodes(u)%d /= 0) then
+            do k = 1, nkids(nodes(u)%d)
+                pending_subs = [pending_subs, kid(nodes(u)%d, k)]
+            end do
+        end if
     end subroutine copy_unit
 
     subroutine note_unit(u, what)

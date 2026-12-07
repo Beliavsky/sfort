@@ -1070,7 +1070,11 @@ contains
             select case (nodes(s)%kind)
             case (N_IMPLICIT_NONE)
                 call implicit_none_stmt(s, sc)
-            case (N_USE); call import_use(s)
+            case (N_USE)
+                ! A submodule's USE of a module compiled later (one that uses
+                ! this procedure's module): for the body only.
+                if (nodes(s)%c == 1 .and. .not. module_compiled(nodes(s)%name)) cycle
+                call import_use(s)
             case (N_DECL)
                 if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
             case (N_ENUM_TYPE)
@@ -1465,6 +1469,15 @@ contains
                 if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(jj) == 0) procs(pid)%dintent(jj) = INTENT_IN
             end do
         end subroutine procedure_dummies
+
+        logical function module_compiled(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q
+            yes = .false.
+            do q = 1, nmods
+                if (mods(q)%name == name) yes = .true.
+            end do
+        end function module_compiled
     end subroutine declare_function
 
     ! The procedure whose interface PROCEDURE(name) gives.

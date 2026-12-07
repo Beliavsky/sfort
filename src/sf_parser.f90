@@ -22,7 +22,7 @@ module sf_parser
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
                           S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18, S_GUARD = 19, &
-                          S_END_FORALL = 20
+                          S_END_FORALL = 20, S_END_PROCEDURE = 21, S_END_SUBMODULE = 22
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
@@ -61,6 +61,12 @@ contains
                 call add_kid(root, u)
                 cycle
             end if
+            if (is_word(0, 'submodule') .and. is_op(1, '(')) then
+                ! (Anywhere: it is merged into its module once all is parsed.)
+                u = parse_submodule()
+                call add_kid(root, u)
+                cycle
+            end if
             if (have_program) then
                 if (is_word(0, 'module')) call error_here('modules must come before the main program')
                 call error_here('only one main program is supported; text follows END PROGRAM')
@@ -75,6 +81,7 @@ contains
             call add_kid(root, u)
         end do
         if (.not. have_program) call error_here('the file has no main program')
+        call merge_submodules(root)
     end function parse_source
 
     ! Whether the statement here starts a function or subroutine: prefixes
@@ -84,7 +91,7 @@ contains
         starts_procedure = .false.
         if (tk(0) /= T_NAME) return
         select case (tx(0))
-        case ('function', 'subroutine', 'pure', 'elemental', 'impure', 'recursive', 'non_recursive', 'integer', &
+        case ('function', 'subroutine', 'pure', 'elemental', 'impure', 'recursive', 'non_recursive', 'module', 'integer', &
               'real', 'logical', 'double', 'doubleprecision', 'complex', 'doublecomplex', 'character', 'type')
         case default
             return
@@ -118,7 +125,11 @@ contains
                 call skip_eos()
                 if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END MODULE')
                 if (block_end() == S_END_MODULE) exit
-                f = parse_function()
+                if (is_word(0, 'module') .and. is_word(1, 'procedure')) then
+                    f = parse_separate_procedure()
+                else
+                    f = parse_function()
+                end if
                 call add_kid(m, f)
             end do
         else if (stop_at /= S_END_MODULE) then
@@ -138,6 +149,487 @@ contains
         end if
         call expect_eos()
     end function parse_module
+
+    ! SUBMODULE (ancestor[:parent]) name, specification statements,
+    ! [CONTAINS procedures], END SUBMODULE: an N_MODULE with op = 1 (see
+    ! sf_ast), merged into its module by merge_submodules.
+    integer function parse_submodule() result(m)
+        integer :: stop_at, f, a, b
+        character(:), allocatable :: mname
+        m = new_node(N_MODULE, cur_line(), cur_col())
+        nodes(m)%op = 1
+        p = p + 1
+        call expect_op('(')
+        a = new_node(N_NAME, cur_line(), cur_col())
+        nodes(a)%name = expect_name('the name of the ancestor module')
+        nodes(m)%a = a
+        if (is_op(0, ':')) then
+            p = p + 1
+            b = new_node(N_NAME, cur_line(), cur_col())
+            nodes(b)%name = expect_name('the name of the parent submodule')
+            nodes(m)%b = b
+        end if
+        call expect_op(')')
+        mname = expect_name('a submodule name')
+        nodes(m)%name = mname
+        call expect_eos()
+        call parse_block(m, stop_at)
+        call normalize_spec(m, 0)
+        if (stop_at == S_CONTAINS) then
+            p = p + 1
+            call expect_eos()
+            do
+                call skip_eos()
+                if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END SUBMODULE')
+                if (block_end() == S_END_SUBMODULE) exit
+                if (is_word(0, 'module') .and. is_word(1, 'procedure')) then
+                    f = parse_separate_procedure()
+                else
+                    f = parse_function()
+                end if
+                call add_kid(m, f)
+            end do
+        else if (stop_at /= S_END_SUBMODULE) then
+            if (stop_at == S_END .or. stop_at == S_END_PROGRAM .or. stop_at == S_END_MODULE) &
+                call error_here('expected END SUBMODULE')
+            call stray_end(stop_at)
+        end if
+        nodes(m)%end_line = cur_line()
+        if (is_word(0, 'endsubmodule')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= mname) call error_here('END SUBMODULE name "'//tx(0)//'" does not match "'//mname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+    end function parse_submodule
+
+    ! MODULE PROCEDURE name, body, END [PROCEDURE [name]]: a separate module
+    ! procedure whose interface (dummies, result, their declarations) is that
+    ! of its interface body (FN_MODPROC; merge_submodules completes it).
+    recursive integer function parse_separate_procedure() result(f)
+        integer :: stop_at, args, d0, r0, line, col
+        character(:), allocatable :: fname
+        d0 = nfmt_defs
+        r0 = nfmt_refs
+        line = cur_line()
+        col = cur_col()
+        p = p + 2
+        fname = expect_name('a procedure name')
+        call expect_eos()
+        f = new_node(N_FUNCTION, line, col)
+        nodes(f)%name = fname
+        nodes(f)%ival = FN_MODPROC
+        args = new_node(N_ARGLIST, line, col)
+        nodes(f)%a = args
+        call parse_block(f, stop_at)
+        call normalize_spec(f, args)
+        if (stop_at == S_CONTAINS) then
+            if (internal_depth > 0) &
+                call error_here('an internal procedure cannot contain procedures of its own')
+            call parse_internals(f)
+            stop_at = block_end()
+        end if
+        if (stop_at /= S_END_PROCEDURE .and. stop_at /= S_END) then
+            if (stop_at == S_END_FUNCTION .or. stop_at == S_END_SUBROUTINE) &
+                call error_here('expected END PROCEDURE')
+            call stray_end(stop_at)
+        end if
+        nodes(f)%end_line = cur_line()
+        if (is_word(0, 'endprocedure')) then
+            p = p + 1
+        else
+            p = p + 1
+            if (is_word(0, 'procedure')) p = p + 1
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= fname) call error_here('END PROCEDURE name "'//tx(0)//'" does not match "'//fname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+        call resolve_formats(d0, r0)
+    end function parse_separate_procedure
+
+    ! ------------------------------------------------------------ submodules
+    ! Each submodule merged into its ancestor module (parents before their
+    ! children), and the separate module procedures (of submodules or of a
+    ! module itself) completed from their interface bodies, so that later
+    ! stages see ordinary modules and module procedures:
+    ! - MODULE PROCEDURE f gets the header (dummies, result, prefix) and the
+    !   declarations of its interface body, copied; a MODULE FUNCTION or
+    !   MODULE SUBROUTINE definition keeps its own. The interface body goes
+    !   (in a named generic interface, its name stays).
+    ! - A submodule's procedures join the module's, with the submodule's USE
+    !   statements at their start (a submodule may use a module that uses
+    !   its ancestor: procedure bodies are compiled after every module's
+    !   specification part). Its declarations join the module's, PRIVATE (and
+    !   its USE statements, if it has declarations); its other procedures
+    !   are PRIVATE too.
+    subroutine merge_submodules(root)
+        integer, intent(in) :: root
+        integer :: i, u, m, nsub, progress
+        logical, allocatable :: done(:)
+        integer, allocatable :: keep(:)
+        nsub = 0
+        do i = 1, nkids(root)
+            if (is_submodule(kid(root, i))) nsub = nsub + 1
+        end do
+        if (nsub > 0) then
+            allocate (done(nkids(root)))
+            done = .false.
+            do
+                progress = 0
+                do i = 1, nkids(root)
+                    u = kid(root, i)
+                    if (.not. is_submodule(u) .or. done(i)) cycle
+                    if (nodes(u)%b /= 0) then
+                        ! (After its parent submodule.)
+                        if (.not. parent_done(nodes(nodes(u)%b)%name, nodes(nodes(u)%a)%name)) cycle
+                    end if
+                    m = module_named(nodes(nodes(u)%a)%name)
+                    if (m == 0) call die(nodes(u)%line, nodes(u)%col, 'the ancestor module "'// &
+                                         nodes(nodes(u)%a)%name//'" of submodule "'//nodes(u)%name// &
+                                         '" is not in the program', EXIT_SOURCE_ERROR)
+                    call merge_one(u, m)
+                    done(i) = .true.
+                    progress = progress + 1
+                end do
+                if (progress == 0) exit
+            end do
+            do i = 1, nkids(root)
+                u = kid(root, i)
+                if (is_submodule(u) .and. .not. done(i)) &
+                    call die(nodes(u)%line, nodes(u)%col, 'the parent submodule "'//nodes(nodes(u)%b)%name// &
+                             '" of submodule "'//nodes(u)%name//'" is not in the program', EXIT_SOURCE_ERROR)
+            end do
+            ! The submodules leave the program's units.
+            allocate (keep(nkids(root) - nsub))
+            m = 0
+            do i = 1, nkids(root)
+                if (is_submodule(kid(root, i))) cycle
+                m = m + 1
+                keep(m) = kid(root, i)
+            end do
+            nodes(root)%kids = keep
+            nodes(root)%nk = size(keep)
+        end if
+        ! Separate module procedures defined in their own module.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_MODULE) call complete_separate(u, u)
+        end do
+    contains
+        logical function is_submodule(x)
+            integer, intent(in) :: x
+            is_submodule = nodes(x)%kind == N_MODULE .and. nodes(x)%op == 1
+        end function is_submodule
+
+        integer function module_named(nm) result(mm)
+            character(*), intent(in) :: nm
+            integer :: q
+            mm = 0
+            do q = 1, nkids(root)
+                if (nodes(kid(root, q))%kind == N_MODULE .and. nodes(kid(root, q))%op == 0 .and. &
+                    nodes(kid(root, q))%name == nm) mm = kid(root, q)
+            end do
+        end function module_named
+
+        logical function parent_done(pname, aname) result(yes)
+            character(*), intent(in) :: pname, aname
+            integer :: q
+            yes = .false.
+            do q = 1, nkids(root)
+                if (.not. is_submodule(kid(root, q))) cycle
+                if (nodes(kid(root, q))%name == pname .and. nodes(nodes(kid(root, q))%a)%name == aname) &
+                    yes = done(q)
+            end do
+        end function parent_done
+    end subroutine merge_submodules
+
+    ! Submodule s into module m.
+    subroutine merge_one(s, m)
+        integer, intent(in) :: s, m
+        integer :: j, k, x, uses, acc, list
+        logical :: has_decls
+        ! Its USE statements (for its procedures, and its declarations).
+        uses = new_node(N_ARGLIST, nodes(s)%line, nodes(s)%col)
+        has_decls = .false.
+        do j = 1, nkids(s)
+            x = kid(s, j)
+            if (nodes(x)%kind == N_USE) call add_kid(uses, x)
+            if (nodes(x)%kind == N_DECL .or. nodes(x)%kind == N_TYPEDEF .or. nodes(x)%kind == N_ENUM_TYPE) &
+                has_decls = .true.
+        end do
+        ! Its declarations, PRIVATE, before the module's procedures.
+        acc = new_node(N_ACCESS, nodes(s)%line, nodes(s)%col)
+        nodes(acc)%ival = 1
+        do j = 1, nkids(s)
+            x = kid(s, j)
+            select case (nodes(x)%kind)
+            case (N_USE)
+                if (has_decls) call insert_spec(m, x, .true.)
+            case (N_FUNCTION, N_IMPLICIT_NONE, N_ACCESS)
+            case (N_DECL)
+                nodes(x)%ival = ior(nodes(x)%ival, int(DECL_PRIVATE, i8))
+                call insert_spec(m, x, .false.)
+            case (N_TYPEDEF)
+                nodes(x)%ival = 1
+                call insert_spec(m, x, .false.)
+            case (N_INTERFACE)
+                if (len(nodes(x)%name) > 0) call add_name(acc, nodes(x)%name, x)
+                call insert_spec(m, x, .false.)
+            case (N_ENUM_TYPE)
+                nodes(x)%ival = 1
+                do k = 1, nkids(x)
+                    call add_name(acc, nodes(kid(x, k))%name, x)
+                end do
+                call insert_spec(m, x, .false.)
+            case default
+                call insert_spec(m, x, .false.)
+            end select
+        end do
+        ! Its procedures, after the module's.
+        do j = 1, nkids(s)
+            x = kid(s, j)
+            if (nodes(x)%kind /= N_FUNCTION) cycle
+            nodes(x)%ival = ior(nodes(x)%ival, int(FN_FROMSUB, i8))
+            call prepend_uses(x, uses)
+            if (iand(nodes(x)%ival, int(FN_MODULE + FN_MODPROC, i8)) == 0) &
+                call add_name(acc, nodes(x)%name, x)
+            call add_kid(m, x)
+        end do
+        if (nkids(acc) > 0) call insert_spec(m, acc, .false.)
+        call complete_separate(m, s)
+        ! The module keeps its submodules (for a backend copying it as written).
+        list = nodes(m)%d
+        if (list == 0) then
+            list = new_node(N_ARGLIST, nodes(m)%line, nodes(m)%col)
+            nodes(m)%d = list
+        end if
+        call add_kid(list, s)
+    contains
+        subroutine add_name(a, name, at)
+            integer, intent(in) :: a, at
+            character(*), intent(in) :: name
+            integer :: v
+            v = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
+            nodes(v)%name = name
+            call add_kid(a, v)
+        end subroutine add_name
+    end subroutine merge_one
+
+    ! Statement x into the specification part of module m: a USE statement
+    ! after its USE statements, anything else before its first procedure.
+    subroutine insert_spec(m, x, is_use)
+        integer, intent(in) :: m, x
+        logical, intent(in) :: is_use
+        integer :: j, at
+        integer, allocatable :: k(:)
+        at = nkids(m) + 1
+        do j = 1, nkids(m)
+            if (is_use) then
+                if (nodes(kid(m, j))%kind /= N_USE) then
+                    at = j
+                    exit
+                end if
+            else if (nodes(kid(m, j))%kind == N_FUNCTION) then
+                at = j
+                exit
+            end if
+        end do
+        allocate (k(nkids(m) + 1))
+        k(1:at - 1) = nodes(m)%kids(1:at - 1)
+        k(at) = x
+        k(at + 1:) = nodes(m)%kids(at:nkids(m))
+        nodes(m)%kids = k
+        nodes(m)%nk = size(k)
+    end subroutine insert_spec
+
+    ! Copies of the USE statements uses at the start of procedure f.
+    subroutine prepend_uses(f, uses)
+        integer, intent(in) :: f, uses
+        integer :: j, c
+        integer, allocatable :: k(:)
+        if (nkids(uses) == 0) return
+        allocate (k(nkids(uses) + nkids(f)))
+        do j = 1, nkids(uses)
+            c = clone(kid(uses, j))
+            ! (c = 1: from a submodule; see sf_ast.)
+            nodes(c)%c = 1
+            k(j) = c
+        end do
+        k(nkids(uses) + 1:) = nodes(f)%kids(1:nkids(f))
+        nodes(f)%kids = k
+        nodes(f)%nk = size(k)
+    end subroutine prepend_uses
+
+    ! The separate module procedures among the procedures of module m (from
+    ! submodule s, or of m itself when s = m): each completed from its
+    ! interface body in m, which goes.
+    subroutine complete_separate(m, s)
+        integer, intent(in) :: m, s
+        integer :: j, f, ib, blk
+        integer, allocatable :: procs(:)
+        ! (The procedures listed first: an emptied interface block leaves m.)
+        procs = [integer ::]
+        do j = 1, nkids(m)
+            if (nodes(kid(m, j))%kind == N_FUNCTION) procs = [procs, kid(m, j)]
+        end do
+        do j = 1, size(procs)
+            f = procs(j)
+            if (iand(nodes(f)%ival, int(FN_MODULE + FN_MODPROC, i8)) == 0) cycle
+            call find_body(m, nodes(f)%name, blk, ib)
+            if (ib == 0) then
+                if (s /= m .and. iand(nodes(f)%ival, int(FN_FROMSUB, i8)) == 0) cycle
+                call die(nodes(f)%line, nodes(f)%col, 'separate module procedure "'//nodes(f)%name// &
+                         '" has no interface body (MODULE FUNCTION or MODULE SUBROUTINE) in module "'// &
+                         nodes(m)%name//'"', EXIT_SOURCE_ERROR)
+            end if
+            if (iand(nodes(f)%ival, int(FN_MODPROC, i8)) /= 0) call take_interface(f, ib)
+            nodes(f)%ival = iand(nodes(f)%ival, int(not(FN_MODULE + FN_MODPROC), i8))
+            call remove_body(blk, ib, m)
+        end do
+    end subroutine complete_separate
+
+    ! The interface body named name (with the MODULE prefix) in module m:
+    ! its interface block and node, or 0.
+    subroutine find_body(m, name, blk, ib)
+        integer, intent(in) :: m
+        character(*), intent(in) :: name
+        integer, intent(out) :: blk, ib
+        integer :: j, k, x
+        blk = 0
+        ib = 0
+        do j = 1, nkids(m)
+            x = kid(m, j)
+            if (nodes(x)%kind /= N_INTERFACE) cycle
+            do k = 1, nkids(x)
+                if (nodes(kid(x, k))%kind /= N_FUNCTION) cycle
+                if (nodes(kid(x, k))%name /= name) cycle
+                if (iand(nodes(kid(x, k))%ival, int(FN_MODULE, i8)) == 0) cycle
+                blk = x
+                ib = kid(x, k)
+                return
+            end do
+        end do
+    end subroutine find_body
+
+    ! MODULE PROCEDURE f: the header and declarations of interface body ib
+    ! (copied), then f's own statements.
+    subroutine take_interface(f, ib)
+        integer, intent(in) :: f, ib
+        integer :: j, n, c, nu
+        integer, allocatable :: k(:)
+        nodes(f)%op = nodes(ib)%op
+        c = clone(nodes(ib)%a)
+        nodes(f)%a = c
+        c = clone(nodes(ib)%b)
+        nodes(f)%b = c
+        nodes(f)%c = nodes(ib)%c
+        c = clone(nodes(ib)%d)
+        nodes(f)%d = c
+        nodes(f)%ival = ior(iand(nodes(f)%ival, int(FN_FROMSUB, i8)), &
+                            iand(nodes(ib)%ival, int(FN_PURE + FN_ELEMENTAL + FN_RECURSIVE + FN_IMPURE, i8)))
+        ! USE statements first: f's (from its submodule, say), then the body's.
+        n = nkids(f) + nkids(ib)
+        allocate (k(n))
+        nu = 0
+        do j = 1, nkids(f)
+            if (nodes(kid(f, j))%kind == N_USE) then
+                nu = nu + 1
+                k(nu) = kid(f, j)
+            end if
+        end do
+        do j = 1, nkids(ib)
+            if (nodes(kid(ib, j))%kind == N_USE) then
+                nu = nu + 1
+                c = clone(kid(ib, j))
+                k(nu) = c
+            end if
+        end do
+        do j = 1, nkids(ib)
+            if (nodes(kid(ib, j))%kind /= N_USE) then
+                nu = nu + 1
+                c = clone(kid(ib, j))
+                k(nu) = c
+            end if
+        end do
+        do j = 1, nkids(f)
+            if (nodes(kid(f, j))%kind /= N_USE) then
+                nu = nu + 1
+                k(nu) = kid(f, j)
+            end if
+        end do
+        nodes(f)%kids = k(1:nu)
+        nodes(f)%nk = nu
+    end subroutine take_interface
+
+    ! Interface body ib leaves its block blk (in a named generic interface,
+    ! its name stays as a specific procedure; an unnamed block left empty
+    ! goes from module m).
+    subroutine remove_body(blk, ib, m)
+        integer, intent(in) :: blk, ib, m
+        integer :: j, n, v
+        integer, allocatable :: k(:)
+        if (len(nodes(blk)%name) > 0) then
+            v = new_node(N_NAME, nodes(ib)%line, nodes(ib)%col)
+            nodes(v)%name = nodes(ib)%name
+            do j = 1, nkids(blk)
+                if (nodes(blk)%kids(j) == ib) nodes(blk)%kids(j) = v
+            end do
+            return
+        end if
+        allocate (k(nkids(blk)))
+        n = 0
+        do j = 1, nkids(blk)
+            if (kid(blk, j) == ib) cycle
+            n = n + 1
+            k(n) = kid(blk, j)
+        end do
+        nodes(blk)%kids = k(1:n)
+        nodes(blk)%nk = n
+        if (n > 0) return
+        deallocate (k)
+        allocate (k(nkids(m)))
+        n = 0
+        do j = 1, nkids(m)
+            if (kid(m, j) == blk) cycle
+            n = n + 1
+            k(n) = kid(m, j)
+        end do
+        nodes(m)%kids = k(1:n)
+        nodes(m)%nk = n
+    end subroutine remove_body
+
+    ! A deep copy of the tree at n (0 for none).
+    recursive integer function clone(n) result(c)
+        integer, intent(in) :: n
+        integer :: j, x
+        c = 0
+        if (n == 0) return
+        c = new_node(nodes(n)%kind, nodes(n)%line, nodes(n)%col)
+        nodes(c) = nodes(n)
+        x = clone(nodes(n)%a)
+        nodes(c)%a = x
+        x = clone(nodes(n)%b)
+        nodes(c)%b = x
+        ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type, not a node.)
+        if (nodes(n)%kind /= N_TYPEDEF .and. nodes(n)%kind /= N_FUNCTION) then
+            x = clone(nodes(n)%c)
+            nodes(c)%c = x
+        end if
+        x = clone(nodes(n)%d)
+        nodes(c)%d = x
+        x = clone(nodes(n)%branches)
+        nodes(c)%branches = x
+        do j = 1, nkids(n)
+            x = clone(kid(n, j))
+            nodes(c)%kids(j) = x
+        end do
+    end function clone
 
     ! [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
     recursive integer function parse_function() result(f)
@@ -170,6 +662,10 @@ contains
                 flags = ior(flags, FN_RECURSIVE)
                 p = p + 1
             case ('non_recursive')
+                p = p + 1
+            case ('module')
+                ! A separate module procedure, for a submodule.
+                flags = ior(flags, FN_MODULE)
                 p = p + 1
             case ('subroutine')
                 is_sub = .true.
@@ -443,7 +939,7 @@ contains
             if (tk(0) == T_EOF) call error_here('unexpected end of file after CONTAINS')
             b = block_end()
             if (b == S_END .or. b == S_END_PROGRAM .or. b == S_END_FUNCTION .or. b == S_END_SUBROUTINE .or. &
-                b == S_END_MODULE) exit
+                b == S_END_MODULE .or. b == S_END_PROCEDURE) exit
             if (is_word(0, 'module')) call error_here('a module cannot be inside a program or procedure')
             f = parse_function()
             call add_kid(c, f)
@@ -485,6 +981,10 @@ contains
                 block_end = S_END_ASSOCIATE
             else if (is_word(1, 'forall')) then
                 block_end = S_END_FORALL
+            else if (is_word(1, 'procedure')) then
+                block_end = S_END_PROCEDURE
+            else if (is_word(1, 'submodule')) then
+                block_end = S_END_SUBMODULE
             else
                 call error_here('END '//tx(1)//' is not supported yet')
             end if
@@ -511,6 +1011,8 @@ contains
         case ('classdefault')
             block_end = S_GUARD
         case ('endmodule'); block_end = S_END_MODULE
+        case ('endprocedure'); block_end = S_END_PROCEDURE
+        case ('endsubmodule'); block_end = S_END_SUBMODULE
         case ('contains'); if (tk(1) == T_EOS) block_end = S_CONTAINS
         case ('enddo'); block_end = S_END_DO
         case ('endif'); block_end = S_END_IF
@@ -554,6 +1056,8 @@ contains
         case (S_END_BLOCK); call error_here('END BLOCK without a matching BLOCK')
         case (S_END_ASSOCIATE); call error_here('END ASSOCIATE without a matching ASSOCIATE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
+        case (S_END_PROCEDURE); call error_here('END PROCEDURE without a matching MODULE PROCEDURE')
+        case (S_END_SUBMODULE); call error_here('END SUBMODULE without a matching SUBMODULE')
         case (S_CONTAINS)
             call error_here('CONTAINS without a matching program or procedure')
         end select
@@ -1428,8 +1932,6 @@ contains
                 call expect_eos()
                 cycle
             end if
-            if (is_word(0, 'module')) call error_here('separate module procedures (MODULE FUNCTION and MODULE '// &
-                                                      'SUBROUTINE, for submodules) are not supported yet')
             if (.not. starts_procedure()) call error_here('expected a FUNCTION or SUBROUTINE interface body'//found())
             f = parse_function()
             call add_kid(s, f)

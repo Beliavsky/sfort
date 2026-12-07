@@ -579,6 +579,31 @@ result type from the dummy's declaration), shared by calls of the same
 form, and the tables give a stub for each procedure whose interface matches
 it; calling one that does not match is a runtime error.
 
+## Submodules
+
+The parser merges each submodule into its ancestor module once the whole
+program is parsed (`merge_submodules` in sf_parser), parents before their
+children, so the compiler and the backends see only modules:
+
+- a separate module procedure defined by MODULE PROCEDURE f takes the
+  header (dummies, result, prefixes) and a copy of the declarations of its
+  interface body; one defined by a full MODULE FUNCTION keeps its own; either
+  way the interface body leaves the module (in a named generic interface,
+  its name stays, as a specific procedure);
+- the submodule's procedures join the module's, each with copies of the
+  submodule's USE statements (marked, `c = 1`); its declarations join the
+  module's specification part, PRIVATE, as do its other procedures.
+
+A submodule may use a module that uses its ancestor. That works because a
+module's procedure bodies are compiled after every module's specification
+part, and the signature pass skips a submodule's USE of a module not
+compiled yet (the interface comes from the ancestor's own declarations).
+A submodule's own declarations cannot use such a module (they are compiled
+with the module). The module records its submodules (N_MODULE's d), so a
+backend copying a module as written copies them too (at the end, since they
+may use modules that come later); it does that also when a submodule uses a
+module that comes after the ancestor, since merged that would be a cycle.
+
 ## Parameterized derived types
 
 A parameterized derived type is a template: its TYPE definition is kept (a

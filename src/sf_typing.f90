@@ -117,7 +117,7 @@ contains
     ! ------------------------------------------------------------------ driver
     subroutine type_file(root)
         integer, intent(in) :: root
-        integer :: i, u, j
+        integer :: i, u, j, k, c
         if (allocated(ann)) deallocate (ann)
         if (allocated(unit_ok)) deallocate (unit_ok, whys, unit_why_node)
         allocate (ann(size(nodes)), unit_ok(size(nodes)), whys(size(nodes)), unit_why_node(size(nodes)))
@@ -162,6 +162,32 @@ contains
                 do j = 1, nkids(u)
                     if (nodes(kid(u, j))%kind == N_FUNCTION) call type_unit_body(kid(u, j), kid(u, j))
                 end do
+                ! A submodule's USE of a module that comes after the module:
+                ! merged, it would make a cycle, so both are copied as written.
+                do j = 1, nkids(u)
+                    if (nodes(kid(u, j))%kind /= N_FUNCTION) cycle
+                    if (iand(nodes(kid(u, j))%ival, int(FN_FROMSUB, i8)) == 0) cycle
+                    do k = 1, nkids(kid(u, j))
+                        c = kid(kid(u, j), k)
+                        if (nodes(c)%kind /= N_USE .or. nodes(c)%c /= 1) cycle
+                        if (.not. later_module(nodes(c)%name, i)) cycle
+                        if (.not. unit_ok(u)) cycle
+                        unit_ok(u) = .false.
+                        whys(u)%s = 'a submodule uses module "'//nodes(c)%name//'", which comes after it'
+                        unit_why_node(u) = c
+                    end do
+                end do
+                ! A procedure from a submodule that cannot be translated: the
+                ! module and its submodules are copied as written (its text,
+                ! MODULE PROCEDURE f, is only valid in its submodule).
+                do j = 1, nkids(u)
+                    if (nodes(kid(u, j))%kind /= N_FUNCTION) cycle
+                    if (iand(nodes(kid(u, j))%ival, int(FN_FROMSUB, i8)) == 0) cycle
+                    if (unit_ok(kid(u, j)) .or. .not. unit_ok(u)) cycle
+                    unit_ok(u) = .false.
+                    whys(u)%s = 'procedure "'//nodes(kid(u, j))%name//'" of a submodule: '//whys(kid(u, j))%s
+                    unit_why_node(u) = unit_why_node(kid(u, j))
+                end do
             case (N_FUNCTION)
                 call type_unit_body(u, u)
             case (N_PROGRAM)
@@ -178,6 +204,17 @@ contains
             end select
         end do
         deallocate (labels)
+    contains
+        ! Whether module name is defined after unit number i of the file.
+        logical function later_module(name, i) result(yes)
+            character(*), intent(in) :: name
+            integer, intent(in) :: i
+            integer :: q
+            yes = .false.
+            do q = i + 1, nkids(root)
+                if (nodes(kid(root, q))%kind == N_MODULE .and. nodes(kid(root, q))%name == name) yes = .true.
+            end do
+        end function later_module
     end subroutine type_file
 
     function type_name_of(t) result(s)
@@ -427,6 +464,9 @@ contains
             st = kid(u, j)
             select case (nodes(st)%kind)
             case (N_USE)
+                ! (A submodule's USE of a module set up later: when the
+                ! procedure's body is typed, see type_unit_body.)
+                if (nodes(st)%c == 1 .and. find_in(nodes(st)%name, 1) == 0) cycle
                 call use_module(st, s)
             case (N_DECL)
                 call declare(st, s)
@@ -899,6 +939,12 @@ contains
         save_scope = cur_scope
         cur_scope = proc_scope(u)
         if (u == top) nlabels = 0
+        do j = 1, nkids(u)
+            c = kid(u, j)
+            if (nodes(c)%kind /= N_USE .or. nodes(c)%c /= 1) cycle
+            if (find_in(nodes(c)%name, cur_scope) /= 0) cycle
+            call use_module(c, cur_scope)
+        end do
         do j = 1, nkids(u)
             c = kid(u, j)
             if (nodes(c)%kind == N_CONTAINS) then

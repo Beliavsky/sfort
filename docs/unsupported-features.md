@@ -89,12 +89,6 @@ supported); the notes say what is missing.
 | ENTRY statements | F77 or earlier | ❌ |  |
 | Statement functions | F77 or earlier | ❌ |  |
 
-## Modules
-
-| Feature | Introduced | Status | Notes |
-|---|---|---|---|
-| Submodules | F2008 | ❌ |  |
-
 ## Input and output
 
 | Feature | Introduced | Status | Notes |

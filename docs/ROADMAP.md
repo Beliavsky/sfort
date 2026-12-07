@@ -224,6 +224,10 @@ To do:
   their public interfaces from source and generating wrappers for the
   procedures whose arguments can be passed.
 
+## Done recently
+
+- Submodules (F2008), merged into their modules by the parser.
+
 ## Compiler backends (started)
 
 - Done: a Fortran backend (`--emit-fortran`, `--compile`). A typing pass

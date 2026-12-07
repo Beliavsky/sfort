@@ -710,6 +710,14 @@ variable, and only in otherwise. A procedure that is not `pure` (or `elemental`)
 print, stop, call `random_number` and call other impure procedures; a pure
 one may not.
 
+Submodules (F2008) implement procedures that a module declares by
+interface bodies with the MODULE prefix: `module procedure f ... end
+procedure` (with the interface of the declaration) or a full `module
+function f(x)`. Submodules may be nested (`submodule (m:parent) child`),
+in other files, after the main program, and may use modules that use their
+ancestor, which is what they are for. sfort merges each submodule into its
+module, its declarations and other procedures staying PRIVATE.
+
 - External procedures are called by name from any program unit, as with an
   implicit interface; they may USE modules, and module procedures may call
   them. As in Fortran, a calling scope must give an external function's type

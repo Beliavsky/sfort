@@ -49,6 +49,11 @@ module sf_ast
                                   DECL_KIND = 2097152, DECL_LEN = 4194304
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
+    ! A separate module procedure (F2008): an interface body or definition
+    ! with the MODULE prefix; MODULE PROCEDURE name ... END PROCEDURE, whose
+    ! interface is that of its interface body; a procedure merged into its
+    ! module from a submodule (see merge_submodules in sf_parser).
+    integer, parameter, public :: FN_MODULE = 16, FN_MODPROC = 32, FN_FROMSUB = 64
     ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
     integer, parameter, public :: IMPLICIT_NONE_TYPE = 1, IMPLICIT_NONE_EXTERNAL = 2
 
@@ -137,12 +142,20 @@ module sf_ast
     !           unit given by position becoming UNIT=.
     !   N_WHERE: kids = N_ARM (a = mask, 0 for a plain ELSEWHERE; kids = statements).
     !   N_FILE: kids = N_MODULE units, then the N_PROGRAM.
-    !   N_MODULE: name, kids = specification statements, then N_FUNCTION units.
+    !   N_MODULE: name, kids = specification statements, then N_FUNCTION units;
+    !           d = N_ARGLIST of the submodules merged into it, or 0. A
+    !           submodule, as parsed (op = 1): a = N_NAME of its ancestor
+    !           module, b = N_NAME of its parent submodule or 0. The parser
+    !           merges each submodule into its module (merge_submodules), so
+    !           later stages see only modules.
     !   N_FUNCTION: a function, or a subroutine when op = 1. name, ival = FN_ bits,
     !           a = N_ARGLIST (kids = N_NAME dummies),
     !           b = N_NAME result or 0, c = prefix base type or 0, d = prefix kind
     !           expression or 0 (for TYPE(t) and CHARACTER, an N_NAME with name =
     !           t, a = kind, b = length, ival = length flags), kids = statements.
+    !   N_USE: c = 1 for a submodule's USE copied into one of its procedures
+    !           (which the procedure's signature may not need: the module may
+    !           use the procedure's own module, and come later).
     !   N_USE: name = module, ival = 1 for ONLY, op = 1 for INTRINSIC, kids = N_NAME
     !           (name = local name, a = N_NAME of the module's name for a rename, or 0).
     !   N_PROGRAM: name, kids = statements.
