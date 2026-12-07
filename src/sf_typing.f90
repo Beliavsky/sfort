@@ -1904,6 +1904,17 @@ contains
         case ('is_contiguous')
             t%ty = TT_LOGICAL
             t%kind = 4
+        case ('transfer')
+            ! MOLD's type; a scalar for a scalar MOLD without SIZE.
+            dm = arg(e, 2, 'mold')
+            if (dm /= 0) t = ann_of(dm)
+            t%ord = 0
+            t%rank = 0
+            if (dm /= 0) then
+                if (ann(dm)%rank > 0) t%rank = 1
+            end if
+            if (arg(e, 3, 'size') /= 0) t%rank = 1
+            if (t%ty == TT_DERIVED) call fail(e, 'TRANSFER of derived types is not translated yet')
         case ('next', 'previous')
             t = t1
             t%ord = 0
@@ -2065,7 +2076,7 @@ contains
               'size', 'lbound', 'ubound', 'shape', 'pack', 'spread', 'transpose', 'cshift', 'eoshift', 'norm2', &
               'parity', 'iall', 'iany', 'iparity', 'allocated')
             kw = 'array'
-        case ('reshape')
+        case ('reshape', 'transfer')
             kw = 'source'
         case ('matmul', 'dot_product')
             kw = 'matrix_a'

@@ -123,6 +123,10 @@ module sf_bytecode
         OP_BOX_BIND = 275, OP_BOX_UNBIND = 276, OP_BOX_COPY = 277, OP_BOX_CLEAR = 278, &
         ! the rank of array a at run time (of an assumed-rank dummy, its actual's)
         OP_RANK = 279, &
+        ! TRANSFER: the bytes of array a as rank-1 array d (its type), of SIZE
+        ! ib(b) elements (b = 0: as many as a's bytes fill, or 1 when c = 1);
+        ! k = slot of the element length of a CHARACTER result
+        OP_TRANSFER = 280, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

@@ -45,6 +45,13 @@ contains
             if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
             v = temp(TY_L)
             pc = emit(OP_ALLOCATED, v%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        case ('transfer')
+            ! (A scalar MOLD and no SIZE: the one element.)
+            x = transfer_array(n, actual, .true.)
+            call locate(n)
+            one = constant_int(0_i8, TY_I8)
+            v = temp(x%ty)
+            pc = emit(OP_ALOAD, v%slot, x%slot, one%slot, 0, 0, at_line, at_col)
         case ('sum', 'product', 'maxval', 'minval')
             if (actual(2) /= 0) call check_dim_one(actual(2))
             v = gen_reduction(name, actual(1), actual(3))
@@ -774,6 +781,8 @@ contains
             t = new_temp_array(2, src%ty)
             pc = emit(OP_TRANSPOSE, t, src%slot, 0, 0, 0, at_line, at_col)
             av = val_t(t, src%ty)
+        case ('transfer')
+            av = transfer_array(n, actual, .false.)
         case ('reshape')
             if (actual(3) /= 0 .or. actual(4) /= 0) call error('the PAD and ORDER arguments of RESHAPE are not supported yet')
             if (rank_of(actual(1)) == 0) call error('the SOURCE argument of RESHAPE must be an array')
@@ -789,6 +798,43 @@ contains
             call error('internal error: '//upper(name)//' has a scalar result')
         end select
     end function gen_array_intrinsic_array
+
+    ! TRANSFER(SOURCE, MOLD [, SIZE]): the bytes of SOURCE (a scalar is
+    ! passed as an array of rank 0) as a rank-1 array of MOLD's type: SIZE
+    ! elements, one (one = .true.: a scalar MOLD without SIZE), or as many as
+    ! the bytes fill. Only MOLD's type is used (its length for CHARACTER).
+    module recursive function transfer_array(n, actual, one) result(av)
+        integer, intent(in) :: n, actual(:)
+        logical, intent(in) :: one
+        type(val_t) :: av
+        type(val_t) :: src, sz, ln
+        integer :: mty, t, pc, sdt, lenode, szslot, lnslot
+        if (is_struct(actual(1), sdt) .or. is_struct(actual(2), sdt)) &
+            call error_at(n, 'TRANSFER of derived types is not supported yet')
+        mty = value_type(actual(2))
+        src = assumed_rank_actual(actual(1))
+        szslot = 0
+        if (actual(3) /= 0) then
+            if (rank_of(actual(3)) > 0) call error_at(actual(3), 'the SIZE argument of TRANSFER must be a scalar')
+            sz = gen_expr(actual(3))
+            if (.not. is_int(sz%ty)) call error_at(actual(3), 'the SIZE argument of TRANSFER must be INTEGER')
+            szslot = sz%slot
+        end if
+        lnslot = 0
+        if (mty == TY_STR) then
+            ! The length of MOLD (of its elements).
+            lenode = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(lenode)%name = 'len'
+            call add_kid(lenode, actual(2))
+            ln = gen_expr(lenode)
+            lnslot = ln%slot
+        end if
+        call locate(n)
+        t = new_temp_array(1, mty)
+        if (mty == TY_STR) prog%arrays(t)%clen = -1
+        pc = emit(OP_TRANSFER, t, src%slot, szslot, merge(1, 0, one .and. actual(3) == 0), lnslot, at_line, at_col)
+        av = val_t(t, mty)
+    end function transfer_array
 
     ! ------------------------------------------------------------ intrinsic functions
     module recursive function gen_call(n) result(v)

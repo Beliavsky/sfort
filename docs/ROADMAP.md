@@ -227,6 +227,7 @@ To do:
 ## Done recently
 
 - Submodules (F2008), merged into their modules by the parser.
+- TRANSFER (not of derived types yet).
 - Assumed-rank dummies and SELECT RANK (F2018); not yet ALLOCATABLE or
   POINTER assumed-rank dummies, or ones of derived type.
 

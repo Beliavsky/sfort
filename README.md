@@ -376,6 +376,9 @@ Limits:
   `pack` (with `vector`), `unpack`, `spread`, `cshift` and `eoshift` (with a
   scalar shift). `norm2` (with or without `dim`), computed as gfortran
   computes it, so results agree to the last bit.
+- `transfer` (with `size`), of INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER
+  values: the bytes are those gfortran's compiled code would hold, so bit
+  patterns and round trips match it. Not of derived types yet.
 - BOZ literal constants (`z'ff'`, `b'101'`, `o'17'`) as DATA values for
   INTEGER variables, as arguments of `int`, `real`, `dble` and `cmplx`,
   whose results have the constant's bits, and as arguments of `iand`, `ior`,

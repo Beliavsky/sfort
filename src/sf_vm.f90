@@ -16,7 +16,7 @@
 ! storage of its actual argument (owner = .false.); functions are pure and
 ! arguments INTENT(IN), so the actual cannot change during the call.
 module sf_vm
-    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
+    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, int8, int16, int32, int64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
     use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t
     use sf_base
@@ -481,6 +481,8 @@ contains
                 call box_clear(a)
             case (OP_RANK)
                 call seti(d, int(arrs(a)%rank, i8))
+            case (OP_TRANSFER)
+                call transfer_op(d, a, b, c, k)
             case (OP_RMODEL)
                 select case (c)
                 case (MD_EXPONENT)
@@ -3957,6 +3959,152 @@ contains
         arrs(i)%ndef = 0
         arrs(i)%clen = prog%arrays(i)%clen
     end subroutine reset_entry
+
+    ! ------------------------------------------------------------ TRANSFER
+    ! The bytes of array a (each element as stored by compiled code: of its
+    ! kind, LOGICAL as gfortran's 0 and 1, CHARACTER its characters) as the
+    ! elements of rank-1 array d, of d's type: size_slot elements, or with
+    ! one = 1 a single one, or enough to hold them all. Bytes beyond the
+    ! source's are zero.
+    subroutine transfer_op(d, a, size_slot, one, len_slot)
+        integer, intent(in) :: d, a, size_slot, one, len_slot
+        character(:), allocatable :: buf, chunk
+        integer(i8) :: i, n, nres, esz, pos
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK)
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        call require_defined(a)
+        buf = ''
+        do i = 1, arrs(a)%n
+            buf = buf//element_bytes(a, i)
+        end do
+        n = len(buf, kind=i8)
+        esz = element_size(d)
+        if (esz == 0) call fail('TRANSFER to a MOLD of zero size is not supported')
+        if (size_slot /= 0) then
+            nres = geti(size_slot)
+            if (nres < 0) call fail('the SIZE argument of TRANSFER is negative')
+        else if (one == 1) then
+            nres = 1
+        else
+            nres = (n + esz - 1)/esz
+        end if
+        buf = buf//repeat(achar(0), int(max(nres*esz - n, 0_i8)))
+        lo = 1
+        ext = 0
+        ext(1) = nres
+        if (arrs(d)%bank == BANK_CHAR) arrs(d)%clen = int(esz)
+        call arr_allocate(d, lo, ext, .false.)
+        pos = 1
+        do i = 1, nres
+            chunk = buf(pos:pos + esz - 1)
+            pos = pos + esz
+            call store_bytes(d, i, chunk)
+        end do
+    contains
+        integer(i8) function element_size(x) result(sz)
+            integer, intent(in) :: x
+            select case (arrs(x)%bank)
+            case (BANK_CHAR)
+                sz = geti(len_slot)
+            case (BANK_COMPLEX)
+                sz = 2*arrs(x)%kind
+            case default
+                sz = arrs(x)%kind
+            end select
+        end function element_size
+
+        function element_bytes(x, j) result(b)
+            integer, intent(in) :: x
+            integer(i8), intent(in) :: j
+            character(:), allocatable :: b
+            character(len=1) :: m(1)
+            select case (arrs(x)%bank)
+            case (BANK_INT)
+                select case (arrs(x)%kind)
+                case (1); b = bytes_of(transfer(int(arrs(x)%iv(j), int8), m))
+                case (2); b = bytes_of(transfer(int(arrs(x)%iv(j), int16), m))
+                case (4); b = bytes_of(transfer(int(arrs(x)%iv(j), int32), m))
+                case default; b = bytes_of(transfer(arrs(x)%iv(j), m))
+                end select
+            case (BANK_REAL)
+                if (arrs(x)%kind == 4) then
+                    b = bytes_of(transfer(real(arrs(x)%rv(j), sp), m))
+                else
+                    b = bytes_of(transfer(arrs(x)%rv(j), m))
+                end if
+            case (BANK_COMPLEX)
+                if (arrs(x)%kind == 4) then
+                    b = bytes_of(transfer(cmplx(arrs(x)%zv(j), kind=sp), m))
+                else
+                    b = bytes_of(transfer(arrs(x)%zv(j), m))
+                end if
+            case (BANK_CHAR)
+                b = arrs(x)%sv(j)%s
+            case default
+                select case (arrs(x)%kind)
+                case (1); b = bytes_of(transfer(merge(1_int8, 0_int8, arrs(x)%lv(j)), m))
+                case (2); b = bytes_of(transfer(merge(1_int16, 0_int16, arrs(x)%lv(j)), m))
+                case (8); b = bytes_of(transfer(merge(1_int64, 0_int64, arrs(x)%lv(j)), m))
+                case default; b = bytes_of(transfer(merge(1_int32, 0_int32, arrs(x)%lv(j)), m))
+                end select
+            end select
+        end function element_bytes
+
+        function bytes_of(c) result(b)
+            character(len=1), intent(in) :: c(:)
+            character(:), allocatable :: b
+            integer :: q
+            allocate (character(size(c)) :: b)
+            do q = 1, size(c)
+                b(q:q) = c(q)
+            end do
+        end function bytes_of
+
+        subroutine store_bytes(x, j, c)
+            integer, intent(in) :: x
+            integer(i8), intent(in) :: j
+            character(*), intent(in) :: c
+            integer(int8) :: i1
+            integer(int16) :: i2
+            integer(int32) :: i4
+            integer(int64) :: i8v
+            real(sp) :: r4
+            real(dp) :: r8
+            complex(sp) :: z4
+            complex(dp) :: z8
+            select case (arrs(x)%bank)
+            case (BANK_INT)
+                select case (arrs(x)%kind)
+                case (1); arrs(x)%iv(j) = transfer(c, i1)
+                case (2); arrs(x)%iv(j) = transfer(c, i2)
+                case (4); arrs(x)%iv(j) = transfer(c, i4)
+                case default; arrs(x)%iv(j) = transfer(c, i8v)
+                end select
+            case (BANK_REAL)
+                if (arrs(x)%kind == 4) then
+                    arrs(x)%rv(j) = real(transfer(c, r4), dp)
+                else
+                    arrs(x)%rv(j) = transfer(c, r8)
+                end if
+            case (BANK_COMPLEX)
+                if (arrs(x)%kind == 4) then
+                    arrs(x)%zv(j) = cmplx(transfer(c, z4), kind=dp)
+                else
+                    arrs(x)%zv(j) = transfer(c, z8)
+                end if
+            case (BANK_CHAR)
+                arrs(x)%sv(j)%s = c
+            case default
+                ! (Any bits not zero are .true., as gfortran tests them.)
+                select case (arrs(x)%kind)
+                case (1); arrs(x)%lv(j) = transfer(c, i1) /= 0
+                case (2); arrs(x)%lv(j) = transfer(c, i2) /= 0
+                case (8); arrs(x)%lv(j) = transfer(c, i8v) /= 0
+                case default; arrs(x)%lv(j) = transfer(c, i4) /= 0
+                end select
+            end select
+        end subroutine store_bytes
+    end subroutine transfer_op
 
     ! Array entry d takes over entry a (storage, bounds and defined flags);
     ! a becomes empty.

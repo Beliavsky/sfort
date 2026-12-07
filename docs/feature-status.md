@@ -121,7 +121,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type | assumed_rank, select_rank, assumed_rank_subscript, assumed_rank_assign, assumed_rank_pass, assumed_rank_local |
 | Assumed-size dummies `x(*)` | F77 or earlier | ✅ | A dummy that needs more elements than the actual has is a run-time error | feature_assumed_size |
 | Array element actuals for array dummies (sequence association) | F77 or earlier | ✅ |  | external_procedures, f77_style, feature_assumed_size |
-| TRANSFER | F90 | ❌ |  | unsupported_transfer |
+| TRANSFER | F90 | 🟡 | INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER sources and molds of every kind sfort has, scalar and array, with SIZE; the bytes are those of compiled code (gfortran's layout). Not derived types | transfer, transfer_negative_size, unsupported_transfer_derived |
 | Automatic arrays `w(n)` | F90 | ✅ |  | functions_more |
 | Array constructors and implied-DO | F90 | ✅ |  | arrays_constructors |
 | Typed and empty constructors | F2003 | ✅ |  | arrays_constructors |

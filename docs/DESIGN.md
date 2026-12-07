@@ -579,6 +579,17 @@ result type from the dummy's declaration), shared by calls of the same
 form, and the tables give a stub for each procedure whose interface matches
 it; calling one that does not match is a runtime error.
 
+## TRANSFER
+
+sfort keeps values in typed banks (every INTEGER as 8 bytes, every REAL as a
+double), so TRANSFER cannot reinterpret storage; it rebuilds the bytes
+instead. `OP_TRANSFER` turns each element of the source (a scalar is passed
+as an array of rank 0) into the bytes compiled code would hold, at its
+declared kind (LOGICAL as gfortran's 0 and 1), concatenates them, and
+decodes them as the elements of a rank-1 array of MOLD's type: SIZE of them,
+or one for a scalar result, or as many as the bytes fill, zero bytes making
+up the rest. Only MOLD's type is used, and its length for CHARACTER.
+
 ## Assumed rank
 
 An assumed-rank dummy, x(..) (an N_SHAPE with ival = 1 and no dimensions),

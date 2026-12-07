@@ -47,7 +47,7 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type |
-| TRANSFER | F90 | ❌ |  |
+| TRANSFER | F90 | 🟡 | INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER sources and molds of every kind sfort has, scalar and array, with SIZE; the bytes are those of compiled code (gfortran's layout). Not derived types |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE |
 | FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side uses its target only as the element assigned, as in `x(i)%c = f(x(i)%c)`; not an assignment to a section that its right side uses, or WHERE inside |
 

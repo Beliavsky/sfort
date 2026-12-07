@@ -2478,6 +2478,12 @@ module sf_compiler
             integer, intent(in) :: s
         end subroutine gen_allocate
 
+        module recursive function transfer_array(n, actual, one) result(av)
+            integer, intent(in) :: n, actual(:)
+            logical, intent(in) :: one
+            type(val_t) :: av
+        end function transfer_array
+
         module recursive function gen_array_intrinsic_scalar(n) result(v)
             integer, intent(in) :: n
             type(val_t) :: v
