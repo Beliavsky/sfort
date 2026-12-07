@@ -228,6 +228,7 @@ To do:
 
 - Submodules (F2008), merged into their modules by the parser.
 - TRANSFER (not of derived types yet).
+- Conditional expressions and arguments (F2023).
 - Assumed-rank dummies and SELECT RANK (F2018); not yet ALLOCATABLE or
   POINTER assumed-rank dummies, or ones of derived type.
 

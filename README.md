@@ -713,6 +713,15 @@ variable, and only in otherwise. A procedure that is not `pure` (or `elemental`)
 print, stop, call `random_number` and call other impure procedures; a pure
 one may not.
 
+Conditional expressions (F2023), `(x > 0 ? x : 0.0)` and nested ones,
+evaluate only the chosen alternative; the alternatives may be arrays (of
+different shapes) and CHARACTER values of different lengths. As actual
+arguments of a CALL, a conditional argument may choose between variables (for
+INTENT(OUT) or INTENT(INOUT) dummies) or give `.nil.` to leave an OPTIONAL
+argument out: `call bump((a < 0 ? x : y), (a < 0 ? 5.0 : .nil.))`. gfortran
+17 supports only the scalar expressions, and crashes on some of those;
+`sfort --compile` writes them all as IF constructs.
+
 Assumed-rank dummy arguments (F2018), `real, intent(in) :: x(..)`, take
 scalars and arrays of any rank. They can be asked their RANK, SIZE, SHAPE and
 bounds, passed on to other assumed-rank dummies, and used through SELECT

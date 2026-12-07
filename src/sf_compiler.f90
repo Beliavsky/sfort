@@ -1949,6 +1949,20 @@ module sf_compiler
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
 
+        module recursive function gen_conditional(n) result(v)
+            integer, intent(in) :: n
+            type(val_t) :: v
+        end function gen_conditional
+
+        module recursive function gen_conditional_array(n) result(av)
+            integer, intent(in) :: n
+            type(val_t) :: av
+        end function gen_conditional_array
+
+        module recursive logical function lower_conditional_call(s) result(done)
+            integer, intent(in) :: s
+        end function lower_conditional_call
+
         module recursive function assumed_rank_actual(k) result(v)
             integer, intent(in) :: k
             type(val_t) :: v

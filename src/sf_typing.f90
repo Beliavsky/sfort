@@ -107,6 +107,12 @@ module sf_typing
     integer, allocatable :: uscope(:)
     ! The unit whose status failures change, and the scope being typed.
     integer :: cur_top = 0, cur_scope = 0
+    ! While the expressions of an assignment, CALL or PRINT are typed: a
+    ! conditional expression with array alternatives can be computed before
+    ! the statement (see sf_emit_fortran), not elsewhere.
+    logical :: hoist_ok = .false.
+    ! Inside WHERE or FORALL, whose bodies hold only assignments: no.
+    integer :: no_hoist = 0
     ! Labels of the unit being checked (a repeated one cannot be re-emitted
     ! from nested DO loops that shared it).
     integer, allocatable :: labels(:)
@@ -1009,15 +1015,19 @@ contains
             if (nodes(st)%b /= 0) call type_shape(nodes(st)%b)
             if (nodes(st)%c /= 0) t = type_expr(nodes(st)%c)
         case (N_ASSIGN)
+            hoist_ok = no_hoist == 0
             t = type_expr(nodes(st)%a)
             t = type_expr(nodes(st)%b)
+            hoist_ok = .false.
             call constructor_moves(st)
         case (N_IF, N_WHERE)
+            if (nodes(st)%kind == N_WHERE) no_hoist = no_hoist + 1
             do j = 1, nkids(st)
                 arm = kid(st, j)
                 if (nodes(arm)%a /= 0) t = type_expr(nodes(arm)%a)
                 call type_block(arm)
             end do
+            if (nodes(st)%kind == N_WHERE) no_hoist = no_hoist - 1
         case (N_DO)
             t = type_expr(nodes(st)%a)
             t = type_expr(nodes(st)%b)
@@ -1040,9 +1050,11 @@ contains
             if (nodes(st)%d /= 0) t = type_expr(nodes(st)%d)
             if (nodes(st)%op /= 0) t = type_expr(nodes(st)%op)
             if (nodes(st)%kind == N_READ .and. nodes(st)%ival /= 0) t = type_expr(int(nodes(st)%ival))
+            hoist_ok = nodes(st)%kind == N_PRINT
             do j = 1, nkids(st)
                 t = type_expr(kid(st, j))
             end do
+            hoist_ok = .false.
         case (N_CALL_STMT)
             if (nodes(st)%a /= 0) then
                 call fail(st, 'calls of type-bound procedures are not translated yet')
@@ -1055,9 +1067,12 @@ contains
             else if (.not. intrinsic_subroutine(nodes(st)%name)) then
                 call fail(st, 'subroutine "'//nodes(st)%name//'" is not known here')
             end if
+            hoist_ok = .true.
             do j = 1, nkids(st)
                 t = type_expr(kid(st, j))
+                call check_nil_arg(st, j)
             end do
+            hoist_ok = .false.
         case (N_SELECT)
             t = type_expr(nodes(st)%a)
             enum_sel = enum_count(t) > 0
@@ -1117,7 +1132,9 @@ contains
         case (N_BLOCK)
             call type_construct_block(st)
         case (N_DO_CONCURRENT, N_FORALL)
+            if (nodes(st)%kind == N_FORALL) no_hoist = no_hoist + 1
             call type_concurrent(st)
+            if (nodes(st)%kind == N_FORALL) no_hoist = no_hoist - 1
         case default
             call fail(st, construct_name(nodes(st)%kind)//' is not translated yet')
         end select
@@ -1297,6 +1314,27 @@ contains
         end do
     end function refers_to
 
+    ! A conditional argument with .NIL. leaves its argument out: a positional
+    ! one followed by other positional arguments would need their keywords.
+    subroutine check_nil_arg(st, j)
+        integer, intent(in) :: st, j
+        integer :: a, q, x
+        logical :: nil
+        a = kid(st, j)
+        if (nodes(a)%kind == N_KWARG) return
+        if (nodes(a)%kind /= N_COND) return
+        nil = .false.
+        do q = 2, nkids(a) + 1, 2
+            x = kid(a, min(q, nkids(a)))
+            if (nodes(x)%kind == N_NAME .and. nodes(x)%name == '$nil') nil = .true.
+        end do
+        if (.not. nil) return
+        do q = j + 1, nkids(st)
+            if (nodes(kid(st, q))%kind /= N_KWARG) &
+                call fail(a, '.NIL. before other positional arguments is not translated yet')
+        end do
+    end subroutine check_nil_arg
+
     recursive subroutine type_block(b)
         integer, intent(in) :: b
         integer :: j
@@ -1410,7 +1448,10 @@ contains
             if (tb%ty == TT_REAL) t%kind = max(t%kind, tb%kind)
         case (N_NAME)
             id = lookup(nodes(e)%name, cur_scope)
-            if (id == 0) then
+            if (nodes(e)%name == '$nil') then
+                ! (.NIL., in a conditional argument: no value.)
+                continue
+            else if (id == 0) then
                 call fail(e, '"'//nodes(e)%name//'" is not known here')
             else if (syms(id)%what == W_VAR .or. syms(id)%what == W_PARAM) then
                 t = syms(id)%t
@@ -1502,6 +1543,19 @@ contains
             t%rank = 0
         case (N_COMPONENT)
             t = type_component(e)
+        case (N_COND)
+            ! (c ? a : b): the alternatives' type; one with arrays is computed
+            ! before its statement, which must allow that.
+            do j = 1, nkids(e)
+                ta = type_expr(kid(e, j))
+                if (mod(j, 2) == 0 .or. j == nkids(e)) then
+                    if (nodes(kid(e, j))%kind == N_NAME .and. nodes(kid(e, j))%name == '$nil') cycle
+                    if (t%ty == TT_NONE) t = ta
+                end if
+            end do
+            if (t%ty == TT_DERIVED) call fail(e, 'conditional expressions of derived type are not translated yet')
+            if (t%rank > 0 .and. .not. hoist_ok) &
+                call fail(e, 'a conditional expression of arrays here is not translated yet')
         case default
             call fail(e, 'this expression is not translated yet')
         end select

@@ -3615,7 +3615,7 @@ contains
         if (len(t) < 3) return
         if (t(1:1) /= '.' .or. t(len(t):len(t)) /= '.') return
         select case (t)
-        case ('.and.', '.or.', '.not.', '.eqv.', '.neqv.')
+        case ('.and.', '.or.', '.not.', '.eqv.', '.neqv.', '.nil.')
             return
         end select
         is_defined_op = .true.
@@ -3793,6 +3793,13 @@ contains
         integer :: k_operand
         integer :: save_p, re, im
         l = cur_line(); c = cur_col()
+        if (is_op(0, '.nil.')) then
+            ! .NIL. (F2023): an absent argument, in a conditional argument.
+            e = new_node(N_NAME, l, c)
+            nodes(e)%name = '$nil'
+            p = p + 1
+            return
+        end if
         if (is_defined_op(0)) then
             ! A defined unary operator has the highest precedence.
             e = new_node(N_UNARY, cur_line(), cur_col())
@@ -3879,6 +3886,11 @@ contains
             else if (is_op(0, '(')) then
                 p = p + 1
                 e = parse_expr()
+                if (is_op(0, '?')) then
+                    ! A conditional expression (F2023): (c ? e : c ? e : e).
+                    e = parse_conditional(e, l, c)
+                    return
+                end if
                 if (is_op(0, ',')) then
                     ! (re, im) is a COMPLEX literal; otherwise an implied DO.
                     save_p = p
@@ -3942,6 +3954,25 @@ contains
             j = j + 1
         end do
     end function substring_ahead
+
+    ! The rest of a conditional expression, after "(" and its first condition
+    ! cond: "? e1 [: c2 ? e2] ... : e )".
+    recursive integer function parse_conditional(cond, l, c) result(e)
+        integer, intent(in) :: cond, l, c
+        integer :: x
+        e = new_node(N_COND, l, c)
+        call add_kid(e, cond)
+        do
+            call expect_op('?')
+            x = parse_expr()
+            call add_kid(e, x)
+            call expect_op(':')
+            x = parse_expr()
+            call add_kid(e, x)
+            if (.not. is_op(0, '?')) exit
+        end do
+        call expect_op(')')
+    end function parse_conditional
 
     ! Component selectors after a designator: %name or %name(subscripts),
     ! any number of times; e becomes the last N_COMPONENT.

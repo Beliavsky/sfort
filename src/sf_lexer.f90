@@ -342,7 +342,7 @@ contains
                 end if
                 if (c == '#' .and. col == 1) call die(line, col, 'preprocessor lines, such as #ifdef, '// &
                                                       'are not supported', EXIT_SOURCE_ERROR)
-                if (index('+-*/()=,<>:%[]', c) == 0) &
+                if (index('+-*/()=,<>:%[]?', c) == 0) &
                     call die(line, col, 'unexpected character "'//c//'"', EXIT_SOURCE_ERROR)
                 call push(tl, T_OP, c, line, col)
                 i = i + 1

@@ -1183,7 +1183,11 @@ contains
         case (N_STR)
             v%ty = TY_STR
             v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
+        case (N_COND)
+            v = gen_conditional(n)
         case (N_NAME)
+            if (nodes(n)%name == '$nil') call error_at(n, '.NIL. can only be an alternative of a conditional '// &
+                                                       'argument in a CALL statement')
             id = lookup(nodes(n)%name)
             if (id > 0) then
                 if (syms(id)%enum > 0) call error('"'//syms(id)%name//'" is an enumeration type, not a value')

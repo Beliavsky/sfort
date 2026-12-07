@@ -161,6 +161,18 @@ contains
             r = conform_rank(rank_of(nodes(n)%a), rank_of(nodes(n)%b), n)
         case (N_ARRAY_CONS)
             r = 1
+        case (N_COND)
+            ! (Every alternative has the same rank; .NIL. has none.)
+            r = 0
+            do i = 2, nkids(n), 2
+                if (nodes(kid(n, i))%kind == N_NAME .and. nodes(kid(n, i))%name == '$nil') cycle
+                r = rank_of(kid(n, i))
+                exit
+            end do
+            k = kid(n, nkids(n))
+            if (nodes(k)%kind /= N_NAME .or. nodes(k)%name /= '$nil') then
+                if (r == 0 .and. i > nkids(n)) r = rank_of(k)
+            end if
         case (N_SUBSTR)
             r = rank_of(nodes(n)%a)
         case (N_COMPONENT)
@@ -298,7 +310,7 @@ contains
     module logical function is_leaf(n)
         integer, intent(in) :: n
         select case (nodes(n)%kind)
-        case (N_NAME, N_ARRAY_CONS)
+        case (N_NAME, N_ARRAY_CONS, N_COND)
             is_leaf = .true.
         case (N_CALL)
             if (lookup(nodes(n)%name) > 0) then
@@ -524,6 +536,8 @@ contains
             av = val_t(syms(id)%arr, syms(id)%ty)
         case (N_ARRAY_CONS)
             av = gen_constructor(n)
+        case (N_COND)
+            av = gen_conditional_array(n)
         case default
             id = lookup(nodes(n)%name)
             if (id > 0) then

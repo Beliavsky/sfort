@@ -579,6 +579,22 @@ result type from the dummy's declaration), shared by calls of the same
 form, and the tables give a stub for each procedure whose interface matches
 it; calling one that does not match is a runtime error.
 
+## Conditional expressions
+
+(c1 ? e1 : c2 ? e2 : e) is an N_COND node (kids: c1, e1, c2, e2, ..., e).
+A scalar one is a chain of conditional jumps, each alternative moved into
+one temporary (`gen_conditional`); one of arrays is a leaf of the element
+loop machinery (`is_leaf`), computed whole by assigning the chosen
+alternative to a hidden ALLOCATABLE array, since alternatives may differ in
+shape (`gen_conditional_array`). A CALL whose conditional argument chooses
+between variables, or gives .NIL., becomes an IF construct with a call for
+each alternative (`lower_conditional_call`), so a variable is passed as such
+and .NIL. leaves its argument out (positional arguments after it then go by
+keyword). The Fortran backend does the same, and also computes each
+conditional expression of an assignment, CALL or PRINT before its statement
+into a temporary, since gfortran 17 lacks those of arrays and miscompiles
+some others.
+
 ## TRANSFER
 
 sfort keeps values in typed banks (every INTEGER as 8 bytes, every REAL as a

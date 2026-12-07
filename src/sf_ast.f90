@@ -10,7 +10,7 @@ module sf_ast
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
                                   N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
                                   N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13, &
-                                  N_SUBSTR = 14, N_COMPONENT = 15, N_BOZ = 16
+                                  N_SUBSTR = 14, N_COMPONENT = 15, N_BOZ = 16, N_COND = 17
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
@@ -132,6 +132,9 @@ module sf_ast
     !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
     !           entities, none for the module's default.
     !   N_SELECT: name = construct name, a = selector expression, kids = N_CASE.
+    !   N_COND: a conditional expression (F2023), (c1 ? e1 : c2 ? e2 : e):
+    !           kids = c1, e1, c2, e2, ..., e (an odd number). As an actual
+    !           argument a consequent may be N_NAME "$nil" (.NIL.: absent).
     !   N_SELECT_RANK: name = construct name, a = selector (an assumed-rank
     !           array), c = N_NAME of the associate name or 0, kids = N_CASE
     !           (ival = 1 for RANK DEFAULT, op = 1 for RANK (*), else a = the

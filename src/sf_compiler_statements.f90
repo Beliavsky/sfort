@@ -650,6 +650,9 @@ contains
             if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
             call gen_stop(s)
         case (N_CALL_STMT)
+            ! Conditional arguments (F2023) that are variables or .NIL.: a
+            ! call for each alternative.
+            if (lower_conditional_call(s)) return
             id = lookup(nodes(s)%name)
             if (id > 0) then
                 if (syms(id)%proc == 0) call error('"'//nodes(s)%name//'" is not a subroutine')
@@ -719,6 +722,207 @@ contains
     ! that type, else CLASS IS for the most extended type it extends, else
     ! CLASS DEFAULT. In the block the associate name (or the selector's
     ! name) is the object, with the guard's type.
+    ! ------------------------------------------------------------ conditional expressions
+    ! (c1 ? e1 : c2 ? e2 : ... : e), a scalar: the conditions in turn until
+    ! one is true, then only its alternative is evaluated (or the last). The
+    ! alternatives must have the same type and kind (CHARACTER lengths may
+    ! differ: the result has the chosen one's).
+    module recursive function gen_conditional(n) result(v)
+        integer, intent(in) :: n
+        type(val_t) :: v
+        type(val_t) :: c, x
+        integer :: i, pc, jf, nend, sdt
+        integer, allocatable :: ends(:)
+        logical :: first
+        allocate (ends(nkids(n)))
+        nend = 0
+        first = .true.
+        do i = 1, nkids(n), 2
+            if (is_struct(kid(n, min(i + 1, nkids(n))), sdt)) &
+                call error_at(n, 'conditional expressions of derived type are not supported yet')
+            if (i == nkids(n)) then
+                x = gen_expr(kid(n, i))
+                call take(x, kid(n, i))
+                exit
+            end if
+            c = gen_expr(kid(n, i))
+            call locate(kid(n, i))
+            if (c%ty /= TY_L .or. rank_of(kid(n, i)) > 0) &
+                call error('the condition of a conditional expression must be a scalar LOGICAL')
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            x = gen_expr(kid(n, i + 1))
+            call take(x, kid(n, i + 1))
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+        end do
+        do i = 1, nend
+            call patch_target(ends(i), prog%nc + 1)
+        end do
+    contains
+        subroutine take(val, at)
+            type(val_t), intent(in) :: val
+            integer, intent(in) :: at
+            if (first) then
+                v = temp(val%ty)
+                first = .false.
+            else if (val%ty /= v%ty) then
+                call error_at(at, 'the alternatives of a conditional expression must have the same type and '// &
+                              'kind, not '//type_name(v%ty)//' and '//type_name(val%ty))
+            end if
+            call locate(at)
+            pc = emit(mov_op(v%ty), v%slot, val%slot, 0, 0, 0, at_line, at_col)
+        end subroutine take
+    end function gen_conditional
+
+    ! An array-valued conditional expression: the chosen alternative assigned
+    ! to a hidden ALLOCATABLE array (the alternatives may differ in shape).
+    module recursive function gen_conditional_array(n) result(av)
+        integer, intent(in) :: n
+        type(val_t) :: av
+        type(val_t) :: c
+        integer :: i, pc, jf, nend, r, ty, arr, id
+        integer, allocatable :: ends(:)
+        r = rank_of(n)
+        ty = value_type(kid(n, 2))
+        arr = new_array('', r)
+        call set_array_type(arr, ty)
+        if (ty == TY_STR) prog%arrays(arr)%clen = -1
+        prog%arrays(arr)%is_allocatable = .true.
+        nhidden = nhidden + 1
+        id = add_symbol('$cond'//int_str(int(nhidden, i8)), ty, 0, .false.)
+        syms(id)%rank = r
+        syms(id)%arr = arr
+        syms(id)%is_alloc = .true.
+        call locate(n)
+        pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+        allocate (ends(nkids(n)))
+        nend = 0
+        do i = 1, nkids(n), 2
+            if (i == nkids(n)) then
+                call take(kid(n, i))
+                exit
+            end if
+            c = gen_expr(kid(n, i))
+            call locate(kid(n, i))
+            if (c%ty /= TY_L .or. rank_of(kid(n, i)) > 0) &
+                call error('the condition of a conditional expression must be a scalar LOGICAL')
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            call take(kid(n, i + 1))
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+        end do
+        do i = 1, nend
+            call patch_target(ends(i), prog%nc + 1)
+        end do
+        av = val_t(arr, ty)
+    contains
+        recursive subroutine take(x)
+            integer, intent(in) :: x
+            if (rank_of(x) /= r) call error_at(x, 'the alternatives of a conditional expression must have the '// &
+                                               'same rank')
+            if (value_type(x) /= ty) call error_at(x, 'the alternatives of a conditional expression must have '// &
+                                                   'the same type and kind')
+            call emit_assignment(name_node_of(id), x)
+        end subroutine take
+    end function gen_conditional_array
+
+    ! CALL with a conditional argument (F2023) whose alternatives are all
+    ! variables, or include .NIL. (absent): an IF construct with the call for
+    ! each alternative, so that a variable is passed as such (it may be
+    ! defined) and .NIL. leaves its argument out. (Other conditional
+    ! arguments are values.)
+    module recursive logical function lower_conditional_call(s) result(done)
+        integer, intent(in) :: s
+        integer :: j, k, arg, ifn, arm, i, nk
+        done = .false.
+        do j = 1, nkids(s)
+            arg = kid(s, j)
+            if (nodes(arg)%kind == N_KWARG) arg = nodes(arg)%a
+            if (nodes(arg)%kind /= N_COND) cycle
+            if (.not. needs_calls(arg)) cycle
+            ! An IF construct: one arm per alternative.
+            ifn = new_node(N_IF, nodes(s)%line, nodes(s)%col)
+            nodes(ifn)%name = ''
+            nodes(ifn)%label = nodes(s)%label
+            nk = nkids(arg)
+            do i = 1, nk, 2
+                arm = new_node(N_ARM, nodes(s)%line, nodes(s)%col)
+                if (i < nk) nodes(arm)%a = kid(arg, i)
+                k = call_with(j, kid(arg, min(i + 1, nk)))
+                if (i == nk) k = call_with(j, kid(arg, i))
+                call add_kid(arm, k)
+                call add_kid(ifn, arm)
+            end do
+            call gen_stmt(ifn)
+            done = .true.
+            return
+        end do
+    contains
+        logical function needs_calls(c) result(yes)
+            integer, intent(in) :: c
+            integer :: q, x
+            logical :: all_vars
+            yes = .false.
+            all_vars = .true.
+            do q = 2, nkids(c) + 1, 2
+                x = kid(c, min(q, nkids(c)))
+                if (nodes(x)%kind == N_NAME .and. nodes(x)%name == '$nil') then
+                    yes = .true.
+                else if (.not. (nodes(x)%kind == N_NAME .or. nodes(x)%kind == N_CALL .or. &
+                                nodes(x)%kind == N_COMPONENT .or. nodes(x)%kind == N_SUBSTR)) then
+                    all_vars = .false.
+                end if
+            end do
+            yes = yes .or. all_vars
+        end function needs_calls
+
+        ! A copy of the call with argument j given by v (.NIL.: left out; a
+        ! positional argument after it then needs its keyword).
+        integer function call_with(j0, v) result(c)
+            integer, intent(in) :: j0, v
+            integer :: q, a, pid, npos, id, kw
+            logical :: drop
+            c = new_node(N_CALL_STMT, nodes(s)%line, nodes(s)%col)
+            nodes(c)%name = nodes(s)%name
+            nodes(c)%a = nodes(s)%a
+            drop = nodes(v)%kind == N_NAME .and. nodes(v)%name == '$nil'
+            pid = 0
+            id = lookup(nodes(s)%name)
+            if (id > 0) pid = syms(id)%proc
+            npos = 0
+            do q = 1, nkids(s)
+                a = kid(s, q)
+                if (nodes(a)%kind /= N_KWARG) npos = npos + 1
+                if (q == j0) then
+                    if (drop) cycle
+                    if (nodes(a)%kind == N_KWARG) then
+                        kw = new_node(N_KWARG, nodes(a)%line, nodes(a)%col)
+                        nodes(kw)%name = nodes(a)%name
+                        nodes(kw)%a = v
+                        call add_kid(c, kw)
+                    else
+                        call add_kid(c, v)
+                    end if
+                    cycle
+                end if
+                if (drop .and. q > j0 .and. nodes(a)%kind /= N_KWARG) then
+                    ! (After a left-out argument: by keyword.)
+                    if (pid == 0) call error_at(a, '.NIL. before other positional arguments needs them given '// &
+                                                'by keyword here')
+                    if (npos > procs(pid)%ono) call error_at(a, 'too many arguments')
+                    kw = new_node(N_KWARG, nodes(a)%line, nodes(a)%col)
+                    nodes(kw)%name = procs(pid)%oname(npos)%s
+                    nodes(kw)%a = a
+                    call add_kid(c, kw)
+                    cycle
+                end if
+                call add_kid(c, a)
+            end do
+        end function call_with
+    end function lower_conditional_call
+
     ! ------------------------------------------------------------ assumed rank
     ! A scalar or array actual argument for an assumed-rank dummy: an array
     ! is passed as it is (a section, copied); a scalar in a temporary array

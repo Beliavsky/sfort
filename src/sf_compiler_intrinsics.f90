@@ -2226,8 +2226,9 @@ contains
             sub = kid(a, dm)
             if (nodes(sub)%kind /= N_RANGE) then
                 if (rank_of(sub) > 0) then
-                    ! A vector subscript: the value is a copy.
-                    v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.true.)
+                    ! A vector subscript: not contiguous (as gfortran answers,
+                    ! even for consecutive subscripts).
+                    v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.false.)
                     return
                 end if
                 ! A scalar subscript: one element of this dimension.

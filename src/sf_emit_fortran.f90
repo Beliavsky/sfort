@@ -71,6 +71,16 @@ module sf_emit_fortran
     !   written uses the parameterized type itself, which is then written as
     !   it was (its definition, and TYPE(t(...)) in declarations).
     logical :: lower_pdts = .false.
+    ! - A conditional expression (F2023) in an assignment, CALL or PRINT is
+    !   computed before its statement, by an IF construct, into a temporary,
+    !   sfort_c<k> (hoist_no, by node; ALLOCATABLE for arrays, which
+    !   gfortran 17 does not have, and CHARACTER), declared where the
+    !   executable part starts. Elsewhere (a condition, an initializer) it
+    !   is written as it is. A CALL with a conditional argument whose
+    !   alternatives are variables or .NIL. becomes an IF construct with a
+    !   call for each alternative, as sfort compiles it.
+    integer, allocatable :: hoist_no(:)
+    integer :: nhoist = 0
 
 contains
 
@@ -93,6 +103,10 @@ contains
         allocate (val_decl(16), val_ent(16), val_active(16))
         call find_enums(root)
         lower_pdts = all_translated(root)
+        if (allocated(hoist_no)) deallocate (hoist_no)
+        allocate (hoist_no(size(nodes)))
+        hoist_no = 0
+        nhoist = 0
         do i = 1, nenum
             call put_blank()
             call emit_enum_module(i)
@@ -342,6 +356,7 @@ contains
             c = kid(u, j)
             if (nodes(c)%kind == N_USE) cycle
             if (.not. started .and. .not. is_spec(c)) then
+                call declare_hoists(u)
                 call start_execution()
                 started = .true.
             end if
@@ -357,7 +372,10 @@ contains
                 call emit_stmt(c)
             end if
         end do
-        if (.not. started) call start_execution()
+        if (.not. started) then
+            call declare_hoists(u)
+            call start_execution()
+        end if
     end subroutine emit_body
 
     logical function is_spec(st)
@@ -432,6 +450,7 @@ contains
         case (N_TYPEDEF)
             call emit_typedef(st)
         case (N_ASSIGN)
+            call emit_hoists(st, lb)
             if (has_moves(nodes(st)%b)) then
                 call emit_moves(st, lb)
             else
@@ -491,11 +510,27 @@ contains
             if (nodes(st)%a /= 0) s = s//' '//expr_text(nodes(st)%a)
             call put(lb//s)
         case (N_PRINT)
+            call emit_hoists(st, lb)
             call put(lb//write_text(st))
         case (N_READ)
             call put(lb//read_text(st))
         case (N_CALL_STMT)
-            call put(lb//'call '//nodes(st)%name//'('//list_text(st)//')')
+            call emit_hoists(st, lb)
+            block
+                integer, allocatable :: vals(:)
+                type(str_t), allocatable :: kws(:)
+                integer :: q
+                allocate (vals(nkids(st)), kws(nkids(st)))
+                do q = 1, nkids(st)
+                    kws(q)%s = ''
+                    vals(q) = kid(st, q)
+                    if (nodes(vals(q))%kind == N_KWARG) then
+                        kws(q)%s = nodes(vals(q))%name
+                        vals(q) = nodes(vals(q))%a
+                    end if
+                end do
+                call emit_call(nodes(st)%name, kws, vals, lb)
+            end block
         case (N_SELECT)
             enum_sel = enum_count(ann(nodes(st)%a)) > 0
             if (enum_sel) then
@@ -1082,6 +1117,7 @@ contains
             s = '('//expr_text(nodes(e)%a)//', '//expr_text(nodes(e)%b)//')'
         case (N_NAME)
             s = renamed(nodes(e)%name)
+            if (nodes(e)%name == '$nil') s = '.nil.'
         case (N_UNARY)
             if (nodes(e)%ival == 1) then
                 s = '('//expr_text(nodes(e)%a)//')'
@@ -1156,6 +1192,22 @@ contains
             s = s//')'
         case (N_SUBSTR)
             s = expr_text(nodes(e)%a)//'('//expr_text(nodes(e)%b)//')'
+        case (N_COND)
+            if (e <= size(hoist_no)) then
+                if (hoist_no(e) > 0) then
+                    s = 'sfort_c'//int_str(int(hoist_no(e), i8))
+                    return
+                end if
+            end if
+            s = '('
+            do p = 1, nkids(e), 2
+                if (p == nkids(e)) then
+                    s = s//expr_text(kid(e, p))
+                else
+                    s = s//expr_text(kid(e, p))//' ? '//expr_text(kid(e, p + 1))//' : '
+                end if
+            end do
+            s = s//')'
         case (N_COMPONENT)
             if (ann(e)%inquiry) then
                 s = int_str(ann(e)%pval)
@@ -1224,6 +1276,229 @@ contains
             end if
         end do
     end function params_text
+
+    ! ------------------------------------------------------------------ conditional expressions
+    ! Whether conditional argument c needs a call for each alternative: its
+    ! alternatives are all variables, or include .NIL.
+    logical function needs_calls(c) result(yes)
+        integer, intent(in) :: c
+        integer :: q, x
+        logical :: all_vars
+        yes = .false.
+        all_vars = .true.
+        do q = 2, nkids(c) + 1, 2
+            x = kid(c, min(q, nkids(c)))
+            if (nodes(x)%kind == N_NAME .and. nodes(x)%name == '$nil') then
+                yes = .true.
+            else if (.not. (nodes(x)%kind == N_NAME .or. nodes(x)%kind == N_CALL .or. &
+                            nodes(x)%kind == N_COMPONENT .or. nodes(x)%kind == N_SUBSTR)) then
+                all_vars = .false.
+            end if
+        end do
+        yes = yes .or. all_vars
+    end function needs_calls
+
+    ! The conditional expressions of arrays in the assignments, CALLs and
+    ! PRINTs of unit u (not its internal procedures): each a temporary.
+    recursive subroutine declare_hoists(u)
+        integer, intent(in) :: u
+        integer :: j
+        do j = 1, nkids(u)
+            call scan_stmt(kid(u, j))
+        end do
+    contains
+        recursive subroutine scan_stmt(st)
+            integer, intent(in) :: st
+            integer :: q, a
+            select case (nodes(st)%kind)
+            case (N_ASSIGN)
+                call scan_expr(nodes(st)%a)
+                call scan_expr(nodes(st)%b)
+            case (N_PRINT)
+                do q = 1, nkids(st)
+                    call scan_expr(kid(st, q))
+                end do
+            case (N_CALL_STMT)
+                do q = 1, nkids(st)
+                    a = kid(st, q)
+                    if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+                    if (nodes(a)%kind == N_COND) then
+                        ! (Lowered to a call per alternative: its alternatives only.)
+                        if (needs_calls(a)) then
+                            call scan_kids(a)
+                            cycle
+                        end if
+                    end if
+                    call scan_expr(a)
+                end do
+            case (N_IF, N_WHERE, N_SELECT, N_DO, N_DO_WHILE, N_DO_FOREVER, N_BLOCK, N_DO_CONCURRENT, N_FORALL, &
+                  N_ARM, N_CASE)
+                do q = 1, nkids(st)
+                    call scan_stmt(kid(st, q))
+                end do
+            end select
+        end subroutine scan_stmt
+
+        recursive subroutine scan_kids(x)
+            integer, intent(in) :: x
+            integer :: q
+            do q = 1, nkids(x)
+                call scan_expr(kid(x, q))
+            end do
+        end subroutine scan_kids
+
+        recursive subroutine scan_expr(x)
+            integer, intent(in) :: x
+            integer :: q
+            character(:), allocatable :: shp
+            if (x == 0) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_STR, N_LOGIC, N_BOZ, N_NAME)
+                return
+            end select
+            call scan_expr(nodes(x)%a)
+            call scan_expr(nodes(x)%b)
+            if (nodes(x)%kind == N_RANGE .or. nodes(x)%kind == N_IMPLIED_DO) call scan_expr(nodes(x)%c)
+            do q = 1, nkids(x)
+                call scan_expr(kid(x, q))
+            end do
+            if (nodes(x)%kind /= N_COND) return
+            nhoist = nhoist + 1
+            hoist_no(x) = nhoist
+            if (ann(x)%rank == 0) then
+                ! (A scalar too: gfortran 17's own conditional expressions
+                ! are new, and crash on some, such as print *, (c ? -a : a).)
+                if (ann(x)%ty == TT_CHAR) then
+                    call put('character(len=:), allocatable :: sfort_c'//int_str(int(nhoist, i8)))
+                else
+                    call put(type_text(ann(x))//' :: sfort_c'//int_str(int(nhoist, i8)))
+                end if
+                return
+            end if
+            shp = repeat(':, ', ann(x)%rank)
+            shp = shp(1:len(shp) - 2)
+            call put(type_text(ann(x))//', allocatable :: sfort_c'//int_str(int(nhoist, i8))//'('//shp//')')
+        end subroutine scan_expr
+    end subroutine declare_hoists
+
+    function type_text(t) result(s)
+        type(tinfo_t), intent(in) :: t
+        character(:), allocatable :: s
+        select case (t%ty)
+        case (TT_INT); s = 'integer('//int_str(int(t%kind, i8))//')'
+        case (TT_REAL); s = 'real('//int_str(int(t%kind, i8))//')'
+        case (TT_COMPLEX); s = 'complex('//int_str(int(t%kind, i8))//')'
+        case (TT_LOGICAL); s = 'logical('//int_str(int(t%kind, i8))//')'
+        case default; s = 'character(len=:)'
+        end select
+    end function type_text
+
+    ! Before statement st: its conditional expressions of arrays, innermost
+    ! first, each into its temporary.
+    recursive subroutine emit_hoists(st, lb)
+        integer, intent(in) :: st
+        character(*), intent(in) :: lb
+        logical :: first
+        first = .true.
+        call walk(nodes(st)%a)
+        call walk(nodes(st)%b)
+        call walk_kids(st)
+    contains
+        recursive subroutine walk_kids(x)
+            integer, intent(in) :: x
+            integer :: q
+            do q = 1, nkids(x)
+                call walk(kid(x, q))
+            end do
+        end subroutine walk_kids
+
+        recursive subroutine walk(x)
+            integer, intent(in) :: x
+            integer :: q
+            character(:), allocatable :: nm
+            if (x == 0) return
+            if (nodes(st)%kind == N_PRINT .and. (x == nodes(st)%a .or. x == nodes(st)%b)) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_STR, N_LOGIC, N_BOZ, N_NAME)
+                return
+            end select
+            call walk(nodes(x)%a)
+            call walk(nodes(x)%b)
+            if (nodes(x)%kind == N_RANGE .or. nodes(x)%kind == N_IMPLIED_DO) call walk(nodes(x)%c)
+            call walk_kids(x)
+            if (nodes(x)%kind /= N_COND .or. x > size(hoist_no)) return
+            if (hoist_no(x) == 0) return
+            nm = 'sfort_c'//int_str(int(hoist_no(x), i8))
+            do q = 1, nkids(x), 2
+                if (q == nkids(x)) then
+                    call put('else')
+                else if (q == 1) then
+                    call put(label()//'if ('//expr_text(kid(x, q))//') then')
+                else
+                    call put('else if ('//expr_text(kid(x, q))//') then')
+                end if
+                depth = depth + 1
+                call put(nm//' = '//expr_text(kid(x, min(q + 1, nkids(x)))))
+                depth = depth - 1
+            end do
+            call put('end if')
+        end subroutine walk
+
+        function label() result(s)
+            character(:), allocatable :: s
+            s = ''
+            if (first) s = lb
+            first = .false.
+        end function label
+    end subroutine emit_hoists
+
+    ! CALL name(args) (keywords kws, '' for positional): a conditional
+    ! argument that needs it gives an IF construct with a call for each
+    ! alternative (.NIL.: the argument left out).
+    recursive subroutine emit_call(name, kws, vals, lb)
+        character(*), intent(in) :: name
+        type(str_t), intent(in) :: kws(:)
+        integer, intent(in) :: vals(:)
+        character(*), intent(in) :: lb
+        integer :: j, q, c, nk, x
+        character(:), allocatable :: s
+        integer, allocatable :: v2(:)
+        type(str_t), allocatable :: k2(:)
+        logical :: keep(size(vals))
+        do j = 1, size(vals)
+            c = vals(j)
+            if (nodes(c)%kind /= N_COND) cycle
+            if (.not. needs_calls(c)) cycle
+            nk = nkids(c)
+            do q = 1, nk, 2
+                if (q == nk) then
+                    call put('else')
+                else if (q == 1) then
+                    call put(lb//'if ('//expr_text(kid(c, q))//') then')
+                else
+                    call put('else if ('//expr_text(kid(c, q))//') then')
+                end if
+                x = kid(c, min(q + 1, nk))
+                keep = .true.
+                if (nodes(x)%kind == N_NAME .and. nodes(x)%name == '$nil') keep(j) = .false.
+                v2 = pack(vals, keep)
+                k2 = pack(kws, keep)
+                if (keep(j)) v2(j) = x
+                depth = depth + 1
+                call emit_call(name, k2, v2, '')
+                depth = depth - 1
+            end do
+            call put('end if')
+            return
+        end do
+        s = ''
+        do j = 1, size(vals)
+            if (j > 1) s = s//', '
+            if (len(kws(j)%s) > 0) s = s//kws(j)%s//'='
+            s = s//expr_text(vals(j))
+        end do
+        call put(lb//'call '//name//'('//s//')')
+    end subroutine emit_call
 
     ! ------------------------------------------------------------------ enumeration types
     ! The enumeration types of the translated units, each with its module's
