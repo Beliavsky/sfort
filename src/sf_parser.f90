@@ -210,6 +210,8 @@ contains
                     p = p + 1
                     call expect_op('(')
                     nodes(kexpr)%name = expect_name('a type name')
+                    if (is_op(0, '(')) call error_here('a function type with type parameters is not supported '// &
+                                                       'yet; declare the result variable instead')
                     call expect_op(')')
                 else
                     base = BASE_CHARACTER
@@ -1887,12 +1889,13 @@ contains
     end subroutine normalize_spec
 
     integer function parse_declaration() result(s)
-        integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags
+        integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs
         logical :: has_colons, is_class
         character(:), allocatable :: attr, tname
         line = cur_line()
         col = cur_col()
         kind_expr = 0
+        targs = 0
         is_class = tx(0) == 'class'
         base = 0
         if (tx(0) == 'procedure') then
@@ -1927,6 +1930,7 @@ contains
                 p = p + 1
             else
                 tname = expect_name('a type name')
+                if (is_op(0, '(')) targs = parse_type_params()
             end if
             call expect_op(')')
             p = p - 1
@@ -2011,6 +2015,11 @@ contains
                 attrs = ior(attrs, DECL_PUBLIC)
             case ('pointer')
                 attrs = ior(attrs, DECL_POINTER)
+            case ('kind')
+                ! A type parameter (in a parameterized derived type).
+                attrs = ior(attrs, DECL_KIND)
+            case ('len')
+                attrs = ior(attrs, DECL_LEN)
             case ('external')
                 attrs = ior(attrs, DECL_EXTERNAL)
             case ('nopass')
@@ -2031,6 +2040,7 @@ contains
         nodes(s)%a = kind_expr
         nodes(s)%b = dims
         nodes(s)%c = len_expr
+        nodes(s)%d = targs
         nodes(s)%ival = attrs
         if (base == BASE_DERIVED .or. base == BASE_PROCEDURE) nodes(s)%name = tname
         do
@@ -2068,6 +2078,38 @@ contains
         end do
         call expect_eos()
     end function parse_declaration
+
+    ! The type parameter values of TYPE(t(...)), after t: an N_ARGLIST of
+    ! expressions, N_KWARG for keywords, and N_RANGE for "*" (ival = 1) and
+    ! ":" (ival = 0).
+    integer function parse_type_params() result(list)
+        integer :: v, k
+        list = new_node(N_ARGLIST, cur_line(), cur_col())
+        p = p + 1
+        do
+            k = 0
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                k = new_node(N_KWARG, cur_line(), cur_col())
+                nodes(k)%name = tx(0)
+                p = p + 2
+            end if
+            if (is_op(0, '*') .or. is_op(0, ':')) then
+                v = new_node(N_RANGE, cur_line(), cur_col())
+                if (is_op(0, '*')) nodes(v)%ival = 1
+                p = p + 1
+            else
+                v = parse_expr()
+            end if
+            if (k /= 0) then
+                nodes(k)%a = v
+                v = k
+            end if
+            call add_kid(list, v)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+    end function parse_type_params
 
     ! After CHARACTER: *n, *(len), (len), (LEN=len), (len, KIND=k),
     ! (KIND=k, LEN=len); len may be * or :.
@@ -3369,7 +3411,7 @@ contains
 
     ! TYPE [, attributes] [::] name, component declarations, END TYPE [name].
     integer function parse_type_def() result(s)
-        integer :: line, col, d, stop_at
+        integer :: line, col, d, stop_at, pn
         character(:), allocatable :: tname, attr
         line = cur_line()
         col = cur_col()
@@ -3395,7 +3437,20 @@ contains
         end do
         if (is_op(0, '::')) p = p + 1
         tname = expect_name('a type name')
-        if (is_op(0, '(')) call error_here('parameterized derived types are not supported yet')
+        if (is_op(0, '(')) then
+            ! A parameterized derived type: its type parameters' names.
+            p = p + 1
+            d = new_node(N_ARGLIST, cur_line(), cur_col())
+            nodes(s)%b = d
+            do
+                pn = new_node(N_NAME, cur_line(), cur_col())
+                nodes(pn)%name = expect_name('a type parameter name')
+                call add_kid(d, pn)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op(')')
+        end if
         nodes(s)%name = tname
         call expect_eos()
         do

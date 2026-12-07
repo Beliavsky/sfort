@@ -203,7 +203,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= | dynamic_dispatch, unsupported_alloc_mold_poly |
 | Polymorphic ALLOCATABLE arrays and CLASS(*) ALLOCATABLE objects | F2003; MOLD F2008; assumed rank F2018 | 🟡 | Rank 1 only; not arrays of CLASS(*) | class_arrays, class_arrays2, unsupported_class_rank2 |
 | ABSTRACT types and DEFERRED bindings | F2003 | ✅ |  | abstract_select_type, abstract_empty_parent |
-| Parameterized derived types | F2003 | ❌ |  | unsupported_pdt |
+| Parameterized derived types | F2003 | 🟡 | KIND and LEN parameters with constant values (defaults, keywords, inquiries such as `x%n`) in variables, arrays, components and dummies; not LEN values known only at run time (`*`, `:`, variables), structure constructors with type parameters, type-bound procedures or extension. `--compile` writes each instance as a derived type of its own, which gfortran builds even where it crashes on the original | pdt_basic, pdt_kinds, pdt_no_default, pdt_too_many_params, pdt_unknown_param, pdt_param_undeclared, kind_attribute_outside_type, unsupported_pdt_assumed, unsupported_pdt_deferred, unsupported_pdt_runtime_len |
 | Procedure-pointer components | F2003 | 🟡 | PASS (the default) and NOPASS; not PASS(name) | procedure_pointer_components, unsupported_ppc_pass_name |
 
 ## Procedures

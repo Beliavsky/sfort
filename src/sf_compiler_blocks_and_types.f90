@@ -605,6 +605,223 @@ contains
         if (dt == 0) call error('"'//name//'" is not a derived type')
     end function find_type
 
+    ! ------------------------------------------------------------ parameterized types
+    ! The TYPE definition n of a parameterized derived type: a symbol that
+    ! records it, from which each set of parameter values makes an instance
+    ! (resolve_pdt_decl). Each type parameter must be declared KIND or LEN.
+    subroutine declare_pdt(n)
+        integer, intent(in) :: n
+        integer :: sid, j, pl
+        pl = nodes(n)%b
+        do j = 1, nkids(pl)
+            if (tparam_decl(n, nodes(kid(pl, j))%name) == 0) &
+                call error_at(kid(pl, j), 'type parameter "'//nodes(kid(pl, j))%name//'" is not declared '// &
+                              'INTEGER, KIND or INTEGER, LEN in the type')
+        end do
+        if (nodes(n)%a /= 0) call error('a parameterized derived type that extends another is not supported yet')
+        do j = 1, nkids(n)
+            if (nodes(kid(n, j))%kind == N_BINDING) &
+                call error('type-bound procedures of a parameterized derived type are not supported yet')
+        end do
+        sid = add_symbol(nodes(n)%name, TY_NONE, 0, .false.)
+        syms(sid)%pdt_node = n
+        syms(sid)%pdt_scope = cur_scope
+        if (nodes(n)%ival == 1) syms(sid)%access = 2
+        if (nodes(n)%ival == 2) syms(sid)%access = 1
+    end subroutine declare_pdt
+
+    ! The N_DECL declaring type parameter name in TYPE definition n, or 0.
+    integer function tparam_decl(n, name) result(d)
+        integer, intent(in) :: n
+        character(*), intent(in) :: name
+        integer :: j, k
+        do j = 1, nkids(n)
+            d = kid(n, j)
+            if (nodes(d)%kind /= N_DECL) cycle
+            if (iand(int(nodes(d)%ival), DECL_KIND + DECL_LEN) == 0) cycle
+            do k = 1, nkids(d)
+                if (nodes(kid(d, k))%name == name) return
+            end do
+        end do
+        d = 0
+    end function tparam_decl
+
+    ! TYPE(t(...)) or TYPE(t) of a parameterized type t in declaration s:
+    ! the instance for those values (made, or found if made before),
+    ! named t(v1,v2,...), and s rewritten to name it, so that the rest of
+    ! the compiler sees an ordinary derived type. KIND and LEN parameters
+    ! must be constants for now (an instance is a type of its own, with
+    ! constant kinds, bounds and lengths).
+    module recursive subroutine resolve_pdt_decl(s)
+        integer, intent(in) :: s
+        integer :: id, n, pl, j, k, a, d, ty, npos, saved, sid, dt, inst
+        integer(i8), allocatable :: vals(:)
+        integer, allocatable :: tys(:)
+        logical, allocatable :: given(:)
+        character(:), allocatable :: key, pname, base
+        if (nodes(s)%op /= BASE_DERIVED) return
+        base = nodes(s)%name
+        id = lookup(base)
+        if (id == 0) then
+            if (nodes(s)%d /= 0) call error('"'//base//'" is not a derived type')
+            ! A declaration resolved before (compiled again, as a dummy's
+            ! is) names an instance, which may not be visible here yet.
+            do j = 1, npdt_inst
+                if (pdt_inst_key(j)%s == base) then
+                    sid = add_symbol(base, TY_NONE, 0, .false.)
+                    syms(sid)%is_type = .true.
+                    syms(sid)%dt = pdt_inst_dt(j)
+                    return
+                end if
+            end do
+            return
+        end if
+        if (syms(id)%pdt_node == 0) then
+            if (nodes(s)%d /= 0) call error(dt_name(max(syms(id)%dt, 0))//' has no type parameters')
+            return
+        end if
+        n = syms(id)%pdt_node
+        pl = nodes(n)%b
+        allocate (vals(nkids(pl)), tys(nkids(pl)), given(nkids(pl)))
+        given = .false.
+        vals = 0
+        ! The values given, by position or keyword.
+        if (nodes(s)%d /= 0) then
+            npos = 0
+            do j = 1, nkids(nodes(s)%d)
+                a = kid(nodes(s)%d, j)
+                if (nodes(a)%kind == N_KWARG) then
+                    k = 0
+                    do d = 1, nkids(pl)
+                        if (nodes(kid(pl, d))%name == nodes(a)%name) k = d
+                    end do
+                    if (k == 0) call error_at(a, 'type('//base//') has no type parameter "'//nodes(a)%name//'"')
+                    a = nodes(a)%a
+                else
+                    npos = npos + 1
+                    k = npos
+                    if (k > nkids(pl)) call error_at(a, 'too many type parameters for type('//base//')')
+                end if
+                if (given(k)) call error_at(a, 'type parameter "'//nodes(kid(pl, k))%name//'" is given twice')
+                if (nodes(a)%kind == N_RANGE) then
+                    if (nodes(a)%ival == 1) then
+                        call error_at(a, 'assumed type parameters (*) are not supported yet')
+                    else
+                        call error_at(a, 'deferred type parameters (:) are not supported yet')
+                    end if
+                end if
+                if (.not. is_const_scalar(a)) &
+                    call error_at(a, 'type parameter "'//nodes(kid(pl, k))%name//'" must be a constant for now '// &
+                                  '(values known only at run time are not supported yet)')
+                vals(k) = const_int(a)
+                given(k) = .true.
+            end do
+        end if
+        ! The instance's scope: the type's, with the parameters as named
+        ! constants, in order (a default may use the parameters before it).
+        saved = cur_scope
+        cur_scope = push_scope(syms(id)%pdt_scope)
+        key = base//'('
+        do k = 1, nkids(pl)
+            pname = nodes(kid(pl, k))%name
+            d = tparam_decl(n, pname)
+            ty = base_type(nodes(d)%op, nodes(d)%a)
+            if (.not. is_int(ty)) call error_at(d, 'type parameter "'//pname//'" must be INTEGER')
+            tys(k) = ty
+            if (.not. given(k)) then
+                a = 0
+                do j = 1, nkids(d)
+                    if (nodes(kid(d, j))%name == pname) a = nodes(kid(d, j))%a
+                end do
+                if (a == 0) then
+                    cur_scope = saved
+                    call error_at(s, 'type parameter "'//pname//'" of type('//base//') has no default, so it '// &
+                                  'must be given')
+                end if
+                vals(k) = const_int(a)
+            end if
+            sid = add_symbol(pname, ty, new_slot(BANK_INT, pname, .true., ival=vals(k)), .true.)
+            if (k > 1) key = key//','
+            key = key//int_str(vals(k))
+        end do
+        key = key//')'
+        inst = 0
+        do j = 1, npdt_inst
+            if (pdt_inst_node(j) == n .and. pdt_inst_key(j)%s == key) inst = j
+        end do
+        if (inst == 0) then
+            ! A new instance: the definition compiled under the instance's name.
+            nodes(n)%name = key
+            pdt_home = syms(id)%pdt_scope
+            dt = ndtypes + 1
+            call compile_typedef(n)
+            nodes(n)%name = base
+            pdt_home = 0
+            dtypes(dt)%scope = syms(id)%pdt_scope
+            allocate (dtypes(dt)%tpnames(nkids(pl)))
+            do k = 1, nkids(pl)
+                dtypes(dt)%tpnames(k)%s = nodes(kid(pl, k))%name
+            end do
+            dtypes(dt)%tpvals = vals
+            dtypes(dt)%tptys = tys
+            call add_instance(n, key, dt)
+        else
+            dt = pdt_inst_dt(inst)
+        end if
+        cur_scope = saved
+        ! The instance's name, visible where it is used.
+        if (lookup(key) == 0) then
+            sid = add_symbol(key, TY_NONE, 0, .false.)
+            syms(sid)%is_type = .true.
+            syms(sid)%dt = dt
+        end if
+        nodes(s)%name = key
+        nodes(s)%d = 0
+    contains
+        subroutine add_instance(node, k, t)
+            integer, intent(in) :: node, t
+            character(*), intent(in) :: k
+            integer, allocatable :: t1(:), t2(:)
+            type(name_t), allocatable :: t3(:)
+            if (.not. allocated(pdt_inst_node)) allocate (pdt_inst_node(8), pdt_inst_dt(8), pdt_inst_key(8))
+            if (npdt_inst == size(pdt_inst_node)) then
+                allocate (t1(2*npdt_inst), t2(2*npdt_inst), t3(2*npdt_inst))
+                t1(1:npdt_inst) = pdt_inst_node(1:npdt_inst)
+                t2(1:npdt_inst) = pdt_inst_dt(1:npdt_inst)
+                t3(1:npdt_inst) = pdt_inst_key(1:npdt_inst)
+                call move_alloc(t1, pdt_inst_node)
+                call move_alloc(t2, pdt_inst_dt)
+                call move_alloc(t3, pdt_inst_key)
+            end if
+            npdt_inst = npdt_inst + 1
+            pdt_inst_node(npdt_inst) = node
+            pdt_inst_dt(npdt_inst) = t
+            pdt_inst_key(npdt_inst)%s = k
+        end subroutine add_instance
+    end subroutine resolve_pdt_decl
+
+    ! A type parameter inquiry x%p (x of an instance of a parameterized type
+    ! with type parameter p): its value, as a constant; 0 if n is not one.
+    module integer function tparam_inquiry(n) result(r)
+        integer, intent(in) :: n
+        integer :: dt, k
+        r = 0
+        if (nodes(n)%kind /= N_COMPONENT .or. nkids(n) > 0) return
+        if (.not. is_struct(nodes(n)%a, dt)) return
+        if (dt <= 0) return
+        if (.not. allocated(dtypes(dt)%tpnames)) return
+        do k = 1, size(dtypes(dt)%tpnames)
+            if (dtypes(dt)%tpnames(k)%s == nodes(n)%name) then
+                r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+                nodes(r)%ival = dtypes(dt)%tpvals(k)
+                nodes(r)%name = int_str(dtypes(dt)%tpvals(k))
+                if (kind_of(dtypes(dt)%tptys(k)) /= 4) &
+                    nodes(r)%name = nodes(r)%name//'_'//int_str(int(kind_of(dtypes(dt)%tptys(k)), i8))
+                return
+            end if
+        end do
+    end function tparam_inquiry
+
     module function dt_name(dt) result(s)
         integer, intent(in) :: dt
         character(:), allocatable :: s
@@ -682,17 +899,25 @@ contains
         end do
     end subroutine compile_enum_type
 
-    module subroutine compile_typedef(n)
+    module recursive subroutine compile_typedef(n)
         integer, intent(in) :: n
         integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
         logical :: is_alloc, deferred, is_ptr, owned
-        integer :: pdt
+        integer :: pdt, home
         type(val_t) :: fv
         type(dtype_t), allocatable :: tmp(:)
         character(:), allocatable :: cname
         call locate(n)
         if (find_in_scope(cur_scope, nodes(n)%name) > 0) call error('"'//nodes(n)%name//'" is already declared')
+        ! (An instance of a parameterized type is compiled in a scope of its
+        ! own; checks about where the type is defined use the type's scope.)
+        home = cur_scope
+        if (pdt_home > 0) home = pdt_home
+        if (nodes(n)%b /= 0 .and. pdt_home == 0) then
+            call declare_pdt(n)
+            return
+        end if
         if (.not. allocated(dtypes)) allocate (dtypes(8))
         if (ndtypes == size(dtypes)) then
             allocate (tmp(2*ndtypes))
@@ -733,6 +958,13 @@ contains
                 cycle
             end if
             attrs = int(nodes(d)%ival)
+            ! (Type parameters are named constants of an instance, not components.)
+            if (iand(attrs, DECL_KIND + DECL_LEN) /= 0) then
+                if (nodes(n)%b == 0) call error('KIND and LEN are only for the type parameters of a '// &
+                                                'parameterized derived type')
+                cycle
+            end if
+            if (nodes(d)%op == BASE_DERIVED) call resolve_pdt_decl(d)
             is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
             is_ptr = iand(attrs, DECL_POINTER) /= 0
             enum_ty = 0
@@ -753,7 +985,7 @@ contains
             if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_OPTIONAL) /= 0) &
                 call error('INTENT and OPTIONAL are only for dummy arguments')
             comp_private = iand(attrs, DECL_PRIVATE) /= 0 .or. (nodes(n)%c == 1 .and. iand(attrs, DECL_PUBLIC) == 0)
-            if (comp_private .and. .not. in_module_scope(cur_scope)) &
+            if (comp_private .and. .not. in_module_scope(home)) &
                 call error('a PRIVATE component is only meaningful in a type defined in a module')
             cdt = 0
             clen = -1

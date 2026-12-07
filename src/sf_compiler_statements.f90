@@ -12,6 +12,8 @@ contains
         integer :: base, k, ty, i, e, id, slot, shape, pc, enum_ty
         logical :: is_param, is_alloc
         character(:), allocatable :: name
+        if (iand(int(nodes(s)%ival), DECL_KIND + DECL_LEN) /= 0) &
+            call error_at(s, 'KIND and LEN are only for the type parameters of a parameterized derived type')
         enum_ty = 0
         if (nodes(s)%op == BASE_DERIVED) enum_ty = enum_decl_type(nodes(s)%name)
         do i = 1, nkids(s)

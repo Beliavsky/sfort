@@ -579,6 +579,30 @@ result type from the dummy's declaration), shared by calls of the same
 form, and the tables give a stub for each procedure whose interface matches
 it; calling one that does not match is a runtime error.
 
+## Parameterized derived types
+
+A parameterized derived type is a template: its TYPE definition is kept (a
+symbol with `pdt_node` and `pdt_scope`), and each set of type parameter
+values makes an instance, an ordinary derived type. `resolve_pdt_decl` runs
+on a declaration of TYPE(t(...)) before anything else looks at its type:
+
+- it takes the values given (by position or keyword) and the defaults of the
+  others, evaluated in order in a scope of their own under the type's scope,
+  where each parameter is a named constant, so a default may use an earlier
+  parameter;
+- the instance is the TYPE definition compiled again in that scope, under the
+  name `t(v1,v2,...)`, so that kinds, bounds and lengths that use the
+  parameters are constants (`pdt_home` keeps checks about the type's module
+  right); instances are cached by definition and values, so the same values
+  give the same type everywhere;
+- the declaration is rewritten to name the instance, so the rest of the
+  compiler (leaves, assignment, arguments) sees an ordinary derived type.
+
+The instance records its parameters' names and values (`tpnames`,
+`tpvals`), and canonicalization turns an inquiry `x%n` into the constant
+(`tparam_inquiry`). Values must be constants for now: LEN parameters known
+only at run time need leaves whose shapes and lengths vary per object.
+
 ## Generic interfaces
 
 A generic interface records its specific procedures (by name until the
@@ -966,6 +990,14 @@ the backend builds programs gfortran cannot:
   without m, by keywords, then `if (allocated(m)) x%c = m`. The typing pass
   marks such arguments (`moved`, `kwname`), only for a scalar target that
   the constructor does not use, and a type that extends none.
+
+- Each instance of a parameterized derived type (found by the typing pass,
+  which declares it with its parameters as named constants, `insts`) becomes
+  an ordinary derived type named after its values (`matrix_8_2_3`), written
+  where the parameterized type is defined, with the values printed in place
+  of the parameters; declarations name the instance (`decl_inst`), a type
+  parameter inquiry is its value, and the type's name in PUBLIC, PRIVATE
+  and USE lists stands for its instances (`pdt_ref`).
 
 `sf_emit_fortran` prints a translated unit from the tree (indented, with long
 statements continued by "&" at any column) and copies any other unit from the

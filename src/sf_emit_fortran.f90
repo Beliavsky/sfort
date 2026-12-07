@@ -56,6 +56,14 @@ module sf_emit_fortran
     logical, allocatable :: val_active(:)
     integer :: nval = 0
     logical :: no_rename = .false.
+    ! - An instance of a parameterized derived type (insts, from the typing
+    !   pass) becomes a derived type of its own, written where its type is
+    !   defined, with the parameters' values in place of their names
+    !   (sub_names, sub_vals while it is written); declarations name it, and
+    !   x%n is the value.
+    type(str_t), allocatable :: sub_names(:)
+    integer(i8), allocatable :: sub_vals(:)
+    integer :: nsub = 0
 
 contains
 
@@ -376,7 +384,11 @@ contains
         case (N_ACCESS)
             s = merge('private', 'public ', nodes(st)%ival == 1)
             s = trim(s)
-            if (nkids(st) > 0) s = s//' :: '//list_text(st)
+            if (nkids(st) > 0) then
+                ! (Nothing left when it named only types with no instances.)
+                if (len(names_text(st, .false.)) == 0) return
+                s = s//' :: '//names_text(st, .false.)
+            end if
             call put(lb//s)
         case (N_DECL)
             if (has_value_array(st)) then
@@ -642,7 +654,35 @@ contains
     subroutine emit_typedef(st)
         integer, intent(in) :: st
         character(:), allocatable :: s
-        integer :: j
+        integer :: j, i, k, pl
+        if (nodes(st)%b /= 0) then
+            ! A parameterized type: each of its instances.
+            pl = nodes(st)%b
+            do i = 1, ninst
+                if (insts(i)%node /= st) cycle
+                nsub = nkids(pl)
+                if (allocated(sub_names)) deallocate (sub_names, sub_vals)
+                allocate (sub_names(nsub), sub_vals(nsub))
+                do k = 1, nsub
+                    sub_names(k)%s = nodes(kid(pl, k))%name
+                    sub_vals(k) = insts(i)%vals(k)
+                end do
+                s = 'type'
+                if (nodes(st)%ival == 1) s = s//', private'
+                if (nodes(st)%ival == 2) s = s//', public'
+                call put(s//' :: '//insts(i)%key)
+                depth = depth + 1
+                if (nodes(st)%c == 1) call put('private')
+                do j = 1, nkids(st)
+                    if (iand(nodes(kid(st, j))%ival, int(DECL_KIND + DECL_LEN, i8)) /= 0) cycle
+                    call put(decl_text(kid(st, j)))
+                end do
+                depth = depth - 1
+                call put('end type '//insts(i)%key)
+                nsub = 0
+            end do
+            return
+        end if
         s = 'type'
         if (nodes(st)%op == 1) s = s//', abstract'
         if (nodes(st)%ival == 1) s = s//', private'
@@ -661,23 +701,16 @@ contains
     recursive function use_text(st) result(s)
         integer, intent(in) :: st
         character(:), allocatable :: s
-        integer :: j, k
         if (nodes(st)%op == 1) then
             s = 'use, intrinsic :: '//nodes(st)%name
         else
             s = 'use '//nodes(st)%name
         end if
         if (nodes(st)%ival == 1) then
-            s = s//', only: '
+            s = s//', only: '//names_text(st, .true.)
         else if (nkids(st) > 0) then
-            s = s//', '
+            if (len(names_text(st, .true.)) > 0) s = s//', '//names_text(st, .true.)
         end if
-        do j = 1, nkids(st)
-            k = kid(st, j)
-            if (j > 1) s = s//', '
-            s = s//nodes(k)%name
-            if (nodes(k)%a /= 0) s = s//' => '//nodes(nodes(k)%a)%name
-        end do
     end function use_text
 
     ! The declaration st, or with only, only its entity only (a VALUE array
@@ -700,9 +733,9 @@ contains
             ! Attributes alone, as in EXTERNAL f (the leading comma goes).
             s = ''
         else if (has(DECL_CLASS)) then
-            s = 'class('//nodes(st)%name//')'
+            s = 'class('//type_name_in(st)//')'
         else
-            s = type_spec(nodes(st)%op, nodes(st)%a, nodes(st)%c, int(at), nodes(st)%name)
+            s = type_spec(nodes(st)%op, nodes(st)%a, nodes(st)%c, int(at), type_name_in(st))
         end if
         if (has(DECL_EXTERNAL)) s = s//', external'
         if (has(DECL_PARAMETER)) s = s//', parameter'
@@ -746,6 +779,39 @@ contains
             has = iand(at, int(bit, i8)) /= 0
         end function has
     end function decl_text
+
+    ! The derived type that declaration st names: an instance's own name for
+    ! a parameterized type.
+    function type_name_in(st) result(s)
+        integer, intent(in) :: st
+        character(:), allocatable :: s
+        s = nodes(st)%name
+        if (decl_inst(st) > 0) s = insts(decl_inst(st))%key
+    end function type_name_in
+
+    ! The names in N_ACCESS or N_USE list st, an instance's for a
+    ! parameterized type (none if it has none); for USE, renames as "a => b".
+    function names_text(st, renames) result(s)
+        integer, intent(in) :: st
+        logical, intent(in) :: renames
+        character(:), allocatable :: s
+        integer :: j, k, i
+        s = ''
+        do j = 1, nkids(st)
+            k = kid(st, j)
+            if (pdt_ref(k) > 0) then
+                do i = 1, ninst
+                    if (insts(i)%node /= pdt_ref(k)) cycle
+                    if (len(s) > 0) s = s//', '
+                    s = s//insts(i)%key
+                end do
+                cycle
+            end if
+            if (len(s) > 0) s = s//', '
+            s = s//nodes(k)%name
+            if (renames .and. nodes(k)%a /= 0) s = s//' => '//nodes(nodes(k)%a)%name
+        end do
+    end function names_text
 
     ! An intrinsic or derived type: base, kind expression, CHARACTER length
     ! expression (with DECL_LEN_STAR or DECL_LEN_COLON in flags), type name.
@@ -1037,6 +1103,11 @@ contains
         case (N_SUBSTR)
             s = expr_text(nodes(e)%a)//'('//expr_text(nodes(e)%b)//')'
         case (N_COMPONENT)
+            if (ann(e)%inquiry) then
+                s = int_str(ann(e)%pval)
+                if (ann(e)%pval < 0) s = '('//s//')'
+                return
+            end if
             s = expr_text(nodes(e)%a)//'%'//nodes(e)%name
             if (nkids(e) > 0 .or. nodes(e)%ival == -6) s = s//'('//list_text(e)//')'
         case (N_SHAPE)
@@ -1357,6 +1428,13 @@ contains
         character(:), allocatable :: s
         integer :: i
         s = nm
+        do i = 1, nsub
+            if (sub_names(i)%s == nm) then
+                s = int_str(sub_vals(i))
+                if (sub_vals(i) < 0) s = '('//s//')'
+                return
+            end if
+        end do
         if (no_rename) return
         do i = nval, 1, -1
             if (.not. val_active(i)) cycle

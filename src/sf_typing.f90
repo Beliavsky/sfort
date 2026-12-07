@@ -15,6 +15,7 @@ module sf_typing
     implicit none
     private
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
+    public :: inst_t, insts, ninst, decl_inst, pdt_ref
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
@@ -27,7 +28,19 @@ module sf_typing
         integer :: dts = 0
         ! An enumerator (a constant of an enumeration type): its ordinal.
         integer :: ord = 0
+        ! A type parameter inquiry (x%n): its value.
+        logical :: inquiry = .false.
+        integer(i8) :: pval = 0
     end type tinfo_t
+
+    ! An instance of a parameterized derived type (its TYPE definition node,
+    ! the parameters' values), which the Fortran backend writes as a derived
+    ! type of its own, named key, with the values in place of the parameters.
+    type :: inst_t
+        integer :: node = 0
+        character(:), allocatable :: key
+        integer(i8), allocatable :: vals(:)
+    end type inst_t
 
     ! What a symbol is.
     ! W_EXT: an EXTERNAL procedure of unknown kind (a function only when
@@ -56,6 +69,10 @@ module sf_typing
         integer :: enum_n = 0
         ! An ALLOCATABLE variable or component.
         logical :: alloc = .false.
+        ! W_TYPE: a parameterized derived type (not an instance); for an
+        ! instance, the scope holding its type parameters as constants.
+        logical :: pdt = .false.
+        integer :: tpscope = 0
     end type tsym_t
 
     ! The annotations, by node.
@@ -76,6 +93,12 @@ module sf_typing
     ! written with keywords).
     logical, allocatable :: moved(:)
     type(why_t), allocatable :: kwname(:)
+    type(inst_t), allocatable :: insts(:)
+    integer :: ninst = 0
+    ! By node: an N_DECL of a parameterized type, its instance (insts); a name
+    ! in an access statement or USE list that is a parameterized type, its
+    ! TYPE definition (to be replaced by the names of its instances).
+    integer, allocatable :: decl_inst(:), pdt_ref(:)
 
     type(tsym_t), allocatable :: syms(:)
     integer :: nsym = 0
@@ -100,9 +123,14 @@ contains
         allocate (ann(size(nodes)), unit_ok(size(nodes)), whys(size(nodes)), unit_why_node(size(nodes)))
         unit_ok = .true.
         unit_why_node = 0
-        if (allocated(moved)) deallocate (moved, kwname)
-        allocate (moved(size(nodes)), kwname(size(nodes)))
+        if (allocated(moved)) deallocate (moved, kwname, decl_inst, pdt_ref)
+        allocate (moved(size(nodes)), kwname(size(nodes)), decl_inst(size(nodes)), pdt_ref(size(nodes)))
         moved = .false.
+        decl_inst = 0
+        pdt_ref = 0
+        if (allocated(insts)) deallocate (insts)
+        allocate (insts(8))
+        ninst = 0
         if (allocated(uscope)) deallocate (uscope)
         allocate (uscope(size(nodes)))
         uscope = 0
@@ -232,6 +260,8 @@ contains
         syms(id)%pnode = 0
         syms(id)%enum_n = 0
         syms(id)%alloc = .false.
+        syms(id)%pdt = .false.
+        syms(id)%tpscope = 0
     end function add_sym
 
     ! Name in scope s only.
@@ -565,7 +595,13 @@ contains
                 call fail(st, 'type "'//t%dt//'" is not known here')
                 return
             end if
+            if (syms(syms(id)%t%dts)%pdt) then
+                ! A parameterized type: the instance of these values.
+                id = instance(syms(id)%t%dts, st, s)
+                if (id == 0) return
+            end if
             t%dts = syms(id)%t%dts
+            t%dt = syms(id)%t%dt
         else
             call base_type(nodes(st)%op, nodes(st)%a, s, st, t)
             if (t%ty == TT_NONE) return
@@ -641,6 +677,134 @@ contains
         n = syms(t%dts)%enum_n
     end function enum_count
 
+    ! The instance of parameterized type g (a W_TYPE symbol) that
+    ! declaration st asks for (TYPE(t(...)), or TYPE(t) with every parameter
+    ! defaulted), declared if new: a type in g's scope named after the
+    ! values, whose components are declared with the parameters as named
+    ! constants (in a scope of their own, tpscope). 0 when it cannot be.
+    recursive integer function instance(g, st, s) result(id)
+        integer, intent(in) :: g, st, s
+        integer :: n, pl, j, k, a, npos, ps, cs, c, d, i
+        integer(i8), allocatable :: vals(:)
+        logical, allocatable :: given(:)
+        integer(i8) :: v
+        logical :: ok
+        character(:), allocatable :: key
+        id = 0
+        n = syms(g)%pnode
+        pl = nodes(n)%b
+        allocate (vals(nkids(pl)), given(nkids(pl)))
+        given = .false.
+        vals = 0
+        if (nodes(st)%d /= 0) then
+            npos = 0
+            do j = 1, nkids(nodes(st)%d)
+                a = kid(nodes(st)%d, j)
+                k = 0
+                if (nodes(a)%kind == N_KWARG) then
+                    do i = 1, nkids(pl)
+                        if (nodes(kid(pl, i))%name == nodes(a)%name) k = i
+                    end do
+                    a = nodes(a)%a
+                else
+                    npos = npos + 1
+                    k = npos
+                end if
+                if (k == 0 .or. k > nkids(pl)) return
+                call const_int(a, s, v, ok)
+                if (.not. ok) then
+                    call fail(a, 'a type parameter that is not a known constant is not translated yet')
+                    return
+                end if
+                vals(k) = v
+                given(k) = .true.
+            end do
+        end if
+        ! The parameters as named constants, in order (defaults may use
+        ! earlier ones).
+        ps = new_scope(syms(g)%inner)
+        key = nodes(n)%name
+        do k = 1, nkids(pl)
+            if (.not. given(k)) then
+                a = 0
+                d = param_decl(n, nodes(kid(pl, k))%name)
+                if (d /= 0) then
+                    do i = 1, nkids(d)
+                        if (nodes(kid(d, i))%name == nodes(kid(pl, k))%name) a = nodes(kid(d, i))%a
+                    end do
+                end if
+                if (a == 0) return
+                call const_int(a, ps, v, ok)
+                if (.not. ok) then
+                    call fail(a, 'a type parameter that is not a known constant is not translated yet')
+                    return
+                end if
+                vals(k) = v
+            end if
+            i = add_sym(nodes(kid(pl, k))%name, ps, W_PARAM)
+            syms(i)%t%ty = TT_INT
+            syms(i)%t%kind = 4
+            syms(i)%known = .true.
+            syms(i)%value = vals(k)
+            if (vals(k) < 0) then
+                key = key//'_m'//int_str(-vals(k))
+            else
+                key = key//'_'//int_str(vals(k))
+            end if
+        end do
+        decl_inst(st) = 0
+        do i = 1, ninst
+            if (insts(i)%node == n .and. insts(i)%key == key) then
+                decl_inst(st) = i
+                id = find_in(key, syms(g)%inner)
+                return
+            end if
+        end do
+        ! A new instance.
+        id = add_sym(key, syms(g)%inner, W_TYPE)
+        syms(id)%t%ty = TT_DERIVED
+        syms(id)%t%dt = key
+        syms(id)%t%dts = id
+        syms(id)%tpscope = ps
+        cs = new_scope(ps)
+        syms(id)%inner = cs
+        do j = 1, nkids(n)
+            c = kid(n, j)
+            if (nodes(c)%kind /= N_DECL) cycle
+            if (iand(nodes(c)%ival, int(DECL_KIND + DECL_LEN, i8)) /= 0) cycle
+            call declare(c, cs)
+        end do
+        if (ninst == size(insts)) call grow_insts()
+        ninst = ninst + 1
+        insts(ninst)%node = n
+        insts(ninst)%key = key
+        insts(ninst)%vals = vals
+        decl_inst(st) = ninst
+    contains
+        subroutine grow_insts()
+            type(inst_t), allocatable :: tmp(:)
+            allocate (tmp(2*ninst))
+            tmp(1:ninst) = insts(1:ninst)
+            call move_alloc(tmp, insts)
+        end subroutine grow_insts
+    end function instance
+
+    ! The N_DECL declaring type parameter name in TYPE definition n, or 0.
+    integer function param_decl(n, name) result(d)
+        integer, intent(in) :: n
+        character(*), intent(in) :: name
+        integer :: j, k
+        do j = 1, nkids(n)
+            d = kid(n, j)
+            if (nodes(d)%kind /= N_DECL) cycle
+            if (iand(nodes(d)%ival, int(DECL_KIND + DECL_LEN, i8)) == 0) cycle
+            do k = 1, nkids(d)
+                if (nodes(kid(d, k))%name == name) return
+            end do
+        end do
+        d = 0
+    end function param_decl
+
     ! EXTERNAL procedures: functions when typed, otherwise of unknown kind
     ! (callable, and passable as arguments).
     recursive subroutine declare_external(st, s)
@@ -671,6 +835,15 @@ contains
         integer :: id, cs, j, c, p, k, n
         id = add_sym(nodes(st)%name, s, W_TYPE)
         syms(id)%pnode = st
+        syms(id)%t%ty = TT_DERIVED
+        syms(id)%t%dt = nodes(st)%name
+        syms(id)%t%dts = id
+        if (nodes(st)%b /= 0) then
+            ! A parameterized type: its instances are declared as they are used.
+            syms(id)%pdt = .true.
+            syms(id)%inner = s
+            return
+        end if
         ! (Components are found in cs alone; types and kinds in their
         ! declarations are those of s.)
         cs = new_scope(s)
@@ -705,6 +878,8 @@ contains
                     call fail(c, 'procedure pointer components are not translated yet')
                     cycle
                 end if
+                ! (The type parameters of an instance are not components.)
+                if (iand(nodes(c)%ival, int(DECL_KIND + DECL_LEN, i8)) /= 0) cycle
                 if (iand(nodes(c)%ival, int(DECL_PARAMETER, i8)) /= 0) then
                     call fail(c, 'type parameters are not translated yet')
                     cycle
@@ -759,7 +934,20 @@ contains
         logical :: enum_sel
         if (nodes(st)%label /= 0) call note_label(st)
         select case (nodes(st)%kind)
-        case (N_USE, N_IMPLICIT_NONE, N_ACCESS, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE)
+        case (N_USE, N_ACCESS)
+            ! (A parameterized type named here stands for its instances.)
+            do j = 1, nkids(st)
+                k = lookup(nodes(kid(st, j))%name, cur_scope)
+                if (k == 0) cycle
+                if (syms(k)%what /= W_TYPE) cycle
+                if (.not. syms(syms(k)%t%dts)%pdt) cycle
+                if (nodes(st)%kind == N_USE .and. nodes(kid(st, j))%a /= 0) then
+                    call fail(kid(st, j), 'renaming a parameterized type is not translated yet')
+                    cycle
+                end if
+                pdt_ref(kid(st, j)) = syms(syms(k)%t%dts)%pnode
+            end do
+        case (N_IMPLICIT_NONE, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE)
         case (N_DECL)
             do j = 1, nkids(st)
                 k = kid(st, j)
@@ -1322,6 +1510,17 @@ contains
             return
         end if
         c = find_in(nodes(e)%name, syms(id)%inner)
+        if (c == 0 .and. syms(id)%tpscope /= 0 .and. nkids(e) == 0) then
+            ! A type parameter inquiry: a constant.
+            c = find_in(nodes(e)%name, syms(id)%tpscope)
+            if (c /= 0) then
+                t%ty = TT_INT
+                t%kind = 4
+                t%inquiry = .true.
+                t%pval = syms(c)%value
+                return
+            end if
+        end if
         if (c == 0) then
             call fail(e, 'type "'//tp%dt//'" has no component "'//nodes(e)%name//'"')
             return

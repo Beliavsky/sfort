@@ -170,7 +170,10 @@ handles, so `sfort --compile` builds programs that gfortran cannot:
   local copies;
 - structure constructors given an unallocated ALLOCATABLE variable for an
   ALLOCATABLE component (where gfortran and ifx crash), as the constructor
-  without it and an assignment if it is allocated.
+  without it and an assignment if it is allocated;
+- parameterized derived types (on which gfortran 17 often crashes), as one
+  ordinary derived type per set of parameter values (`matrix_8_2_3`), with
+  the values in place of the parameters.
 
 The backend translates most of what sfort supports, including modules,
 derived types, generic interfaces and defined operators, ALLOCATABLE and
@@ -541,11 +544,19 @@ Limits:
   a function result; its type's FINAL subroutine runs first, then those of
   its components, then its parent's. Variables of the main program are not
   finalized. Recursive types (a list whose nodes own the next one) work.
+- Parameterized derived types (F2003) with constant parameters:
+  `type :: matrix(k, n)` with `integer, kind :: k = 8` and
+  `integer, len :: n`, declared as `type(matrix(8, 3))` or
+  `type(matrix(n=3))` (defaults filled in), as variables, arrays,
+  components and dummy arguments, with type parameter inquiries (`x%n`).
+  Each set of values is a type of its own, as compiled code sees it. (gfortran
+  17 crashes on several of these programs; ifx agrees with sfort.)
 
 Not yet: CLASS arrays
 of rank above 1, assignment to a whole CLASS array, SELECT TYPE of a whole
 CLASS array, arrays of CLASS(*), CLASS(*) function results, parameterized
-types,
+types with LEN parameters known only at run time (`*`, `:` or a variable),
+their structure constructors and type-bound procedures,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
 

@@ -45,7 +45,8 @@ module sf_ast
                                   DECL_LEN_COLON = 512, DECL_PROTECTED = 1024, DECL_SAVE = 2048, &
                                   DECL_CLASS = 4096, DECL_EXTERNAL = 8192, DECL_POINTER = 16384, &
                                   DECL_TARGET = 32768, DECL_NOPASS = 65536, DECL_PASS = 131072, &
-                                  DECL_VALUE = 262144, DECL_VOLATILE = 524288, DECL_CONTIGUOUS = 1048576
+                                  DECL_VALUE = 262144, DECL_VOLATILE = 524288, DECL_CONTIGUOUS = 1048576, &
+                                  DECL_KIND = 2097152, DECL_LEN = 4194304
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
     ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
@@ -90,7 +91,13 @@ module sf_ast
     !           procedure (0 for the binding's name), b = N_NAME of the PASS
     !           argument or 0, ival = 1 for NOPASS.
     !   N_TYPEDEF kids: N_DECL components, then N_BINDING bindings; a = N_NAME
-    !           of the parent type (EXTENDS) or 0; op = 1 for ABSTRACT.
+    !           of the parent type (EXTENDS) or 0; op = 1 for ABSTRACT; b =
+    !           N_ARGLIST of N_NAME type parameters (a parameterized derived
+    !           type), declared among the kids by N_DECL with DECL_KIND or
+    !           DECL_LEN, or 0.
+    !   N_DECL of TYPE(t(...)) or CLASS(t(...)): d = N_ARGLIST of the type
+    !           parameter values (expressions or N_KWARG; an N_RANGE for "*"
+    !           (ival = 1) or ":" (ival = 0)), or 0.
     !   N_BINDING ival = 2 for DEFERRED, c = N_NAME of its interface; ival = 4
     !           for GENERIC (name = the generic, kids = N_NAME bindings); ival = 8
     !           for FINAL (kids = N_NAME subroutines).

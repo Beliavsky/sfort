@@ -66,6 +66,9 @@ module sf_compiler
         integer :: box_rank = 0, box_ty = 0, box_clen = -1
         ! (Each box an ALLOCATABLE scalar component: one element, rank 1.)
         logical :: box_scalar = .false.
+        ! A parameterized derived type (as written, not an instance): its
+        ! TYPE definition, and the scope it is defined in.
+        integer :: pdt_node = 0, pdt_scope = 0
         ! A window (on the box of one element, which win_idx, a reference to
         ! that element of ragged array win_h, gives); bound for each
         ! statement that uses it.
@@ -307,6 +310,11 @@ module sf_compiler
         ! recursive type) is compiled once, out of line: its entry, the slot
         ! of the handle passed to it, and how deep it is being expanded inline.
         integer :: fin_entry = 0, fin_g = 0, fin_busy = 0
+        ! An instance of a parameterized derived type: its type parameters'
+        ! names, values and types (for inquiries such as x%n).
+        type(name_t), allocatable :: tpnames(:)
+        integer(i8), allocatable :: tpvals(:)
+        integer, allocatable :: tptys(:)
     end type dtype_t
 
     ! A designator of derived type or of a leaf: the hidden variable's path,
@@ -357,6 +365,15 @@ module sf_compiler
 
     type(sym_t), allocatable :: syms(:)
     integer :: nsyms = 0
+
+    ! Instances of parameterized derived types made so far: the TYPE
+    ! definition, the instance's name (with the parameter values) and type.
+    integer, allocatable :: pdt_inst_node(:), pdt_inst_dt(:)
+    type(name_t), allocatable :: pdt_inst_key(:)
+    integer :: npdt_inst = 0
+    ! While an instance is compiled (in a scope of its own, where its type
+    ! parameters are named constants): the scope its type is defined in.
+    integer :: pdt_home = 0
     type(scope_t), allocatable :: scopes(:)
     integer :: nscopes = 0, cur_scope = 0
     type(construct_t), allocatable :: cstack(:)
@@ -1298,9 +1315,17 @@ module sf_compiler
             integer, intent(out) :: ndef
         end subroutine constant_shape
 
-        module subroutine compile_typedef(n)
+        module recursive subroutine compile_typedef(n)
             integer, intent(in) :: n
         end subroutine compile_typedef
+
+        module recursive subroutine resolve_pdt_decl(s)
+            integer, intent(in) :: s
+        end subroutine resolve_pdt_decl
+
+        module integer function tparam_inquiry(n) result(r)
+            integer, intent(in) :: n
+        end function tparam_inquiry
 
         module subroutine compile_enum_type(n)
             integer, intent(in) :: n
@@ -1879,6 +1904,11 @@ module sf_compiler
             integer, intent(in) :: t, v
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
+
+        module logical function alloc_variable_for(v, lf) result(yes)
+            integer, intent(in) :: v
+            type(leaf_t), intent(in) :: lf
+        end function alloc_variable_for
 
         module subroutine clear_leaf(t, lf)
             integer, intent(in) :: t

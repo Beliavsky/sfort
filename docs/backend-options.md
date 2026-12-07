@@ -183,6 +183,9 @@ variables (where gfortran and ifx crash). `run_tests.py --backend fortran`
 also runs the tests whose expected output is a `.out` file, since gfortran
 cannot build them: all 249 program tests now pass this way.
 
+Parameterized derived types with constant parameters, on which gfortran 17
+often crashes, are written as one derived type per instance.
+
 Next: type-bound procedures and CLASS dispatch, interface bodies and
 abstract interfaces, ASSOCIATE and SELECT TYPE, implicit typing; then
 features gfortran lacks, translated into ones it has (the backend's own

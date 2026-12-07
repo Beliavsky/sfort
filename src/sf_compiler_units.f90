@@ -841,7 +841,8 @@ contains
             end if
             if (syms(old)%proc == s0%proc .and. syms(old)%slot == s0%slot .and. syms(old)%arr == s0%arr .and. &
                 syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type) .and. &
-                syms(old)%enum == s0%enum .and. syms(old)%ieee == s0%ieee) return
+                syms(old)%enum == s0%enum .and. syms(old)%ieee == s0%ieee .and. &
+                syms(old)%pdt_node == s0%pdt_node) return
             call error('"'//local//'" is already declared')
         end if
         nid = add_symbol(local, s0%ty, s0%slot, s0%is_param)
@@ -869,6 +870,8 @@ contains
         syms(nid)%ragged = s0%ragged
         syms(nid)%box_rank = s0%box_rank
         syms(nid)%box_scalar = s0%box_scalar
+        syms(nid)%pdt_node = s0%pdt_node
+        syms(nid)%pdt_scope = s0%pdt_scope
         syms(nid)%box_ty = s0%box_ty
         syms(nid)%box_clen = s0%box_clen
         ! A structure variable brings its components, under the local name,
@@ -1098,6 +1101,7 @@ contains
             else if (nodes(s)%op == BASE_DERIVED .and. enum_decl_type(nodes(s)%name) /= 0) then
                 ty = enum_decl_type(nodes(s)%name)
             else if (nodes(s)%op == BASE_DERIVED) then
+                call resolve_pdt_decl(s)
                 sdt = find_type(nodes(s)%name)
                 ty = TY_DT
             else if (nodes(s)%op == BASE_IMPLICIT) then

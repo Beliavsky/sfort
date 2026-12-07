@@ -1539,6 +1539,7 @@ contains
             call declare_any(s)
             return
         end if
+        call resolve_pdt_decl(s)
         dt = find_type(nodes(s)%name)
         attrs = int(nodes(s)%ival)
         if (iand(attrs, DECL_PARAMETER) /= 0 .and. iand(attrs, DECL_POINTER + DECL_ALLOCATABLE + DECL_CLASS) /= 0) &

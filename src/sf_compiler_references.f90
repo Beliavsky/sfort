@@ -634,6 +634,13 @@ contains
                 r = nodes(n)%c
             else
                 call locate(n)
+                ! x%p, a type parameter of x's (parameterized) type: its value.
+                k = tparam_inquiry(n)
+                if (k /= 0) then
+                    r = k
+                    nodes(n)%c = r
+                    return
+                end if
                 call resolve(n, sr, found)
                 ! A component of an element of an array of structures that is
                 ! an ALLOCATABLE array of derived type: a window object.
@@ -1482,6 +1489,9 @@ contains
                         call owned_from(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
                     else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc_scalar) then
                         call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
+                    else if (sub%dt == 0 .and. alloc_variable_for(v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))) then
+                        ! (Its allocation status too: unallocated gives unallocated.)
+                        call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
                     else if (sub%dt == 0) then
                         call emit_assignment(leaf_node(sub, 0), v)
                     else
@@ -1666,6 +1676,8 @@ contains
                 call owned_from(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
             else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc_scalar) then
                 call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
+            else if (sub%dt == 0 .and. alloc_variable_for(v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))) then
+                call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
             else if (sub%dt == 0) then
                 call emit_assignment(leaf_node(sub, 0), v)
             else
@@ -1768,12 +1780,43 @@ contains
         call emit_assignment(t, v)
     end subroutine assign_leaf
 
+    ! Whether constructor argument v, for a component of leaf lf, is an
+    ! ALLOCATABLE array or deferred-length CHARACTER variable for an
+    ! ALLOCATABLE (or deferred-length) component, which then gets its
+    ! allocation status too (F2008 4.5.10: unallocated gives unallocated).
+    module logical function alloc_variable_for(v, lf) result(yes)
+        integer, intent(in) :: v
+        type(leaf_t), intent(in) :: lf
+        integer :: id
+        yes = .false.
+        if (lf%ragged .or. lf%pointer .or. lf%owned .or. lf%ptr_dt /= 0) return
+        if (.not. (lf%alloc .or. lf%deferred)) return
+        if (nodes(v)%kind /= N_NAME) return
+        id = lookup(nodes(v)%name)
+        if (id == 0) return
+        if (lf%alloc) then
+            yes = syms(id)%is_alloc .and. .not. syms(id)%alloc_scalar .and. syms(id)%rank == lf%rank .and. &
+                  syms(id)%ty == lf%ty
+        else
+            yes = syms(id)%cdeferred .and. syms(id)%rank == 0
+        end if
+    end function alloc_variable_for
+
     ! An omitted ALLOCATABLE component of a constructor: unallocated, or for
     ! deferred-length CHARACTER undefined.
     module subroutine clear_leaf(t, lf)
         integer, intent(in) :: t
         type(leaf_t), intent(in) :: lf
-        integer :: pc, it
+        integer :: pc, it, e
+        if (lf%deferred .and. nodes(t)%kind == N_CALL) then
+            ! A deferred-length CHARACTER component of an element of an array
+            ! of structures (an element of a CHARACTER leaf, which cannot be
+            ! marked unallocated, and which ALLOCATED cannot ask about): empty.
+            e = new_node(N_STR, nodes(t)%line, nodes(t)%col)
+            nodes(e)%name = ''
+            call emit_assignment(t, e)
+            return
+        end if
         it = lookup(nodes(t)%name)
         if (it == 0 .or. nodes(t)%kind /= N_NAME) call error_at(t, 'internal error: unexpected component reference')
         if (lf%pointer) then
