@@ -127,6 +127,12 @@ module sf_bytecode
         ! ib(b) elements (b = 0: as many as a's bytes fill, or 1 when c = 1);
         ! k = slot of the element length of a CHARACTER result
         OP_TRANSFER = 280, &
+        ! ATAN2D and ATAN2PI (F2023), as OP_RATAN2
+        OP_RATAN2D = 281, OP_RATAN2PI = 282, &
+        ! TOKENIZE (F2023): rank-1 array d becomes the tokens (c = 1), the
+        ! separators (2), or the first (3) or last (4) positions of the
+        ! tokens of the string in slot a, delimited by characters of slot b
+        OP_TOKENIZE = 283, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -152,7 +158,14 @@ module sf_bytecode
                                   F_SINH = 11, F_COSH = 12, F_TANH = 13, F_AINT = 14, F_ANINT = 15, &
                                   F_ASINH = 16, F_ACOSH = 17, F_ATANH = 18, F_ERF = 19, F_ERFC = 20, &
                                   F_ERFC_SCALED = 21, F_GAMMA = 22, F_LOG_GAMMA = 23, F_BESSEL_J0 = 24, &
-                                  F_BESSEL_J1 = 25, F_BESSEL_Y0 = 26, F_BESSEL_Y1 = 27
+                                  F_BESSEL_J1 = 25, F_BESSEL_Y0 = 26, F_BESSEL_Y1 = 27, &
+                                  F_SIND = 28, F_COSD = 29, F_TAND = 30, F_ASIND = 31, F_ACOSD = 32, &
+                                  F_ATAND = 33, F_SINPI = 34, F_COSPI = 35, F_TANPI = 36, F_ASINPI = 37, &
+                                  F_ACOSPI = 38, F_ATANPI = 39
+    ! F_FOLD + one of F_SIND ... F_ATANPI (or field c = 1 of OP_RATAN2D and
+    ! OP_RATAN2PI): of constant arguments, so correctly rounded, as gfortran
+    ! folds them (its run-time library's values often differ in the last bit).
+    integer, parameter, public :: F_FOLD = 100
     ! OP_IBIT selects a bit intrinsic with field c; those from BI_BTEST on
     ! give LOGICAL results.
     integer, parameter, public :: BI_IAND = 1, BI_IOR = 2, BI_IEOR = 3, BI_ISHFT = 4, BI_IBSET = 5, &
@@ -191,7 +204,8 @@ module sf_bytecode
                                   S_IEEE_CLASS = 46, S_IEEE_VALUE = 47, S_IEEE_COPY_SIGN = 48, &
                                   S_IEEE_NEXT_AFTER = 49, S_IEEE_LOGB = 50, S_IEEE_SCALB = 51, S_IEEE_REM = 52, &
                                   S_IEEE_RINT = 53, S_IEEE_FMA_C = 54, S_IEEE_FMA = 55, S_IEEE_MAX_NUM = 56, &
-                                  S_IEEE_MIN_NUM = 57, S_IEEE_MAX_NUM_MAG = 58, S_IEEE_MIN_NUM_MAG = 59
+                                  S_IEEE_MIN_NUM = 57, S_IEEE_MAX_NUM_MAG = 58, S_IEEE_MIN_NUM_MAG = 59, &
+                                  S_IEEE_MAX = 60, S_IEEE_MIN = 61, S_IEEE_MAX_MAG = 62, S_IEEE_MIN_MAG = 63
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8
@@ -199,7 +213,7 @@ module sf_bytecode
     integer, parameter, public :: CF_LEN = 1, CF_LEN_TRIM = 2, CF_TRIM = 3, CF_ADJUSTL = 4, CF_ADJUSTR = 5, &
                                   CF_INDEX = 6, CF_SCAN = 7, CF_VERIFY = 8, CF_REPEAT = 9, CF_ACHAR = 10, &
                                   CF_IACHAR = 11, CF_LGE = 12, CF_LGT = 13, CF_LLE = 14, CF_LLT = 15, &
-                                  CF_CHAR = 16
+                                  CF_CHAR = 16, CF_SPLIT = 17
     ! OP_BOUNDS_ARRAY selects LBOUND, UBOUND or SHAPE with field c.
     integer, parameter, public :: B_LBOUND = 1, B_UBOUND = 2, B_SHAPE = 3
 

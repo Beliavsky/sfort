@@ -17,7 +17,8 @@
 ! arguments INTENT(IN), so the actual cannot change during the call.
 module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, int8, int16, int32, int64
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_positive_inf, ieee_negative_inf
+    use, intrinsic :: iso_fortran_env, only: real128
     use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t
     use sf_base
     use sf_bytecode
@@ -29,6 +30,8 @@ module sf_vm
                          put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
                          in_forget
     implicit none
+    ! (For folding constants correctly rounded.)
+    integer, parameter :: qp = real128
     private
     public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t, program_name, program_args
     public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show
@@ -444,12 +447,12 @@ contains
                 u = getr(a); w = getr(b)
                 call setr(d, merge(w, u, w > u .or. ieee_is_nan(u)), k)
             case (OP_RSIGN); call setr(d, sign(getr(a), getr(b)), k)
-            case (OP_RMOD, OP_RMODULO, OP_RATAN2)
+            case (OP_RMOD, OP_RMODULO, OP_RATAN2, OP_RATAN2D, OP_RATAN2PI)
                 u = getr(a); w = getr(b)
                 if (k == 4) then
-                    call setr(d, real(real_binary4(op, real(u, sp), real(w, sp)), dp), 4)
+                    call setr(d, real(real_binary4(op, real(u, sp), real(w, sp), c), dp), 4)
                 else
-                    call setr(d, real_binary8(op, u, w), 8)
+                    call setr(d, real_binary8(op, u, w, c), 8)
                 end if
             case (OP_RFUNC)
                 u = getr(a)
@@ -483,6 +486,8 @@ contains
                 call seti(d, int(arrs(a)%rank, i8))
             case (OP_TRANSFER)
                 call transfer_op(d, a, b, c, k)
+            case (OP_TOKENIZE)
+                call tokenize_op(d, getc(a), getc(b), c)
             case (OP_RMODEL)
                 select case (c)
                 case (MD_EXPONENT)
@@ -803,7 +808,7 @@ contains
             end if
             ib(s) = n8
             idf(s) = .true.
-        case (S_IEEE_IS_NAN:S_IEEE_MIN_NUM_MAG)
+        case (S_IEEE_IS_NAN:S_IEEE_MIN_MAG)
             call ieee_op(which, s, k, a, b)
         case default
             call fail('internal error: unknown intrinsic subroutine')
@@ -901,8 +906,39 @@ contains
         case (S_IEEE_MIN_NUM); call setr(s, ieee_min_num(x, y), k)
         case (S_IEEE_MAX_NUM_MAG); call setr(s, ieee_max_num_mag(x, y), k)
         case (S_IEEE_MIN_NUM_MAG); call setr(s, ieee_min_num_mag(x, y), k)
+        case (S_IEEE_MAX:S_IEEE_MIN_MAG)
+            ! (F2023's IEEE maximum and minimum: a NaN argument gives a NaN,
+            ! and +0 is larger than -0.)
+            call setr(s, max_min(which, x, y), k)
         end select
     contains
+        recursive real(dp) function max_min(w, p, q) result(r)
+            integer, intent(in) :: w
+            real(dp), intent(in) :: p, q
+            if (ieee_is_nan(p) .or. ieee_is_nan(q)) then
+                r = p + q
+                return
+            end if
+            select case (w)
+            case (S_IEEE_MAX)
+                r = merge(p, q, p > q .or. (p == q .and. .not. ieee_signbit(p)))
+            case (S_IEEE_MIN)
+                r = merge(p, q, p < q .or. (p == q .and. ieee_signbit(p)))
+            case (S_IEEE_MAX_MAG)
+                if (abs(p) == abs(q)) then
+                    r = max_min(S_IEEE_MAX, p, q)
+                else
+                    r = merge(p, q, abs(p) > abs(q))
+                end if
+            case default
+                if (abs(p) == abs(q)) then
+                    r = max_min(S_IEEE_MIN, p, q)
+                else
+                    r = merge(p, q, abs(p) < abs(q))
+                end if
+            end select
+        end function max_min
+
         type(ieee_class_type) function class_of(ordinal) result(cl)
             integer, intent(in) :: ordinal
             select case (ordinal)
@@ -3966,6 +4002,47 @@ contains
     ! elements of rank-1 array d, of d's type: size_slot elements, or with
     ! one = 1 a single one, or enough to hold them all. Bytes beyond the
     ! source's are zero.
+    ! TOKENIZE: array d becomes the tokens of s (what = 1, padded to the
+    ! longest), its separators (2), or the tokens' first (3) or last (4)
+    ! positions; each character of set delimits a token.
+    subroutine tokenize_op(d, s, set, what)
+        integer, intent(in) :: d, what
+        character(*), intent(in) :: s, set
+        integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), i, n, w
+        integer(i8), allocatable :: first(:), last(:)
+        n = 1
+        do i = 1, len(s)
+            if (index(set, s(i:i)) > 0) n = n + 1
+        end do
+        allocate (first(n), last(n))
+        first(1) = 1
+        w = 1
+        do i = 1, len(s)
+            if (index(set, s(i:i)) == 0) cycle
+            last(w) = i - 1
+            w = w + 1
+            first(w) = i + 1
+        end do
+        last(n) = len(s)
+        lo = 1
+        ext = 0
+        ext(1) = merge(n - 1, n, what == 2)
+        select case (what)
+        case (1); arrs(d)%clen = int(maxval(last - first + 1))
+        case (2); arrs(d)%clen = 1
+        end select
+        if (arrs(d)%alloc) call arr_free(d)
+        call arr_allocate(d, lo, ext, .false.)
+        do i = 1, ext(1)
+            select case (what)
+            case (1); arrs(d)%sv(i)%s = fit(s(first(i):last(i)), arrs(d)%clen)
+            case (2); arrs(d)%sv(i)%s = s(last(i) + 1:last(i) + 1)
+            case (3); arrs(d)%iv(i) = first(i)
+            case default; arrs(d)%iv(i) = last(i)
+            end select
+        end do
+    end subroutine tokenize_op
+
     subroutine transfer_op(d, a, size_slot, one, len_slot)
         integer, intent(in) :: d, a, size_slot, one, len_slot
         character(:), allocatable :: buf, chunk
@@ -4978,6 +5055,24 @@ contains
         case (CF_INDEX)
             t = getc(b)
             call seti(d, int(index(s, t, back), i8))
+        case (CF_SPLIT)
+            ! (SPLIT: slot d holds POS, and gets the next delimiter's.)
+            t = getc(b)
+            x = geti(d)
+            if (back) then
+                if (x < 1 .or. x > len(s) + 1) &
+                    call fail('the POS argument of SPLIT, '//int_str(x)//', is not from 1 to '// &
+                              int_str(len(s) + 1_i8)//' with BACK true')
+                call seti(d, int(scan(s(1:x - 1), t, .true.), i8))
+            else
+                if (x < 0 .or. x > len(s)) &
+                    call fail('the POS argument of SPLIT, '//int_str(x)//', is not from 0 to '//int_str(len(s) + 0_i8))
+                if (scan(s(x + 1:), t) > 0) then
+                    call seti(d, x + scan(s(x + 1:), t))
+                else
+                    call seti(d, len(s) + 1_i8)
+                end if
+            end if
         case (CF_SCAN)
             t = getc(b)
             call seti(d, int(scan(s, t, back), i8))
@@ -5710,25 +5805,103 @@ contains
     end function real_to_int
 
     ! ------------------------------------------------------------ REAL helpers
-    real(sp) function real_binary4(op, x, y) result(r)
-        integer, intent(in) :: op
+    real(sp) function real_binary4(op, x, y, c) result(r)
+        integer, intent(in) :: op, c
         real(sp), intent(in) :: x, y
+        if (c == 1 .and. (op == OP_RATAN2D .or. op == OP_RATAN2PI)) then
+            r = real(fold_atan2(op, real(x, qp), real(y, qp)), sp)
+            return
+        end if
         select case (op)
         case (OP_RMOD); r = mod(x, y)
         case (OP_RMODULO); r = modulo(x, y)
+        case (OP_RATAN2D); r = atan2d(x, y)
+        case (OP_RATAN2PI); r = atan2pi(x, y)
         case default; r = atan2(x, y)
         end select
     end function real_binary4
 
-    real(dp) function real_binary8(op, x, y) result(r)
-        integer, intent(in) :: op
+    real(dp) function real_binary8(op, x, y, c) result(r)
+        integer, intent(in) :: op, c
         real(dp), intent(in) :: x, y
+        if (c == 1 .and. (op == OP_RATAN2D .or. op == OP_RATAN2PI)) then
+            r = real(fold_atan2(op, real(x, qp), real(y, qp)), dp)
+            return
+        end if
         select case (op)
         case (OP_RMOD); r = mod(x, y)
         case (OP_RMODULO); r = modulo(x, y)
+        case (OP_RATAN2D); r = atan2d(x, y)
+        case (OP_RATAN2PI); r = atan2pi(x, y)
         case default; r = atan2(x, y)
         end select
     end function real_binary8
+
+    ! The degree and half-revolution functions of constant arguments,
+    ! correctly rounded as gfortran folds them (with MPFR): by real(16)
+    ! arithmetic, exact at multiples of a quarter turn.
+    real(qp) function fold_trig(f, x) result(r)
+        integer, intent(in) :: f
+        real(qp), intent(in) :: x
+        real(qp), parameter :: pi_q = acos(-1.0_qp)
+        real(qp) :: t, per, h
+        integer :: which
+        select case (f)
+        case (F_SIND, F_COSD, F_TAND, F_SINPI, F_COSPI, F_TANPI)
+            per = merge(360.0_qp, 2.0_qp, f <= F_TAND)
+            which = modulo(f - F_SIND, 6)          ! 0 sin, 1 cos, 2 tan
+            t = modulo(x, per)
+            h = per/4
+            if (modulo(t, h) == 0) then
+                select case (nint(t/h))
+                case (0)
+                    r = merge(1.0_qp, sign(0.0_qp, x), which == 1)
+                case (1)
+                    select case (which)
+                    case (0); r = 1
+                    case (1); r = 0
+                    case default; r = ieee_value(r, ieee_positive_inf)
+                    end select
+                case (2)
+                    select case (which)
+                    case (0); r = sign(0.0_qp, x)
+                    case (1); r = -1
+                    case default; r = -sign(0.0_qp, x)
+                    end select
+                case default
+                    select case (which)
+                    case (0); r = -1
+                    case (1); r = 0
+                    case default; r = ieee_value(r, ieee_negative_inf)
+                    end select
+                end select
+                return
+            end if
+            t = t*(2*pi_q/per)
+            select case (which)
+            case (0); r = sin(t)
+            case (1); r = cos(t)
+            case default; r = tan(t)
+            end select
+        case (F_ASIND); r = asin(x)*(180/pi_q)
+        case (F_ACOSD); r = acos(x)*(180/pi_q)
+        case (F_ATAND); r = atan(x)*(180/pi_q)
+        case (F_ASINPI); r = asin(x)/pi_q
+        case (F_ACOSPI); r = acos(x)/pi_q
+        case default; r = atan(x)/pi_q
+        end select
+    end function fold_trig
+
+    real(qp) function fold_atan2(op, y, x) result(r)
+        integer, intent(in) :: op
+        real(qp), intent(in) :: y, x
+        real(qp), parameter :: pi_q = acos(-1.0_qp)
+        if (op == OP_RATAN2D) then
+            r = atan2(y, x)*(180/pi_q)
+        else
+            r = atan2(y, x)/pi_q
+        end if
+    end function fold_atan2
 
     real(sp) function real_func4(f, x) result(r)
         integer, intent(in) :: f
@@ -5760,6 +5933,19 @@ contains
         case (F_BESSEL_J1); r = bessel_j1(x)
         case (F_BESSEL_Y0); r = bessel_y0(x)
         case (F_BESSEL_Y1); r = bessel_y1(x)
+        case (F_SIND); r = sind(x)
+        case (F_COSD); r = cosd(x)
+        case (F_TAND); r = tand(x)
+        case (F_ASIND); r = asind(x)
+        case (F_ACOSD); r = acosd(x)
+        case (F_ATAND); r = atand(x)
+        case (F_SINPI); r = sinpi(x)
+        case (F_COSPI); r = cospi(x)
+        case (F_TANPI); r = tanpi(x)
+        case (F_ASINPI); r = asinpi(x)
+        case (F_ACOSPI); r = acospi(x)
+        case (F_ATANPI); r = atanpi(x)
+        case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, qp)), sp)
         case default; r = anint(x)
         end select
     end function real_func4
@@ -5794,6 +5980,19 @@ contains
         case (F_BESSEL_J1); r = bessel_j1(x)
         case (F_BESSEL_Y0); r = bessel_y0(x)
         case (F_BESSEL_Y1); r = bessel_y1(x)
+        case (F_SIND); r = sind(x)
+        case (F_COSD); r = cosd(x)
+        case (F_TAND); r = tand(x)
+        case (F_ASIND); r = asind(x)
+        case (F_ACOSD); r = acosd(x)
+        case (F_ATAND); r = atand(x)
+        case (F_SINPI); r = sinpi(x)
+        case (F_COSPI); r = cospi(x)
+        case (F_TANPI); r = tanpi(x)
+        case (F_ASINPI); r = asinpi(x)
+        case (F_ACOSPI); r = acospi(x)
+        case (F_ATANPI); r = atanpi(x)
+        case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, qp)), dp)
         case default; r = anint(x)
         end select
     end function real_func8
@@ -6207,9 +6406,9 @@ contains
                             do i = 1, m
                                 u = vwork(i, a); w = vwork(i, b)
                                 if (k == 4) then
-                                    vwork(i, d) = real(real_binary4(op, real(u, sp), real(w, sp)), dp)
+                                    vwork(i, d) = real(real_binary4(op, real(u, sp), real(w, sp), pl%ins(j)%c), dp)
                                 else
-                                    vwork(i, d) = real_binary8(op, u, w)
+                                    vwork(i, d) = real_binary8(op, u, w, pl%ins(j)%c)
                                 end if
                             end do
                         end select
@@ -6398,7 +6597,8 @@ contains
                     ins(ni)%b = rcol(b, .true.)
                     ins(ni)%d = rcol(d, .false.)
                 end if
-            case (OP_RSUB, OP_RDIV, OP_RPOW, OP_RMIN, OP_RMAX, OP_RSIGN, OP_RMOD, OP_RMODULO, OP_RATAN2)
+            case (OP_RSUB, OP_RDIV, OP_RPOW, OP_RMIN, OP_RMAX, OP_RSIGN, OP_RMOD, OP_RMODULO, OP_RATAN2, &
+                  OP_RATAN2D, OP_RATAN2PI)
                 ins(ni)%what = V_BIN
                 ins(ni)%a = rcol(a, .true.)
                 ins(ni)%b = rcol(b, .true.)

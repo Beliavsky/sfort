@@ -17,6 +17,7 @@ submodule (sf_compiler) sf_compiler_ieee
         'ieee_unordered', 'ieee_class', 'ieee_value', 'ieee_copy_sign', 'ieee_next_after', &
         'ieee_logb', 'ieee_scalb', 'ieee_rem', 'ieee_rint', 'ieee_fma', &
         'ieee_max_num', 'ieee_min_num', 'ieee_max_num_mag', 'ieee_min_num_mag', &
+        'ieee_max', 'ieee_min', 'ieee_max_mag', 'ieee_min_mag', &
         'ieee_quiet_eq', 'ieee_quiet_ne', 'ieee_quiet_lt', 'ieee_quiet_le', 'ieee_quiet_gt', 'ieee_quiet_ge', &
         'ieee_signaling_eq', 'ieee_signaling_ne', 'ieee_signaling_lt', 'ieee_signaling_le', &
         'ieee_signaling_gt', 'ieee_signaling_ge', &
@@ -31,7 +32,7 @@ submodule (sf_compiler) sf_compiler_ieee
         'ieee_support_flag', 'ieee_support_halting', &
         'operator(==)', 'operator(/=)']
     ! The first name that is not supported yet.
-    integer, parameter :: IEEE_FIRST_UNSUPPORTED = 44
+    integer, parameter :: IEEE_FIRST_UNSUPPORTED = findloc(IEEE_NAMES, 'ieee_get_rounding_mode', 1)
     ! Enumerators of IEEE_CLASS_TYPE (ordinals 1 to 11; the SUBNORMAL names
     ! of Fortran 2018 are the DENORMAL ones) and of IEEE_ROUND_TYPE (1 to 6).
     character(len=*), parameter :: CLASS_NAMES(*) = [character(len=24) :: &
@@ -228,7 +229,8 @@ contains
             pc = emit(OP_CALL_INTRINSIC, 0, z%slot, 0, S_IEEE_FMA_C, kind_of(x%ty), at_line, at_col)
             pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, y%slot, S_IEEE_FMA, kind_of(x%ty), at_line, at_col)
 
-        case ('ieee_max_num', 'ieee_min_num', 'ieee_max_num_mag', 'ieee_min_num_mag')
+        case ('ieee_max_num', 'ieee_min_num', 'ieee_max_num_mag', 'ieee_min_num_mag', 'ieee_max', 'ieee_min', &
+              'ieee_max_mag', 'ieee_min_mag')
             call args2('x', 'y', 2)
             x = real_arg(1)
             y = real_arg(2)
@@ -237,7 +239,11 @@ contains
             case ('ieee_max_num'); code = S_IEEE_MAX_NUM
             case ('ieee_min_num'); code = S_IEEE_MIN_NUM
             case ('ieee_max_num_mag'); code = S_IEEE_MAX_NUM_MAG
-            case default; code = S_IEEE_MIN_NUM_MAG
+            case ('ieee_min_num_mag'); code = S_IEEE_MIN_NUM_MAG
+            case ('ieee_max'); code = S_IEEE_MAX
+            case ('ieee_min'); code = S_IEEE_MIN
+            case ('ieee_max_mag'); code = S_IEEE_MAX_MAG
+            case default; code = S_IEEE_MIN_MAG
             end select
             v = temp(x%ty)
             pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, y%slot, code, kind_of(x%ty), at_line, at_col)

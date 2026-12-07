@@ -597,7 +597,7 @@ module sf_compiler
         ' iabs dabs cabs dsqrt csqrt dexp cexp alog dlog clog alog10 dlog10 dsin csin dcos ccos dtan dasin' // &
         ' dacos datan datan2 dsinh dcosh dtanh amod dmod isign dsign idim ddim max0 amax0 max1 amax1 dmax1' // &
         ' min0 amin0 min1 amin1 dmin1 ifix idint idnint dnint dint dprod sngl float '
-    character(*), parameter :: STANDARD_SUBROUTINES = ' cpu_time date_and_time execute_command_line' // &
+    character(*), parameter :: STANDARD_SUBROUTINES = ' cpu_time date_and_time execute_command_line split tokenize' // &
         ' get_command get_command_argument get_environment_variable move_alloc mvbits random_init' // &
         ' random_number random_seed system_clock co_broadcast co_max co_min co_reduce co_sum event_query '
 
@@ -1948,6 +1948,10 @@ module sf_compiler
             integer, intent(in) :: t, v
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
+
+        module recursive subroutine gen_tokenize(s)
+            integer, intent(in) :: s
+        end subroutine gen_tokenize
 
         module recursive function gen_conditional(n) result(v)
             integer, intent(in) :: n

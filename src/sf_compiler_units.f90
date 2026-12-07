@@ -903,6 +903,9 @@ contains
             call constant('real32', 4); call constant('real64', 8); call constant('real128', 16)
             call constant('input_unit', 5); call constant('output_unit', 6); call constant('error_unit', 0)
             call constant('iostat_end', -1); call constant('iostat_eor', -2)
+            call constant('logical8', 1); call constant('logical16', 2)
+            call constant('logical32', 4); call constant('logical64', 8)
+            call constant('real16', -2)
             cur_scope = saved
         end if
         sc = env_scope

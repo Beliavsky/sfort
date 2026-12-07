@@ -28,7 +28,9 @@ contains
               'alog', 'dlog', 'clog', 'alog10', 'dlog10', 'dsin', 'csin', 'dcos', 'ccos', 'dtan', 'dasin', &
               'dacos', 'datan', 'datan2', 'dsinh', 'dcosh', 'dtanh', 'amod', 'dmod', 'isign', 'dsign', 'idim', &
               'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &
-              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan', 'next', 'previous')
+              'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan', 'next', 'previous', 'sind', 'cosd', &
+              'tand', 'asind', 'acosd', 'atand', 'atan2d', 'sinpi', 'cospi', 'tanpi', 'asinpi', 'acospi', &
+              'atanpi', 'atan2pi')
             is_elemental = .true.
         case default
             is_elemental = .false.

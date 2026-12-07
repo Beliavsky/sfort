@@ -1120,7 +1120,12 @@ contains
 
         case ('sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', &
               'aint', 'anint', 'atan', 'asinh', 'acosh', 'atanh', 'erf', 'erfc', 'erfc_scaled', 'gamma', &
-              'log_gamma', 'bessel_j0', 'bessel_j1', 'bessel_y0', 'bessel_y1')
+              'log_gamma', 'bessel_j0', 'bessel_j1', 'bessel_y0', 'bessel_y1', 'sind', 'cosd', 'tand', &
+              'asind', 'acosd', 'atand', 'sinpi', 'cospi', 'tanpi', 'asinpi', 'acospi', 'atanpi')
+            if (nargs >= 1) then
+                if (is_complex(arg_type(args(1))) .and. (name(len(name):) == 'd' .or. index(name, 'pi') > 0)) &
+                    call error('the argument of '//upper(name)//' must be REAL')
+            end if
             if (nargs >= 1) then
                 if (is_complex(arg_type(args(1))) .and. index(' asinh acosh atanh erf erfc erfc_scaled gamma '// &
                     'log_gamma bessel_j0 bessel_j1 bessel_y0 bessel_y1 ', ' '//name//' ') > 0) &
@@ -1128,6 +1133,10 @@ contains
             end if
             if (name == 'atan' .and. nargs == 2) then
                 v = real_pair(OP_RATAN2)
+            else if (name == 'atand' .and. nargs == 2) then
+                v = real_pair(OP_RATAN2D, folds())
+            else if (name == 'atanpi' .and. nargs == 2) then
+                v = real_pair(OP_RATAN2PI, folds())
             else if (is_complex(arg_type(args(1))) .and. name /= 'log10' .and. name /= 'aint' .and. &
                      name /= 'anint') then
                 call want_args(1)
@@ -1181,8 +1190,23 @@ contains
                 case ('bessel_j1'); f = F_BESSEL_J1
                 case ('bessel_y0'); f = F_BESSEL_Y0
                 case ('bessel_y1'); f = F_BESSEL_Y1
+                case ('sind'); f = F_SIND
+                case ('cosd'); f = F_COSD
+                case ('tand'); f = F_TAND
+                case ('asind'); f = F_ASIND
+                case ('acosd'); f = F_ACOSD
+                case ('atand'); f = F_ATAND
+                case ('sinpi'); f = F_SINPI
+                case ('cospi'); f = F_COSPI
+                case ('tanpi'); f = F_TANPI
+                case ('asinpi'); f = F_ASINPI
+                case ('acospi'); f = F_ACOSPI
+                case ('atanpi'); f = F_ATANPI
                 case default; f = F_ANINT
                 end select
+                if (f >= F_SIND .and. f <= F_ATANPI) then
+                    if (folds()) f = f + F_FOLD
+                end if
                 t = x%ty
                 if (kind_node /= 0) t = real_type(supported_kind('REAL'))
                 v = temp(t)
@@ -1192,6 +1216,23 @@ contains
 
         case ('atan2')
             v = real_pair(OP_RATAN2)
+        case ('atan2d')
+            v = real_pair(OP_RATAN2D, folds())
+        case ('atan2pi')
+            v = real_pair(OP_RATAN2PI, folds())
+
+        case ('selected_logical_kind')
+            ! (gfortran's kinds; sfort has only LOGICAL(4), and a declaration
+            ! of another kind says so.)
+            call want_args(1)
+            select case (int_arg_const(1))
+            case (:8); v = constant_int(1_i8, TY_I4)
+            case (9:16); v = constant_int(2_i8, TY_I4)
+            case (17:32); v = constant_int(4_i8, TY_I4)
+            case (33:64); v = constant_int(8_i8, TY_I4)
+            case (65:128); v = constant_int(16_i8, TY_I4)
+            case default; v = constant_int(-1_i8, TY_I4)
+            end select
 
         case ('mod', 'modulo', 'sign', 'dim')
             call want_args(2)
@@ -1644,17 +1685,52 @@ contains
                 call error('the arguments of '//upper(name)//' must be INTEGER, not '//type_name(r%ty))
         end function int_arg
 
-        recursive function real_pair(code) result(r)
+        recursive function real_pair(code, fold) result(r)
             integer, intent(in) :: code
+            logical, intent(in), optional :: fold
             type(val_t) :: r, p, q
-            integer :: ipc
+            integer :: ipc, c
             call want_args(2)
             p = real_arg(1)
             q = real_arg(2)
             if (p%ty /= q%ty) call error('the arguments of '//upper(name)//' must have the same kind')
             r = temp(p%ty)
-            ipc = emit(code, r%slot, p%slot, q%slot, 0, kind_of(p%ty), at_line, at_col)
+            c = 0
+            if (present(fold)) c = merge(1, 0, fold)
+            ipc = emit(code, r%slot, p%slot, q%slot, c, kind_of(p%ty), at_line, at_col)
         end function real_pair
+
+        ! Whether the arguments are constant expressions, whose values
+        ! gfortran folds correctly rounded (F_FOLD).
+        logical function folds()
+            integer :: j
+            folds = const_mode
+            if (folds) return
+            folds = .true.
+            do j = 1, nargs
+                folds = folds .and. constant_expr(args(j))
+            end do
+        end function folds
+
+        recursive logical function constant_expr(x) result(yes)
+            integer, intent(in) :: x
+            integer :: id
+            yes = .false.
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL)
+                yes = .true.
+            case (N_NAME)
+                id = lookup(nodes(x)%name)
+                if (id > 0) yes = syms(id)%is_param .and. syms(id)%rank == 0
+            case (N_UNARY)
+                if (nodes(x)%op /= OP_DEFINED) yes = constant_expr(nodes(x)%a)
+            case (N_BINARY)
+                if (nodes(x)%op /= OP_DEFINED) then
+                    yes = constant_expr(nodes(x)%a)
+                    if (yes) yes = constant_expr(nodes(x)%b)
+                end if
+            end select
+        end function constant_expr
 
         integer function supported_kind(what) result(kk)
             character(*), intent(in) :: what

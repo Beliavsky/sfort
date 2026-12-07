@@ -29,10 +29,10 @@ supported); the notes say what is missing.
 | Sized types `REAL*8`, `COMPLEX*16`, `INTEGER*4`, `LOGICAL*4` and `DOUBLE COMPLEX` | Extension | 🟡 | `DOUBLE COMPLEX` only; the `*n` forms are rejected |
 | LOGICAL | F77 or earlier | 🟡 | Default kind only |
 | CHARACTER | F77 or earlier | 🟡 | Kind 1 only |
-| `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. SELECTED_REAL_KIND gives gfortran's values, 10 and 16 and the negative ones included, and SELECTED_INT_KIND its 16 (declaring a variable of those kinds is then an error that says so); SELECTED_INT_KIND gives 4, not 1 or 2, for small ranges |
-| ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ...); not COMPILER_VERSION or COMPILER_OPTIONS |
+| `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. SELECTED_REAL_KIND gives gfortran's values, 10 and 16 and the negative ones included, and SELECTED_INT_KIND its 16 (declaring a variable of those kinds is then an error that says so); SELECTED_INT_KIND gives 4, not 1 or 2, for small ranges. SELECTED_LOGICAL_KIND (F2023) gives gfortran's values, though only LOGICAL(4) can be declared |
+| ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ..., and F2023's `logical8` ... `logical64` and `real16`); not COMPILER_VERSION or COMPILER_OPTIONS |
 | ISO_C_BINDING and C procedure bindings | F2003; descriptors F2018; C_F_POINTER LOWER F2023 | ❌ | A native module may use it inside, since gfortran compiles it |
-| IEEE_ARITHMETIC | F2003; F2018 functions | 🟡 | IEEE_VALUE, IEEE_CLASS with the IEEE_CLASS_TYPE constants (including the F2018 SUBNORMAL names) and `==`/`/=`, IEEE_ROUND_TYPE constants, IEEE_IS_NAN, IEEE_IS_FINITE, IEEE_IS_NEGATIVE, IEEE_IS_NORMAL, IEEE_SIGNBIT, IEEE_UNORDERED, IEEE_COPY_SIGN, IEEE_NEXT_AFTER, IEEE_LOGB, IEEE_SCALB, IEEE_REM, IEEE_RINT, IEEE_FMA, IEEE_MAX_NUM, IEEE_MIN_NUM, IEEE_MAX_NUM_MAG, IEEE_MIN_NUM_MAG, the IEEE_QUIET_* and IEEE_SIGNALING_* comparisons, the IEEE_SUPPORT_* inquiries and IEEE_SELECTED_REAL_KIND, elemental, through ONLY and renames, with gfortran's results. Not the rounding and underflow modes (IEEE_GET/SET_ROUNDING_MODE, ...), IEEE_RINT's ROUND argument, or IEEE_INT and IEEE_REAL (which gfortran also lacks) |
+| IEEE_ARITHMETIC | F2003; F2018 functions | 🟡 | IEEE_VALUE, IEEE_CLASS with the IEEE_CLASS_TYPE constants (including the F2018 SUBNORMAL names) and `==`/`/=`, IEEE_ROUND_TYPE constants, IEEE_IS_NAN, IEEE_IS_FINITE, IEEE_IS_NEGATIVE, IEEE_IS_NORMAL, IEEE_SIGNBIT, IEEE_UNORDERED, IEEE_COPY_SIGN, IEEE_NEXT_AFTER, IEEE_LOGB, IEEE_SCALB, IEEE_REM, IEEE_RINT, IEEE_FMA, IEEE_MAX_NUM, IEEE_MIN_NUM, IEEE_MAX_NUM_MAG, IEEE_MIN_NUM_MAG, F2023's IEEE_MAX, IEEE_MIN, IEEE_MAX_MAG and IEEE_MIN_MAG (which gfortran lacks; checked with ifx), the IEEE_QUIET_* and IEEE_SIGNALING_* comparisons, the IEEE_SUPPORT_* inquiries and IEEE_SELECTED_REAL_KIND, elemental, through ONLY and renames, with gfortran's results. Not the rounding and underflow modes (IEEE_GET/SET_ROUNDING_MODE, ...), IEEE_RINT's ROUND argument, or IEEE_INT and IEEE_REAL (which gfortran also lacks) |
 | IEEE_EXCEPTIONS and IEEE_FEATURES | F2003 | ❌ | Exception flags and halting are not recorded |
 
 ## Control flow
@@ -102,7 +102,6 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | 🟡 | REAL arguments; not COMPLEX |
-| Degree and half-revolution trigonometry (`SIND`, `ACOSD`, `ATAN2D`, `SINPI`, `ATAN2PI`, ...) and `ATAN(Y, X)` | Mixed | 🟡 | `ATAN(Y, X)`; not the degree and half-revolution functions |
 | Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | 🟡 | Not the three-argument forms of BESSEL_JN and BESSEL_YN |
 | `OUT_OF_RANGE` | F2023 | ❌ |  |
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  |

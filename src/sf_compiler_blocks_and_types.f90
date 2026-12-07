@@ -452,7 +452,7 @@ contains
         case (BANK_REAL)
             select case (prog%op(n))
             case (OP_RADD, OP_RSUB, OP_RMUL, OP_RDIV, OP_RPOW, OP_RPOWI, OP_RNEG, OP_RABS, OP_RMOD, OP_RMODULO, &
-                  OP_RMIN, OP_RMAX, OP_RSIGN, OP_RATAN2, OP_RFUNC, OP_CVT_I_R, OP_CVT_R_R)
+                  OP_RMIN, OP_RMAX, OP_RSIGN, OP_RATAN2, OP_RATAN2D, OP_RATAN2PI, OP_RFUNC, OP_CVT_I_R, OP_CVT_R_R)
             case default
                 return
             end select

@@ -397,7 +397,8 @@ Limits:
   `ieee_is_finite`, `ieee_is_negative`, `ieee_is_normal`, `ieee_signbit`,
   `ieee_unordered`, `ieee_copy_sign`, `ieee_next_after`, `ieee_logb`,
   `ieee_scalb`, `ieee_rem`, `ieee_rint`, `ieee_fma`, `ieee_max_num` and
-  `ieee_min_num` (and their `_mag` forms), the `ieee_quiet_*` and
+  `ieee_min_num` (and their `_mag` forms), Fortran 2023's `ieee_max`,
+  `ieee_min`, `ieee_max_mag` and `ieee_min_mag`, the `ieee_quiet_*` and
   `ieee_signaling_*` comparisons, the `ieee_support_*` inquiries and
   `ieee_selected_real_kind`, elemental where the standard says so, with
   gfortran's results (the VM computes them with gfortran's own module).
@@ -722,6 +723,14 @@ argument out: `call bump((a < 0 ? x : y), (a < 0 ? 5.0 : .nil.))`. gfortran
 17 supports only the scalar expressions, and crashes on some of those;
 `sfort --compile` writes them all as IF constructs.
 
+Fortran 2023's other intrinsics: the degree and half-revolution
+trigonometric functions (`sind`, `acosd`, `atan2d`, `sinpi`, `atan2pi`, ...;
+constant arguments are folded correctly rounded, as gfortran folds them),
+`selected_logical_kind` and ISO_FORTRAN_ENV's `logical8` ... `logical64`
+and `real16`, and the subroutines `split` and `tokenize`
+(`call tokenize(line, ',;', tokens, separators)` or
+`call tokenize(line, ',;', first, last)`).
+
 Assumed-rank dummy arguments (F2018), `real, intent(in) :: x(..)`, take
 scalars and arrays of any rank. They can be asked their RANK, SIZE, SHAPE and
 bounds, passed on to other assumed-rank dummies, and used through SELECT
@@ -930,7 +939,10 @@ the Fortran backend instead: each is built with `sfort --compile` and must
 print what the gfortran-built original prints (or, for a test with a `.out`
 file, what that holds: these are the programs gfortran cannot build as
 written). It also counts the units
-translated and copied, with the reasons for copying.
+translated and copied, with the reasons for copying. A test with a
+`! BACKEND-SKIP: reason` comment uses a feature that neither gfortran nor
+the backend's translation has yet (TOKENIZE, IEEE_MAX); it is skipped and
+listed.
 
 ## Speed
 

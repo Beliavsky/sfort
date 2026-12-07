@@ -152,8 +152,11 @@ def backend_tests(args, sfort, workdir):
     Fortran backend, then gfortran) must print what the gfortran-compiled
     original prints, or for a test with a .out file (gfortran cannot build
     the original, or gets it wrong) what that holds. Also counts the units the backend
-    translated and those it copied as written."""
+    translated and those it copied as written. A test with a
+    "! BACKEND-SKIP: reason" comment (a feature that neither gfortran nor
+    the backend's translation has yet) is skipped, and listed."""
     failures = []
+    skipped = []
     counts = {"translated": 0, "copied": 0}
     reasons = {}
     files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
@@ -163,6 +166,10 @@ def backend_tests(args, sfort, workdir):
         if args.k and args.k not in name:
             continue
         PROGRESS.step(name)
+        m = re.search(r"^! BACKEND-SKIP: (.*?)\s*$", open(path, encoding="utf-8").read(), re.M)
+        if m:
+            skipped.append((name, m.group(1)))
+            continue
         n += 1
         stdin_data = b""
         if os.path.exists(path[:-4] + ".in"):
@@ -214,7 +221,7 @@ def backend_tests(args, sfort, workdir):
             failures.append((name, detail))
         elif args.v:
             print("PASS", name)
-    return n, failures, counts, reasons
+    return n, failures, counts, reasons, skipped
 
 
 def first_difference(got, want):
@@ -367,7 +374,7 @@ def main():
     if args.backend:
         PROGRESS.total = count_tests(args)
         with tempfile.TemporaryDirectory() as workdir:
-            n, failures, counts, reasons = backend_tests(args, sfort, workdir)
+            n, failures, counts, reasons, skipped = backend_tests(args, sfort, workdir)
         PROGRESS.finish()
         for name, detail in failures:
             print("FAIL", name)
@@ -375,8 +382,11 @@ def main():
         print("Units: {} translated, {} copied as written".format(counts["translated"], counts["copied"]))
         for why, k in sorted(reasons.items(), key=lambda x: -x[1])[:25]:
             print("  {:4d}  {}".format(k, why))
-        print("{} passed, {} failed ({} program tests with the {} backend)".format(
-            n - len(failures), len(failures), n, args.backend))
+        for name, why in skipped:
+            print("SKIP {}: {}".format(name, why))
+        print("{} passed, {} failed ({} program tests with the {} backend{})".format(
+            n - len(failures), len(failures), n, args.backend,
+            ", {} skipped".format(len(skipped)) if skipped else ""))
         sys.exit(1 if failures else 0)
     PROGRESS.total = count_tests(args)
     with tempfile.TemporaryDirectory() as workdir:

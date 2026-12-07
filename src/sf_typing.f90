@@ -571,10 +571,11 @@ contains
     ! The constants of ISO_FORTRAN_ENV that kinds and units use.
     subroutine intrinsic_module_env(st, s)
         integer, intent(in) :: st, s
-        character(22), parameter :: names(13) = [character(22) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
+        character(22), parameter :: names(18) = [character(22) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
                                                  'real64', 'real128', 'input_unit', 'output_unit', 'error_unit', &
-                                                 'iostat_end', 'iostat_eor', 'character_storage_size']
-        integer, parameter :: values(13) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8]
+                                                 'iostat_end', 'iostat_eor', 'character_storage_size', &
+                                                 'logical8', 'logical16', 'logical32', 'logical64', 'real16']
+        integer, parameter :: values(18) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2]
         integer :: i, k, id
         character(:), allocatable :: want, local
         if (nodes(st)%ival == 1) then
@@ -1402,7 +1403,7 @@ contains
         select case (name)
         case ('random_number', 'random_seed', 'cpu_time', 'system_clock', 'date_and_time', 'move_alloc', &
               'get_command_argument', 'get_command', 'get_environment_variable', 'execute_command_line', &
-              'mvbits', 'random_init')
+              'mvbits', 'random_init', 'split')
             yes = .true.
         case default
             yes = .false.
@@ -1930,7 +1931,9 @@ contains
               'conjg', 'gamma', 'log_gamma', 'erf', 'erfc', 'erfc_scaled', 'hypot', 'atan2', 'adjustl', 'adjustr', &
               'merge', 'iand', 'ior', 'ieor', 'not', 'ishft', 'ishftc', 'ibset', 'ibclr', 'ibits', 'fraction', &
               'spacing', 'nearest', 'rrspacing', 'scale', 'set_exponent', 'bessel_j0', 'bessel_j1', 'bessel_y0', &
-              'bessel_y1', 'shifta', 'shiftl', 'shiftr', 'dshiftl', 'dshiftr', 'merge_bits')
+              'bessel_y1', 'shifta', 'shiftl', 'shiftr', 'dshiftl', 'dshiftr', 'merge_bits', 'sind', 'cosd', &
+              'tand', 'asind', 'acosd', 'atand', 'atan2d', 'sinpi', 'cospi', 'tanpi', 'asinpi', 'acospi', &
+              'atanpi', 'atan2pi')
             t = t1
             t%rank = maxr
         case ('abs')
@@ -2025,6 +2028,7 @@ contains
             t%rank = maxr
         case ('kind', 'digits', 'precision', 'range', 'radix', 'minexponent', 'maxexponent', 'bit_size', &
               'storage_size', 'selected_int_kind', 'selected_real_kind', 'command_argument_count', 'size', &
+              'selected_logical_kind', &
               'new_line_count')
             t%ty = TT_INT
             t%kind = 4
@@ -2216,6 +2220,18 @@ contains
                 else
                     v = -1
                 end if
+            case ('selected_logical_kind')
+                if (nkids(e) /= 1) return
+                call const_int(plain(kid(e, 1)), s, x, ok)
+                if (.not. ok) return
+                select case (x)
+                case (:8); v = 1
+                case (9:16); v = 2
+                case (17:32); v = 4
+                case (33:64); v = 8
+                case (65:128); v = 16
+                case default; v = -1
+                end select
             end select
         end select
     end subroutine const_int

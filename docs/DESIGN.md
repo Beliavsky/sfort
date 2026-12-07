@@ -595,6 +595,22 @@ conditional expression of an assignment, CALL or PRINT before its statement
 into a temporary, since gfortran 17 lacks those of arrays and miscompiles
 some others.
 
+## Fortran 2023 intrinsics
+
+The degree and half-revolution functions are OP_RFUNC codes (and OP_RATAN2D
+and OP_RATAN2PI), which the VM computes with gfortran's own SIND ...
+ATAN2PI, so run-time values agree with a compiled program. gfortran folds
+constant arguments with MPFR, correctly rounded, and those values often
+differ in the last bit from its run-time library's; so when every argument
+is a constant expression (or in a constant initializer), the compiler adds
+F_FOLD to the code (or sets field c of the two-argument ops), and the VM
+computes the value in real(16), exact at multiples of a quarter turn with
+gfortran's signs of zero (`fold_trig`). SPLIT is the CHARACTER function
+CF_SPLIT, whose destination slot holds POS in and out. TOKENIZE fills a
+hidden ALLOCATABLE array with OP_TOKENIZE (tokens, separators, first or last
+positions), then assigns it to the argument. IEEE_MAX and its relatives are
+computed in the VM, since gfortran's IEEE_ARITHMETIC lacks them.
+
 ## TRANSFER
 
 sfort keeps values in typed banks (every INTEGER as 8 bytes, every REAL as a

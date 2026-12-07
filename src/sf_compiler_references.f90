@@ -2534,7 +2534,7 @@ contains
         integer :: actual(5)
         character(len=10) :: dummies(5)
         integer :: ndummy, nrequired
-        type(val_t) :: v, v2
+        type(val_t) :: v, v2, b, p, r
         name = nodes(s)%name
         if (is_ieee_call(name)) then
             call locate(s)
@@ -2549,7 +2549,14 @@ contains
             call gen_move_alloc(s)
             return
         end if
+        if (name == 'tokenize') then
+            call gen_tokenize(s)
+            return
+        end if
         select case (name)
+        case ('split')
+            dummies(1:4) = [character(10) :: 'string', 'set', 'pos', 'back']
+            ndummy = 4; nrequired = 3
         case ('random_number')
             dummies(1) = 'harvest'; ndummy = 1; nrequired = 1
         case ('cpu_time')
@@ -2693,6 +2700,36 @@ contains
             nodes(asg)%a = actual(4)
             nodes(asg)%b = e
             call gen_assign(asg)
+        case ('split')
+            ! POS: the position of the next (or with BACK, previous) delimiter.
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (v%ty /= TY_STR .or. rank_of(actual(1)) > 0) &
+                call error('the STRING argument of SPLIT must be a CHARACTER scalar')
+            v2 = gen_expr(actual(2))
+            call locate(actual(2))
+            if (v2%ty /= TY_STR .or. rank_of(actual(2)) > 0) &
+                call error('the SET argument of SPLIT must be a CHARACTER scalar')
+            j = 0
+            if (actual(4) /= 0) then
+                b = gen_expr(actual(4))
+                call locate(actual(4))
+                if (b%ty /= TY_L .or. rank_of(actual(4)) > 0) &
+                    call error('the BACK argument of SPLIT must be a LOGICAL scalar')
+                j = b%slot
+            end if
+            p = gen_expr(actual(3))
+            call locate(actual(3))
+            if (.not. is_int(p%ty) .or. rank_of(actual(3)) > 0) &
+                call error('the POS argument of SPLIT must be an INTEGER scalar')
+            r = temp(p%ty)
+            pc = emit(mov_op(p%ty), r%slot, p%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_CFUNC, r%slot, v%slot, v2%slot, CF_SPLIT, j, at_line, at_col)
+            nhidden = nhidden + 1
+            e = add_symbol('$g'//int_str(int(nhidden, i8)), p%ty, r%slot, .false.)
+            asg = new_node(N_NAME, nodes(s)%line, nodes(s)%col)
+            nodes(asg)%name = syms(e)%name
+            call emit_assignment(actual(3), asg)
         case ('system_clock')
             if (actual(1) /= 0) call set_by_call(actual(1), S_CLOCK_COUNT, .false.)
             if (actual(2) /= 0) call set_by_call(actual(2), S_CLOCK_RATE, .false.)
@@ -2714,6 +2751,109 @@ contains
             call emit_assignment(act, nm)
         end subroutine give
     end subroutine gen_call_stmt
+
+    ! TOKENIZE(STRING, SET, TOKENS [, SEPARATOR]) or TOKENIZE(STRING, SET,
+    ! FIRST, LAST) (F2023): each result made in a hidden array, then
+    ! assigned to the ALLOCATABLE argument.
+    module recursive subroutine gen_tokenize(s)
+        integer, intent(in) :: s
+        integer :: actual(4), i, j, arg, pos, form, pc
+        character(len=9) :: dummies(4)
+        type(val_t) :: str, set
+        actual = 0
+        form = 0
+        pos = 0
+        do i = 1, nkids(s)
+            arg = kid(s, i)
+            if (nodes(arg)%kind == N_KWARG) then
+                select case (nodes(arg)%name)
+                case ('string'); j = 1
+                case ('set'); j = 2
+                case ('tokens'); j = 3; call set_form(1)
+                case ('separator'); j = 4; call set_form(1)
+                case ('first'); j = 3; call set_form(2)
+                case ('last'); j = 4; call set_form(2)
+                case default
+                    call error_at(arg, 'TOKENIZE has no argument named "'//nodes(arg)%name//'"')
+                end select
+                pos = -1
+                if (actual(j) /= 0) call error_at(arg, 'argument '//upper(nodes(arg)%name)//' is given twice')
+                actual(j) = nodes(arg)%a
+            else
+                if (pos < 0) call error_at(arg, 'a positional argument cannot follow a keyword argument')
+                pos = pos + 1
+                if (pos > 4) call error_at(arg, 'too many arguments to tokenize')
+                actual(pos) = arg
+            end if
+        end do
+        call locate(s)
+        if (actual(1) == 0) call error('tokenize requires the STRING argument')
+        if (actual(2) == 0) call error('tokenize requires the SET argument')
+        if (actual(3) == 0) call error('tokenize requires the TOKENS or FIRST argument')
+        if (form == 0) then
+            form = merge(2, 1, is_int(value_type(actual(3))))
+        end if
+        if (form == 2 .and. actual(4) == 0) call error('tokenize requires the LAST argument with FIRST')
+        if (form == 1) then
+            dummies = [character(9) :: 'STRING', 'SET', 'TOKENS', 'SEPARATOR']
+        else
+            dummies = [character(9) :: 'STRING', 'SET', 'FIRST', 'LAST']
+        end if
+        str = gen_expr(actual(1))
+        call locate(actual(1))
+        if (str%ty /= TY_STR .or. rank_of(actual(1)) > 0) &
+            call error('the STRING argument of TOKENIZE must be a CHARACTER scalar')
+        set = gen_expr(actual(2))
+        call locate(actual(2))
+        if (set%ty /= TY_STR .or. rank_of(actual(2)) > 0) &
+            call error('the SET argument of TOKENIZE must be a CHARACTER scalar')
+        do j = 3, 4
+            if (actual(j) /= 0) call result_to(j)
+        end do
+    contains
+        subroutine set_form(f)
+            integer, intent(in) :: f
+            if (form /= 0 .and. form /= f) &
+                call error_at(arg, 'TOKENIZE takes TOKENS and SEPARATOR, or FIRST and LAST')
+            form = f
+        end subroutine set_form
+
+        recursive subroutine result_to(j)
+            integer, intent(in) :: j
+            integer :: x, id, arr, ty, hid
+            x = actual(j)
+            call locate(x)
+            if (nodes(x)%kind /= N_NAME) call error('the '//trim(dummies(j))//' argument of TOKENIZE must be '// &
+                                                     'an ALLOCATABLE array variable')
+            id = variable(nodes(x)%name)
+            if (.not. syms(id)%is_alloc .or. syms(id)%rank /= 1) &
+                call error('the '//trim(dummies(j))//' argument of TOKENIZE must be an ALLOCATABLE array of rank 1')
+            call check_not_intent_in(id)
+            if (form == 1) then
+                ty = TY_STR
+                if (syms(id)%ty /= TY_STR) call error('the '//trim(dummies(j))//' argument of TOKENIZE must be '// &
+                                                       'CHARACTER')
+                if (prog%arrays(syms(id)%arr)%clen >= 0) &
+                    call error('the '//trim(dummies(j))//' argument of TOKENIZE must have deferred length (len=:)')
+            else
+                ty = TY_I4
+                if (.not. is_int(syms(id)%ty)) &
+                    call error('the '//trim(dummies(j))//' argument of TOKENIZE must be INTEGER')
+            end if
+            arr = new_array('', 1)
+            call set_array_type(arr, ty)
+            if (ty == TY_STR) prog%arrays(arr)%clen = -1
+            prog%arrays(arr)%is_allocatable = .true.
+            nhidden = nhidden + 1
+            hid = add_symbol('$tok'//int_str(int(nhidden, i8)), ty, 0, .false.)
+            syms(hid)%rank = 1
+            syms(hid)%arr = arr
+            syms(hid)%is_alloc = .true.
+            call locate(x)
+            pc = emit(OP_TOKENIZE, arr, str%slot, set%slot, (form - 1)*2 + j - 2, 0, at_line, at_col)
+            call emit_assignment(x, name_node_of(hid))
+        end subroutine result_to
+    end subroutine gen_tokenize
 
     ! The array of a whole rank-1 INTEGER array variable n, which an
     ! intrinsic subroutine sets: of default kind unless any_kind.

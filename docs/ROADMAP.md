@@ -229,6 +229,9 @@ To do:
 - Submodules (F2008), merged into their modules by the parser.
 - TRANSFER (not of derived types yet).
 - Conditional expressions and arguments (F2023).
+- The F2023 intrinsics SIND ... ATAN2PI, SELECTED_LOGICAL_KIND, SPLIT,
+  TOKENIZE and IEEE_MAX ... IEEE_MIN_MAG. (The Fortran backend does not lower
+  TOKENIZE or IEEE_MAX yet, which gfortran lacks.)
 - Assumed-rank dummies and SELECT RANK (F2018); not yet ALLOCATABLE or
   POINTER assumed-rank dummies, or ones of derived type.
 
