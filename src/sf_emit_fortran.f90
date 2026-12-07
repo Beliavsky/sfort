@@ -391,7 +391,7 @@ contains
     logical function is_spec(st)
         integer, intent(in) :: st
         select case (nodes(st)%kind)
-        case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA)
+        case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST)
             is_spec = .true.
         case default
             is_spec = .false.
@@ -595,6 +595,12 @@ contains
             end if
         case (N_IOCTL)
             call put(lb//nodes(st)%name//' ('//list_text(st)//')')
+        case (N_NAMELIST)
+            s = 'namelist'
+            do j = 1, nkids(st)
+                s = s//' /'//nodes(kid(st, j))%name//'/ '//list_text(kid(st, j))
+            end do
+            call put(lb//s)
         case (N_PTR_ASSIGN)
             call put(lb//expr_text(nodes(st)%a)//' => '//expr_text(nodes(st)%b))
         case (N_NULLIFY)
@@ -1003,11 +1009,21 @@ contains
         end do
     end function list_text
 
+    ! Whether format node f is NML=group.
+    logical function nml_format(f)
+        integer, intent(in) :: f
+        nml_format = .false.
+        if (f == 0) return
+        nml_format = nodes(f)%kind == N_NAME .and. nodes(f)%ival == 1
+    end function nml_format
+
     recursive function format_text(f) result(s)
         integer, intent(in) :: f
         character(:), allocatable :: s
         if (f == 0) then
             s = '*'
+        else if (nodes(f)%kind == N_NAME .and. nodes(f)%ival == 1) then
+            s = 'nml='//nodes(f)%name
         else
             s = expr_text(f)
         end if
@@ -1029,7 +1045,8 @@ contains
             items = list_text(st)
         end if
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
-            .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0) then
+            .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0 .and. &
+            .not. nml_format(nodes(st)%a)) then
             s = 'print '//ft
             if (nkids(st) > 0) s = s//', '//items
             return
@@ -1118,7 +1135,8 @@ contains
         logical :: unformatted
         unformatted = nodes(st)%name == 'unformatted'
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
-            nodes(st)%ival == 0 .and. .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0) then
+            nodes(st)%ival == 0 .and. .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0 .and. &
+            .not. nml_format(nodes(st)%a)) then
             s = 'read '//format_text(nodes(st)%a)
             if (nkids(st) > 0) s = s//', '//list_text(st)
             return

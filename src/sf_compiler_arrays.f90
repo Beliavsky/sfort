@@ -42,7 +42,8 @@ contains
         select case (name)
         case ('size', 'lbound', 'ubound', 'shape', 'allocated', 'sum', 'product', 'maxval', 'minval', &
               'count', 'any', 'all', 'dot_product', 'maxloc', 'minloc', 'matmul', 'transpose', 'reshape', &
-              'pack', 'unpack', 'spread', 'cshift', 'eoshift', 'findloc', 'norm2', 'transfer')
+              'pack', 'unpack', 'spread', 'cshift', 'eoshift', 'findloc', 'norm2', 'transfer', 'iany', 'iall', &
+              'iparity', 'parity')
             is_array_intrinsic = .true.
         case default
             is_array_intrinsic = .false.
@@ -99,7 +100,9 @@ contains
         case ('size', 'lbound', 'ubound'); d(1:3) = [character(8) :: 'array', 'dim', 'kind']; nd = 3; nreq = 1
         case ('shape'); d(1:2) = [character(8) :: 'source', 'kind']; nd = 2; nreq = 1
         case ('allocated'); d(1) = 'array'; nd = 1; nreq = 1
-        case ('sum', 'product', 'maxval', 'minval'); d(1:3) = [character(8) :: 'array', 'dim', 'mask']; nd = 3; nreq = 1
+        case ('sum', 'product', 'maxval', 'minval', 'iany', 'iall', 'iparity')
+            d(1:3) = [character(8) :: 'array', 'dim', 'mask']; nd = 3; nreq = 1
+        case ('parity'); d(1:2) = [character(8) :: 'mask', 'dim']; nd = 2; nreq = 1
         case ('norm2'); d(1:2) = [character(8) :: 'x', 'dim']; nd = 2; nreq = 1
         case ('count'); d(1:3) = [character(8) :: 'mask', 'dim', 'kind']; nd = 3; nreq = 1
         case ('any', 'all'); d(1:2) = [character(8) :: 'mask', 'dim']; nd = 2; nreq = 1
@@ -124,7 +127,7 @@ contains
         ! The second positional argument of SUM, MAXLOC and the like is MASK
         ! when it is an array, and DIM otherwise.
         select case (name)
-        case ('sum', 'product', 'maxval', 'minval', 'maxloc', 'minloc')
+        case ('sum', 'product', 'maxval', 'minval', 'maxloc', 'minloc', 'iany', 'iall', 'iparity')
             if (actual(2) /= 0 .and. actual(3) == 0 .and. nkids(n) >= 2) then
                 if (actual(2) == kid(n, 2)) then
                     if (rank_of(actual(2)) > 0) then
@@ -243,7 +246,8 @@ contains
             if (actual(2) == 0) r = 1
         case ('shape')
             r = 1
-        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2')
+        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2', 'iany', 'iall', 'iparity', &
+              'parity')
             if (actual(2) /= 0) r = max(rank_of(actual(1)) - 1, 0)
         case ('maxloc', 'minloc')
             r = 1

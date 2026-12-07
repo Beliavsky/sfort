@@ -52,9 +52,12 @@ contains
             one = constant_int(0_i8, TY_I8)
             v = temp(x%ty)
             pc = emit(OP_ALOAD, v%slot, x%slot, one%slot, 0, 0, at_line, at_col)
-        case ('sum', 'product', 'maxval', 'minval')
+        case ('sum', 'product', 'maxval', 'minval', 'iany', 'iall', 'iparity')
             if (actual(2) /= 0) call check_dim_one(actual(2))
             v = gen_reduction(name, actual(1), actual(3))
+        case ('parity')
+            if (actual(2) /= 0) call check_dim_one(actual(2))
+            v = gen_reduction(name, actual(1), 0)
         case ('count', 'any', 'all')
             if (actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             if (actual(2) /= 0) call check_dim_one(actual(2))
@@ -236,6 +239,22 @@ contains
             pc = emit(mov_op(e%ty), acc%slot, e%slot, 0, 0, 0, at_line, at_col)
             call patch_target(j, prog%nc + 1)
             z = extreme(e%ty, name == 'maxval')
+        case ('iany', 'iall', 'iparity')
+            if (.not. is_int(e%ty)) &
+                call error('the argument of '//upper(name)//' must be INTEGER, not '//type_name(e%ty))
+            acc = temp(e%ty)
+            select case (name)
+            case ('iany'); j = BI_IOR
+            case ('iall'); j = BI_IAND
+            case default; j = BI_IEOR
+            end select
+            pc = emit(OP_IBIT, acc%slot, acc%slot, e%slot, j, kind_of(e%ty), at_line, at_col)
+            z = constant_int(merge(-1_i8, 0_i8, name == 'iall'), e%ty)
+        case ('parity')
+            if (e%ty /= TY_L) call error('the argument of PARITY must be LOGICAL, not '//type_name(e%ty))
+            acc = temp(TY_L)
+            pc = emit(OP_LNEQV, acc%slot, acc%slot, e%slot, 0, 0, at_line, at_col)
+            z = logical_const(.false.)
         case ('count')
             if (e%ty /= TY_L) call error('the argument of COUNT must be LOGICAL, not '//type_name(e%ty))
             acc = temp(TY_I4)
@@ -651,18 +670,20 @@ contains
             t = new_temp_array(1, TY_I4)
             pc = emit(OP_BOUNDS_ARRAY, t, a, 0, which, 0, at_line, at_col)
             av = val_t(t, TY_I4)
-        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2')
+        case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2', 'iany', 'iall', 'iparity', &
+              'parity')
             if (name == 'count' .and. actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             src = gen_array(actual(1), TY_NONE)
             call locate(n)
             if (name == 'norm2' .and. .not. is_real(src%ty)) &
                 call error('the argument of NORM2 must be REAL, not '//type_name(src%ty))
-            if (name /= 'count' .and. name /= 'norm2' .and. actual(3) /= 0) then
+            if (name /= 'count' .and. name /= 'norm2' .and. name /= 'parity' .and. actual(3) /= 0) then
                 ! Masked-out elements become the identity of the reduction.
                 if (.not. is_numeric(src%ty)) &
                     call error('the argument of '//upper(name)//' must be numeric, not '//type_name(src%ty))
                 select case (name)
-                case ('sum'); src = masked_values(src, actual(3), identity(src%ty, 0))
+                case ('sum', 'iany', 'iparity'); src = masked_values(src, actual(3), identity(src%ty, 0))
+                case ('iall'); src = masked_values(src, actual(3), identity(src%ty, -1))
                 case ('product'); src = masked_values(src, actual(3), identity(src%ty, 1))
                 case ('maxval'); src = masked_values(src, actual(3), extreme(src%ty, .true.))
                 case default; src = masked_values(src, actual(3), extreme(src%ty, .false.))
@@ -677,6 +698,10 @@ contains
             case ('count')
                 if (src%ty /= TY_L) call error('the argument of COUNT must be LOGICAL')
                 rt = TY_I4
+            case ('iany', 'iall', 'iparity')
+                if (.not. is_int(src%ty)) &
+                    call error('the argument of '//upper(name)//' must be INTEGER, not '//type_name(src%ty))
+                rt = src%ty
             case ('norm2')
                 rt = src%ty
             case default
@@ -691,6 +716,10 @@ contains
             case ('count'); which = R_COUNT
             case ('norm2'); which = R_NORM2
             case ('any'); which = R_ANY
+            case ('iany'); which = R_IANY
+            case ('iall'); which = R_IALL
+            case ('iparity'); which = R_IPARITY
+            case ('parity'); which = R_PARITY
             case default; which = R_ALL
             end select
             dv = gen_expr(actual(2))

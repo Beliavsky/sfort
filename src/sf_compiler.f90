@@ -106,6 +106,9 @@ module sf_compiler
         logical :: cdeferred = .false.
         ! A variable of derived type dt (ty = TY_DT), or the name of a type.
         integer :: dt = 0
+        ! A NAMELIST group: its N_ARGLIST of objects, and the scope their
+        ! names are looked up in.
+        integer :: nml = 0, nml_scope = 0
         logical :: is_type = .false.
         ! An external procedure with an explicit interface (block) in this scope.
         logical :: iface = .false.
@@ -1953,6 +1956,18 @@ module sf_compiler
             integer, intent(in) :: t, v
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
+
+        module subroutine declare_namelist(s)
+            integer, intent(in) :: s
+        end subroutine declare_namelist
+
+        module integer function namelist_of(fn) result(id)
+            integer, intent(in) :: fn
+        end function namelist_of
+
+        module subroutine gen_namelist_items(gid)
+            integer, intent(in) :: gid
+        end subroutine gen_namelist_items
 
         module subroutine typeof_from_symbol(d)
             integer, intent(in) :: d

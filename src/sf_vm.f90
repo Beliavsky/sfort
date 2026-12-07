@@ -28,7 +28,7 @@ module sf_vm
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
                          put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
-                         fmt_set_modes, ld_set_comma, in_pad_no, &
+                         fmt_set_modes, ld_set_comma, in_pad_no, nml_find_group, nml_designator, nml_value_ahead, &
                          in_forget
     implicit none
     ! (For folding constants correctly rounded.)
@@ -158,8 +158,18 @@ module sf_vm
     end type umode_t
     type(umode_t), allocatable :: umodes(:)
     integer :: numodes = 0
-    ! DELIM= of the list-directed output statement in progress.
-    character(len=20) :: cur_delim = 'NONE'
+    ! DELIM= of the list-directed output statement in progress, and of a
+    ! namelist one (QUOTE unless given); whether its DECIMAL= is COMMA.
+    character(len=20) :: cur_delim = 'NONE', nml_delim = 'QUOTE'
+    logical :: cur_comma = .false.
+    ! The objects of the namelist group of the next READ or WRITE (see
+    ! OP_NML_ITEM).
+    type :: nml_ent_t
+        character(:), allocatable :: name
+        integer :: store = 0, flags = 0, bank = 0, kind = 0
+    end type nml_ent_t
+    type(nml_ent_t), allocatable :: nml_ents(:)
+    integer :: nnml = 0
     character(:), allocatable :: rd_gmsg, rd_msg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
@@ -679,6 +689,28 @@ contains
                 next_wr_iomsg = a
             case (OP_IO_MODE)
                 pend_mode(a) = mode_value(a, getc(b), 'a READ or WRITE statement')
+            case (OP_NML_ITEM)
+                if (.not. allocated(nml_ents)) allocate (nml_ents(16))
+                if (nnml == size(nml_ents)) then
+                    block
+                        type(nml_ent_t), allocatable :: tmp(:)
+                        allocate (tmp(2*nnml))
+                        tmp(1:nnml) = nml_ents(1:nnml)
+                        call move_alloc(tmp, nml_ents)
+                    end block
+                end if
+                nnml = nnml + 1
+                nml_ents(nnml)%name = cb(a)%s
+                nml_ents(nnml)%store = b
+                nml_ents(nnml)%flags = c
+                nml_ents(nnml)%bank = k/100
+                nml_ents(nnml)%kind = mod(k, 100)
+            case (OP_NML_WRITE)
+                call nml_write(cb(a)%s)
+                nnml = 0
+            case (OP_NML_READ)
+                call nml_read(cb(a)%s)
+                nnml = 0
             case (OP_IOSPEC)
                 io_slot(a) = b
                 io_flag(a) = c
@@ -3390,7 +3422,8 @@ contains
                 select case (arrs(a)%bank)
                 case (BANK_INT)
                     select case (which)
-                    case (R_SUM); iacc = 0
+                    case (R_SUM, R_IANY, R_IPARITY); iacc = 0
+                    case (R_IALL); iacc = -1
                     case (R_PRODUCT); iacc = 1
                     case (R_MAXVAL); iacc = merge(MIN4, MIN8, k == 4)
                     case default; iacc = merge(MAX4, MAX8, k == 4)
@@ -3401,6 +3434,9 @@ contains
                         case (R_SUM)
                             if (add_overflows(iacc, arrs(a)%iv(src), k)) call overflow()
                             iacc = iacc + arrs(a)%iv(src)
+                        case (R_IANY); iacc = ior(iacc, arrs(a)%iv(src))
+                        case (R_IALL); iacc = iand(iacc, arrs(a)%iv(src))
+                        case (R_IPARITY); iacc = ieor(iacc, arrs(a)%iv(src))
                         case (R_PRODUCT); iacc = checked_mul(iacc, arrs(a)%iv(src), k)
                         case (R_MAXVAL); iacc = max(iacc, arrs(a)%iv(src))
                         case default; iacc = min(iacc, arrs(a)%iv(src))
@@ -3441,7 +3477,7 @@ contains
                 case default
                     select case (which)
                     case (R_COUNT); iacc = 0
-                    case (R_ANY); lacc = .false.
+                    case (R_ANY, R_PARITY); lacc = .false.
                     case default; lacc = .true.
                     end select
                     do jj = 0, e - 1
@@ -3449,6 +3485,7 @@ contains
                         select case (which)
                         case (R_COUNT); if (arrs(a)%lv(src)) iacc = iacc + 1
                         case (R_ANY); lacc = lacc .or. arrs(a)%lv(src)
+                        case (R_PARITY); lacc = lacc .neqv. arrs(a)%lv(src)
                         case default; lacc = lacc .and. arrs(a)%lv(src)
                         end select
                     end do
@@ -4100,6 +4137,332 @@ contains
         end do
     end function unit_mode
 
+    logical function unit_mode_given(u, code)
+        integer, intent(in) :: u, code
+        integer :: j
+        unit_mode_given = .false.
+        do j = 1, numodes
+            if (umodes(j)%unit == u) unit_mode_given = len_trim(umodes(j)%m(code)) > 0
+        end do
+    end function unit_mode_given
+
+    ! ------------------------------------------------------------ NAMELIST
+    ! WRITE of namelist group grp (its objects in nml_ents), as gfortran lays
+    ! it out: "&GRP", each object as " NAME=" and its values, each value
+    ! followed by "," (";" with DECIMAL="COMMA"; none after an undelimited
+    ! string), equal neighbors as r*value, a new line after the fifth value
+    ! group and then after every sixth, and " /". All records but the last
+    ! go to the unit here; the last is the statement's.
+    subroutine nml_write(grp)
+        character(*), intent(in) :: grp
+        character(:), allocatable :: line, t, prev, sep
+        integer :: e, num, cnt
+        integer(i8) :: i, n
+        if (capture) call fail('a namelist WRITE to an internal file is not supported yet')
+        sep = merge(';', ',', cur_comma)
+        call flush_line('&'//grp)
+        do e = 1, nnml
+            line = ' '//nml_ents(e)%name//'='
+            num = 1
+            n = 1
+            if (nml_ents(e)%flags == 1) then
+                if (.not. arrs(nml_ents(e)%store)%alloc) call not_allocated(nml_ents(e)%store)
+                call require_defined(nml_ents(e)%store)
+                n = arrs(nml_ents(e)%store)%n
+            end if
+            cnt = 0
+            prev = ''
+            do i = 1, n
+                t = value_text(e, i)
+                if (cnt > 0 .and. t == prev) then
+                    cnt = cnt + 1
+                    cycle
+                end if
+                if (cnt > 0) call put_group(prev, cnt)
+                prev = t
+                cnt = 1
+            end do
+            if (cnt > 0) call put_group(prev, cnt)
+            call flush_line(line)
+        end do
+        rlen = 0
+        call put(' /')
+    contains
+        subroutine put_group(text, count)
+            character(*), intent(in) :: text
+            integer, intent(in) :: count
+            logical :: no_sep
+            no_sep = nml_ents(e)%bank == BANK_CHAR .and. nml_delim == 'NONE'
+            if (count > 1) then
+                line = line//' '//int_str(int(count, i8))//'*'//adjustl(text)
+            else
+                line = line//text
+            end if
+            if (.not. no_sep) line = line//sep
+            num = num + 1
+            if (num > 5) then
+                if (nml_delim == 'NONE') line = line//sep
+                call flush_line(line)
+                line = ' '
+                num = 0
+            end if
+        end subroutine put_group
+
+        subroutine flush_line(text)
+            character(*), intent(in) :: text
+            call put_out(out_unit, text, .true.)
+        end subroutine flush_line
+
+        function value_text(e, i) result(s)
+            integer, intent(in) :: e
+            integer(i8), intent(in) :: i
+            character(:), allocatable :: s
+            integer :: st, kd
+            logical :: arr
+            st = nml_ents(e)%store
+            kd = nml_ents(e)%kind
+            arr = nml_ents(e)%flags == 1
+            select case (nml_ents(e)%bank)
+            case (BANK_INT)
+                if (arr) then
+                    s = ld_integer(arrs(st)%iv(i), kd)
+                else
+                    s = ld_integer(geti(st), kd)
+                end if
+                s = adjustl(s)
+            case (BANK_REAL)
+                if (arr) then
+                    s = ld_real(arrs(st)%rv(i), kd)
+                else
+                    s = ld_real(getr(st), kd)
+                end if
+            case (BANK_COMPLEX)
+                if (arr) then
+                    s = trim(adjustl(ld_complex(arrs(st)%zv(i), kd)))
+                else
+                    s = trim(adjustl(ld_complex(getz(st), kd)))
+                end if
+            case (BANK_LOGICAL)
+                if (arr) then
+                    s = ld_logical(arrs(st)%lv(i))
+                else
+                    s = ld_logical(getl(st))
+                end if
+            case default
+                if (arr) then
+                    s = arrs(st)%sv(i)%s
+                else
+                    s = getc(st)
+                end if
+                if (nml_delim /= 'NONE') then
+                    block
+                        character(len=20) :: saved
+                        saved = cur_delim
+                        cur_delim = nml_delim
+                        s = delimited(s)
+                        cur_delim = saved
+                    end block
+                end if
+            end select
+        end function value_text
+    end subroutine nml_write
+
+    ! READ of namelist group grp: find "&GRP", then "name = values" for its
+    ! objects (an element or a section by subscripts; a component as p%c)
+    ! until "/"; values as in list-directed input, filling elements in
+    ! array element order; null values leave them unchanged.
+    subroutine nml_read(grp)
+        character(*), intent(in) :: grp
+        character(:), allocatable :: d, base, subs
+        integer :: st, e, k, j
+        integer(i8), allocatable :: pos(:)
+        logical :: found
+        if (rd_failed) return
+        call nml_find_group(grp, found)
+        if (.not. found) then
+            call read_error(-1, 'end of file: no namelist group &'//grp, 'End of file')
+            return
+        end if
+        do
+            call nml_designator(d, st)
+            if (st == 0) exit
+            if (st == -1) then
+                call read_error(-1, 'end of file in namelist group &'//grp, 'End of file')
+                return
+            end if
+            if (st == -2) then
+                call read_error(IOSTAT_BAD_VALUE, 'namelist input for group &'//grp//' has no "=" after '// &
+                                'a name')
+                return
+            end if
+            k = index(d, '(')
+            if (k > 0) then
+                base = d(1:k - 1)
+                subs = d(k:)
+            else
+                base = d
+                subs = ''
+            end if
+            e = 0
+            do j = 1, nnml
+                if (lower(nml_ents(j)%name) == base) e = j
+            end do
+            if (e == 0) then
+                call read_error(IOSTAT_BAD_VALUE, '"'//base//'" is not an object of namelist group '//grp)
+                return
+            end if
+            call positions(e, subs, pos)
+            if (rd_failed) return
+            do j = 1, size(pos)
+                if (.not. nml_value_ahead()) exit
+                call read_one(e, pos(j))
+                if (rd_failed) return
+            end do
+            if (nml_value_ahead()) then
+                call read_error(IOSTAT_BAD_VALUE, 'too many values for the namelist object '//nml_ents(e)%name)
+                return
+            end if
+        end do
+    contains
+        ! The elements (1-based, in storage) that d's subscripts name: all
+        ! of an array without them; 0 for a scalar.
+        subroutine positions(e, subs, pos)
+            integer, intent(in) :: e
+            character(*), intent(in) :: subs
+            integer(i8), allocatable, intent(out) :: pos(:)
+            integer :: a, r, q, np, nd, c0, c1
+            integer(i8) :: lo(MAX_RANK), hi(MAX_RANK), stp(MAX_RANK), idx(MAX_RANK), off, cnt
+            character(:), allocatable :: part, t
+            if (nml_ents(e)%flags /= 1) then
+                if (len(subs) > 0) then
+                    call read_error(IOSTAT_BAD_VALUE, 'the namelist object '//nml_ents(e)%name// &
+                                    ' cannot have subscripts')
+                    allocate (pos(0))
+                    return
+                end if
+                allocate (pos(1))
+                pos = 0
+                return
+            end if
+            a = nml_ents(e)%store
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            r = arrs(a)%rank
+            do q = 1, r
+                lo(q) = arrs(a)%lo(q)
+                hi(q) = arrs(a)%lo(q) + arrs(a)%ext(q) - 1
+                stp(q) = 1
+            end do
+            if (len(subs) > 0) then
+                ! (lo:hi:st, ...) or single subscripts.
+                t = subs(2:len(subs) - 1)//','
+                nd = 0
+                c0 = 1
+                do q = 1, len(t)
+                    if (t(q:q) /= ',') cycle
+                    nd = nd + 1
+                    part = t(c0:q - 1)
+                    c0 = q + 1
+                    if (nd > r) exit
+                    call bound_part(part, lo(nd), hi(nd), stp(nd))
+                end do
+                if (nd /= r) then
+                    call read_error(IOSTAT_BAD_VALUE, 'the namelist object '//nml_ents(e)%name//' has rank '// &
+                                    int_str(int(r, i8)))
+                    allocate (pos(0))
+                    return
+                end if
+                if (rd_failed) then
+                    allocate (pos(0))
+                    return
+                end if
+            end if
+            cnt = 1
+            do q = 1, r
+                cnt = cnt*max(0_i8, (hi(q) - lo(q) + stp(q))/stp(q))
+            end do
+            allocate (pos(cnt))
+            idx(1:r) = lo(1:r)
+            do np = 1, int(cnt)
+                off = 1
+                do q = 1, r
+                    if (idx(q) < arrs(a)%lo(q) .or. idx(q) > arrs(a)%lo(q) + arrs(a)%ext(q) - 1) then
+                        call read_error(IOSTAT_BAD_VALUE, 'a subscript of the namelist object '// &
+                                        nml_ents(e)%name//' is out of bounds')
+                        return
+                    end if
+                    off = off + (idx(q) - arrs(a)%lo(q))*arrs(a)%mult(q)
+                end do
+                pos(np) = off
+                do q = 1, r
+                    idx(q) = idx(q) + stp(q)
+                    if ((stp(q) > 0 .and. idx(q) <= hi(q)) .or. (stp(q) < 0 .and. idx(q) >= hi(q))) exit
+                    idx(q) = lo(q)
+                end do
+            end do
+            c1 = 0
+            if (c1 < 0) continue
+        end subroutine positions
+
+        ! A subscript "i" or a triplet "lo:hi:st" (parts may be left out).
+        subroutine bound_part(part, l, h, s)
+            character(*), intent(in) :: part
+            integer(i8), intent(inout) :: l, h, s
+            integer :: k1, k2, ios
+            k1 = index(part, ':')
+            if (k1 == 0) then
+                read (part, *, iostat=ios) l
+                h = l
+            else
+                if (k1 > 1) read (part(1:k1 - 1), *, iostat=ios) l
+                k2 = index(part(k1 + 1:), ':')
+                if (k2 == 0) then
+                    if (len(part) > k1) read (part(k1 + 1:), *, iostat=ios) h
+                else
+                    if (k2 > 1) read (part(k1 + 1:k1 + k2 - 1), *, iostat=ios) h
+                    read (part(k1 + k2 + 1:), *, iostat=ios) s
+                    if (s == 0) ios = 1
+                end if
+            end if
+            if (ios /= 0) call read_error(IOSTAT_BAD_VALUE, 'bad subscript "'//part//'" in namelist input')
+        end subroutine bound_part
+
+        ! One value into element p of object e (0: the scalar).
+        subroutine read_one(e, p)
+            integer, intent(in) :: e
+            integer(i8), intent(in) :: p
+            character(:), allocatable :: text
+            integer :: s
+            if (p > 0) then
+                call read_element(nml_ents(e)%store, p)
+                return
+            end if
+            s = nml_ents(e)%store
+            select case (nml_ents(e)%bank)
+            case (BANK_INT); call read_scalar(OP_READ_INT, s, nml_ents(e)%kind)
+            case (BANK_REAL); call read_scalar(OP_READ_REAL, s, nml_ents(e)%kind)
+            case (BANK_LOGICAL); call read_scalar(OP_READ_LOG, s, 0)
+            case (BANK_COMPLEX)
+                block
+                    complex(dp) :: zv
+                    rd_item = rd_item + 1
+                    if (read_complex(nml_ents(e)%kind, zv)) call setz(s, zv, nml_ents(e)%kind)
+                end block
+            case default
+                rd_item = rd_item + 1
+                call read_text(len(cb(s)%s), nml_ents(e)%flags == 2, text)
+                if (rd_failed) return
+                if (allocated(text)) then
+                    if (nml_ents(e)%flags == 2) then
+                        cb(s)%s = text
+                    else
+                        cb(s)%s = fit(text, len(cb(s)%s))
+                    end if
+                    cdf(s) = .true.
+                end if
+            end select
+        end subroutine read_one
+    end subroutine nml_read
+
     ! OPEN of unit u: the modes it gives (others as by default).
     subroutine set_unit_modes(u)
         integer, intent(in) :: u
@@ -4149,6 +4512,13 @@ contains
                 m(code) = unit_mode(u, code)
             end if
         end do
+        nml_delim = 'QUOTE'
+        if (len_trim(pend_mode(IO_DELIM)) > 0) then
+            nml_delim = pend_mode(IO_DELIM)
+        else if (.not. internal) then
+            if (unit_mode_given(u, IO_DELIM)) nml_delim = m(IO_DELIM)
+        end if
+        cur_comma = m(IO_DECIMAL) == 'COMMA'
         pend_mode = ''
         call fmt_set_modes(pick(m(IO_SIGN), 'PLUS SP SUPPRESS SS'), &
                            pick(m(IO_ROUND), 'UP RU DOWN RD ZERO RZ NEAREST RN COMPATIBLE RC'), &

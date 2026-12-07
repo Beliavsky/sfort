@@ -723,6 +723,12 @@ argument out: `call bump((a < 0 ? x : y), (a < 0 ? 5.0 : .nil.))`. gfortran
 17 supports only the scalar expressions, and crashes on some of those;
 `sfort --compile` writes them all as IF constructs.
 
+NAMELIST groups are written and read as gfortran does
+(`namelist /cfg/ n, x, s` then `write (u, nml=cfg)` or `read (u, nml=cfg)`):
+output with repeat counts and gfortran's line breaks; input by name in any
+order, with elements, sections, structure components, repeat counts, null
+values and comments. Arrays of derived type are not namelist objects yet.
+
 The connection modes DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and
 (F2023) LEADING_ZERO= work in OPEN, READ, WRITE and INQUIRE, for formatted
 and list-directed I/O: `write (*, *, decimal='comma', sign='plus') x`, or

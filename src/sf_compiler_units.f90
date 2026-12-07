@@ -203,6 +203,9 @@ contains
                 call compile_enum_type(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_NAMELIST)
+                if (.not. in_spec) call error('NAMELIST statements must come before executable statements')
+                call declare_namelist(s)
             case (N_INTERFACE)
                 call declare_interface(s)
             case (N_CONTAINS)
@@ -348,6 +351,8 @@ contains
                 call declare(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_NAMELIST)
+                call declare_namelist(s)
             case (N_INTERFACE)
                 call declare_interface(s)
             case (N_FUNCTION)
@@ -1085,7 +1090,7 @@ contains
             case (N_ENUM_TYPE)
                 ! Its type and enumerators, for the arguments' declarations.
                 call compile_enum_type(s)
-            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE); cycle
+            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_NAMELIST); cycle
             case default; exit
             end select
         end do

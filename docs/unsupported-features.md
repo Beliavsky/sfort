@@ -94,7 +94,7 @@ supported); the notes say what is missing.
 | LZ, LZS and LZP edit descriptors, and LEADING_ZERO= | F2023 | 🟡 | The edit descriptors and the LEADING_ZERO= specifier of OPEN, WRITE and INQUIRE, for REAL F, E, D and G output; not COMPLEX output |
 | OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | ERR= on these statements and INQUIRE; RECL= with FILE=; the connection modes (DECIMAL=, DELIM=, PAD=, ...); not ENCODING=, ASYNCHRONOUS= and other OPEN specifiers |
 | Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access |
-| NAMELIST | Mixed | ❌ |  |
+| NAMELIST | Mixed | 🟡 | NAMELIST statements (groups extended by later ones); WRITE and READ with NML= or the group as the format, on units, with IOSTAT=, DELIM= and DECIMAL=; output laid out as gfortran writes it (repeat counts, line breaks); input by name in any order, with elements, sections, components (p%c), repeat counts, null values, comments, and other groups skipped. Objects: variables of intrinsic types (scalars and arrays) and structures (their components by name). Not arrays of derived type, POINTERs, internal-file WRITE, or a substring of a CHARACTER object in input |
 | Defined derived-type I/O | F2003 | ❌ |  |
 
 ## Intrinsic procedures
@@ -104,7 +104,6 @@ supported); the notes say what is missing.
 | Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | 🟡 | REAL arguments; not COMPLEX |
 | Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | 🟡 | Not the three-argument forms of BESSEL_JN and BESSEL_YN |
 | `OUT_OF_RANGE` | F2023 | ❌ |  |
-| `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ❌ |  |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only |
 | Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) |
 | `STORAGE_SIZE` | F2008 | 🟡 | Intrinsic types, CHARACTER (also of run-time length) and derived types laid out as gfortran lays them out; not types with ALLOCATABLE or POINTER components |

@@ -265,7 +265,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | ✅ | EXIST=, OPENED=, NUMBER=, NAME=, ACTION=, FORM=, ACCESS=, POSITION=, READ=, WRITE=, READWRITE=, SEQUENTIAL=, DIRECT=, FORMATTED=, UNFORMATTED=, STREAM=, SIZE=, POS=, RECL= | file_io, inquire_specifiers |
 | Unformatted stream access | F2003 | ✅ | Files as gfortran writes them | unformatted_io, feature_stream |
 | Unformatted sequential and direct access | F77 or earlier | 🟡 | Sequential, with records laid out as gfortran writes them; not direct access | unformatted_io, feature_unformatted, unformatted_record_short, direct_access_open |
-| NAMELIST | Mixed | ❌ |  | unsupported_namelist |
+| NAMELIST | Mixed | 🟡 | NAMELIST statements (groups extended by later ones); WRITE and READ with NML= or the group as the format, on units, with IOSTAT=, DELIM= and DECIMAL=; output laid out as gfortran writes it (repeat counts, line breaks); input by name in any order, with elements, sections, components (p%c), repeat counts, null values, comments, and other groups skipped. Objects: variables of intrinsic types (scalars and arrays) and structures (their components by name). Not arrays of derived type, POINTERs, internal-file WRITE, or a substring of a CHARACTER object in input | namelist_basic, namelist_output, namelist_lines, namelist_breaks, namelist_input, namelist_not_group, namelist_with_items, namelist_undeclared, namelist_array_of_types, namelist_after_executable, namelist_unknown_object, namelist_too_many_values, namelist_missing_group |
 | Defined derived-type I/O | F2003 | ❌ |  | unsupported_dtio |
 
 ## Intrinsic procedures
@@ -291,7 +291,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | `POPCNT`, `POPPAR`, `LEADZ`, `TRAILZ`, `DSHIFTL`, `DSHIFTR`, `BIT_SIZE` | Mixed | ✅ |  | feature_popcnt, intrinsics_bits |
 | `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ✅ |  | feature_shifts, intrinsics_bits |
 | Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ✅ | With DIM= and MASK= | arrays_intrinsics |
-| `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ❌ |  | unsupported_iany |
+| `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ✅ | With DIM= and MASK= (PARITY has no MASK) | iany_iall_parity |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only | arrays_intrinsics, unsupported_locations |
 | Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) | arrays_intrinsics, pack_derived, unsupported_transforms |
 | `MERGE` | F90 | ✅ | Of structures too, with a scalar mask | arrays_intrinsics, merge_derived |

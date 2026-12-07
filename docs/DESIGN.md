@@ -623,6 +623,24 @@ some others.
   sfort_c<k>, and written as an implied DO over it), or, for scalar items,
   those that `data_edits_for` (sf_format) finds meet AT.
 
+## NAMELIST
+
+A NAMELIST statement is an N_NAMELIST of groups; each group is a symbol
+(`nml`: its N_ARGLIST of objects, `nml_scope`: where their names are looked
+up). In READ and WRITE, NML=g is the format, an N_NAME with ival = 1 (a
+group's name given as the format works too). The compiler expands the group
+into OP_NML_ITEMs (`gen_namelist_items`): each object's displayed name (upper
+case; a structure's components as P%Q%K, from its flattened symbols), its
+slot or array, flags and bank and kind; the statement itself is a
+list-directed READ or WRITE with OP_NML_READ or OP_NML_WRITE in place of
+items. The VM writes the group as gfortran does (`nml_write`): "&GROUP", each
+object's values with repeat counts, a new record after the fifth value group
+and then after every sixth, " /"; strings in quotes unless DELIM= is given.
+Input (`nml_read`) finds "&GROUP" (sf_format's `nml_find_group`), then reads
+each designator up to "=" (`nml_designator`), works out the elements its
+subscripts name, and fills them with the list-directed value readers while
+`nml_value_ahead` says a value, not the next name or "/", comes next.
+
 ## Connection modes
 
 DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and LEADING_ZERO= of a READ or

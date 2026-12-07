@@ -237,6 +237,9 @@ To do:
   LEADING_ZERO=, and AT mixed with A for array items (gfortran lacks them).
 - Connection modes DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and
   LEADING_ZERO= in OPEN, READ, WRITE and INQUIRE.
+- NAMELIST input and output (not yet arrays of derived type or internal-file
+  output).
+- IANY, IALL, IPARITY and PARITY.
 - The F2023 intrinsics SIND ... ATAN2PI, SELECTED_LOGICAL_KIND, SPLIT,
   TOKENIZE and IEEE_MAX ... IEEE_MIN_MAG. (The Fortran backend supplies
   TOKENIZE, which gfortran lacks, in a generated module; not yet IEEE_MAX,

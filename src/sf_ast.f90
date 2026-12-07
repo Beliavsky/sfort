@@ -22,7 +22,8 @@ module sf_ast
                                   N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59, &
                                   N_SELECT_TYPE = 60, N_TYPE_GUARD = 61, N_FORALL = 62, N_FORALL_SPEC = 63, &
                                   N_FORALL_PUSH = 64, N_ENUM_TYPE = 65, &
-                                  N_DO_CONCURRENT = 66, N_LOCALITY = 67, N_SELECT_RANK = 68
+                                  N_DO_CONCURRENT = 66, N_LOCALITY = 67, N_SELECT_RANK = 68, &
+                                  N_NAMELIST = 69
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -91,6 +92,9 @@ module sf_ast
     !           kids = N_FUNCTION interface bodies and N_NAME specific procedures.
     !   N_BINARY or N_UNARY with op = OP_DEFINED: a defined operator, name = '.dot.'.
     !   N_FILE kids may also be N_FUNCTION: external procedures.
+    !   N_NAMELIST: kids = N_ARGLIST groups (name = the group's name, kids =
+    !           N_NAME objects). In READ and WRITE, NML=g is the format: an
+    !           N_NAME with ival = 1.
     !   N_DATA: kids = N_DATA_SET (a = N_ARGLIST of objects, b = N_ARGLIST of
     !           values, each an expression or an N_KWARG with a = repeat count and
     !           b = value).

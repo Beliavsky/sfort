@@ -760,6 +760,8 @@ contains
             continue
         case (N_DECL)
             call error('declarations must come before executable statements')
+        case (N_NAMELIST)
+            call error('NAMELIST statements must come before executable statements')
         case (N_IMPLICIT_NONE)
             call error('IMPLICIT NONE must come before other declarations')
         case default

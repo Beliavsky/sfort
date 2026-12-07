@@ -553,7 +553,7 @@ contains
     ! lists and arrays need no list of values.
     module recursive subroutine gen_print(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl, adv
+        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl, adv, gid
         integer(i8) :: u
         logical :: internal
         type(format_t) :: fmt
@@ -562,6 +562,15 @@ contains
         fid = 0
         fslot = 0
         fn = nodes(s)%a
+        ! NAMELIST output: list-directed, with the group's objects instead
+        ! of items.
+        gid = namelist_of(fn)
+        if (gid > 0) then
+            call locate(s)
+            if (nkids(s) > 0) call error('a namelist WRITE has no output items')
+            if (nodes(s)%d /= 0) call error('ADVANCE= is not allowed in a namelist WRITE')
+            fn = 0
+        end if
         if (fn /= 0) then
             if (nodes(fn)%kind == N_STR) then
                 call parse_format(nodes(fn)%name, fmt, msg, at)
@@ -639,9 +648,18 @@ contains
                                                          'formatted output')
             call gen_io_modes(s)
         end if
+        if (gid > 0) then
+            if (internal) call error('a namelist WRITE to an internal file is not supported yet')
+            call gen_namelist_items(gid)
+        end if
         call locate(s)
         pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
         io_list_directed = fn == 0 .and. nodes(s)%name /= 'unformatted'
+        if (gid > 0) then
+            call locate(s)
+            pc = emit(OP_NML_WRITE, 0, new_slot(BANK_CHAR, '', .true., sval=upper(syms(gid)%name)), 0, 0, 0, &
+                      at_line, at_col)
+        end if
         call print_items(s)
         io_list_directed = .false.
         call locate(s)
@@ -658,7 +676,7 @@ contains
 
     module recursive subroutine gen_read(s)
         integer, intent(in) :: s
-        integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl, adv
+        integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl, adv, gid
         integer(i8) :: u
         type(format_t) :: fmt
         type(val_t) :: fv, sv, uv, av
@@ -667,6 +685,14 @@ contains
         fid = 0
         fslot = 0
         fn = nodes(s)%a
+        ! NAMELIST input: list-directed values for the group's objects.
+        gid = namelist_of(fn)
+        if (gid > 0) then
+            call locate(s)
+            if (nkids(s) > 0) call error('a namelist READ has no input items')
+            if (nodes(s)%d /= 0) call error('ADVANCE= is not allowed in a namelist READ')
+            fn = 0
+        end if
         if (fn /= 0) then
             if (nodes(fn)%kind == N_STR) then
                 call parse_format(nodes(fn)%name, fmt, msg, at)
@@ -752,8 +778,15 @@ contains
         end if
         call locate(s)
         if (noadv == 1 .or. msl /= 0 .or. adv /= 0) pc = emit(OP_READ_OPTS, adv, noadv, szl, msl, 0, at_line, at_col)
+        if (gid > 0) call gen_namelist_items(gid)
+        call locate(s)
         pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
         io_list_directed = fn == 0 .and. nodes(s)%name /= 'unformatted'
+        if (gid > 0) then
+            call locate(s)
+            pc = emit(OP_NML_READ, 0, new_slot(BANK_CHAR, '', .true., sval=upper(syms(gid)%name)), 0, 0, 0, &
+                      at_line, at_col)
+        end if
         call read_items(s)
         io_list_directed = .false.
         call locate(s)
@@ -1073,6 +1106,115 @@ contains
 
     ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: evaluate the
     ! specifiers, pass them with OP_IOSPEC, then run the statement.
+    ! ------------------------------------------------------------ NAMELIST
+    ! A NAMELIST statement: each group a symbol (a later statement in the
+    ! same scope adds objects to it).
+    module subroutine declare_namelist(s)
+        integer, intent(in) :: s
+        integer :: j, g, id, q
+        do j = 1, nkids(s)
+            g = kid(s, j)
+            call locate(g)
+            id = find_in_scope(cur_scope, nodes(g)%name)
+            if (id > 0) then
+                if (syms(id)%nml == 0) call error('"'//nodes(g)%name//'" is already declared; it cannot be a '// &
+                                                  'namelist group too')
+                do q = 1, nkids(g)
+                    call add_kid(syms(id)%nml, kid(g, q))
+                end do
+                cycle
+            end if
+            id = add_symbol(nodes(g)%name, TY_NONE, 0, .false.)
+            syms(id)%nml = g
+            syms(id)%nml_scope = cur_scope
+        end do
+    end subroutine declare_namelist
+
+    ! The namelist group that format node fn names (NML=, or a group name
+    ! given as the format), or 0.
+    module integer function namelist_of(fn) result(id)
+        integer, intent(in) :: fn
+        id = 0
+        if (fn == 0) return
+        if (nodes(fn)%kind /= N_NAME) return
+        id = lookup(nodes(fn)%name)
+        if (id > 0) then
+            if (syms(id)%nml == 0) id = 0
+        end if
+        if (id == 0 .and. nodes(fn)%ival == 1) &
+            call error_at(fn, '"'//nodes(fn)%name//'" is not a namelist group')
+    end function namelist_of
+
+    ! The objects of namelist group gid, for the READ or WRITE that follows:
+    ! an OP_NML_ITEM each (a structure, each of its components by name).
+    module subroutine gen_namelist_items(gid)
+        integer, intent(in) :: gid
+        integer :: j, id, saved, g
+        g = syms(gid)%nml
+        saved = cur_scope
+        cur_scope = syms(gid)%nml_scope
+        do j = 1, nkids(g)
+            call locate(kid(g, j))
+            id = lookup(nodes(kid(g, j))%name)
+            if (id == 0) call error('the namelist object "'//nodes(kid(g, j))%name//'" is not declared')
+            call item(id, upper(syms(id)%name))
+        end do
+        cur_scope = saved
+    contains
+        recursive subroutine item(id, shown)
+            integer, intent(in) :: id
+            character(*), intent(in) :: shown
+            integer :: pc, nm, flags
+            if (syms(id)%proc > 0 .or. syms(id)%is_type .or. syms(id)%nml > 0) &
+                call error('"'//syms(id)%name//'" cannot be a namelist object: it is not a variable')
+            if (syms(id)%is_pointer) call error('the POINTER "'//syms(id)%name//'" in a namelist is not '// &
+                                                'supported yet')
+            if (syms(id)%ty == TY_DT) then
+                if (syms(id)%rank > 0) call error('the array of derived type "'//syms(id)%name// &
+                                                  '" in a namelist is not supported yet')
+                call components(syms(id)%name, shown, syms(id)%dt)
+                return
+            end if
+            if (is_enum(syms(id)%ty)) call error('"'//syms(id)%name//'", of an enumeration type, cannot be '// &
+                                                 'a namelist object yet')
+            nm = new_slot(BANK_CHAR, '', .true., sval=shown)
+            flags = 0
+            if (syms(id)%rank > 0 .or. syms(id)%alloc_scalar) flags = 1
+            if (syms(id)%ty == TY_STR .and. syms(id)%cdeferred) flags = 2
+            ! (k: the bank times 100 plus the kind.)
+            if (flags == 1) then
+                pc = emit(OP_NML_ITEM, 0, nm, syms(id)%arr, 1, bank_of(syms(id)%ty)*100 + kind_of(syms(id)%ty), &
+                          at_line, at_col)
+            else
+                pc = emit(OP_NML_ITEM, 0, nm, syms(id)%slot, flags, bank_of(syms(id)%ty)*100 + kind_of(syms(id)%ty), &
+                          at_line, at_col)
+            end if
+        end subroutine item
+
+        ! The components of a structure path (of type dt), each by name; a
+        ! component of derived type, its components in turn.
+        recursive subroutine components(path, shown, dt)
+            character(*), intent(in) :: path, shown
+            integer, intent(in) :: dt
+            integer :: c, cid
+            character(:), allocatable :: cn
+            do c = 1, dtypes(dt)%ncomp
+                cn = dtypes(dt)%comps(c)%name
+                if (dtypes(dt)%comps(c)%ty == TY_DT) then
+                    if (dtypes(dt)%comps(c)%rank > 0 .or. dtypes(dt)%comps(c)%alloc .or. &
+                        dtypes(dt)%comps(c)%ptr_dt > 0) &
+                        call error('the structure "'//path//'" in a namelist has a component that is not '// &
+                                   'supported there yet')
+                    call components(path//'%'//cn, shown//'%'//upper(cn), dtypes(dt)%comps(c)%dt)
+                    cycle
+                end if
+                cid = lookup(path//'%'//cn)
+                if (cid == 0) call error('the structure "'//path//'" in a namelist is not supported yet')
+                call item(cid, shown//'%'//upper(cn))
+            end do
+        end subroutine components
+    end subroutine gen_namelist_items
+
     ! The slot of mode specifier e (DECIMAL=, SIGN=, ...; code IO_DECIMAL ...),
     ! a CHARACTER scalar; a constant must be one of the mode's values.
     module recursive integer function mode_slot(e, code) result(slot)

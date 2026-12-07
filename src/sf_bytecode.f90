@@ -136,6 +136,13 @@ module sf_bytecode
         ! A mode for the next READ or WRITE statement: a = IO_DECIMAL ...
         ! IO_LEADING_ZERO, b = slot of its CHARACTER value
         OP_IO_MODE = 284, &
+        ! NAMELIST: OP_NML_ITEM gives an object of the group of the next READ
+        ! or WRITE (a = slot of its name, b = its slot, or its array when
+        ! c has 1; c has 2 for a deferred-length CHARACTER scalar; k = its
+        ! bank times 100 plus its kind); OP_NML_WRITE and OP_NML_READ (a =
+        ! slot of the group's name)
+        ! write or read the group
+        OP_NML_ITEM = 285, OP_NML_WRITE = 286, OP_NML_READ = 287, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -216,7 +223,8 @@ module sf_bytecode
                                   S_IEEE_MAX = 60, S_IEEE_MIN = 61, S_IEEE_MAX_MAG = 62, S_IEEE_MIN_MAG = 63
     ! OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
-                                  R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8
+                                  R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8, &
+                                  R_IANY = 9, R_IALL = 10, R_IPARITY = 11, R_PARITY = 12
     ! OP_CFUNC selects a CHARACTER intrinsic with field c.
     integer, parameter, public :: CF_LEN = 1, CF_LEN_TRIM = 2, CF_TRIM = 3, CF_ADJUSTL = 4, CF_ADJUSTR = 5, &
                                   CF_INDEX = 6, CF_SCAN = 7, CF_VERIFY = 8, CF_REPEAT = 9, CF_ACHAR = 10, &

@@ -192,6 +192,33 @@ contains
         if (ios /= 0) v = -1
     end function lit_int
 
+    ! NAMELIST /group/ a, b [[,] /group2/ c, ...]
+    integer function parse_namelist() result(s)
+        integer :: g, n
+        s = new_node(N_NAMELIST, cur_line(), cur_col())
+        p = p + 1
+        do
+            call expect_op('/')
+            g = new_node(N_ARGLIST, cur_line(), cur_col())
+            nodes(g)%name = expect_name('a namelist group name')
+            call expect_op('/')
+            call add_kid(s, g)
+            do
+                n = new_node(N_NAME, cur_line(), cur_col())
+                nodes(n)%name = expect_name('a variable name')
+                call add_kid(g, n)
+                if (is_op(0, ',')) then
+                    p = p + 1
+                    if (is_op(0, '/')) exit
+                else
+                    exit
+                end if
+            end do
+            if (.not. is_op(0, '/')) exit
+        end do
+        call expect_eos()
+    end function parse_namelist
+
     ! A mode specifier (DECIMAL=, SIGN=, ...) of READ or WRITE s, at name =.
     subroutine add_mode(s)
         integer, intent(in) :: s
@@ -1669,9 +1696,11 @@ contains
             s = parse_associate(cname)
         case ('assign')
             call error_here('ASSIGN and assigned GO TO are not supported')
+        case ('namelist')
+            s = parse_namelist()
         case ('contains', &
               'common', 'equivalence', &
-              'namelist', 'entry')
+              'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case ('forall')
             s = parse_forall(cname)
@@ -3586,6 +3615,14 @@ contains
                     p = p + 2
                     call parse_format_spec(s)
                     have_fmt = .true.
+                case ('nml')
+                    ! NML=group: the group as the format (ival = 1).
+                    if (have_fmt) call error_here('a namelist READ or WRITE cannot have a format')
+                    p = p + 2
+                    nodes(s)%a = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(nodes(s)%a)%name = expect_name('a namelist group name')
+                    nodes(nodes(s)%a)%ival = 1
+                    have_fmt = .true.
                 case ('iostat')
                     p = p + 2
                     v = parse_expr()
@@ -3667,6 +3704,14 @@ contains
                 case ('fmt')
                     p = p + 2
                     call parse_format_spec(s)
+                    have_fmt = .true.
+                case ('nml')
+                    ! NML=group: the group as the format (ival = 1).
+                    if (have_fmt) call error_here('a namelist READ or WRITE cannot have a format')
+                    p = p + 2
+                    nodes(s)%a = new_node(N_NAME, cur_line(), cur_col())
+                    nodes(nodes(s)%a)%name = expect_name('a namelist group name')
+                    nodes(nodes(s)%a)%ival = 1
                     have_fmt = .true.
                 case ('iostat')
                     p = p + 2

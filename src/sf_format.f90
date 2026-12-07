@@ -20,7 +20,8 @@ module sf_format
     use sf_base
     implicit none
     private
-    public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_set_modes, ld_set_comma, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+    public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_set_modes, ld_set_comma, &
+              nml_find_group, nml_designator, nml_value_ahead, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
@@ -345,6 +346,183 @@ contains
         logical, intent(in) :: comma
         ld_sep = merge(';', ',', comma)
     end subroutine ld_set_comma
+
+    ! ------------------------------------------------------------ NAMELIST input
+    ! Skip to the start of group name, "&name" (or "$name") as the first
+    ! nonblank of a record; found is false at the end of the input.
+    subroutine nml_find_group(name, found)
+        character(*), intent(in) :: name
+        logical, intent(out) :: found
+        integer :: j, k
+        found = .false.
+        do
+            if (in_eof) return
+            k = col
+            do while (k < rlen)
+                if (rec(k + 1:k + 1) /= ' ' .and. rec(k + 1:k + 1) /= achar(9)) exit
+                k = k + 1
+            end do
+            if (k < rlen) then
+                if (rec(k + 1:k + 1) == '&' .or. rec(k + 1:k + 1) == '$') then
+                    j = k + 2
+                    do while (j <= rlen)
+                        if (.not. name_char(rec(j:j))) exit
+                        j = j + 1
+                    end do
+                    if (lower_text(rec(k + 2:j - 1)) == lower_text(name)) then
+                        col = j - 1
+                        call ld_begin()
+                        found = .true.
+                        return
+                    end if
+                end if
+            end if
+            call next_record()
+        end do
+    end subroutine nml_find_group
+
+    ! The next object designator, as "v(2:3)" or "p%r(1)" (lower case, no
+    ! blanks), up to and past its "=": status 1; 0 at the group's end ("/"
+    ! or "&end"); -1 at the end of the input; -2 for text that is not a
+    ! designator.
+    subroutine nml_designator(text, status)
+        character(:), allocatable, intent(out) :: text
+        integer, intent(out) :: status
+        character :: c
+        text = ''
+        status = -1
+        do
+            if (in_eof) return
+            do while (col < rlen)
+                c = rec(col + 1:col + 1)
+                if (c /= ' ' .and. c /= achar(9) .and. c /= ld_sep) exit
+                col = col + 1
+            end do
+            if (col >= rlen) then
+                call next_record()
+                cycle
+            end if
+            c = rec(col + 1:col + 1)
+            if (c == '!') then
+                col = rlen
+                cycle
+            end if
+            exit
+        end do
+        if (c == '/' .or. c == '&' .or. c == '$') then
+            col = col + 1
+            status = 0
+            return
+        end if
+        do while (col < rlen)
+            c = rec(col + 1:col + 1)
+            col = col + 1
+            if (c == '=') then
+                status = 1
+                text = lower_text(text)
+                ld_rep = 0
+                ld_after_value = .false.
+                return
+            end if
+            if (c /= ' ' .and. c /= achar(9)) text = text//c
+        end do
+        status = -2
+    end subroutine nml_designator
+
+    ! Whether a value comes next for the current object (not another
+    ! object's "name =", or the group's end); a separator after a value is
+    ! passed over, comments and the ends of records too.
+    logical function nml_value_ahead() result(yes)
+        character :: c
+        integer :: j, depth
+        yes = .true.
+        if (ld_rep > 0) return
+        do
+            if (in_eof) then
+                yes = .false.
+                return
+            end if
+            do while (col < rlen)
+                if (rec(col + 1:col + 1) /= ' ' .and. rec(col + 1:col + 1) /= achar(9)) exit
+                col = col + 1
+            end do
+            if (col >= rlen) then
+                call next_record()
+                ld_after_value = .false.
+                cycle
+            end if
+            c = rec(col + 1:col + 1)
+            if (c == '!') then
+                col = rlen
+                cycle
+            end if
+            if (c == ld_sep .and. ld_after_value) then
+                col = col + 1
+                ld_after_value = .false.
+                cycle
+            end if
+            exit
+        end do
+        if (c == '/' .or. c == '&' .or. c == '$') then
+            yes = .false.
+            return
+        end if
+        if (.not. (lower_text(c) >= 'a' .and. lower_text(c) <= 'z')) return
+        ! A name, then subscripts and components, then "=": the next object.
+        j = col + 1
+        call skip_name()
+        do
+            call skip_blanks_at()
+            if (j > rlen) exit
+            if (rec(j:j) == '(') then
+                depth = 0
+                do while (j <= rlen)
+                    if (rec(j:j) == '(') depth = depth + 1
+                    if (rec(j:j) == ')') depth = depth - 1
+                    j = j + 1
+                    if (depth == 0) exit
+                end do
+            else if (rec(j:j) == '%') then
+                j = j + 1
+                call skip_blanks_at()
+                call skip_name()
+            else
+                exit
+            end if
+        end do
+        if (j <= rlen) then
+            if (rec(j:j) == '=') yes = .false.
+        end if
+    contains
+        subroutine skip_name()
+            do while (j <= rlen)
+                if (.not. name_char(rec(j:j))) exit
+                j = j + 1
+            end do
+        end subroutine skip_name
+
+        subroutine skip_blanks_at()
+            do while (j <= rlen)
+                if (rec(j:j) /= ' ' .and. rec(j:j) /= achar(9)) exit
+                j = j + 1
+            end do
+        end subroutine skip_blanks_at
+    end function nml_value_ahead
+
+    logical function name_char(c)
+        character, intent(in) :: c
+        name_char = index('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_', c) > 0
+    end function name_char
+
+    function lower_text(s) result(r)
+        character(*), intent(in) :: s
+        character(len(s)) :: r
+        integer :: q
+        r = s
+        do q = 1, len(s)
+            if (s(q:q) >= 'A' .and. s(q:q) <= 'Z') r(q:q) = achar(iachar(s(q:q)) + 32)
+        end do
+    end function lower_text
 
     subroutine ld_begin()
         ld_rep = 0

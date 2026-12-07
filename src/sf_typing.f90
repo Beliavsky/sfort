@@ -62,7 +62,7 @@ module sf_typing
     ! interface block is pnode (specific procedures are its N_NAME kids,
     ! found from scope inner).
     integer, parameter :: W_VAR = 1, W_PARAM = 2, W_FUNC = 3, W_SUB = 4, W_TYPE = 5, W_MODULE = 6, &
-                          W_GENERIC = 7, W_EXT = 8
+                          W_GENERIC = 7, W_EXT = 8, W_NAMELIST = 9
 
     type :: tsym_t
         character(:), allocatable :: name
@@ -496,6 +496,14 @@ contains
                 call declare_interface(st, s)
             case (N_ENUM_TYPE)
                 call declare_enum(st, s)
+            case (N_NAMELIST)
+                block
+                    integer :: g, id
+                    do g = 1, nkids(st)
+                        if (find_in(nodes(kid(st, g))%name, s) /= 0) cycle
+                        id = add_sym(nodes(kid(st, g))%name, s, W_NAMELIST)
+                    end do
+                end block
             end select
         end do
     end subroutine declare_spec
@@ -1078,9 +1086,12 @@ contains
             call type_block(st)
         case (N_STOP)
             if (nodes(st)%a /= 0) t = type_expr(nodes(st)%a)
+        case (N_NAMELIST)
+            continue
         case (N_PRINT, N_READ)
             if (nodes(st)%a /= 0) then
-                if (nodes(nodes(st)%a)%kind /= N_STR) t = type_expr(nodes(st)%a)
+                if (.not. is_namelist_ref(nodes(st)%a) .and. nodes(nodes(st)%a)%kind /= N_STR) &
+                    t = type_expr(nodes(st)%a)
             end if
             if (nodes(st)%b /= 0) t = type_expr(nodes(st)%b)
             if (nodes(st)%c /= 0) t = type_expr(nodes(st)%c)
@@ -1445,6 +1456,20 @@ contains
             end do
         end function lower_text
     end subroutine check_at_format
+
+    ! Whether format node f names a namelist group (NML=g, or g).
+    logical function is_namelist_ref(f) result(yes)
+        integer, intent(in) :: f
+        integer :: id
+        yes = .false.
+        if (nodes(f)%kind /= N_NAME) return
+        if (nodes(f)%ival == 1) then
+            yes = .true.
+            return
+        end if
+        id = lookup(nodes(f)%name, cur_scope)
+        if (id > 0) yes = syms(id)%what == W_NAMELIST
+    end function is_namelist_ref
 
     ! BOZ constant x (F2023) takes type t, if INTEGER or REAL.
     recursive subroutine mark_boz(x, t)
