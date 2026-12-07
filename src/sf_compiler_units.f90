@@ -2197,7 +2197,7 @@ contains
             call locate(k)
             if (.not. is_struct(k, dt)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                                                    '" must be '//dt_name(procs(pid)%odt(j)))
-            if (dt /= procs(pid)%odt(j)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+            if (.not. pdt_compatible(procs(pid)%odt(j), dt)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                                                     '" must be '//dt_name(procs(pid)%odt(j))//', not '//dt_name(dt))
             if (procs(pid)%ointent(j) == INTENT_IN) then
                 call struct_ref(k, sr)

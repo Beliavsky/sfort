@@ -515,7 +515,7 @@ contains
                     return
                 end if
             else if (is_struct(a, dt)) then
-                if (procs(pid)%odt(j) /= dt) return
+                if (.not. pdt_compatible(procs(pid)%odt(j), dt)) return
             else
                 if (procs(pid)%odt(j) /= 0) return
                 ty = value_type(a)

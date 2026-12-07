@@ -74,7 +74,7 @@ supported); the notes say what is missing.
 | Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= |
 | Polymorphic ALLOCATABLE arrays and CLASS(*) ALLOCATABLE objects | F2003; MOLD F2008; assumed rank F2018 | 🟡 | Rank 1 only; not arrays of CLASS(*) |
-| Parameterized derived types | F2003 | 🟡 | KIND and LEN parameters with constant values (defaults, keywords, inquiries such as `x%n`) in variables, arrays, components and dummies; not LEN values known only at run time (`*`, `:`, variables), structure constructors with type parameters, type-bound procedures or extension. `--compile` writes each instance as a derived type of its own, which gfortran builds even where it crashes on the original |
+| Parameterized derived types | F2003 | 🟡 | KIND and LEN parameters with constant values (defaults, keywords, inquiries such as `x%n`) in variables, arrays, components and dummies; structure constructors `t(8, 3)(...)`; dummy arguments with assumed LEN parameters (`type(t(8, *))`), whose components take their shapes and lengths from the actual argument. Not yet: deferred parameters (`:`) with ALLOCATE, LEN values known only at run time for local variables, type-bound procedures, extension. `--compile` writes each constant instance as a derived type of its own (procedures with assumed parameters are copied as written) |
 | Procedure-pointer components | F2003 | 🟡 | PASS (the default) and NOPASS; not PASS(name) |
 
 ## Procedures

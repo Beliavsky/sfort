@@ -600,8 +600,21 @@ on a declaration of TYPE(t(...)) before anything else looks at its type:
 
 The instance records its parameters' names and values (`tpnames`,
 `tpvals`), and canonicalization turns an inquiry `x%n` into the constant
-(`tparam_inquiry`). Values must be constants for now: LEN parameters known
-only at run time need leaves whose shapes and lengths vary per object.
+(`tparam_inquiry`). A structure constructor t(8, 3)(...) (the parameters in
+the N_CALL's `d`) is resolved the same way, in canonicalization.
+
+Each object also carries its LEN parameters as hidden INTEGER components
+(`$n`, after the others, with the value as default), which constructors and
+I/O leave out. They make assumed parameters work: the instance t(8,*) of a
+dummy argument is compiled with 1 in place of each `*` (its CHARACTER
+components of that length get length -1, the actual's), and since each
+array component of a structure dummy is bound to the actual's array, it
+takes the actual's shape. `pdt_compatible` lets an instance with the same
+KIND and fixed LEN values be passed to it, and `x%n` reads the hidden
+component. Assigning to a type parameter is an error (op = -7 marks the
+reference made from x%n). Values known only at run time for local variables
+(and `:` with ALLOCATE) would need leaves allocated per object, as automatic
+arrays are; not done yet.
 
 ## Generic interfaces
 
@@ -997,7 +1010,10 @@ the backend builds programs gfortran cannot:
   where the parameterized type is defined, with the values printed in place
   of the parameters; declarations name the instance (`decl_inst`), a type
   parameter inquiry is its value, and the type's name in PUBLIC, PRIVATE
-  and USE lists stands for its instances (`pdt_ref`).
+  and USE lists stands for its instances (`pdt_ref`). This is done only when
+  every unit is translated (a unit copied as written, such as a procedure
+  with an assumed-parameter dummy, uses the parameterized type itself, which
+  is then written as it was).
 
 `sf_emit_fortran` prints a translated unit from the tree (indented, with long
 statements continued by "&" at any column) and copies any other unit from the

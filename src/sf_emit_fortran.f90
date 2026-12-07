@@ -64,6 +64,10 @@ module sf_emit_fortran
     type(str_t), allocatable :: sub_names(:)
     integer(i8), allocatable :: sub_vals(:)
     integer :: nsub = 0
+    !   Only when every unit is translated (lower_pdts): a unit copied as
+    !   written uses the parameterized type itself, which is then written as
+    !   it was (its definition, and TYPE(t(...)) in declarations).
+    logical :: lower_pdts = .false.
 
 contains
 
@@ -85,6 +89,7 @@ contains
         if (allocated(val_decl)) deallocate (val_decl, val_ent, val_active)
         allocate (val_decl(16), val_ent(16), val_active(16))
         call find_enums(root)
+        lower_pdts = all_translated(root)
         do i = 1, nenum
             call put_blank()
             call emit_enum_module(i)
@@ -655,6 +660,27 @@ contains
         integer, intent(in) :: st
         character(:), allocatable :: s
         integer :: j, i, k, pl
+        if (nodes(st)%b /= 0 .and. .not. lower_pdts) then
+            ! A parameterized type, as written.
+            pl = nodes(st)%b
+            s = 'type'
+            if (nodes(st)%ival == 1) s = s//', private'
+            if (nodes(st)%ival == 2) s = s//', public'
+            s = s//' :: '//nodes(st)%name//'('
+            do k = 1, nkids(pl)
+                if (k > 1) s = s//', '
+                s = s//nodes(kid(pl, k))%name
+            end do
+            call put(s//')')
+            depth = depth + 1
+            if (nodes(st)%c == 1) call put('private')
+            do j = 1, nkids(st)
+                call put(decl_text(kid(st, j)))
+            end do
+            depth = depth - 1
+            call put('end type '//nodes(st)%name)
+            return
+        end if
         if (nodes(st)%b /= 0) then
             ! A parameterized type: each of its instances.
             pl = nodes(st)%b
@@ -737,6 +763,8 @@ contains
         else
             s = type_spec(nodes(st)%op, nodes(st)%a, nodes(st)%c, int(at), type_name_in(st))
         end if
+        if (has(DECL_KIND)) s = s//', kind'
+        if (has(DECL_LEN)) s = s//', len'
         if (has(DECL_EXTERNAL)) s = s//', external'
         if (has(DECL_PARAMETER)) s = s//', parameter'
         if (has(DECL_ALLOCATABLE)) s = s//', allocatable'
@@ -786,7 +814,11 @@ contains
         integer, intent(in) :: st
         character(:), allocatable :: s
         s = nodes(st)%name
-        if (decl_inst(st) > 0) s = insts(decl_inst(st))%key
+        if (lower_pdts .and. decl_inst(st) > 0) then
+            s = insts(decl_inst(st))%key
+        else if (nodes(st)%d /= 0) then
+            s = s//'('//params_text(nodes(st)%d)//')'
+        end if
     end function type_name_in
 
     ! The names in N_ACCESS or N_USE list st, an instance's for a
@@ -799,7 +831,7 @@ contains
         s = ''
         do j = 1, nkids(st)
             k = kid(st, j)
-            if (pdt_ref(k) > 0) then
+            if (pdt_ref(k) > 0 .and. lower_pdts) then
                 do i = 1, ninst
                     if (insts(i)%node /= pdt_ref(k)) cycle
                     if (len(s) > 0) s = s//', '
@@ -1073,6 +1105,13 @@ contains
                 ! (In steps: gfortran garbles a deferred-length function
                 ! result concatenated with a recursive call's.)
                 nm = renamed(nodes(e)%name)
+                ! (A constructor of a parameterized type: of its instance,
+                ! or with its type parameters as written.)
+                if (lower_pdts .and. decl_inst(e) > 0) then
+                    nm = insts(decl_inst(e))%key
+                else if (nodes(e)%d /= 0) then
+                    nm = nm//'('//params_text(nodes(e)%d)//')'
+                end if
                 args = list_text(e)
                 s = nm//'('//args//')'
             end if
@@ -1131,6 +1170,45 @@ contains
         end do
         s = s//"'"
     end function quoted
+
+    logical function all_translated(root) result(yes)
+        integer, intent(in) :: root
+        integer :: i, u, j
+        yes = .true.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. unit_ok(u)) yes = .false.
+            if (nodes(u)%kind /= N_MODULE) cycle
+            do j = 1, nkids(u)
+                if (nodes(kid(u, j))%kind == N_FUNCTION) then
+                    if (.not. unit_ok(kid(u, j))) yes = .false.
+                end if
+            end do
+        end do
+    end function all_translated
+
+    ! The type parameter values of TYPE(t(...)) or a constructor t(...)(...),
+    ! as written: "*" assumed, ":" deferred.
+    recursive function params_text(list) result(s)
+        integer, intent(in) :: list
+        character(:), allocatable :: s
+        integer :: j, k, v
+        s = ''
+        do j = 1, nkids(list)
+            k = kid(list, j)
+            if (j > 1) s = s//', '
+            v = k
+            if (nodes(k)%kind == N_KWARG) then
+                s = s//nodes(k)%name//'='
+                v = nodes(k)%a
+            end if
+            if (nodes(v)%kind == N_RANGE) then
+                s = s//trim(merge('*', ':', nodes(v)%ival == 1))
+            else
+                s = s//expr_text(v)
+            end if
+        end do
+    end function params_text
 
     ! ------------------------------------------------------------------ enumeration types
     ! The enumeration types of the translated units, each with its module's

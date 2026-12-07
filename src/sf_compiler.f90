@@ -315,6 +315,12 @@ module sf_compiler
         type(name_t), allocatable :: tpnames(:)
         integer(i8), allocatable :: tpvals(:)
         integer, allocatable :: tptys(:)
+        ! Which parameters are assumed (*): an instance for dummy arguments,
+        ! whose array components take their shapes, and CHARACTER ones
+        ! their lengths, from the actual argument; the TYPE definition of a
+        ! parameterized type's instances (to match a dummy's instance).
+        logical, allocatable :: tpassumed(:)
+        integer :: pdt_def = 0
     end type dtype_t
 
     ! A designator of derived type or of a leaf: the hidden variable's path,
@@ -372,8 +378,14 @@ module sf_compiler
     type(name_t), allocatable :: pdt_inst_key(:)
     integer :: npdt_inst = 0
     ! While an instance is compiled (in a scope of its own, where its type
-    ! parameters are named constants): the scope its type is defined in.
+    ! parameters are named constants): the scope its type is defined in, and
+    ! its LEN parameters, which each object carries as a hidden INTEGER
+    ! component "$name" (its value as the default, unless assumed).
     integer :: pdt_home = 0
+    type(name_t), allocatable :: pdt_len_names(:)
+    integer, allocatable :: pdt_len_tys(:)
+    integer(i8), allocatable :: pdt_len_vals(:)
+    logical, allocatable :: pdt_len_assumed(:)
     type(scope_t), allocatable :: scopes(:)
     integer :: nscopes = 0, cur_scope = 0
     type(construct_t), allocatable :: cstack(:)
@@ -1326,6 +1338,10 @@ module sf_compiler
         module integer function tparam_inquiry(n) result(r)
             integer, intent(in) :: n
         end function tparam_inquiry
+
+        module logical function pdt_compatible(ddt, adt) result(yes)
+            integer, intent(in) :: ddt, adt
+        end function pdt_compatible
 
         module subroutine compile_enum_type(n)
             integer, intent(in) :: n
@@ -2427,6 +2443,10 @@ module sf_compiler
             integer, intent(in) :: n
             type(val_t) :: v
         end function gen_array_intrinsic_scalar
+
+        module recursive integer function section_shape(arg) result(t)
+            integer, intent(in) :: arg
+        end function section_shape
 
         module recursive function array_inquiry(name, arg, dnode) result(v)
             character(*), intent(in) :: name

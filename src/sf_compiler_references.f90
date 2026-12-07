@@ -435,6 +435,8 @@ contains
         integer :: i, k, r, comp
         if (n == 0) return
         call ieee_resolve(n)
+        ! A structure constructor of a parameterized type: of its instance.
+        if (nodes(n)%kind == N_CALL) call resolve_pdt_decl(n)
         ! A reference into a heap of objects is already canonical: its last
         ! subscript is a handle, not a pointer to dereference.
         if (nodes(n)%kind == N_CALL) then
@@ -662,6 +664,8 @@ contains
                 ! An ALLOCATABLE array component of derived type has a symbol.
                 if (sr%dt /= 0 .and. lookup(sr%path) == 0) return
                 r = leaf_node(sr, 0)
+                ! (x%n of an assumed type parameter: marked, see tparam_inquiry.)
+                if (nodes(n)%op == -7) nodes(r)%op = -7
                 nodes(n)%c = r
             end if
         end if
@@ -1468,6 +1472,10 @@ contains
                     sub%dt = dtypes(dt)%comps(c)%dt
                     sub%substring = 0
                     v = actual(c)
+                    ! (The hidden LEN parameters of a parameterized type's
+                    ! object take their values from the type, not arguments.)
+                    if (v /= 0 .and. dtypes(dt)%comps(c)%name(1:1) == '$') &
+                        call error_at(v, 'too many arguments to '//dt_name(dt))
                     if (v == 0) then
                         ! The default value of each leaf of the component; an
                         ! omitted ALLOCATABLE component is unallocated.
@@ -2026,8 +2034,9 @@ contains
         integer(i8) :: pos(MAX_RANK)
         dt = sr%dt
         do c = 1, dtypes(dt)%ncomp
-            ! (The placeholder of a type without components is not an item.)
-            if (dtypes(dt)%comps(c)%name == '$empty') cycle
+            ! (The placeholder of a type without components, and the LEN
+            ! parameters of a parameterized type's object, are not items.)
+            if (dtypes(dt)%comps(c)%name(1:1) == '$') cycle
             if (hidden_component(dt, c)) &
                 call error('an input or output item of '//dt_name(dt)//' cannot be used here: its component "'// &
                            dtypes(dt)%comps(c)%name//'" is PRIVATE to its module')

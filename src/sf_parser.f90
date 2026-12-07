@@ -3250,6 +3250,17 @@ contains
                 nodes(e)%name = tx(0)
                 p = p + 2
                 call parse_args(e)
+                if (is_op(0, '(') .and. .not. substring_ahead()) then
+                    ! t(type parameters)(components): a structure constructor
+                    ! of a parameterized derived type (d = the parameters).
+                    r = new_node(N_ARGLIST, l, c)
+                    nodes(r)%kids = nodes(e)%kids
+                    nodes(r)%nk = nodes(e)%nk
+                    nodes(e)%nk = 0
+                    nodes(e)%d = r
+                    p = p + 1
+                    call parse_args(e)
+                end if
                 call parse_components(e)
                 if (is_op(0, '(')) then
                     ! A substring of an array element, as in names(i)(1:3).
@@ -3317,6 +3328,29 @@ contains
             end if
         end select
     end function parse_primary
+
+    ! Whether the parentheses starting here hold a substring range (a ":" at
+    ! their own level), as in a(i)(2:3), rather than the components of a
+    ! structure constructor, as in t(8, 2)(x, y).
+    logical function substring_ahead() result(yes)
+        integer :: j, depth
+        yes = .false.
+        depth = 0
+        j = 0
+        do
+            if (tk(j) == T_EOS .or. tk(j) == T_EOF) return
+            if (is_op(j, '(') .or. is_op(j, '[')) then
+                depth = depth + 1
+            else if (is_op(j, ')') .or. is_op(j, ']')) then
+                depth = depth - 1
+                if (depth == 0) return
+            else if (depth == 1 .and. (is_op(j, ':') .or. is_op(j, '::'))) then
+                yes = .true.
+                return
+            end if
+            j = j + 1
+        end do
+    end function substring_ahead
 
     ! Component selectors after a designator: %name or %name(subscripts),
     ! any number of times; e becomes the last N_COMPONENT.

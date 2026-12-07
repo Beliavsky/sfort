@@ -107,7 +107,9 @@ module sf_ast
     !   N_CPLX: a COMPLEX literal (a, b): a = real part, b = imaginary part.
     !   N_BOZ: a BOZ literal constant; name = its letter (b, o or z) and digits, as in "zff".
     !   N_INT/N_REAL: name = literal text.  N_LOGIC: ival = 0/1.  N_STR: name = value.
-    !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments.
+    !   N_NAME: name.  N_UNARY: op, a.  N_BINARY: op, a, b.  N_CALL: name, kids = arguments
+    !     (d = N_ARGLIST of the type parameters of a structure constructor
+    !     t(...)(...) of a parameterized derived type, else 0).
     !   N_KWARG: name = keyword, a = value.
     !   N_RANGE: subscript triplet or bound spec lo:hi:stride; a, b, c = 0 when absent;
     !            ival = 1 for an implied bound "*" in place of hi.

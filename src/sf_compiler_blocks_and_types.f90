@@ -492,6 +492,9 @@ contains
         user_assign = .false.
         t = nodes(s)%a
         call locate(t)
+        ! x%n = ..., n a type parameter (a constant, or a hidden component).
+        if ((nodes(t)%kind == N_INT .or. nodes(t)%kind == N_NAME) .and. nodes(t)%op == -7) &
+            call error('a type parameter cannot be assigned')
         if (nodes(t)%kind == N_CALL .and. nodes(t)%ival == -1) then
             ! An ALLOCATABLE scalar is allocated by assignment, if it is not.
             id = lookup(nodes(t)%name)
@@ -611,7 +614,7 @@ contains
     ! (resolve_pdt_decl). Each type parameter must be declared KIND or LEN.
     subroutine declare_pdt(n)
         integer, intent(in) :: n
-        integer :: sid, j, pl
+        integer :: sid, j, pl, d, k, e
         pl = nodes(n)%b
         do j = 1, nkids(pl)
             if (tparam_decl(n, nodes(kid(pl, j))%name) == 0) &
@@ -619,6 +622,20 @@ contains
                               'INTEGER, KIND or INTEGER, LEN in the type')
         end do
         if (nodes(n)%a /= 0) call error('a parameterized derived type that extends another is not supported yet')
+        ! A component with a default value needs constant bounds and length,
+        ! so they cannot use a LEN parameter.
+        do j = 1, nkids(n)
+            d = kid(n, j)
+            if (nodes(d)%kind /= N_DECL) cycle
+            if (iand(int(nodes(d)%ival), DECL_KIND + DECL_LEN) /= 0) cycle
+            do k = 1, nkids(d)
+                e = kid(d, k)
+                if (nodes(e)%a == 0 .or. nodes(e)%ival == 1) cycle
+                if (uses_len_param(nodes(d)%c) .or. uses_len_param(nodes(d)%b) .or. uses_len_param(nodes(e)%b)) &
+                    call error_at(e, 'component "'//nodes(e)%name//'" has a default value, so its bounds and '// &
+                                  'length cannot depend on a LEN type parameter')
+            end do
+        end do
         do j = 1, nkids(n)
             if (nodes(kid(n, j))%kind == N_BINDING) &
                 call error('type-bound procedures of a parameterized derived type are not supported yet')
@@ -628,6 +645,18 @@ contains
         syms(sid)%pdt_scope = cur_scope
         if (nodes(n)%ival == 1) syms(sid)%access = 2
         if (nodes(n)%ival == 2) syms(sid)%access = 1
+    contains
+        logical function uses_len_param(x) result(yes)
+            integer, intent(in) :: x
+            integer :: q, pd
+            yes = .false.
+            if (x == 0) return
+            do q = 1, nkids(pl)
+                pd = tparam_decl(n, nodes(kid(pl, q))%name)
+                if (iand(int(nodes(pd)%ival), DECL_LEN) == 0) cycle
+                if (refers_to(x, nodes(kid(pl, q))%name)) yes = .true.
+            end do
+        end function uses_len_param
     end subroutine declare_pdt
 
     ! The N_DECL declaring type parameter name in TYPE definition n, or 0.
@@ -652,16 +681,27 @@ contains
     ! the compiler sees an ordinary derived type. KIND and LEN parameters
     ! must be constants for now (an instance is a type of its own, with
     ! constant kinds, bounds and lengths).
+    ! s may also be a structure constructor, t(...)(...) (the type parameters
+    ! in d, the components as kids) or t(...) of a type whose parameters all
+    ! have defaults: it is rewritten to name the instance the same way.
     module recursive subroutine resolve_pdt_decl(s)
         integer, intent(in) :: s
         integer :: id, n, pl, j, k, a, d, ty, npos, saved, sid, dt, inst
         integer(i8), allocatable :: vals(:)
         integer, allocatable :: tys(:)
-        logical, allocatable :: given(:)
+        logical, allocatable :: given(:), assumed(:)
         character(:), allocatable :: key, pname, base
-        if (nodes(s)%op /= BASE_DERIVED) return
+        integer :: nlen
+        if (nodes(s)%kind == N_DECL .and. nodes(s)%op /= BASE_DERIVED) return
         base = nodes(s)%name
         id = lookup(base)
+        if (nodes(s)%kind == N_CALL) then
+            ! (An ordinary call, element, or constructor of an ordinary type.)
+            if (id == 0 .and. nodes(s)%d == 0) return
+            if (id > 0) then
+                if (syms(id)%pdt_node == 0 .and. nodes(s)%d == 0) return
+            end if
+        end if
         if (id == 0) then
             if (nodes(s)%d /= 0) call error('"'//base//'" is not a derived type')
             ! A declaration resolved before (compiled again, as a dummy's
@@ -682,8 +722,9 @@ contains
         end if
         n = syms(id)%pdt_node
         pl = nodes(n)%b
-        allocate (vals(nkids(pl)), tys(nkids(pl)), given(nkids(pl)))
+        allocate (vals(nkids(pl)), tys(nkids(pl)), given(nkids(pl)), assumed(nkids(pl)))
         given = .false.
+        assumed = .false.
         vals = 0
         ! The values given, by position or keyword.
         if (nodes(s)%d /= 0) then
@@ -704,11 +745,14 @@ contains
                 end if
                 if (given(k)) call error_at(a, 'type parameter "'//nodes(kid(pl, k))%name//'" is given twice')
                 if (nodes(a)%kind == N_RANGE) then
-                    if (nodes(a)%ival == 1) then
-                        call error_at(a, 'assumed type parameters (*) are not supported yet')
-                    else
-                        call error_at(a, 'deferred type parameters (:) are not supported yet')
-                    end if
+                    if (nodes(a)%ival == 0) call error_at(a, 'deferred type parameters (:) are not supported yet')
+                    ! Assumed (*), for dummy arguments: a LEN parameter only.
+                    d = tparam_decl(n, nodes(kid(pl, k))%name)
+                    if (iand(int(nodes(d)%ival), DECL_LEN) == 0) &
+                        call error_at(a, 'KIND type parameter "'//nodes(kid(pl, k))%name//'" cannot be assumed (*)')
+                    assumed(k) = .true.
+                    given(k) = .true.
+                    cycle
                 end if
                 if (.not. is_const_scalar(a)) &
                     call error_at(a, 'type parameter "'//nodes(kid(pl, k))%name//'" must be a constant for now '// &
@@ -740,11 +784,34 @@ contains
                 end if
                 vals(k) = const_int(a)
             end if
+            ! (An assumed one is 1 while the components are compiled: their
+            ! shapes and lengths come from each actual argument.)
+            if (assumed(k)) vals(k) = 1
             sid = add_symbol(pname, ty, new_slot(BANK_INT, pname, .true., ival=vals(k)), .true.)
             if (k > 1) key = key//','
-            key = key//int_str(vals(k))
+            if (assumed(k)) then
+                key = key//'*'
+            else
+                key = key//int_str(vals(k))
+            end if
         end do
         key = key//')'
+        ! Its LEN parameters, for the hidden components.
+        nlen = 0
+        do k = 1, nkids(pl)
+            if (iand(int(nodes(tparam_decl(n, nodes(kid(pl, k))%name))%ival), DECL_LEN) /= 0) nlen = nlen + 1
+        end do
+        if (allocated(pdt_len_names)) deallocate (pdt_len_names, pdt_len_tys, pdt_len_vals, pdt_len_assumed)
+        allocate (pdt_len_names(nlen), pdt_len_tys(nlen), pdt_len_vals(nlen), pdt_len_assumed(nlen))
+        nlen = 0
+        do k = 1, nkids(pl)
+            if (iand(int(nodes(tparam_decl(n, nodes(kid(pl, k))%name))%ival), DECL_LEN) == 0) cycle
+            nlen = nlen + 1
+            pdt_len_names(nlen)%s = nodes(kid(pl, k))%name
+            pdt_len_tys(nlen) = tys(k)
+            pdt_len_vals(nlen) = vals(k)
+            pdt_len_assumed(nlen) = assumed(k)
+        end do
         inst = 0
         do j = 1, npdt_inst
             if (pdt_inst_node(j) == n .and. pdt_inst_key(j)%s == key) inst = j
@@ -764,6 +831,8 @@ contains
             end do
             dtypes(dt)%tpvals = vals
             dtypes(dt)%tptys = tys
+            dtypes(dt)%tpassumed = assumed
+            dtypes(dt)%pdt_def = n
             call add_instance(n, key, dt)
         else
             dt = pdt_inst_dt(inst)
@@ -812,7 +881,16 @@ contains
         if (.not. allocated(dtypes(dt)%tpnames)) return
         do k = 1, size(dtypes(dt)%tpnames)
             if (dtypes(dt)%tpnames(k)%s == nodes(n)%name) then
+                if (dtypes(dt)%tpassumed(k)) then
+                    ! Known only at run time: the hidden component (op = -7
+                    ! marks the reference, as for a constant one).
+                    nodes(n)%name = '$'//nodes(n)%name
+                    nodes(n)%op = -7
+                    return
+                end if
                 r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+                ! (op = -7 marks it, for an assignment to it.)
+                nodes(r)%op = -7
                 nodes(r)%ival = dtypes(dt)%tpvals(k)
                 nodes(r)%name = int_str(dtypes(dt)%tpvals(k))
                 if (kind_of(dtypes(dt)%tptys(k)) /= 4) &
@@ -821,6 +899,23 @@ contains
             end if
         end do
     end function tparam_inquiry
+
+    ! Whether an argument of type adt can be passed to a dummy of type ddt:
+    ! the same type, or instances of the same parameterized type with the
+    ! same values except where the dummy's are assumed.
+    module logical function pdt_compatible(ddt, adt) result(yes)
+        integer, intent(in) :: ddt, adt
+        integer :: k
+        yes = ddt == adt
+        if (yes .or. ddt <= 0 .or. adt <= 0) return
+        if (dtypes(ddt)%pdt_def == 0 .or. dtypes(ddt)%pdt_def /= dtypes(adt)%pdt_def) return
+        do k = 1, size(dtypes(ddt)%tpvals)
+            if (dtypes(ddt)%tpassumed(k)) cycle
+            if (dtypes(adt)%tpassumed(k)) return
+            if (dtypes(ddt)%tpvals(k) /= dtypes(adt)%tpvals(k)) return
+        end do
+        yes = .true.
+    end function pdt_compatible
 
     module function dt_name(dt) result(s)
         integer, intent(in) :: dt
@@ -1084,6 +1179,8 @@ contains
                     if (nodes(d)%c /= 0) then
                         len8 = const_int(nodes(d)%c)
                         clen = int(max(len8, 0_i8))
+                        ! (Of an assumed LEN parameter: that of the actual argument.)
+                        if (uses_assumed(nodes(d)%c)) clen = -1
                     end if
                 end if
             end if
@@ -1139,6 +1236,19 @@ contains
                                    is_alloc .and. .not. deferred, deferred, .false., .false.)
             end do
         end do
+        if (pdt_home > 0) then
+            ! An instance of a parameterized type: its LEN parameters, as
+            ! hidden components (after the others, so constructors and I/O
+            ! leave them out).
+            do i = 1, size(pdt_len_names)
+                slot = 0
+                if (.not. pdt_len_assumed(i)) slot = new_slot(BANK_INT, '', .true., ival=pdt_len_vals(i))
+                lo = 1
+                ext = 0
+                call add_component(dt, '$'//pdt_len_names(i)%s, pdt_len_tys(i), 0, 0, lo, ext, -1, slot, &
+                                   .false., .false., .false., .false.)
+            end do
+        end if
         comp_private = .false.
         call locate(n)
         if (dtypes(dt)%nleaf == 0) then
@@ -1158,6 +1268,18 @@ contains
             nkids_or_zero = 0
             if (sh /= 0) nkids_or_zero = nkids(sh)
         end function nkids_or_zero
+        ! Whether expression x uses an assumed LEN parameter of the instance.
+        logical function uses_assumed(x) result(yes)
+            integer, intent(in) :: x
+            integer :: q
+            yes = .false.
+            if (pdt_home == 0 .or. x == 0) return
+            do q = 1, size(pdt_len_names)
+                if (pdt_len_assumed(q)) then
+                    if (refers_to(x, pdt_len_names(q)%s)) yes = .true.
+                end if
+            end do
+        end function uses_assumed
     end subroutine compile_typedef
 
     ! The heap for objects of type dt that are allocated through pointers: a

@@ -1591,10 +1591,18 @@ contains
                 t = generic_call(id, e)
                 return
             case (W_TYPE)
-                ! A structure constructor.
+                ! A structure constructor (of a parameterized type: of the
+                ! instance its type parameters, or their defaults, select).
                 do j = 1, nkids(e)
                     ta = type_expr(kid(e, j))
                 end do
+                if (syms(syms(id)%t%dts)%pdt) then
+                    id = instance(syms(id)%t%dts, e, cur_scope)
+                    if (id == 0) then
+                        call fail(e, 'this constructor of a parameterized type is not translated yet')
+                        return
+                    end if
+                end if
                 t = syms(id)%t
                 t%rank = 0
                 return

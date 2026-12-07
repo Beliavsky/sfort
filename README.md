@@ -548,15 +548,18 @@ Limits:
   `type :: matrix(k, n)` with `integer, kind :: k = 8` and
   `integer, len :: n`, declared as `type(matrix(8, 3))` or
   `type(matrix(n=3))` (defaults filled in), as variables, arrays,
-  components and dummy arguments, with type parameter inquiries (`x%n`).
-  Each set of values is a type of its own, as compiled code sees it. (gfortran
-  17 crashes on several of these programs; ifx agrees with sfort.)
+  components and dummy arguments, with type parameter inquiries (`x%n`) and
+  structure constructors (`matrix(8, 3)(a, 'tag')`). Each set of values is a
+  type of its own. A dummy argument may assume its LEN parameters,
+  `type(matrix(8, *))`: one procedure then takes objects of any size, its
+  components taking their shapes and lengths from the actual argument.
+  (gfortran 17 crashes on several of these programs; ifx agrees with sfort.)
 
 Not yet: CLASS arrays
 of rank above 1, assignment to a whole CLASS array, SELECT TYPE of a whole
 CLASS array, arrays of CLASS(*), CLASS(*) function results, parameterized
-types with LEN parameters known only at run time (`*`, `:` or a variable),
-their structure constructors and type-bound procedures,
+types with deferred parameters (`:`) or LEN values known only at run time
+for local variables, their type-bound procedures and extension,
 array constructors of structures outside assignments, input and output of
 sections of arrays of structures.
 

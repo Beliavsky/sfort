@@ -89,6 +89,28 @@ contains
 
     ! SIZE, LBOUND or UBOUND, with an optional DIM. For an explicit-shape
     ! array the answer is a constant when DIM is absent or constant.
+    ! For an inquiry about section arg of a named array (SIZE, the bounds,
+    ! SHAPE, LEN): a temporary array of the section's shape (and element
+    ! length), its elements not copied, so that undefined elements are not
+    ! read; 0 when arg is not such a section.
+    module recursive integer function section_shape(arg) result(t)
+        integer, intent(in) :: arg
+        integer :: id, pc
+        type(subs_t) :: ss
+        t = 0
+        if (nodes(arg)%kind /= N_CALL) return
+        id = lookup(nodes(arg)%name)
+        if (id == 0) return
+        if (syms(id)%rank == 0 .or. syms(id)%proc /= 0 .or. syms(id)%is_type .or. syms(id)%ty == TY_DT) return
+        if (rank_of(arg) == 0) return
+        ss = eval_subscripts(arg, id)
+        call locate(arg)
+        t = new_temp_array(rank_of(arg), syms(id)%ty)
+        if (syms(id)%ty == TY_STR) prog%arrays(t)%clen = prog%arrays(syms(id)%arr)%clen
+        call emit_section(syms(id)%arr, ss)
+        pc = emit(OP_SEC_SHAPE, t, 0, 0, 0, 0, at_line, at_col)
+    end function section_shape
+
     module recursive function array_inquiry(name, arg, dnode) result(v)
         character(*), intent(in) :: name
         integer, intent(in) :: arg, dnode
@@ -102,8 +124,11 @@ contains
             a = syms(id)%arr
             static = prog%arrays(a)%is_static
         else
-            av = gen_array(arg, TY_NONE)
-            a = av%slot
+            a = section_shape(arg)
+            if (a == 0) then
+                av = gen_array(arg, TY_NONE)
+                a = av%slot
+            end if
             static = .false.
         end if
         call locate(arg)
@@ -604,8 +629,11 @@ contains
                 if (syms(id)%ty == TY_DT) id = proxy_leaf(id)
                 a = syms(id)%arr
             else
-                src = gen_array(actual(1), TY_NONE)
-                a = src%slot
+                a = section_shape(actual(1))
+                if (a == 0) then
+                    src = gen_array(actual(1), TY_NONE)
+                    a = src%slot
+                end if
             end if
             select case (name)
             case ('lbound'); which = B_LBOUND
@@ -941,7 +969,13 @@ contains
             select case (name)
             case ('int', 'huge', 'kind', 'digits', 'range', 'bit_size', 'radix', 'precision', 'tiny', 'epsilon', &
                   'maxexponent', 'minexponent')
-                t = arg_type(args(1))
+                ! (Of an array: its type alone. In an element loop, arguments
+                ! are already elements.)
+                if (cur_loop == 0) then
+                    t = value_type(args(1))
+                else
+                    t = arg_type(args(1))
+                end if
                 call locate(n)
                 if (is_enum(t)) then
                     call want_args(1)
@@ -1179,7 +1213,12 @@ contains
         case ('huge', 'tiny', 'epsilon', 'kind', 'digits', 'precision', 'range', 'radix', 'bit_size', &
               'maxexponent', 'minexponent')
             call want_args(1)
-            t = arg_type(args(1))
+            ! (The type alone: an array's elements are not evaluated.)
+            if (cur_loop == 0) then
+                t = value_type(args(1))
+            else
+                t = arg_type(args(1))
+            end if
             v = inquiry(name, t)
 
         case ('selected_int_kind')
@@ -1664,7 +1703,14 @@ contains
             if (nodes(actual(1))%kind == N_NAME) then
                 x = val_t(syms(named(actual(1)))%arr, syms(named(actual(1)))%ty)
             else
-                x = gen_array(actual(1), TY_NONE)
+                x%slot = section_shape(actual(1))
+                if (x%slot /= 0) then
+                    x%ty = syms(lookup(nodes(actual(1))%name))%ty
+                    ! (A deferred-length element's length is its own: copy.)
+                    if (prog%arrays(x%slot)%clen < 0) x = gen_array(actual(1), TY_NONE)
+                else
+                    x = gen_array(actual(1), TY_NONE)
+                end if
             end if
             call locate(n)
             if (x%ty /= TY_STR) call error('the argument of LEN must be CHARACTER, not '//type_name(x%ty))

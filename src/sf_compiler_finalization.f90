@@ -1541,6 +1541,14 @@ contains
         end if
         call resolve_pdt_decl(s)
         dt = find_type(nodes(s)%name)
+        if (allocated(dtypes(dt)%tpassumed)) then
+            if (any(dtypes(dt)%tpassumed)) then
+                do i = 1, nkids(s)
+                    if (.not. is_dummy_or_result(nodes(kid(s, i))%name)) &
+                        call error_at(kid(s, i), 'only a dummy argument can have assumed type parameters (*)')
+                end do
+            end if
+        end if
         attrs = int(nodes(s)%ival)
         if (iand(attrs, DECL_PARAMETER) /= 0 .and. iand(attrs, DECL_POINTER + DECL_ALLOCATABLE + DECL_CLASS) /= 0) &
             call error('a PARAMETER cannot be ALLOCATABLE, a POINTER or CLASS')
