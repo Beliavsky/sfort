@@ -651,6 +651,12 @@ contains
         do j = 1, nkids(st)
             e = kid(st, j)
             r = 0
+            ! (Assumed rank, x(..): a shape without dimensions.)
+            if (nodes(e)%b /= 0) then
+                if (nodes(nodes(e)%b)%ival == 1) call fail(e, 'assumed-rank arrays are not translated yet')
+            else if (nodes(st)%b /= 0) then
+                if (nodes(nodes(st)%b)%ival == 1) call fail(e, 'assumed-rank arrays are not translated yet')
+            end if
             if (nodes(e)%b /= 0) then
                 r = nkids(nodes(e)%b)
             else if (nodes(st)%b /= 0) then
@@ -1342,6 +1348,7 @@ contains
         case (N_SELECT_TYPE); s = 'SELECT TYPE'
         case (N_FORALL); s = 'FORALL'
         case (N_DO_CONCURRENT); s = 'DO CONCURRENT'
+        case (N_SELECT_RANK); s = 'SELECT RANK'
         case (N_PTR_ASSIGN); s = 'pointer assignment'
         case (N_NULLIFY); s = 'NULLIFY'
         case (N_ARITH_IF); s = 'arithmetic IF'

@@ -21,7 +21,7 @@ module sf_ast
                                   N_BLOCK = 56, N_ASSOCIATE = 57, N_PTR_ASSIGN = 58, N_NULLIFY = 59, &
                                   N_SELECT_TYPE = 60, N_TYPE_GUARD = 61, N_FORALL = 62, N_FORALL_SPEC = 63, &
                                   N_FORALL_PUSH = 64, N_ENUM_TYPE = 65, &
-                                  N_DO_CONCURRENT = 66, N_LOCALITY = 67
+                                  N_DO_CONCURRENT = 66, N_LOCALITY = 67, N_SELECT_RANK = 68
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -132,6 +132,11 @@ module sf_ast
     !   N_ACCESS: PRIVATE (ival = 1) or PUBLIC (ival = 0) statement; kids = N_NAME
     !           entities, none for the module's default.
     !   N_SELECT: name = construct name, a = selector expression, kids = N_CASE.
+    !   N_SELECT_RANK: name = construct name, a = selector (an assumed-rank
+    !           array), c = N_NAME of the associate name or 0, kids = N_CASE
+    !           (ival = 1 for RANK DEFAULT, op = 1 for RANK (*), else a = the
+    !           rank expression; kids = statements).
+    !   N_SHAPE with ival = 1 (and no kids): assumed rank, x(..).
     !   N_CASE: ival = 1 for CASE DEFAULT, a = N_ARGLIST of case values (expressions
     !           or N_RANGE), kids = statements.
     !   N_READ: kids = items, a = format (as for N_PRINT), b = unit or 0 for standard

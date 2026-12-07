@@ -2224,6 +2224,7 @@ contains
         integer :: nd, i, j, k, id, pc, t, mark
         integer, allocatable :: actual(:), how(:), target(:), idx(:)
         type(val_t), allocatable :: vals(:)
+        type(val_t) :: zero, tv
         type(subs_t), allocatable :: ss(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: sname, dname
@@ -2273,7 +2274,9 @@ contains
             in_only = procs(pid)%dintent(i) == INTENT_IN
             if (procs(pid)%dintent(i) == 0) in_only = .not. definable_actual(k)
             if (in_only) then
-                if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dassumed_rank(i)) then
+                    vals(i) = assumed_rank_actual(k)
+                else if (procs(pid)%drank(i) == 0) then
                     if (rank_of(k) > 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
                     vals(i) = gen_expr(k)
                 else if (procs(pid)%dshape(i) /= 0) then
@@ -2285,11 +2288,31 @@ contains
                         vals(i) = gen_array(k, TY_NONE)
                     end if
                 else
+                    if (is_assumed_rank_name(k)) call error_at(k, 'an assumed-rank array can only be passed to '// &
+                                                                 'an assumed-rank dummy; use SELECT RANK')
                     if (rank_of(k) /= procs(pid)%drank(i)) &
                         call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
                                    int_str(int(procs(pid)%drank(i), i8)))
                     vals(i) = gen_array(k, TY_NONE)
                 end if
+            else if (procs(pid)%dassumed_rank(i) .and. rank_of(k) == 0) then
+                ! A scalar variable that the subroutine may define, through an
+                ! assumed-rank dummy: in a temporary, copied back.
+                if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
+                id = variable(nodes(k)%name)
+                if (syms(id)%is_param .or. syms(id)%intent_in .or. syms(id)%proc > 0) call not_variable()
+                call check_not_intent_in(id)
+                if (nodes(k)%kind == N_NAME) then
+                    how(i) = 7
+                    target(i) = syms(id)%slot
+                else
+                    ! An array element.
+                    if (syms(id)%rank == 0) call not_variable()
+                    how(i) = 8
+                    target(i) = syms(id)%arr
+                    idx(i) = gen_index(k, id)
+                end if
+                vals(i) = assumed_rank_actual(k)
             else
                 ! A variable that the subroutine defines.
                 if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
@@ -2317,7 +2340,11 @@ contains
                     goto_check = .true.
                 else if (procs(pid)%dshape(i) /= 0 .and. rank_of(k) > 0) then
                     continue
+                else if (procs(pid)%dassumed_rank(i)) then
+                    continue
                 else if (rank_of(k) /= procs(pid)%drank(i)) then
+                    if (is_assumed_rank_name(k)) call error_at(k, 'an assumed-rank array can only be passed to '// &
+                                                                 'an assumed-rank dummy; use SELECT RANK')
                     if (procs(pid)%drank(i) == 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
                     call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
                                int_str(int(procs(pid)%drank(i), i8)))
@@ -2412,6 +2439,16 @@ contains
                 pc = emit(OP_AMOVE, target(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
             case (6)
                 pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
+            case (7)
+                ! The scalar back from its temporary (element 0).
+                zero = constant_int(0_i8, TY_I8)
+                pc = emit(OP_ALOAD, target(i), vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
+            case (8)
+                ! The array element back from its temporary.
+                zero = constant_int(0_i8, TY_I8)
+                tv = temp(vals(i)%ty)
+                pc = emit(OP_ALOAD, tv%slot, vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
+                pc = emit(OP_ASTOREX, 0, target(i), idx(i), tv%slot, 0, at_line, at_col)
             end select
         end do
         call finish_copies(mark)

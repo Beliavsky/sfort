@@ -710,6 +710,12 @@ variable, and only in otherwise. A procedure that is not `pure` (or `elemental`)
 print, stop, call `random_number` and call other impure procedures; a pure
 one may not.
 
+Assumed-rank dummy arguments (F2018), `real, intent(in) :: x(..)`, take
+scalars and arrays of any rank. They can be asked their RANK, SIZE, SHAPE and
+bounds, passed on to other assumed-rank dummies, and used through SELECT
+RANK, in whose `rank (n)` blocks they have that rank (`rank (0)`: a
+scalar). ALLOCATABLE, POINTER and derived-type ones are not supported yet.
+
 Submodules (F2008) implement procedures that a module declares by
 interface bodies with the MODULE prefix: `module procedure f ... end
 procedure` (with the interface of the declaration) or a full `module

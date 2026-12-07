@@ -4,4 +4,4 @@ program p
     a: print *, i
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: construct_name_bad_statement.f90:4:8: error: a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, BLOCK, ASSOCIATE or FORALL, found "print"
+! EXPECT-STDERR: construct_name_bad_statement.f90:4:8: error: a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, SELECT RANK, BLOCK, ASSOCIATE or FORALL, found "print"

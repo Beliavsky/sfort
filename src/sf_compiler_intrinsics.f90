@@ -842,6 +842,23 @@ contains
             v = gen_is_contiguous(n)
             return
         end if
+        if (name == 'rank') then
+            ! RANK (F2018): of an assumed-rank array, that of its actual
+            ! argument, at run time; otherwise a constant.
+            if (nkids(n) /= 1) call error('RANK requires 1 argument')
+            a = kid(n, 1)
+            if (nodes(a)%kind == N_KWARG) then
+                if (nodes(a)%name /= 'a') call error_at(a, 'RANK has no argument '//upper(nodes(a)%name)//'=')
+                a = nodes(a)%a
+            end if
+            if (is_assumed_rank_name(a)) then
+                v = temp(TY_I4)
+                pc = emit(OP_RANK, v%slot, syms(lookup(nodes(a)%name))%arr, 0, 0, 0, at_line, at_col)
+            else
+                v = constant_int(int(rank_of(a), i8), TY_I4)
+            end if
+            return
+        end if
         if (name == 'next' .or. name == 'previous') then
             v = gen_enum_step(n)
             return

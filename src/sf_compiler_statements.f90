@@ -22,6 +22,9 @@ contains
             shape = nodes(e)%b
             if (shape == 0) shape = nodes(s)%b
             call locate(e)
+            if (shape /= 0) then
+                if (nodes(shape)%ival == 1) call error_at(e, 'only a dummy argument can be assumed-rank, (..)')
+            end if
             call check_volatile_contiguous(int(nodes(s)%ival), shape, nodes(e)%name, .false., in_pure())
         end do
         if (nodes(s)%op == BASE_DERIVED .and. enum_ty == 0) then
@@ -551,6 +554,10 @@ contains
             call named_construct(.true.)
             call gen_select_type(s)
             call named_construct(.false.)
+        case (N_SELECT_RANK)
+            call named_construct(.true.)
+            call gen_select_rank(s)
+            call named_construct(.false.)
         case (N_PTR_ASSIGN)
             if (in_pure()) call check_pure_pointer(nodes(s)%a)
             call gen_ptr_assign(nodes(s)%a, nodes(s)%b)
@@ -674,6 +681,225 @@ contains
     ! that type, else CLASS IS for the most extended type it extends, else
     ! CLASS DEFAULT. In the block the associate name (or the selector's
     ! name) is the object, with the guard's type.
+    ! ------------------------------------------------------------ assumed rank
+    ! A scalar or array actual argument for an assumed-rank dummy: an array
+    ! is passed as it is (a section, copied); a scalar in a temporary array
+    ! of rank 0.
+    module recursive function assumed_rank_actual(k) result(v)
+        integer, intent(in) :: k
+        type(val_t) :: v
+        type(val_t) :: sv, zero
+        integer :: t, pc
+        if (rank_of(k) > 0 .or. is_assumed_rank_name(k)) then
+            v = gen_array(k, TY_NONE)
+            return
+        end if
+        sv = gen_expr(k)
+        call locate(k)
+        t = new_temp_array(0, sv%ty)
+        if (sv%ty == TY_STR) prog%arrays(t)%clen = -1
+        pc = emit(OP_AFREE, 0, t, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_ALLOC, 0, t, 0, 0, 0, at_line, at_col)
+        zero = constant_int(0_i8, TY_I8)
+        pc = emit(OP_ASTORE, 0, t, zero%slot, sv%slot, 0, at_line, at_col)
+        v = val_t(t, sv%ty)
+    end function assumed_rank_actual
+
+    module logical function is_assumed_rank_name(k) result(yes)
+        integer, intent(in) :: k
+        integer :: id
+        yes = .false.
+        if (nodes(k)%kind /= N_NAME) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        yes = syms(id)%assumed_rank
+    end function is_assumed_rank_name
+
+    ! Procedure f has assumed-rank dummies: each may only be the argument of
+    ! an inquiry (RANK, SIZE, SHAPE, LBOUND, UBOUND, KIND, PRESENT, LEN,
+    ! IS_CONTIGUOUS, STORAGE_SIZE), an actual argument (to an assumed-rank
+    ! dummy: checked at the call), or the selector of SELECT RANK, in whose
+    ! blocks its name (if not given another) has a known rank.
+    module subroutine check_assumed_rank_uses(f)
+        integer, intent(in) :: f
+        integer :: j
+        do j = 1, nkids(f)
+            call walk(kid(f, j), 0, '')
+        end do
+    contains
+        recursive subroutine walk(n, parent, shadow)
+            integer, intent(in) :: n, parent
+            character(*), intent(in) :: shadow
+            integer :: j, g
+            if (n == 0) return
+            select case (nodes(n)%kind)
+            case (N_TYPEDEF, N_INTERFACE, N_USE, N_CONTAINS, N_FUNCTION, N_ACCESS, N_IMPLICIT_NONE, N_INT, &
+                  N_REAL, N_STR, N_LOGIC, N_BOZ)
+                return
+            case (N_NAME)
+                if (nodes(n)%name == shadow) return
+                if (is_assumed_rank_name(n) .and. .not. allowed(parent)) &
+                    call error_at(n, 'assumed-rank array "'//nodes(n)%name//'" can only be used in an inquiry '// &
+                                  '(RANK, SIZE, SHAPE, ...), as an argument or in SELECT RANK')
+                return
+            case (N_CALL)
+                if (nodes(n)%name /= shadow) then
+                    if (assumed_rank_sym(nodes(n)%name)) &
+                        call error_at(n, 'assumed-rank array "'//nodes(n)%name//'" cannot be subscripted; '// &
+                                      'use SELECT RANK')
+                end if
+            case (N_KWARG)
+                call walk(nodes(n)%a, parent, shadow)
+                return
+            case (N_SELECT_RANK)
+                ! (The selector itself is checked by SELECT RANK; in the
+                ! blocks its name, unless an associate name is given, has a
+                ! rank.)
+                if (nodes(nodes(n)%a)%kind /= N_NAME) call walk(nodes(n)%a, n, shadow)
+                do j = 1, nkids(n)
+                    g = kid(n, j)
+                    if (nodes(n)%c == 0 .and. nodes(nodes(n)%a)%kind == N_NAME) then
+                        call walk_kids(g, nodes(nodes(n)%a)%name)
+                    else
+                        call walk_kids(g, shadow)
+                    end if
+                end do
+                return
+            end select
+            call walk(nodes(n)%a, n, shadow)
+            call walk(nodes(n)%b, n, shadow)
+            if (nodes(n)%kind /= N_FUNCTION) call walk(nodes(n)%c, n, shadow)
+            call walk(nodes(n)%d, n, shadow)
+            do j = 1, nkids(n)
+                call walk(kid(n, j), n, shadow)
+            end do
+        end subroutine walk
+
+        recursive subroutine walk_kids(g, shadow)
+            integer, intent(in) :: g
+            character(*), intent(in) :: shadow
+            integer :: j
+            do j = 1, nkids(g)
+                call walk(kid(g, j), g, shadow)
+            end do
+        end subroutine walk_kids
+
+        logical function assumed_rank_sym(nm) result(yes)
+            character(*), intent(in) :: nm
+            integer :: id
+            yes = .false.
+            id = lookup(nm)
+            if (id > 0) yes = syms(id)%assumed_rank
+        end function assumed_rank_sym
+
+        logical function allowed(p) result(yes)
+            integer, intent(in) :: p
+            integer :: id
+            yes = .false.
+            if (p == 0) return
+            if (nodes(p)%kind == N_CALL_STMT) then
+                yes = .true.
+            else if (nodes(p)%kind == N_CALL) then
+                select case (nodes(p)%name)
+                case ('rank', 'size', 'shape', 'lbound', 'ubound', 'kind', 'present', 'len', 'is_contiguous', &
+                      'storage_size')
+                    yes = .true.
+                case default
+                    ! A procedure: the call checks the dummy.
+                    id = lookup(nodes(p)%name)
+                    yes = .true.
+                    if (id > 0) yes = syms(id)%rank == 0 .or. syms(id)%proc > 0
+                end select
+            end if
+        end function allowed
+    end subroutine check_assumed_rank_uses
+
+    ! SELECT RANK: the selector's rank at run time, and the block of the
+    ! RANK (n) that matches it (or RANK DEFAULT), in which the selector (or
+    ! the associate name) is the same storage as an array of rank n (n = 0:
+    ! a scalar, a one-element view used as ALLOCATABLE scalars are); in RANK
+    ! DEFAULT it stays assumed-rank. RANK (*) is for assumed-size actual
+    ! arguments, which sfort does not pass to assumed-rank dummies: it never
+    ! matches.
+    module recursive subroutine gen_select_rank(s)
+        integer, intent(in) :: s
+        integer :: sel, xid, i, g, n, pc, jskip, nend, ends(MAX_RANK + 3), dflt
+        logical :: seen(0:MAX_RANK), star
+        type(val_t) :: r, c, cv
+        character(:), allocatable :: an
+        call locate(s)
+        sel = nodes(s)%a
+        if (.not. is_assumed_rank_name(sel)) &
+            call error_at(sel, 'the selector of SELECT RANK must be an assumed-rank array')
+        xid = lookup(nodes(sel)%name)
+        an = nodes(sel)%name
+        if (nodes(s)%c /= 0) an = nodes(nodes(s)%c)%name
+        r = temp(TY_I4)
+        pc = emit(OP_RANK, r%slot, syms(xid)%arr, 0, 0, 0, at_line, at_col)
+        c = temp(TY_L)
+        seen = .false.
+        star = .false.
+        dflt = 0
+        nend = 0
+        do i = 1, nkids(s)
+            g = kid(s, i)
+            call locate(g)
+            if (nodes(g)%ival == 1) then
+                if (dflt /= 0) call error_at(g, 'RANK DEFAULT is given twice')
+                dflt = g
+                cycle
+            end if
+            if (nodes(g)%op == 1) then
+                if (star) call error_at(g, 'RANK (*) is given twice')
+                star = .true.
+                cycle
+            end if
+            if (.not. is_const_scalar(nodes(g)%a)) call error_at(nodes(g)%a, 'a RANK value must be a constant')
+            n = int(const_int(nodes(g)%a))
+            call locate(g)
+            if (n < 0 .or. n > MAX_RANK) call error_at(nodes(g)%a, 'a RANK value must be from 0 to '// &
+                                                       int_str(int(MAX_RANK, i8)))
+            if (seen(n)) call error_at(g, 'RANK ('//int_str(int(n, i8))//') is given twice')
+            seen(n) = .true.
+            cv = constant_int(int(n, i8), TY_I4)
+            pc = emit(OP_IEQ, c%slot, r%slot, cv%slot, 0, 0, at_line, at_col)
+            jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            call rank_block(g, n)
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jskip, prog%nc + 1)
+        end do
+        if (dflt /= 0) call rank_block(dflt, -1)
+        do i = 1, nend
+            call patch_target(ends(i), prog%nc + 1)
+        end do
+    contains
+        ! The block of guard g, with the name an of rank rk (-1: assumed).
+        recursive subroutine rank_block(g, rk)
+            integer, intent(in) :: g, rk
+            integer :: saved, arr, id, x
+            x = syms(xid)%arr
+            saved = cur_scope
+            cur_scope = push_scope(saved)
+            arr = new_array(an, max(rk, 1))
+            prog%arrays(arr)%bank = prog%arrays(x)%bank
+            prog%arrays(arr)%kind = prog%arrays(x)%kind
+            prog%arrays(arr)%clen = prog%arrays(x)%clen
+            prog%arrays(arr)%assumed_rank = rk < 0
+            prog%arrays(arr)%is_scalar = rk == 0
+            id = add_symbol(an, syms(xid)%ty, 0, .false.)
+            syms(id)%rank = max(rk, 1)
+            syms(id)%arr = arr
+            syms(id)%intent_in = syms(xid)%intent_in
+            syms(id)%alloc_scalar = rk == 0
+            syms(id)%assumed_rank = rk < 0
+            call locate(g)
+            pc = emit(OP_BIND, arr, x, 0, 0, 0, at_line, at_col)
+            call gen_block(g)
+            cur_scope = saved
+        end subroutine rank_block
+    end subroutine gen_select_rank
+
     module recursive subroutine gen_select_type(s)
         integer, intent(in) :: s
         integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt, k2

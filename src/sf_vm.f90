@@ -479,6 +479,8 @@ contains
                 call box_copy(d, a)
             case (OP_BOX_CLEAR)
                 call box_clear(a)
+            case (OP_RANK)
+                call seti(d, int(arrs(a)%rank, i8))
             case (OP_RMODEL)
                 select case (c)
                 case (MD_EXPONENT)
@@ -1930,6 +1932,8 @@ contains
         integer :: r
         if (.not. arrs(a)%alloc) call not_allocated(a)
         if (arrs(d)%alloc) call arr_free(d)
+        ! An assumed-rank dummy takes the rank of its actual argument.
+        if (prog%arrays(d)%assumed_rank) arrs(d)%rank = arrs(a)%rank
         r = arrs(d)%rank
         arrs(d)%iv => arrs(a)%iv
         arrs(d)%rv => arrs(a)%rv
@@ -1948,6 +1952,13 @@ contains
         arrs(d)%alloc = .true.
         arrs(d)%strided = arrs(a)%strided
         arrs(d)%mstride(1:r) = arrs(a)%mstride(1:r)
+        if (arrs(a)%rank == 0 .and. r == 1) then
+            ! A one-element view of a scalar (RANK (0) of SELECT RANK).
+            arrs(d)%ext(1) = 1
+            arrs(d)%mult(1) = 1
+            arrs(d)%mstride(1) = 1
+            arrs(d)%lo(1) = 1
+        end if
     end subroutine bind
 
     ! ------------------------------------------------------------ boxes

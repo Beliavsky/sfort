@@ -310,8 +310,12 @@ contains
             else if (c == '.') then
                 call dot_word(src, i, word, next)
                 if (next == 0 .and. i < n) then
-                    if (src(i + 1:i + 1) == '.') call die(line, col, &
-                        'assumed-rank arrays, declared with (..), are not supported yet', EXIT_SOURCE_ERROR)
+                    if (src(i + 1:i + 1) == '.') then
+                        ! ".." of an assumed-rank array, x(..).
+                        call push(tl, T_OP, '..', line, col)
+                        i = i + 2
+                        cycle
+                    end if
                 end if
                 if (next == 0) call die(line, col, 'unrecognized "." operator', EXIT_SOURCE_ERROR)
                 select case (word)

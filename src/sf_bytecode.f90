@@ -121,6 +121,8 @@ module sf_bytecode
         ! to it if changed; a deep copy of the boxes of array a into array d;
         ! every box of array a released (all unallocated, as for INTENT(OUT))
         OP_BOX_BIND = 275, OP_BOX_UNBIND = 276, OP_BOX_COPY = 277, OP_BOX_CLEAR = 278, &
+        ! the rank of array a at run time (of an assumed-rank dummy, its actual's)
+        OP_RANK = 279, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -209,6 +211,8 @@ module sf_bytecode
         logical :: is_pointer = .false.
         ! An ALLOCATABLE scalar, kept as an array of one element.
         logical :: is_scalar = .false.
+        ! An assumed-rank dummy, x(..): bound with the rank of the actual.
+        logical :: assumed_rank = .false.
         ! CHARACTER arrays: the length of each element, or -1 when elements
         ! keep their own length (temporaries, deferred length).
         integer :: clen = -1

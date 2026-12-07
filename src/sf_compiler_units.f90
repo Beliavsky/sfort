@@ -938,7 +938,7 @@ contains
     module subroutine declare_function(f, msc)
         integer, intent(in) :: f, msc
         integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep
-        logical :: use_handle, any_decl
+        logical :: use_handle, any_decl, is_ar
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
         integer :: sdt
@@ -992,8 +992,9 @@ contains
         allocate (procs(pid)%dpointer(nd), procs(pid)%dptr_scalar(nd), procs(pid)%dptr_dt(nd), procs(pid)%dcls(nd))
         procs(pid)%dpointer = .false.
         procs(pid)%dptr_scalar = .false.
-        allocate (procs(pid)%dalloc_scalar(nd))
+        allocate (procs(pid)%dalloc_scalar(nd), procs(pid)%dassumed_rank(nd))
         procs(pid)%dalloc_scalar = .false.
+        procs(pid)%dassumed_rank = .false.
         procs(pid)%dptr_dt = 0
         procs(pid)%dcls = .false.
         allocate (procs(pid)%dany(nd))
@@ -1261,7 +1262,20 @@ contains
                         if (.not. is_assumed_shape(shape)) &
                             call error('POINTER dummy array "'//nm//'" must have a deferred shape, such as (:)')
                     end if
-                    if (shape /= 0) then
+                    is_ar = .false.
+                    if (shape /= 0) is_ar = nodes(shape)%ival == 1
+                    if (is_ar) then
+                        ! Assumed rank, x(..): rank 1 for the compiler, which
+                        ! uses it only where the rank does not matter (and in
+                        ! SELECT RANK); the storage takes the actual's rank.
+                        if (procs(pid)%dalloc(j) .or. procs(pid)%dpointer(j)) &
+                            call error('ALLOCATABLE and POINTER assumed-rank dummies are not supported yet')
+                        if (sdt /= 0 .or. procs(pid)%dptr_dt(j) /= 0 .or. any_decl) &
+                            call error('assumed-rank dummies of derived type are not supported yet')
+                        if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures must be scalars')
+                        procs(pid)%drank(j) = 1
+                        procs(pid)%dassumed_rank(j) = .true.
+                    else if (shape /= 0) then
                         procs(pid)%drank(j) = nkids(shape)
                         if (is_assumed_shape(shape)) then
                             do dm = 1, nkids(shape)
@@ -1381,6 +1395,7 @@ contains
                 a = new_array(procs(pid)%dname(j)%s, procs(pid)%drank(j))
                 call set_array_type(a, ty)
                 prog%arrays(a)%lo(1:procs(pid)%drank(j)) = dlo(1:procs(pid)%drank(j), j)
+                prog%arrays(a)%assumed_rank = procs(pid)%dassumed_rank(j)
                 procs(pid)%dstore(j) = a
             end if
             if (procs(pid)%dopt(j)) then
@@ -1885,7 +1900,8 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:)
+        logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:), &
+                                nar(:)
         integer, allocatable :: nshape(:), nptrdt(:)
         integer(i8), allocatable :: nlo(:, :)
         no = procs(pid)%nd
@@ -1907,9 +1923,10 @@ contains
         end do
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
                   nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
-                  nascal(ne))
+                  nascal(ne), nar(ne))
         nany = .false.
         nascal = .false.
+        nar = .false.
         nshape = 0
         nptrdt = 0
         ncls = .false.
@@ -1932,6 +1949,7 @@ contains
                 npointer(k) = procs(pid)%dpointer(j)
                 nptrs(k) = procs(pid)%dptr_scalar(j)
                 nascal(k) = procs(pid)%dalloc_scalar(j)
+                nar(k) = procs(pid)%dassumed_rank(j)
                 nptrdt(k) = procs(pid)%dptr_dt(j)
                 ncls(k) = procs(pid)%dcls(j)
                 nany(k) = procs(pid)%dany(j)
@@ -1995,6 +2013,7 @@ contains
         call move_alloc(npointer, procs(pid)%dpointer)
         call move_alloc(nptrs, procs(pid)%dptr_scalar)
         call move_alloc(nascal, procs(pid)%dalloc_scalar)
+        call move_alloc(nar, procs(pid)%dassumed_rank)
         call move_alloc(nptrdt, procs(pid)%dptr_dt)
         call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nany, procs(pid)%dany)

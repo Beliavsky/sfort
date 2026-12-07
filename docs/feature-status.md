@@ -104,7 +104,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | EXIT from a named BLOCK, IF, SELECT CASE or ASSOCIATE | F2008 | ✅ | Also from SELECT TYPE; CYCLE needs a DO | named_constructs, block_associate, cycle_named_if, exit_named_if_outside |
 | ASSOCIATE | F2003 | ✅ | A name for a variable is an alias; for an element, section or substring, a copy made on entry and copied back | block_associate |
 | SELECT TYPE | F2003 | ✅ | TYPE IS, CLASS IS, CLASS DEFAULT, intrinsic types for CLASS(*) | abstract_select_type, unlimited_polymorphic |
-| SELECT RANK | F2018 | ❌ |  | unsupported_select_rank |
+| SELECT RANK | F2018 | ✅ | RANK (n), RANK (*) and RANK DEFAULT, an associate name, construct names; in each block the selector has that rank (a scalar for RANK (0)) | assumed_rank, select_rank, select_rank_selector, select_rank_twice, select_rank_range, select_rank_intent_in |
 | GOTO | F77 or earlier | ✅ | A branch into a block from outside it is an error | labels |
 | Computed GOTO | F77 or earlier | ✅ |  | labels |
 | Assigned GOTO, arithmetic IF | F77 or earlier | 🟡 | Arithmetic IF; not ASSIGN or assigned GO TO | feature_arith_if, unsupported_assigned_goto |
@@ -118,7 +118,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Explicit-shape arrays, ranks 1–15 | Mixed | ✅ |  | arrays_basic, arrays_rank3 |
 | Explicit lower bounds | F77 or earlier | ✅ |  | arrays_basic |
 | Assumed-shape dummies `x(:)` | F90 | ✅ |  | allocatable_components, character_arrays |
-| Assumed-rank dummies `x(..)` | F2018 | ❌ |  | unsupported_assumed_rank |
+| Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type | assumed_rank, select_rank, assumed_rank_subscript, assumed_rank_assign, assumed_rank_pass, assumed_rank_local |
 | Assumed-size dummies `x(*)` | F77 or earlier | ✅ | A dummy that needs more elements than the actual has is a run-time error | feature_assumed_size |
 | Array element actuals for array dummies (sequence association) | F77 or earlier | ✅ |  | external_procedures, f77_style, feature_assumed_size |
 | TRANSFER | F90 | ❌ |  | unsupported_transfer |

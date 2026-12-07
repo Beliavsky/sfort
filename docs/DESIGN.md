@@ -579,6 +579,25 @@ result type from the dummy's declaration), shared by calls of the same
 form, and the tables give a stub for each procedure whose interface matches
 it; calling one that does not match is a runtime error.
 
+## Assumed rank
+
+An assumed-rank dummy, x(..) (an N_SHAPE with ival = 1 and no dimensions),
+is rank 1 for the compiler (`dassumed_rank`, `sym%assumed_rank`) and its
+storage is marked `assumed_rank`: `bind` gives it the rank of the actual
+argument, whose descriptor has its extents. A scalar actual argument is
+passed in a temporary array of rank 0 (copied back after the call when the
+dummy may define it: `how` 7 for a variable, 8 for an array element). Since
+the compiler treats it as rank 1, `check_assumed_rank_uses` allows its name
+only where the rank does not matter: the inquiries (RANK, whose value comes
+from `OP_RANK`, SIZE, SHAPE, the bounds, KIND, PRESENT, LEN, ...), actual
+arguments (an ordinary dummy refuses it at the call) and SELECT RANK.
+SELECT RANK compares OP_RANK with each RANK (n) and, in the block, binds
+(OP_BIND) a new array of rank n, under the selector's name or the associate
+name, to the same storage; for RANK (0) a one-element view (`bind` gives
+extent 1 when the source has rank 0), used as ALLOCATABLE scalars are; in
+RANK DEFAULT the name stays assumed-rank. RANK (*) (assumed-size actual
+arguments) never matches.
+
 ## Submodules
 
 The parser merges each submodule into its ancestor module once the whole

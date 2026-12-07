@@ -40,14 +40,13 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | DO CONCURRENT | F2008; locality F2018; REDUCE F2023 | 🟡 | A type and mask in the header; LOCAL, LOCAL_INIT, SHARED, DEFAULT (NONE) and REDUCE with every operation; iterations in order, as gfortran runs them, so results agree; the standard's restrictions on RETURN, STOP, EXIT, CYCLE, GO TO and impure references. Not LOCAL arrays of derived type, or in a main program LOCAL arrays and CHARACTER variables without constant bounds and length. Runs no faster than DO |
-| SELECT RANK | F2018 | ❌ |  |
 | Assigned GOTO, arithmetic IF | F77 or earlier | 🟡 | Arithmetic IF; not ASSIGN or assigned GO TO |
 
 ## Arrays
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Assumed-rank dummies `x(..)` | F2018 | ❌ |  |
+| Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type |
 | TRANSFER | F90 | ❌ |  |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | 🟡 | WHERE and ELSEWHERE; not nested WHERE |
 | FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side uses its target only as the element assigned, as in `x(i)%c = f(x(i)%c)`; not an assignment to a section that its right side uses, or WHERE inside |

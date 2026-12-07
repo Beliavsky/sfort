@@ -51,6 +51,7 @@ contains
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
             syms(id)%alloc_scalar = procs(pid)%dalloc_scalar(i)
             if (procs(pid)%dalloc_scalar(i)) prog%arrays(procs(pid)%dstore(i))%is_scalar = .true.
+            syms(id)%assumed_rank = procs(pid)%dassumed_rank(i)
             syms(id)%ptr_dt = procs(pid)%dptr_dt(i)
             syms(id)%is_any = procs(pid)%dany(i)
             if (procs(pid)%dproc(i) > 0) then
@@ -111,6 +112,10 @@ contains
         do i = 1, procs(pid)%nd
             if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
         end do
+        ! Assumed-rank dummies: only where their rank does not matter.
+        if (procs(pid)%nd > 0) then
+            if (any(procs(pid)%dassumed_rank(1:procs(pid)%nd))) call check_assumed_rank_uses(procs(pid)%node)
+        end if
         ! VALUE arrays: a local copy of each, under the dummy's name.
         do i = 1, procs(pid)%nd
             if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
@@ -570,6 +575,7 @@ contains
                 prog%arrays(a)%kind = prog%arrays(st)%kind
                 prog%arrays(a)%clen = prog%arrays(st)%clen
                 prog%arrays(a)%lo = prog%arrays(st)%lo
+                prog%arrays(a)%assumed_rank = prog%arrays(st)%assumed_rank
                 procs(pid)%dstore(i) = a
             end if
             if (procs(pid)%dopt(i)) then
@@ -730,7 +736,9 @@ contains
                     vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
                     cycle
                 end if
-                if (procs(pid)%drank(i) == 0) then
+                if (procs(pid)%dassumed_rank(i)) then
+                    vals(i) = assumed_rank_actual(k)
+                else if (procs(pid)%drank(i) == 0) then
                     if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
                         call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
                     vals(i) = gen_expr(k)
@@ -744,6 +752,8 @@ contains
                         vals(i) = gen_array(k, TY_NONE)
                     end if
                 else
+                    if (is_assumed_rank_name(k)) call error_at(k, 'an assumed-rank array can only be passed to '// &
+                                                                 'an assumed-rank dummy; use SELECT RANK')
                     if (rank_of(k) /= procs(pid)%drank(i)) &
                         call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be an array of rank '// &
                                       int_str(int(procs(pid)%drank(i), i8)))

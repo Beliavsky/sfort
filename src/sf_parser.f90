@@ -22,10 +22,12 @@ module sf_parser
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
                           S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18, S_GUARD = 19, &
-                          S_END_FORALL = 20, S_END_PROCEDURE = 21, S_END_SUBMODULE = 22
+                          S_END_FORALL = 20, S_END_PROCEDURE = 21, S_END_SUBMODULE = 22, S_RANK = 23
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
+    ! Inside SELECT RANK, where RANK (n) and RANK DEFAULT begin blocks.
+    integer :: rank_depth = 0
 
     ! The label of an END IF or END SELECT just parsed, for a CONTINUE after
     ! the construct; the label that ended a labeled DO, for loops sharing it.
@@ -1012,6 +1014,11 @@ contains
             block_end = S_GUARD
         case ('endmodule'); block_end = S_END_MODULE
         case ('endprocedure'); block_end = S_END_PROCEDURE
+        case ('rank')
+            if (rank_depth > 0 .and. (is_op(1, '(') .or. is_word(1, 'default'))) &
+                block_end = S_RANK
+        case ('rankdefault')
+            if (rank_depth > 0) block_end = S_RANK
         case ('endsubmodule'); block_end = S_END_SUBMODULE
         case ('contains'); if (tk(1) == T_EOS) block_end = S_CONTAINS
         case ('enddo'); block_end = S_END_DO
@@ -1294,9 +1301,9 @@ contains
             p = p + 2
             if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase') .or. &
                        is_word(0, 'block') .or. is_word(0, 'associate') .or. is_word(0, 'selecttype') .or. &
-                       is_word(0, 'if') .or. is_word(0, 'forall'))) &
-                call error_here('a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, BLOCK, '// &
-                                'ASSOCIATE or FORALL'//found())
+                       is_word(0, 'if') .or. is_word(0, 'forall') .or. is_word(0, 'selectrank'))) &
+                call error_here('a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, SELECT RANK, '// &
+                                'BLOCK, ASSOCIATE or FORALL'//found())
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
         if (is_op(1, '=') .or. is_op(1, '=>')) then
@@ -1369,9 +1376,11 @@ contains
             s = parse_if(cname)
         case ('do')
             s = parse_do(cname)
-        case ('select', 'selectcase', 'selecttype')
+        case ('select', 'selectcase', 'selecttype', 'selectrank')
             if (kw == 'selecttype') then
                 s = parse_select_type(cname, line, col)
+            else if (kw == 'selectrank') then
+                s = parse_select_rank(cname, line, col)
             else
                 s = parse_select(cname)
             end if
@@ -1707,6 +1716,13 @@ contains
         integer :: spec, lo, hi, l, c
         sh = new_node(N_SHAPE, cur_line(), cur_col())
         call expect_op('(')
+        if (is_op(0, '..')) then
+            ! Assumed rank, x(..): no dimensions, ival = 1.
+            p = p + 1
+            call expect_op(')')
+            nodes(sh)%ival = 1
+            return
+        end if
         do
             l = cur_line(); c = cur_col()
             if (is_op(0, ':')) then
@@ -2783,10 +2799,11 @@ contains
                 s = parse_select_type(cname, line, col)
                 return
             end if
-            if (.not. is_word(0, 'case')) then
-                if (is_word(0, 'rank')) call error_here('SELECT RANK is not supported yet')
-                call error_here('expected CASE after SELECT'//found())
+            if (is_word(0, 'rank')) then
+                s = parse_select_rank(cname, line, col)
+                return
             end if
+            if (.not. is_word(0, 'case')) call error_here('expected CASE after SELECT'//found())
         end if
         p = p + 1
         call expect_op('(')
@@ -2842,6 +2859,78 @@ contains
             p = p + 1
         end subroutine construct_name_check
     end function parse_select
+
+    ! SELECT RANK ([name =>] selector), then RANK (n), RANK (*) and RANK
+    ! DEFAULT blocks, then END SELECT [name]. On entry the current token is
+    ! RANK (after SELECT).
+    recursive integer function parse_select_rank(cname, line, col) result(s)
+        character(*), intent(in) :: cname
+        integer, intent(in) :: line, col
+        integer :: an, sel, c, r, stop_at
+        p = p + 1
+        s = new_node(N_SELECT_RANK, line, col)
+        nodes(s)%name = cname
+        call expect_op('(')
+        if (tk(0) == T_NAME .and. is_op(1, '=>')) then
+            an = new_node(N_NAME, cur_line(), cur_col())
+            nodes(an)%name = tx(0)
+            nodes(s)%c = an
+            p = p + 2
+        end if
+        sel = parse_expr()
+        nodes(s)%a = sel
+        call expect_op(')')
+        call expect_eos()
+        rank_depth = rank_depth + 1
+        call skip_eos()
+        stop_at = block_end()
+        if (stop_at /= S_RANK .and. stop_at /= S_END_SELECT) &
+            call error_here('only RANK statements can follow SELECT RANK')
+        do while (stop_at == S_RANK)
+            c = new_node(N_CASE, cur_line(), cur_col())
+            if (is_word(0, 'rankdefault')) then
+                p = p + 1
+                nodes(c)%ival = 1
+            else if (is_word(1, 'default')) then
+                p = p + 2
+                nodes(c)%ival = 1
+            else
+                p = p + 1
+                call expect_op('(')
+                if (is_op(0, '*')) then
+                    p = p + 1
+                    nodes(c)%op = 1
+                else
+                    r = parse_expr()
+                    nodes(c)%a = r
+                end if
+                call expect_op(')')
+            end if
+            if (tk(0) == T_NAME) then
+                if (cname == '') call error_here('RANK has a name, but its SELECT RANK has none')
+                if (tx(0) /= cname) call error_here('RANK name "'//tx(0)//'" does not match "'//cname//'"')
+                p = p + 1
+            end if
+            call expect_eos()
+            call add_kid(s, c)
+            call parse_block(c, stop_at)
+            if (stop_at /= S_RANK .and. stop_at /= S_END_SELECT) call stray_end(stop_at, 'SELECT', line, col)
+        end do
+        rank_depth = rank_depth - 1
+        if (is_word(0, 'endselect')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        if (tk(0) == T_NAME) then
+            if (cname == '') call error_here('END SELECT has a name, but its SELECT RANK has none')
+            if (tx(0) /= cname) call error_here('END SELECT name "'//tx(0)//'" does not match "'//cname//'"')
+            p = p + 1
+        else if (cname /= '') then
+            call error_here('END SELECT for construct "'//cname//'" requires its name')
+        end if
+        call expect_eos()
+    end function parse_select_rank
 
     ! WHERE (mask) assignment, or the construct WHERE (mask) ... [ELSEWHERE
     ! (mask) ...] [ELSEWHERE ...] END WHERE.

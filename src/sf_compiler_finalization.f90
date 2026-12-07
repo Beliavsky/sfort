@@ -1541,6 +1541,13 @@ contains
         end if
         call resolve_pdt_decl(s)
         dt = find_type(nodes(s)%name)
+        do i = 1, nkids(s)
+            e = kid(s, i)
+            shape = nodes(e)%b
+            if (shape == 0) shape = nodes(s)%b
+            if (shape == 0 .or. is_dummy_or_result(nodes(e)%name)) cycle
+            if (nodes(shape)%ival == 1) call error_at(e, 'only a dummy argument can be assumed-rank, (..)')
+        end do
         if (allocated(dtypes(dt)%tpassumed) .and. pdt_runtime_list(s) == 0) then
             if (any(dtypes(dt)%tpassumed)) then
                 do i = 1, nkids(s)

@@ -69,6 +69,8 @@ module sf_compiler
         ! A parameterized derived type (as written, not an instance): its
         ! TYPE definition, and the scope it is defined in.
         integer :: pdt_node = 0, pdt_scope = 0
+        ! An assumed-rank dummy array, x(..) (or RANK DEFAULT's name for it).
+        logical :: assumed_rank = .false.
         ! A window (on the box of one element, which win_idx, a reference to
         ! that element of ragged array win_h, gives); bound for each
         ! statement that uses it.
@@ -181,6 +183,9 @@ module sf_compiler
         logical, allocatable :: dpointer(:), dptr_scalar(:)
         ! ALLOCATABLE scalar dummies of intrinsic type: arrays of one element.
         logical, allocatable :: dalloc_scalar(:)
+        ! An assumed-rank dummy array, x(..): its storage takes the rank of
+        ! the actual argument (rank 0 for a scalar, passed in a temporary).
+        logical, allocatable :: dassumed_rank(:)
         ! Pointers to derived type dptr_dt: the dummy is the handle; dcls for
         ! CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
@@ -1937,6 +1942,23 @@ module sf_compiler
             integer, intent(in) :: t, v
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
+
+        module recursive function assumed_rank_actual(k) result(v)
+            integer, intent(in) :: k
+            type(val_t) :: v
+        end function assumed_rank_actual
+
+        module logical function is_assumed_rank_name(k) result(yes)
+            integer, intent(in) :: k
+        end function is_assumed_rank_name
+
+        module subroutine check_assumed_rank_uses(f)
+            integer, intent(in) :: f
+        end subroutine check_assumed_rank_uses
+
+        module recursive subroutine gen_select_rank(s)
+            integer, intent(in) :: s
+        end subroutine gen_select_rank
 
         module logical function alloc_variable_for(v, lf) result(yes)
             integer, intent(in) :: v
