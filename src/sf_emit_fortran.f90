@@ -1029,7 +1029,7 @@ contains
             items = list_text(st)
         end if
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
-            .not. unformatted .and. nodes(st)%branches == 0) then
+            .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0) then
             s = 'print '//ft
             if (nkids(st) > 0) s = s//', '//items
             return
@@ -1118,7 +1118,7 @@ contains
         logical :: unformatted
         unformatted = nodes(st)%name == 'unformatted'
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
-            nodes(st)%ival == 0 .and. .not. unformatted .and. nodes(st)%branches == 0) then
+            nodes(st)%ival == 0 .and. .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0) then
             s = 'read '//format_text(nodes(st)%a)
             if (nkids(st) > 0) s = s//', '//list_text(st)
             return
@@ -1148,6 +1148,12 @@ contains
             do j = 1, nkids(nodes(st)%branches)
                 k = kid(nodes(st)%branches, j)
                 s = s//', '//nodes(k)%name//'='//int_str(nodes(k)%ival)
+            end do
+        end if
+        if (nodes(st)%modes /= 0) then
+            do j = 1, nkids(nodes(st)%modes)
+                k = kid(nodes(st)%modes, j)
+                s = s//', '//nodes(k)%name//'='//expr_text(nodes(k)%a)
             end do
         end if
     end function control_specs

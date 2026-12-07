@@ -28,6 +28,7 @@ module sf_vm
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
                          put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
+                         fmt_set_modes, ld_set_comma, in_pad_no, &
                          in_forget
     implicit none
     ! (For folding constants correctly rounded.)
@@ -147,6 +148,18 @@ module sf_vm
     ! An ADVANCE= given by an expression: the slot of its value, for the next
     ! output statement.
     integer :: next_wr_advance = 0
+    ! Connection modes (F2003): DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=,
+    ! BLANK=, LEADING_ZERO=, in upper case: those of the next READ or WRITE
+    ! statement ('' when not given), and those of each unit OPEN gave them.
+    character(len=20) :: pend_mode(IO_MODE1:IO_MODE2) = ''
+    type :: umode_t
+        integer :: unit = 0
+        character(len=20) :: m(IO_MODE1:IO_MODE2) = ''
+    end type umode_t
+    type(umode_t), allocatable :: umodes(:)
+    integer :: numodes = 0
+    ! DELIM= of the list-directed output statement in progress.
+    character(len=20) :: cur_delim = 'NONE'
     character(:), allocatable :: rd_gmsg, rd_msg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
@@ -664,6 +677,8 @@ contains
                 ! its ADVANCE= value when not a constant
                 next_wr_advance = b
                 next_wr_iomsg = a
+            case (OP_IO_MODE)
+                pend_mode(a) = mode_value(a, getc(b), 'a READ or WRITE statement')
             case (OP_IOSPEC)
                 io_slot(a) = b
                 io_flag(a) = c
@@ -1566,6 +1581,7 @@ contains
                 if (len(msg) > 0) call fail('invalid format "'//trim(getc(b))//'": '//msg)
                 call fmt_begin(run_format, out_unit, capture, out_advance)
             end if
+            call start_modes(out_unit, capture)
         case (OP_PRINT_INT)
             call put(' '//ld_integer(geti(a), k))
             first_item = .false.; prev_string = .false.
@@ -1579,9 +1595,15 @@ contains
             call put(' '//ld_complex(getz(a), k))
             first_item = .false.; prev_string = .false.
         case (OP_PRINT_STR)
-            if (first_item .or. .not. prev_string) call put(' ')
-            call put(getc(a))
-            first_item = .false.; prev_string = .true.
+            if (cur_delim /= 'NONE') then
+                ! DELIM=: quoted, and separated like other items.
+                call put(' '//delimited(getc(a)))
+                first_item = .false.; prev_string = .false.
+            else
+                if (first_item .or. .not. prev_string) call put(' ')
+                call put(getc(a))
+                first_item = .false.; prev_string = .true.
+            end if
         case default
             call print_array(a)
         end select
@@ -1818,6 +1840,12 @@ contains
             case (BANK_REAL); call put(' '//ld_real(arrs(a)%rv(i), arrs(a)%kind))
             case (BANK_COMPLEX); call put(' '//ld_complex(arrs(a)%zv(i), arrs(a)%kind))
             case (BANK_CHAR)
+                if (cur_delim /= 'NONE') then
+                    call put(' '//delimited(arrs(a)%sv(i)%s))
+                    first_item = .false.
+                    prev_string = .false.
+                    cycle
+                end if
                 ! Adjacent character items are written without a blank between them.
                 if (first_item .or. .not. prev_string) call put(' ')
                 call put(arrs(a)%sv(i)%s)
@@ -4002,6 +4030,165 @@ contains
     ! elements of rank-1 array d, of d's type: size_slot elements, or with
     ! one = 1 a single one, or enough to hold them all. Bytes beyond the
     ! source's are zero.
+    ! ------------------------------------------------------------ connection modes
+    ! The value of mode specifier code, upper case, checked (in what).
+    function mode_value(code, text, what) result(v)
+        integer, intent(in) :: code
+        character(*), intent(in) :: text, what
+        character(len=20) :: v
+        character(:), allocatable :: ok
+        integer :: j
+        v = adjustl(text)
+        do j = 1, len(v)
+            if (v(j:j) >= 'a' .and. v(j:j) <= 'z') v(j:j) = achar(iachar(v(j:j)) - 32)
+        end do
+        ok = mode_choices(code)
+        if (index(' '//ok//' ', ' '//trim(v)//' ') == 0 .or. len_trim(v) == 0) &
+            call fail(mode_name(code)//'="'//trim(text)//'" in '//what//' is not one of '//ok)
+    end function mode_value
+
+    function mode_choices(code) result(s)
+        integer, intent(in) :: code
+        character(:), allocatable :: s
+        select case (code)
+        case (IO_DECIMAL); s = 'POINT COMMA'
+        case (IO_SIGN); s = 'PLUS SUPPRESS PROCESSOR_DEFINED'
+        case (IO_ROUND); s = 'UP DOWN ZERO NEAREST COMPATIBLE PROCESSOR_DEFINED'
+        case (IO_DELIM); s = 'APOSTROPHE QUOTE NONE'
+        case (IO_PAD); s = 'YES NO'
+        case (IO_BLANK); s = 'NULL ZERO'
+        case default; s = 'PRINT SUPPRESS PROCESSOR_DEFINED'
+        end select
+    end function mode_choices
+
+    function mode_name(code) result(s)
+        integer, intent(in) :: code
+        character(:), allocatable :: s
+        select case (code)
+        case (IO_DECIMAL); s = 'DECIMAL'
+        case (IO_SIGN); s = 'SIGN'
+        case (IO_ROUND); s = 'ROUND'
+        case (IO_DELIM); s = 'DELIM'
+        case (IO_PAD); s = 'PAD'
+        case (IO_BLANK); s = 'BLANK'
+        case default; s = 'LEADING_ZERO'
+        end select
+    end function mode_name
+
+    function mode_default(code) result(s)
+        integer, intent(in) :: code
+        character(len=20) :: s
+        select case (code)
+        case (IO_DECIMAL); s = 'POINT'
+        case (IO_DELIM); s = 'NONE'
+        case (IO_PAD); s = 'YES'
+        case (IO_BLANK); s = 'NULL'
+        case default; s = 'PROCESSOR_DEFINED'
+        end select
+    end function mode_default
+
+    ! Mode code of unit u: from its OPEN, or the default.
+    function unit_mode(u, code) result(s)
+        integer, intent(in) :: u, code
+        character(len=20) :: s
+        integer :: j
+        s = mode_default(code)
+        do j = 1, numodes
+            if (umodes(j)%unit /= u) cycle
+            if (len_trim(umodes(j)%m(code)) > 0) s = umodes(j)%m(code)
+            return
+        end do
+    end function unit_mode
+
+    ! OPEN of unit u: the modes it gives (others as by default).
+    subroutine set_unit_modes(u)
+        integer, intent(in) :: u
+        integer :: j, code
+        type(umode_t), allocatable :: tmp(:)
+        call drop_unit_modes(u)
+        if (.not. allocated(umodes)) allocate (umodes(8))
+        if (numodes == size(umodes)) then
+            allocate (tmp(2*numodes))
+            tmp(1:numodes) = umodes(1:numodes)
+            call move_alloc(tmp, umodes)
+        end if
+        numodes = numodes + 1
+        j = numodes
+        umodes(j)%unit = u
+        do code = IO_MODE1, IO_MODE2
+            umodes(j)%m(code) = ''
+            if (io_slot(code) /= 0) umodes(j)%m(code) = mode_value(code, getc(io_slot(code)), 'OPEN')
+        end do
+    end subroutine set_unit_modes
+
+    subroutine drop_unit_modes(u)
+        integer, intent(in) :: u
+        integer :: j
+        do j = 1, numodes
+            if (umodes(j)%unit /= u) cycle
+            umodes(j) = umodes(numodes)
+            numodes = numodes - 1
+            return
+        end do
+    end subroutine drop_unit_modes
+
+    ! A READ or WRITE starts on unit u (internal: an internal file): its
+    ! modes, the statement's specifiers over the unit's, to the format engine
+    ! and the list-directed routines.
+    subroutine start_modes(u, internal)
+        integer, intent(in) :: u
+        logical, intent(in) :: internal
+        character(len=20) :: m(IO_MODE1:IO_MODE2)
+        integer :: code
+        do code = IO_MODE1, IO_MODE2
+            if (len_trim(pend_mode(code)) > 0) then
+                m(code) = pend_mode(code)
+            else if (internal) then
+                m(code) = mode_default(code)
+            else
+                m(code) = unit_mode(u, code)
+            end if
+        end do
+        pend_mode = ''
+        call fmt_set_modes(pick(m(IO_SIGN), 'PLUS SP SUPPRESS SS'), &
+                           pick(m(IO_ROUND), 'UP RU DOWN RD ZERO RZ NEAREST RN COMPATIBLE RC'), &
+                           pick(m(IO_DECIMAL), 'COMMA DC'), pick(m(IO_BLANK), 'ZERO BZ'), &
+                           pick(m(IO_LEADING_ZERO), 'PRINT LZP SUPPRESS LZS'))
+        call ld_modes(m(IO_DECIMAL) == 'COMMA', m(IO_SIGN) == 'PLUS', &
+                      pick(m(IO_ROUND), 'UP RU DOWN RD ZERO RZ NEAREST RN COMPATIBLE RC'))
+        call ld_set_comma(m(IO_DECIMAL) == 'COMMA')
+        cur_delim = m(IO_DELIM)
+        in_pad_no = m(IO_PAD) == 'NO'
+    contains
+        ! The edit descriptor for value v in pairs "VALUE CODE ...", or ''.
+        function pick(v, pairs) result(s)
+            character(*), intent(in) :: v, pairs
+            character(:), allocatable :: s
+            integer :: k
+            s = ''
+            k = index(' '//pairs//' ', ' '//trim(v)//' ')
+            if (k == 0) return
+            s = pairs(k + len_trim(v) + 1:)
+            if (index(s, ' ') > 0) s = s(1:index(s, ' ') - 1)
+        end function pick
+    end subroutine start_modes
+
+    ! A CHARACTER value written with DELIM=: in quotes or apostrophes, the
+    ! delimiter doubled inside.
+    function delimited(t) result(s)
+        character(*), intent(in) :: t
+        character(:), allocatable :: s
+        character :: q
+        integer :: j
+        q = merge('"', '''', cur_delim == 'QUOTE')
+        s = q
+        do j = 1, len(t)
+            s = s//t(j:j)
+            if (t(j:j) == q) s = s//q
+        end do
+        s = s//q
+    end function delimited
+
     ! TOKENIZE: array d becomes the tokens of s (what = 1, padded to the
     ! longest), its separators (2), or the tokens' first (3) or last (4)
     ! positions; each character of set delimits a token.
@@ -4312,10 +4499,19 @@ contains
             if (ios == 0) then
                 call seq_unit_remove(u)
                 if (seq) call seq_unit_add(u)
+                if (form == 'formatted') then
+                    call set_unit_modes(u)
+                else
+                    do num = IO_MODE1, IO_MODE2
+                        if (io_slot(num) /= 0) call fail(mode_name(num)//'= is only for a formatted file')
+                    end do
+                    call drop_unit_modes(u)
+                end if
             end if
         case (IOC_CLOSE)
             call check_preconnected(u, 'close')
             call seq_unit_remove(u)
+            call drop_unit_modes(u)
             if (io_slot(IO_STATUS) /= 0) then
                 close (u, status=getc(io_slot(IO_STATUS)), iostat=ios, iomsg=msg)
             else
@@ -4404,6 +4600,19 @@ contains
             do q = IO_ACTION, IO_STREAM
                 if (q == IO_IOSTAT .or. q == IO_IOMSG .or. (q >= IO_EXIST .and. q <= IO_NAME)) cycle
                 if (io_slot(q) /= 0) call set_text(q, trim(c(q)))
+            end do
+            ! The modes of a formatted connection (otherwise UNDEFINED).
+            do q = IO_MODE1, IO_MODE2
+                if (io_slot(q) == 0) cycle
+                if (op .and. c(IO_FORM) == 'FORMATTED') then
+                    if (io_slot(IO_FILE) /= 0) then
+                        call set_text(q, trim(unit_mode(num, q)))
+                    else
+                        call set_text(q, trim(unit_mode(u, q)))
+                    end if
+                else
+                    call set_text(q, 'UNDEFINED')
+                end if
             end do
             if (io_slot(IO_SIZE) /= 0) call seti(io_slot(IO_SIZE), sz)
             if (io_slot(IO_POS) /= 0) call seti(io_slot(IO_POS), ps)
@@ -4509,6 +4718,11 @@ contains
                 call fmt_in_begin(run_format)
             else
                 call ld_begin()
+            end if
+            if (c /= 0) then
+                call start_modes(-huge(1), .true.)
+            else
+                call start_modes(rd_unit, .false.)
             end if
             if (in_eof) then
                 if (c /= 0) then

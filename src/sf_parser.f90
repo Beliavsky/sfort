@@ -192,6 +192,19 @@ contains
         if (ios /= 0) v = -1
     end function lit_int
 
+    ! A mode specifier (DECIMAL=, SIGN=, ...) of READ or WRITE s, at name =.
+    subroutine add_mode(s)
+        integer, intent(in) :: s
+        integer :: kw, v
+        if (nodes(s)%modes == 0) nodes(s)%modes = new_node(N_ARGLIST, cur_line(), cur_col())
+        kw = new_node(N_KWARG, cur_line(), cur_col())
+        nodes(kw)%name = tx(0)
+        p = p + 2
+        v = parse_expr()
+        nodes(kw)%a = v
+        call add_kid(nodes(s)%modes, kw)
+    end subroutine add_mode
+
     subroutine error_at_node(n, msg)
         integer, intent(in) :: n
         character(*), intent(in) :: msg
@@ -3591,6 +3604,10 @@ contains
                     nodes(s)%op = v
                 case ('end', 'err', 'eor')
                     call add_branch(s)
+                case ('decimal', 'round', 'blank', 'pad')
+                    call add_mode(s)
+                case ('sign', 'delim', 'leading_zero')
+                    call error_here(upper_kw(tx(0))//'= is only for output, not READ')
                 case default
                     call error_here(upper_kw(tx(0))//'= is not supported yet in READ')
                 end select
@@ -3665,6 +3682,10 @@ contains
                     nodes(s)%op = v
                 case ('err')
                     call add_branch(s)
+                case ('decimal', 'sign', 'round', 'delim', 'leading_zero')
+                    call add_mode(s)
+                case ('blank', 'pad', 'size', 'eor', 'end')
+                    call error_here(upper_kw(tx(0))//'= is only for input, not WRITE')
                 case default
                     call error_here(upper_kw(tx(0))//'= is not supported yet in WRITE')
                 end select

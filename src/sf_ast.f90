@@ -217,6 +217,9 @@ module sf_ast
         ! The statement label (0 for none); for READ and WRITE, an N_ARGLIST of
         ! N_KWARG branch specifiers (END=, ERR=, EOR=, ival = label) or 0.
         integer :: label = 0, branches = 0
+        ! READ and WRITE: an N_ARGLIST of N_KWARG mode specifiers (DECIMAL=,
+        ! SIGN=, ROUND=, DELIM=, BLANK=, PAD=, LEADING_ZERO=), or 0.
+        integer :: modes = 0
         ! N_PROGRAM, N_MODULE, N_FUNCTION: the line of the unit's END
         ! statement (with line, the unit's source lines, for backends).
         integer :: end_line = 0

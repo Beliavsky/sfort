@@ -16,7 +16,11 @@ module sf_listfmt
     use sf_base, only: i8, dp
     implicit none
     private
-    public :: ld_integer, ld_real, ld_logical, ld_complex
+    public :: ld_integer, ld_real, ld_logical, ld_complex, ld_modes
+    ! A statement's modes (F2003): DECIMAL='COMMA', SIGN='PLUS', and a
+    ! ROUND= mode as an edit descriptor (RU, RD, ...) or ''.
+    logical :: ld_comma = .false., ld_plus = .false.
+    character(len=2) :: ld_round = ''
 
 contains
 
@@ -32,8 +36,17 @@ contains
             w = 11
         end if
         write (buf, '(i0)') v
+        if (ld_plus .and. v >= 0) buf = '+'//buf
         s = repeat(' ', max(0, w - len_trim(buf)))//trim(buf)
     end function ld_integer
+
+    subroutine ld_modes(comma, plus, round)
+        logical, intent(in) :: comma, plus
+        character(*), intent(in) :: round
+        ld_comma = comma
+        ld_plus = plus
+        ld_round = round
+    end subroutine ld_modes
 
     function ld_logical(v) result(s)
         logical, intent(in) :: v
@@ -51,12 +64,41 @@ contains
         complex(dp), intent(in) :: v
         integer, intent(in) :: kind
         character(:), allocatable :: s
-        s = '('//trim(adjustl(ld_real(real(v, dp), kind, .true.)))//','// &
+        s = '('//trim(adjustl(ld_real(real(v, dp), kind, .true.)))//merge(';', ',', ld_comma)// &
             trim(adjustl(ld_real(aimag(v), kind, .true.)))//')'
         s = repeat(' ', max(0, merge(53, 35, kind == 8) - len(s)))//s
     end function ld_complex
 
+    ! With the statement's modes: a decimal comma, a plus sign.
     function ld_real(v, kind, complex_part) result(s)
+        real(dp), intent(in) :: v
+        integer, intent(in) :: kind
+        logical, intent(in), optional :: complex_part
+        character(:), allocatable :: s
+        integer :: k
+        if (present(complex_part)) then
+            s = ld_real_point(v, kind, complex_part)
+        else
+            s = ld_real_point(v, kind)
+        end if
+        if (ld_plus .and. .not. ieee_is_nan(v)) then
+            if (sign(1.0_dp, v) > 0) then
+                ! (In place of the blank before the first nonblank.)
+                k = verify(s, ' ')
+                if (k > 1) then
+                    s = s(1:k - 2)//'+'//s(k:)
+                else
+                    s = '+'//s
+                end if
+            end if
+        end if
+        if (ld_comma) then
+            k = index(s, '.')
+            if (k > 0) s(k:k) = ','
+        end if
+    end function ld_real
+
+    function ld_real_point(v, kind, complex_part) result(s)
         real(dp), intent(in) :: v
         integer, intent(in) :: kind
         ! A part of a COMPLEX value: gfortran gives one more digit in E form.
@@ -98,7 +140,7 @@ contains
         end if
 
         ! Round to the required significant digits once, then lay out the digits.
-        write (fmt, '(a,i0,a)') '(es40.', digits - 1, 'e4)'
+        write (fmt, '(a,i0,a)') '('//rnd()//'es40.', digits - 1, 'e4)'
         write (buf, fmt, iostat=ios) abs(v)
         buf = adjustl(buf)
         ! buf is d.ddddE+eeee
@@ -115,7 +157,7 @@ contains
         else
             if (present(complex_part)) then
                 if (complex_part) then
-                    write (fmt, '(a,i0,a)') '(es40.', digits, 'e4)'
+                    write (fmt, '(a,i0,a)') '('//rnd()//'es40.', digits, 'e4)'
                     write (buf, fmt, iostat=ios) abs(v)
                     buf = adjustl(buf)
                     mant = buf(1:1)//buf(3:digits + 2)
@@ -134,7 +176,14 @@ contains
             body = body//repeat('0', max(0, ewidth - len_trim(ebuf)))//trim(ebuf)
             s = pad_left(sgn//body, total)
         end if
-    end function ld_real
+    end function ld_real_point
+
+    ! The ROUND= mode, as the start of a host format.
+    function rnd() result(s)
+        character(:), allocatable :: s
+        s = ''
+        if (len_trim(ld_round) > 0) s = trim(ld_round)//','
+    end function rnd
 
     function pad_left(t, w) result(s)
         character(*), intent(in) :: t

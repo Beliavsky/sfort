@@ -634,6 +634,11 @@ contains
             call locate(s)
             pc = emit(OP_WRITE_OPTS, 0, msl, adv, 0, 0, at_line, at_col)
         end if
+        if (nodes(s)%modes /= 0) then
+            if (nodes(s)%name == 'unformatted') call error('DECIMAL=, SIGN= and the other modes are only for '// &
+                                                         'formatted output')
+            call gen_io_modes(s)
+        end if
         call locate(s)
         pc = emit(OP_PRINT_BEGIN, ios, fid, fslot, bits, unit, at_line, at_col)
         io_list_directed = fn == 0 .and. nodes(s)%name /= 'unformatted'
@@ -740,6 +745,11 @@ contains
         end if
         msl = 0
         if (nodes(s)%op /= 0) msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
+        if (nodes(s)%modes /= 0) then
+            if (nodes(s)%name == 'unformatted') call error('DECIMAL=, PAD= and the other modes are only for '// &
+                                                         'formatted input')
+            call gen_io_modes(s)
+        end if
         call locate(s)
         if (noadv == 1 .or. msl /= 0 .or. adv /= 0) pc = emit(OP_READ_OPTS, adv, noadv, szl, msl, 0, at_line, at_col)
         pc = emit(OP_READ_BEGIN, usl, fid, fslot, src, ios, at_line, at_col)
@@ -1063,6 +1073,55 @@ contains
 
     ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: evaluate the
     ! specifiers, pass them with OP_IOSPEC, then run the statement.
+    ! The slot of mode specifier e (DECIMAL=, SIGN=, ...; code IO_DECIMAL ...),
+    ! a CHARACTER scalar; a constant must be one of the mode's values.
+    module recursive integer function mode_slot(e, code) result(slot)
+        integer, intent(in) :: e, code
+        character(:), allocatable :: nm, ok, v
+        type(val_t) :: x
+        select case (code)
+        case (IO_DECIMAL); nm = 'DECIMAL'; ok = 'POINT COMMA'
+        case (IO_SIGN); nm = 'SIGN'; ok = 'PLUS SUPPRESS PROCESSOR_DEFINED'
+        case (IO_ROUND); nm = 'ROUND'; ok = 'UP DOWN ZERO NEAREST COMPATIBLE PROCESSOR_DEFINED'
+        case (IO_DELIM); nm = 'DELIM'; ok = 'APOSTROPHE QUOTE NONE'
+        case (IO_PAD); nm = 'PAD'; ok = 'YES NO'
+        case (IO_BLANK); nm = 'BLANK'; ok = 'NULL ZERO'
+        case default; nm = 'LEADING_ZERO'; ok = 'PRINT SUPPRESS PROCESSOR_DEFINED'
+        end select
+        if (rank_of(e) > 0) call error_at(e, nm//'= must be a CHARACTER scalar')
+        x = gen_expr(e)
+        if (x%ty /= TY_STR) call error_at(e, nm//'= must be a CHARACTER scalar')
+        if (nodes(e)%kind == N_STR) then
+            v = upper(trim(adjustl(nodes(e)%name)))
+            if (index(' '//ok//' ', ' '//v//' ') == 0 .or. len(v) == 0) &
+                call error_at(e, nm//'="'//nodes(e)%name//'" is not one of '//ok)
+        end if
+        slot = x%slot
+    end function mode_slot
+
+    ! The mode specifiers of READ or WRITE s, for the statement that follows.
+    module recursive subroutine gen_io_modes(s)
+        integer, intent(in) :: s
+        integer :: j, k, code, pc, sl
+        if (nodes(s)%modes == 0) return
+        do j = 1, nkids(nodes(s)%modes)
+            k = kid(nodes(s)%modes, j)
+            call locate(k)
+            select case (nodes(k)%name)
+            case ('decimal'); code = IO_DECIMAL
+            case ('sign'); code = IO_SIGN
+            case ('round'); code = IO_ROUND
+            case ('delim'); code = IO_DELIM
+            case ('pad'); code = IO_PAD
+            case ('blank'); code = IO_BLANK
+            case default; code = IO_LEADING_ZERO
+            end select
+            sl = mode_slot(nodes(k)%a, code)
+            call locate(k)
+            pc = emit(OP_IO_MODE, 0, code, sl, 0, 0, at_line, at_col)
+        end do
+    end subroutine gen_io_modes
+
     module recursive subroutine gen_ioctl(s)
         integer, intent(in) :: s
         character(:), allocatable :: stmt, allowed, name, what
@@ -1075,14 +1134,16 @@ contains
         select case (stmt)
         case ('open')
             code = IOC_OPEN
-            allowed = ' unit newunit file status action position form access iostat iomsg recl '
+            allowed = ' unit newunit file status action position form access iostat iomsg recl decimal sign '// &
+                      'round delim pad blank leading_zero '
         case ('close')
             code = IOC_CLOSE
             allowed = ' unit status iostat iomsg '
         case ('inquire')
             code = IOC_INQUIRE
             allowed = ' unit file exist opened number name iostat iomsg action form access position read write '// &
-                      'readwrite sequential direct formatted unformatted stream size pos recl '
+                      'readwrite sequential direct formatted unformatted stream size pos recl decimal sign '// &
+                      'round delim pad blank leading_zero '
         case ('rewind')
             code = IOC_REWIND
             allowed = ' unit iostat iomsg '
@@ -1131,6 +1192,13 @@ contains
             case ('size'); spec = IO_SIZE
             case ('pos'); spec = IO_POS
             case ('recl'); spec = IO_RECL
+            case ('decimal'); spec = IO_DECIMAL
+            case ('sign'); spec = IO_SIGN
+            case ('round'); spec = IO_ROUND
+            case ('delim'); spec = IO_DELIM
+            case ('pad'); spec = IO_PAD
+            case ('blank'); spec = IO_BLANK
+            case ('leading_zero'); spec = IO_LEADING_ZERO
             case ('err')
                 ! A label to go to if the statement fails.
                 if (nodes(e)%kind /= N_INT) call error('ERR= needs a statement label')
@@ -1150,6 +1218,11 @@ contains
                 slots(nsp) = io_var(e, upper(name), 'a CHARACTER')
                 id = variable(nodes(e)%name)
                 if (syms(id)%cdeferred) flags(nsp) = 1
+                cycle
+            end if
+            if (code == IOC_OPEN .and. spec >= IO_MODE1 .and. spec <= IO_MODE2) then
+                ! A connection mode, a CHARACTER value.
+                slots(nsp) = mode_slot(e, spec)
                 cycle
             end if
             if (code == IOC_OPEN .and. spec == IO_RECL) then

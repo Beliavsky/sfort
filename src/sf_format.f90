@@ -20,7 +20,7 @@ module sf_format
     use sf_base
     implicit none
     private
-    public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+    public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_set_modes, ld_set_comma, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
@@ -108,6 +108,12 @@ module sf_format
     ! (SIZE=). The rest of the record of a non-advancing READ is kept for the
     ! next READ on its unit.
     logical, public :: in_noadv = .false., in_eor = .false.
+    ! PAD='NO' (OPEN or READ): a field past the end of its record is the
+    ! end-of-record condition, as in non-advancing input.
+    logical, public :: in_pad_no = .false.
+    ! DECIMAL='COMMA' in list-directed input: values separated by ';', with
+    ! ',' their decimal symbol.
+    character :: ld_sep = ','
     integer, public :: in_size = 0
     type :: pending_t
         integer :: unit = 0, col = 0
@@ -313,7 +319,7 @@ contains
             field = rec(col + 1:min(col + w, rlen))//repeat(' ', max(col + w - rlen, 0))
         end if
         in_size = in_size + max(0, min(w, rlen - col))
-        if (in_noadv .and. col + w > rlen) in_eor = .true.
+        if ((in_noadv .or. in_pad_no) .and. col + w > rlen) in_eor = .true.
         col = col + w
         hfmt = host_format(f%e(at))
         if (f%e(at)%letter == 'A' .and. f%e(at)%w < 0) hfmt = '(A'//int_text(w)//')'
@@ -323,6 +329,22 @@ contains
             fmt_error = 'the format gives '//f%e(at)%text//' for input item '//int_text(item)//', which is '//kind
         end subroutine input_type_error
     end subroutine fmt_in_field
+
+    ! The modes a statement starts with (from its specifiers, or its unit's
+    ! connection), as edit descriptors: SP, RD, DC, BZ, LZS and the like, or ''.
+    subroutine fmt_set_modes(sgn, rnd, dec, blk, lz)
+        character(*), intent(in) :: sgn, rnd, dec, blk, lz
+        sign_mode = sgn
+        round_mode = rnd
+        decimal_mode = dec
+        blank_mode = blk
+        lz_mode = lz
+    end subroutine fmt_set_modes
+
+    subroutine ld_set_comma(comma)
+        logical, intent(in) :: comma
+        ld_sep = merge(';', ',', comma)
+    end subroutine ld_set_comma
 
     subroutine ld_begin()
         ld_rep = 0
@@ -368,7 +390,7 @@ contains
                 cycle
             end if
             c = rec(col + 1:col + 1)
-            if (c == ',') then
+            if (c == ld_sep) then
                 col = col + 1
                 if (ld_after_value) then
                     ld_after_value = .false.
@@ -449,7 +471,7 @@ contains
             end do
             return
         end if
-        if (q == ' ' .or. q == ',' .or. q == '/') then
+        if (q == ' ' .or. q == ld_sep .or. q == '/') then
             status = LD_NULL
             return
         end if
@@ -467,14 +489,29 @@ contains
                 col = col + 1
                 if (q == ')') exit
             end do
+            call comma_decimal()
             return
         end if
         do while (col < rlen)
             q = rec(col + 1:col + 1)
-            if (q == ' ' .or. q == ',' .or. q == '/' .or. q == achar(9)) exit
+            if (q == ' ' .or. q == ld_sep .or. q == '/' .or. q == achar(9)) exit
             tok = tok//q
             col = col + 1
         end do
+        call comma_decimal()
+    contains
+        ! (DECIMAL='COMMA': the value as with a decimal point, ';' as ',').
+        subroutine comma_decimal()
+            integer :: j
+            if (ld_sep /= ';') return
+            do j = 1, len(tok)
+                if (tok(j:j) == ',') then
+                    tok(j:j) = '.'
+                else if (tok(j:j) == ';') then
+                    tok(j:j) = ','
+                end if
+            end do
+        end subroutine comma_decimal
     end subroutine read_value
 
     subroutine fmt_push()

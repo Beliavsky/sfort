@@ -723,6 +723,11 @@ argument out: `call bump((a < 0 ? x : y), (a < 0 ? 5.0 : .nil.))`. gfortran
 17 supports only the scalar expressions, and crashes on some of those;
 `sfort --compile` writes them all as IF constructs.
 
+The connection modes DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and
+(F2023) LEADING_ZERO= work in OPEN, READ, WRITE and INQUIRE, for formatted
+and list-directed I/O: `write (*, *, decimal='comma', sign='plus') x`, or
+`open (u, file=f, delim='quote')`.
+
 Other Fortran 2023 features, which gfortran 17 lacks: BOZ constants assigned
 to (or initializing) INTEGER and REAL entities and in typed array
 constructors; TYPEOF and CLASSOF declarations; the RANK clause

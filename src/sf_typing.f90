@@ -1093,6 +1093,14 @@ contains
             end do
             hoist_ok = .false.
             if (nodes(st)%kind == N_PRINT) call check_at_format(st)
+            if (nodes(st)%modes /= 0) then
+                do j = 1, nkids(nodes(st)%modes)
+                    k = kid(nodes(st)%modes, j)
+                    t = type_expr(nodes(k)%a)
+                    if (nodes(k)%name == 'leading_zero') &
+                        call fail(k, 'LEADING_ZERO= is not translated yet (gfortran lacks it)')
+                end do
+            end if
         case (N_CALL_STMT)
             if (nodes(st)%a /= 0) then
                 call fail(st, 'calls of type-bound procedures are not translated yet')
@@ -1149,6 +1157,8 @@ contains
         case (N_IOCTL, N_NULLIFY)
             do j = 1, nkids(st)
                 t = type_expr(kid(st, j))
+                if (nodes(st)%kind == N_IOCTL .and. nodes(kid(st, j))%name == 'leading_zero') &
+                    call fail(kid(st, j), 'LEADING_ZERO= is not translated yet (gfortran lacks it)')
             end do
         case (N_PTR_ASSIGN)
             t = type_expr(nodes(st)%a)

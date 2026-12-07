@@ -623,6 +623,21 @@ some others.
   sfort_c<k>, and written as an implied DO over it), or, for scalar items,
   those that `data_edits_for` (sf_format) finds meet AT.
 
+## Connection modes
+
+DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and LEADING_ZERO= of a READ or
+WRITE are in the statement's `modes` list (N_KWARG); each becomes an
+OP_IO_MODE before the statement starts. OPEN's go with OP_IOSPEC (IO_DECIMAL
+... IO_LEADING_ZERO), and the VM keeps them per unit (`umodes`). When a
+statement starts (`start_modes`), its own modes override the unit's (an
+internal file has the defaults), and they become the format engine's initial
+modes as edit descriptors (SP, RD, DC, BZ, LZS; `fmt_set_modes`), the
+list-directed writer's (`ld_modes`: a decimal comma and ";" in complex
+values, plus signs, rounding), the reader's separator (`ld_set_comma`), the
+DELIM= of CHARACTER items, and PAD="NO" (`in_pad_no`, the end-of-record
+condition when a field runs past its record). INQUIRE reports the unit's
+modes, or UNDEFINED for an unconnected or unformatted unit.
+
 ## Fortran 2023 intrinsics
 
 The degree and half-revolution functions are OP_RFUNC codes (and OP_RATAN2D

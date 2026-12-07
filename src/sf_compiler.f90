@@ -1971,6 +1971,14 @@ module sf_compiler
             integer :: c
         end function boz_as
 
+        module recursive integer function mode_slot(e, code) result(slot)
+            integer, intent(in) :: e, code
+        end function mode_slot
+
+        module recursive subroutine gen_io_modes(s)
+            integer, intent(in) :: s
+        end subroutine gen_io_modes
+
         module recursive subroutine gen_tokenize(s)
             integer, intent(in) :: s
         end subroutine gen_tokenize

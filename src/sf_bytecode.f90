@@ -133,6 +133,9 @@ module sf_bytecode
         ! separators (2), or the first (3) or last (4) positions of the
         ! tokens of the string in slot a, delimited by characters of slot b
         OP_TOKENIZE = 283, &
+        ! A mode for the next READ or WRITE statement: a = IO_DECIMAL ...
+        ! IO_LEADING_ZERO, b = slot of its CHARACTER value
+        OP_IO_MODE = 284, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -143,7 +146,12 @@ module sf_bytecode
                                   IO_EXIST = 11, IO_OPENED = 12, IO_NUMBER = 13, IO_NAME = 14, &
                                   IO_READ = 15, IO_WRITE = 16, IO_READWRITE = 17, IO_SEQUENTIAL = 18, &
                                   IO_DIRECT = 19, IO_FORMATTED = 20, IO_UNFORMATTED = 21, IO_STREAM = 22, &
-                                  IO_SIZE = 23, IO_POS = 24, IO_RECL = 25, IO_NSPEC = 25
+                                  IO_SIZE = 23, IO_POS = 24, IO_RECL = 25, &
+                                  IO_DECIMAL = 26, IO_SIGN = 27, IO_ROUND = 28, IO_DELIM = 29, &
+                                  IO_PAD = 30, IO_BLANK = 31, IO_LEADING_ZERO = 32, IO_NSPEC = 32
+    ! The connection modes, IO_DECIMAL to IO_LEADING_ZERO (OPEN, INQUIRE, and
+    ! for one statement, READ and WRITE with OP_IO_MODE).
+    integer, parameter, public :: IO_MODE1 = IO_DECIMAL, IO_MODE2 = IO_LEADING_ZERO
     integer, parameter, public :: IOC_OPEN = 1, IOC_CLOSE = 2, IOC_INQUIRE = 3, IOC_REWIND = 4, &
                                   IOC_BACKSPACE = 5, IOC_ENDFILE = 6, IOC_FLUSH = 7
     ! Field c of OP_PRINT_BEGIN: bits for an internal WRITE, a unit given by

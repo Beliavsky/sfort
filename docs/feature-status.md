@@ -249,7 +249,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | E, ES, EN, D and G edit descriptors, including Ew.dEe, G0 and G0.d | Mixed | ✅ |  | formatted_output, feature_format_e |
 | B, O, Z edit descriptors | F90 | ✅ |  | formatted_output |
 | AT edit descriptor | F2023 | ✅ | Output only, as the standard says; checked with ifx and rfortran. `--compile` writes A with each item meeting AT trimmed (arrays through a packed temporary), for constant formats; not yet when a format mixes AT with A or G and has array items | at_edit, at_edit_width, at_edit_input |
-| LZ, LZS and LZP edit descriptors, and LEADING_ZERO= | F2023 | 🟡 | The edit descriptors, for REAL F, E, D and G output (not COMPLEX); not the LEADING_ZERO= specifier of OPEN and WRITE | leading_zero_edits |
+| LZ, LZS and LZP edit descriptors, and LEADING_ZERO= | F2023 | 🟡 | The edit descriptors and the LEADING_ZERO= specifier of OPEN, WRITE and INQUIRE, for REAL F, E, D and G output; not COMPLEX output | leading_zero_edits, leading_zero_specifier |
+| Connection modes DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= | F2003 | ✅ | In OPEN (for the unit), READ and WRITE (for the statement, as each allows), reported by INQUIRE (UNDEFINED for an unconnected or unformatted unit); formatted and list-directed output, formatted and list-directed input (DECIMAL="COMMA" with ";" separators), PAD="NO" as the end-of-record condition; values in variables are checked when the statement runs | io_modes_output, io_modes_input, io_modes_units, open_mode_specifiers, io_mode_bad_value, io_mode_runtime_value, io_mode_open_value, io_mode_blank_in_write, io_mode_sign_in_read, io_mode_unformatted, io_mode_not_character, io_mode_unformatted_open |
 | T, TL, TR, SP, SS, S, BN, BZ, kP edit descriptors | F77 or earlier | ✅ |  | formatted_output |
 | Format reversion | F77 or earlier | ✅ |  | formatted_output |
 | DC decimal comma; RU, RD, RZ, RN, RC, RP rounding modes | F2003 | ✅ |  | feature_format_rounding |
@@ -259,7 +260,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Internal WRITE to a CHARACTER variable | Mixed | ✅ |  | character_internal_io |
 | List-directed READ | Mixed | ✅ |  | read_list |
 | Formatted READ | Mixed | ✅ |  | read_formatted |
-| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | ERR= on these statements and INQUIRE; RECL= with FILE=; not DELIM=, PAD=, BLANK= and other OPEN specifiers | file_io, io_messages, io_err_label, open_recl, unsupported_open_specs |
+| OPEN, CLOSE, REWIND, BACKSPACE for sequential formatted files | F77 or earlier; POSITION F90; IOMSG F2003; NEWUNIT F2008 | 🟡 | ERR= on these statements and INQUIRE; RECL= with FILE=; the connection modes (DECIMAL=, DELIM=, PAD=, ...); not ENCODING=, ASYNCHRONOUS= and other OPEN specifiers | file_io, io_messages, io_err_label, open_recl, open_mode_specifiers, unsupported_open_specs |
 | List-directed WRITE to a file, and WRITE to unit 0 (standard error) | F77 or earlier | ✅ |  | file_io |
 | INQUIRE | F77 or earlier; ACTION F90; IOMSG F2003 | ✅ | EXIST=, OPENED=, NUMBER=, NAME=, ACTION=, FORM=, ACCESS=, POSITION=, READ=, WRITE=, READWRITE=, SEQUENTIAL=, DIRECT=, FORMATTED=, UNFORMATTED=, STREAM=, SIZE=, POS=, RECL= | file_io, inquire_specifiers |
 | Unformatted stream access | F2003 | ✅ | Files as gfortran writes them | unformatted_io, feature_stream |
@@ -289,8 +290,8 @@ revisions; **N/A** is compiler behavior rather than language.
 | `BGE`, `BGT`, `BLE`, `BLT` | F2008 | ✅ |  | feature_bge, intrinsics_bits |
 | `POPCNT`, `POPPAR`, `LEADZ`, `TRAILZ`, `DSHIFTL`, `DSHIFTR`, `BIT_SIZE` | Mixed | ✅ |  | feature_popcnt, intrinsics_bits |
 | `SHIFTL`, `SHIFTR`, `SHIFTA`, `MASKL`, `MASKR`, `MERGE_BITS` | F2008 | ✅ |  | feature_shifts, intrinsics_bits |
-| Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ❌ |  | unsupported_iany |
-| `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ✅ | With DIM= and MASK= | arrays_intrinsics |
+| Reductions (`SUM`, `PRODUCT`, `MAXVAL`, `MINVAL`, `COUNT`, `ANY`, `ALL`) | F90 | ✅ | With DIM= and MASK= | arrays_intrinsics |
+| `IANY`, `IALL`, `IPARITY`, `PARITY` | F2008 | ❌ |  | unsupported_iany |
 | Locations (`MAXLOC`, `MINLOC`, `FINDLOC`) | Mixed | 🟡 | DIM= for arrays of rank 1 only | arrays_intrinsics, unsupported_locations |
 | Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Not an array SHIFT for CSHIFT and EOSHIFT, or PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) | arrays_intrinsics, pack_derived, unsupported_transforms |
 | `MERGE` | F90 | ✅ | Of structures too, with a scalar mask | arrays_intrinsics, merge_derived |
