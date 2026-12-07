@@ -1,0 +1,74 @@
+# Bugs found in other compilers
+
+Testing sfort against gfortran (and checking with ifx and rfortran where
+gfortran lacks a feature) turns up bugs in those compilers. Each is listed
+here with a minimal reproducer in [compiler-bugs/](compiler-bugs/), what the
+standard requires, what each compiler does, and what sfort does.
+
+sfort matches gfortran's output byte for byte as a rule, including
+processor-dependent choices and harmless quirks. Where gfortran is wrong,
+sfort gives the standard's answer, and the test keeps its expected output in
+a `.out` file (with `! BACKEND-SKIP:` when `sfort --compile`, which uses
+gfortran, would get it wrong too).
+
+Versions: gfortran 17.0.0 20261129 (experimental), ifx 2025.0, rfortran
+(current build). Checked on Windows.
+
+## gfortran 17
+
+| Bug | Reproducer | Expected | gfortran 17 | ifx 2025 | sfort |
+|---|---|---|---|---|---|
+| OUT_OF_RANGE of a REAL(4) variable for INTEGER(8) is always true at run time | [gfortran_out_of_range_real4.f90](compiler-bugs/gfortran_out_of_range_real4.f90) | `F F T` | `T T T` | `F F T` | `F F T` |
+| OUT_OF_RANGE(2147483647.4d0, 1, .true.) is true when the program also has an OUT_OF_RANGE of a REAL(4) variable | [gfortran_out_of_range_round_constant.f90](compiler-bugs/gfortran_out_of_range_round_constant.f90) | `F F` | `T F` | `F F` | `F F` |
+| `print *, (a < 0 ? -a : a)` (an F2023 conditional expression) crashes the program | [gfortran_conditional_print.f90](compiler-bugs/gfortran_conditional_print.f90) | `2.00000000` | SIGSEGV | no conditional expressions | `2.00000000` |
+| A structure constructor given an unallocated ALLOCATABLE variable for an ALLOCATABLE component (F2008 4.5.10: the component is unallocated) | [gfortran_ifx_constructor_unallocated.f90](compiler-bugs/gfortran_ifx_constructor_unallocated.f90) | `F` | SIGSEGV | `T` (wrong) | `F` |
+| A KIND type parameter in the kind of a component with a default value: "Cannot convert INTEGER(4) to INTEGER(0)" | [gfortran_pdt_kind_default.f90](compiler-bugs/gfortran_pdt_kind_default.f90) | `7 2 4` | compile error | `7 2 4` | `7 2 4` |
+| Namelist output with DELIM='NONE' writes ",," at each line break (read back, a null value) and no separator after a CHARACTER value | [gfortran_namelist_delim_none.f90](compiler-bugs/gfortran_namelist_delim_none.f90) | separators once; values separated | `5          ,,` and `S=abc` | | as gfortran (byte for byte) |
+| Accuracy: TANPI(0.25d0) at run time is 0.99999999999999989 (exactly 1 in mathematics), ASINPI(0.5d0) is not correctly rounded; constant arguments, folded with MPFR, are exact | [gfortran_tanpi_runtime.f90](compiler-bugs/gfortran_tanpi_runtime.f90) | `1.0`, `0.16666666666666666` | `0.99999999999999989`, `0.16666666666666669` | | as gfortran (its run-time library) |
+
+Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
+
+- [pdt_kinds.f90](../tests/programs/pdt_kinds.f90): an internal compiler
+  error for `matrix(rows=4, cols=1, k=4)` and for LEN of a CHARACTER
+  component whose length is a LEN parameter, and "Cannot convert
+  TYPE(matrix) to TYPE(PDTmatrix_4)" for a component of a parameterized type.
+- [pdt_constructors.f90](../tests/programs/pdt_constructors.f90) and
+  [alloc_constructor_unallocated_args.f90](../tests/programs/alloc_constructor_unallocated_args.f90):
+  the bugs above in context.
+
+## Older gfortran versions (fixed in 17)
+
+These tests keep expected outputs from gfortran 17, since earlier versions
+get them wrong:
+
+- [final_events.f90](../tests/programs/final_events.f90): gfortran 14 does
+  not give an INTENT(OUT) dummy its default initial value.
+- [final_recursive.f90](../tests/programs/final_recursive.f90): gfortran 14
+  and 15 crash compiling it (internal compiler error).
+- [tbp_generic_copies.f90](../tests/programs/tbp_generic_copies.f90):
+  gfortran 14 does not copy recursive allocatable components deeply.
+- [unlimited_polymorphic.f90](../tests/programs/unlimited_polymorphic.f90):
+  the program built by gfortran 14 or 15 crashes.
+
+## ifx 2025
+
+- The structure constructor bug in the table above: ifx says the component
+  is allocated; on the fuller test,
+  [alloc_component_from_unallocated.f90](../tests/programs/alloc_component_from_unallocated.f90),
+  the program crashes.
+
+## rfortran
+
+| Bug | Reproducer | Expected | rfortran | sfort |
+|---|---|---|---|---|
+| A BOZ constant assigned to a REAL (F2023) is converted as an integer value, not taken as the bits (`x = z'3F800000'` means `REAL(z'3F800000', KIND(x))`) | [rfortran_boz_real.f90](compiler-bugs/rfortran_boz_real.f90) | `1.00000000` | `1.06535e9` | `1.00000000` |
+| SELECT TYPE on a dummy declared `CLASSOF(x)` (F2023), which is polymorphic, is rejected | [rfortran_classof_select_type.f90](compiler-bugs/rfortran_classof_select_type.f90) | `point 1.00000000` | "SELECT TYPE selector `p` must be polymorphic" | `point 1.00000000` |
+
+## Reproducing
+
+    gfortran compiler-bugs/gfortran_out_of_range_real4.f90 -o t && ./t
+    sfort compiler-bugs/gfortran_out_of_range_real4.f90
+    rfort run compiler-bugs/rfortran_boz_real.f90
+
+When a bug is fixed in a newer compiler, move its row to the "fixed"
+section with the version that fixed it.

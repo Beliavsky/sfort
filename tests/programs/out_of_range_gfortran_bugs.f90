@@ -1,7 +1,9 @@
 ! OUT_OF_RANGE where gfortran 17 is wrong: at run time it calls every
-! REAL(4) value out of range for INTEGER(8), and it folds ROUND=.true. of
-! constants as if the bounds were off by one. sfort gives the standard's
-! answers, as ifx does too, in out_of_range_gfortran_bugs.out.
+! REAL(4) value out of range for INTEGER(8), and in a program that also has
+! an OUT_OF_RANGE of a REAL(4) variable it gets ROUND=.true. of constants
+! wrong. sfort gives the standard's
+! answers, as ifx does too, in out_of_range_gfortran_bugs.out. See
+! docs/compiler-bugs.md.
 ! BACKEND-SKIP: gfortran gets these wrong
 program out_of_range_gfortran_bugs
 implicit none

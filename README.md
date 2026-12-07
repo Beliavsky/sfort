@@ -960,6 +960,9 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
 
 CI runs the suite on Linux, Windows and macOS.
 
+Bugs that this testing turned up in gfortran, ifx and rfortran are listed,
+with minimal reproducers, in [docs/compiler-bugs.md](docs/compiler-bugs.md).
+
 `python tests/run_tests.py --backend fortran` runs the program tests through
 the Fortran backend instead: each is built with `sfort --compile` and must
 print what the gfortran-built original prints (or, for a test with a `.out`
