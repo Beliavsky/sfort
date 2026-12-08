@@ -1,0 +1,8 @@
+background compilation is off (.compile on starts it)
+        1000   7.4854708605503433     
+        1000   7.4854708605503433     
+the compiled program is ready: .run runs it
+        1000   7.4854708605503433     
+n = 2000
+(running the edited buffer from the start)
+        1000   7.4854708605503433     

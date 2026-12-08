@@ -12,10 +12,28 @@
 ! saves the values again; so earlier output is not repeated.
 module sf_repl
     use, intrinsic :: iso_fortran_env, only: input_unit, output_unit, error_unit
+    use, intrinsic :: iso_c_binding, only: c_int
     use sf_base
+    use sf_native, only: hash_hex
     implicit none
     private
     public :: repl_main
+
+    interface
+        subroutine sleep_ms(ms) bind(c, name='sf_sleep_ms')
+            import :: c_int
+            integer(c_int), value :: ms
+        end subroutine sleep_ms
+    end interface
+
+    ! Background compilation (.compile on, or --background-compile): after
+    ! each entry the program of the buffer is built in the background by
+    ! "sfort --compile" (with bounds checking), one build at a time; .run
+    ! runs the executable when the values kept are those of the buffer, and
+    ! .time also times it. Each build is named by the hash of its program:
+    ! files bg_base_<hash>.f90, .exe, .log and the marker .ok or .fail.
+    logical :: bg_on = .false.
+    character(:), allocatable :: bg_busy
 
     type :: line_t
         character(:), allocatable :: s
@@ -58,14 +76,17 @@ module sf_repl
 
 contains
 
-    subroutine repl_main(implicit_typing, nologo, prompt_text)
+    subroutine repl_main(implicit_typing, nologo, prompt_text, background)
         logical, intent(in) :: implicit_typing, nologo
         character(*), intent(in) :: prompt_text
+        logical, intent(in), optional :: background
         character(:), allocatable :: line
         logical :: eof
         integer :: k
         implicit_mode = implicit_typing
         prompt = prompt_text
+        bg_busy = ''
+        if (present(background)) bg_on = background
         call session_files()
         do k = 1, 5
             allocate (sec(k)%l(16))
@@ -77,6 +98,8 @@ contains
             if (npend > 0) then
                 if (len(prompt) > 0) call show_prompt('... ')
             else
+                ! (While the next line is typed, the program is built.)
+                call bg_kick()
                 call show_prompt(prompt)
             end if
             call read_line(line, eof)
@@ -1144,6 +1167,8 @@ contains
             call load(arg)
         case ('.time')
             call time_command(arg)
+        case ('.compile')
+            call compile_command(arg)
         case ('.vars', '.info')
             call show('vars', arg)
         case ('.shapes')
@@ -1171,6 +1196,7 @@ contains
         write (output_unit, '(a)') '  .rep n text     replace line n'
         write (output_unit, '(a)') '  .time [n]       run the buffer from the start (n times) and show the times'
         write (output_unit, '(a)') '  .time stmt      run a statement (or show an expression) and show the times'
+        write (output_unit, '(a)') '  .compile [on|off]  build the program in the background, for .run and .time'
         write (output_unit, '(a)') '  .vars [names]   show variables (.shapes, .sizes for arrays)'
         write (output_unit, '(a)') '  .save [file]    save the program (default: an unused main*.f90)'
         write (output_unit, '(a)') '  .load file      load a program or a list of lines'
@@ -1228,14 +1254,198 @@ contains
         end if
         if (n > 1) write (output_unit, '(a)') 'run over '//int_str(int(n, i8))//' runs: mean '//secs(sum(t)/n)// &
             ', min '//secs(minval(t))//', max '//secs(maxval(t))//' (compile '//secs(tc/n)//')'
+        ! The compiled program, with its output discarded: wall-clock times,
+        ! process start included.
+        if (bg_ready()) then
+            do k = 1, n
+                call run_compiled(.true., t(k))
+            end do
+            if (n == 1) then
+                write (output_unit, '(a)') 'compiled run '//secs(t(1))//' (wall clock, process start included)'
+            else
+                write (output_unit, '(a)') 'compiled, over '//int_str(int(n, i8))//' runs: mean '//secs(sum(t)/n)// &
+                    ', min '//secs(minval(t))//' (wall clock, process start included)'
+            end if
+        end if
     end subroutine time_command
 
     subroutine run_all()
         logical :: ok
+        ! (The compiled program, when the values kept are those the buffer
+        ! leaves: running it from the start ends where the session is.)
+        if (bg_ready()) then
+            call run_compiled(.false.)
+            return
+        end if
         needs_run = .true.
         ok = run_step(.true., sec(S_EXEC)%n, 0)
         if (.not. ok) needs_run = .true.
     end subroutine run_all
+
+    ! ------------------------------------------------------- background builds
+    ! The program of the buffer, and its hash.
+    subroutine bg_program(text, h)
+        character(:), allocatable, intent(out) :: text, h
+        integer :: skip
+        text = program_text(huge(1), '', skip)
+        h = hash_hex(text)
+    end subroutine bg_program
+
+    function bg_file(h, ext) result(f)
+        character(*), intent(in) :: h, ext
+        character(:), allocatable :: f
+        f = src_file(1:len(src_file) - 4)//'_bg_'//h//ext
+    end function bg_file
+
+    ! Starts a build of the buffer's program, unless it is built (or failed)
+    ! already, or another build is running (the next prompt or .run starts
+    ! it then).
+    subroutine bg_kick()
+        character(:), allocatable :: text, h, script, cmd, flags
+        integer :: rc
+        if (.not. bg_on) return
+        if (total_lines() == 0) return
+        if (len(bg_busy) > 0) then
+            if (.not. exists(bg_file(bg_busy, '.ok')) .and. .not. exists(bg_file(bg_busy, '.fail'))) return
+            bg_busy = ''
+        end if
+        call bg_program(text, h)
+        if (exists(bg_file(h, '.ok')) .or. exists(bg_file(h, '.fail'))) return
+        call write_file(bg_file(h, '.f90'), text)
+        flags = ' --compile'
+        if (implicit_mode) flags = ' --implicit-typing'//flags
+        if (on_windows()) then
+            script = bg_file(h, '.bat')
+            call write_file(script, '@echo off'//achar(13)//achar(10)// &
+                'set "SFORT_FC_FLAGS=-O2 -fcheck=bounds"'//achar(13)//achar(10)// &
+                quoted(exe)//flags//' '//quoted(bg_file(h, '.f90'))//' -o '//quoted(bg_file(h, '.exe'))// &
+                ' < nul > '//quoted(bg_file(h, '.log'))//' 2>&1'//achar(13)//achar(10)// &
+                'if errorlevel 1 (type nul > '//quoted(bg_file(h, '.fail'))//') else (type nul > '// &
+                quoted(bg_file(h, '.ok'))//')'//achar(13)//achar(10))
+            ! (Its standard input is not the REPL's, which it would read from.)
+            cmd = '"start "" /b '//quoted(script)//' < nul > nul 2>&1"'
+        else
+            script = bg_file(h, '.sh')
+            call write_file(script, 'SFORT_FC_FLAGS="-O2 -fcheck=bounds" '//quoted(exe)//flags//' '// &
+                quoted(bg_file(h, '.f90'))//' -o '//quoted(bg_file(h, '.exe'))//' < /dev/null > '// &
+                quoted(bg_file(h, '.log'))// &
+                ' 2>&1 && : > '//quoted(bg_file(h, '.ok'))//' || : > '//quoted(bg_file(h, '.fail'))//achar(10))
+            cmd = 'sh '//quoted(script)//' < /dev/null > /dev/null 2>&1 &'
+        end if
+        call execute_command_line(cmd, exitstat=rc)
+        bg_busy = h
+    end subroutine bg_kick
+
+    ! Whether .run can run the compiled program: background builds are on,
+    ! the values kept are those of the buffer, and its build succeeds
+    ! (waited for, if it is running).
+    logical function bg_ready() result(ok)
+        character(:), allocatable :: text, h
+        integer :: k
+        ok = .false.
+        if (.not. bg_on .or. needs_run .or. total_lines() == 0) return
+        call bg_kick()
+        call bg_program(text, h)
+        ! (Up to 5 minutes; .compile tells how a build went.)
+        do k = 1, 6000
+            if (exists(bg_file(h, '.ok')) .or. exists(bg_file(h, '.fail'))) exit
+            call sleep_ms(50_c_int)
+            ! (A build of an older buffer may finish first.)
+            if (len(bg_busy) > 0 .and. bg_busy /= h) call bg_kick()
+        end do
+        ok = exists(bg_file(h, '.ok')) .and. exists(bg_file(h, '.exe'))
+    end function bg_ready
+
+    ! Runs the compiled program (with its output discarded if quiet), and
+    ! returns the wall-clock time, process start included.
+    subroutine run_compiled(quiet_run, t)
+        logical, intent(in) :: quiet_run
+        real(dp), intent(out), optional :: t
+        character(:), allocatable :: text, h, cmd
+        integer(i8) :: c0, c1, rate
+        integer :: rc
+        call bg_program(text, h)
+        cmd = quoted(bg_file(h, '.exe'))
+        if (quiet_run) then
+            if (on_windows()) then
+                cmd = cmd//' > nul'
+            else
+                cmd = cmd//' > /dev/null'
+            end if
+        end if
+        if (on_windows()) cmd = '"'//cmd//'"'
+        flush (output_unit)
+        call system_clock(c0, rate)
+        call execute_command_line(cmd, exitstat=rc)
+        call system_clock(c1)
+        if (present(t)) t = real(c1 - c0, dp)/real(rate, dp)
+    end subroutine run_compiled
+
+    ! .compile on / off, or the state of the build of the buffer.
+    subroutine compile_command(arg)
+        character(*), intent(in) :: arg
+        character(:), allocatable :: text, h, line
+        integer :: u, ios
+        logical :: eof
+        select case (lower(arg))
+        case ('on')
+            bg_on = .true.
+            call bg_kick()
+        case ('off')
+            bg_on = .false.
+        case ('')
+            if (.not. bg_on) then
+                write (output_unit, '(a)') 'background compilation is off (.compile on starts it)'
+                return
+            end if
+            call bg_program(text, h)
+            if (total_lines() == 0) then
+                write (output_unit, '(a)') 'background compilation is on; the buffer is empty'
+            else if (exists(bg_file(h, '.ok'))) then
+                if (needs_run) then
+                    write (output_unit, '(a)') 'the compiled program is ready: .run runs it once the edited '// &
+                        'buffer has run with "."'
+                else
+                    write (output_unit, '(a)') 'the compiled program is ready: .run runs it'
+                end if
+            else if (exists(bg_file(h, '.fail'))) then
+                write (output_unit, '(a)') 'the program could not be compiled, so .run interprets it:'
+                open (newunit=u, file=bg_file(h, '.log'), status='old', action='read', iostat=ios)
+                if (ios == 0) then
+                    do
+                        call read_unit_line(u, line, eof)
+                        if (eof) exit
+                        write (output_unit, '(a)') '  '//line
+                    end do
+                    close (u)
+                end if
+            else
+                write (output_unit, '(a)') 'the program is being compiled'
+            end if
+        case default
+            write (error_unit, '(a)') 'usage: .compile [on | off]'
+        end select
+    end subroutine compile_command
+
+    ! The files of the background builds.
+    subroutine bg_cleanup()
+        character(:), allocatable :: cmd
+        integer :: rc, k
+        ! (A build still running: up to 10 s for it to end, so that its files
+        ! go too.)
+        if (len(bg_busy) > 0) then
+            do k = 1, 200
+                if (exists(bg_file(bg_busy, '.ok')) .or. exists(bg_file(bg_busy, '.fail'))) exit
+                call sleep_ms(50_c_int)
+            end do
+        end if
+        if (on_windows()) then
+            cmd = '"del /q "'//src_file(1:len(src_file) - 4)//'_bg_*" > nul 2>&1"'
+        else
+            cmd = 'rm -f "'//src_file(1:len(src_file) - 4)//'_bg_"* 2> /dev/null'
+        end if
+        call execute_command_line(cmd, exitstat=rc)
+    end subroutine bg_cleanup
 
     subroutine list(plain)
         logical, intent(in) :: plain
@@ -1473,6 +1683,7 @@ contains
     end subroutine session_files
 
     subroutine cleanup()
+        call bg_cleanup()
         call delete_file(st_cur)
         call delete_file(st_new)
         call delete_file(src_file)

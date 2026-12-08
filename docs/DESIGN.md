@@ -1308,7 +1308,17 @@ are mapped back to the numbers of `.list`. A declaration of a name already decla
 buffer (removing the name from the line that declared it, or the line); a
 type definition, procedure or module entered again replaces the block of that
 name. Only the buffer changes: kept values are matched by name as always.
-For `.time`, the child reads the
+Background compilation (`.compile on`): at each prompt, if the buffer's
+program (hashed) has no build, the REPL writes it and a small script (a
+batch file on Windows) that runs `sfort --compile` with
+SFORT_FC_FLAGS=-O2 -fcheck=bounds and then leaves a marker file, `.ok` or
+`.fail`; the script starts in the background (`start /b`, or `&`) with its
+standard input taken from the null device, since it would otherwise read
+the REPL's input. One build runs at a time: while one runs, the next
+prompt or `.run` starts the newest buffer's once it ends. `.run` and
+`.time` wait (sleeping through `sf_sleep_ms` in `sf_dl.c`) for the marker
+of the current buffer and run the executable when the build succeeded and
+the values kept are those of the buffer (`needs_run` false). For `.time`, the child reads the
 clock before compiling, before running and at the end (in the exit hook, so
 STOP is timed too) and writes the two times to a file for the REPL; later runs
 of `.time n` discard their standard output.

@@ -76,7 +76,8 @@ contains
         integer :: i, n, length
         character(:), allocatable :: arg, src, prompt
         type(string_t), allocatable :: paths(:)
-        logical :: check_only, nologo, dump
+        logical :: check_only, nologo, dump, background_compile
+        background_compile = .false.
         check_only = .false.
         dump = .false.
         nologo = .false.
@@ -94,6 +95,8 @@ contains
                 call repl_step(i + 1, n)
             case ('--nologo')
                 nologo = .true.
+            case ('--background-compile')
+                background_compile = .true.
             case ('--prompt')
                 if (i == n) then
                     write (error_unit, '(a)') 'sfort: --prompt needs the prompt text'
@@ -214,7 +217,7 @@ contains
         if (want_fpm) call fpm_setup(paths)
         if (size(paths) == 0) then
             ! No source file: the interactive REPL.
-            call repl_main(implicit_typing, nologo, prompt)
+            call repl_main(implicit_typing, nologo, prompt, background_compile)
         end if
         program_name = paths(1)%s
         if (.not. allocated(program_args)) allocate (program_args(0))
@@ -365,7 +368,7 @@ contains
 
     subroutine usage()
         write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90|@list.txt ...'
-        write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text]   (the REPL)'
+        write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text] [--background-compile]   (the REPL)'
         write (output_unit, '(a)') '  @list.txt          read the source files, in compilation order, from list.txt'
         write (output_unit, '(a)') '  --check            compile only; report errors without running'
         write (output_unit, '(a)') '  --dump             write the bytecode to standard error (for developing sfort)'

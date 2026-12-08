@@ -138,6 +138,7 @@ derived types and the random number generator are kept between lines.
 | `.del n[:m]`, `.ins n text`, `.rep n text` | Edit lines (then `.` reruns) |
 | `.time [n]` | Run the buffer from the start (n times, showing output once) and show the compile and run times |
 | `.time statement` | Run one statement, or show an expression, and show its times |
+| `.compile on` / `off` / `.compile` | Build the program in the background, for `.run` and `.time` / stop / show how the build went |
 | `.vars [names]`, `.shapes`, `.sizes` | Show variables, array shapes and sizes |
 | `.save [file]` / `.load file` | Save the program (never replacing a file) / load one |
 | `.clear` | Empty the buffer and forget the values |
@@ -170,7 +171,36 @@ warning: 1 executable line already ran with the earlier declaration (a value tha
 Statements that already ran are not run again; a variable keeps its value
 when it still fits its new declaration.
 
-Options: `--nologo`, `--prompt text` and `--implicit-typing`. Each step runs in
+With `.compile on` (or the option `--background-compile`), the program of
+the buffer is built in the background, through the Fortran backend and
+gfortran (`-O2 -fcheck=bounds`), after each entry, while the next line is
+typed. `.run` then runs the executable instead of interpreting the buffer,
+waiting for a build that is still running, and `.time` times it too:
+
+```text
+> .compile on
+> integer :: i
+> real(8) :: s
+> s = 0
+> do i = 1, 20000000
+...   s = s + sqrt(real(i, 8))
+... end do
+> .time
+compile 0.001318 s, run 5.620636 s
+compiled run 0.207206 s (wall clock, process start included)
+```
+
+Only runs of the whole program use it: a line entered runs in the
+interpreter as always, on the values kept. `.run` uses the compiled program
+when the values kept are those the buffer gives (not just after an edit,
+when it interprets the buffer to bring them up to date), and the session
+keeps its values: running the buffer from the start ends where the session
+is, unless it uses random numbers, input or the clock. A program gfortran
+cannot build is interpreted, and `.compile` shows why. One build runs at a
+time; the files go when the session ends.
+
+Options: `--nologo`, `--prompt text`, `--implicit-typing` and
+`--background-compile`. Each step runs in
 a child sfort process (so an error never ends the session), which compiles the
 buffer, restores the values kept from the previous step, runs the new
 statements and saves the values again. Open files and pointer associations to

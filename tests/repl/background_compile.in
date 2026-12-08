@@ -1,0 +1,18 @@
+.compile
+.compile on
+integer :: i, n
+real(8) :: s
+n = 1000
+s = 0
+do i = 1, n
+  s = s + 1.0d0 / i
+end do
+print *, n, s
+.run
+.compile
+n = 2000
+.run
+.vars n
+.compile off
+.run
+.compile bogus

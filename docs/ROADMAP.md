@@ -97,6 +97,10 @@ To do:
 - `--fpm`, `--test`, `--example`: programs of fpm packages, from fpm.toml.
 - STOP and ERROR STOP with QUIET= (F2018).
 - LOGICAL kinds 1, 2 and 8 (and C_BOOL).
+- REPL background compilation: `.run` and `.time` use a gfortran build of
+  the buffer made while the next line is typed. Next, perhaps: procedures
+  entered in the REPL built as native modules, so that lines calling them
+  run at compiled speed.
 - ISO_C_BINDING kinds, characters and C_SIZEOF; BIND(C) accepted. Next:
   C_PTR and C_FUNPTR as handles to sfort's objects (C_LOC, C_F_POINTER,
   C_ASSOCIATED, ...); later, calling C functions through generated
