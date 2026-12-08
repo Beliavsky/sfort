@@ -12,7 +12,7 @@
 ! saves the values again; so earlier output is not repeated.
 module sf_repl
     use, intrinsic :: iso_fortran_env, only: input_unit, output_unit, error_unit
-    use, intrinsic :: iso_c_binding, only: c_int
+    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
     use sf_base
     use sf_native, only: hash_hex
     implicit none
@@ -24,6 +24,10 @@ module sf_repl
             import :: c_int
             integer(c_int), value :: ms
         end subroutine sleep_ms
+        subroutine c_setenv(name, value) bind(c, name='sf_setenv')
+            import :: c_char
+            character(kind=c_char), intent(in) :: name(*), value(*)
+        end subroutine c_setenv
     end interface
 
     ! Background compilation (.compile on, or --background-compile): after
@@ -34,6 +38,13 @@ module sf_repl
     ! files bg_base_<hash>.f90, .exe, .log and the marker .ok or .fail.
     logical :: bg_on = .false.
     character(:), allocatable :: bg_busy
+    ! Native procedures: the procedures entered (with the USE and IMPLICIT
+    ! lines) are also tried as a native module, repl_native, which the
+    ! program uses, by "sfort --native-probe" in the background (files
+    ! bg_base_n<key>..., key the hash of the modules, USE lines and
+    ! procedures). Once that succeeds, every step and expression runs with
+    ! the procedures compiled, while the values kept stay in the session.
+    character(:), allocatable :: bg_nbusy
 
     type :: line_t
         character(:), allocatable :: s
@@ -86,7 +97,9 @@ contains
         implicit_mode = implicit_typing
         prompt = prompt_text
         bg_busy = ''
+        bg_nbusy = ''
         if (present(background)) bg_on = background
+        if (bg_on) call bg_environment()
         call session_files()
         do k = 1, 5
             allocate (sec(k)%l(16))
@@ -894,20 +907,45 @@ contains
     ! The program of the buffer (with an expression to show, if given):
     ! returns its text, and the generated line of executable line first_new
     ! (or of the expression).
-    function program_text(first_new, extra, skip_at) result(text)
+    function program_text(first_new, extra, skip_at, native) result(text)
         integer, intent(in) :: first_new
         character(*), intent(in) :: extra
         integer, intent(out) :: skip_at
+        logical, intent(in), optional :: native
         character(:), allocatable :: text
-        integer :: k, j, g, shown
+        integer :: k, j, g, shown, base
+        logical :: nat
         text = ''
         g = 0
         shown = 0
+        nat = .false.
+        if (present(native)) nat = native .and. sec(S_PROC)%n > 0
         if (allocated(gen_map)) deallocate (gen_map)
-        allocate (gen_map(total_lines() + 8))
+        allocate (gen_map(2*total_lines() + 16))
         skip_at = 0
         do k = 1, 5
+            if (k == S_USE .and. nat) then
+                ! The procedures (and the USE lines) as the native module
+                ! repl_native, which the program uses.
+                call add_line('!$sfort native', 0)
+                call add_line('module repl_native', 0)
+                do j = 1, sec(S_USE)%n
+                    call add_line(sec(S_USE)%l(j)%s, sec(S_MOD)%n + j)
+                end do
+                ! (So that a procedure using a variable of the program is
+                ! an error to gfortran, not a new variable: it is then
+                ! interpreted.)
+                if (.not. has_implicit()) call add_line('implicit none', 0)
+                call add_line('contains', 0)
+                base = sec(S_MOD)%n + sec(S_USE)%n + sec(S_SPEC)%n + sec(S_EXEC)%n
+                do j = 1, sec(S_PROC)%n
+                    call add_line(sec(S_PROC)%l(j)%s, base + j)
+                end do
+                call add_line('end module repl_native', 0)
+            end if
             if (k == S_USE) call add_line('program repl_session', 0)
+            if (k == S_USE .and. nat) call add_line('use repl_native', 0)
+            if (k == S_PROC .and. nat) exit
             if (k == S_PROC .and. sec(S_PROC)%n > 0) call add_line('contains', 0)
             do j = 1, sec(k)%n
                 shown = shown + 1
@@ -936,6 +974,15 @@ contains
         end subroutine add_line
     end function program_text
 
+    ! Whether the USE section has an IMPLICIT statement.
+    logical function has_implicit() result(yes)
+        integer :: j
+        yes = .false.
+        do j = 1, sec(S_USE)%n
+            if (starts_with(lower(adjustl(sec(S_USE)%l(j)%s)), 'implicit')) yes = .true.
+        end do
+    end function has_implicit
+
     integer function total_lines() result(n)
         integer :: k
         n = 0
@@ -962,7 +1009,7 @@ contains
         else
             first = huge(1)
         end if
-        text = program_text(first, '', skip)
+        text = program_text(first, '', skip, native_ready())
         if (.not. exec .or. (fresh .and. .not. exec)) skip = huge(1)/2
         if (fresh .and. exec) skip = 0
         call write_file(src_file, text)
@@ -1017,7 +1064,7 @@ contains
             write (error_unit, '(a)') 'the buffer was edited: run it with "." before showing values'
             return
         end if
-        text = program_text(sec(S_EXEC)%n + 1, 'print *, '//expr, skip)
+        text = program_text(sec(S_EXEC)%n + 1, 'print *, '//expr, skip, native_ready())
         call write_file(src_file, text)
         call delete_file(time_file)
         call run_child('query', skip, .false., rc)
@@ -1196,7 +1243,8 @@ contains
         write (output_unit, '(a)') '  .rep n text     replace line n'
         write (output_unit, '(a)') '  .time [n]       run the buffer from the start (n times) and show the times'
         write (output_unit, '(a)') '  .time stmt      run a statement (or show an expression) and show the times'
-        write (output_unit, '(a)') '  .compile [on|off]  build the program in the background, for .run and .time'
+        write (output_unit, '(a)') '  .compile [on|off|wait]  build the program in the background, for .run and .time,'
+        write (output_unit, '(a)') '                  and its procedures as native code, for every line'
         write (output_unit, '(a)') '  .vars [names]   show variables (.shapes, .sizes for arrays)'
         write (output_unit, '(a)') '  .save [file]    save the program (default: an unused main*.f90)'
         write (output_unit, '(a)') '  .load file      load a program or a list of lines'
@@ -1301,10 +1349,10 @@ contains
     ! already, or another build is running (the next prompt or .run starts
     ! it then).
     subroutine bg_kick()
-        character(:), allocatable :: text, h, script, cmd, flags
-        integer :: rc
+        character(:), allocatable :: text, h, flags
         if (.not. bg_on) return
         if (total_lines() == 0) return
+        call native_kick()
         if (len(bg_busy) > 0) then
             if (.not. exists(bg_file(bg_busy, '.ok')) .and. .not. exists(bg_file(bg_busy, '.fail'))) return
             bg_busy = ''
@@ -1314,27 +1362,95 @@ contains
         call write_file(bg_file(h, '.f90'), text)
         flags = ' --compile'
         if (implicit_mode) flags = ' --implicit-typing'//flags
+        call start_script(h, quoted(exe)//flags//' '//quoted(bg_file(h, '.f90'))//' -o '//quoted(bg_file(h, '.exe')))
+        bg_busy = h
+    end subroutine bg_kick
+
+    ! The key of the native module of the buffer: the hash of its modules,
+    ! USE lines and procedures.
+    function native_key() result(h)
+        character(:), allocatable :: h, t
+        integer :: k, j
+        t = ''
+        do k = 1, 5
+            if (k /= S_MOD .and. k /= S_USE .and. k /= S_PROC) cycle
+            do j = 1, sec(k)%n
+                t = t//sec(k)%l(j)%s//achar(10)
+            end do
+            t = t//'---'//achar(10)
+        end do
+        h = 'n'//hash_hex(t)
+    end function native_key
+
+    ! Whether the steps can use the procedures as a native module.
+    logical function native_ready()
+        native_ready = .false.
+        if (.not. bg_on .or. sec(S_PROC)%n == 0 .or. implicit_mode) return
+        native_ready = exists(bg_file(native_key(), '.ok'))
+    end function native_ready
+
+    ! Starts the probe of the native module of the buffer, if it has
+    ! procedures and none has been tried with them (one probe at a time).
+    subroutine native_kick()
+        character(:), allocatable :: text, h, flags
+        integer :: skip
+        ! (With implicit typing, a variable of the program used in a
+        ! procedure cannot be told from a new one: no native procedures.)
+        if (sec(S_PROC)%n == 0 .or. implicit_mode) return
+        if (len(bg_nbusy) > 0) then
+            if (.not. exists(bg_file(bg_nbusy, '.ok')) .and. .not. exists(bg_file(bg_nbusy, '.fail'))) return
+            bg_nbusy = ''
+        end if
+        h = native_key()
+        if (exists(bg_file(h, '.ok')) .or. exists(bg_file(h, '.fail'))) return
+        text = program_text(huge(1), '', skip, .true.)
+        call write_file(bg_file(h, '.f90'), text)
+        flags = ' --native-probe'
+        if (implicit_mode) flags = ' --implicit-typing'//flags
+        call start_script(h, quoted(exe)//flags//' '//quoted(bg_file(h, '.f90')))
+        bg_nbusy = h
+    end subroutine native_kick
+
+    ! Runs command in the background: its output to the build's log, then the
+    ! marker .ok or .fail; its standard input is not the REPL's, which it
+    ! would read from.
+    subroutine start_script(h, command)
+        character(*), intent(in) :: h, command
+        character(:), allocatable :: script, cmd
+        integer :: rc
         if (on_windows()) then
             script = bg_file(h, '.bat')
             call write_file(script, '@echo off'//achar(13)//achar(10)// &
-                'set "SFORT_FC_FLAGS=-O2 -fcheck=bounds"'//achar(13)//achar(10)// &
-                quoted(exe)//flags//' '//quoted(bg_file(h, '.f90'))//' -o '//quoted(bg_file(h, '.exe'))// &
-                ' < nul > '//quoted(bg_file(h, '.log'))//' 2>&1'//achar(13)//achar(10)// &
+                command//' < nul > '//quoted(bg_file(h, '.log'))//' 2>&1'//achar(13)//achar(10)// &
                 'if errorlevel 1 (type nul > '//quoted(bg_file(h, '.fail'))//') else (type nul > '// &
                 quoted(bg_file(h, '.ok'))//')'//achar(13)//achar(10))
-            ! (Its standard input is not the REPL's, which it would read from.)
             cmd = '"start "" /b '//quoted(script)//' < nul > nul 2>&1"'
         else
             script = bg_file(h, '.sh')
-            call write_file(script, 'SFORT_FC_FLAGS="-O2 -fcheck=bounds" '//quoted(exe)//flags//' '// &
-                quoted(bg_file(h, '.f90'))//' -o '//quoted(bg_file(h, '.exe'))//' < /dev/null > '// &
-                quoted(bg_file(h, '.log'))// &
-                ' 2>&1 && : > '//quoted(bg_file(h, '.ok'))//' || : > '//quoted(bg_file(h, '.fail'))//achar(10))
+            call write_file(script, command//' < /dev/null > '//quoted(bg_file(h, '.log'))//' 2>&1 && : > '// &
+                quoted(bg_file(h, '.ok'))//' || : > '//quoted(bg_file(h, '.fail'))//achar(10))
             cmd = 'sh '//quoted(script)//' < /dev/null > /dev/null 2>&1 &'
         end if
         call execute_command_line(cmd, exitstat=rc)
-        bg_busy = h
-    end subroutine bg_kick
+    end subroutine start_script
+
+    ! The options of the native libraries, the same for the probes and the
+    ! steps, since they are part of the libraries' names in the cache: with
+    ! bounds checking, unless SFORT_NATIVE_FLAGS is set.
+    subroutine bg_environment()
+        character(256) :: buf
+        integer :: n, st
+        ! (The compiled program: with bounds checking too.)
+        call get_environment_variable('SFORT_FC_FLAGS', buf, n, st)
+        if (st /= 0 .or. n == 0) call c_setenv('SFORT_FC_FLAGS'//c_null_char, '-O2 -fcheck=bounds'//c_null_char)
+        call get_environment_variable('SFORT_NATIVE_FLAGS', buf, n, st)
+        if (st == 0 .and. n > 0) return
+        if (on_windows()) then
+            call c_setenv('SFORT_NATIVE_FLAGS'//c_null_char, '-O2 -fcheck=bounds'//c_null_char)
+        else
+            call c_setenv('SFORT_NATIVE_FLAGS'//c_null_char, '-O2 -fPIC -fcheck=bounds'//c_null_char)
+        end if
+    end subroutine bg_environment
 
     ! Whether .run can run the compiled program: background builds are on,
     ! the values kept are those of the buffer, and its build succeeds
@@ -1385,14 +1501,24 @@ contains
     subroutine compile_command(arg)
         character(*), intent(in) :: arg
         character(:), allocatable :: text, h, line
-        integer :: u, ios
+        integer :: u, ios, k
         logical :: eof
         select case (lower(arg))
         case ('on')
             bg_on = .true.
+            call bg_environment()
             call bg_kick()
         case ('off')
             bg_on = .false.
+        case ('wait')
+            ! (For scripts: the builds of the buffer, done.)
+            if (.not. bg_on) return
+            call bg_kick()
+            do k = 1, 6000
+                call bg_kick()
+                if (built(bg_program_key()) .and. (sec(S_PROC)%n == 0 .or. built(native_key()))) exit
+                call sleep_ms(50_c_int)
+            end do
         case ('')
             if (.not. bg_on) then
                 write (output_unit, '(a)') 'background compilation is off (.compile on starts it)'
@@ -1415,17 +1541,65 @@ contains
                     do
                         call read_unit_line(u, line, eof)
                         if (eof) exit
-                        write (output_unit, '(a)') '  '//line
+                        ! (sfort's errors, and gfortran's.)
+                        if (index(line, 'error:') == 0 .and. index(line, 'Error:') == 0) cycle
+                        write (output_unit, '(a)') '  '//without_place(line)
                     end do
                     close (u)
                 end if
             else
                 write (output_unit, '(a)') 'the program is being compiled'
             end if
+            if (sec(S_PROC)%n > 0) then
+                h = native_key()
+                if (exists(bg_file(h, '.ok'))) then
+                    write (output_unit, '(a)') 'the procedures run compiled (as a native module)'
+                else if (exists(bg_file(h, '.fail'))) then
+                    write (output_unit, '(a)') 'the procedures are interpreted:'
+                    open (newunit=u, file=bg_file(h, '.log'), status='old', action='read', iostat=ios)
+                    if (ios == 0) then
+                        do
+                            call read_unit_line(u, line, eof)
+                            if (eof) exit
+                            ! (sfort's errors, and gfortran's.)
+                            if (index(line, 'error:') == 0 .and. index(line, 'Error:') == 0) cycle
+                            write (output_unit, '(a)') '  '//without_place(line)
+                        end do
+                        close (u)
+                    end if
+                else
+                    write (output_unit, '(a)') 'the procedures are being compiled'
+                end if
+            end if
         case default
-            write (error_unit, '(a)') 'usage: .compile [on | off]'
+            write (error_unit, '(a)') 'usage: .compile [on | off | wait]'
         end select
+    contains
+        logical function built(key)
+            character(*), intent(in) :: key
+            built = exists(bg_file(key, '.ok')) .or. exists(bg_file(key, '.fail'))
+        end function built
+
+        function bg_program_key() result(key)
+            character(:), allocatable :: key, t
+            call bg_program(t, key)
+        end function bg_program_key
     end subroutine compile_command
+
+    ! A message of a build without its file, line and column (those of a
+    ! temporary file).
+    function without_place(line) result(r)
+        character(*), intent(in) :: line
+        character(:), allocatable :: r
+        integer :: k
+        r = line
+        if (index(line, 'error: compiling native module') > 0) then
+            r = 'error: gfortran cannot compile them as a module:'
+            return
+        end if
+        k = index(line, ': error: ')
+        if (k > 0) r = line(k + 2:)
+    end function without_place
 
     ! The files of the background builds.
     subroutine bg_cleanup()
@@ -1433,18 +1607,22 @@ contains
         integer :: rc, k
         ! (A build still running: up to 10 s for it to end, so that its files
         ! go too.)
-        if (len(bg_busy) > 0) then
-            do k = 1, 200
-                if (exists(bg_file(bg_busy, '.ok')) .or. exists(bg_file(bg_busy, '.fail'))) exit
-                call sleep_ms(50_c_int)
-            end do
-        end if
+        do k = 1, 200
+            if (finished(bg_busy) .and. finished(bg_nbusy)) exit
+            call sleep_ms(50_c_int)
+        end do
         if (on_windows()) then
             cmd = '"del /q "'//src_file(1:len(src_file) - 4)//'_bg_*" > nul 2>&1"'
         else
             cmd = 'rm -f "'//src_file(1:len(src_file) - 4)//'_bg_"* 2> /dev/null'
         end if
         call execute_command_line(cmd, exitstat=rc)
+    contains
+        logical function finished(h)
+            character(*), intent(in) :: h
+            finished = .true.
+            if (len(h) > 0) finished = exists(bg_file(h, '.ok')) .or. exists(bg_file(h, '.fail'))
+        end function finished
     end subroutine bg_cleanup
 
     subroutine list(plain)

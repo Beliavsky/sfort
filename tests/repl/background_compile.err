@@ -1,1 +1,1 @@
-usage: .compile [on | off]
+usage: .compile [on | off | wait]

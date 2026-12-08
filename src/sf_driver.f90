@@ -4,8 +4,10 @@ module sf_driver
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
     use sf_parser, only: parse_source
-    use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
-    use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex
+    use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, &
+                           native_probe
+    use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
+                         build_libraries
     use sf_typing, only: type_file
     use sf_emit_fortran, only: emit_fortran, dump_types
     use sf_vm, only: vm_run, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
@@ -115,6 +117,11 @@ contains
                 write (output_unit, '(a)') 'sfort '//SFORT_VERSION
                 call quit(0)
             case ('--check')
+                check_only = .true.
+            case ('--native-probe')
+                ! (The REPL: can the native modules stand in for the
+                ! interpreted procedures? Their libraries are built.)
+                native_probe = .true.
                 check_only = .true.
             case ('--dep', '--deps')
                 want_dep = .true.
@@ -231,6 +238,7 @@ contains
         call register_native(src)
         call compile_program(parse_source(src))
         if (dump) call dump_bytecode()
+        if (native_probe) call build_libraries()
         if (check_only) call quit(0)
         call vm_run(1, .false.)
         call quit(0)

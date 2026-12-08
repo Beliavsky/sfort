@@ -18,7 +18,7 @@ module sf_native
     use sf_bytecode, only: prog, string_t
     implicit none
     private
-    public :: scan_native, native_call, native_verbose
+    public :: scan_native, native_call, native_verbose, build_libraries
     ! (Also used by the Fortran backend's --compile.)
     public :: make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex
 
@@ -217,6 +217,20 @@ contains
         flush (output_unit)
         call f(argv, dims)
     end subroutine native_call
+
+    ! Every native library loaded, built first if not in the cache
+    ! (--native-probe, which builds them for the REPL ahead of its steps).
+    subroutine build_libraries()
+        integer :: lib
+        if (.not. allocated(entries)) then
+            allocate (entries(prog%nnative), handles(prog%nlibs))
+            entries = c_null_funptr
+            handles = c_null_ptr
+        end if
+        do lib = 1, prog%nlibs
+            call load_library(lib)
+        end do
+    end subroutine build_libraries
 
     subroutine load_library(lib)
         integer, intent(in) :: lib

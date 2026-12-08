@@ -1,0 +1,46 @@
+.compile on
+integer :: k
+real(8) :: t
+function f(n) result(s)
+   integer, intent(in) :: n
+   real(8) :: s
+   integer :: i
+   s = 0
+   do i = 1, n
+      s = s + sqrt(real(i, 8))
+   end do
+end function f
+subroutine say(j)
+   integer, intent(in) :: j
+   print *, 'say', j
+end subroutine say
+.compile wait
+.compile
+k = 4
+t = f(k * 1000)
+t
+call say(k)
+.vars
+.clear
+integer :: calls = 0
+function bump() result(n)
+   integer :: n
+   calls = calls + 1
+   n = calls
+end function bump
+.compile wait
+.compile
+k = bump()
+integer :: k
+k = bump()
+k = bump()
+calls
+.clear
+function counter() result(n)
+   integer :: n
+   integer, save :: seen = 0
+   seen = seen + 1
+   n = seen
+end function counter
+.compile wait
+.compile

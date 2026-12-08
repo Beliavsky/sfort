@@ -368,7 +368,11 @@ contains
             call declare_function(kid(m, i), sc)
         end do
         call resolve_access(m, sc, first_fn - 1, default_private)
-        if (native_index(nodes(m)%name) > 0) call check_native_module(m, sc)
+        if (native_index(nodes(m)%name) > 0) then
+            call check_native_module(m, sc)
+        else if (native_probe) then
+            call check_probe_module(m, sc)
+        end if
         cur_scope = sc
         unit_scope = sc
     end subroutine compile_module
@@ -414,6 +418,22 @@ contains
                           syms(id)%name//'" (its library would keep its own copy)')
         end do
     end subroutine check_native_module
+
+    ! --native-probe: a module that is not native may not have variables
+    ! either, since a native procedure using it would see the library's own
+    ! copy of them.
+    module subroutine check_probe_module(m, sc)
+        integer, intent(in) :: m, sc
+        integer :: id
+        do id = 1, nsyms
+            if (syms(id)%scope /= sc) cycle
+            if (syms(id)%is_param .or. syms(id)%is_type .or. syms(id)%proc > 0 .or. syms(id)%gen > 0) cycle
+            if (syms(id)%slot == 0 .and. syms(id)%arr == 0) cycle
+            if (syms(id)%name(1:1) == '$') cycle
+            call error_at(m, 'module "'//nodes(m)%name//'" has variables, such as "'//syms(id)%name// &
+                          '", so the procedures are not built natively')
+        end do
+    end subroutine check_probe_module
 
     ! The libraries' sources, once every procedure has its wrapper.
     module subroutine finish_native()
@@ -554,6 +574,10 @@ contains
         integer :: i, n, pc, msg
         name = procs(pid)%name
         why = native_unsupported(pid)
+        if (native_probe) then
+            if (len(why) == 0 .and. has_saved(procs(pid)%node)) why = 'it has SAVE variables'
+            if (len(why) > 0) call error('procedure "'//name//'" is not built natively: '//why)
+        end if
         if (len(why) > 0) then
             msg = new_string('native procedure "'//name//'" cannot be called from sfort: '//why// &
                              ' (not supported yet)')
@@ -594,6 +618,29 @@ contains
         pc = emit(OP_NATIVE, 0, prog%nnative, 0, 0, 0, at_line, at_col)
         native_mods(lib)%wrappers = native_mods(lib)%wrappers//native_wrapper(pid)
     end subroutine gen_native
+
+    ! Whether procedure f (or one inside it) declares a SAVE variable, by the
+    ! attribute or an initial value.
+    recursive logical function has_saved(f) result(yes)
+        integer, intent(in) :: f
+        integer :: j, k, d
+        yes = .false.
+        if (f == 0) return
+        do j = 1, nkids(f)
+            d = kid(f, j)
+            select case (nodes(d)%kind)
+            case (N_DECL)
+                if (iand(int(nodes(d)%ival), DECL_PARAMETER) /= 0) cycle
+                if (iand(int(nodes(d)%ival), DECL_SAVE) /= 0) yes = .true.
+                do k = 1, nkids(d)
+                    if (nodes(kid(d, k))%kind == N_ENTITY .and. nodes(kid(d, k))%a /= 0) yes = .true.
+                end do
+            case (N_CONTAINS, N_FUNCTION)
+                yes = has_saved(d)
+            end select
+            if (yes) return
+        end do
+    end function has_saved
 
     ! The wrapper of procedure pid: a BIND(C) subroutine taking the addresses
     ! of sfort's storage of the arguments and result (8-byte INTEGER, REAL and

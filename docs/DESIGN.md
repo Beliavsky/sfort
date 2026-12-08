@@ -1318,7 +1318,20 @@ the REPL's input. One build runs at a time: while one runs, the next
 prompt or `.run` starts the newest buffer's once it ends. `.run` and
 `.time` wait (sleeping through `sf_sleep_ms` in `sf_dl.c`) for the marker
 of the current buffer and run the executable when the build succeeded and
-the values kept are those of the buffer (`needs_run` false). For `.time`, the child reads the
+the values kept are those of the buffer (`needs_run` false). The
+procedures of the buffer are also probed as a native module: a variant of
+the program puts them, after the USE lines and IMPLICIT NONE (so that a use
+of a program variable is an error to gfortran, not a new variable), in
+`module repl_native` marked `!$sfort native`, which the program uses; a
+background `sfort --native-probe` compiles it with `native_probe` set
+(an interface native calls do not take, SAVE variables in a procedure, or
+variables in any module are errors) and builds the library into the cache.
+Its marker is keyed by the hash of the modules, USE lines and procedures,
+so changing statements does not rebuild it. Once it is there, every step
+and query compiles the variant, whose library the child finds in the
+cache. SFORT_NATIVE_FLAGS is set in the REPL's environment (with bounds
+checking) unless given, since the flags are part of the libraries' names.
+For `.time`, the child reads the
 clock before compiling, before running and at the end (in the exit hook, so
 STOP is timed too) and writes the two times to a file for the REPL; later runs
 of `.time n` discard their standard output.

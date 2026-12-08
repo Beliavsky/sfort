@@ -190,8 +190,41 @@ compile 0.001318 s, run 5.620636 s
 compiled run 0.207206 s (wall clock, process start included)
 ```
 
-Only runs of the whole program use it: a line entered runs in the
-interpreter as always, on the values kept. `.run` uses the compiled program
+The procedures entered are built too, as a native module (see Native
+modules), so that every line calling them runs them at compiled speed,
+while the values stay in the session:
+
+```text
+> .compile on
+> real(8) :: t
+> function f(n) result(s)
+...    integer, intent(in) :: n
+...    real(8) :: s
+...    integer :: i
+...    s = 0
+...    do i = 1, n
+...       s = s + sqrt(real(i, 8))
+...    end do
+... end function f
+> .time t = f(20000000)
+compile 0.002381 s, run 15.748771 s
+> .time t = f(20000000)
+compile 0.001685 s, run 0.046080 s
+```
+
+The first `.time` ran before the build was ready, so `f` was interpreted;
+lines entered meanwhile always run, interpreted. Procedures stay
+interpreted when they cannot be native without changing what they do: when
+one takes arguments native calls do not (CHARACTER, derived types,
+ALLOCATABLE, POINTER, procedures), has SAVE variables (which the session
+would not keep), uses a variable of the program, or when a module has
+variables; and always with `--implicit-typing`. `.compile` tells which, and
+why; `.compile wait` waits for the builds (for scripts). Native code is
+built with bounds checking (`-O2 -fcheck=bounds`, unless SFORT_NATIVE_FLAGS
+is set).
+
+The rest of each line runs in the interpreter as always, on the values
+kept. `.run` uses the compiled program
 when the values kept are those the buffer gives (not just after an edit,
 when it interprets the buffer to bring them up to date), and the session
 keeps its values: running the buffer from the start ends where the session

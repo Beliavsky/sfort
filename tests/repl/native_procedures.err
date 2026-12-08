@@ -1,0 +1,1 @@
+error: undeclared variable "k" (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing) 

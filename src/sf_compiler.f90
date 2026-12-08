@@ -34,11 +34,19 @@ module sf_compiler
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module
+    public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, native_probe
 
     ! Implicit typing is off unless --implicit-typing is given: every scope
     ! starts as if it said IMPLICIT NONE.
     logical :: implicit_typing = .false.
+
+    ! --native-probe (the REPL's background builds): whether the program's
+    ! native modules can stand in for interpreted code with nothing lost; a
+    ! procedure sfort cannot call natively, one with SAVE variables (which
+    ! the library, outside the REPL's kept values, would hold) and a module
+    ! with variables (of which the library would have its own copy) are
+    ! errors rather than run-time ones.
+    logical :: native_probe = .false.
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9
@@ -698,6 +706,10 @@ module sf_compiler
         module subroutine check_native_module(m, sc)
             integer, intent(in) :: m, sc
         end subroutine check_native_module
+
+        module subroutine check_probe_module(m, sc)
+            integer, intent(in) :: m, sc
+        end subroutine check_probe_module
 
         module subroutine finish_native()
         end subroutine finish_native

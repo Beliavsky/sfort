@@ -1,0 +1,14 @@
+the compiled program is ready: .run runs it
+the procedures run compiled (as a native module)
+168686.22409149812
+ say           4
+k = 4
+t = 168686.22409149812
+the compiled program is ready: .run runs it
+the procedures are interpreted:
+  error: gfortran cannot compile them as a module:
+  Error: Symbol 'calls' at (1) has no IMPLICIT type
+2
+the compiled program is ready: .run runs it
+the procedures are interpreted:
+  error: procedure "counter" is not built natively: it has SAVE variables
