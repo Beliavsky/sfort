@@ -4,6 +4,8 @@
 ! always stored in a local before being written into another node.
 module sf_parser
     use sf_base, only: die, EXIT_SOURCE_ERROR, i8
+    use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
+    use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
     use sf_lexer
     use sf_ast
     implicit none
@@ -12,6 +14,8 @@ module sf_parser
 
     type(token_list_t) :: tl
     integer :: p
+    ! (-std: in the values of a DATA statement, where BOZ constants are F77.)
+    logical :: in_data_values = .false.
     ! Depth of (/ ... /) constructors, where "/)" ends the constructor rather
     ! than continuing a division.
     integer :: slash_depth = 0
@@ -1030,15 +1034,19 @@ contains
             if (tk(0) /= T_NAME) call error_here('expected FUNCTION or SUBROUTINE'//found())
             select case (tx(0))
             case ('pure')
+                call std_require(1995, 'PURE', cur_line(), cur_col())
                 flags = ior(flags, FN_PURE)
                 p = p + 1
             case ('simple')
+                call std_require(2023, 'SIMPLE', cur_line(), cur_col())
                 flags = ior(flags, FN_PURE + FN_SIMPLE)
                 p = p + 1
             case ('elemental')
+                call std_require(1995, 'ELEMENTAL', cur_line(), cur_col())
                 flags = ior(flags, FN_ELEMENTAL)
                 p = p + 1
             case ('impure')
+                call std_require(2008, 'IMPURE', cur_line(), cur_col())
                 impure = .true.
                 flags = ior(flags, FN_IMPURE)
                 p = p + 1
@@ -1049,6 +1057,7 @@ contains
                 p = p + 1
             case ('module')
                 ! A separate module procedure, for a submodule.
+                call std_require(2008, 'separate module procedures', cur_line(), cur_col())
                 flags = ior(flags, FN_MODULE)
                 p = p + 1
             case ('subroutine')
@@ -1257,6 +1266,65 @@ contains
         p = p + 1
     end function expect_name
 
+    ! -std: the standard of statement kw (the word after it at 1).
+    subroutine std_statement(kw)
+        character(*), intent(in) :: kw
+        integer :: l, c
+        l = cur_line()
+        c = cur_col()
+        select case (kw)
+        case ('forall'); call std_require(1995, 'FORALL', l, c)
+        case ('class'); call std_require(2003, 'CLASS', l, c)
+        case ('procedure')
+            if (is_op(1, '(')) call std_require(2003, 'a PROCEDURE declaration', l, c)
+        case ('typeof', 'classof'); call std_require(2023, 'TYPEOF and CLASSOF', l, c)
+        case ('select')
+            if (is_word(1, 'type')) call std_require(2003, 'SELECT TYPE', l, c)
+            if (is_word(1, 'rank')) call std_require(2018, 'SELECT RANK', l, c)
+        case ('selecttype'); call std_require(2003, 'SELECT TYPE', l, c)
+        case ('selectrank'); call std_require(2018, 'SELECT RANK', l, c)
+        case ('do')
+            if (is_word(1, 'concurrent')) call std_require(2008, 'DO CONCURRENT', l, c)
+        case ('block')
+            if (tk(1) == T_EOS) call std_require(2008, 'the BLOCK construct', l, c)
+        case ('associate'); call std_require(2003, 'ASSOCIATE', l, c)
+        case ('critical'); call std_require(2008, 'CRITICAL', l, c)
+        case ('sync', 'syncall', 'syncimages', 'syncmemory'); call std_require(2008, 'SYNC statements', l, c)
+        case ('lock', 'unlock'); call std_require(2008, 'LOCK and UNLOCK', l, c)
+        case ('event'); call std_require(2018, 'EVENT POST and EVENT WAIT', l, c)
+        case ('enum'); call std_require(2003, 'ENUM, BIND(C)', l, c)
+        case ('enumeration'); call std_require(2023, 'enumeration types', l, c)
+        case ('error', 'errorstop'); call std_require(2008, 'ERROR STOP', l, c)
+        case ('flush'); call std_require(2003, 'FLUSH', l, c)
+        case ('wait'); call std_require(2003, 'WAIT', l, c)
+        case ('import'); call std_require(2003, 'IMPORT', l, c)
+        case ('abstract'); call std_require(2003, 'ABSTRACT INTERFACE', l, c)
+        case ('value', 'volatile', 'protected', 'asynchronous', 'bind')
+            call std_require(2003, 'the '//upper_kw(kw)//' statement', l, c)
+        case ('contiguous'); call std_require(2008, 'the CONTIGUOUS statement', l, c)
+        case ('doublecomplex'); call std_extension('DOUBLE COMPLEX', l, c)
+        case ('double')
+            if (is_word(1, 'complex')) call std_extension('DOUBLE COMPLEX', l, c)
+        end select
+    end subroutine std_statement
+
+    ! -std: the standard of I/O specifier name.
+    subroutine std_io_spec(name)
+        character(*), intent(in) :: name
+        integer :: l, c
+        if (std_level == 0) return
+        l = cur_line()
+        c = cur_col()
+        select case (name)
+        case ('iomsg', 'decimal', 'round', 'sign', 'encoding', 'asynchronous', 'id', 'pending', 'pos', 'stream')
+            call std_require(2003, upper_kw(name)//'=', l, c)
+        case ('newunit')
+            call std_require(2008, 'NEWUNIT=', l, c)
+        case ('leading_zero')
+            call std_require(2023, 'LEADING_ZERO=', l, c)
+        end select
+    end subroutine std_io_spec
+
     ! IMPLICIT type (letters) [, type (letters)] ..., after "implicit":
     ! INTEGER, REAL, DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL, with
     ! a kind ((k), (kind=k) or *n), and CHARACTER.
@@ -1350,6 +1418,7 @@ contains
         integer, intent(in) :: base
         integer :: n
         character(16) :: buf
+        call std_extension('the "*n" form of a type, as in REAL*8,', cur_line(), cur_col())
         p = p + 1
         if (tk(0) /= T_INT) call error_here('expected a size after "*", as in REAL*8'//found())
         k = new_node(N_INT, cur_line(), cur_col())
@@ -1853,6 +1922,7 @@ contains
             end if
         end if
         kw = tx(0)
+        if (std_level > 0) call std_statement(kw)
         select case (kw)
         case ('implicit')
             p = p + 1
@@ -1866,6 +1936,7 @@ contains
             ! list, or with an empty one, it is IMPLICIT NONE (TYPE).
             nodes(s)%ival = IMPLICIT_NONE_TYPE
             if (is_op(0, '(')) then
+                call std_require(2018, 'IMPLICIT NONE with a list', cur_line(), cur_col())
                 p = p + 1
                 if (.not. is_op(0, ')')) then
                     nodes(s)%ival = 0
@@ -1987,6 +2058,23 @@ contains
                 end if
             end if
             call parse_args(s)
+            ! (-std: SOURCE= F2003, MOLD= F2008, and a type-spec F2003.)
+            if (std_level > 0) then
+                if (nodes(s)%name /= '' .or. nodes(s)%op /= 0) &
+                    call std_require(2003, 'a type in ALLOCATE', line, col)
+                block
+                    integer :: q
+                    do q = 1, nkids(s)
+                        if (nodes(kid(s, q))%kind /= N_KWARG) cycle
+                        select case (nodes(kid(s, q))%name)
+                        case ('source', 'errmsg')
+                            call std_require(2003, upper_kw(nodes(kid(s, q))%name)//'= in '//upper_kw(kw), line, col)
+                        case ('mold')
+                            call std_require(2008, 'MOLD= in ALLOCATE', line, col)
+                        end select
+                    end do
+                end block
+            end if
             call expect_eos()
         case ('module')
             call error_here('a module cannot be inside a program or procedure')
@@ -2250,6 +2338,7 @@ contains
         l = cur_line(); c = cur_col()
         if (is_op(0, '@')) then
             ! A multiple subscript (F2023): @v, or @lo:hi:stride.
+            call std_require(2023, 'a multiple subscript, @v,', l, c)
             p = p + 1
             lo = parse_subscript()
             e = new_node(N_MULTI, l, c)
@@ -2290,6 +2379,7 @@ contains
         sh = new_node(N_SHAPE, cur_line(), cur_col())
         call expect_op('(')
         if (is_op(0, '..')) then
+            call std_require(2018, 'assumed rank, x(..),', cur_line(), cur_col())
             ! Assumed rank, x(..): no dimensions, ival = 1.
             p = p + 1
             call expect_op(')')
@@ -2624,6 +2714,7 @@ contains
                 p = p + 1
             end do
             call expect_op('/')
+            in_data_values = .true.
             do
                 if ((tk(0) == T_INT .or. tk(0) == T_NAME) .and. is_op(1, '*')) then
                     v = new_node(N_KWARG, cur_line(), cur_col())
@@ -2639,6 +2730,7 @@ contains
                 if (.not. is_op(0, ',')) exit
                 p = p + 1
             end do
+            in_data_values = .false.
             call expect_op('/')
             call add_kid(s, set)
             if (tk(0) == T_EOS) exit
@@ -3070,6 +3162,18 @@ contains
         do while (is_op(0, ','))
             p = p + 1
             attr = expect_name('an attribute')
+            if (std_level > 0) then
+                select case (attr)
+                case ('value', 'volatile', 'protected', 'asynchronous', 'bind')
+                    call std_require(2003, 'the '//upper_kw(attr)//' attribute', cur_line(), cur_col())
+                case ('contiguous', 'codimension')
+                    call std_require(2008, 'the '//upper_kw(attr)//' attribute', cur_line(), cur_col())
+                case ('rank')
+                    call std_require(2023, 'the RANK attribute', cur_line(), cur_col())
+                case ('kind', 'len')
+                    call std_require(2003, 'type parameters (KIND and LEN)', cur_line(), cur_col())
+                end select
+            end if
             select case (attr)
             case ('parameter')
                 attrs = ior(attrs, DECL_PARAMETER)
@@ -3286,6 +3390,7 @@ contains
                 p = p + 1
             else if (is_op(0, ':')) then
                 flags = DECL_LEN_COLON
+                call std_require(2003, 'a deferred length, len=:,', cur_line(), cur_col())
                 p = p + 1
             else
                 len_expr = parse_expr()
@@ -3611,6 +3716,8 @@ contains
             call error_here('only an IF construct (IF (...) THEN) can have a construct name')
         if (tk(0) == T_INT) then
             ! Arithmetic IF: IF (e) negative, zero, positive.
+            call std_deleted(2018, 'the arithmetic IF', line, col)
+            call std_obsolescent(1990, 'the arithmetic IF', line, col)
             s = new_node(N_ARITH_IF, line, col)
             nodes(s)%a = cond
             do arm = 1, 3
@@ -3802,6 +3909,11 @@ contains
         do while (tk(0) == T_NAME .and. is_op(1, '('))
             if (loc == 0) loc = new_node(N_LOCALITY, cur_line(), cur_col())
             word = tx(0)
+            if (word == 'reduce') then
+                call std_require(2023, 'the REDUCE locality', cur_line(), cur_col())
+            else
+                call std_require(2018, 'locality specifiers (LOCAL, SHARED, DEFAULT(NONE))', cur_line(), cur_col())
+            end if
             p = p + 2
             op = 0
             select case (word)
@@ -3987,6 +4099,7 @@ contains
         npos = 0
         do
             if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                call std_io_spec(tx(0))
                 select case (tx(0))
                 case ('unit')
                     p = p + 2
@@ -4077,6 +4190,7 @@ contains
         have_fmt = .false.
         do
             if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                call std_io_spec(tx(0))
                 select case (tx(0))
                 case ('unit')
                     p = p + 2
@@ -4173,6 +4287,7 @@ contains
         npos = 0
         do
             if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                call std_io_spec(tx(0))
                 p = p + 2
                 call add_spec(tx(-2))
             else
@@ -4220,6 +4335,7 @@ contains
         end if
         ! [, QUIET = logical] (F2018)
         if (is_op(0, ',')) then
+            call std_require(2018, 'QUIET=', cur_line(), cur_col())
             p = p + 1
             if (expect_name('QUIET=') /= 'quiet') call error_here('expected QUIET= after the STOP code')
             call expect_op('=')
@@ -4463,6 +4579,7 @@ contains
             nodes(e)%name = tx(0)
             p = p + 1
         case (T_BOZ)
+            if (.not. in_data_values) call std_require(2003, 'a BOZ constant outside DATA', l, c)
             e = new_node(N_BOZ, l, c)
             nodes(e)%name = tx(0)
             p = p + 1
@@ -4575,6 +4692,7 @@ contains
                     end select
                 end if
             else if (is_op(0, '[')) then
+                call std_require(2003, 'an array constructor in [ ]', l, c)
                 p = p + 1
                 e = parse_constructor(l, c, ']')
             else
@@ -4611,6 +4729,7 @@ contains
     recursive integer function parse_conditional(cond, l, c) result(e)
         integer, intent(in) :: cond, l, c
         integer :: x
+        call std_require(2023, 'a conditional expression', l, c)
         e = new_node(N_COND, l, c)
         call add_kid(e, cond)
         do
@@ -4727,6 +4846,8 @@ contains
         do while (is_op(0, ','))
             p = p + 1
             attr = expect_name('a type attribute')
+            if (attr == 'extends' .or. attr == 'abstract' .or. attr == 'bind') &
+                call std_require(2003, 'the '//upper_kw(attr)//' attribute of a type', cur_line(), cur_col())
             select case (attr)
             case ('public'); nodes(s)%ival = 2
             case ('private'); nodes(s)%ival = 1

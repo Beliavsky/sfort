@@ -1223,6 +1223,7 @@ contains
             end if
             if (nodes(d)%op == BASE_DERIVED) call resolve_pdt_decl(d)
             is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
+            if (is_alloc) call std_require(2003, 'an ALLOCATABLE component', nodes(d)%line, nodes(d)%col)
             is_ptr = iand(attrs, DECL_POINTER) /= 0
             enum_ty = 0
             if (nodes(d)%op == BASE_DERIVED) enum_ty = enum_decl_type(nodes(d)%name)

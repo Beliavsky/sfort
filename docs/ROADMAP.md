@@ -109,6 +109,10 @@ To do:
   statement functions, fixed source form. Next: COMMON and BLOCK DATA,
   then EQUIVALENCE, ENTRY, ASSIGN, Hollerith constants; --dep finding the
   files of external procedures.
+- `-std=` conformance checks (stage 1: statements, attributes, intrinsics,
+  formats, constructors). Next: ISO_FORTRAN_ENV names by standard,
+  internal procedures as actual arguments, finer rules, obsolescent
+  features (statement functions, fixed form, computed GO TO).
 - The backend writes old code in modern form: implicitly typed names
   declared under IMPLICIT NONE, arithmetic IF as an IF construct.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and

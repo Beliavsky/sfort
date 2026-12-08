@@ -589,6 +589,7 @@ contains
                 call parse_format(nodes(fn)%name, fmt, msg, at)
                 if (len(msg) > 0) &
                     call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+                call std_format(nodes(fn)%name, nodes(fn)%line, nodes(fn)%col)
                 fid = new_format(fmt)
             else
                 if (rank_of(fn) > 0) call error_at(fn, 'a format must be a CHARACTER scalar')
@@ -711,6 +712,7 @@ contains
                 call parse_format(nodes(fn)%name, fmt, msg, at)
                 if (len(msg) > 0) &
                     call die(nodes(fn)%line, nodes(fn)%col + at, 'invalid format: '//msg, EXIT_SOURCE_ERROR)
+                call std_format(nodes(fn)%name, nodes(fn)%line, nodes(fn)%col)
                 fid = new_format(fmt)
             else
                 if (rank_of(fn) > 0) call error_at(fn, 'a format must be a CHARACTER scalar')

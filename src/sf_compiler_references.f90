@@ -438,6 +438,15 @@ contains
         integer, intent(in) :: n
         integer :: i, k, r, comp
         if (n == 0) return
+        ! (-std: an intrinsic procedure of a later standard.)
+        if (std_level > 0) then
+            if (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_CALL_STMT) then
+                if (len(nodes(n)%name) > 0) then
+                    if (nodes(n)%name(1:1) /= '$' .and. lookup(nodes(n)%name) == 0) &
+                        call std_intrinsic(nodes(n)%name, nodes(n)%line, nodes(n)%col)
+                end if
+            end if
+        end if
         call stmt_function_expand(n)
         call ieee_resolve(n)
         ! Coarrays, run on one image: coindexed objects as the objects, and

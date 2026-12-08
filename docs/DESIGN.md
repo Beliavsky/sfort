@@ -393,6 +393,24 @@ elemental function, so any variable, element or array can receive it.
 
 `sfort --dump` writes the bytecode to standard error, for work on sfort.
 
+## Standard conformance
+
+`sf_std` holds the standard chosen (`std_level`, its year; 0 without
+`-std`) and the checks: `std_require(year, what)` (an error when the year
+is later), `std_extension`, `std_deleted` (errors) and `std_obsolescent` (a
+warning). Each returns at once when `std_level` is 0, so without `-std`
+nothing changes. The parser calls them where it recognises a statement
+(`std_statement`, by keyword), an attribute, an I/O specifier, a procedure
+prefix or a form of expression; `canon_tree` checks every call of an
+intrinsic procedure against `intrinsic_year`; the compiler checks intrinsic
+modules, ALLOCATABLE dummies and components, implied-shape arrays,
+structure constructors (in `match_args`) and constant formats
+(`std_format`). The driver records the first line longer than the standard
+allows and reports it after compiling, so an earlier error comes first.
+`tools/std_compare.py` runs `gfortran -std=X -fsyntax-only` and
+`sfort -std=X --check` over the test programs and lists where they
+disagree.
+
 ## FORTRAN 77 forms
 
 Fixed source form is turned into free form by `sf_fixed` before the lexer,

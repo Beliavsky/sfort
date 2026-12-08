@@ -848,6 +848,7 @@ contains
         end do
         if (nodes(u)%op == 1 .or. (msc == 0 .and. (mname == 'iso_fortran_env' .or. mname == 'ieee_arithmetic' .or. &
                                                     mname == 'iso_c_binding'))) then
+            if (std_level > 0) call std_require(2003, 'intrinsic module '//upper(mname), nodes(u)%line, nodes(u)%col)
             select case (mname)
             case ('iso_fortran_env')
                 msc = intrinsic_env()

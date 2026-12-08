@@ -4,6 +4,7 @@ module sf_driver
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
     use sf_parser, only: parse_source
+    use sf_std, only: std_set, std_level, std_name
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, &
                            native_probe
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
@@ -48,6 +49,8 @@ module sf_driver
     ! (-ffixed-line-length-n, 0 for none); whether the file being read is in
     ! fixed form (INCLUDE files take the form of the file including them).
     integer :: form_mode = 0, fixed_len = 72
+    ! -std: the first line longer than the standard allows (0 for none).
+    integer :: long_line = 0
     logical :: fixed_now = .false.
 
     ! --dep: the files of the modules the program uses are found (in the
@@ -216,6 +219,17 @@ contains
                 end block
                 i = i + 1
             case default
+                if (len(arg) > 5) then
+                    if (arg(1:5) == '-std=' .or. (len(arg) > 6 .and. arg(1:min(6, len(arg))) == '--std=')) then
+                        if (.not. std_set(arg(index(arg, '=') + 1:))) then
+                            write (error_unit, '(a)') 'sfort: unknown standard in '//arg//'; use f90, f95, f2003, '// &
+                                'f2008, f2018, f2023 or legacy'
+                            call quit(EXIT_SOURCE_ERROR)
+                        end if
+                        deallocate (arg)
+                        cycle
+                    end if
+                end if
                 if (len(arg) > 20) then
                     if (arg(1:20) == '-ffixed-line-length-') then
                         block
@@ -265,6 +279,7 @@ contains
         end if
         call register_native(src)
         call compile_program(parse_source(src))
+        call report_long_line()
         if (dump) call dump_bytecode()
         if (native_probe) call build_libraries()
         if (check_only) call quit(0)
@@ -281,6 +296,7 @@ contains
         character(:), allocatable :: text, summary
         call register_native(src)
         call compile_program(parse_source(src))
+        call report_long_line()
         root = parse_source(src)
         typing_implicit = implicit_typing
         call type_file(root)
@@ -415,6 +431,8 @@ contains
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
+        write (output_unit, '(a)') '  -std=f2008         check the program against a standard (f90, f95, f2003, f2008, f2018,'
+        write (output_unit, '(a)') '                     f2023): later features and extensions are errors (legacy: no checks)'
         write (output_unit, '(a)') '  -ffixed-form, -ffree-form  the source form of every file (by default, fixed for'
         write (output_unit, '(a)') '                     .f, .for, .ftn, .f77 and .fpp); -ffixed-line-length-n (72, or none)'
         write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files, and with --dep modules, in dir too'
@@ -1286,6 +1304,23 @@ contains
         end select
     end function preprocessed
 
+    ! -std: a line of n characters in free form, at most 132 (10000 from
+    ! Fortran 2023). The first one too long is reported once the program
+    ! is compiled, so that an error before it comes first.
+    subroutine check_line_length(n, line)
+        integer, intent(in) :: n, line
+        if (long_line > 0) return
+        if (n > merge(10000, 132, std_level >= 2023)) long_line = line
+    end subroutine check_line_length
+
+    subroutine report_long_line()
+        integer :: limit
+        if (long_line == 0) return
+        limit = merge(10000, 132, std_level >= 2023)
+        call die(long_line, limit + 1, 'a line longer than '//int_str(int(limit, i8))//' characters is not '// &
+                 'allowed by '//std_name(std_level), EXIT_SOURCE_ERROR)
+    end subroutine report_long_line
+
     ! Whether file path is in fixed form: by -ffixed-form or -ffree-form, or
     ! by its suffix, as gfortran tells.
     logical function fixed_form(path)
@@ -1361,6 +1396,7 @@ contains
             if (j == 0) j = len(text) - i + 2
             j = i + j - 1
             local = local + 1
+            if (std_level > 0 .and. .not. fixed_now) call check_line_length(j - i, line)
             if (mode == 2 .and. j > i) then
                 k = verify(text(i:j - 1), ' '//achar(9))
                 if (k > 0) then
@@ -1419,6 +1455,7 @@ contains
             if (j == 0) j = len(text) - i + 2
             j = i + j - 1
             local = local + 1
+            if (std_level > 0 .and. .not. fixed_now) call check_line_length(j - i, line)
             call cpp_line(text(i:j - 1), line, local, path, out, inc)
             kind = 0
             if (len(inc) > 0) then

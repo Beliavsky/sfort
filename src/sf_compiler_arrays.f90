@@ -85,6 +85,13 @@ contains
                 actual(pos) = arg
             end if
         end do
+        ! (-std: keywords in a structure constructor, and components left
+        ! out, are Fortran 2003.)
+        if (present(constructor) .and. std_level > 0) then
+            if (pos < 0) call std_require(2003, 'a structure constructor with keywords', nodes(n)%line, nodes(n)%col)
+            if (any(actual == 0)) call std_require(2003, 'a structure constructor that leaves out components', &
+                                                   nodes(n)%line, nodes(n)%col)
+        end if
     end subroutine match_args
 
     ! Arguments of an array intrinsic, in the order of its dummy arguments.

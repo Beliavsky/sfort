@@ -44,6 +44,7 @@ sfort --fpm report                   # run its executable "report"
 sfort --test                         # run its test programs (--test NAME for one; --example too)
 sfort -cpp -DDEBUG program.f90       # preprocess (#if, #define, ...); .F90 files always are
 sfort old.f                          # fixed source form, by the suffix (or -ffixed-form)
+sfort -std=f2008 --check prog.f90    # check against a standard (f90 ... f2023)
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
@@ -393,6 +394,19 @@ Limits:
   pointers (`c_ptr`, `c_loc`, `c_f_pointer`, ...) or calling C functions.
 - LOGICAL of kinds 1, 2, 4 and 8, with literals such as `.true._1`; an
   operation on two kinds gives the larger, as in gfortran.
+- Standard conformance: `-std=f90`, `f95`, `f2003`, `f2008`, `f2018` or
+  `f2023` makes a feature of a later standard an error ("DO CONCURRENT is
+  Fortran 2008, not allowed with -std=f2003"), as it makes extensions
+  (REAL*8, DOUBLE COMPLEX) and features deleted by then (the arithmetic IF
+  from Fortran 2018), and obsolescent ones warnings; lines longer than 132
+  characters (10000 from Fortran 2023) are errors too. The checks cover
+  statements and constructs, attributes, intrinsic procedures and modules,
+  I/O specifiers, edit descriptors in constant formats, array constructors in
+  [ ], deferred length, assumed rank, conditional expressions, ALLOCATABLE
+  dummies and components, structure constructors with keywords, and more;
+  not yet every rule of each standard. Without `-std` (or with
+  `-std=legacy`) nothing is checked. `tools/std_compare.py` compares the
+  verdicts with `gfortran -std=...` over the test programs.
 - Fixed source form (FORTRAN 77): files named `.f`, `.for`, `.ftn`, `.f77`
   or `.fpp` (`.F` and the like are preprocessed first), or any file with
   `-ffixed-form`; `-ffixed-line-length-n` (72 by default, or `none`). Comment

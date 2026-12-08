@@ -165,7 +165,11 @@ contains
             call locate(e)
             name = nodes(e)%name
             ! A function's arguments and result were declared with its signature.
-            if (is_dummy_or_result(name)) cycle
+            if (is_dummy_or_result(name)) then
+                if (is_alloc) call std_require(2003, 'an ALLOCATABLE dummy argument or function result', &
+                                               nodes(e)%line, nodes(e)%col)
+                cycle
+            end if
             if (external_type_decl(s, e, ty)) cycle
             if (iand(int(nodes(s)%ival), DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                 call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
@@ -475,6 +479,7 @@ contains
         else if (ndeferred > 0) then
             call error('array "'//name//'" with a deferred shape (:) must be ALLOCATABLE')
         else if (nimplied > 0) then
+            call std_require(2008, 'an implied-shape array', at_line, at_col)
             if (.not. is_param) call error('implied-shape array "'//name//'" must be a PARAMETER')
             if (nimplied /= r) call error('every bound of implied-shape array "'//name//'" must be "*"')
         else if (.not. static_decl) then
