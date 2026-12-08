@@ -14,6 +14,7 @@ module sf_driver
     use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
     use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file
+    use sf_fpm, only: toml_entry_t, toml_read, toml_get, toml_count, toml_keys, toml_has_table, ARRAY_SEP
     implicit none
     private
     public :: run_command_line, SFORT_VERSION
@@ -57,6 +58,16 @@ module sf_driver
     end type dep_file_t
     type(dep_file_t), allocatable :: dfiles(:)
     integer :: ndfiles = 0
+
+    ! Where --dep looks for modules, if not the program's directory and the
+    ! -I ones (--fpm sets them): each directory and its search group.
+    type(string_t), allocatable :: dep_dirs(:)
+    integer, allocatable :: dep_groups(:)
+
+    ! --fpm: the program of an fpm package (an executable, or with --test or
+    ! --example one of those), with what fpm.toml says.
+    logical :: want_fpm = .false.
+    character(8) :: fpm_kind = 'exe'
     integer(i8) :: clock_rate = 1, clock_start = 0, clock_compiled = 0
 
 contains
@@ -107,6 +118,14 @@ contains
             case ('--deps-list')
                 want_dep = .true.
                 deps_list = .true.
+            case ('--fpm')
+                want_fpm = .true.
+            case ('--test')
+                want_fpm = .true.
+                fpm_kind = 'test'
+            case ('--example')
+                want_fpm = .true.
+                fpm_kind = 'example'
             case ('--dump')
                 dump = .true.
             case ('--no-native')
@@ -192,6 +211,7 @@ contains
             end select
             deallocate (arg)
         end do
+        if (want_fpm) call fpm_setup(paths)
         if (size(paths) == 0) then
             ! No source file: the interactive REPL.
             call repl_main(implicit_typing, nologo, prompt)
@@ -359,6 +379,9 @@ contains
         write (output_unit, '(a)') '  --dep              read the files of the modules the program uses (found in its directory,'
         write (output_unit, '(a)') '                     then the -I directories) before it, in the order they need'
         write (output_unit, '(a)') '  --deps-list        with --dep, write the files in that order (an @list) instead of running'
+        write (output_unit, '(a)') '  --fpm [name]       run a program of the fpm package in the current directory (the'
+        write (output_unit, '(a)') '                     executable name, or the only one), its modules found as --dep finds them'
+        write (output_unit, '(a)') '  --test [name]      run a test of the package (all of them without a name); --example too'
         write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
         write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
         write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2)'
@@ -450,24 +473,26 @@ contains
         do k = 1, size(paths)
             call add_dep_file(paths(k)%s, 0)
         end do
-        ! (The directory of the first file, as written; then the -I ones.)
-        d = paths(1)%s
-        do k = len(d), 1, -1
-            if (d(k:k) == '/' .or. d(k:k) == '\') exit
-        end do
-        d = d(1:k)
-        dirs = [string_t(d)]
-        do k = 1, size(inc_dirs)
-            d = inc_dirs(k)%s
-            if (len(d) > 0) then
-                if (d(len(d):len(d)) /= '/' .and. d(len(d):len(d)) /= '\') d = d//sep()
-            end if
+        if (.not. allocated(dep_dirs)) then
+            ! (The directory of the first file, as written; then the -I ones,
+            ! each its own search group.)
+            d = paths(1)%s
+            do k = len(d), 1, -1
+                if (d(k:k) == '/' .or. d(k:k) == '\') exit
+            end do
+            dep_dirs = [string_t(d(1:k))]
+            do k = 1, size(inc_dirs)
+                dep_dirs = [dep_dirs, string_t(inc_dirs(k)%s)]
+            end do
+            dep_groups = [(k, k = 1, size(dep_dirs))]
+        end if
+        allocate (dirs(0))
+        do k = 1, size(dep_dirs)
+            d = with_sep(dep_dirs(k)%s)
             dirs = [dirs, string_t(d)]
-        end do
-        do g = 1, size(dirs)
-            call list_sources(dirs(g)%s, names)
+            call list_sources(d, names)
             do j = 1, size(names)
-                if (dep_index(dirs(g)%s//names(j)%s) == 0) call add_dep_file(dirs(g)%s//names(j)%s, g)
+                if (dep_index(d//names(j)%s) == 0) call add_dep_file(d//names(j)%s, dep_groups(k))
             end do
         end do
         do k = 1, ndfiles
@@ -518,7 +543,7 @@ contains
                 h = 0
                 return
             end if
-            do g = 0, size(dirs)
+            do g = 0, maxval([0, dep_groups])
                 h = 0
                 do c = 1, ndfiles
                     if (dfiles(c)%group /= g .or. dfiles(c)%program .and. g > 0) cycle
@@ -557,6 +582,358 @@ contains
             end do
         end function where_searched
     end subroutine resolve_deps
+
+    ! d, ending with a separator unless empty.
+    function with_sep(d) result(r)
+        character(*), intent(in) :: d
+        character(:), allocatable :: r
+        r = d
+        if (len(r) == 0) return
+        if (r(len(r):len(r)) /= '/' .and. r(len(r):len(r)) /= '\') r = r//sep()
+    end function with_sep
+
+    ! The files (or with dirs, the subdirectories) in directory d ('' the
+    ! current one).
+    subroutine list_dir(d, names, dirs)
+        character(*), intent(in) :: d
+        type(string_t), allocatable, intent(out) :: names(:)
+        logical, intent(in) :: dirs
+        character(:), allocatable :: tmp, cmd, text, nm, dd
+        integer :: es, cs, i, j, k
+        logical :: there
+        allocate (names(0))
+        dd = d
+        if (len(dd) == 0) dd = '.'
+        call make_dir(cache_dir())
+        tmp = cache_dir()//sep()//'dir_'//hash_hex(dd//merge('d', 'f', dirs))//'.txt'
+        if (windows()) then
+            cmd = '"dir /b '//merge('/ad ', '/a-d', dirs)//' "'//dd//'" > "'//tmp//'" 2> nul"'
+        else
+            cmd = 'ls -1 -p "'//dd//'" > "'//tmp//'" 2> /dev/null'
+        end if
+        call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+        inquire (file=tmp, exist=there)
+        if (.not. there) return
+        call read_source(tmp, text)
+        open (newunit=k, file=tmp, status='old', iostat=es)
+        if (es == 0) close (k, status='delete')
+        i = 1
+        do while (i <= len(text))
+            j = index(text(i:), achar(10))
+            if (j == 0) j = len(text) - i + 2
+            nm = trim(text(i:i + j - 2))
+            i = i + j
+            if (len(nm) == 0) cycle
+            if (.not. windows()) then
+                ! (ls -p marks directories with a "/".)
+                if ((nm(len(nm):len(nm)) == '/') .neqv. dirs) cycle
+                if (dirs) nm = nm(1:len(nm) - 1)
+            end if
+            names = [names, string_t(nm)]
+        end do
+    end subroutine list_dir
+
+    ! d and its subdirectories, at any depth.
+    recursive subroutine dir_tree(d, all)
+        character(*), intent(in) :: d
+        type(string_t), allocatable, intent(inout) :: all(:)
+        type(string_t), allocatable :: subs(:)
+        integer :: k
+        all = [all, string_t(with_sep(d))]
+        call list_dir(d, subs, .true.)
+        do k = 1, size(subs)
+            call dir_tree(with_sep(d)//subs(k)%s, all)
+        end do
+    end subroutine dir_tree
+
+    logical function is_dir(d)
+        character(*), intent(in) :: d
+        integer :: u, ios
+        ! (A directory is one that a file can be looked for in: "d/.".)
+        inquire (file=with_sep(d)//'.', exist=is_dir)
+        if (is_dir) return
+        open (newunit=u, file=with_sep(d)//'sfort_probe.tmp', status='new', iostat=ios)
+        if (ios == 0) then
+            close (u, status='delete')
+            is_dir = .true.
+        end if
+    end function is_dir
+
+    ! --fpm: the program to run and where --dep looks for its modules, from
+    ! fpm.toml and those of the package's dependencies. paths holds the name
+    ! given, if any.
+    subroutine fpm_setup(paths)
+        type(string_t), allocatable, intent(inout) :: paths(:)
+        type(toml_entry_t), allocatable :: e(:)
+        type(string_t), allocatable :: tnames(:), tmains(:), tdirs(:), pkg_dirs(:), pkg_names(:), found(:), tree(:)
+        character(:), allocatable :: pkg, version, want, kind_table, default_dir, sdir, m, nm, v, dep_dir
+        character(256) :: deps(256)
+        integer :: n, k, j, q, ndeps, t, p, pass
+        logical :: auto
+        call toml_read('fpm.toml', e, n)
+        pkg = toml_get(e, n, '', 0, 'name', '')
+        if (len(pkg) == 0) call fpm_fail('fpm.toml has no name')
+        version = toml_get(e, n, '', 0, 'version', '0.0.0')
+        want = ''
+        if (size(paths) > 1) call fpm_fail('give one program name')
+        if (size(paths) == 1) want = paths(1)%s
+        select case (fpm_kind)
+        case ('test')
+            kind_table = 'test'
+            default_dir = 'test'
+        case ('example')
+            kind_table = 'example'
+            default_dir = 'example'
+        case default
+            kind_table = 'executable'
+            default_dir = 'app'
+        end select
+        ! The programs: those fpm.toml lists, then (unless auto-... is
+        ! false) those found in the default directory, named after their
+        ! files (main.f90: the package, or package-test, package-example).
+        allocate (tnames(0), tmains(0), tdirs(0))
+        do k = 1, toml_count(e, n, kind_table)
+            nm = toml_get(e, n, kind_table, k, 'name', '')
+            sdir = toml_get(e, n, kind_table, k, 'source-dir', default_dir)
+            m = toml_get(e, n, kind_table, k, 'main', 'main.f90')
+            tnames = [tnames, string_t(nm)]
+            tdirs = [tdirs, string_t(sdir)]
+            tmains = [tmains, string_t(with_sep(sdir)//m)]
+        end do
+        auto = toml_get(e, n, 'build', 0, 'auto-'//trim(kind_table)//'s', 'true') == 'true'
+        if (kind_table == 'executable') auto = toml_get(e, n, 'build', 0, 'auto-executables', 'true') == 'true'
+        if (auto .and. is_dir(default_dir)) then
+            allocate (tree(0))
+            call dir_tree(default_dir, tree)
+            do q = 1, size(tree)
+                call list_sources(tree(q)%s, found)
+                do j = 1, size(found)
+                    m = tree(q)%s//found(j)%s
+                    if (has(tmains, m)) cycle
+                    if (.not. has_program(m)) cycle
+                    nm = found(j)%s(1:index(found(j)%s, '.', back=.true.) - 1)
+                    if (nm == 'main') then
+                        nm = pkg
+                        if (fpm_kind /= 'exe') nm = pkg//'-'//trim(fpm_kind)
+                    end if
+                    tnames = [tnames, string_t(nm)]
+                    tdirs = [tdirs, string_t(default_dir)]
+                    tmains = [tmains, string_t(m)]
+                end do
+            end do
+        end if
+        if (size(tnames) == 0) call fpm_fail('the package has no '//trim(merge('executable', fpm_kind//'  ', &
+                                             fpm_kind == 'exe'))//' programs')
+        t = 0
+        if (len(want) > 0) then
+            do k = 1, size(tnames)
+                if (tnames(k)%s == want) t = k
+            end do
+            if (t == 0) call fpm_fail('the package has no '//trim(kind_table)//' named "'//want//'"; it has '// &
+                                      joined(tnames))
+        else if (size(tnames) == 1) then
+            t = 1
+        else if (fpm_kind == 'exe') then
+            call fpm_fail('the package has several executables, '//joined(tnames)//'; name one: sfort --fpm NAME')
+        else
+            call run_each(tnames)
+        end if
+        ! Where modules are looked for: the program's directory, the
+        ! package's library, then each dependency's (dev-dependencies too for
+        ! tests and examples), in the order met; each with its
+        ! subdirectories.
+        allocate (dep_dirs(0), dep_groups(0), pkg_dirs(0), pkg_names(0))
+        call add_group(tdirs(t)%s, 1)
+        call add_library('', e, n, 2)
+        pkg_dirs = [string_t('')]
+        pkg_names = [string_t(pkg)]
+        p = 0
+        do while (p < size(pkg_dirs))
+            p = p + 1
+            if (p > 1) call toml_read(with_sep(pkg_dirs(p)%s)//'fpm.toml', e, n)
+            do pass = 1, merge(2, 1, p == 1 .and. fpm_kind /= 'exe')
+                call toml_keys(e, n, trim(merge('dependencies    ', 'dev-dependencies', pass == 1)), deps, ndeps)
+                do k = 1, ndeps
+                    nm = trim(deps(k))
+                    if (has(pkg_names, nm)) cycle
+                    v = toml_get(e, n, trim(merge('dependencies    ', 'dev-dependencies', pass == 1)), 0, &
+                                 nm//'.path', '')
+                    if (len(v) > 0) then
+                        dep_dir = tidy_path(with_sep(pkg_dirs(p)%s)//v)
+                    else
+                        ! (Fetched by fpm: git and registry dependencies.)
+                        dep_dir = 'build/dependencies/'//nm
+                        if (.not. is_dir(dep_dir)) call fpm_fail('dependency "'//nm//'" is not in '//dep_dir// &
+                                                                 '; run "fpm build" (or "fpm update") once to '// &
+                                                                 'fetch it')
+                        dep_dir = tidy_path(dep_dir)
+                    end if
+                    pkg_dirs = [pkg_dirs, string_t(dep_dir)]
+                    pkg_names = [pkg_names, string_t(nm)]
+                end do
+            end do
+            if (p > 1) call add_library(pkg_dirs(p)%s, e, n, p + 1)
+        end do
+        ! The settings of the package itself.
+        call toml_read('fpm.toml', e, n)
+        if (toml_get(e, n, 'fortran', 0, 'implicit-typing', 'false') == 'true') implicit_typing = .true.
+        if (toml_get(e, n, 'fortran', 0, 'source-form', 'free') == 'fixed') &
+            call fpm_fail('fixed source form is not supported')
+        if (toml_has_table(e, n, 'preprocess.cpp')) then
+            v = toml_get(e, n, 'preprocess', 0, 'cpp.suffixes', toml_get(e, n, 'preprocess.cpp', 0, 'suffixes', ''))
+            if (index(ARRAY_SEP//v//ARRAY_SEP, ARRAY_SEP//'f90'//ARRAY_SEP) > 0) cpp_mode = 1
+            v = toml_get(e, n, 'preprocess', 0, 'cpp.macros', toml_get(e, n, 'preprocess.cpp', 0, 'macros', ''))
+            k = 1
+            do while (len(v) > 0)
+                j = index(v, ARRAY_SEP)
+                if (j == 0) j = len(v) + 1
+                m = replace_all(v(1:j - 1), '{version}', version)
+                call add_cpp_option('D', m)
+                if (j > len(v)) exit
+                v = v(j + 1:)
+            end do
+        end if
+        paths = [string_t(tmains(t)%s)]
+        want_dep = .true.
+        if (.not. allocated(out_path) .and. compile_exe) then
+            out_path = tnames(t)%s
+            if (windows()) out_path = out_path//'.exe'
+        end if
+    contains
+        subroutine add_group(d, g)
+            character(*), intent(in) :: d
+            integer, intent(in) :: g
+            type(string_t), allocatable :: all(:)
+            integer :: q
+            if (.not. is_dir(d)) return
+            allocate (all(0))
+            call dir_tree(d, all)
+            do q = 1, size(all)
+                dep_dirs = [dep_dirs, all(q)]
+                dep_groups = [dep_groups, g]
+            end do
+        end subroutine add_group
+
+        ! The library of the package in directory root (its manifest e):
+        ! search group g, and its include directories.
+        subroutine add_library(root, e, n, g)
+            character(*), intent(in) :: root
+            type(toml_entry_t), intent(in) :: e(:)
+            integer, intent(in) :: n, g
+            character(:), allocatable :: s, inc
+            integer :: j
+            s = toml_get(e, n, 'library', 0, 'source-dir', 'src')
+            call add_group(with_sep(root)//s, g)
+            inc = toml_get(e, n, 'library', 0, 'include-dir', 'include')
+            do while (len(inc) > 0)
+                j = index(inc, ARRAY_SEP)
+                if (j == 0) j = len(inc) + 1
+                if (is_dir(with_sep(root)//inc(1:j - 1))) call add_cpp_option('I', with_sep(root)//inc(1:j - 1))
+                if (j > len(inc)) exit
+                inc = inc(j + 1:)
+            end do
+        end subroutine add_library
+
+        function joined(list) result(r)
+            type(string_t), intent(in) :: list(:)
+            character(:), allocatable :: r
+            integer :: q
+            r = ''
+            do q = 1, size(list)
+                if (q > 1) r = r//', '
+                r = r//list(q)%s
+            end do
+        end function joined
+    end subroutine fpm_setup
+
+    ! --test or --example without a name: each program in turn, in a child
+    ! sfort; then the count of those that failed.
+    subroutine run_each(names)
+        type(string_t), intent(in) :: names(:)
+        character(:), allocatable :: self, cmd, failed
+        integer :: k, es, cs, ln, nfail
+        call get_command_argument(0, length=ln)
+        allocate (character(ln) :: self)
+        call get_command_argument(0, self)
+        failed = ''
+        nfail = 0
+        do k = 1, size(names)
+            cmd = '"'//self//'" --'//trim(fpm_kind)//' '//names(k)%s
+            if (implicit_typing) cmd = cmd//' --implicit-typing'
+            if (windows()) cmd = '"'//cmd//'"'
+            flush (output_unit)
+            call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+            if (cs /= 0 .or. es /= 0) then
+                nfail = nfail + 1
+                if (len(failed) > 0) failed = failed//', '
+                failed = failed//names(k)%s
+            end if
+        end do
+        if (nfail > 0) then
+            write (error_unit, '(a)') 'sfort: '//int_str(int(nfail, i8))//' of '//int_str(int(size(names), i8))// &
+                ' '//trim(fpm_kind)//' programs failed: '//failed
+            call quit(1)
+        end if
+        call quit(0)
+    end subroutine run_each
+
+    logical function has_program(path)
+        character(*), intent(in) :: path
+        type(dep_file_t) :: f
+        call scan_units(path, f)
+        has_program = f%program
+    end function has_program
+
+    function replace_all(s, a, b) result(r)
+        character(*), intent(in) :: s, a, b
+        character(:), allocatable :: r
+        integer :: k
+        r = s
+        do
+            k = index(r, a)
+            if (k == 0) exit
+            r = r(1:k - 1)//b//r(k + len(a):)
+        end do
+    end function replace_all
+
+    ! Path p with one kind of separator and "d/.." and "./" taken out.
+    function tidy_path(p) result(r)
+        character(*), intent(in) :: p
+        character(:), allocatable :: r, part
+        type(string_t), allocatable :: parts(:)
+        integer :: i, j, k
+        allocate (parts(0))
+        i = 1
+        do while (i <= len(p))
+            j = scan(p(i:), '/\')
+            if (j == 0) j = len(p) - i + 2
+            part = p(i:i + j - 2)
+            i = i + j
+            if (part == '.' .or. len(part) == 0) cycle
+            k = size(parts)
+            if (part == '..' .and. k > 0) then
+                if (parts(k)%s /= '..') then
+                    parts = parts(1:k - 1)
+                    cycle
+                end if
+            end if
+            parts = [parts, string_t(part)]
+        end do
+        r = ''
+        if (len(p) > 0) then
+            if (p(1:1) == '/' .or. p(1:1) == '\') r = sep()
+        end if
+        do k = 1, size(parts)
+            if (k > 1) r = r//sep()
+            r = r//parts(k)%s
+        end do
+    end function tidy_path
+
+    subroutine fpm_fail(msg)
+        character(*), intent(in) :: msg
+        write (error_unit, '(a)') 'sfort: --fpm: '//msg
+        call quit(EXIT_SOURCE_ERROR)
+    end subroutine fpm_fail
 
     logical function intrinsic_module(name)
         character(*), intent(in) :: name
@@ -616,36 +993,16 @@ contains
     subroutine list_sources(dir, names)
         character(*), intent(in) :: dir
         type(string_t), allocatable, intent(out) :: names(:)
-        character(:), allocatable :: tmp, cmd, text, nm, d
-        integer :: es, cs, i, j, k
-        logical :: exists
+        type(string_t), allocatable :: all(:)
+        integer :: j, k
+        call list_dir(dir, all, .false.)
         allocate (names(0))
-        d = dir
-        if (len(d) == 0) d = '.'//sep()
-        inquire (file=d//'.', exist=exists)
-        call make_dir(cache_dir())
-        tmp = cache_dir()//sep()//'dir_'//hash_hex(d)//'.txt'
-        if (windows()) then
-            cmd = '"dir /b /a-d "'//d//'" > "'//tmp//'" 2> nul"'
-        else
-            cmd = 'ls -1 "'//d//'" > "'//tmp//'" 2> /dev/null'
-        end if
-        call execute_command_line(cmd, exitstat=es, cmdstat=cs)
-        if (cs /= 0 .or. es /= 0) call dep_fail('cannot list the directory '//d)
-        call read_source(tmp, text)
-        open (newunit=k, file=tmp, status='old', iostat=es)
-        if (es == 0) close (k, status='delete')
-        i = 1
-        do while (i <= len(text))
-            j = index(text(i:), achar(10))
-            if (j == 0) j = len(text) - i + 2
-            nm = trim(text(i:i + j - 2))
-            i = i + j
-            k = index(nm, '.', back=.true.)
+        do j = 1, size(all)
+            k = index(all(j)%s, '.', back=.true.)
             if (k == 0) cycle
-            select case (nm(k + 1:))
+            select case (all(j)%s(k + 1:))
             case ('f90', 'F90', 'f95', 'F95', 'f03', 'F03', 'f08', 'F08', 'f18', 'F18', 'f23', 'F23')
-                names = [names, string_t(nm)]
+                names = [names, all(j)]
             end select
         end do
     end subroutine list_sources
@@ -954,6 +1311,16 @@ contains
                 src = src//text(chunk:i - 1)
                 full = included_path(name, path, stack(1)%s)
                 inquire (file=full, exist=exists)
+                if (.not. exists .and. allocated(inc_dirs)) then
+                    ! (Then the -I directories, as gfortran looks.)
+                    do k = 1, size(inc_dirs)
+                        inquire (file=with_sep(inc_dirs(k)%s)//name, exist=exists)
+                        if (exists) then
+                            full = with_sep(inc_dirs(k)%s)//name
+                            exit
+                        end if
+                    end do
+                end if
                 if (.not. exists) call die(line, col, 'cannot find the INCLUDE file "'//name//'"', EXIT_SOURCE_ERROR)
                 do k = 1, size(stack)
                     if (stack(k)%s == full) call die(line, col, 'the INCLUDE file "'//name//'" includes itself', &
@@ -1038,9 +1405,9 @@ contains
             inquire (file=full, exist=exists)
             if (.not. exists) then
                 do k = 1, size(inc_dirs)
-                    inquire (file=inc_dirs(k)%s//'/'//name, exist=exists)
+                    inquire (file=with_sep(inc_dirs(k)%s)//name, exist=exists)
                     if (exists) then
-                        full = inc_dirs(k)%s//'/'//name
+                        full = with_sep(inc_dirs(k)%s)//name
                         exit
                     end if
                 end do
@@ -1149,18 +1516,19 @@ contains
         if (len(raw) >= 3) then
             if (raw(1:3) == achar(239)//achar(187)//achar(191)) i = 4
         end if
-        allocate (character(len(raw)) :: src)
+        ! (The CRs dropped in place, then one copy: src = src(1:j) would make
+        ! a copy on the stack, which a file of megabytes overflows.)
         j = 0
         do while (i <= len(raw))
             if (raw(i:i) /= achar(13)) then
                 j = j + 1
-                src(j:j) = raw(i:i)
+                raw(j:j) = raw(i:i)
             end if
             i = i + 1
         end do
-        src = src(1:j)
+        src = raw(1:j)
         if (j > 0) then
-            if (src(j:j) /= achar(10)) src = src//achar(10)
+            if (raw(j:j) /= achar(10)) src = src//achar(10)
         end if
     end subroutine read_source
 

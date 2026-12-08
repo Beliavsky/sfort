@@ -519,6 +519,7 @@ contains
             s = merge('error stop', 'stop      ', nodes(st)%ival == 1)
             s = trim(s)
             if (nodes(st)%a /= 0) s = s//' '//expr_text(nodes(st)%a)
+            if (nodes(st)%b /= 0) s = s//', quiet='//expr_text(nodes(st)%b)
             call put(lb//s)
         case (N_PRINT)
             call emit_hoists(st, lb)

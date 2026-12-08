@@ -1,0 +1,27 @@
+# A small fpm package: --fpm finds the program, the library (with a
+# subdirectory), the include directory, the path dependencies (one of them a
+# dependency of the other) and the preprocessor macros.
+name = "fpm_package"
+version = "1.2.0"
+
+[build]
+auto-executables = true
+
+[[executable]]
+name = "report"
+source-dir = "app"
+main = "report_main.f90"
+
+[library]
+source-dir = "src"
+include-dir = ["include"]
+
+[dependencies]
+shapes = { path = "deps/shapes" }
+
+[preprocess]
+cpp.suffixes = ["F90"]
+cpp.macros = ["SCALE=3"]
+
+[fortran]
+implicit-typing = false

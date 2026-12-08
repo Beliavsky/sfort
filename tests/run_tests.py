@@ -21,7 +21,8 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       sfort must stop that way. sfort also runs with
                       "@ORDER" (ORDER as a list of files), which must give the
                       same result. An ARGS file replaces sfort's arguments; one with
-                      a backslash in a path runs only on Windows.
+                      a backslash in a path runs only on Windows. GFORTRAN_ARGS
+                      holds options gfortran needs too (-D, -I, ...).
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
                       name.out and name.err (an absent .err means none);
@@ -308,7 +309,10 @@ def multi_tests(args, sfort, workdir):
                 print("PASS", name)
             continue
         exe = os.path.join(workdir, os.path.basename(d) + ".exe")
-        rc, out, err = run([args.gfortran, "-fcoarray=single", "-J", workdir, "-o", exe] + files, d)
+        # (GFORTRAN_ARGS: options gfortran needs too, such as -D and -I.)
+        gargs = os.path.join(d, "GFORTRAN_ARGS")
+        extra = open(gargs, encoding="utf-8").read().split() if os.path.exists(gargs) else []
+        rc, out, err = run([args.gfortran, "-fcoarray=single", "-J", workdir] + extra + ["-o", exe] + files, d)
         if rc != 0:
             failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
             continue

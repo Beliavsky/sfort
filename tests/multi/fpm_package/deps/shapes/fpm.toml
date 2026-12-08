@@ -1,0 +1,3 @@
+name = "shapes"
+[dependencies]
+units = { path = "../units" }

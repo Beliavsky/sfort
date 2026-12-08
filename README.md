@@ -39,6 +39,9 @@ sfort @files.txt                     # the same, with the files listed in files.
 sfort --dep main.f90                 # the same, the module files found and ordered by sfort
 sfort --dep -I ../lib main.f90       # looking for modules in ../lib too
 sfort --deps-list main.f90           # write the files --dep would read, in order (an @list)
+sfort --fpm                          # run the program of the fpm package in this directory
+sfort --fpm report                   # run its executable "report"
+sfort --test                         # run its test programs (--test NAME for one; --example too)
 sfort -cpp -DDEBUG program.f90       # preprocess (#if, #define, ...); .F90 files always are
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
@@ -63,6 +66,19 @@ with a main program are not searched, modules nothing uses are not read,
 and intrinsic modules are not looked for. Preprocessed files are scanned
 after preprocessing. Two files of one directory that define the same
 module, a module found nowhere and modules that use each other are errors.
+
+With `--fpm`, sfort runs a program of the fpm package in the current
+directory as `fpm run` would, reading `fpm.toml`: the executables (listed in
+`[[executable]]`, and found in `app/` unless `auto-executables = false`;
+`--test` and `--example` for `[[test]]` and `[[example]]`), the library's
+`source-dir` and `include-dir`, the dependencies (path dependencies by
+their own `fpm.toml`; git and registry ones where `fpm build` has fetched
+them, in `build/dependencies`), `[fortran] implicit-typing` and the
+`[preprocess] cpp` macros and suffixes. The modules are then found as
+`--dep` finds them, in the program's source directory, the library and
+each dependency, subdirectories included. `--test` with no name runs every
+test and reports those that fail. sfort does not fetch dependencies or
+compile C sources.
 
 A list of source files, given as `@list.txt`, names one file a line, in
 compilation order:

@@ -219,7 +219,7 @@ module sf_ast
     !           list-directed output, b = unit expression or 0 for standard output,
     !           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0,
     !           op = IOMSG= variable or 0; name = 'unformatted' for an unformatted
-    !           WRITE or READ.  N_STOP: a = code (0 = none), ival = 1 for ERROR STOP.
+    !           WRITE or READ.  N_STOP: a = code (0 = none), b = QUIET= (0 = none), ival = 1 for ERROR STOP.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0

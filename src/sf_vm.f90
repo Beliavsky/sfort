@@ -595,8 +595,13 @@ contains
                 ! d = CHARACTER slot receiving the record of an internal WRITE
                 call print_end(d)
             case (OP_STOP)
-                ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a
-                call do_stop(d == 1, k, a)
+                ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a;
+                ! b = the LOGICAL slot of QUIET= (0 for none)
+                if (b /= 0) then
+                    call do_stop(d == 1, k, a, getl(b))
+                else
+                    call do_stop(d == 1, k, a, .false.)
+                end if
             case (OP_CALL_INTRINSIC)
                 call call_intrinsic(c, d, k, a, b)
             case (OP_NATIVE)
@@ -7677,9 +7682,9 @@ contains
     end function make_vplan
 
     ! ------------------------------------------------------------ STOP
-    subroutine do_stop(is_error, how, a)
+    subroutine do_stop(is_error, how, a, quiet)
         !GCC$ ATTRIBUTES NOINLINE :: do_stop
-        logical, intent(in) :: is_error
+        logical, intent(in) :: is_error, quiet
         integer, intent(in) :: how, a
         character(:), allocatable :: word
         integer :: code
@@ -7692,6 +7697,11 @@ contains
             code = 0
         end if
         flush (output_unit)
+        if (quiet) then
+            ! (QUIET=.true.: the status alone.)
+            if (how == 1) code = int(geti(a))
+            call quit(code)
+        end if
         select case (how)
         case (1)
             code = int(geti(a))

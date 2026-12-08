@@ -60,7 +60,12 @@ then `-I`) for MODULE, SUBMODULE, PROGRAM and USE statements, with a light
 line scanner rather than the parser, then places the given files depth
 first, each after the providers of what it needs (a module by the first
 search group that defines it; a file with a main program never provides
-one) and before the submodules of what it defines. An
+one) and before the submodules of what it defines. `--fpm` sets up `--dep`
+from fpm manifests (`sf_fpm` reads the TOML that fpm.toml uses into
+table/key/value entries): the program's file, then search groups for its
+source directory, the package's library and each dependency's library,
+each with its subdirectories, and -I for their include directories. `--test`
+without a name runs each test in a child sfort. An
 argument `@list` is replaced by the files the list names, with
 relative paths taken relative to the list's directory, so messages name
 files by those joined paths.

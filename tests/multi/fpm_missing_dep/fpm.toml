@@ -1,0 +1,4 @@
+name = "fpm_missing_dep"
+
+[dependencies]
+stdlib = { git = "https://github.com/fortran-lang/stdlib", branch = "stdlib-fpm" }

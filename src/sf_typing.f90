@@ -1098,6 +1098,7 @@ contains
             call type_block(st)
         case (N_STOP)
             if (nodes(st)%a /= 0) t = type_expr(nodes(st)%a)
+            if (nodes(st)%b /= 0) t = type_expr(nodes(st)%b)
         case (N_NAMELIST)
             continue
         case (N_PRINT, N_READ)

@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: --fpm: the package has no executable named "nosuch"; it has fpm_unknown_name

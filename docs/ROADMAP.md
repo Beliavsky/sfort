@@ -93,8 +93,9 @@ To do:
 - The C preprocessor (#if, #define, #include, ...; -cpp, -D, -U, -I), as
   gfortran's cpp runs it.
 - `--dep`: the files of the modules a program uses, found in its directory
-  and the -I directories and ordered. Next: `--fpm`, reading fpm.toml for
-  the directories, dependencies and settings of an fpm package.
+  and the -I directories and ordered.
+- `--fpm`, `--test`, `--example`: programs of fpm packages, from fpm.toml.
+- STOP and ERROR STOP with QUIET= (F2018).
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
 - ALLOCATABLE array components of derived type, also in arrays of

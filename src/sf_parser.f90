@@ -4068,9 +4068,17 @@ contains
         integer :: e
         s = new_node(N_STOP, line, col)
         if (is_error) nodes(s)%ival = 1
-        if (tk(0) /= T_EOS) then
+        if (tk(0) /= T_EOS .and. .not. is_op(0, ',')) then
             e = parse_expr()
             nodes(s)%a = e
+        end if
+        ! [, QUIET = logical] (F2018)
+        if (is_op(0, ',')) then
+            p = p + 1
+            if (expect_name('QUIET=') /= 'quiet') call error_here('expected QUIET= after the STOP code')
+            call expect_op('=')
+            e = parse_expr()
+            nodes(s)%b = e
         end if
         call expect_eos()
     end function parse_stop

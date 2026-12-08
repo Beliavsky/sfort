@@ -1615,7 +1615,7 @@ contains
 
     module recursive subroutine gen_stop(s)
         integer, intent(in) :: s
-        integer :: pc, how, a, d
+        integer :: pc, how, a, d, b
         type(val_t) :: v
         d = int(nodes(s)%ival)
         how = 0
@@ -1632,7 +1632,14 @@ contains
             end if
             a = v%slot
         end if
-        pc = emit(OP_STOP, d, a, 0, 0, how, at_line, at_col)
+        b = 0
+        if (nodes(s)%b /= 0) then
+            v = gen_expr(nodes(s)%b)
+            call locate(s)
+            if (v%ty /= TY_L) call error('QUIET= must be LOGICAL, not '//type_name(v%ty))
+            b = v%slot
+        end if
+        pc = emit(OP_STOP, d, a, b, 0, how, at_line, at_col)
     end subroutine gen_stop
 
     ! ------------------------------------------------------------ expressions

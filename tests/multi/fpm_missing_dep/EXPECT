@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: --fpm: dependency "stdlib" is not in build/dependencies/stdlib; run "fpm build" (or "fpm update") once to fetch it

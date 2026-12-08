@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: --fpm: the package has several executables, one, two; name one: sfort --fpm NAME

@@ -1,0 +1,4 @@
+name = "fpm_tests"
+
+[dev-dependencies]
+checks = { path = "checks" }
