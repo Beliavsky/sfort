@@ -109,6 +109,8 @@ module sf_compiler
         ! A NAMELIST group: its N_ARGLIST of objects, and the scope their
         ! names are looked up in.
         integer :: nml = 0, nml_scope = 0
+        ! A coarray: its coshape (an N_SHAPE; see N_ENTITY), or 0.
+        integer :: coshape = 0
         logical :: is_type = .false.
         ! An external procedure with an explicit interface (block) in this scope.
         logical :: iface = .false.
@@ -564,6 +566,11 @@ module sf_compiler
     logical :: static_decl = .false.
     type(dtype_t), allocatable :: dtypes(:)
     integer :: ndtypes = 0
+    ! Coshapes of coarrays declared but whose symbols are not made yet
+    ! (scope, name, coshape node), taken by add_symbol.
+    integer, allocatable :: pend_co_scope(:), pend_co_shape(:)
+    type(name_t), allocatable :: pend_co_name(:)
+    integer :: npend_co = 0
 
     ! Enumeration types: name and number of enumerators.
     type :: enum_t
@@ -1959,10 +1966,26 @@ module sf_compiler
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
 
+        module recursive integer function struct_value(n) result(r)
+            integer, intent(in) :: n
+        end function struct_value
+
         module recursive function loc_along_dim(which, src, dim, mask, value, back) result(av)
             integer, intent(in) :: which, src, dim, mask, value, back
             type(val_t) :: av
         end function loc_along_dim
+
+        module subroutine note_coshapes(s)
+            integer, intent(in) :: s
+        end subroutine note_coshapes
+
+        module recursive subroutine caf_rewrite(n)
+            integer, intent(in) :: n
+        end subroutine caf_rewrite
+
+        module subroutine gen_caf_stmt(s)
+            integer, intent(in) :: s
+        end subroutine gen_caf_stmt
 
         module subroutine declare_namelist(s)
             integer, intent(in) :: s

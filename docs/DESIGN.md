@@ -636,7 +636,10 @@ for each object. `leaf_node` marks the implicit ranges of a whole array
 component (op = 1), so that LBOUND and UBOUND of `a(2)%k` give its declared
 bounds (`section_shape`). A pointer with bounds (`p(0:) => a`, `p(1:2, 1:3)
 => a`) is associated with its target, then given the bounds with OP_ADIM and
-OP_REBOUND (k = 2).
+OP_REBOUND (k = 2). ALLOCATE with a polymorphic MOLD= tests the mold's type
+number against each type that could be its dynamic type, and allocates that
+type (`new_like`). An array constructor of structures given to SIZE, SHAPE
+or the bounds is assigned to a hidden array first (`struct_value`).
 
 ## Array intrinsics with DIM= and options
 
@@ -652,6 +655,19 @@ gfortran's own three-argument functions, and for constant arguments repeats
 gfortran's compile-time recurrence (`bessel_fold`): the two starting orders
 correctly rounded (from REAL(16)), then (2/X)*k*last1 - last2 in the
 result's precision. OUT_OF_RANGE is OP_OUT_OF_RANGE, compared in REAL(16).
+
+## Coarrays (one image)
+
+Coarrays run as gfortran's -fcoarray=single runs them. A coarray is an
+ordinary variable with a coshape (`syms%coshape`, the N_SHAPE of its
+codimensions, recorded by `note_coshapes` and taken by `add_symbol`, or for
+an ALLOCATABLE coarray by its ALLOCATE). In `canon_tree`, `caf_rewrite`
+replaces each coindexed object (N_COINDEX) by its object, after checking
+that constant cosubscripts name image 1, and turns THIS_IMAGE, NUM_IMAGES,
+IMAGE_INDEX, the cobounds, COSHAPE and the image-status inquiries into
+their values. SYNC statements, CRITICAL (an N_BLOCK with ival = 2) and the
+collective subroutines only set STAT= to 0. The Fortran backend copies
+units with coarrays as written and builds with -fcoarray=single.
 
 ## NAMELIST
 

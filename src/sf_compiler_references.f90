@@ -439,6 +439,9 @@ contains
         integer :: i, k, r, comp
         if (n == 0) return
         call ieee_resolve(n)
+        ! Coarrays, run on one image: coindexed objects as the objects, and
+        ! the coarray inquiries as their values.
+        call caf_rewrite(n)
         if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) call check_simple_ref(n)
         ! BESSEL_JN(N1, N2, X) and BESSEL_YN: an array, unlike the elemental
         ! two-argument forms.
@@ -644,6 +647,32 @@ contains
         end do
     end subroutine canon_fields
 
+    ! A structure component such as a%k may have at most one part of nonzero
+    ! rank (a whole array, or one with a section or vector subscript).
+    subroutine check_one_ranked_part(n, sr)
+        integer, intent(in) :: n
+        type(sref_t), intent(in) :: sr
+        integer :: lev, j, nranked, sub
+        logical :: ranked
+        nranked = 0
+        do lev = 1, sr%nlev
+            if (sr%lev_rank(lev) == 0) cycle
+            ranked = sr%lev_node(lev) == 0
+            if (.not. ranked) then
+                do j = 1, nkids(sr%lev_node(lev))
+                    sub = kid(sr%lev_node(lev), j)
+                    if (nodes(sub)%kind == N_RANGE) ranked = .true.
+                    if (nodes(sub)%kind /= N_RANGE .and. nodes(sub)%kind /= N_KWARG) then
+                        if (rank_of(sub) > 0) ranked = .true.
+                    end if
+                end do
+            end if
+            if (ranked) nranked = nranked + 1
+        end do
+        if (nranked > 1) call error_at(n, 'two or more parts of this reference have nonzero rank; '// &
+                                       'only one part may be an array (or a section)')
+    end subroutine check_one_ranked_part
+
     module recursive integer function canon_leaf(n) result(r)
         integer, intent(in) :: n
         type(sref_t) :: sr
@@ -680,6 +709,7 @@ contains
                         end if
                     end if
                 end if
+                call check_one_ranked_part(n, sr)
                 ! An ALLOCATABLE array component of derived type has a symbol.
                 if (sr%dt /= 0 .and. lookup(sr%path) == 0) return
                 r = leaf_node(sr, 0)
@@ -1153,7 +1183,7 @@ contains
     ! is allocatable.
     module recursive subroutine assign_struct_constructor(t, cons, dt)
         integer, intent(in) :: t, cons, dt
-        integer :: id, i, j, item, nplain, cnt, idx, al, loop, k, idt
+        integer :: id, i, j, item, nplain, cnt, idx, al, loop, k, idt, saved_scope, vty
         character(:), allocatable :: hname
         integer(i8) :: n
         call locate(t)
@@ -1262,7 +1292,17 @@ contains
                     call add_kid(loop, element_assign(kid(item, j)))
                     call add_kid(loop, step_assign())
                 end do
+                ! (The implied-DO variable is a variable of its own, in a
+                ! scope of the loop, not the program's variable of that name.)
+                saved_scope = cur_scope
+                cur_scope = push_scope(cur_scope)
+                vty = TY_I4
+                k = lookup(nodes(nodes(item)%a)%name)
+                if (k > 0) vty = syms(k)%ty
+                if (.not. is_int(vty)) vty = TY_I4
+                k = add_symbol(nodes(nodes(item)%a)%name, vty, new_slot(BANK_INT, '', .false.), .false.)
                 call gen_stmt(loop)
+                cur_scope = saved_scope
             else if (rank_of(item) > 0) then
                 ! Each element of an array item.
                 loop = new_node(N_DO, nodes(item)%line, nodes(item)%col)
@@ -2664,6 +2704,11 @@ contains
             return
         end if
         select case (name)
+        case ('co_sum', 'co_min', 'co_max', 'co_broadcast', 'co_reduce')
+            call gen_collective()
+            return
+        end select
+        select case (name)
         case ('split')
             dummies(1:4) = [character(10) :: 'string', 'set', 'pos', 'back']
             ndummy = 4; nrequired = 3
@@ -2846,6 +2891,51 @@ contains
             if (actual(3) /= 0) call set_by_call(actual(3), S_CLOCK_MAX, .false.)
         end select
     contains
+        ! A collective subroutine on one image: A keeps its value (and the
+        ! image of CO_BROADCAST must be 1); STAT= becomes 0.
+        subroutine gen_collective()
+            integer :: q, npos, a, st, img, z, stat_pos
+            stat_pos = merge(4, 3, name == 'co_reduce')
+            a = 0
+            st = 0
+            img = 0
+            npos = 0
+            do q = 1, nkids(s)
+                arg = kid(s, q)
+                if (nodes(arg)%kind == N_KWARG) then
+                    select case (nodes(arg)%name)
+                    case ('a'); a = nodes(arg)%a
+                    case ('stat'); st = nodes(arg)%a
+                    case ('source_image'); img = nodes(arg)%a
+                    case ('result_image', 'errmsg', 'operation')
+                    case default
+                        call error_at(arg, upper(name)//' has no argument named "'//nodes(arg)%name//'"')
+                    end select
+                else
+                    npos = npos + 1
+                    if (npos == 1) a = arg
+                    if (npos == 2 .and. name == 'co_broadcast') img = arg
+                    if (npos == stat_pos) st = arg
+                end if
+            end do
+            call locate(s)
+            if (a == 0) call error(upper(name)//' requires the A argument')
+            if (nodes(a)%kind /= N_NAME .and. nodes(a)%kind /= N_CALL .and. nodes(a)%kind /= N_COMPONENT) &
+                call error_at(a, 'the A argument of '//upper(name)//' must be a variable')
+            if (name == 'co_broadcast') then
+                if (img == 0) call error('CO_BROADCAST requires SOURCE_IMAGE')
+                if (is_const_scalar(img)) then
+                    if (const_int(img) /= 1) call error_at(img, 'image '//int_str(const_int(img))// &
+                                                           ' does not exist: sfort runs one image')
+                end if
+            end if
+            if (st /= 0) then
+                z = new_node(N_INT, nodes(s)%line, nodes(s)%col)
+                nodes(z)%name = '0'
+                call emit_assignment(st, z)
+            end if
+        end subroutine gen_collective
+
         recursive subroutine give(act, ty, which, input)
             integer, intent(in) :: act, ty, which, input
             type(val_t) :: r

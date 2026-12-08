@@ -129,7 +129,7 @@ def program_tests(args, sfort, workdir):
             g_out = open(path[:-4] + ".out", "rb").read()
         else:
             exe = os.path.join(workdir, name[:-4] + ".exe")
-            rc, out, err = run([args.gfortran, "-o", exe, path], workdir)
+            rc, out, err = run([args.gfortran, "-fcoarray=single", "-o", exe, path], workdir)
             if rc != 0:
                 failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
                 continue
@@ -182,7 +182,7 @@ def backend_tests(args, sfort, workdir):
             g_out = open(path[:-4] + ".out", "rb").read()
         else:
             exe = os.path.join(workdir, name[:-4] + ".exe")
-            rc, out, err = run([args.gfortran, "-o", exe, path], workdir)
+            rc, out, err = run([args.gfortran, "-fcoarray=single", "-o", exe, path], workdir)
             if rc != 0:
                 failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
                 continue
@@ -302,7 +302,7 @@ def multi_tests(args, sfort, workdir):
                 print("PASS", name)
             continue
         exe = os.path.join(workdir, os.path.basename(d) + ".exe")
-        rc, out, err = run([args.gfortran, "-J", workdir, "-o", exe] + files, d)
+        rc, out, err = run([args.gfortran, "-fcoarray=single", "-J", workdir, "-o", exe] + files, d)
         if rc != 0:
             failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
             continue

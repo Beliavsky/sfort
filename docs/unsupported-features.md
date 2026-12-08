@@ -55,7 +55,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type (not polymorphic ones); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type, polymorphic ones (of the mold's dynamic type) included, not CLASS arrays; SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers |
 | Pointer bounds remapping | F2003 | 🟡 | Lower bounds, `p(0:) => a`, and remapping, `p(1:2, 1:3) => a`, for pointers to intrinsic types; a remapped target of rank 1 (a whole array or a contiguous section). Not pointers to derived types, or remapping a target of higher rank |
 | CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables |
@@ -64,7 +64,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments and in output; not elsewhere in expressions |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments, in output, and as arguments of SIZE, SHAPE, LBOUND and UBOUND; not elsewhere in expressions |
 | Scalar polymorphic POINTER components | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables |
 | Arrays of derived type, including elements as procedure arguments and in type-bound calls | Mixed | 🟡 | Type-bound calls on elements; not on whole arrays. ALLOCATABLE dummy arrays of derived type; `(x)` passes a copy |
 | Derived-type named constants, SAVE and initialized objects | F90 | 🟡 | Scalars of types without a parent type, and arrays (PARAMETER tables of constructors, one constructor for every element), of types without ALLOCATABLE or POINTER components. Default values of array components, `real :: r(3) = [1., 2., 3.]` |
@@ -108,7 +108,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Coarrays | F2008 | ❌ |  |
+| Coarrays | F2008; collectives F2018 | 🟡 | On one image, as gfortran -fcoarray=single runs them: coarray declarations (`[*]`, `[0:1, 2:*]`, CODIMENSION, ALLOCATABLE, dummies, of derived type, in modules), coindexed objects and assignments (a constant image index other than 1 is an error), THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX, LCOBOUND, UCOBOUND, COSHAPE, FAILED_IMAGES, STOPPED_IMAGES, IMAGE_STATUS, SYNC ALL, IMAGES and MEMORY, CRITICAL, CO_SUM, CO_MIN, CO_MAX, CO_BROADCAST, CO_REDUCE, the STAT_ constants. Not several images, LOCK and UNLOCK, events, teams or FAIL IMAGE. `--compile` copies coarray units and builds with -fcoarray=single |
 
 ## sfort
 

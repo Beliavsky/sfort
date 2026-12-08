@@ -24,6 +24,7 @@ Versions: gfortran 17.0.0 20261129 (experimental), ifx 2025.0, rfortran
 | A structure constructor given an unallocated ALLOCATABLE variable for an ALLOCATABLE component (F2008 4.5.10: the component is unallocated) | [gfortran_ifx_constructor_unallocated.f90](compiler-bugs/gfortran_ifx_constructor_unallocated.f90) | `F` | SIGSEGV | `T` (wrong) | `F` |
 | A KIND type parameter in the kind of a component with a default value: "Cannot convert INTEGER(4) to INTEGER(0)" | [gfortran_pdt_kind_default.f90](compiler-bugs/gfortran_pdt_kind_default.f90) | `7 2 4` | compile error | `7 2 4` | `7 2 4` |
 | Namelist output with DELIM='NONE' writes ",," at each line break (read back, a null value) and no separator after a CHARACTER value | [gfortran_namelist_delim_none.f90](compiler-bugs/gfortran_namelist_delim_none.f90) | separators once; values separated | `5          ,,` and `S=abc` | | as gfortran (byte for byte) |
+| With -fcoarray=single, CRITICAL (STAT=st) leaves st undefined (with no error it must be 0) | [gfortran_critical_stat.f90](compiler-bugs/gfortran_critical_stat.f90) | `0` | `-1` (unchanged) | | `0` |
 | Accuracy: TANPI(0.25d0) at run time is 0.99999999999999989 (exactly 1 in mathematics), ASINPI(0.5d0) is not correctly rounded; constant arguments, folded with MPFR, are exact | [gfortran_tanpi_runtime.f90](compiler-bugs/gfortran_tanpi_runtime.f90) | `1.0`, `0.16666666666666666` | `0.99999999999999989`, `0.16666666666666669` | | as gfortran (its run-time library) |
 
 Larger programs that gfortran 17 fails on, kept as tests with `.out` files:

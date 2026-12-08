@@ -1535,6 +1535,7 @@ contains
         logical :: is_param
         character(:), allocatable :: name
         call locate(s)
+        call note_coshapes(s)
         if (nodes(s)%name == '*') then
             call declare_any(s)
             return

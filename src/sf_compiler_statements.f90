@@ -78,6 +78,7 @@ contains
         integer :: base, k, ty, i, e, id, slot, shape, pc, enum_ty
         logical :: is_param, is_alloc
         character(:), allocatable :: name
+        call note_coshapes(s)
         call typeof_from_symbol(s)
         ! Array bounds (F2023): a(lo:hi), lo and hi rank-1 arrays.
         if (nodes(s)%b /= 0) call expand_bounds(nodes(s)%b)
@@ -659,6 +660,8 @@ contains
         case (N_GOTO, N_ARITH_IF)
             call gen_goto(s)
         case (N_BLOCK)
+            ! (CRITICAL, ival = 2: its STAT= is 0 on one image.)
+            if (nodes(s)%ival == 2) call gen_caf_stmt(s)
             call gen_block_construct(s)
         case (N_SELECT_TYPE)
             call named_construct(.true.)
@@ -671,6 +674,8 @@ contains
         case (N_PTR_ASSIGN)
             if (in_pure()) call check_pure_pointer(nodes(s)%a)
             call gen_ptr_assign(nodes(s)%a, nodes(s)%b)
+        case (N_SYNC, N_LOCK, N_EVENT)
+            call gen_caf_stmt(s)
         case (N_NULLIFY)
             call gen_nullify(s)
         case (N_ASSOCIATE)

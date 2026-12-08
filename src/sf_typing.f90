@@ -593,11 +593,14 @@ contains
     ! The constants of ISO_FORTRAN_ENV that kinds and units use.
     subroutine intrinsic_module_env(st, s)
         integer, intent(in) :: st, s
-        character(22), parameter :: names(18) = [character(22) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
+        character(23), parameter :: names(23) = [character(23) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
                                                  'real64', 'real128', 'input_unit', 'output_unit', 'error_unit', &
                                                  'iostat_end', 'iostat_eor', 'character_storage_size', &
-                                                 'logical8', 'logical16', 'logical32', 'logical64', 'real16']
-        integer, parameter :: values(18) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2]
+                                                 'logical8', 'logical16', 'logical32', 'logical64', 'real16', &
+                                                 'stat_failed_image', 'stat_stopped_image', 'stat_locked', &
+                                                 'stat_locked_other_image', 'stat_unlocked']
+        integer, parameter :: values(23) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2, 6001, 6000, &
+                                            1, 2, 0]
         integer :: i, k, id
         character(:), allocatable :: want, local
         if (nodes(st)%ival == 1) then
@@ -640,6 +643,15 @@ contains
         type(tinfo_t) :: t
         integer(i8) :: v
         logical :: ok
+        ! (A unit with coarrays is copied as written; gfortran builds it with
+        ! -fcoarray=single.)
+        do j = 1, nkids(st)
+            if (nodes(kid(st, j))%kind /= N_ENTITY) cycle
+            if (nodes(kid(st, j))%c /= 0) then
+                call fail(kid(st, j), 'coarrays are not translated yet')
+                return
+            end if
+        end do
         if (nodes(st)%op == BASE_TYPEOF) then
             ! (Of an entity of another unit: the parser gives the others a
             ! type spec.)
@@ -1191,6 +1203,10 @@ contains
                 end do
             end do
         case (N_BLOCK)
+            if (nodes(st)%ival == 2) then
+                call fail(st, 'coarrays (CRITICAL) are not translated yet')
+                return
+            end if
             call type_construct_block(st)
         case (N_DO_CONCURRENT, N_FORALL)
             if (nodes(st)%kind == N_FORALL) no_hoist = no_hoist + 1

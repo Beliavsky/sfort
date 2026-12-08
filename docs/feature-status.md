@@ -148,7 +148,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | ALLOCATABLE scalars | F2003 | ✅ | Of derived and intrinsic type: variables, dummy arguments and function results | allocatable_scalars_dt, alloc_scalars, alloc_scalar_args, alloc_scalar_results, alloc_scalar_twice, alloc_scalar_unallocated, alloc_scalar_deallocate, alloc_scalar_actual, alloc_scalar_array_actual, alloc_scalar_result_unset, allocate_source_alloc_scalar |
 | Reallocation on assignment | F2003 | ✅ |  | arrays_allocatable |
 | MOVE_ALLOC | F2003; STAT/ERRMSG F2018 | ✅ | Arrays and ALLOCATABLE scalars; STAT= is 0 and ERRMSG= is unchanged, since it cannot fail | allocatable_components, alloc_scalars, alloc_typed, move_alloc_scalar_array, move_alloc_array_struct_components |
-| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type (not polymorphic ones); SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages | allocatable_scalars_dt, arrays_allocatable, alloc_typed, alloc_source_and_mold, alloc_mold_rank, allocate_mold_derived, allocate_mold_wrong_type, unsupported_alloc_mold_poly |
+| ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type, polymorphic ones (of the mold's dynamic type) included, not CLASS arrays; SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages | allocatable_scalars_dt, arrays_allocatable, alloc_typed, alloc_source_and_mold, alloc_mold_rank, allocate_mold_derived, allocate_mold_wrong_type, allocate_mold_polymorphic, allocate_mold_incompatible |
 | Typed ALLOCATE (`allocate(character(len=5) :: s)`) | F2003 | ✅ | With a derived type (`allocate (circle :: s)`) or an intrinsic one, which must be the object's type; CHARACTER gives a deferred-length scalar or array its length | type_extension, alloc_typed, alloc_typed_mismatch, alloc_deferred_no_length |
 | DEALLOCATE | F90 | ✅ |  | arrays_allocatable |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only, and only to derived-type objects allocated through pointers | pointers, unsupported_strided_ptr, unsupported_poly_ptr_obj |
@@ -179,7 +179,7 @@ revisions; **N/A** is compiler behavior rather than language.
 |---|---|---|---|---|
 | Scalar components and default initialization | Mixed | ✅ |  | derived_types |
 | Structure constructors, including keyword components | Mixed | ✅ |  | struct_constructors |
-| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments and in output; not elsewhere in expressions | feature_derived_ctor_arr, derived_array_constructor_arg, derived_typed_constructor, unsupported_ctor_outside_assign |
+| Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments, in output, and as arguments of SIZE, SHAPE, LBOUND and UBOUND; not elsewhere in expressions | feature_derived_ctor_arr, derived_array_constructor_arg, derived_typed_constructor, derived_constructor_inquiry, constructor_implied_do_variable, component_two_ranked_parts |
 | Array, ALLOCATABLE and POINTER components | Mixed | ✅ |  | allocatable_components, pointers |
 | Recursive derived types (linked lists, trees) | Mixed | ✅ |  | linked_structures, final_recursive |
 | Nested derived-type components | F90 | ✅ |  | derived_types |
@@ -205,7 +205,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | CLASSOF declarations | F2023 | ✅ | `classof(x)` for x of derived type, as `class(t)` | typeof_classof, typeof_local, classof_intrinsic |
 | CLASS(*) | F2003 | ✅ |  | unlimited_polymorphic |
 | Scalar polymorphic POINTER objects | F2003 | 🟡 | Pointing to objects allocated through pointers; not to variables | polymorphic_list, unsupported_poly_ptr_obj |
-| Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= | dynamic_dispatch, unsupported_alloc_mold_poly |
+| Scalar polymorphic ALLOCATABLE objects | F2003; MOLD F2008 | 🟡 | Not MOLD= | dynamic_dispatch, allocate_mold_polymorphic, allocate_mold_incompatible |
 | Polymorphic ALLOCATABLE arrays and CLASS(*) ALLOCATABLE objects | F2003; MOLD F2008; assumed rank F2018 | 🟡 | Rank 1 only; not arrays of CLASS(*) | class_arrays, class_arrays2, unsupported_class_rank2 |
 | ABSTRACT types and DEFERRED bindings | F2003 | ✅ |  | abstract_select_type, abstract_empty_parent |
 | Parameterized derived types | F2003 | 🟡 | KIND and LEN parameters with constant values (defaults, keywords, inquiries such as `x%n`) in variables, arrays, components and dummies; structure constructors `t(8, 3)(...)`; dummy arguments with assumed LEN parameters (`type(t(8, *))`), whose components take their shapes and lengths from the actual argument; local variables and arrays of procedures with LEN values known only at run time (`type(t(8, n))`). Not yet: deferred parameters (`:`) with ALLOCATE, type-bound procedures, extension. `--compile` writes each constant instance as a derived type of its own (procedures with assumed parameters are copied as written) | pdt_basic, pdt_kinds, pdt_constructors, pdt_assumed, pdt_assumed_chars, pdt_no_default, pdt_too_many_params, pdt_unknown_param, pdt_param_undeclared, kind_attribute_outside_type, pdt_assumed_local, pdt_assign_param, pdt_assign_assumed_param, pdt_kind_assumed, pdt_ctor_too_many, pdt_wrong_instance, pdt_default_len_component, unsupported_pdt_deferred, pdt_runtime_locals, pdt_runtime_arrays, pdt_runtime_in_main, pdt_runtime_save, pdt_runtime_kind |
@@ -309,7 +309,7 @@ revisions; **N/A** is compiler behavior rather than language.
 
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
-| Coarrays | F2008 | ❌ |  | unsupported_coarray |
+| Coarrays | F2008; collectives F2018 | 🟡 | On one image, as gfortran -fcoarray=single runs them: coarray declarations (`[*]`, `[0:1, 2:*]`, CODIMENSION, ALLOCATABLE, dummies, of derived type, in modules), coindexed objects and assignments (a constant image index other than 1 is an error), THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX, LCOBOUND, UCOBOUND, COSHAPE, FAILED_IMAGES, STOPPED_IMAGES, IMAGE_STATUS, SYNC ALL, IMAGES and MEMORY, CRITICAL, CO_SUM, CO_MIN, CO_MAX, CO_BROADCAST, CO_REDUCE, the STAT_ constants. Not several images, LOCK and UNLOCK, events, teams or FAIL IMAGE. `--compile` copies coarray units and builds with -fcoarray=single | coarray_basics, coarray_inquiries, coarray_procedures, coarray_image_two, coarray_not_coarray, coarray_corank, coarray_sync_images, coarray_broadcast_image, coarray_deferred_cobounds, coarray_lock, coarray_teams, coarray_end_critical |
 | OpenMP and OpenACC directives | N/A | ➖ | Directives are comments, so a program runs serially, as with gfortran without -fopenmp |  |
 
 ## sfort

@@ -568,7 +568,9 @@ including PARAMETER tables (`type(elem), parameter :: table(3) =
 [elem(1, 'H'), ...]`); ALLOCATE with MOLD= of a structure; array
 constructors with a type-spec (`list = [t ::]`, then `list = [list, t(k)]`);
 and LBOUND and UBOUND of a component of an element (`a(2)%k`) give the
-component's declared bounds. Pointers to intrinsic types take bounds:
+component's declared bounds. ALLOCATE with a polymorphic MOLD= gives the new
+object the mold's dynamic type (and its default values); SIZE, SHAPE and the
+bounds take array constructors of structures. Pointers to intrinsic types take bounds:
 `q(0:) => a` and `p(1:2, 1:3) => a`.
 
 Not yet: CLASS arrays
@@ -737,6 +739,14 @@ PAD= and ORDER=; CSHIFT and EOSHIFT take arrays of shifts and boundaries;
 WHERE constructs nest; BESSEL_JN and BESSEL_YN have their three-argument
 forms; and OUT_OF_RANGE (F2018) is supported (with the standard's answers in
 two cases where gfortran 17 is wrong).
+
+Coarrays run on one image, as gfortran's `-fcoarray=single` runs them:
+coarray declarations (`real :: a(n)[*]`, `[0:1, 2:*]`, ALLOCATABLE, dummies,
+module variables), coindexed objects (`x[1]`, which is `x`; a constant image
+index other than 1 is an error), THIS_IMAGE, NUM_IMAGES, the cobounds and
+other inquiries, SYNC ALL, SYNC IMAGES, SYNC MEMORY, CRITICAL and the
+collectives (CO_SUM, ...). Not yet: more than one image, locks, events and
+teams.
 
 NAMELIST groups are written and read as gfortran does
 (`namelist /cfg/ n, x, s` then `write (u, nml=cfg)` or `read (u, nml=cfg)`):

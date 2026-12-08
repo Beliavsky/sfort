@@ -20,7 +20,7 @@ contains
         case ('size', 'lbound', 'ubound')
             if (actual(3) /= 0) call error('KIND= is not supported yet for '//upper(name))
             if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
-            v = array_inquiry(name, actual(1), actual(2))
+            v = array_inquiry(name, struct_value(actual(1)), actual(2))
         case ('allocated')
             h = dt_handle(actual(1), hdt)
             if (is_any_node(actual(1))) h = actual(1)
@@ -136,6 +136,24 @@ contains
             if (nr > 0) src = syms(id)%arr
         end function whole_component
     end function section_shape
+
+    ! An array constructor of structures n, as an argument of an inquiry
+    ! (SIZE, SHAPE, the bounds): assigned to a hidden array of structures,
+    ! whose name is returned (other nodes as they are).
+    module recursive integer function struct_value(n) result(r)
+        integer, intent(in) :: n
+        integer :: dt
+        character(:), allocatable :: hn
+        r = n
+        if (nodes(n)%kind /= N_ARRAY_CONS) return
+        if (.not. is_struct(n, dt)) return
+        hn = hidden_struct(dt, 1)
+        r = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+        nodes(r)%name = hn
+        call emit_assignment(r, n)
+        r = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+        nodes(r)%name = hn
+    end function struct_value
 
     module recursive function array_inquiry(name, arg, dnode) result(v)
         character(*), intent(in) :: name
@@ -718,6 +736,7 @@ contains
                 call error('KIND= is not supported yet for '//upper(name))
             end if
             if (rank_of(actual(1)) == 0) call error('the argument of '//upper(name)//' must be an array')
+            actual(1) = struct_value(actual(1))
             if (nodes(actual(1))%kind == N_NAME) then
                 id = named(actual(1))
                 if (syms(id)%ty == TY_DT) id = proxy_leaf(id)

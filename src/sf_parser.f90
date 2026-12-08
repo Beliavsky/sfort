@@ -22,7 +22,8 @@ module sf_parser
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
                           S_END_SELECT = 12, S_END_TYPE = 13, S_ELSEWHERE = 14, S_END_WHERE = 15, &
                           S_END_INTERFACE = 16, S_END_BLOCK = 17, S_END_ASSOCIATE = 18, S_GUARD = 19, &
-                          S_END_FORALL = 20, S_END_PROCEDURE = 21, S_END_SUBMODULE = 22, S_RANK = 23
+                          S_END_FORALL = 20, S_END_PROCEDURE = 21, S_END_SUBMODULE = 22, S_RANK = 23, &
+                          S_END_CRITICAL = 24
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
@@ -191,6 +192,193 @@ contains
         read (text(1:k - 1), *, iostat=ios) v
         if (ios /= 0) v = -1
     end function lit_int
+
+    ! ------------------------------------------------------------ coarrays
+    ! [lo:hi, ..., lo:*] after a coarray's name: an N_SHAPE of N_RANGE (ival
+    ! 1 on one ending in "*"; a deferred coshape [:] has empty ranges).
+    integer function parse_coshape() result(sh)
+        integer :: spec, lo, l, c
+        sh = new_node(N_SHAPE, cur_line(), cur_col())
+        call expect_op('[')
+        do
+            l = cur_line(); c = cur_col()
+            spec = new_node(N_RANGE, l, c)
+            if (is_op(0, '*')) then
+                p = p + 1
+                nodes(spec)%ival = 1
+            else if (is_op(0, ':')) then
+                p = p + 1
+            else
+                lo = parse_expr()
+                if (is_op(0, ':')) then
+                    p = p + 1
+                    nodes(spec)%a = lo
+                    if (is_op(0, '*')) then
+                        p = p + 1
+                        nodes(spec)%ival = 1
+                    else
+                        nodes(spec)%b = parse_expr()
+                    end if
+                else
+                    nodes(spec)%b = lo
+                end if
+            end if
+            call add_kid(sh, spec)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(']')
+    end function parse_coshape
+
+    ! An image selector after designator d: d[i, j, STAT=s].
+    integer function parse_image_selector(d) result(e)
+        integer, intent(in) :: d
+        integer :: x, kw
+        e = new_node(N_COINDEX, cur_line(), cur_col())
+        nodes(e)%a = d
+        call expect_op('[')
+        do
+            if (tk(0) == T_NAME .and. is_op(1, '=')) then
+                kw = new_node(N_KWARG, cur_line(), cur_col())
+                nodes(kw)%name = tx(0)
+                p = p + 2
+                nodes(kw)%a = parse_expr()
+                call add_kid(e, kw)
+            else if (is_op(0, '*')) then
+                ! (In ALLOCATE: a(n)[*].)
+                x = new_node(N_RANGE, cur_line(), cur_col())
+                nodes(x)%ival = 1
+                p = p + 1
+                call add_kid(e, x)
+            else
+                x = parse_subscript()
+                if (nodes(x)%kind == N_RANGE .and. is_op(0, '*')) then
+                    p = p + 1
+                    nodes(x)%ival = 1
+                end if
+                call add_kid(e, x)
+            end if
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(']')
+    end function parse_image_selector
+
+    ! [name:] CRITICAL [(STAT=, ERRMSG=)] ... END CRITICAL [name]: an N_BLOCK
+    ! with ival = 2.
+    recursive integer function parse_critical(cname) result(s)
+        character(*), intent(in) :: cname
+        integer :: line, col, stop_at
+        line = cur_line()
+        col = cur_col()
+        s = new_node(N_BLOCK, line, col)
+        nodes(s)%name = cname
+        nodes(s)%ival = 2
+        p = p + 1
+        if (is_op(0, '(')) then
+            nodes(s)%a = new_node(N_ARGLIST, cur_line(), cur_col())
+            p = p + 1
+            call parse_args(nodes(s)%a)
+        end if
+        call expect_eos()
+        call parse_block(s, stop_at)
+        if (stop_at /= S_END_CRITICAL) then
+            if (stop_at == S_END_PROGRAM .or. stop_at == S_END) call stray_end(stop_at, 'CRITICAL', line, col)
+            call stray_end(stop_at)
+        end if
+        call end_construct('CRITICAL', cname)
+    end function parse_critical
+
+    ! SYNC ALL [(...)], SYNC IMAGES (set [, ...]), SYNC MEMORY [(...)].
+    integer function parse_sync() result(s)
+        character(:), allocatable :: what
+        integer :: k
+        s = new_node(N_SYNC, cur_line(), cur_col())
+        if (tx(0) == 'sync') then
+            p = p + 1
+            if (tk(0) /= T_NAME) call error_here('expected ALL, IMAGES or MEMORY after SYNC'//found())
+            what = tx(0)
+        else
+            what = tx(0)
+            what = what(5:)
+        end if
+        p = p + 1
+        select case (what)
+        case ('all'); nodes(s)%op = 1
+        case ('images'); nodes(s)%op = 2
+        case ('memory'); nodes(s)%op = 3
+        case ('team'); call error_here('teams (SYNC TEAM) are not supported yet')
+        case default; call error_here('expected ALL, IMAGES or MEMORY after SYNC')
+        end select
+        if (nodes(s)%op == 2 .and. .not. is_op(0, '(')) call error_here('SYNC IMAGES needs (image set)')
+        if (is_op(0, '(')) then
+            p = p + 1
+            if (nodes(s)%op == 2) then
+                if (is_op(0, '*')) then
+                    nodes(s)%ival = 1
+                    p = p + 1
+                else
+                    nodes(s)%a = parse_expr()
+                end if
+                if (is_op(0, ',')) then
+                    p = p + 1
+                else
+                    call expect_op(')')
+                    call expect_eos()
+                    return
+                end if
+            end if
+            if (is_op(0, ')')) then
+                p = p + 1
+            else
+                call parse_args(s)
+            end if
+            do k = 1, nkids(s)
+                if (nodes(kid(s, k))%kind /= N_KWARG) call error_at_node(kid(s, k), 'expected STAT= or ERRMSG=')
+            end do
+        end if
+        call expect_eos()
+    end function parse_sync
+
+    ! LOCK (lock-variable [, ACQUIRED_LOCK=, STAT=, ERRMSG=]) and UNLOCK.
+    integer function parse_lock() result(s)
+        integer :: list
+        s = new_node(N_LOCK, cur_line(), cur_col())
+        nodes(s)%op = merge(1, 2, tx(0) == 'lock')
+        p = p + 1
+        call expect_op('(')
+        list = new_node(N_ARGLIST, cur_line(), cur_col())
+        call parse_args(list)
+        if (nkids(list) == 0) call error_here('LOCK and UNLOCK need a lock variable')
+        nodes(s)%a = kid(list, 1)
+        nodes(s)%kids = nodes(list)%kids(2:nkids(list))
+        nodes(s)%nk = nkids(list) - 1
+        call expect_eos()
+    end function parse_lock
+
+    ! EVENT POST (event-variable [, STAT=, ERRMSG=]) and EVENT WAIT (...,
+    ! UNTIL_COUNT=).
+    integer function parse_event() result(s)
+        integer :: list
+        s = new_node(N_EVENT, cur_line(), cur_col())
+        p = p + 1
+        if (is_word(0, 'post')) then
+            nodes(s)%op = 1
+        else if (is_word(0, 'wait')) then
+            nodes(s)%op = 2
+        else
+            call error_here('expected POST or WAIT after EVENT'//found())
+        end if
+        p = p + 1
+        call expect_op('(')
+        list = new_node(N_ARGLIST, cur_line(), cur_col())
+        call parse_args(list)
+        if (nkids(list) == 0) call error_here('EVENT POST and EVENT WAIT need an event variable')
+        nodes(s)%a = kid(list, 1)
+        nodes(s)%kids = nodes(list)%kids(2:nkids(list))
+        nodes(s)%nk = nkids(list) - 1
+        call expect_eos()
+    end function parse_event
 
     ! NAMELIST /group/ a, b [[,] /group2/ c, ...]
     integer function parse_namelist() result(s)
@@ -1058,7 +1246,6 @@ contains
     end function expect_name
 
     subroutine expect_eos()
-        if (is_op(0, '[')) call error_here('coarrays are not supported')
         if (is_word(0, 'bind')) call error_here('BIND(C) is not supported yet')
         if (tk(0) /= T_EOS) call error_here('unexpected text at end of statement'//found())
         p = p + 1
@@ -1173,6 +1360,8 @@ contains
                 block_end = S_END_INTERFACE
             else if (is_word(1, 'block')) then
                 block_end = S_END_BLOCK
+            else if (is_word(1, 'critical')) then
+                block_end = S_END_CRITICAL
             else if (is_word(1, 'associate')) then
                 block_end = S_END_ASSOCIATE
             else if (is_word(1, 'forall')) then
@@ -1192,6 +1381,7 @@ contains
         case ('endwhere'); block_end = S_END_WHERE
         case ('endinterface'); block_end = S_END_INTERFACE
         case ('endblock'); block_end = S_END_BLOCK
+        case ('endcritical'); block_end = S_END_CRITICAL
         case ('endassociate'); block_end = S_END_ASSOCIATE
         case ('endforall'); block_end = S_END_FORALL
         case ('elsewhere'); block_end = S_ELSEWHERE
@@ -1255,6 +1445,7 @@ contains
         case (S_END_WHERE); call error_here('END WHERE without a matching WHERE')
         case (S_END_INTERFACE); call error_here('END INTERFACE without a matching INTERFACE')
         case (S_END_BLOCK); call error_here('END BLOCK without a matching BLOCK')
+        case (S_END_CRITICAL); call error_here('END CRITICAL without a matching CRITICAL')
         case (S_END_ASSOCIATE); call error_here('END ASSOCIATE without a matching ASSOCIATE')
         case (S_END_MODULE); call error_here('END MODULE without a matching MODULE')
         case (S_END_PROCEDURE); call error_here('END PROCEDURE without a matching MODULE PROCEDURE')
@@ -1495,21 +1686,25 @@ contains
             p = p + 2
             if (.not. (is_word(0, 'do') .or. is_word(0, 'select') .or. is_word(0, 'selectcase') .or. &
                        is_word(0, 'block') .or. is_word(0, 'associate') .or. is_word(0, 'selecttype') .or. &
-                       is_word(0, 'if') .or. is_word(0, 'forall') .or. is_word(0, 'selectrank'))) &
+                       is_word(0, 'if') .or. is_word(0, 'forall') .or. is_word(0, 'selectrank') .or. &
+                       is_word(0, 'critical'))) &
                 call error_here('a construct name must be on IF, DO, SELECT CASE, SELECT TYPE, SELECT RANK, '// &
-                                'BLOCK, ASSOCIATE or FORALL'//found())
+                                'BLOCK, ASSOCIATE, CRITICAL or FORALL'//found())
         end if
         if (tk(0) /= T_NAME) call error_here('expected a statement'//found())
         if (is_op(1, '=') .or. is_op(1, '=>')) then
             s = parse_assignment()
             return
         end if
-        if (is_op(1, '(') .or. is_op(1, '%')) then
-            ! name(...) =, name(...)(i:j) =, name%comp(...)%comp = ...
+        if (is_op(1, '(') .or. is_op(1, '%') .or. is_op(1, '[')) then
+            ! name(...) =, name(...)(i:j) =, name%comp(...)%comp = ...,
+            ! and coindexed: name[i] = ...
             j = 1
             do
                 if (is_op(j, '(')) then
                     j = after_parens(j)
+                else if (is_op(j, '[')) then
+                    j = after_brackets(j)
                 else if (is_op(j, '%') .and. tk(j + 1) == T_NAME) then
                     j = j + 2
                 else
@@ -1698,6 +1893,18 @@ contains
             call error_here('ASSIGN and assigned GO TO are not supported')
         case ('namelist')
             s = parse_namelist()
+        case ('critical')
+            s = parse_critical(cname)
+        case ('sync', 'syncall', 'syncimages', 'syncmemory')
+            s = parse_sync()
+        case ('lock', 'unlock')
+            s = parse_lock()
+        case ('event')
+            s = parse_event()
+        case ('form', 'change', 'syncteam', 'endteam', 'formteam', 'changeteam')
+            call error_here('teams (FORM TEAM, CHANGE TEAM) are not supported yet')
+        case ('fail', 'failimage')
+            call error_here('FAIL IMAGE is not supported yet')
         case ('contains', &
               'common', 'equivalence', &
               'entry')
@@ -1834,6 +2041,25 @@ contains
 
     ! Offset from p of the token after the parenthesized list that starts at
     ! offset k.
+    integer function after_brackets(k) result(j)
+        integer, intent(in) :: k
+        integer :: level
+        level = 0
+        j = k
+        do
+            if (tk(j) == T_EOS .or. tk(j) == T_EOF) return
+            if (is_op(j, '[')) level = level + 1
+            if (is_op(j, ']')) then
+                level = level - 1
+                if (level == 0) then
+                    j = j + 1
+                    return
+                end if
+            end if
+            j = j + 1
+        end do
+    end function after_brackets
+
     integer function after_parens(k) result(j)
         integer, intent(in) :: k
         integer :: level
@@ -1979,7 +2205,7 @@ contains
         integer :: target, value, line, col
         line = cur_line()
         col = cur_col()
-        if (is_op(1, '(') .or. is_op(1, '%')) then
+        if (is_op(1, '(') .or. is_op(1, '%') .or. is_op(1, '[')) then
             target = parse_primary()
         else
             target = new_node(N_NAME, line, col)
@@ -2616,7 +2842,7 @@ contains
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs
         logical :: has_colons, is_class
         character(:), allocatable :: attr, tname
-        integer :: rexpr
+        integer :: rexpr, codims
         line = cur_line()
         col = cur_col()
         kind_expr = 0
@@ -2697,6 +2923,7 @@ contains
         end if
         attrs = len_flags
         if (is_class) attrs = ior(attrs, DECL_CLASS)
+        codims = 0
         dims = 0
         do while (is_op(0, ','))
             p = p + 1
@@ -2760,6 +2987,9 @@ contains
             case ('nopass')
                 if (base /= BASE_PROCEDURE) call error_here('NOPASS is only for procedure pointer components')
                 attrs = ior(attrs, DECL_NOPASS)
+            case ('codimension')
+                if (.not. is_op(0, '[')) call error_here('expected [ after CODIMENSION')
+                codims = parse_coshape()
             case ('rank')
                 ! RANK(n) (F2023): n deferred or assumed dimensions, as
                 ! DIMENSION(:, ...); a named constant n is found later.
@@ -2798,6 +3028,12 @@ contains
             if (is_op(0, '(')) then
                 sh = parse_shape()
                 nodes(e)%b = sh
+            end if
+            ! A coarray: its codimensions.
+            if (is_op(0, '[')) then
+                nodes(e)%c = parse_coshape()
+            else
+                nodes(e)%c = codims
             end if
             if (is_op(0, '*')) call error_here('a length for one entity, as in "name*n", is not supported; '// &
                                                'give the length in the type, as in character(len=n)')
@@ -4112,6 +4348,7 @@ contains
                     p = p + 1
                     call parse_args(e)
                 end if
+                if (is_op(0, '[')) e = parse_image_selector(e)
                 call parse_components(e)
                 if (is_op(0, '(')) then
                     ! A substring of an array element, as in names(i)(1:3).
@@ -4128,6 +4365,7 @@ contains
                 e = new_node(N_NAME, l, c)
                 nodes(e)%name = tx(0)
                 p = p + 1
+                if (is_op(0, '[')) e = parse_image_selector(e)
                 call parse_components(e)
             end if
         case default

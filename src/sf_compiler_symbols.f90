@@ -240,6 +240,16 @@ contains
         syms(id)%is_param = is_param
         syms(id)%active_do = .false.
         syms(id)%is_global = in_module .and. cur_proc == 0
+        block
+            integer :: q
+            do q = 1, npend_co
+                if (pend_co_scope(q) /= cur_scope) cycle
+                if (pend_co_name(q)%s /= name) cycle
+                syms(id)%coshape = pend_co_shape(q)
+                pend_co_scope(q) = -1
+                exit
+            end do
+        end block
     end function add_symbol
 
     ! For an undeclared name when IMPLICIT NONE is only sfort's default.

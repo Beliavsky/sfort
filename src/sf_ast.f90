@@ -11,7 +11,7 @@ module sf_ast
                                   N_UNARY = 6, N_BINARY = 7, N_CALL = 8, N_KWARG = 9, &
                                   N_RANGE = 10, N_ARRAY_CONS = 11, N_IMPLIED_DO = 12, N_SHAPE = 13, &
                                   N_SUBSTR = 14, N_COMPONENT = 15, N_BOZ = 16, N_COND = 17, &
-                                  N_MULTI = 18
+                                  N_MULTI = 18, N_COINDEX = 19
     ! Statement node kinds
     integer, parameter, public :: N_PROGRAM = 20, N_IMPLICIT_NONE = 21, N_DECL = 22, N_ENTITY = 23, &
                                   N_ASSIGN = 24, N_IF = 25, N_ARM = 26, N_DO = 27, N_DO_WHILE = 28, &
@@ -23,7 +23,7 @@ module sf_ast
                                   N_SELECT_TYPE = 60, N_TYPE_GUARD = 61, N_FORALL = 62, N_FORALL_SPEC = 63, &
                                   N_FORALL_PUSH = 64, N_ENUM_TYPE = 65, &
                                   N_DO_CONCURRENT = 66, N_LOCALITY = 67, N_SELECT_RANK = 68, &
-                                  N_NAMELIST = 69
+                                  N_NAMELIST = 69, N_SYNC = 70, N_LOCK = 71, N_EVENT = 72
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
@@ -144,6 +144,16 @@ module sf_ast
     !   N_SELECT: name = construct name, a = selector expression, kids = N_CASE.
     !   N_MULTI: a multiple subscript (F2023), @v (a = v) or @lo:hi:st (a = an
     !   N_RANGE of rank-1 arrays), standing for size(v) subscripts.
+    !   N_COINDEX: a coindexed object x[i, j] (coarrays): a = the designator
+    !           (x, a(2)), kids = cosubscripts and N_KWARG (STAT=, TEAM=, ...).
+    !   N_ENTITY: c = its coshape (an N_SHAPE of N_RANGE, as for a shape;
+    !           ival 1 on the last for "*") for a coarray, or 0.
+    !   N_SYNC: SYNC ALL (op 1), SYNC IMAGES (op 2; a = the image set, or 0
+    !           with ival = 1 for "*"), SYNC MEMORY (op 3); kids = N_KWARG
+    !           STAT= and ERRMSG=. N_LOCK: LOCK (op 1) or UNLOCK (op 2) of a;
+    !           N_EVENT: EVENT POST (op 1) or EVENT WAIT (op 2) of a; kids =
+    !           their N_KWARG specifiers. CRITICAL is an N_BLOCK with ival = 2
+    !           (a = N_ARGLIST of its STAT= and ERRMSG=, or 0).
     !   N_COND: a conditional expression (F2023), (c1 ? e1 : c2 ? e2 : e):
     !           kids = c1, e1, c2, e2, ..., e (an odd number). As an actual
     !           argument a consequent may be N_NAME "$nil" (.NIL.: absent).

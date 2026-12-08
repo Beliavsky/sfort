@@ -211,7 +211,10 @@ contains
         end if
         call write_text(gen, text)
         log = dir//sep()//'build.log'
-        cmd = fc_name//' '//flags//' -ffree-line-length-none -J "'//dir//'" -o "'//exe//'" "'//gen//'" > "'// &
+        ! (-fcoarray=single: coarray units are copied as written, and run on
+        ! one image, as sfort runs them.)
+        cmd = fc_name//' '//flags//' -ffree-line-length-none -fcoarray=single -J "'//dir//'" -o "'//exe//'" "'// &
+              gen//'" > "'// &
               log//'" 2>&1'
         if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
         if (windows()) cmd = '"'//cmd//'"'

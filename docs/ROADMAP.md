@@ -237,12 +237,16 @@ To do:
   LEADING_ZERO=, and AT mixed with A for array items (gfortran lacks them).
 - Connection modes DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and
   LEADING_ZERO= in OPEN, READ, WRITE and INQUIRE.
+- Coarrays on one image (as gfortran -fcoarray=single). Still to do: several
+  images, LOCK/UNLOCK, events, teams.
 - NAMELIST input and output (not yet arrays of derived type or internal-file
   output).
 - IANY, IALL, IPARITY and PARITY.
 - Derived types: array component defaults, initialized arrays and PARAMETER
   tables of structures, MOLD= of a structure, typed constructors [t :: ...],
-  bounds of components of elements; pointer bounds and remapping.
+  bounds of components of elements; pointer bounds and remapping; polymorphic
+  MOLD=; constructors of structures in inquiries. Still to do: CLASS arrays
+  of rank above 1, bounds for pointers to derived types.
   (Array components of pointer-allocated objects, once of size 0, are fixed.)
 - DIM= for MAXLOC, MINLOC and FINDLOC on any rank; RESHAPE's PAD= and
   ORDER=; array SHIFT and BOUNDARY for CSHIFT and EOSHIFT; nested WHERE; the

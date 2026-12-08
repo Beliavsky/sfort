@@ -1032,9 +1032,9 @@ contains
             if (mold /= 0 .and. (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL)) then
                 id = lookup(nodes(k)%name)
                 if (id > 0) then
-                    if (syms(id)%is_class .or. (syms(id)%ptr_dt /= 0 .and. syms(id)%is_class)) &
-                        call error('MOLD= for a polymorphic object is not supported yet')
-                    if (syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0) then
+                    if (syms(id)%is_class .and. syms(id)%rank > 0) &
+                        call error('MOLD= for a CLASS array is not supported yet')
+                    if ((syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0) .and. .not. syms(id)%is_class) then
                         ! TYPE(t): MOLD gives only the shape (its type must
                         ! be t's); the object is default-initialized, as by
                         ! a plain ALLOCATE.
@@ -1101,6 +1101,27 @@ contains
                     if (nodes(s)%name /= '') then
                         adt = find_type(nodes(s)%name)
                         if (.not. extends_type(adt, dm)) call error(dt_name(adt)//' does not extend '//dt_name(dm))
+                    end if
+                    if (mold /= 0 .and. nodes(s)%name == '') then
+                        ! MOLD=: a new object of the mold's dynamic type, with
+                        ! its default values (not the mold's).
+                        if (.not. is_struct(mold, sdt2)) call error('MOLD= must be of derived type here')
+                        hsrc = dt_handle(mold, hdt2)
+                        if (hsrc /= 0) then
+                            if (.not. extends_type(hdt2, dm)) &
+                                call error('MOLD= of '//dt_name(hdt2)//' is not type compatible with "'// &
+                                           nodes(k)%name//'" of '//dt_name(dm))
+                            jskip = alloc_check(k, sid)
+                            call new_like(sid, hsrc, hdt2, dm)
+                            if (stat /= 0) then
+                                lo = constant_int(0_i8, TY_I4)
+                                pc = emit(OP_MOVI, stat, lo%slot, 0, 0, 0, at_line, at_col)
+                            end if
+                            if (jskip /= 0) call patch_target(jskip, prog%nc + 1)
+                            cycle
+                        end if
+                        if (.not. extends_type(sdt2, dm)) call error(dt_name(sdt2)//' does not extend '//dt_name(dm))
+                        adt = sdt2
                     end if
                     if (source /= 0) then
                         if (.not. is_struct(source, sdt2)) call error('SOURCE= must be of derived type here')
@@ -1422,6 +1443,38 @@ contains
                 call fill_default(syms(lid)%arr, lf, .false.)
             end do
         end subroutine allocate_dt
+        ! Handle sid gets a new object of the dynamic type of the object of
+        ! handle hm (declared type hdt; the target's declared type dm): for
+        ! each type that could be, a test of the type number and the
+        ! allocation of that type, with its default values.
+        subroutine new_like(sid, hm, hdt, dm)
+            integer, intent(in) :: sid, hm, hdt, dm
+            integer :: t, tn, jf, ipc, nend
+            integer, allocatable :: ends(:)
+            type(val_t) :: tv, c, tc
+            tn = new_node(N_CALL, nodes(hm)%line, nodes(hm)%col)
+            nodes(tn)%name = tid_name(hdt)
+            call add_kid(tn, hm)
+            tv = gen_expr(tn)
+            allocate (ends(ndtypes))
+            nend = 0
+            do t = 1, ndtypes
+                if (.not. extends_type(t, hdt) .or. .not. extends_type(t, dm)) cycle
+                if (dtypes(t)%abstract) cycle
+                tc = constant_int(int(t, i8), TY_I8)
+                c = temp(TY_L)
+                ipc = emit(OP_IEQ, c%slot, tv%slot, tc%slot, 0, 0, at_line, at_col)
+                jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+                call heap_new(sid, t)
+                nend = nend + 1
+                ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(jf, prog%nc + 1)
+            end do
+            do t = 1, nend
+                call patch_target(ends(t), prog%nc + 1)
+            end do
+        end subroutine new_like
+
         ! Whether MOLD node m is a structure of the type of object id.
         logical function same_struct_type(id, m) result(yes)
             integer, intent(in) :: id, m

@@ -863,6 +863,9 @@ contains
         syms(nid)%contiguous = s0%contiguous
         syms(nid)%is_global = s0%is_global
         syms(nid)%cdeferred = s0%cdeferred
+        syms(nid)%coshape = s0%coshape
+        syms(nid)%nml = s0%nml
+        syms(nid)%nml_scope = s0%nml_scope
         syms(nid)%is_protected = s0%protected_decl .or. s0%is_protected
         syms(nid)%gen = s0%gen
         syms(nid)%is_pointer = s0%is_pointer
@@ -911,6 +914,10 @@ contains
             call constant('logical8', 1); call constant('logical16', 2)
             call constant('logical32', 4); call constant('logical64', 8)
             call constant('real16', -2)
+            ! (Coarrays: gfortran's values.)
+            call constant('stat_failed_image', 6001); call constant('stat_stopped_image', 6000)
+            call constant('stat_locked', 1); call constant('stat_locked_other_image', 2)
+            call constant('stat_unlocked', 0)
             cur_scope = saved
         end if
         sc = env_scope
