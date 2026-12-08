@@ -13,6 +13,7 @@ module sf_driver
     use sf_bytecode, only: string_t, prog
     use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
+    use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file
     implicit none
     private
     public :: run_command_line, SFORT_VERSION
@@ -31,6 +32,12 @@ module sf_driver
     ! A REPL step: where to save the state when the program stops; where to
     ! write the compile and run times ('' for nowhere), and the clock.
     character(:), allocatable :: step_state_out, step_time_file
+
+    ! The preprocessor: cpp_mode 1 for -cpp, -1 for -nocpp, 0 to preprocess
+    ! the files gfortran preprocesses (.F90, .F, ...); the -D and -U options
+    ! in order ("D" or "U" then the text); the -I directories.
+    integer :: cpp_mode = 0
+    type(string_t), allocatable :: cpp_opts(:), inc_dirs(:)
     integer(i8) :: clock_rate = 1, clock_start = 0, clock_compiled = 0
 
 contains
@@ -97,6 +104,24 @@ contains
                 exit
             case ('--implicit-typing')
                 implicit_typing = .true.
+            case ('-cpp')
+                cpp_mode = 1
+            case ('-nocpp')
+                cpp_mode = -1
+            case ('-D', '-U', '-I')
+                if (i == n) then
+                    write (error_unit, '(a)') 'sfort: '//arg//' needs a value'
+                    call quit(EXIT_SOURCE_ERROR)
+                end if
+                block
+                    character(:), allocatable :: v
+                    integer :: ln
+                    call get_command_argument(i + 1, length=ln)
+                    allocate (character(ln) :: v)
+                    call get_command_argument(i + 1, v)
+                    call add_cpp_option(arg(2:2), v)
+                end block
+                i = i + 1
             case ('--emit-fortran')
                 emit_only = .true.
             case ('--compile')
@@ -124,6 +149,13 @@ contains
                 end block
                 i = i + 1
             case default
+                if (len(arg) > 2) then
+                    if (arg(1:2) == '-D' .or. arg(1:2) == '-U' .or. arg(1:2) == '-I') then
+                        call add_cpp_option(arg(2:2), arg(3:))
+                        deallocate (arg)
+                        cycle
+                    end if
+                end if
                 if (arg(1:1) == '-') then
                     write (error_unit, '(a)') 'sfort: unknown option "'//arg//'"; see --help'
                     call quit(EXIT_SOURCE_ERROR)
@@ -206,23 +238,40 @@ contains
             k = index(gen, '.exe', back=.true.)
             if (k > 0 .and. k == len(gen) - 3) gen = gen(1:k - 1)
             gen = gen//'.sfort.f90'
-        else
-            gen = dir//sep()//'program.f90'
+            call write_text(gen, text)
         end if
-        call write_text(gen, text)
+        call write_text(dir//sep()//'program.f90', text)
         log = dir//sep()//'build.log'
-        ! (-fcoarray=single: coarray units are copied as written, and run on
+        ! (Built in dir, where gfortran finds the modules of the program
+        ! itself, not stale ones of the same names in the current
+        ! directory, which it searches first; then moved to exe.
+        ! -fcoarray=single: coarray units are copied as written, and run on
         ! one image, as sfort runs them.)
-        cmd = fc_name//' '//flags//' -ffree-line-length-none -fcoarray=single -J "'//dir//'" -o "'//exe//'" "'// &
-              gen//'" > "'// &
-              log//'" 2>&1'
+        if (windows()) then
+            cmd = 'cd /d "'//dir//'" && '
+        else
+            cmd = 'cd "'//dir//'" && '
+        end if
+        cmd = cmd//fc_name//' '//flags//' -ffree-line-length-none -fcoarray=single -o program.exe program.f90 '// &
+              '> build.log 2>&1'
         if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
         if (windows()) cmd = '"'//cmd//'"'
         call execute_command_line(cmd, exitstat=es, cmdstat=cs)
         if (cs /= 0 .or. es /= 0) then
+            if (.not. keep_generated) gen = dir//sep()//'program.f90'
             write (error_unit, '(a)') 'sfort: '//fc_name//' could not compile the generated source '//gen// &
                 '; its messages follow'
             call show_file(log)
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+        if (windows()) then
+            cmd = 'move /y "'//dir//sep()//'program.exe" "'//exe//'" > nul'
+        else
+            cmd = 'mv -f "'//dir//sep()//'program.exe" "'//exe//'"'
+        end if
+        call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+        if (cs /= 0 .or. es /= 0) then
+            write (error_unit, '(a)') 'sfort: cannot write the executable '//exe
             call quit(EXIT_SOURCE_ERROR)
         end if
         ! (Kept after a failure, for its messages and source; removed now.)
@@ -277,6 +326,10 @@ contains
         write (output_unit, '(a)') '  --no-native        interpret modules marked !$sfort native instead of compiling them'
         write (output_unit, '(a)') '  --verbose          report on standard error how native modules are built or loaded'
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
+        write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
+        write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
+        write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
+        write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files in dir too'
         write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
         write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
         write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2)'
@@ -429,31 +482,79 @@ contains
 
     ! The program is the source files in the order given, as one text; the
     ! lines where each starts are recorded so that messages name the file.
+    subroutine add_cpp_option(what, v)
+        character(*), intent(in) :: what, v
+        if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
+        if (what == 'I') then
+            inc_dirs = [inc_dirs, string_t(v)]
+        else
+            cpp_opts = [cpp_opts, string_t(what//v)]
+        end if
+    end subroutine add_cpp_option
+
+    ! Whether to preprocess file path: with -cpp, or for the suffixes
+    ! gfortran preprocesses.
+    logical function preprocessed(path)
+        character(*), intent(in) :: path
+        integer :: k
+        preprocessed = cpp_mode == 1
+        if (cpp_mode /= 0) return
+        k = index(path, '.', back=.true.)
+        if (k == 0) return
+        select case (path(k + 1:))
+        case ('F', 'FOR', 'FTN', 'FPP', 'fpp', 'F90', 'F95', 'F03', 'F08', 'F18', 'F23')
+            preprocessed = .true.
+        end select
+    end function preprocessed
+
     subroutine read_sources(paths, src)
         type(string_t), intent(in) :: paths(:)
         character(:), allocatable, intent(out) :: src
-        integer :: k, line
+        integer :: k, line, j
         src = ''
         line = 1
         call set_source_name(paths(1)%s)
+        if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
         do k = 1, size(paths)
-            call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)])
+            if (preprocessed(paths(k)%s)) then
+                ! (Each file starts with only the predefined and -D macros, as
+                ! gfortran compiles each file by itself.)
+                call cpp_reset()
+                do j = 1, size(cpp_opts)
+                    if (cpp_opts(j)%s(1:1) == 'D') then
+                        call cpp_define(cpp_opts(j)%s(2:))
+                    else
+                        call cpp_undef(cpp_opts(j)%s(2:))
+                    end if
+                end do
+                call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)], 1)
+            else
+                call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)], 0)
+            end if
         end do
     end subroutine read_sources
 
     ! Append the text of file path to src, line being the line of the text
     ! where it starts; INCLUDE lines are replaced by the files they name.
     ! stack holds the files being included, to catch one that includes itself.
-    recursive subroutine add_file(path, src, line, stack)
+    ! mode: 1 preprocessed (#include lines are replaced too), 2 a file an
+    ! INCLUDE line of a preprocessed file names, which gfortran does not
+    ! preprocess, 0 neither.
+    recursive subroutine add_file(path, src, line, stack, mode)
         character(*), intent(in) :: path
         character(:), allocatable, intent(inout) :: src
         integer, intent(inout) :: line
         type(string_t), intent(in) :: stack(:)
+        integer, intent(in) :: mode
         character(:), allocatable :: text, name, full
         integer :: i, j, local, chunk, col, k
         logical :: exists
         call read_source(path, text)
         call add_source_file(path, line, 1)
+        if (mode == 1) then
+            call add_preprocessed(path, text, src, line, stack)
+            return
+        end if
         local = 0
         chunk = 1
         i = 1
@@ -462,6 +563,14 @@ contains
             if (j == 0) j = len(text) - i + 2
             j = i + j - 1
             local = local + 1
+            if (mode == 2 .and. j > i) then
+                k = verify(text(i:j - 1), ' '//achar(9))
+                if (k > 0) then
+                    if (text(i + k - 1:i + k - 1) == '#') call die(line, k, 'a file named by INCLUDE is not '// &
+                                                                   'preprocessed (gfortran ignores this line); '// &
+                                                                   'use #include', EXIT_SOURCE_ERROR)
+                end if
+            end if
             if (include_line(text(i:j - 1), name, col)) then
                 src = src//text(chunk:i - 1)
                 full = included_path(name, path, stack(1)%s)
@@ -472,7 +581,7 @@ contains
                                                      EXIT_SOURCE_ERROR)
                 end do
                 if (size(stack) > 64) call die(line, col, 'INCLUDE files are nested too deeply', EXIT_SOURCE_ERROR)
-                call add_file(full, src, line, [stack, string_t(full)])
+                call add_file(full, src, line, [stack, string_t(full)], mode)
                 call add_source_file(path, line, local + 1)
                 chunk = j + 1
             else
@@ -482,6 +591,89 @@ contains
         end do
         src = src//text(chunk:)
     end subroutine add_file
+
+    ! add_file for a preprocessed file, of text: each line through the
+    ! preprocessor, #include and INCLUDE lines replaced by their files.
+    recursive subroutine add_preprocessed(path, text, src, line, stack)
+        character(*), intent(in) :: path, text
+        character(:), allocatable, intent(inout) :: src
+        integer, intent(inout) :: line
+        type(string_t), intent(in) :: stack(:)
+        character(:), allocatable :: buf, out, inc, name, full
+        integer :: i, j, local, nbuf, col, d, kind
+        d = cpp_begin_file()
+        allocate (character(len(text) + 1024) :: buf)
+        nbuf = 0
+        local = 0
+        i = 1
+        do while (i <= len(text))
+            j = index(text(i:), achar(10))
+            if (j == 0) j = len(text) - i + 2
+            j = i + j - 1
+            local = local + 1
+            call cpp_line(text(i:j - 1), line, local, path, out, inc)
+            kind = 0
+            if (len(inc) > 0) then
+                kind = 1
+                name = inc
+                col = 1
+            else if (include_line(out, name, col)) then
+                kind = 2
+            end if
+            if (kind > 0) then
+                src = src//buf(1:nbuf)
+                nbuf = 0
+                full = find_include(name, path, stack(1)%s, line, col)
+                call add_file(full, src, line, [stack, string_t(full)], kind)
+                call add_source_file(path, line, local + 1)
+            else
+                call put(out//achar(10))
+                line = line + 1
+            end if
+            i = j + 1
+        end do
+        call cpp_end_file(d)
+        src = src//buf(1:nbuf)
+    contains
+        subroutine put(s)
+            character(*), intent(in) :: s
+            character(:), allocatable :: tmp
+            if (nbuf + len(s) > len(buf)) then
+                allocate (character(2*len(buf) + len(s)) :: tmp)
+                tmp(1:nbuf) = buf(1:nbuf)
+                call move_alloc(tmp, buf)
+            end if
+            buf(nbuf + 1:nbuf + len(s)) = s
+            nbuf = nbuf + len(s)
+        end subroutine put
+
+        ! The file to read for an INCLUDE or #include of name: where an
+        ! INCLUDE looks, then in the -I directories.
+        function find_include(name, from, main, line, col) result(full)
+            character(*), intent(in) :: name, from, main
+            integer, intent(in) :: line, col
+            character(:), allocatable :: full
+            logical :: exists
+            integer :: k
+            full = included_path(name, from, main)
+            inquire (file=full, exist=exists)
+            if (.not. exists) then
+                do k = 1, size(inc_dirs)
+                    inquire (file=inc_dirs(k)%s//'/'//name, exist=exists)
+                    if (exists) then
+                        full = inc_dirs(k)%s//'/'//name
+                        exit
+                    end if
+                end do
+            end if
+            if (.not. exists) call die(line, col, 'cannot find the include file "'//name//'"', EXIT_SOURCE_ERROR)
+            do k = 1, size(stack)
+                if (stack(k)%s == full) call die(line, col, 'the include file "'//name//'" includes itself', &
+                                                 EXIT_SOURCE_ERROR)
+            end do
+            if (size(stack) > 64) call die(line, col, 'include files are nested too deeply', EXIT_SOURCE_ERROR)
+        end function find_include
+    end subroutine add_preprocessed
 
     ! Whether s is an INCLUDE line, INCLUDE 'name' (or "name") alone on the
     ! line, perhaps with a comment; col is the column of INCLUDE.

@@ -109,6 +109,12 @@ def sfort_options(path):
     return m.group(1).split() if m else []
 
 
+def gfortran_options(path):
+    """The preprocessor options among a test's SFORT-OPTIONS, which gfortran
+    takes too."""
+    return [o for o in sfort_options(path) if o == "-cpp" or o[:2] in ("-D", "-U", "-I")]
+
+
 def program_tests(args, sfort, workdir):
     failures = []
     files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
@@ -129,7 +135,7 @@ def program_tests(args, sfort, workdir):
             g_out = open(path[:-4] + ".out", "rb").read()
         else:
             exe = os.path.join(workdir, name[:-4] + ".exe")
-            rc, out, err = run([args.gfortran, "-fcoarray=single", "-o", exe, path], workdir)
+            rc, out, err = run([args.gfortran, "-fcoarray=single"] + gfortran_options(path) + ["-o", exe, path], workdir)
             if rc != 0:
                 failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
                 continue
@@ -182,7 +188,7 @@ def backend_tests(args, sfort, workdir):
             g_out = open(path[:-4] + ".out", "rb").read()
         else:
             exe = os.path.join(workdir, name[:-4] + ".exe")
-            rc, out, err = run([args.gfortran, "-fcoarray=single", "-o", exe, path], workdir)
+            rc, out, err = run([args.gfortran, "-fcoarray=single"] + gfortran_options(path) + ["-o", exe, path], workdir)
             if rc != 0:
                 failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
                 continue

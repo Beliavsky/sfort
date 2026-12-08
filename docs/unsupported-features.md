@@ -10,7 +10,6 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | ❌ |  |
-| Preprocessor conditionals (`#if`, `#ifdef`, `#else`, `#endif`) | Extension | ❌ | A `#` line is an error |
 | Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type, and arrays of structures of types without ALLOCATABLE or POINTER components |

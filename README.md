@@ -254,6 +254,14 @@ Limits:
   for in the directory of the file that includes it, then in that of the
   source file given to sfort (where gfortran looks), then in the current
   directory. Messages name the included file and its line.
+- The C preprocessor, as gfortran runs it: files named `.F90` (or `.F` and
+  gfortran's other preprocessed suffixes), or every file with `-cpp`, go
+  through `#if`/`#ifdef`/`#elif`/`#else`/`#endif`, `#define` and `#undef`
+  (macros with and without arguments), `#include`, `#error` and `#warning`;
+  `-DNAME[=VALUE]`, `-UNAME` and `-Idir` work as in gfortran. `__GFORTRAN__`
+  and `__SFORT__` are defined. Line numbers in messages stay those of the
+  file. As in gfortran, a file named by a Fortran INCLUDE line is not
+  preprocessed (sfort reports a `#` line in it rather than ignoring it).
 - `implicit none` is the default: every variable must be declared, and the
   error for an undeclared one says so. `--implicit-typing` restores the
   classic rule (I–N integer, otherwise REAL) for scopes without

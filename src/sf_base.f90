@@ -5,7 +5,7 @@ module sf_base
     use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
-    public :: i4, i8, sp, dp, lower, int_str, object_of, die, quit, source_name, set_source_name, add_source_file, &
+    public :: i4, i8, sp, dp, lower, int_str, object_of, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
@@ -106,6 +106,41 @@ contains
     end subroutine quit
 
     ! Report "file:line:col: error: message" on standard error and exit.
+    ! A warning at line, col of the source (as die writes an error).
+    subroutine warn(line, col, msg)
+        integer, intent(in) :: line, col
+        character(*), intent(in) :: msg
+        character(:), allocatable :: where
+        integer :: at
+        call place(line, where, at)
+        flush (output_unit)
+        write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
+            int_str(int(col, i8))//': warning: '//msg
+    end subroutine warn
+
+    ! The file holding line of the source, and the line in that file.
+    subroutine place(line, where, at)
+        integer, intent(in) :: line
+        character(:), allocatable, intent(out) :: where
+        integer, intent(out) :: at
+        integer :: k
+        if (allocated(source_name)) then
+            where = source_name
+        else
+            where = '<input>'
+        end if
+        at = line
+        if (allocated(source_files)) then
+            do k = size(source_files), 1, -1
+                if (line >= source_files(k)%first) then
+                    where = source_files(k)%name
+                    at = line - source_files(k)%first + source_files(k)%local
+                    exit
+                end if
+            end do
+        end if
+    end subroutine place
+
     subroutine die(line, col, msg, code)
         integer, intent(in) :: line, col, code
         character(*), intent(in) :: msg

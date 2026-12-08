@@ -90,6 +90,8 @@ To do:
 ## Done outside the milestones
 
 - FORMAT statements, referred to by label from PRINT, WRITE and READ.
+- The C preprocessor (#if, #define, #include, ...; -cpp, -D, -U, -I), as
+  gfortran's cpp runs it.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
 - ALLOCATABLE array components of derived type, also in arrays of

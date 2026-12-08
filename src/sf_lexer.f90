@@ -340,8 +340,9 @@ contains
                         cycle
                     end select
                 end if
-                if (c == '#' .and. col == 1) call die(line, col, 'preprocessor lines, such as #ifdef, '// &
-                                                      'are not supported', EXIT_SOURCE_ERROR)
+                if (c == '#' .and. col == 1) call die(line, col, 'preprocessor lines, such as #ifdef, are '// &
+                                                      'only for preprocessed files: give -cpp, or name the '// &
+                                                      'file .F90', EXIT_SOURCE_ERROR)
                 if (index('+-*/()=,<>:%[]?@', c) == 0) &
                     call die(line, col, 'unexpected character "'//c//'"', EXIT_SOURCE_ERROR)
                 call push(tl, T_OP, c, line, col)

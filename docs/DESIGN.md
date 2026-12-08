@@ -44,7 +44,17 @@ and line, so every message, at compile time or run time, names the right
 file. INCLUDE lines are expanded at the same time: the included file's text
 replaces the line, and the table gets a run for it and another for the rest
 of the including file, each recording the line of its file where it
-starts. An argument `@list` is replaced by the files the list names, with
+starts. A file that is preprocessed (`.F90` and the like, or `-cpp`) goes
+through `sf_preproc` a line at a time: a directive, or a line in a branch
+not taken, becomes an empty line and a #include is read in its place like
+an INCLUDE, so line numbers need no further mapping. Macros (from
+`#define` and `-D`) are replaced as cpp's traditional mode replaces them:
+outside strings, also in comments; function-like ones only when `(`
+follows on the same line, the arguments as written. `#if` expressions are
+evaluated in INTEGER(8) after `defined` is resolved and macros replaced,
+names left over being 0. Each file given to sfort starts with only the
+predefined and `-D` macros, as gfortran compiles each file by itself. An
+argument `@list` is replaced by the files the list names, with
 relative paths taken relative to the list's directory, so messages name
 files by those joined paths.
 
