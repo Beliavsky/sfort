@@ -53,7 +53,14 @@ outside strings, also in comments; function-like ones only when `(`
 follows on the same line, the arguments as written. `#if` expressions are
 evaluated in INTEGER(8) after `defined` is resolved and macros replaced,
 names left over being 0. Each file given to sfort starts with only the
-predefined and `-D` macros, as gfortran compiles each file by itself. An
+predefined and `-D` macros, as gfortran compiles each file by itself.
+`--dep` chooses the files before they are read: `resolve_deps` scans the
+given files and the source files of the search directories (the program's,
+then `-I`) for MODULE, SUBMODULE, PROGRAM and USE statements, with a light
+line scanner rather than the parser, then places the given files depth
+first, each after the providers of what it needs (a module by the first
+search group that defines it; a file with a main program never provides
+one) and before the submodules of what it defines. An
 argument `@list` is replaced by the files the list names, with
 relative paths taken relative to the list's directory, so messages name
 files by those joined paths.

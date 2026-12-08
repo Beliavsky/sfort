@@ -36,6 +36,10 @@ or run the built executable directly:
 sfort program.f90                    # compile to bytecode and run
 sfort kinds.f90 stats.f90 main.f90   # a program in several files, in compilation order
 sfort @files.txt                     # the same, with the files listed in files.txt
+sfort --dep main.f90                 # the same, the module files found and ordered by sfort
+sfort --dep -I ../lib main.f90       # looking for modules in ../lib too
+sfort --deps-list main.f90           # write the files --dep would read, in order (an @list)
+sfort -cpp -DDEBUG program.f90       # preprocess (#if, #define, ...); .F90 files always are
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
@@ -48,6 +52,17 @@ sfort program.f90 -- a b c           # pass arguments a, b, c to the program
 
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
 2 for a runtime error. Errors are reported as `file:line:col: error: message`.
+
+With `--dep`, sfort reads the files of the modules a program uses, and of
+the modules those use, before it, in an order that works. It scans the
+`.f90` (and `.F90`, ...) files in the program's directory, then in each `-I`
+directory, for MODULE and SUBMODULE statements, so a file need not be named
+after its module; a module in the program's directory hides one of the same
+name in an `-I` directory. A module's submodules come along with it. Files
+with a main program are not searched, modules nothing uses are not read,
+and intrinsic modules are not looked for. Preprocessed files are scanned
+after preprocessing. Two files of one directory that define the same
+module, a module found nowhere and modules that use each other are errors.
 
 A list of source files, given as `@list.txt`, names one file a line, in
 compilation order:

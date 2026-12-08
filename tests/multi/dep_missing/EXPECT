@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: --dep: module "nowhere_m", which main.f90 uses, is not defined in any file in .

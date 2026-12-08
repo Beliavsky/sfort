@@ -1,0 +1,1 @@
+--dep -I lib main.f90

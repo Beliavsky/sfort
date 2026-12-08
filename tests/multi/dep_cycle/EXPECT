@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: --dep: the modules of b.f90 and a.f90 depend on each other

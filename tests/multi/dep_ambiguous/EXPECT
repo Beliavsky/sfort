@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: --dep: module "util" is defined in both util.f90 and util_copy.f90

@@ -38,6 +38,25 @@ module sf_driver
     ! in order ("D" or "U" then the text); the -I directories.
     integer :: cpp_mode = 0
     type(string_t), allocatable :: cpp_opts(:), inc_dirs(:)
+
+    ! --dep: the files of the modules the program uses are found (in the
+    ! directory of the program, then the -I directories) and read before it;
+    ! --deps-list writes their order instead of running the program.
+    logical :: want_dep = .false., deps_list = .false.
+
+    ! A file --dep may read: the modules and submodules it defines ("m",
+    ! "m:s"), those it needs (USEd modules; the parent of a submodule), the
+    ! parent keys of its submodules, whether it has a main program, the
+    ! search group it is in (0 a file given to sfort, k the k-th directory)
+    ! and its state (0 not seen, 1 being resolved, 2 placed).
+    type :: dep_file_t
+        character(:), allocatable :: path
+        type(string_t), allocatable :: provides(:), needs(:), parents(:)
+        logical :: program = .false.
+        integer :: group = 0, state = 0
+    end type dep_file_t
+    type(dep_file_t), allocatable :: dfiles(:)
+    integer :: ndfiles = 0
     integer(i8) :: clock_rate = 1, clock_start = 0, clock_compiled = 0
 
 contains
@@ -83,6 +102,11 @@ contains
                 call quit(0)
             case ('--check')
                 check_only = .true.
+            case ('--dep', '--deps')
+                want_dep = .true.
+            case ('--deps-list')
+                want_dep = .true.
+                deps_list = .true.
             case ('--dump')
                 dump = .true.
             case ('--no-native')
@@ -174,6 +198,8 @@ contains
         end if
         program_name = paths(1)%s
         if (.not. allocated(program_args)) allocate (program_args(0))
+        if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
+        if (want_dep) call resolve_deps(paths)
         call read_sources(paths, src)
         if (emit_only .or. compile_exe .or. want_types) then
             call backend(paths(1)%s, src)
@@ -329,7 +355,10 @@ contains
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
-        write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files in dir too'
+        write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files, and with --dep modules, in dir too'
+        write (output_unit, '(a)') '  --dep              read the files of the modules the program uses (found in its directory,'
+        write (output_unit, '(a)') '                     then the -I directories) before it, in the order they need'
+        write (output_unit, '(a)') '  --deps-list        with --dep, write the files in that order (an @list) instead of running'
         write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
         write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
         write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2)'
@@ -408,6 +437,356 @@ contains
     ! @manifest: a file listing source files in compilation order, one a line,
     ! appended to paths. Blank lines and lines starting with # or ! are
     ! ignored; a relative path is relative to the manifest's directory.
+    ! --dep: paths, the files given, become the files the program needs in
+    ! the order they need: each after the files of the modules it uses and
+    ! before its submodules.
+    subroutine resolve_deps(paths)
+        type(string_t), allocatable, intent(inout) :: paths(:)
+        type(string_t), allocatable :: dirs(:), names(:), order(:)
+        character(:), allocatable :: d
+        integer :: k, j, g
+        ndfiles = 0
+        allocate (dfiles(16), order(0))
+        do k = 1, size(paths)
+            call add_dep_file(paths(k)%s, 0)
+        end do
+        ! (The directory of the first file, as written; then the -I ones.)
+        d = paths(1)%s
+        do k = len(d), 1, -1
+            if (d(k:k) == '/' .or. d(k:k) == '\') exit
+        end do
+        d = d(1:k)
+        dirs = [string_t(d)]
+        do k = 1, size(inc_dirs)
+            d = inc_dirs(k)%s
+            if (len(d) > 0) then
+                if (d(len(d):len(d)) /= '/' .and. d(len(d):len(d)) /= '\') d = d//sep()
+            end if
+            dirs = [dirs, string_t(d)]
+        end do
+        do g = 1, size(dirs)
+            call list_sources(dirs(g)%s, names)
+            do j = 1, size(names)
+                if (dep_index(dirs(g)%s//names(j)%s) == 0) call add_dep_file(dirs(g)%s//names(j)%s, g)
+            end do
+        end do
+        do k = 1, ndfiles
+            if (dfiles(k)%group == 0) call place(k)
+        end do
+        if (deps_list) then
+            do k = 1, size(order)
+                write (output_unit, '(a)') order(k)%s
+            end do
+            call quit(0)
+        end if
+        paths = order
+    contains
+        recursive subroutine place(f)
+            integer, intent(in) :: f
+            integer :: q, h, c
+            if (dfiles(f)%state == 2) return
+            dfiles(f)%state = 1
+            do q = 1, size(dfiles(f)%needs)
+                h = provider(dfiles(f)%needs(q)%s, f)
+                if (h == 0 .or. h == f) cycle
+                if (dfiles(h)%state == 1) call dep_fail('the modules of '//dfiles(f)%path//' and '//dfiles(h)%path// &
+                                                        ' depend on each other')
+                call place(h)
+            end do
+            dfiles(f)%state = 2
+            order = [order, string_t(dfiles(f)%path)]
+            ! Then the submodules of what f defines.
+            do q = 1, size(dfiles(f)%provides)
+                do c = 1, ndfiles
+                    if (dfiles(c)%program .or. dfiles(c)%state /= 0) cycle
+                    if (has(dfiles(c)%parents, dfiles(f)%provides(q)%s)) call place(c)
+                end do
+            end do
+        end subroutine place
+
+        ! The file that defines module (or submodule) key, needed by file f:
+        ! a file given to sfort, else the first directory that has one.
+        integer function provider(key, f) result(h)
+            character(*), intent(in) :: key
+            integer, intent(in) :: f
+            integer :: g, c
+            if (has(dfiles(f)%provides, key)) then
+                h = f
+                return
+            end if
+            if (intrinsic_module(key)) then
+                h = 0
+                return
+            end if
+            do g = 0, size(dirs)
+                h = 0
+                do c = 1, ndfiles
+                    if (dfiles(c)%group /= g .or. dfiles(c)%program .and. g > 0) cycle
+                    if (.not. has(dfiles(c)%provides, key)) cycle
+                    if (h /= 0) call dep_fail(what(key)//' is defined in both '//dfiles(h)%path//' and '// &
+                                              dfiles(c)%path)
+                    h = c
+                end do
+                if (h /= 0) return
+            end do
+            call dep_fail(what(key)//', which '//dfiles(f)%path//' uses, is not defined in any file in '// &
+                          where_searched())
+        end function provider
+
+        function what(key) result(w)
+            character(*), intent(in) :: key
+            character(:), allocatable :: w
+            if (index(key, ':') > 0) then
+                w = 'submodule "'//key(index(key, ':') + 1:)//'" of module "'//key(1:index(key, ':') - 1)//'"'
+            else
+                w = 'module "'//key//'"'
+            end if
+        end function what
+
+        function where_searched() result(w)
+            character(:), allocatable :: w
+            integer :: g
+            w = ''
+            do g = 1, size(dirs)
+                if (g > 1) w = w//', '
+                if (len(dirs(g)%s) == 0) then
+                    w = w//'.'
+                else
+                    w = w//dirs(g)%s
+                end if
+            end do
+        end function where_searched
+    end subroutine resolve_deps
+
+    logical function intrinsic_module(name)
+        character(*), intent(in) :: name
+        select case (name)
+        case ('iso_fortran_env', 'iso_c_binding', 'ieee_arithmetic', 'ieee_exceptions', 'ieee_features', &
+              'omp_lib', 'omp_lib_kinds', 'openacc')
+            intrinsic_module = .true.
+        case default
+            intrinsic_module = .false.
+        end select
+    end function intrinsic_module
+
+    logical function has(list, s)
+        type(string_t), intent(in) :: list(:)
+        character(*), intent(in) :: s
+        integer :: k
+        has = .false.
+        do k = 1, size(list)
+            if (list(k)%s == s) then
+                has = .true.
+                return
+            end if
+        end do
+    end function has
+
+    subroutine dep_fail(msg)
+        character(*), intent(in) :: msg
+        write (error_unit, '(a)') 'sfort: --dep: '//msg
+        call quit(EXIT_SOURCE_ERROR)
+    end subroutine dep_fail
+
+    integer function dep_index(path) result(k)
+        character(*), intent(in) :: path
+        do k = 1, ndfiles
+            if (dfiles(k)%path == path) return
+        end do
+        k = 0
+    end function dep_index
+
+    ! Record file path of search group g, with what it defines and needs.
+    subroutine add_dep_file(path, g)
+        character(*), intent(in) :: path
+        integer, intent(in) :: g
+        type(dep_file_t), allocatable :: tmp(:)
+        if (ndfiles == size(dfiles)) then
+            allocate (tmp(2*ndfiles))
+            tmp(1:ndfiles) = dfiles(1:ndfiles)
+            call move_alloc(tmp, dfiles)
+        end if
+        ndfiles = ndfiles + 1
+        dfiles(ndfiles)%path = path
+        dfiles(ndfiles)%group = g
+        call scan_units(path, dfiles(ndfiles))
+    end subroutine add_dep_file
+
+    ! The source files (by suffix) in directory dir ('' the current one).
+    subroutine list_sources(dir, names)
+        character(*), intent(in) :: dir
+        type(string_t), allocatable, intent(out) :: names(:)
+        character(:), allocatable :: tmp, cmd, text, nm, d
+        integer :: es, cs, i, j, k
+        logical :: exists
+        allocate (names(0))
+        d = dir
+        if (len(d) == 0) d = '.'//sep()
+        inquire (file=d//'.', exist=exists)
+        call make_dir(cache_dir())
+        tmp = cache_dir()//sep()//'dir_'//hash_hex(d)//'.txt'
+        if (windows()) then
+            cmd = '"dir /b /a-d "'//d//'" > "'//tmp//'" 2> nul"'
+        else
+            cmd = 'ls -1 "'//d//'" > "'//tmp//'" 2> /dev/null'
+        end if
+        call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+        if (cs /= 0 .or. es /= 0) call dep_fail('cannot list the directory '//d)
+        call read_source(tmp, text)
+        open (newunit=k, file=tmp, status='old', iostat=es)
+        if (es == 0) close (k, status='delete')
+        i = 1
+        do while (i <= len(text))
+            j = index(text(i:), achar(10))
+            if (j == 0) j = len(text) - i + 2
+            nm = trim(text(i:i + j - 2))
+            i = i + j
+            k = index(nm, '.', back=.true.)
+            if (k == 0) cycle
+            select case (nm(k + 1:))
+            case ('f90', 'F90', 'f95', 'F95', 'f03', 'F03', 'f08', 'F08', 'f18', 'F18', 'f23', 'F23')
+                names = [names, string_t(nm)]
+            end select
+        end do
+    end subroutine list_sources
+
+    ! What file path defines and needs: its MODULE, SUBMODULE, PROGRAM and
+    ! USE statements, after preprocessing if it is preprocessed.
+    subroutine scan_units(path, f)
+        character(*), intent(in) :: path
+        type(dep_file_t), intent(inout) :: f
+        character(:), allocatable :: text, ln, out, inc, st, w, rest
+        integer :: i, j, local, k, p, q
+        logical :: pp
+        integer :: jj
+        allocate (f%provides(0), f%needs(0), f%parents(0))
+        inquire (file=path, exist=pp)
+        if (.not. pp) call dep_fail('cannot find '//path)
+        call read_source(path, text)
+        pp = preprocessed(path)
+        if (pp) then
+            call set_source_name(path)
+            call cpp_reset()
+            do jj = 1, size(cpp_opts)
+                if (cpp_opts(jj)%s(1:1) == 'D') then
+                    call cpp_define(cpp_opts(jj)%s(2:))
+                else
+                    call cpp_undef(cpp_opts(jj)%s(2:))
+                end if
+            end do
+        end if
+        local = 0
+        i = 1
+        do while (i <= len(text))
+            j = index(text(i:), achar(10))
+            if (j == 0) j = len(text) - i + 2
+            j = i + j - 1
+            local = local + 1
+            ln = text(i:j - 1)
+            i = j + 1
+            if (pp) then
+                call cpp_line(ln, local, local, path, out, inc)
+                ln = out
+            end if
+            ln = lower(strip_comment(ln))
+            ! (Statements separated by semicolons.)
+            do while (len_trim(ln) > 0)
+                k = index(ln, ';')
+                if (k == 0) k = len(ln) + 1
+                st = trim(adjustl(ln(1:k - 1)))
+                if (k > len(ln)) then
+                    ln = ''
+                else
+                    ln = ln(k + 1:)
+                end if
+                call words(st, w, rest)
+                select case (w)
+                case ('use')
+                    if (len(rest) == 0) cycle
+                    if (rest(1:1) == ',') then
+                        ! use, intrinsic :: m (or non_intrinsic)
+                        p = index(rest, '::')
+                        if (p == 0) cycle
+                        if (index(rest(1:p), 'non_intrinsic') == 0 .and. index(rest(1:p), 'intrinsic') > 0) cycle
+                        rest = adjustl(rest(p + 2:))
+                    else if (len(rest) >= 2) then
+                        if (rest(1:2) == '::') rest = adjustl(rest(3:))
+                    end if
+                    rest = name_at(rest)
+                    if (len(rest) > 0 .and. .not. has(f%needs, rest)) f%needs = [f%needs, string_t(rest)]
+                case ('module')
+                    ! (MODULE name alone: not MODULE PROCEDURE or FUNCTION.)
+                    if (len(rest) == 0) cycle
+                    if (len(name_at(rest)) /= len_trim(rest)) cycle
+                    if (rest == 'procedure') cycle
+                    f%provides = [f%provides, string_t(trim(rest))]
+                case ('submodule')
+                    ! submodule (m[:p]) s: needs m (or m:p), provides m:s.
+                    p = index(rest, '(')
+                    q = index(rest, ')')
+                    if (p /= 1 .or. q == 0) cycle
+                    st = rest(p + 1:q - 1)
+                    w = name_at(adjustl(rest(q + 1:)))
+                    k = index(st, ':')
+                    if (k > 0) then
+                        rest = trim(adjustl(st(1:k - 1)))
+                        st = rest//':'//trim(adjustl(st(k + 1:)))
+                    else
+                        rest = trim(adjustl(st))
+                        st = rest
+                    end if
+                    f%needs = [f%needs, string_t(st)]
+                    f%parents = [f%parents, string_t(st)]
+                    f%provides = [f%provides, string_t(rest//':'//w)]
+                case ('program')
+                    if (len(rest) > 0) f%program = .true.
+                end select
+            end do
+        end do
+    contains
+        subroutine words(s, w, rest)
+            character(*), intent(in) :: s
+            character(:), allocatable, intent(out) :: w, rest
+            w = name_at(s)
+            rest = adjustl(s(len(w) + 1:))
+            rest = trim(rest)
+            if (len(w) < len(s)) then
+                ! ("use" must be followed by a blank, a comma or "::".)
+                if (index(' ,:', s(len(w) + 1:len(w) + 1)) == 0) w = ''
+            end if
+        end subroutine words
+    end subroutine scan_units
+
+    ! The name at the start of s.
+    function name_at(s) result(nm)
+        character(*), intent(in) :: s
+        character(:), allocatable :: nm
+        integer :: k
+        k = verify(s, 'abcdefghijklmnopqrstuvwxyz0123456789_')
+        if (k == 0) k = len(s) + 1
+        nm = s(1:k - 1)
+    end function name_at
+
+    ! Line s without its comment.
+    function strip_comment(s) result(r)
+        character(*), intent(in) :: s
+        character(:), allocatable :: r
+        character(1) :: q
+        integer :: k
+        q = ' '
+        do k = 1, len(s)
+            if (q /= ' ') then
+                if (s(k:k) == q) q = ' '
+            else if (s(k:k) == '"' .or. s(k:k) == "'") then
+                q = s(k:k)
+            else if (s(k:k) == '!') then
+                r = s(1:k - 1)
+                return
+            end if
+        end do
+        r = s
+    end function strip_comment
+
     subroutine read_manifest(manifest, paths)
         character(*), intent(in) :: manifest
         type(string_t), allocatable, intent(inout) :: paths(:)
