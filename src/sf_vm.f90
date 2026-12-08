@@ -1186,7 +1186,7 @@ contains
 
     ! ------------------------------------------------------------ unformatted I/O
     ! Item of an unformatted WRITE: its bytes as gfortran writes them, at the
-    ! kind of the item (a LOGICAL is 4 bytes, 1 or 0).
+    ! kind of the item (a LOGICAL is kind bytes, 1 or 0).
     subroutine unf_item(op, a, k)
         integer, intent(in) :: op, a, k
         integer(i8) :: n
@@ -1194,7 +1194,7 @@ contains
         select case (op)
         case (OP_PRINT_INT); call add_int(geti(a), k)
         case (OP_PRINT_REAL); call add_real(getr(a), k)
-        case (OP_PRINT_LOGICAL); call add_int(merge(1_i8, 0_i8, getl(a)), 4)
+        case (OP_PRINT_LOGICAL); call add_int(merge(1_i8, 0_i8, getl(a)), lkind(k))
         case (OP_PRINT_COMPLEX)
             z = getz(a)
             call add_real(real(z, dp), k)
@@ -1232,18 +1232,29 @@ contains
                     end do
                 end block
             case default
-                call ub_add(transfer(merge(1_i4, 0_i4, arrs(a)%lv(1:n)), repeat(' ', int(4*n))))
+                if (lkind(arrs(a)%kind) == 4) then
+                    call ub_add(transfer(merge(1_i4, 0_i4, arrs(a)%lv(1:n)), repeat(' ', int(4*n))))
+                else
+                    block
+                        integer(i8) :: i
+                        do i = 1, n
+                            call add_int(merge(1_i8, 0_i8, arrs(a)%lv(i)), lkind(arrs(a)%kind))
+                        end do
+                    end block
+                end if
             end select
         end select
     contains
+        ! (Little-endian, as gfortran writes on the systems sfort runs on.)
         subroutine add_int(x, kk)
             integer(i8), intent(in) :: x
             integer, intent(in) :: kk
-            if (kk == 4) then
-                call ub_add(transfer(int(x, i4), '1234'))
-            else
-                call ub_add(transfer(x, '12345678'))
-            end if
+            select case (kk)
+            case (1); call ub_add(achar(iand(x, 255_i8)))
+            case (2); call ub_add(achar(iand(x, 255_i8))//achar(iand(shiftr(x, 8), 255_i8)))
+            case (4); call ub_add(transfer(int(x, i4), '1234'))
+            case default; call ub_add(transfer(x, '12345678'))
+            end select
         end subroutine add_int
         subroutine add_real(x, kk)
             real(dp), intent(in) :: x
@@ -1255,6 +1266,13 @@ contains
             end if
         end subroutine add_real
     end subroutine unf_item
+
+    ! The kind of a LOGICAL item or array: k, or 4 for 0 (none recorded).
+    pure integer function lkind(k)
+        integer, intent(in) :: k
+        lkind = k
+        if (k /= 1 .and. k /= 2 .and. k /= 8) lkind = 4
+    end function lkind
 
     ! Append s to the bytes of the unformatted WRITE, growing the buffer.
     subroutine ub_add(s)
@@ -1373,8 +1391,8 @@ contains
                 call setr(d, transfer(b, 0.0_dp), 8)
             end if
         case (OP_READ_LOG)
-            if (.not. unf_bytes(4_i8, b)) return
-            call setl(d, transfer(b, 0_i4) /= 0)
+            if (.not. unf_bytes(int(lkind(k), i8), b)) return
+            call setl(d, verify(b, achar(0)) /= 0)
         case (OP_READ_COMPLEX)
             if (.not. unf_bytes(int(2*k, i8), b)) return
             if (k == 4) then
@@ -1393,7 +1411,7 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT, BANK_REAL, BANK_LOGICAL)
                 w = arrs(a)%kind
-                if (arrs(a)%bank == BANK_LOGICAL) w = 4
+                if (arrs(a)%bank == BANK_LOGICAL) w = lkind(arrs(a)%kind)
                 ! On a stream, as in gfortran, the elements before the end of
                 ! the file are read, then the end of file is reported.
                 short = .false.
@@ -1423,7 +1441,10 @@ contains
                         arrs(a)%rv(1:n) = transfer(b, 0.0_dp, n)
                     end if
                 case default
-                    arrs(a)%lv(1:n) = transfer(b, 0_i4, n) /= 0
+                    ! (Each element: true when any of its w bytes is not 0.)
+                    do i = 1, n
+                        arrs(a)%lv(i) = verify(b((i - 1)*w + 1:i*w), achar(0)) /= 0
+                    end do
                 end select
                 if (short) then
                     do i = 1, n

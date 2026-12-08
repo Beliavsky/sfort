@@ -678,6 +678,19 @@ gfortran's compile-time recurrence (`bessel_fold`): the two starting orders
 correctly rounded (from REAL(16)), then (2/X)*k*last1 - last2 in the
 result's precision. OUT_OF_RANGE is OP_OUT_OF_RANGE, compared in REAL(16).
 
+## LOGICAL kinds
+
+LOGICAL(1), (2) and (8) are the types TY_L1, TY_L2 and TY_L8 beside TY_L
+(LOGICAL(4)); `is_logical` tests for any of them. Their values live in
+the LOGICAL bank as LOGICAL(4) values do, so converting between kinds only
+relabels the value (`convert` returns the same slot with the new type).
+The kind shows in KIND, in STORAGE_SIZE and layouts (1, 2 or 8 bytes), in
+TRANSFER, in unformatted records (the kind is the k field of
+OP_PRINT_LOGICAL and OP_READ_LOG, and an array's `kind`), and in the
+matching of arguments and generics, which compare types exactly. `.and.`,
+`.or.`, `.eqv.` and `.neqv.` give the larger kind of their operands, ANY,
+ALL and PARITY that of their mask, and comparisons LOGICAL(4).
+
 ## ISO_C_BINDING
 
 `intrinsic_cbind` makes the module on first use: named INTEGER constants

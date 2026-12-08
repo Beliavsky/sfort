@@ -42,6 +42,10 @@ module sf_compiler
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9
+    ! LOGICAL of kinds 1, 2 and 8 (TY_L is LOGICAL(4)): stored as LOGICAL(4)
+    ! is, the kind mattering to KIND, STORAGE_SIZE, TRANSFER, unformatted
+    ! records and the matching of arguments.
+    integer, parameter :: TY_L1 = 10, TY_L2 = 11, TY_L8 = 12
     ! An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
     ! are INTEGER(4) ordinals, from 1.
     integer, parameter :: TY_ENUM0 = 100
@@ -494,7 +498,7 @@ module sf_compiler
     integer :: ncopyback = 0
 
     ! The types that hold intrinsic values in CLASS(*), by TY_ code.
-    integer :: wrapper(0:TY_C8) = 0
+    integer :: wrapper(0:TY_L8) = 0
     ! REPL: the statements of the main program before this line are compiled
     ! but jumped over (they ran in earlier steps); 0 for none. The scope of
     ! the main program.
@@ -1001,6 +1005,14 @@ module sf_compiler
         module logical function is_int(ty)
             integer, intent(in) :: ty
         end function is_int
+
+        module logical function is_logical(ty)
+            integer, intent(in) :: ty
+        end function is_logical
+
+        module integer function logical_type(k)
+            integer, intent(in) :: k
+        end function logical_type
 
         module logical function is_real(ty)
             integer, intent(in) :: ty

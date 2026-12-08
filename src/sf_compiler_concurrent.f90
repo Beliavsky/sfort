@@ -229,7 +229,7 @@ contains
             case (OP_ADD, OP_MUL)
                 if (.not. is_numeric(ty)) want = 'numeric'
             case (OP_AND, OP_OR, OP_EQV, OP_NEQV)
-                if (ty /= TY_L) want = 'LOGICAL'
+                if (.not. is_logical(ty)) want = 'LOGICAL'
             case (RED_MAX, RED_MIN)
                 if (.not. (is_int(ty) .or. is_real(ty))) want = 'INTEGER or REAL'
             case default
@@ -300,7 +300,7 @@ contains
         else if (is_complex(ty)) then
             nodes(dn)%op = BASE_COMPLEX
             nodes(dn)%a = dc_int(kind_of(ty), l, c)
-        else if (ty == TY_L) then
+        else if (is_logical(ty)) then
             nodes(dn)%op = BASE_LOGICAL
         else if (ty == TY_STR) then
             nodes(dn)%op = BASE_CHARACTER

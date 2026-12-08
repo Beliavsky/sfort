@@ -2872,7 +2872,7 @@ contains
             if (actual(4) /= 0) then
                 b = gen_expr(actual(4))
                 call locate(actual(4))
-                if (b%ty /= TY_L .or. rank_of(actual(4)) > 0) &
+                if (.not. is_logical(b%ty) .or. rank_of(actual(4)) > 0) &
                     call error('the BACK argument of SPLIT must be a LOGICAL scalar')
                 j = b%slot
             end if
@@ -3182,7 +3182,7 @@ contains
         integer, intent(in) :: n
         type(val_t) :: v
         v = gen_expr(n)
-        if (v%ty /= TY_L) call error_at(n, 'a LOGICAL condition is required, not '//type_name(v%ty))
+        if (.not. is_logical(v%ty)) call error_at(n, 'a LOGICAL condition is required, not '//type_name(v%ty))
     end function gen_condition
 
     module recursive subroutine gen_if(s)
@@ -3240,7 +3240,7 @@ contains
             sel = convert(sel, TY_I8)
         else if (sel%ty == TY_STR) then
             kind_sel = 2
-        else if (sel%ty == TY_L) then
+        else if (is_logical(sel%ty)) then
             kind_sel = 3
         else
             call error_at(nodes(s)%a, 'SELECT CASE needs an INTEGER, CHARACTER or LOGICAL expression, not '// &
@@ -3409,7 +3409,7 @@ contains
                     return
                 end if
             case (2); if (probe%ty == TY_STR) return
-            case default; if (probe%ty == TY_L) return
+            case default; if (is_logical(probe%ty)) return
             end select
             call error('a CASE value must have the type of the SELECT CASE expression ('// &
                        sel_type_name()//'), not '//type_name(probe%ty))

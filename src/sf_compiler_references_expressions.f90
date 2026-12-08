@@ -33,7 +33,7 @@ contains
                 if (rank_of(nodes(arm)%a) /= r) call error_at(nodes(arm)%a, 'the masks of a WHERE construct must conform')
                 mv = gen_array(nodes(arm)%a, TY_NONE)
                 call locate(arm)
-                if (mv%ty /= TY_L) call error('a WHERE mask must be LOGICAL, not '//type_name(mv%ty))
+                if (.not. is_logical(mv%ty)) call error('a WHERE mask must be LOGICAL, not '//type_name(mv%ty))
                 mk = mask_combine(0, mv%slot, .false., r)
                 if (rem == 0) then
                     cur = mk
@@ -1107,7 +1107,7 @@ contains
         id = variable(nodes(n)%name)
         select case (kind_words)
         case ('an INTEGER'); ok = is_int(syms(id)%ty)
-        case ('a LOGICAL'); ok = syms(id)%ty == TY_L
+        case ('a LOGICAL'); ok = is_logical(syms(id)%ty)
         case default; ok = syms(id)%ty == TY_STR
         end select
         if (syms(id)%rank > 0 .or. .not. ok .or. syms(id)%is_param .or. syms(id)%proc > 0) &
@@ -1536,7 +1536,7 @@ contains
         select case (ty)
         case (TY_I4, TY_I8); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
-        case (TY_L); pc = emit(OP_READ_LOG, slot, 0, 0, 0, 0, at_line, at_col)
+        case (TY_L, TY_L1, TY_L2, TY_L8); pc = emit(OP_READ_LOG, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_C4, TY_C8); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case default; pc = emit(OP_READ_CHAR, slot, 0, merge(0, 1, deferred), 0, 0, at_line, at_col)
         end select
@@ -1595,8 +1595,8 @@ contains
                     pc = emit(OP_PRINT_REAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_C4, TY_C8)
                     pc = emit(OP_PRINT_COMPLEX, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
-                case (TY_L)
-                    pc = emit(OP_PRINT_LOGICAL, 0, v%slot, 0, 0, 0, at_line, at_col)
+                case (TY_L, TY_L1, TY_L2, TY_L8)
+                    pc = emit(OP_PRINT_LOGICAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_STR)
                     pc = emit(OP_PRINT_STR, 0, v%slot, 0, 0, 0, at_line, at_col)
                 end select
@@ -1636,7 +1636,7 @@ contains
         if (nodes(s)%b /= 0) then
             v = gen_expr(nodes(s)%b)
             call locate(s)
-            if (v%ty /= TY_L) call error('QUIET= must be LOGICAL, not '//type_name(v%ty))
+            if (.not. is_logical(v%ty)) call error('QUIET= must be LOGICAL, not '//type_name(v%ty))
             b = v%slot
         end if
         pc = emit(OP_STOP, d, a, b, 0, how, at_line, at_col)
@@ -1646,7 +1646,7 @@ contains
     module recursive function gen_expr(n) result(v)
         integer, intent(in) :: n
         type(val_t) :: v
-        integer :: id, pc
+        integer :: id, pc, k
         type(val_t) :: av, x
         call locate(n)
         if (cur_loop /= 0 .and. n <= size(prep_loop)) then
@@ -1670,7 +1670,15 @@ contains
         case (N_CPLX)
             v = complex_literal(n)
         case (N_LOGIC)
+            ! (.true._k: name = k.)
             v%ty = TY_L
+            if (len(nodes(n)%name) > 0) then
+                k = literal_kind(nodes(n)%name)
+                if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
+                    call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, '// &
+                               '2, 4 and 8')
+                v%ty = logical_type(k)
+            end if
             v%slot = new_slot(BANK_LOGICAL, '', .true., lval=nodes(n)%ival == 1)
         case (N_STR)
             v%ty = TY_STR
@@ -1905,8 +1913,8 @@ contains
                                                      'needs an INTERFACE OPERATOR('//nodes(n)%name//') block')
         select case (nodes(n)%op)
         case (OP_NOT)
-            if (x%ty /= TY_L) call error('the operand of .NOT. must be LOGICAL, not '//type_name(x%ty))
-            v = temp(TY_L)
+            if (.not. is_logical(x%ty)) call error('the operand of .NOT. must be LOGICAL, not '//type_name(x%ty))
+            v = temp(x%ty)
             pc = emit(OP_LNOT, v%slot, x%slot, 0, 0, 0, at_line, at_col)
         case (OP_PLUS)
             if (nodes(n)%ival == 1) then
@@ -1966,7 +1974,9 @@ contains
             ! Short-circuit: the right operand is evaluated only when needed.
             x = gen_expr(nodes(n)%a)
             call locate(n)
-            if (x%ty /= TY_L) call error('the operands of '//op_symbol(op)//' must be LOGICAL, not '//type_name(x%ty))
+            if (.not. is_logical(x%ty)) call error('the operands of '//op_symbol(op)//' must be LOGICAL, not '//type_name(x%ty))
+            ! (Of the larger kind of the operands: known once the second is
+            ! compiled, and the same slot whatever its kind.)
             v = temp(TY_L)
             pc = emit(OP_MOVL, v%slot, x%slot, 0, 0, 0, at_line, at_col)
             if (op == OP_AND) then
@@ -1976,9 +1986,10 @@ contains
             end if
             y = gen_expr(nodes(n)%b)
             call locate(n)
-            if (y%ty /= TY_L) call error('the operands of '//op_symbol(op)//' must be LOGICAL, not '//type_name(y%ty))
+            if (.not. is_logical(y%ty)) call error('the operands of '//op_symbol(op)//' must be LOGICAL, not '//type_name(y%ty))
             pc = emit(OP_MOVL, v%slot, y%slot, 0, 0, 0, at_line, at_col)
             call patch_target(jump, prog%nc + 1)
+            v%ty = logical_type(max(kind_of(x%ty), kind_of(y%ty)))
             return
         end if
 
@@ -1988,9 +1999,9 @@ contains
 
         select case (op)
         case (OP_EQV, OP_NEQV)
-            if (x%ty /= TY_L .or. y%ty /= TY_L) &
+            if (.not. is_logical(x%ty) .or. .not. is_logical(y%ty)) &
                 call error('the operands of '//op_symbol(op)//' must be LOGICAL')
-            v = temp(TY_L)
+            v = temp(logical_type(max(kind_of(x%ty), kind_of(y%ty))))
             pc = emit(merge(OP_LEQV, OP_LNEQV, op == OP_EQV), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
         case (OP_CONCAT)
             if (x%ty /= TY_STR .or. y%ty /= TY_STR) &
@@ -1998,7 +2009,7 @@ contains
             v = temp(TY_STR)
             pc = emit(OP_CCAT, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
         case (OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE)
-            if (x%ty == TY_L .and. y%ty == TY_L) &
+            if (is_logical(x%ty) .and. is_logical(y%ty)) &
                 call error('LOGICAL values are compared with .EQV. or .NEQV., not '//op_symbol(op))
             if (x%ty == TY_STR .and. y%ty == TY_STR) then
                 v = temp(TY_L)

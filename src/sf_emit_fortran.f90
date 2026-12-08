@@ -1245,6 +1245,7 @@ contains
         case (N_LOGIC)
             s = merge('.true. ', '.false.', nodes(e)%ival == 1)
             s = trim(s)
+            if (len(nodes(e)%name) > 0) s = s//'_'//nodes(e)%name
         case (N_STR)
             s = quoted(nodes(e)%name)
         case (N_BOZ)

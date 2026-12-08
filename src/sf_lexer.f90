@@ -173,7 +173,7 @@ contains
     subroutine tokenize(src, tl)
         character(*), intent(in) :: src
         type(token_list_t), intent(out) :: tl
-        integer :: i, n, line, line_start, start, col, next
+        integer :: i, n, line, line_start, start, col, next, j
         character :: c, q
         character(:), allocatable :: word, buf
         logical :: is_real
@@ -320,6 +320,19 @@ contains
                 if (next == 0) call die(line, col, 'unrecognized "." operator', EXIT_SOURCE_ERROR)
                 select case (word)
                 case ('true', 'false')
+                    ! (A kind, .true._1 or .false._c_bool: the token is
+                    ! "true_1".)
+                    if (next < n) then
+                        if (src(next:next) == '_' .and. is_name_char(src(next + 1:next + 1))) then
+                            j = next + 1
+                            do while (j <= n)
+                                if (.not. is_name_char(src(j:j))) exit
+                                j = j + 1
+                            end do
+                            word = word//'_'//lower(src(next + 1:j - 1))
+                            next = j
+                        end if
+                    end if
                     call push(tl, T_LOGIC, word, line, col)
                 case ('eq'); call push(tl, T_OP, '==', line, col)
                 case ('ne'); call push(tl, T_OP, '/=', line, col)

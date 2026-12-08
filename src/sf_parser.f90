@@ -4354,7 +4354,13 @@ contains
             p = p + 1
         case (T_LOGIC)
             e = new_node(N_LOGIC, l, c)
-            if (tx(0) == 'true') nodes(e)%ival = 1
+            block
+                character(:), allocatable :: w
+                w = tx(0)
+                if (w(1:1) == 't') nodes(e)%ival = 1
+                ! (Its kind: name = "1" of .true._1.)
+                if (index(w, '_') > 0) nodes(e)%name = w(index(w, '_') + 1:)
+            end block
             p = p + 1
         case (T_STR)
             e = new_node(N_STR, l, c)

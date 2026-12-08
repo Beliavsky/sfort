@@ -1543,7 +1543,7 @@ contains
         type(dtype_t), allocatable :: tmp(:)
         lo = 1
         ext = 0
-        do ty = TY_I4, TY_C8
+        do ty = TY_I4, TY_L8
             if (ty == TY_DT) cycle
             if (.not. allocated(dtypes)) allocate (dtypes(16))
             if (ndtypes == size(dtypes)) then
@@ -1637,7 +1637,7 @@ contains
             if (rank_of(e) > 0) call error_at(e, 'arrays in CLASS(*) are not supported yet')
             t = value_type(e)
             call locate(e)
-            if (t == TY_NONE .or. t > TY_C8) call error_at(e, 'this value cannot be held by CLASS(*)')
+            if (t == TY_NONE .or. t > TY_L8) call error_at(e, 'this value cannot be held by CLASS(*)')
             w = wrapper(t)
             call new_object(row, w)
             call emit_assignment(wrapper_value(w, name_node_of(row)), e)

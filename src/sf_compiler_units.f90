@@ -1659,8 +1659,9 @@ contains
             case (TY_C4, TY_C8)
                 nodes(d)%op = BASE_COMPLEX
                 kn = merge(4, 8, ety == TY_C4)
-            case (TY_L)
+            case (TY_L, TY_L1, TY_L2, TY_L8)
                 nodes(d)%op = BASE_LOGICAL
+                kn = kind_of(ety)
             case (TY_STR)
                 nodes(d)%op = BASE_CHARACTER
                 nodes(d)%ival = DECL_LEN_STAR

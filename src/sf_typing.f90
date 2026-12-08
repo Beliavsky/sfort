@@ -1637,6 +1637,7 @@ contains
         case (N_LOGIC)
             t%ty = TT_LOGICAL
             t%kind = 4
+            if (len(nodes(e)%name) > 0) t%kind = literal_kind('t_'//nodes(e)%name, 4, e)
         case (N_STR)
             t%ty = TT_CHAR
             t%kind = 1
@@ -1692,9 +1693,13 @@ contains
             select case (nodes(e)%op)
             case (OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_POW)
                 t = promote(ta, tb)
-            case (OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_AND, OP_OR, OP_EQV, OP_NEQV)
+            case (OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE)
                 t%ty = TT_LOGICAL
                 t%kind = 4
+            case (OP_AND, OP_OR, OP_EQV, OP_NEQV)
+                ! (Of the larger kind of the operands.)
+                t%ty = TT_LOGICAL
+                t%kind = max(ta%kind, tb%kind)
             case (OP_CONCAT)
                 t%ty = TT_CHAR
                 t%kind = 1
@@ -2326,10 +2331,13 @@ contains
         case ('any', 'all', 'count', 'parity')
             if (nm == 'count') then
                 t%ty = TT_INT
+                t%kind = 4
             else
+                ! (Of the kind of the mask.)
                 t%ty = TT_LOGICAL
+                t%kind = t1%kind
+                if (t%kind == 0) t%kind = 4
             end if
-            t%kind = 4
             t%rank = reduced(t1%rank, arg(e, 2, 'dim'))
         case ('maxloc', 'minloc', 'findloc')
             t%ty = TT_INT

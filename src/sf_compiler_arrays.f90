@@ -30,7 +30,7 @@ contains
               'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &
               'ifix', 'idint', 'idnint', 'dnint', 'dint', '$mvbits', 'isnan', 'next', 'previous', 'sind', 'cosd', &
               'tand', 'asind', 'acosd', 'atand', 'atan2d', 'sinpi', 'cospi', 'tanpi', 'asinpi', 'acospi', &
-              'atanpi', 'atan2pi', 'out_of_range')
+              'atanpi', 'atan2pi', 'out_of_range', 'logical')
             is_elemental = .true.
         case default
             is_elemental = .false.
@@ -508,7 +508,7 @@ contains
         character(*), intent(in) :: name
         if ((ty == TY_STR) .neqv. (vty == TY_STR)) &
             call error('cannot assign a '//type_name(vty)//' value to '//type_name(ty)//' "'//name//'"')
-        if ((ty == TY_L) .neqv. (vty == TY_L)) &
+        if ((is_logical(ty)) .neqv. (is_logical(vty))) &
             call error('cannot assign a '//type_name(vty)//' value to '//type_name(ty)//' "'//name//'"')
     end subroutine check_assignable
 
@@ -599,7 +599,7 @@ contains
         type(val_t) :: r, x, y
         integer :: t, pc
         type(loop_t) :: lp
-        if ((av%ty == TY_L) .neqv. (want == TY_L)) &
+        if ((is_logical(av%ty)) .neqv. (is_logical(want))) &
             call error('cannot convert a '//type_name(av%ty)//' array to '//type_name(want))
         t = new_temp_array(prog%arrays(av%slot)%rank, want)
         pc = emit(OP_SHAPE_LIKE, t, av%slot, 0, 0, 0, at_line, at_col)
@@ -836,8 +836,10 @@ contains
             if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
             ty = complex_type(k)
         case default
-            if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
-            ty = TY_L
+            if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
+                call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, 2, '// &
+                           '4 and 8')
+            ty = logical_type(k)
         end select
     end function base_type
 
@@ -899,7 +901,7 @@ contains
         subroutine item_type(xt)
             integer, intent(in) :: xt
             if (typed) then
-                if ((xt == TY_L) .neqv. (ty == TY_L)) &
+                if ((is_logical(xt)) .neqv. (is_logical(ty))) &
                     call error('a '//type_name(xt)//' item cannot be in a '//type_name(ty)//' array constructor')
             else if (ty == TY_NONE) then
                 ty = xt
@@ -1334,7 +1336,7 @@ contains
             case (BASE_DOUBLE); t = TY_R8
             case (BASE_COMPLEX); t = complex_type(merge(kk, 4, kk /= 0))
             case (BASE_DCOMPLEX); t = TY_C8
-            case (BASE_LOGICAL); t = TY_L
+            case (BASE_LOGICAL); t = logical_type(merge(kk, 4, kk /= 0))
             case default; t = TY_STR
             end select
         end function typed_spec

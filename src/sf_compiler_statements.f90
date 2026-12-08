@@ -46,7 +46,7 @@ contains
             end if
             return
         end if
-        if (ty == TY_L) then
+        if (is_logical(ty)) then
             nodes(d)%op = BASE_LOGICAL
         else if (is_complex(ty)) then
             nodes(d)%op = BASE_COMPLEX
@@ -149,8 +149,10 @@ contains
             if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
             ty = complex_type(k)
         case default
-            if (k /= 4) call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported (use 4)')
-            ty = TY_L
+            if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
+                call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, 2, '// &
+                           '4 and 8')
+            ty = logical_type(k)
         end select
         ! TYPE(name) of an enumeration type: stored as INTEGER(4) ordinals.
         if (enum_ty /= 0) ty = enum_ty
@@ -569,7 +571,7 @@ contains
         v = gen_expr(boz_as(n, ty))
         if ((ty == TY_STR) .neqv. (v%ty == TY_STR)) &
             call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
-        if (ty == TY_L .neqv. v%ty == TY_L) &
+        if (is_logical(ty) .neqv. is_logical(v%ty)) &
             call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
         v = convert(v, ty)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
@@ -831,7 +833,7 @@ contains
             end if
             c = gen_expr(kid(n, i))
             call locate(kid(n, i))
-            if (c%ty /= TY_L .or. rank_of(kid(n, i)) > 0) &
+            if (.not. is_logical(c%ty) .or. rank_of(kid(n, i)) > 0) &
                 call error('the condition of a conditional expression must be a scalar LOGICAL')
             jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             x = gen_expr(kid(n, i + 1))
@@ -889,7 +891,7 @@ contains
             end if
             c = gen_expr(kid(n, i))
             call locate(kid(n, i))
-            if (c%ty /= TY_L .or. rank_of(kid(n, i)) > 0) &
+            if (.not. is_logical(c%ty) .or. rank_of(kid(n, i)) > 0) &
                 call error('the condition of a conditional expression must be a scalar LOGICAL')
             jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             call take(kid(n, i + 1))

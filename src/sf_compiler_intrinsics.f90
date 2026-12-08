@@ -245,7 +245,7 @@ contains
         jskip = 0
         if (mask /= 0) then
             m = gen_expr(mask)
-            if (m%ty /= TY_L) call error_at(mask, 'the MASK argument of '//upper(name)//' must be LOGICAL')
+            if (.not. is_logical(m%ty)) call error_at(mask, 'the MASK argument of '//upper(name)//' must be LOGICAL')
             jskip = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
         end if
         e = gen_expr(src)
@@ -285,12 +285,12 @@ contains
             pc = emit(OP_IBIT, acc%slot, acc%slot, e%slot, j, kind_of(e%ty), at_line, at_col)
             z = constant_int(merge(-1_i8, 0_i8, name == 'iall'), e%ty)
         case ('parity')
-            if (e%ty /= TY_L) call error('the argument of PARITY must be LOGICAL, not '//type_name(e%ty))
-            acc = temp(TY_L)
+            if (.not. is_logical(e%ty)) call error('the argument of PARITY must be LOGICAL, not '//type_name(e%ty))
+            acc = temp(e%ty)
             pc = emit(OP_LNEQV, acc%slot, acc%slot, e%slot, 0, 0, at_line, at_col)
             z = logical_const(.false.)
         case ('count')
-            if (e%ty /= TY_L) call error('the argument of COUNT must be LOGICAL, not '//type_name(e%ty))
+            if (.not. is_logical(e%ty)) call error('the argument of COUNT must be LOGICAL, not '//type_name(e%ty))
             acc = temp(TY_I4)
             one = constant_int(1_i8, TY_I4)
             j = emit(OP_JMPF, 0, e%slot, 0, 0, 0, at_line, at_col)
@@ -298,8 +298,9 @@ contains
             call patch_target(j, prog%nc + 1)
             z = constant_int(0_i8, TY_I4)
         case default
-            if (e%ty /= TY_L) call error('the argument of '//upper(name)//' must be LOGICAL, not '//type_name(e%ty))
-            acc = temp(TY_L)
+            if (.not. is_logical(e%ty)) call error('the argument of '//upper(name)//' must be LOGICAL, not '//type_name(e%ty))
+            ! (Of the kind of the argument.)
+            acc = temp(e%ty)
             j = emit(merge(OP_JMPF, OP_JMPT, name == 'any'), 0, e%slot, 0, 0, 0, at_line, at_col)
             z = logical_const(name == 'any')
             pc = emit(OP_MOVL, acc%slot, z%slot, 0, 0, 0, at_line, at_col)
@@ -342,7 +343,7 @@ contains
         if (which == 3) nm = 'FINDLOC'
         x = gen_array(src, TY_NONE)
         call locate(src)
-        if (which /= 3 .and. (x%ty == TY_L .or. is_complex(x%ty))) &
+        if (which /= 3 .and. (is_logical(x%ty) .or. is_complex(x%ty))) &
             call error('the ARRAY argument of '//trim(nm)//' must be INTEGER, REAL or CHARACTER')
         dv = gen_expr(dim)
         call locate(dim)
@@ -358,17 +359,17 @@ contains
                 mscal = mv%slot
             end if
             call locate(mask)
-            if (mv%ty /= TY_L) call error('the MASK argument of '//trim(nm)//' must be LOGICAL')
+            if (.not. is_logical(mv%ty)) call error('the MASK argument of '//trim(nm)//' must be LOGICAL')
         end if
         vv%slot = 0
         if (which == 3) then
             if (rank_of(value) > 0) call error_at(value, 'the VALUE argument of FINDLOC must be a scalar')
             vv = gen_expr(value)
             call locate(value)
-            if ((vv%ty == TY_L) .neqv. (x%ty == TY_L) .or. (vv%ty == TY_STR) .neqv. (x%ty == TY_STR)) &
+            if ((is_logical(vv%ty)) .neqv. (is_logical(x%ty)) .or. (vv%ty == TY_STR) .neqv. (x%ty == TY_STR)) &
                 call error('the VALUE argument of FINDLOC must be of a type comparable with its ARRAY')
-            if (x%ty /= TY_L .and. x%ty /= TY_STR) vv = convert(vv, common_type(x%ty, vv%ty))
-            if (x%ty /= TY_L .and. x%ty /= TY_STR .and. vv%ty /= x%ty) x = convert_array(x, vv%ty)
+            if (.not. is_logical(x%ty) .and. x%ty /= TY_STR) vv = convert(vv, common_type(x%ty, vv%ty))
+            if (.not. is_logical(x%ty) .and. x%ty /= TY_STR .and. vv%ty /= x%ty) x = convert_array(x, vv%ty)
         end if
         bk = 0
         if (back /= 0) then
@@ -433,7 +434,7 @@ contains
         jskip = 0
         if (mask /= 0) then
             m = gen_expr(mask)
-            if (m%ty /= TY_L) call error_at(mask, 'the MASK argument of '//upper(name)//' must be LOGICAL')
+            if (.not. is_logical(m%ty)) call error_at(mask, 'the MASK argument of '//upper(name)//' must be LOGICAL')
             jskip = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
         end if
         e = gen_expr(src)
@@ -443,7 +444,7 @@ contains
             c = temp(TY_L)
             if (e%ty == TY_STR .and. vv%ty == TY_STR) then
                 pc = emit(OP_CCMP, c%slot, e%slot, vv%slot, 1, 0, at_line, at_col)
-            else if (e%ty == TY_L .and. vv%ty == TY_L) then
+            else if (is_logical(e%ty) .and. is_logical(vv%ty)) then
                 pc = emit(OP_LEQV, c%slot, e%slot, vv%slot, 0, 0, at_line, at_col)
             else if (is_numeric(e%ty) .and. is_numeric(vv%ty)) then
                 ct = common_type(e%ty, vv%ty)
@@ -516,7 +517,7 @@ contains
         x = gen_expr(a)
         y = gen_expr(b)
         call locate(a)
-        if (x%ty == TY_L .and. y%ty == TY_L) then
+        if (is_logical(x%ty) .and. is_logical(y%ty)) then
             acc = temp(TY_L)
             j1 = emit(OP_JMPF, 0, x%slot, 0, 0, 0, at_line, at_col)
             j2 = emit(OP_JMPF, 0, y%slot, 0, 0, 0, at_line, at_col)
@@ -609,7 +610,7 @@ contains
         call loop_open(leaves(base + 1), lid, lp)
         m = gen_expr(mask)
         call locate(n)
-        if (m%ty /= TY_L) call error('the MASK argument of PACK must be LOGICAL')
+        if (.not. is_logical(m%ty)) call error('the MASK argument of PACK must be LOGICAL')
         j = emit(OP_JMPF, 0, m%slot, 0, 0, 0, at_line, at_col)
         e = gen_expr(src)
         call locate(n)
@@ -644,7 +645,7 @@ contains
         vec = gen_array(vector, TY_NONE)
         mk = gen_array(mask, TY_NONE)
         call locate(n)
-        if (mk%ty /= TY_L) call error('the MASK argument of UNPACK must be LOGICAL')
+        if (.not. is_logical(mk%ty)) call error('the MASK argument of UNPACK must be LOGICAL')
         if (rank_of(field) > 0 .and. rank_of(field) /= rank_of(mask)) &
             call error('the FIELD argument of UNPACK must conform to its MASK argument')
         saved_loop = cur_loop
@@ -783,7 +784,7 @@ contains
                     call error('the argument of '//upper(name)//' must be numeric, not '//type_name(src%ty))
                 rt = src%ty
             case ('count')
-                if (src%ty /= TY_L) call error('the argument of COUNT must be LOGICAL')
+                if (.not. is_logical(src%ty)) call error('the argument of COUNT must be LOGICAL')
                 rt = TY_I4
             case ('iany', 'iall', 'iparity')
                 if (.not. is_int(src%ty)) &
@@ -792,8 +793,9 @@ contains
             case ('norm2')
                 rt = src%ty
             case default
-                if (src%ty /= TY_L) call error('the argument of '//upper(name)//' must be LOGICAL')
-                rt = TY_L
+                if (.not. is_logical(src%ty)) call error('the argument of '//upper(name)//' must be LOGICAL')
+                ! (ANY, ALL and PARITY: of the kind of their argument.)
+                rt = src%ty
             end select
             select case (name)
             case ('sum'); which = R_SUM
@@ -839,7 +841,7 @@ contains
             x = gen_array(actual(1), TY_NONE)
             y = gen_array(actual(2), TY_NONE)
             call locate(n)
-            if (x%ty == TY_L .or. y%ty == TY_L) call error('MATMUL of LOGICAL arrays is not supported yet')
+            if (is_logical(x%ty) .or. is_logical(y%ty)) call error('MATMUL of LOGICAL arrays is not supported yet')
             ct = common_type(x%ty, y%ty)
             if (x%ty /= ct) x = convert_array(x, ct)
             if (y%ty /= ct) y = convert_array(y, ct)
@@ -909,7 +911,7 @@ contains
                 else if (actual(3) /= 0) then
                     x = gen_expr(actual(3))
                     call locate(n)
-                    if ((x%ty == TY_STR) .neqv. (src%ty == TY_STR) .or. (x%ty == TY_L) .neqv. (src%ty == TY_L)) &
+                    if ((x%ty == TY_STR) .neqv. (src%ty == TY_STR) .or. (is_logical(x%ty)) .neqv. (is_logical(src%ty))) &
                         call error('the BOUNDARY argument of EOSHIFT must have the type of its ARRAY argument')
                     x = convert(x, src%ty)
                     a = x%slot
@@ -1165,6 +1167,11 @@ contains
                 select case (nodes(a)%name)
                 case ('kind')
                     kind_node = nodes(a)%a
+                case ('l')
+                    if (name /= 'logical') call error_at(a, 'keyword argument L= is not supported for '//upper(name))
+                    if (nargs == size(args)) call error('too many arguments')
+                    nargs = nargs + 1
+                    args(nargs) = nodes(a)%a
                 case ('p', 'r')
                     ! P= and R= are read directly by SELECTED_REAL_KIND.
                     if (name /= 'selected_real_kind') call error_at(a, 'keyword argument '// &
@@ -1182,7 +1189,7 @@ contains
         call locate(n)
         ! The KIND argument may also be given by position.
         select case (name)
-        case ('int', 'nint', 'floor', 'ceiling', 'real', 'aint', 'anint', 'maskl', 'maskr')
+        case ('int', 'nint', 'floor', 'ceiling', 'real', 'aint', 'anint', 'maskl', 'maskr', 'logical')
             if (nargs == 2 .and. kind_node == 0) then
                 kind_node = args(2)
                 nargs = 1
@@ -1193,6 +1200,25 @@ contains
                 nargs = 2
             end if
         end select
+
+        if (name == 'logical') then
+            ! LOGICAL(L [, KIND]): the value as LOGICAL(KIND), 4 by default.
+            if (nargs /= 1) call error('LOGICAL requires the argument L, and KIND if any')
+            x = gen_expr(args(1))
+            call locate(n)
+            if (.not. is_logical(x%ty)) call error('the L argument of LOGICAL must be LOGICAL, not '//type_name(x%ty))
+            k = 4
+            if (kind_node /= 0) then
+                k = int(const_int(kind_node))
+                call locate(n)
+                if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
+                    call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, '// &
+                               '2, 4 and 8')
+            end if
+            v = temp(logical_type(k))
+            pc = emit(OP_MOVL, v%slot, x%slot, 0, 0, 0, at_line, at_col)
+            return
+        end if
 
         ! A specific name of older code (IABS, DSQRT, AMAX1, ...): the generic
         ! function, for arguments of the one type it accepts.
@@ -1469,7 +1495,7 @@ contains
                     call error('ROUND is only for a REAL X and an INTEGER MOLD in OUT_OF_RANGE')
                 y = gen_expr(args(3))
                 call locate(n)
-                if (y%ty /= TY_L) call error('the ROUND argument of OUT_OF_RANGE must be LOGICAL')
+                if (.not. is_logical(y%ty)) call error('the ROUND argument of OUT_OF_RANGE must be LOGICAL')
                 sel = y%slot
             end if
             v = temp(TY_L)
@@ -2078,7 +2104,7 @@ contains
         y = gen_expr(actual(2))
         m = gen_expr(actual(3))
         call locate(n)
-        if (m%ty /= TY_L) call error('the MASK argument of MERGE must be LOGICAL, not '//type_name(m%ty))
+        if (.not. is_logical(m%ty)) call error('the MASK argument of MERGE must be LOGICAL, not '//type_name(m%ty))
         if (x%ty /= y%ty) call error('the TSOURCE and FSOURCE arguments of MERGE must have the same type and kind, not '// &
                                      type_name(x%ty)//' and '//type_name(y%ty))
         v = temp(x%ty)
@@ -2180,7 +2206,7 @@ contains
             if (actual(3) /= 0) then
                 b = gen_expr(actual(3))
                 call locate(n)
-                if (b%ty /= TY_L) call error('the BACK argument of '//upper(name)//' must be LOGICAL')
+                if (.not. is_logical(b%ty)) call error('the BACK argument of '//upper(name)//' must be LOGICAL')
                 back = b%slot
             end if
         end if
@@ -2289,6 +2315,9 @@ contains
         integer(i8), intent(out) :: bytes, align
         select case (ty)
         case (TY_I4, TY_R4, TY_L); bytes = 4; align = 4
+        case (TY_L1); bytes = 1; align = 1
+        case (TY_L2); bytes = 2; align = 2
+        case (TY_L8); bytes = 8; align = 8
         case (TY_I8, TY_R8); bytes = 8; align = 8
         case (TY_C4); bytes = 8; align = 4
         case (TY_C8); bytes = 16; align = 8

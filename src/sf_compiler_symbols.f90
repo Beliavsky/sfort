@@ -33,7 +33,10 @@ contains
         case (TY_R8); s = 'REAL(8)'
         case (TY_C4); s = 'COMPLEX(4)'
         case (TY_C8); s = 'COMPLEX(8)'
-        case (TY_L); s = 'LOGICAL'
+        case (TY_L); s = 'LOGICAL(4)'
+        case (TY_L1); s = 'LOGICAL(1)'
+        case (TY_L2); s = 'LOGICAL(2)'
+        case (TY_L8); s = 'LOGICAL(8)'
         case (TY_STR); s = 'CHARACTER'
         case (TY_DT); s = 'derived type'
         case default
@@ -74,6 +77,22 @@ contains
         is_int = ty == TY_I4 .or. ty == TY_I8
     end function is_int
 
+    module logical function is_logical(ty)
+        integer, intent(in) :: ty
+        is_logical = ty == TY_L .or. ty == TY_L1 .or. ty == TY_L2 .or. ty == TY_L8
+    end function is_logical
+
+    ! LOGICAL(k), for k = 1, 2, 4 or 8.
+    module integer function logical_type(k)
+        integer, intent(in) :: k
+        select case (k)
+        case (1); logical_type = TY_L1
+        case (2); logical_type = TY_L2
+        case (8); logical_type = TY_L8
+        case default; logical_type = TY_L
+        end select
+    end function logical_type
+
     module logical function is_real(ty)
         integer, intent(in) :: ty
         is_real = ty == TY_R4 .or. ty == TY_R8
@@ -97,8 +116,9 @@ contains
     module integer function kind_of(ty)
         integer, intent(in) :: ty
         select case (ty)
-        case (TY_I8, TY_R8, TY_C8); kind_of = 8
-        case (TY_STR); kind_of = 1
+        case (TY_I8, TY_R8, TY_C8, TY_L8); kind_of = 8
+        case (TY_STR, TY_L1); kind_of = 1
+        case (TY_L2); kind_of = 2
         case default; kind_of = 4
         end select
     end function kind_of
@@ -159,6 +179,11 @@ contains
         integer :: pc
         if (v%ty == ty) then
             r = v
+            return
+        end if
+        if (is_logical(v%ty) .and. is_logical(ty)) then
+            ! (LOGICAL of another kind: the same value, in the same bank.)
+            r = val_t(v%slot, ty)
             return
         end if
         if (.not. is_numeric(v%ty) .or. .not. is_numeric(ty)) &
