@@ -43,6 +43,7 @@ sfort --fpm                          # run the program of the fpm package in thi
 sfort --fpm report                   # run its executable "report"
 sfort --test                         # run its test programs (--test NAME for one; --example too)
 sfort -cpp -DDEBUG program.f90       # preprocess (#if, #define, ...); .F90 files always are
+sfort old.f                          # fixed source form, by the suffix (or -ffixed-form)
 sfort --check program.f90            # compile only, reporting errors
 sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
@@ -367,6 +368,21 @@ Limits:
   pointers (`c_ptr`, `c_loc`, `c_f_pointer`, ...) or calling C functions.
 - LOGICAL of kinds 1, 2, 4 and 8, with literals such as `.true._1`; an
   operation on two kinds gives the larger, as in gfortran.
+- Fixed source form (FORTRAN 77): files named `.f`, `.for`, `.ftn`, `.f77`
+  or `.fpp` (`.F` and the like are preprocessed first), or any file with
+  `-ffixed-form`; `-ffixed-line-length-n` (72 by default, or `none`). Comment
+  lines, labels, continuation lines (also inside strings and tokens) and
+  tab-format lines are read as gfortran reads them; text past the line
+  length is ignored. Program units in fixed-form files have implicit typing
+  by default, as old code needs (IMPLICIT NONE still applies). Blanks are
+  significant, as in free form, so code written `DO10I=1,N` or with blanks
+  inside names is not supported. `--dep` finds the modules of fixed-form
+  files, not yet their external procedures.
+- From FORTRAN 77 and old code: IMPLICIT statements, such as
+  `implicit double precision (a-h, o-z)`, which give implicit typing to
+  their scope (and the procedures inside it) without `--implicit-typing`;
+  sized types (`real*8`, `integer*4`, `complex*16`, `logical*1`, also as
+  function types); statement functions (`f(x) = x**2 + 1`, not CHARACTER).
 - `implicit none` is the default: every variable must be declared, and the
   error for an undeclared one says so. `--implicit-typing` restores the
   classic rule (I–N integer, otherwise REAL) for scopes without

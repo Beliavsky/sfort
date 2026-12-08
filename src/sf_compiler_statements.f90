@@ -124,16 +124,17 @@ contains
             return
         end if
         if (base == BASE_IMPLICIT) then
+            ! (The implicit type and kind of the name, by IMPLICIT too.)
             call implicit_decl(s, base, k)
             if (base == BASE_DERIVED) return
+        else
+            select case (base)
+            case (BASE_DOUBLE, BASE_DCOMPLEX); k = 8
+            case (BASE_CHARACTER); k = 1
+            case default; k = 4
+            end select
+            if (nodes(s)%a /= 0) k = int(const_int(nodes(s)%a))
         end if
-        select case (base)
-        case (BASE_DOUBLE, BASE_DCOMPLEX); k = 8
-        case (BASE_CHARACTER); k = 1
-        case default; k = 4
-        end select
-        if (nodes(s)%a /= 0) k = int(const_int(nodes(s)%a))
-        if (nodes(s)%op == BASE_IMPLICIT) k = merge(8, 4, base == BASE_DOUBLE)
         call locate(s)
         select case (base)
         case (BASE_CHARACTER)

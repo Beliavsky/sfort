@@ -438,6 +438,7 @@ contains
         integer, intent(in) :: n
         integer :: i, k, r, comp
         if (n == 0) return
+        call stmt_function_expand(n)
         call ieee_resolve(n)
         ! Coarrays, run on one image: coindexed objects as the objects, and
         ! the coarray inquiries as their values.

@@ -9,8 +9,8 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | ❌ |  |
-| Implicit typing | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. IMPLICIT statements other than IMPLICIT NONE are rejected |
+| Fixed source form (`.f`, `.for`, `.ftn`, `.f77`, `.fpp`) | F77 or earlier | 🟡 | By suffix, or `-ffixed-form` / `-ffree-form`; `-ffixed-line-length-n` (72 by default, `none`). Comment lines (C, c, *, D, !), labels, continuation lines (splitting tokens and strings), tab-format lines, text past the line length ignored, INCLUDE files in the form of their includer, `.F` preprocessed first. Units of fixed-form files have implicit typing by default. Blanks are significant, as in free form: `DO10I=1,N` and names with blanks in them are not supported |
+| Implicit typing, IMPLICIT statements | F77 or earlier | 🟡 | `--implicit-typing` gives the default rule (I-N INTEGER, otherwise REAL) to scopes without IMPLICIT NONE. An IMPLICIT statement (`IMPLICIT DOUBLE PRECISION (A-H, O-Z)`, with INTEGER, REAL, DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX and LOGICAL of any kind sfort has, `(k)` or `*n`) gives its scope, and those inside it, implicit typing with those letters' types, even without `--implicit-typing`. Not IMPLICIT CHARACTER or TYPE |
 | Empty or comment-only source files | N/A | 🟡 | Allowed among the files of a program; a program with no main program is an error, since sfort runs it |
 | Declaration initialization | F90 | 🟡 | Derived-type variables: scalars of types without a parent type, and arrays of structures of types without ALLOCATABLE or POINTER components |
 | COMMON blocks | F77 or earlier | ❌ |  |
@@ -25,7 +25,6 @@ supported); the notes say what is missing.
 | INTEGER kinds 1, 2, 4, 8 | F90 | 🟡 | Kinds 4 and 8 only |
 | INTEGER kind 16 | F90 | ❌ |  |
 | REAL kind 16 (quad precision) | F90 | ❌ | Neither kind 16 nor kind 10 |
-| Sized types `REAL*8`, `COMPLEX*16`, `INTEGER*4`, `LOGICAL*4` and `DOUBLE COMPLEX` | Extension | 🟡 | `DOUBLE COMPLEX` only; the `*n` forms are rejected |
 | CHARACTER | F77 or earlier | 🟡 | Kind 1 only |
 | `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. SELECTED_REAL_KIND gives gfortran's values, 10 and 16 and the negative ones included, and SELECTED_INT_KIND its 16 (declaring a variable of those kinds is then an error that says so); SELECTED_INT_KIND gives 4, not 1 or 2, for small ranges. SELECTED_LOGICAL_KIND (F2023) gives gfortran's values |
 | ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ..., and F2023's `logical8` ... `logical64` and `real16`); not COMPILER_VERSION or COMPILER_OPTIONS |
@@ -82,7 +81,7 @@ supported); the notes say what is missing.
 | Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments |
 | Procedure pointers | F2003 | 🟡 | Not as function results |
 | ENTRY statements | F77 or earlier | ❌ |  |
-| Statement functions | F77 or earlier | ❌ |  |
+| Statement functions | F77 or earlier | 🟡 | `f(x, y) = expr` after the declarations; each reference is the expression with the arguments, which must have the dummies' types, converted to the function's type; references to earlier statement functions; in programs and procedures, and their internal procedures. Not CHARACTER statement functions |
 
 ## Input and output
 

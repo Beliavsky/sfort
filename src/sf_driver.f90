@@ -16,6 +16,7 @@ module sf_driver
     use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
     use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file
+    use sf_fixed, only: fixed_to_free
     use sf_fpm, only: toml_entry_t, toml_read, toml_get, toml_count, toml_keys, toml_has_table, ARRAY_SEP
     implicit none
     private
@@ -41,6 +42,13 @@ module sf_driver
     ! in order ("D" or "U" then the text); the -I directories.
     integer :: cpp_mode = 0
     type(string_t), allocatable :: cpp_opts(:), inc_dirs(:)
+
+    ! Fixed source form: form_mode 1 for -ffixed-form, -1 for -ffree-form,
+    ! 0 by the suffix (.f, .for, .ftn, .f77, .fpp, any case); the line length
+    ! (-ffixed-line-length-n, 0 for none); whether the file being read is in
+    ! fixed form (INCLUDE files take the form of the file including them).
+    integer :: form_mode = 0, fixed_len = 72
+    logical :: fixed_now = .false.
 
     ! --dep: the files of the modules the program uses are found (in the
     ! directory of the program, then the -I directories) and read before it;
@@ -157,6 +165,12 @@ contains
                 exit
             case ('--implicit-typing')
                 implicit_typing = .true.
+            case ('-ffixed-form')
+                form_mode = 1
+            case ('-ffree-form')
+                form_mode = -1
+            case ('-ffixed-line-length-none', '-ffixed-line-length-0')
+                fixed_len = 0
             case ('-cpp')
                 cpp_mode = 1
             case ('-nocpp')
@@ -202,6 +216,20 @@ contains
                 end block
                 i = i + 1
             case default
+                if (len(arg) > 20) then
+                    if (arg(1:20) == '-ffixed-line-length-') then
+                        block
+                            integer :: ios
+                            read (arg(21:), *, iostat=ios) fixed_len
+                            if (ios /= 0 .or. fixed_len < 0) then
+                                write (error_unit, '(a)') 'sfort: bad line length in '//arg
+                                call quit(EXIT_SOURCE_ERROR)
+                            end if
+                        end block
+                        deallocate (arg)
+                        cycle
+                    end if
+                end if
                 if (len(arg) > 2) then
                     if (arg(1:2) == '-D' .or. arg(1:2) == '-U' .or. arg(1:2) == '-I') then
                         call add_cpp_option(arg(2:2), arg(3:))
@@ -386,6 +414,8 @@ contains
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
+        write (output_unit, '(a)') '  -ffixed-form, -ffree-form  the source form of every file (by default, fixed for'
+        write (output_unit, '(a)') '                     .f, .for, .ftn, .f77 and .fpp); -ffixed-line-length-n (72, or none)'
         write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files, and with --dep modules, in dir too'
         write (output_unit, '(a)') '  --dep              read the files of the modules the program uses (found in its directory,'
         write (output_unit, '(a)') '                     then the -I directories) before it, in the order they need'
@@ -1011,8 +1041,8 @@ contains
         do j = 1, size(all)
             k = index(all(j)%s, '.', back=.true.)
             if (k == 0) cycle
-            select case (all(j)%s(k + 1:))
-            case ('f90', 'F90', 'f95', 'F95', 'f03', 'F03', 'f08', 'F08', 'f18', 'F18', 'f23', 'F23')
+            select case (lower(all(j)%s(k + 1:)))
+            case ('f90', 'f95', 'f03', 'f08', 'f18', 'f23', 'f', 'for', 'ftn', 'f77', 'fpp')
                 names = [names, all(j)]
             end select
         end do
@@ -1032,6 +1062,7 @@ contains
         if (.not. pp) call dep_fail('cannot find '//path)
         call read_source(path, text)
         pp = preprocessed(path)
+        if (fixed_form(path) .and. .not. pp) text = fixed_to_free(text, fixed_len)
         if (pp) then
             call set_source_name(path)
             call cpp_reset()
@@ -1254,15 +1285,32 @@ contains
         end select
     end function preprocessed
 
+    ! Whether file path is in fixed form: by -ffixed-form or -ffree-form, or
+    ! by its suffix, as gfortran tells.
+    logical function fixed_form(path)
+        character(*), intent(in) :: path
+        integer :: k
+        fixed_form = form_mode == 1
+        if (form_mode /= 0) return
+        k = index(path, '.', back=.true.)
+        if (k == 0) return
+        select case (lower(path(k + 1:)))
+        case ('f', 'for', 'ftn', 'f77', 'fpp')
+            fixed_form = .true.
+        end select
+    end function fixed_form
+
     subroutine read_sources(paths, src)
         type(string_t), intent(in) :: paths(:)
         character(:), allocatable, intent(out) :: src
-        integer :: k, line, j
+        integer :: k, line, j, first
         src = ''
         line = 1
         call set_source_name(paths(1)%s)
         if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
         do k = 1, size(paths)
+            fixed_now = fixed_form(paths(k)%s)
+            first = line
             if (preprocessed(paths(k)%s)) then
                 ! (Each file starts with only the predefined and -D macros, as
                 ! gfortran compiles each file by itself.)
@@ -1278,6 +1326,7 @@ contains
             else
                 call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)], 0)
             end if
+            if (fixed_now) call add_fixed_range(first, line)
         end do
     end subroutine read_sources
 
@@ -1302,6 +1351,7 @@ contains
             call add_preprocessed(path, text, src, line, stack)
             return
         end if
+        if (fixed_now) text = fixed_to_free(text, fixed_len)
         local = 0
         chunk = 1
         i = 1
@@ -1378,7 +1428,7 @@ contains
                 kind = 2
             end if
             if (kind > 0) then
-                src = src//buf(1:nbuf)
+                call flush_buf()
                 nbuf = 0
                 full = find_include(name, path, stack(1)%s, line, col)
                 call add_file(full, src, line, [stack, string_t(full)], kind)
@@ -1390,8 +1440,18 @@ contains
             i = j + 1
         end do
         call cpp_end_file(d)
-        src = src//buf(1:nbuf)
+        call flush_buf()
     contains
+        ! (The lines so far, in free form if the file is fixed form: after the
+        ! preprocessor, as gfortran does.)
+        subroutine flush_buf()
+            if (fixed_now) then
+                src = src//fixed_to_free(buf(1:nbuf), fixed_len)
+            else
+                src = src//buf(1:nbuf)
+            end if
+        end subroutine flush_buf
+
         subroutine put(s)
             character(*), intent(in) :: s
             character(:), allocatable :: tmp

@@ -318,8 +318,20 @@ contains
         end do
     end function private_hint
 
-    module integer function implicit_type(name) result(ty)
+    module integer function implicit_type(name, scope) result(ty)
         character(*), intent(in) :: name
+        integer, intent(in), optional :: scope
+        integer :: sc, letter
+        ! (An IMPLICIT statement of the scope, or of its host.)
+        sc = cur_scope
+        if (present(scope)) sc = scope
+        letter = iachar(name(1:1)) - iachar('a') + 1
+        if (letter >= 1 .and. letter <= 26 .and. sc > 0) then
+            if (scopes(sc)%imp(letter) /= 0) then
+                ty = scopes(sc)%imp(letter)
+                return
+            end if
+        end if
         if (index('ijklmn', name(1:1)) > 0) then
             ty = TY_I4
         else
@@ -1035,9 +1047,13 @@ contains
         if (scopes(cur_scope)%implicit_none) &
             call error('"'//name//'" has no type; declare it with a type'//implicit_hint())
         ty = implicit_type(name)
-        k = 4
+        k = kind_of(ty)
         if (is_int(ty)) then
             base = BASE_INTEGER
+        else if (is_complex(ty)) then
+            base = BASE_COMPLEX
+        else if (is_logical(ty)) then
+            base = BASE_LOGICAL
         else
             base = BASE_REAL
         end if

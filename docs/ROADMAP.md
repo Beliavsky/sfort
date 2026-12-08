@@ -105,6 +105,11 @@ To do:
   C_PTR and C_FUNPTR as handles to sfort's objects (C_LOC, C_F_POINTER,
   C_ASSOCIATED, ...); later, calling C functions through generated
   wrappers, as native modules are built.
+- FORTRAN 77 forms: IMPLICIT statements, sized types (REAL*8, ...),
+  statement functions, fixed source form. Next: COMMON and BLOCK DATA,
+  then EQUIVALENCE, ENTRY, ASSIGN, Hollerith constants; explicit types for
+  implicitly typed names in the backend's output; --dep finding the files
+  of external procedures.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
 - ALLOCATABLE array components of derived type, also in arrays of

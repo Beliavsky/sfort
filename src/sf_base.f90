@@ -5,6 +5,7 @@ module sf_base
     use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
+    public :: add_fixed_range, fixed_line
     public :: i4, i8, sp, dp, lower, int_str, object_of, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 
@@ -40,12 +41,33 @@ module sf_base
         end subroutine c_exit
     end interface
 
+    ! The lines of the source that came from files in fixed form, whose
+    ! program units have implicit typing by default (old code relies on it).
+    integer, allocatable :: fixed_first(:), fixed_last(:)
+
 contains
 
     subroutine set_source_name(name)
         character(*), intent(in) :: name
         source_name = name
     end subroutine set_source_name
+
+    subroutine add_fixed_range(first, last)
+        integer, intent(in) :: first, last
+        if (.not. allocated(fixed_first)) allocate (fixed_first(0), fixed_last(0))
+        fixed_first = [fixed_first, first]
+        fixed_last = [fixed_last, last]
+    end subroutine add_fixed_range
+
+    logical function fixed_line(line)
+        integer, intent(in) :: line
+        integer :: k
+        fixed_line = .false.
+        if (.not. allocated(fixed_first)) return
+        do k = 1, size(fixed_first)
+            if (line >= fixed_first(k) .and. line <= fixed_last(k)) fixed_line = .true.
+        end do
+    end function fixed_line
 
     subroutine add_source_file(name, first, local)
         character(*), intent(in) :: name

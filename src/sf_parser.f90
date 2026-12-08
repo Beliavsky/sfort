@@ -1074,7 +1074,9 @@ contains
                     end if
                 end if
                 p = p + 1
-                if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX .and. is_op(0, '(')) then
+                if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX .and. is_op(0, '*')) then
+                    kexpr = star_kind(base)
+                else if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX .and. is_op(0, '(')) then
                     p = p + 1
                     if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
                     kexpr = parse_expr()
@@ -1254,6 +1256,112 @@ contains
         s = tx(0)
         p = p + 1
     end function expect_name
+
+    ! IMPLICIT type (letters) [, type (letters)] ..., after "implicit":
+    ! INTEGER, REAL, DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL, with
+    ! a kind ((k), (kind=k) or *n), and CHARACTER.
+    integer function parse_implicit(line, col) result(s)
+        integer, intent(in) :: line, col
+        integer :: base, kexpr, j, depth, la, lf, r
+        character(:), allocatable :: w, first, last
+        s = new_node(N_IMPLICIT_NONE, line, col)
+        nodes(s)%ival = IMPLICIT_MAP
+        do
+            w = expect_name('a type, as in IMPLICIT REAL (A-H)')
+            select case (w)
+            case ('integer'); base = BASE_INTEGER
+            case ('real'); base = BASE_REAL
+            case ('logical'); base = BASE_LOGICAL
+            case ('complex'); base = BASE_COMPLEX
+            case ('character'); base = BASE_CHARACTER
+            case ('doubleprecision'); base = BASE_DOUBLE
+            case ('doublecomplex'); base = BASE_DCOMPLEX
+            case ('double')
+                if (is_word(0, 'precision')) then
+                    base = BASE_DOUBLE
+                else if (is_word(0, 'complex')) then
+                    base = BASE_DCOMPLEX
+                else
+                    call error_here('expected PRECISION or COMPLEX after DOUBLE')
+                end if
+                p = p + 1
+            case default
+                call error_here('IMPLICIT '//upper_kw(w)//' is not supported; IMPLICIT takes INTEGER, REAL, '// &
+                                'DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL or CHARACTER')
+            end select
+            kexpr = 0
+            if (is_op(0, '*')) then
+                if (base == BASE_CHARACTER) then
+                    call parse_char_selector(kexpr, la, lf)
+                    kexpr = 0
+                else
+                    kexpr = star_kind(base)
+                end if
+            else if (is_op(0, '(')) then
+                ! A kind, if another "(" follows its ")": REAL(8) (A-H).
+                depth = 0
+                j = 0
+                do
+                    if (tk(j) == T_EOS) exit
+                    if (is_op(j, '(')) depth = depth + 1
+                    if (is_op(j, ')')) depth = depth - 1
+                    if (depth == 0) exit
+                    j = j + 1
+                end do
+                if (is_op(j + 1, '(')) then
+                    if (base == BASE_CHARACTER) then
+                        call parse_char_selector(kexpr, la, lf)
+                        kexpr = 0
+                    else
+                        p = p + 1
+                        if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                        kexpr = parse_expr()
+                        call expect_op(')')
+                    end if
+                end if
+            end if
+            call expect_op('(')
+            do
+                first = expect_name('a letter')
+                last = first
+                if (is_op(0, '-')) then
+                    p = p + 1
+                    last = expect_name('a letter')
+                end if
+                if (len(first) /= 1 .or. len(last) /= 1) call error_here('IMPLICIT takes single letters, as in (A-H)')
+                if (last < first) call error_here('the letters of a range must be in order, as in (A-H)')
+                r = new_node(N_NAME, line, col)
+                nodes(r)%name = first//last
+                nodes(r)%op = base
+                nodes(r)%a = kexpr
+                call add_kid(s, r)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op(')')
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_eos()
+    end function parse_implicit
+
+    ! The kind of a type written TYPE*n (at "*"): an N_INT node.
+    integer function star_kind(base) result(k)
+        integer, intent(in) :: base
+        integer :: n
+        character(16) :: buf
+        p = p + 1
+        if (tk(0) /= T_INT) call error_here('expected a size after "*", as in REAL*8'//found())
+        k = new_node(N_INT, cur_line(), cur_col())
+        n = int(lit_int(tx(0)))
+        if (base == BASE_COMPLEX) then
+            if (mod(n, 2) /= 0) call error_here('COMPLEX*'//tx(0)//' is not a size of COMPLEX')
+            n = n/2
+        end if
+        write (buf, '(i0)') n
+        nodes(k)%name = trim(buf)
+        p = p + 1
+    end function star_kind
 
     ! BIND(C) or BIND(C, NAME=expr), at "bind". (The name matters only to C
     ! code, which a program run by sfort does not have.)
@@ -1748,7 +1856,10 @@ contains
         select case (kw)
         case ('implicit')
             p = p + 1
-            if (.not. is_word(0, 'none')) call error_here('only IMPLICIT NONE is supported')
+            if (.not. is_word(0, 'none')) then
+                s = parse_implicit(line, col)
+                return
+            end if
             p = p + 1
             s = new_node(N_IMPLICIT_NONE, line, col)
             ! ival: IMPLICIT_NONE_TYPE and IMPLICIT_NONE_EXTERNAL bits. Without a
@@ -2940,8 +3051,11 @@ contains
         else if (base == BASE_DERIVED .or. base == BASE_PROCEDURE .or. base == BASE_TYPEOF) then
             continue
         else if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX) then
-            if (is_op(0, '*')) call error_here('the nonstandard "*n" kind form is not supported; use (kind=n)')
-            if (is_op(0, '(')) then
+            if (is_op(0, '*')) then
+                ! REAL*8, INTEGER*4, LOGICAL*1, COMPLEX*16 (an extension of
+                ! old code): the size in bytes, for COMPLEX twice the kind.
+                kind_expr = star_kind(base)
+            else if (is_op(0, '(')) then
                 p = p + 1
                 if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
                 if (is_word(0, 'len') .and. is_op(1, '=')) call error_here('LEN is only valid for CHARACTER')

@@ -393,6 +393,33 @@ elemental function, so any variable, element or array can receive it.
 
 `sfort --dump` writes the bytecode to standard error, for work on sfort.
 
+## FORTRAN 77 forms
+
+Fixed source form is turned into free form by `sf_fixed` before the lexer,
+line for line (after the preprocessor, for `.F` files), so that lines and
+columns stay those of the file: comment lines become `!` lines, a
+continuation line gets `&` in column 6 and the line it continues an `&`
+after its last character (after blanks to column 72 inside a string). A
+token split between the lines moves to the continuation line, since the
+lexer does not join tokens across lines. The driver records the line ranges
+of fixed-form files (`add_fixed_range`), and `push_scope` gives program
+units there implicit typing.
+
+`TYPE*n` is parsed as kind n (COMPLEX*n as kind n/2) by `star_kind`. An
+IMPLICIT statement other than IMPLICIT NONE is an N_IMPLICIT_NONE with the
+IMPLICIT_MAP bit and a kid per range of letters, so it goes wherever
+IMPLICIT NONE does; it turns implicit typing on for its scope and fills the
+scope's letter table (`scopes%imp`), which new scopes copy from their host
+and `implicit_type` consults before the default rule. A statement function
+is recognised by `stmt_function_def` as the first executable-looking
+statement of a unit that is an assignment to `f(names)` with `f` not an
+array; it is recorded (scope, definition, types of the result and dummies)
+and not compiled. `stmt_function_expand`, first in `canon_tree`, replaces
+each reference by a copy of the expression with copies of the arguments
+(each in parentheses) for the dummies, inside a conversion to the
+function's type and kind; references inside it are expanded only to
+statement functions defined before it, so none can recur.
+
 ## Attribute and DATA statements
 
 The parser normalizes each specification part before the compiler sees it:

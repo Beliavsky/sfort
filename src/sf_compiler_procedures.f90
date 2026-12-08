@@ -279,6 +279,9 @@ contains
             case default
                 if (nat > 0) exit
                 if (in_spec) then
+                    if (stmt_function_def(s)) cycle
+                end if
+                if (in_spec) then
                     call declare_internals(f, sc)
                     call allocate_result(pid)
                 end if

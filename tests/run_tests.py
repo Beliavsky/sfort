@@ -111,9 +111,10 @@ def sfort_options(path):
 
 
 def gfortran_options(path):
-    """The preprocessor options among a test's SFORT-OPTIONS, which gfortran
-    takes too."""
-    return [o for o in sfort_options(path) if o == "-cpp" or o[:2] in ("-D", "-U", "-I")]
+    """The preprocessor and source-form options among a test's SFORT-OPTIONS,
+    which gfortran takes too."""
+    return [o for o in sfort_options(path) if o == "-cpp" or o[:2] in ("-D", "-U", "-I") or
+            o in ("-ffixed-form", "-ffree-form") or o.startswith("-ffixed-line-length-")]
 
 
 def program_tests(args, sfort, workdir):

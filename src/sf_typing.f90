@@ -1068,6 +1068,8 @@ contains
                 pdt_ref(kid(st, j)) = syms(syms(k)%t%dts)%pnode
             end do
         case (N_IMPLICIT_NONE, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE)
+            if (nodes(st)%kind == N_IMPLICIT_NONE .and. iand(int(nodes(st)%ival), IMPLICIT_MAP) /= 0) &
+                call fail(st, 'IMPLICIT statements are not translated yet')
         case (N_DECL)
             do j = 1, nkids(st)
                 k = kid(st, j)

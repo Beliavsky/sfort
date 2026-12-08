@@ -1,0 +1,225 @@
+! SPDX-License-Identifier: MIT
+! Fixed source form (FORTRAN 77 and older), turned into free form line for
+! line before the lexer sees it, so that line and column numbers stay those
+! of the file:
+!   - a C, c, *, D, d or ! in column 1, or a blank line, is a comment;
+!   - columns 1-5 hold a label, column 6 marks a continuation line (any
+!     character but a blank or 0), the statement is in columns 7 to 72
+!     (the line length; what follows is ignored, as gfortran ignores it);
+!   - a tab in the first six columns ends them: the statement follows it,
+!     and a digit 1-9 right after the tab marks a continuation line;
+!   - a continuation line becomes "     &" and its statement text, and the
+!     line it continues gets an "&" at its end, before any ! comment; when
+!     a character string is open there, after blanks up to column 72, which
+!     belong to the string.
+! Blanks are kept as they are: they are significant, as in free form, so
+! "DO 10 I = 1, N" works but "DO10I=1,N" does not.
+module sf_fixed
+    implicit none
+    private
+    public :: fixed_to_free
+
+contains
+
+    function fixed_to_free(text, line_len) result(out)
+        character(*), intent(in) :: text
+        integer, intent(in) :: line_len
+        character(:), allocatable :: out
+        type :: line_t
+            character(:), allocatable :: s
+        end type line_t
+        type(line_t), allocatable :: lines(:)
+        character(1), allocatable :: qstart(:)
+        character(1) :: q
+        character(:), allocatable :: s, label, body, cont, stmt, rest, moved
+        integer :: n, i, j, k, last, width, tabpos
+        logical :: comment
+        ! The lines.
+        n = 0
+        do i = 1, len(text)
+            if (text(i:i) == achar(10)) n = n + 1
+        end do
+        if (len(text) > 0) then
+            if (text(len(text):len(text)) /= achar(10)) n = n + 1
+        end if
+        allocate (lines(n), qstart(n))
+        k = 1
+        do i = 1, n
+            j = index(text(k:), achar(10))
+            if (j == 0) then
+                lines(i)%s = text(k:)
+                k = len(text) + 1
+            else
+                lines(i)%s = text(k:k + j - 2)
+                k = k + j
+            end if
+        end do
+        qstart = ' '
+        last = 0
+        q = ' '
+        do i = 1, n
+            s = lines(i)%s
+            ! (A tab in the first six columns: the label before it.)
+            tabpos = index(s(1:min(len(s), 6)), achar(9))
+            if (tabpos > 0) then
+                label = s(1:tabpos - 1)
+                cont = ' '
+                body = s(tabpos + 1:)
+                if (len(body) > 0) then
+                    if (index('123456789', body(1:1)) > 0) then
+                        cont = body(1:1)
+                        body = body(2:)
+                    end if
+                end if
+                s = pad(label, 5)//cont//body
+            end if
+            comment = .false.
+            if (len(s) > 0) then
+                ! (A preprocessor line, left for the preprocessor.)
+                if (s(1:1) == '#') cycle
+            end if
+            if (len_trim(s) == 0) then
+                comment = .true.
+            else if (index('Cc*Dd!', s(1:1)) > 0) then
+                comment = .true.
+            else if (s(1:min(len(s), 6)) == repeat(' ', min(len(s), 6))) then
+                ! (Only a ! comment after blank columns 1-6.)
+                if (len(s) > 6) then
+                    body = adjustl(s(7:))
+                    if (len_trim(body) == 0) then
+                        comment = .true.
+                    else if (body(1:1) == '!') then
+                        comment = .true.
+                    end if
+                else
+                    comment = .true.
+                end if
+            end if
+            if (comment) then
+                if (len_trim(s) == 0) then
+                    lines(i)%s = ''
+                else if (s(1:1) == '!') then
+                    lines(i)%s = s
+                else if (index('Cc*Dd', s(1:1)) > 0) then
+                    lines(i)%s = '!'//s(2:)
+                end if
+                cycle
+            end if
+            width = len(s)
+            if (line_len > 0) width = min(width, line_len)
+            s = s(1:width)
+            label = pad(s(1:min(width, 5)), 5)
+            cont = ' '
+            if (width >= 6) cont = s(6:6)
+            body = ''
+            if (width >= 7) body = s(7:)
+            if (cont /= ' ' .and. cont /= '0' .and. last > 0) then
+                ! A continuation: an & ends the line it continues.
+                if (q /= ' ') then
+                    ! (Inside a string: its blanks up to the line length.)
+                    if (line_len > 0) lines(last)%s = pad(lines(last)%s, line_len)
+                    lines(last)%s = lines(last)%s//'&'
+                else
+                    ! (Right after its last character. A token split between
+                    ! the lines, such as 12 and 34.5D0, moves to the
+                    ! continuation line whole, since the lexer does not join
+                    ! tokens across lines.)
+                    k = comment_start(lines(last)%s, qstart(last))
+                    if (k == 0) then
+                        stmt = trim(lines(last)%s)
+                        rest = ''
+                    else
+                        stmt = trim(lines(last)%s(1:k - 1))
+                        rest = repeat(' ', k - 1 - len(stmt))//lines(last)%s(k:)
+                    end if
+                    moved = ''
+                    if (len(body) > 0 .and. len(stmt) > 6) then
+                        if (word_char(body(1:1)) .and. word_char(stmt(len(stmt):len(stmt)))) then
+                            j = len(stmt)
+                            do while (j > 7)
+                                if (.not. word_char(stmt(j - 1:j - 1))) exit
+                                j = j - 1
+                            end do
+                            moved = stmt(j:)
+                            stmt = stmt(1:j - 1)
+                        end if
+                    end if
+                    lines(last)%s = stmt//'&'//rest
+                    body = moved//body
+                end if
+                lines(i)%s = '     &'//body
+                qstart(i) = q
+                q = end_quote(lines(i)%s(7:), q)
+            else
+                lines(i)%s = label//' '//body
+                qstart(i) = ' '
+                q = end_quote(body, ' ')
+            end if
+            last = i
+        end do
+        k = 0
+        do i = 1, n
+            k = k + len(lines(i)%s) + 1
+        end do
+        allocate (character(k) :: out)
+        k = 0
+        do i = 1, n
+            out(k + 1:k + len(lines(i)%s) + 1) = lines(i)%s//achar(10)
+            k = k + len(lines(i)%s) + 1
+        end do
+    contains
+        function pad(t, w) result(r)
+            character(*), intent(in) :: t
+            integer, intent(in) :: w
+            character(:), allocatable :: r
+            r = t
+            if (len(r) < w) r = r//repeat(' ', w - len(r))
+        end function pad
+    end function fixed_to_free
+
+    logical function word_char(c)
+        character, intent(in) :: c
+        word_char = (c >= 'a' .and. c <= 'z') .or. (c >= 'A' .and. c <= 'Z') .or. (c >= '0' .and. c <= '9') .or. &
+                    c == '_' .or. c == '.'
+    end function word_char
+
+    ! The quote open at the end of t (' ' for none), starting with q open.
+    function end_quote(t, q0) result(q)
+        character(*), intent(in) :: t
+        character(1), intent(in) :: q0
+        character(1) :: q
+        integer :: i
+        q = q0
+        do i = 1, len(t)
+            if (q /= ' ') then
+                if (t(i:i) == q) q = ' '
+            else if (t(i:i) == '"' .or. t(i:i) == "'") then
+                q = t(i:i)
+            else if (t(i:i) == '!') then
+                return
+            end if
+        end do
+    end function end_quote
+
+    ! Where the ! comment of line t begins (0 for none), from column 7 (the
+    ! line starting with quote q0 open).
+    integer function comment_start(t, q0) result(k)
+        character(*), intent(in) :: t
+        character(1), intent(in) :: q0
+        character(1) :: q
+        integer :: i
+        k = 0
+        q = q0
+        do i = 7, len(t)
+            if (q /= ' ') then
+                if (t(i:i) == q) q = ' '
+            else if (t(i:i) == '"' .or. t(i:i) == "'") then
+                q = t(i:i)
+            else if (t(i:i) == '!') then
+                k = i
+                return
+            end if
+        end do
+    end function comment_start
+
+end module sf_fixed

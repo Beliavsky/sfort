@@ -163,6 +163,10 @@ contains
             scopes(sc)%implicit_none = scopes(parent)%implicit_none
             scopes(sc)%none_stated = scopes(parent)%none_stated
             scopes(sc)%external_none = scopes(parent)%external_none
+            scopes(sc)%imp = scopes(parent)%imp
+            ! A program unit of a file in fixed form: implicit typing, as
+            ! old code needs (the unit's line is the current one).
+            if (parent == ext_scope .and. fixed_line(at_line)) scopes(sc)%implicit_none = .false.
         end if
     end function push_scope
 
@@ -170,6 +174,7 @@ contains
         integer, intent(in) :: root
         integer :: i, s, pc, msc, jskip
         logical :: in_spec, seen_decl
+        call locate(root)
         cur_scope = push_scope(ext_scope)
         unit_scope = cur_scope
         main_scope = cur_scope
@@ -186,6 +191,14 @@ contains
                 if (.not. in_spec .or. seen_decl) call error('USE statements must come first')
                 call import_use(s)
             case (N_IMPLICIT_NONE)
+                if (iand(int(nodes(s)%ival), IMPLICIT_MAP) /= 0) then
+                    ! (Several IMPLICIT statements may follow each other.)
+                    if (scopes(cur_scope)%none_stated) call implicit_none_stmt(s, cur_scope)
+                    if (.not. in_spec .or. seen_decl) call error('IMPLICIT statements must come before other '// &
+                                                                 'declarations')
+                    call implicit_none_stmt(s, cur_scope)
+                    cycle
+                end if
                 if (.not. in_spec .or. seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 call implicit_none_stmt(s, cur_scope)
                 seen_decl = .true.
@@ -211,6 +224,10 @@ contains
             case (N_CONTAINS)
                 exit
             case default
+                ! (A statement function is the last of the declarations.)
+                if (in_spec) then
+                    if (stmt_function_def(s)) cycle
+                end if
                 ! A copy of cur_scope, which declare_internals changes.
                 msc = cur_scope
                 if (in_spec) call declare_internals(root, msc)
@@ -305,6 +322,7 @@ contains
         do i = 1, nmods
             if (mods(i)%name == nodes(m)%name) call error_at(m, 'module "'//nodes(m)%name//'" is defined twice')
         end do
+        call locate(m)
         sc = push_scope(ext_scope)
         cur_scope = sc
         unit_scope = sc
@@ -337,6 +355,12 @@ contains
                     default_private = nodes(s)%ival == 1
                 end if
             case (N_IMPLICIT_NONE)
+                if (iand(int(nodes(s)%ival), IMPLICIT_MAP) /= 0) then
+                    if (scopes(sc)%none_stated) call implicit_none_stmt(s, sc)
+                    if (seen_decl) call error('IMPLICIT statements must come before other declarations')
+                    call implicit_none_stmt(s, sc)
+                    cycle
+                end if
                 if (seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 call implicit_none_stmt(s, sc)
                 seen_decl = .true.
@@ -1068,6 +1092,231 @@ contains
         end function windows_host
     end function intrinsic_cbind
 
+    ! ------------------------------------------------------------ statement functions
+    ! Statement s, at the end of the declarations: whether it defines a
+    ! statement function, f(x, y) = expr, f not an array and the arguments
+    ! distinct names; if so it is recorded.
+    module logical function stmt_function_def(s) result(yes)
+        integer, intent(in) :: s
+        integer :: t, j, id, k, ty
+        type(stmt_fn_t) :: sf
+        type(stmt_fn_t), allocatable :: tmp(:)
+        character(:), allocatable :: nm
+        yes = .false.
+        if (nodes(s)%kind /= N_ASSIGN) return
+        t = nodes(s)%a
+        if (nodes(t)%kind /= N_CALL) return
+        do j = 1, nkids(t)
+            if (nodes(kid(t, j))%kind /= N_NAME) return
+            do k = 1, j - 1
+                if (nodes(kid(t, k))%name == nodes(kid(t, j))%name) return
+            end do
+        end do
+        nm = nodes(t)%name
+        id = lookup(nm)
+        if (id > 0) then
+            if (syms(id)%rank /= 0 .or. syms(id)%proc > 0 .or. syms(id)%is_param .or. syms(id)%gen > 0 .or. &
+                syms(id)%is_pointer .or. syms(id)%scope /= cur_scope) return
+            ty = syms(id)%ty
+        else
+            call locate(t)
+            if (scopes(cur_scope)%implicit_none) call error('statement function "'//nm//'" has no type; '// &
+                                                            'declare it'//implicit_hint())
+            ty = implicit_type(nm)
+        end if
+        call locate(t)
+        if (ty == TY_STR) call error('CHARACTER statement functions are not supported yet')
+        if (.not. is_numeric(ty) .and. .not. is_logical(ty)) &
+            call error('statement function "'//nm//'" must be of an intrinsic type')
+        if (refers_to(nodes(s)%b)) call error('statement function "'//nm//'" cannot refer to itself')
+        sf%name = nm
+        sf%scope = cur_scope
+        sf%def = s
+        sf%ty = ty
+        allocate (sf%dty(nkids(t)))
+        do j = 1, nkids(t)
+            id = lookup(nodes(kid(t, j))%name)
+            if (id > 0) then
+                sf%dty(j) = syms(id)%ty
+            else
+                if (scopes(cur_scope)%implicit_none) call error_at(kid(t, j), 'the argument "'// &
+                    nodes(kid(t, j))%name//'" of statement function "'//nm//'" has no type; declare it'// &
+                    implicit_hint())
+                sf%dty(j) = implicit_type(nodes(kid(t, j))%name)
+            end if
+        end do
+        if (.not. allocated(stmt_fns)) allocate (stmt_fns(8))
+        if (nstmt_fns == size(stmt_fns)) then
+            allocate (tmp(2*nstmt_fns))
+            tmp(1:nstmt_fns) = stmt_fns(1:nstmt_fns)
+            call move_alloc(tmp, stmt_fns)
+        end if
+        nstmt_fns = nstmt_fns + 1
+        stmt_fns(nstmt_fns) = sf
+        yes = .true.
+    contains
+        recursive logical function refers_to(x) result(r)
+            integer, intent(in) :: x
+            integer :: q
+            r = .false.
+            if (x == 0) return
+            if (nodes(x)%kind == N_CALL .and. nodes(x)%name == nm) then
+                r = .true.
+                return
+            end if
+            r = refers_to(nodes(x)%a) .or. refers_to(nodes(x)%b) .or. refers_to(nodes(x)%c)
+            do q = 1, nkids(x)
+                if (refers_to(kid(x, q))) r = .true.
+            end do
+        end function refers_to
+    end function stmt_function_def
+
+    ! A reference n of a statement function: n becomes its expression, with
+    ! the arguments for the dummies, converted to the function's type.
+    module recursive subroutine stmt_function_expand(n)
+        integer, intent(in) :: n
+        integer :: k, sc, id, j, e, r, kw, kn, a, at
+        character(:), allocatable :: conv
+        if (nstmt_fns == 0) return
+        if (nodes(n)%kind /= N_CALL) return
+        ! (The innermost scope that has one of that name, unless the name is
+        ! declared again closer.)
+        k = 0
+        sc = cur_scope
+        do while (sc > 0 .and. k == 0)
+            do j = min(nstmt_fns, stmt_fn_limit), 1, -1
+                if (stmt_fns(j)%scope == sc .and. stmt_fns(j)%name == nodes(n)%name) then
+                    k = j
+                    exit
+                end if
+            end do
+            sc = scopes(sc)%parent
+        end do
+        if (k == 0) return
+        id = lookup(nodes(n)%name)
+        if (id > 0) then
+            if (syms(id)%scope /= stmt_fns(k)%scope) return
+        end if
+        call locate(n)
+        if (nkids(n) /= size(stmt_fns(k)%dty)) call error('statement function "'//nodes(n)%name//'" takes '// &
+            int_str(int(size(stmt_fns(k)%dty), i8))//' arguments, not '//int_str(int(nkids(n), i8)))
+        do j = 1, nkids(n)
+            a = kid(n, j)
+            if (nodes(a)%kind == N_KWARG) call error_at(a, 'a statement function takes no keyword arguments')
+            ! (References in the argument first.)
+            call expand_all(a)
+            at = arg_type(a)
+            call locate(n)
+            if (at /= stmt_fns(k)%dty(j)) call error_at(a, 'argument '//int_str(int(j, i8))//' of statement '// &
+                'function "'//nodes(n)%name//'" must be '//type_name(stmt_fns(k)%dty(j))//', not '//type_name(at))
+        end do
+        e = copy_subst(nodes(stmt_fns(k)%def)%b)
+        ! Converted as by assignment to the function's type.
+        select case (stmt_fns(k)%ty)
+        case (TY_I4, TY_I8); conv = 'int'
+        case (TY_R4, TY_R8); conv = 'real'
+        case (TY_C4, TY_C8); conv = 'cmplx'
+        case default; conv = 'logical'
+        end select
+        r = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(r)%name = conv
+        call add_kid(r, e)
+        kn = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+        nodes(kn)%name = int_str(int(kind_of(stmt_fns(k)%ty), i8))
+        kw = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
+        nodes(kw)%name = 'kind'
+        nodes(kw)%a = kn
+        call add_kid(r, kw)
+        nodes(n) = nodes(r)
+        ! (References inside it, to statement functions defined before it.)
+        j = stmt_fn_limit
+        stmt_fn_limit = k - 1
+        call expand_all(e)
+        stmt_fn_limit = j
+    contains
+        ! A copy of the tree at x, with the arguments (copies) for the dummies.
+        recursive integer function copy_subst(x) result(c)
+            integer, intent(in) :: x
+            integer :: q, y, lhs
+            c = 0
+            if (x == 0) return
+            if (nodes(x)%kind == N_NAME) then
+                lhs = nodes(stmt_fns(k)%def)%a
+                do q = 1, nkids(lhs)
+                    if (nodes(kid(lhs, q))%name == nodes(x)%name) then
+                        c = copy_subst_arg(kid(n, q))
+                        return
+                    end if
+                end do
+            end if
+            c = new_node(nodes(x)%kind, nodes(x)%line, nodes(x)%col)
+            nodes(c) = nodes(x)
+            y = copy_subst(nodes(x)%a)
+            nodes(c)%a = y
+            y = copy_subst(nodes(x)%b)
+            nodes(c)%b = y
+            y = copy_subst(nodes(x)%c)
+            nodes(c)%c = y
+            y = copy_subst(nodes(x)%d)
+            nodes(c)%d = y
+            if (nkids(x) > 0) then
+                nodes(c)%kids = nodes(x)%kids
+                do q = 1, nkids(x)
+                    y = copy_subst(kid(x, q))
+                    nodes(c)%kids(q) = y
+                end do
+            end if
+        end function copy_subst
+
+        ! A copy of an argument, in parentheses (a value, not a variable).
+        recursive integer function copy_subst_arg(x) result(c)
+            integer, intent(in) :: x
+            integer :: y
+            c = new_node(N_UNARY, nodes(x)%line, nodes(x)%col)
+            nodes(c)%op = OP_PLUS
+            nodes(c)%ival = 1
+            y = plain_copy(x)
+            nodes(c)%a = y
+        end function copy_subst_arg
+
+        recursive integer function plain_copy(x) result(c)
+            integer, intent(in) :: x
+            integer :: q, y
+            c = 0
+            if (x == 0) return
+            c = new_node(nodes(x)%kind, nodes(x)%line, nodes(x)%col)
+            nodes(c) = nodes(x)
+            y = plain_copy(nodes(x)%a)
+            nodes(c)%a = y
+            y = plain_copy(nodes(x)%b)
+            nodes(c)%b = y
+            y = plain_copy(nodes(x)%c)
+            nodes(c)%c = y
+            y = plain_copy(nodes(x)%d)
+            nodes(c)%d = y
+            if (nkids(x) > 0) then
+                nodes(c)%kids = nodes(x)%kids
+                do q = 1, nkids(x)
+                    y = plain_copy(kid(x, q))
+                    nodes(c)%kids(q) = y
+                end do
+            end if
+        end function plain_copy
+
+        recursive subroutine expand_all(x)
+            integer, intent(in) :: x
+            integer :: q
+            if (x == 0) return
+            call stmt_function_expand(x)
+            call expand_all(nodes(x)%a)
+            call expand_all(nodes(x)%b)
+            call expand_all(nodes(x)%c)
+            do q = 1, nkids(x)
+                call expand_all(kid(x, q))
+            end do
+        end subroutine expand_all
+    end subroutine stmt_function_expand
+
     ! ------------------------------------------------------------ functions
     module logical function is_dummy_or_result(name)
         character(*), intent(in) :: name
@@ -1217,6 +1466,7 @@ contains
 
         ! A scratch scope holding the function's own PARAMETERs and USEs, which
         ! kind and bound expressions may refer to.
+        call locate(f)
         sc = push_scope(msc)
         cur_scope = sc
         unit_scope = sc
@@ -1269,7 +1519,7 @@ contains
             else if (nodes(s)%op == BASE_IMPLICIT) then
                 ! Attributes only, as in "intent(in) n": the dummy's implicit type, if allowed.
                 ty = TY_NONE
-                if (.not. scopes(sc)%implicit_none) ty = implicit_type(nodes(kid(s, 1))%name)
+                if (.not. scopes(sc)%implicit_none) ty = implicit_type(nodes(kid(s, 1))%name, sc)
             else
                 ty = base_type(nodes(s)%op, nodes(s)%a)
             end if
@@ -1298,7 +1548,7 @@ contains
                     pty(j) = ty
                     if (nodes(s)%op == BASE_IMPLICIT) then
                         pty(j) = TY_NONE
-                        if (.not. scopes(sc)%implicit_none .and. called_in(f, nm, .false.)) pty(j) = implicit_type(nm)
+                        if (.not. scopes(sc)%implicit_none .and. called_in(f, nm, .false.)) pty(j) = implicit_type(nm, sc)
                     end if
                     if (ty == TY_DT .or. ty == TY_STR) &
                         call error('dummy functions of derived type or CHARACTER with implicit interfaces are not '// &
@@ -2563,6 +2813,55 @@ contains
     ! IMPLICIT NONE statement s in scope sc: (TYPE), (EXTERNAL) or both.
     module subroutine implicit_none_stmt(s, sc)
         integer, intent(in) :: s, sc
+        integer :: j, r, ty, k, l
+        if (iand(int(nodes(s)%ival), IMPLICIT_MAP) /= 0) then
+            ! IMPLICIT type (letters): implicit typing in this scope (and
+            ! those inside it), with those letters' types.
+            if (scopes(sc)%none_stated) call error('IMPLICIT NONE and another IMPLICIT statement cannot both be '// &
+                                                   'given')
+            scopes(sc)%implicit_none = .false.
+            do j = 1, nkids(s)
+                r = kid(s, j)
+                call locate(r)
+                k = 0
+                if (nodes(r)%a /= 0) k = int(const_int(nodes(r)%a))
+                call locate(r)
+                select case (nodes(r)%op)
+                case (BASE_INTEGER)
+                    if (k == 0) k = 4
+                    if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
+                    ty = int_type(k)
+                case (BASE_REAL)
+                    if (k == 0) k = 4
+                    if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
+                    ty = real_type(k)
+                case (BASE_DOUBLE)
+                    ty = TY_R8
+                case (BASE_COMPLEX)
+                    if (k == 0) k = 4
+                    if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
+                    ty = complex_type(k)
+                case (BASE_DCOMPLEX)
+                    ty = TY_C8
+                case (BASE_LOGICAL)
+                    if (k == 0) k = 4
+                    if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
+                        call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL '// &
+                                   'kinds 1, 2, 4 and 8')
+                    ty = logical_type(k)
+                case default
+                    call error('IMPLICIT CHARACTER is not supported yet; declare the variables')
+                end select
+                do l = iachar(nodes(r)%name(1:1)) - iachar('a') + 1, iachar(nodes(r)%name(2:2)) - iachar('a') + 1
+                    if (scopes(sc)%imp_own(l)) call error('the letter '//achar(l + iachar('A') - 1)// &
+                                                          ' is given a type by IMPLICIT twice')
+                    scopes(sc)%imp(l) = ty
+                    scopes(sc)%imp_own(l) = .true.
+                end do
+            end do
+            return
+        end if
+        if (any(scopes(sc)%imp_own)) call error('IMPLICIT NONE and another IMPLICIT statement cannot both be given')
         if (iand(int(nodes(s)%ival), IMPLICIT_NONE_TYPE) /= 0) then
             scopes(sc)%implicit_none = .true.
             scopes(sc)%none_stated = .true.

@@ -66,6 +66,11 @@ module sf_ast
     integer, parameter, public :: FN_BIND = 256
     ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
     integer, parameter, public :: IMPLICIT_NONE_TYPE = 1, IMPLICIT_NONE_EXTERNAL = 2
+    ! IMPLICIT type (letters), ... (F77): an N_IMPLICIT_NONE with ival =
+    ! IMPLICIT_MAP and a kid for each range of letters: an N_NAME with name =
+    ! its first and last letters ("ah"), op = the base type, a = its kind
+    ! (an expression) or 0.
+    integer, parameter, public :: IMPLICIT_MAP = 4
 
     ! Field use by kind:
     !   N_SELECT_TYPE: name = construct name, a = selector, c = N_NAME of the

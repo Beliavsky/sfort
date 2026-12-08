@@ -387,6 +387,10 @@ module sf_compiler
         ! IMPLICIT NONE (EXTERNAL): an external procedure must be declared
         ! (EXTERNAL, a type declaration or an interface) before it is called.
         logical :: external_none = .false.
+        ! IMPLICIT statements (F77): the type of names beginning with each
+        ! letter (0 for the default rule), and whether this scope gave it.
+        integer :: imp(26) = 0
+        logical :: imp_own(26) = .false.
     end type scope_t
 
     ! Enclosing DO constructs, for EXIT and CYCLE.
@@ -569,6 +573,19 @@ module sf_compiler
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
     integer :: env_scope = 0, ieee_scope = 0, cbind_scope = 0
+
+    ! Statement functions (F77), f(x, y) = expr: the scope, the definition
+    ! (an N_ASSIGN: a = f(dummies), b = expr), and the types of the result
+    ! and of each dummy. A reference is expanded into the expression.
+    type :: stmt_fn_t
+        character(:), allocatable :: name
+        integer :: scope = 0, def = 0, ty = 0
+        integer, allocatable :: dty(:)
+    end type stmt_fn_t
+    type(stmt_fn_t), allocatable :: stmt_fns(:)
+    ! (While the expression of statement function k is expanded, only those
+    ! defined before it are: stmt_fn_limit = k - 1.)
+    integer :: nstmt_fns = 0, stmt_fn_limit = huge(1)
     ! The procedures and types of ISO_C_BINDING (syms%ieee = -k): C_SIZEOF,
     ! which sfort has, then those of C pointers, which it has not yet.
     character(len=*), parameter :: CBIND_NAMES(*) = [character(len=16) :: 'c_sizeof', 'c_loc', 'c_f_pointer', &
@@ -776,6 +793,14 @@ module sf_compiler
 
         module integer function intrinsic_cbind() result(sc)
         end function intrinsic_cbind
+
+        module logical function stmt_function_def(s) result(yes)
+            integer, intent(in) :: s
+        end function stmt_function_def
+
+        module recursive subroutine stmt_function_expand(n)
+            integer, intent(in) :: n
+        end subroutine stmt_function_expand
 
         module logical function is_dummy_or_result(name)
             character(*), intent(in) :: name
@@ -1096,8 +1121,9 @@ module sf_compiler
             character(:), allocatable :: s
         end function private_hint
 
-        module integer function implicit_type(name) result(ty)
+        module integer function implicit_type(name, scope) result(ty)
             character(*), intent(in) :: name
+            integer, intent(in), optional :: scope
         end function implicit_type
 
         module subroutine declare_interface(s)

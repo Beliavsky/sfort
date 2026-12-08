@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: main.f:7:22: error: external function "area" returns REAL(8), but its implicit type here is REAL(4)
