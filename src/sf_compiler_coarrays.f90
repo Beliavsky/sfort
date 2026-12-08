@@ -303,9 +303,11 @@ contains
         call locate(s)
         select case (nodes(s)%kind)
         case (N_LOCK)
-            call error('LOCK and UNLOCK are not supported yet')
+            call gen_lock()
+            return
         case (N_EVENT)
-            call error('EVENT POST and EVENT WAIT are not supported yet')
+            call gen_event()
+            return
         case (N_SYNC)
             list = s
             if (nodes(s)%op == 2 .and. nodes(s)%a /= 0) call check_images(nodes(s)%a)
@@ -328,6 +330,140 @@ contains
             end select
         end do
     contains
+        ! The state of lock (or event) variable nodes(s)%a, which must be of
+        ! type want: its component.
+        integer function state_of(want) result(c)
+            character(*), intent(in) :: want
+            integer :: dt
+            if (.not. is_struct(nodes(s)%a, dt)) call error_at(nodes(s)%a, 'this must be a variable of type '// &
+                                                               upper(want))
+            if (dtypes(dt)%name /= want) call error_at(nodes(s)%a, 'this must be a variable of type '//upper(want)// &
+                                                       ', not '//dt_name(dt))
+            c = new_node(N_COMPONENT, nodes(s)%line, nodes(s)%col)
+            nodes(c)%a = nodes(s)%a
+            nodes(c)%name = 'sfort_state'
+            call canon_tree(c)
+            c = canon_leaf(c)
+        end function state_of
+
+        integer function spec(nm) result(x)
+            character(*), intent(in) :: nm
+            integer :: q
+            x = 0
+            do q = 1, nkids(s)
+                if (nodes(kid(s, q))%kind /= N_KWARG) then
+                    call error_at(kid(s, q), 'expected a specifier, such as STAT=')
+                end if
+                if (nodes(kid(s, q))%name == nm) x = nodes(kid(s, q))%a
+            end do
+        end function spec
+
+        integer function lit(v) result(x)
+            integer, intent(in) :: v
+            x = new_node(N_INT, nodes(s)%line, nodes(s)%col)
+            nodes(x)%name = int_str(int(v, i8))
+        end function lit
+
+        integer function logic(v) result(x)
+            logical, intent(in) :: v
+            x = new_node(N_LOGIC, nodes(s)%line, nodes(s)%col)
+            nodes(x)%ival = merge(1, 0, v)
+        end function logic
+
+        integer function binary(op, a, b) result(x)
+            integer, intent(in) :: op, a, b
+            x = new_node(N_BINARY, nodes(s)%line, nodes(s)%col)
+            nodes(x)%op = op
+            nodes(x)%a = a
+            nodes(x)%b = b
+        end function binary
+
+        ! The jump over the code that follows when condition c is false.
+        integer function jump_unless(c) result(j)
+            integer, intent(in) :: c
+            type(val_t) :: v
+            v = gen_expr(c)
+            call locate(s)
+            j = emit(OP_JMPF, 0, v%slot, 0, 0, 0, at_line, at_col)
+        end function jump_unless
+
+        subroutine fail_with(msg)
+            character(*), intent(in) :: msg
+            integer :: pc
+            pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval=msg), 0, 0, 0, at_line, at_col)
+        end subroutine fail_with
+
+        ! LOCK: an unlocked lock becomes locked (ACQUIRED_LOCK = true); one
+        ! this image holds already is the error condition STAT_LOCKED, with
+        ! or without ACQUIRED_LOCK (which is false only for a lock another
+        ! image holds, never on one image). UNLOCK: a locked one becomes
+        ! unlocked; an unlocked one is the error STAT_UNLOCKED.
+        subroutine gen_lock()
+            integer :: st, acq, j1, j2
+            st = spec('stat')
+            acq = spec('acquired_lock')
+            if (spec('errmsg') /= 0) continue
+            if (nodes(s)%op == 2 .and. acq /= 0) call error('ACQUIRED_LOCK= is only for LOCK')
+            if (nodes(s)%op == 1) then
+                j1 = jump_unless(binary(OP_NE, state_of('lock_type'), lit(0)))
+                if (st /= 0) then
+                    call emit_assignment(st, lit(1))
+                else
+                    call fail_with('LOCK of a lock variable that this image has locked already')
+                end if
+                j2 = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(j1, prog%nc + 1)
+                call emit_assignment(state_of('lock_type'), lit(1))
+                if (acq /= 0) call emit_assignment(acq, logic(.true.))
+                if (st /= 0) call emit_assignment(st, lit(0))
+                call patch_target(j2, prog%nc + 1)
+            else
+                j1 = jump_unless(binary(OP_EQ, state_of('lock_type'), lit(0)))
+                if (st /= 0) then
+                    ! (STAT_UNLOCKED, which gfortran makes 0.)
+                    call emit_assignment(st, lit(0))
+                else
+                    call fail_with('UNLOCK of a lock variable that is not locked')
+                end if
+                j2 = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(j1, prog%nc + 1)
+                call emit_assignment(state_of('lock_type'), lit(0))
+                if (st /= 0) call emit_assignment(st, lit(0))
+                call patch_target(j2, prog%nc + 1)
+            end if
+        end subroutine gen_lock
+
+        ! EVENT POST adds 1 to the event's count; EVENT WAIT takes
+        ! UNTIL_COUNT (at least 1) from it, which must be there already: on
+        ! one image no other can post it.
+        subroutine gen_event()
+            integer :: st, n, j1
+            st = spec('stat')
+            n = spec('until_count')
+            if (spec('errmsg') /= 0) continue
+            if (nodes(s)%op == 1) then
+                if (n /= 0) call error('UNTIL_COUNT= is only for EVENT WAIT')
+                call emit_assignment(state_of('event_type'), binary(OP_ADD, state_of('event_type'), lit(1)))
+            else
+                if (n == 0) then
+                    n = lit(1)
+                else
+                    ! max(UNTIL_COUNT, 1)
+                    j1 = new_node(N_CALL, nodes(s)%line, nodes(s)%col)
+                    nodes(j1)%name = 'max'
+                    call add_kid(j1, n)
+                    call add_kid(j1, lit(1))
+                    n = j1
+                end if
+                j1 = jump_unless(binary(OP_LT, state_of('event_type'), n))
+                call fail_with('EVENT WAIT for more posts than the event has: on one image, no other image '// &
+                               'can post it')
+                call patch_target(j1, prog%nc + 1)
+                call emit_assignment(state_of('event_type'), binary(OP_SUB, state_of('event_type'), n))
+            end if
+            if (st /= 0) call emit_assignment(st, lit(0))
+        end subroutine gen_event
+
         recursive subroutine check_images(x)
             integer, intent(in) :: x
             integer :: q

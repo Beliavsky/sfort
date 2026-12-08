@@ -608,8 +608,7 @@ contains
         if (id > 0) then
             if (syms(id)%is_type) dt = syms(id)%dt
         end if
-        if (dt == 0 .and. (name == 'lock_type' .or. name == 'event_type' .or. name == 'team_type')) &
-            call error(upper(name)//' (coarray locks, events and teams) is not supported yet')
+        if (dt == 0 .and. name == 'team_type') call error('TEAM_TYPE (coarray teams) is not supported yet')
         if (dt == 0) call error('"'//name//'" is not a derived type')
     end function find_type
 

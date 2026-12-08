@@ -161,6 +161,8 @@ module sf_bytecode
         ! Array a filled with the elements of array b, over and over (the
         ! array default of a component, for each object of an array)
         OP_AFILL_PAT = 293, &
+        ! A run-time error with the message in CHARACTER slot a
+        OP_FAIL_MSG = 294, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 

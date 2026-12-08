@@ -918,10 +918,34 @@ contains
             call constant('stat_failed_image', 6001); call constant('stat_stopped_image', 6000)
             call constant('stat_locked', 1); call constant('stat_locked_other_image', 2)
             call constant('stat_unlocked', 0)
+            ! LOCK_TYPE and EVENT_TYPE: a lock's state (1 locked) and an
+            ! event's count, in a component of each.
+            call caf_type('lock_type')
+            call caf_type('event_type')
             cur_scope = saved
         end if
         sc = env_scope
     contains
+        subroutine caf_type(name)
+            character(*), intent(in) :: name
+            integer :: td, dc, en, k, z
+            td = new_node(N_TYPEDEF, 1, 1)
+            nodes(td)%name = name
+            dc = new_node(N_DECL, 1, 1)
+            nodes(dc)%op = BASE_INTEGER
+            k = new_node(N_INT, 1, 1)
+            nodes(k)%name = '8'
+            nodes(dc)%a = k
+            en = new_node(N_ENTITY, 1, 1)
+            nodes(en)%name = 'sfort_state'
+            z = new_node(N_INT, 1, 1)
+            nodes(z)%name = '0'
+            nodes(en)%a = z
+            call add_kid(dc, en)
+            call add_kid(td, dc)
+            call compile_typedef(td)
+        end subroutine caf_type
+
         subroutine constant(name, value)
             character(*), intent(in) :: name
             integer, intent(in) :: value

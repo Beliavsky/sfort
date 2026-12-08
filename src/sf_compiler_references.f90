@@ -2707,6 +2707,9 @@ contains
         case ('co_sum', 'co_min', 'co_max', 'co_broadcast', 'co_reduce')
             call gen_collective()
             return
+        case ('event_query')
+            call gen_event_query()
+            return
         end select
         select case (name)
         case ('split')
@@ -2935,6 +2938,47 @@ contains
                 call emit_assignment(st, z)
             end if
         end subroutine gen_collective
+
+        ! EVENT_QUERY(EVENT, COUNT [, STAT]): COUNT becomes the event's count.
+        subroutine gen_event_query()
+            integer :: q, npos, ev, cnt, st, c, z, edt
+            ev = 0
+            cnt = 0
+            st = 0
+            npos = 0
+            do q = 1, nkids(s)
+                arg = kid(s, q)
+                if (nodes(arg)%kind == N_KWARG) then
+                    select case (nodes(arg)%name)
+                    case ('event'); ev = nodes(arg)%a
+                    case ('count'); cnt = nodes(arg)%a
+                    case ('stat'); st = nodes(arg)%a
+                    case default
+                        call error_at(arg, 'EVENT_QUERY has no argument named "'//nodes(arg)%name//'"')
+                    end select
+                else
+                    npos = npos + 1
+                    if (npos == 1) ev = arg
+                    if (npos == 2) cnt = arg
+                    if (npos == 3) st = arg
+                end if
+            end do
+            call locate(s)
+            if (ev == 0 .or. cnt == 0) call error('EVENT_QUERY requires EVENT and COUNT')
+            if (.not. is_struct(ev, edt)) call error_at(ev, 'EVENT must be of type EVENT_TYPE')
+            if (dtypes(edt)%name /= 'event_type') call error_at(ev, 'EVENT must be of type EVENT_TYPE')
+            c = new_node(N_COMPONENT, nodes(s)%line, nodes(s)%col)
+            nodes(c)%a = ev
+            nodes(c)%name = 'sfort_state'
+            call canon_tree(c)
+            c = canon_leaf(c)
+            call emit_assignment(cnt, c)
+            if (st /= 0) then
+                z = new_node(N_INT, nodes(s)%line, nodes(s)%col)
+                nodes(z)%name = '0'
+                call emit_assignment(st, z)
+            end if
+        end subroutine gen_event_query
 
         recursive subroutine give(act, ty, which, input)
             integer, intent(in) :: act, ty, which, input

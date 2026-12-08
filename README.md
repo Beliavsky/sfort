@@ -745,8 +745,8 @@ coarray declarations (`real :: a(n)[*]`, `[0:1, 2:*]`, ALLOCATABLE, dummies,
 module variables), coindexed objects (`x[1]`, which is `x`; a constant image
 index other than 1 is an error), THIS_IMAGE, NUM_IMAGES, the cobounds and
 other inquiries, SYNC ALL, SYNC IMAGES, SYNC MEMORY, CRITICAL and the
-collectives (CO_SUM, ...). Not yet: more than one image, locks, events and
-teams.
+collectives (CO_SUM, ...), LOCK and UNLOCK, EVENT POST, EVENT WAIT and
+EVENT_QUERY. Not yet: more than one image and teams.
 
 NAMELIST groups are written and read as gfortran does
 (`namelist /cfg/ n, x, s` then `write (u, nml=cfg)` or `read (u, nml=cfg)`):

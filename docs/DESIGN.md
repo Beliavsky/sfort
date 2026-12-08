@@ -666,7 +666,11 @@ replaces each coindexed object (N_COINDEX) by its object, after checking
 that constant cosubscripts name image 1, and turns THIS_IMAGE, NUM_IMAGES,
 IMAGE_INDEX, the cobounds, COSHAPE and the image-status inquiries into
 their values. SYNC statements, CRITICAL (an N_BLOCK with ival = 2) and the
-collective subroutines only set STAT= to 0. The Fortran backend copies
+collective subroutines only set STAT= to 0. LOCK_TYPE and EVENT_TYPE are
+derived types of ISO_FORTRAN_ENV with one INTEGER(8) component (a lock's
+state, an event's count); LOCK, UNLOCK, EVENT POST and EVENT WAIT compile to
+tests and assignments of it, with OP_FAIL_MSG for the errors that STAT= does
+not catch (and for a wait no other image could end). The Fortran backend copies
 units with coarrays as written and builds with -fcoarray=single.
 
 ## NAMELIST

@@ -108,7 +108,7 @@ supported); the notes say what is missing.
 
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
-| Coarrays | F2008; collectives F2018 | 🟡 | On one image, as gfortran -fcoarray=single runs them: coarray declarations (`[*]`, `[0:1, 2:*]`, CODIMENSION, ALLOCATABLE, dummies, of derived type, in modules), coindexed objects and assignments (a constant image index other than 1 is an error), THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX, LCOBOUND, UCOBOUND, COSHAPE, FAILED_IMAGES, STOPPED_IMAGES, IMAGE_STATUS, SYNC ALL, IMAGES and MEMORY, CRITICAL, CO_SUM, CO_MIN, CO_MAX, CO_BROADCAST, CO_REDUCE, the STAT_ constants. Not several images, LOCK and UNLOCK, events, teams or FAIL IMAGE. `--compile` copies coarray units and builds with -fcoarray=single |
+| Coarrays | F2008; collectives F2018 | 🟡 | On one image, as gfortran -fcoarray=single runs them: coarray declarations (`[*]`, `[0:1, 2:*]`, CODIMENSION, ALLOCATABLE, dummies, of derived type, in modules), coindexed objects and assignments (a constant image index other than 1 is an error), THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX, LCOBOUND, UCOBOUND, COSHAPE, FAILED_IMAGES, STOPPED_IMAGES, IMAGE_STATUS, SYNC ALL, IMAGES and MEMORY, CRITICAL, CO_SUM, CO_MIN, CO_MAX, CO_BROADCAST, CO_REDUCE, the STAT_ constants, LOCK and UNLOCK (LOCK_TYPE, ACQUIRED_LOCK=, STAT_LOCKED, STAT_UNLOCKED), EVENT POST, EVENT WAIT (UNTIL_COUNT=) and EVENT_QUERY (EVENT_TYPE); a lock this image already holds, unlocking a lock that is not locked, and waiting for posts that cannot come are run-time errors. Not several images, teams or FAIL IMAGE. `--compile` copies coarray units and builds with -fcoarray=single |
 
 ## sfort
 

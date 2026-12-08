@@ -238,7 +238,7 @@ To do:
 - Connection modes DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=, BLANK= and
   LEADING_ZERO= in OPEN, READ, WRITE and INQUIRE.
 - Coarrays on one image (as gfortran -fcoarray=single). Still to do: several
-  images, LOCK/UNLOCK, events, teams.
+  images, teams, FAIL IMAGE. (LOCK/UNLOCK and events are done.)
 - NAMELIST input and output (not yet arrays of derived type or internal-file
   output).
 - IANY, IALL, IPARITY and PARITY.

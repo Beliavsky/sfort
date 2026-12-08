@@ -697,6 +697,8 @@ contains
             case (OP_SHIFT_OPTS)
                 shift_arr = a
                 bound_arr = b
+            case (OP_FAIL_MSG)
+                call fail(cb(a)%s)
             case (OP_AFILL_PAT)
                 block
                     integer(i8) :: ii, np
