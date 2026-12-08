@@ -6546,8 +6546,10 @@ contains
             character(*), intent(in) :: nm
             integer :: j
             yes = .false.
+            ! (A structure, p, shows its components, p%x.)
             do j = 1, size(shown)
                 if (shown(j)%s == nm) yes = .true.
+                if (index(nm, shown(j)%s//'%') == 1) yes = .true.
             end do
         end function any_named
 

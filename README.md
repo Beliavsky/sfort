@@ -213,11 +213,15 @@ compile 0.001685 s, run 0.046080 s
 ```
 
 The first `.time` ran before the build was ready, so `f` was interpreted;
-lines entered meanwhile always run, interpreted. Procedures stay
+lines entered meanwhile always run, interpreted. The named constants and
+derived types declared in the session (declarations with the PARAMETER
+attribute, and TYPE ... END TYPE) go into the native module too, so
+procedures may use them, as in `real(dp)`. Procedures stay
 interpreted when they cannot be native without changing what they do: when
 one takes arguments native calls do not (CHARACTER, derived types,
 ALLOCATABLE, POINTER, procedures), has SAVE variables (which the session
-would not keep), uses a variable of the program, or when a module has
+would not keep), uses a variable of the program (or a constant declared by
+a separate PARAMETER statement), or when a module has
 variables; and always with `--implicit-typing`. `.compile` tells which, and
 why; `.compile wait` waits for the builds (for scripts). Native code is
 built with bounds checking (`-O2 -fcheck=bounds`, unless SFORT_NATIVE_FLAGS

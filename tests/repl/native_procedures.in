@@ -44,3 +44,34 @@ function counter() result(n)
 end function counter
 .compile wait
 .compile
+.clear
+integer, parameter :: dp = kind(1.0d0), n = 4
+type :: point
+   real(dp) :: x = 0, y = 0
+end type point
+type(point), parameter :: origin = point(0.0_dp, 0.0_dp)
+real(dp) :: v(n)
+type(point) :: p
+function norm_sum(m) result(s)
+   integer, intent(in) :: m
+   real(dp) :: s
+   type(point) :: q
+   integer :: i
+   s = 0
+   do i = 1, m
+      q = point(real(i, dp), origin%y + 1)
+      s = s + sqrt(q%x**2 + q%y**2)
+   end do
+end function norm_sum
+subroutine fill(a)
+   real(dp), intent(out) :: a(n)
+   integer :: i
+   a = [(real(i, dp) / n, i = 1, n)]
+end subroutine fill
+.compile wait
+.compile
+call fill(v)
+v
+p = point(3.0_dp, 4.0_dp)
+p%x + p%y + norm_sum(n)
+.vars p

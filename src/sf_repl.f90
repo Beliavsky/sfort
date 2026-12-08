@@ -915,6 +915,7 @@ contains
         character(:), allocatable :: text
         integer :: k, j, g, shown, base
         logical :: nat
+        logical, allocatable :: mv(:)
         text = ''
         g = 0
         shown = 0
@@ -936,6 +937,12 @@ contains
                 ! an error to gfortran, not a new variable: it is then
                 ! interpreted.)
                 if (.not. has_implicit()) call add_line('implicit none', 0)
+                ! The named constants and derived types of the program
+                ! (moved: the program has them through USE).
+                mv = moved_spec()
+                do j = 1, sec(S_SPEC)%n
+                    if (mv(j)) call add_line(sec(S_SPEC)%l(j)%s, sec(S_MOD)%n + sec(S_USE)%n + j)
+                end do
                 call add_line('contains', 0)
                 base = sec(S_MOD)%n + sec(S_USE)%n + sec(S_SPEC)%n + sec(S_EXEC)%n
                 do j = 1, sec(S_PROC)%n
@@ -950,6 +957,9 @@ contains
             do j = 1, sec(k)%n
                 shown = shown + 1
                 if (k == S_EXEC .and. j == first_new) skip_at = g + 1
+                if (nat .and. k == S_SPEC) then
+                    if (mv(j)) cycle
+                end if
                 call add_line(sec(k)%l(j)%s, shown)
             end do
             if (k == S_EXEC .and. len(extra) > 0) then
@@ -973,6 +983,68 @@ contains
             text = text//s//achar(10)
         end subroutine add_line
     end function program_text
+
+    ! The lines of the declarations that the native module takes from the
+    ! program: declarations with the PARAMETER attribute, and derived type
+    ! definitions (TYPE ... END TYPE). Their procedures may then be native.
+    function moved_spec() result(mv)
+        logical, allocatable :: mv(:)
+        character(:), allocatable :: t, attrs
+        integer :: j, p
+        logical :: in_type
+        allocate (mv(sec(S_SPEC)%n))
+        mv = .false.
+        in_type = .false.
+        do j = 1, sec(S_SPEC)%n
+            t = lower(trim(adjustl(sec(S_SPEC)%l(j)%s)))
+            if (in_type) then
+                mv(j) = .true.
+                if (starts_with(t, 'endtype') .or. starts_with(t, 'end type')) in_type = .false.
+                cycle
+            end if
+            if (is_type_start(t)) then
+                mv(j) = .true.
+                in_type = .true.
+                cycle
+            end if
+            p = top_level_colons(t)
+            if (p == 0) cycle
+            attrs = t(1:p - 1)
+            if (index(attrs, '=') > 0) cycle
+            mv(j) = has_word(attrs, 'parameter')
+        end do
+        ! (An unfinished type definition stays: the buffer is not complete.)
+        if (in_type) mv = .false.
+    contains
+        ! TYPE [, attributes] [::] name, not TYPE(name) :: entities.
+        logical function is_type_start(s) result(yes)
+            character(*), intent(in) :: s
+            character(:), allocatable :: rest
+            yes = .false.
+            if (.not. starts_with(s, 'type')) return
+            if (len(s) < 5) return
+            if (index(' ,:', s(5:5)) == 0) return
+            rest = adjustl(s(5:))
+            if (starts_with(rest, 'is ') .or. starts_with(rest, 'is(')) return
+            yes = .true.
+        end function is_type_start
+
+        logical function has_word(s, w) result(yes)
+            character(*), intent(in) :: s, w
+            integer :: k, e
+            yes = .false.
+            k = index(s, w)
+            if (k == 0) return
+            e = k + len(w)
+            if (k > 1) then
+                if (is_name_char(s(k - 1:k - 1))) return
+            end if
+            if (e <= len(s)) then
+                if (is_name_char(s(e:e))) return
+            end if
+            yes = .true.
+        end function has_word
+    end function moved_spec
 
     ! Whether the USE section has an IMPLICIT statement.
     logical function has_implicit() result(yes)
@@ -1367,14 +1439,19 @@ contains
     end subroutine bg_kick
 
     ! The key of the native module of the buffer: the hash of its modules,
-    ! USE lines and procedures.
+    ! USE lines, the declarations it takes (see moved_spec) and procedures.
     function native_key() result(h)
         character(:), allocatable :: h, t
         integer :: k, j
+        logical, allocatable :: mv(:)
         t = ''
+        mv = moved_spec()
         do k = 1, 5
-            if (k /= S_MOD .and. k /= S_USE .and. k /= S_PROC) cycle
+            if (k /= S_MOD .and. k /= S_USE .and. k /= S_PROC .and. k /= S_SPEC) cycle
             do j = 1, sec(k)%n
+                if (k == S_SPEC) then
+                    if (.not. mv(j)) cycle
+                end if
                 t = t//sec(k)%l(j)%s//achar(10)
             end do
             t = t//'---'//achar(10)
@@ -1828,7 +1905,8 @@ contains
             return
         end if
         if (.not. have_state) return
-        text = program_text(huge(1), '', skip)
+        ! (The program the values were kept by.)
+        text = program_text(huge(1), '', skip, native_ready())
         call write_file(src_file, text)
         call run_child(mode, huge(1)/2, .false., rc, lower(names))
         call report_errors(0, 0)

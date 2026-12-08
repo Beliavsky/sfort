@@ -1322,7 +1322,10 @@ the values kept are those of the buffer (`needs_run` false). The
 procedures of the buffer are also probed as a native module: a variant of
 the program puts them, after the USE lines and IMPLICIT NONE (so that a use
 of a program variable is an error to gfortran, not a new variable), in
-`module repl_native` marked `!$sfort native`, which the program uses; a
+`module repl_native` marked `!$sfort native`, which the program uses,
+together with the declarations of the program with the PARAMETER attribute
+and its TYPE ... END TYPE definitions (`moved_spec`; moved, not copied, so
+the program has them through USE, and part of the key); a
 background `sfort --native-probe` compiles it with `native_probe` set
 (an interface native calls do not take, SAVE variables in a procedure, or
 variables in any module are errors) and builds the library into the cache.

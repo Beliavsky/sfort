@@ -12,3 +12,9 @@ the procedures are interpreted:
 the compiled program is ready: .run runs it
 the procedures are interpreted:
   error: procedure "counter" is not built natively: it has SAVE variables
+the compiled program is ready: .run runs it
+the procedures run compiled (as a native module)
+0.25000000000000000       0.50000000000000000       0.75000000000000000        1.0000000000000000
+17.935664825658925
+p%x = 3.0000000000000000
+p%y = 4.0000000000000000

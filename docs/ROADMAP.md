@@ -99,9 +99,8 @@ To do:
 - LOGICAL kinds 1, 2 and 8 (and C_BOOL).
 - REPL background compilation: `.run` and `.time` use a gfortran build of
   the buffer made while the next line is typed, and the procedures entered
-  run as native code in every line once built. Next, perhaps: PARAMETER
-  constants and derived types of the program carried into the native
-  module, so that procedures using them can be native too.
+  run as native code in every line once built, with the session's
+  PARAMETER constants and derived types.
 - ISO_C_BINDING kinds, characters and C_SIZEOF; BIND(C) accepted. Next:
   C_PTR and C_FUNPTR as handles to sfort's objects (C_LOC, C_F_POINTER,
   C_ASSOCIATED, ...); later, calling C functions through generated
