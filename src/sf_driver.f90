@@ -8,7 +8,7 @@ module sf_driver
                            native_probe
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
                          build_libraries
-    use sf_typing, only: type_file
+    use sf_typing, only: type_file, typing_implicit
     use sf_emit_fortran, only: emit_fortran, dump_types
     use sf_vm, only: vm_run, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
@@ -282,6 +282,7 @@ contains
         call register_native(src)
         call compile_program(parse_source(src))
         root = parse_source(src)
+        typing_implicit = implicit_typing
         call type_file(root)
         if (want_types) call dump_types(error_unit)
         call emit_fortran(root, src, srcname, text, summary)

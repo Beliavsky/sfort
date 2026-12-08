@@ -1,0 +1,27 @@
+   1.00000000    
+note: n was 10**3 (line 1), now 10**4
+warning: 2 executable lines already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+10000
+note: t replaces the earlier definition (line 3)
+warning: 2 executable lines already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+0.00000000
+   1  integer, parameter :: n = 10**4
+   2  real :: x(n)
+   3  type :: t
+   4    integer :: k = 2
+   5    real :: r = 0
+   6  end type t
+   7  type(t) :: v
+   8  x = 1
+   9  print *, sum(x)/n
+   1  integer, parameter :: n = 10**4
+   2  real :: x(n)
+   3  type :: t
+   4    integer :: k = 2
+   5    real :: r = 0
+   6  end type t
+   7  type(t) :: v
+   8  integer, parameter :: m = 3
+   9  real :: y(m)
+  10  x = 1
+  11  print *, sum(x)/n

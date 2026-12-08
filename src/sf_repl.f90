@@ -75,6 +75,9 @@ module sf_repl
     ! Notes about declarations replaced by the entry being added.
     type(line_t), allocatable :: notes(:)
     integer :: nnotes = 0
+    ! The number of lines of the entry being added (its messages are shown
+    ! without a line number).
+    integer :: nnew = huge(1)
 
     ! .time: the next step is timed (and its times reported unless quiet,
     ! when its output is discarded); the times of the last timed step.
@@ -223,7 +226,8 @@ contains
     subroutine entry_done(lines, sct)
         type(line_t), intent(in) :: lines(:)
         integer, intent(in) :: sct
-        integer :: k, n0
+        integer :: k, n0, pos
+        logical :: ok
         type(section_t) :: backup
         if (sct == S_EXEC .and. size(lines) == 1) then
             if (is_query(lines(1)%s)) then
@@ -235,12 +239,23 @@ contains
         ! earlier one (restored if the entry is rejected).
         backup = sec(sct)
         nnotes = 0
-        if (sct /= S_EXEC .and. sct /= S_USE) call replace_earlier(lines, sct)
-        n0 = sec(sct)%n
-        do k = 1, size(lines)
-            call append(sct, lines(k)%s)
-        end do
-        if (.not. run_step(sct == S_EXEC, n0, sct)) then
+        pos = 0
+        if (sct /= S_EXEC .and. sct /= S_USE) call replace_earlier(lines, sct, pos)
+        if (pos > 0) then
+            ! (In the place of what it replaces, so that the lines after it,
+            ! which may use it, still come after it.)
+            n0 = pos - 1
+            call insert_at(sct, pos, lines)
+        else
+            n0 = sec(sct)%n
+            do k = 1, size(lines)
+                call append(sct, lines(k)%s)
+            end do
+        end if
+        nnew = size(lines)
+        ok = run_step(sct == S_EXEC, n0, sct)
+        nnew = huge(1)
+        if (.not. ok) then
             ! Rejected: the session is as it was.
             sec(sct) = backup
             return
@@ -254,22 +269,42 @@ contains
                 'no longer fits is now undefined); "." runs the buffer again'
     end subroutine entry_done
 
+    ! Lines inserted into section sct before line pos.
+    subroutine insert_at(sct, pos, lines)
+        integer, intent(in) :: sct, pos
+        type(line_t), intent(in) :: lines(:)
+        integer :: k, n
+        n = size(lines)
+        do k = 1, n
+            call append(sct, '')
+        end do
+        sec(sct)%l(pos + n:sec(sct)%n) = sec(sct)%l(pos:sec(sct)%n - n)
+        do k = 1, n
+            sec(sct)%l(pos + k - 1)%s = lines(k)%s
+        end do
+    end subroutine insert_at
+
     ! Removes from section sct what the new entry declares again: entities
     ! of a declaration (from the lines declaring them, or those lines), or a
-    ! type definition, procedure or module of the same name. Notes are kept
-    ! to show if the entry is accepted.
-    subroutine replace_earlier(lines, sct)
+    ! type definition, procedure or module of the same name; pos is where
+    ! the entry goes (the first line it replaced, or before the first line
+    ! it took names from; 0 for the end). Notes are kept to show if the
+    ! entry is accepted.
+    subroutine replace_earlier(lines, sct, pos)
         type(line_t), intent(in) :: lines(:)
         integer, intent(in) :: sct
+        integer, intent(out) :: pos
         type(line_t), allocatable :: new(:), old(:), keep(:)
         character(:), allocatable :: prefix, name, rebuilt
         integer :: j, k, m, first, last, start
         logical :: gone
+        pos = 0
         ! A block: a type definition, procedure or module.
         name = block_name(lines(1)%s, sct)
         if (len(name) > 0) then
             call find_block(sct, name, first, last)
             if (first > 0) then
+                pos = first
                 call add_note('note: '//name//' replaces the earlier definition (line '// &
                               int_str(int(offset(sct) + first, i8))//')')
                 sec(sct)%l(first:sec(sct)%n - (last - first + 1)) = sec(sct)%l(last + 1:sec(sct)%n)
@@ -298,6 +333,8 @@ contains
                 end if
             end do
             if (size(keep) < size(old)) then
+                ! (The lowest such line; earlier ones shift nothing above.)
+                pos = j
                 if (size(keep) == 0) then
                     sec(sct)%l(j:sec(sct)%n - 1) = sec(sct)%l(j + 1:sec(sct)%n)
                     sec(sct)%n = sec(sct)%n - 1
@@ -1203,7 +1240,7 @@ contains
                         rest = adjustl(rest(p1 + p2 + 1:))
                         ln = 0
                         if (gl >= 1 .and. gl <= size(gen_map)) ln = gen_map(gl)
-                        if (ln <= 0 .or. (first_new > 0 .and. ln >= first_new)) then
+                        if (ln <= 0 .or. (first_new > 0 .and. ln >= first_new .and. ln - first_new < nnew)) then
                             write (error_unit, '(a)') rest
                         else
                             write (error_unit, '(a)') 'line '//int_str(int(ln, i8))//': '//rest

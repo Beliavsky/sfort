@@ -409,7 +409,21 @@ contains
             if (enum_host(j) == u) call put('use '//enum_mod(j)%s)
         end do
         if (helper_calls(u)) call put('use sfort_f2023, only: sfort_tokenize')
+        call emit_implicit(u)
     end subroutine emit_uses
+
+    ! Where implicit typing applied: IMPLICIT NONE (in a program, external
+    ! procedure or module), and declarations of the names it typed.
+    subroutine emit_implicit(u)
+        integer, intent(in) :: u
+        type(why_t), allocatable :: lines(:)
+        integer :: j
+        if (implicit_none_for(u)) call put('implicit none')
+        call implicit_declarations(u, lines)
+        do j = 1, size(lines)
+            call put(lines(j)%s)
+        end do
+    end subroutine emit_implicit
 
     ! ------------------------------------------------------------------ statements
     recursive subroutine emit_stmt(st)
@@ -422,6 +436,8 @@ contains
         if (len(nodes(st)%name) > 0) cn = nodes(st)%name//': '
         select case (nodes(st)%kind)
         case (N_IMPLICIT_NONE)
+            ! (IMPLICIT type (letters): every name is declared instead.)
+            if (iand(int(nodes(st)%ival), IMPLICIT_MAP) /= 0) return
             ! (Plain IMPLICIT NONE is IMPLICIT NONE (TYPE).)
             s = 'implicit none'
             if (nodes(st)%ival == int(IMPLICIT_NONE_EXTERNAL, i8)) s = 'implicit none (external)'
@@ -594,6 +610,21 @@ contains
             else
                 call put(lb//'go to '//int_str(nodes(st)%ival))
             end if
+        case (N_ARITH_IF)
+            ! IF (e) l1, l2, l3: e once, in a temporary, then the branch.
+            call put(lb//'block')
+            depth = depth + 1
+            call put(type_name_of(ann(st))//' :: sfort_aif')
+            call put('sfort_aif = '//expr_text(nodes(st)%a))
+            call put('if (sfort_aif < 0) then')
+            call put('    go to '//int_str(nodes(kid(st, 1))%ival))
+            call put('else if (sfort_aif == 0) then')
+            call put('    go to '//int_str(nodes(kid(st, 2))%ival))
+            call put('else')
+            call put('    go to '//int_str(nodes(kid(st, 3))%ival))
+            call put('end if')
+            depth = depth - 1
+            call put('end block')
         case (N_IOCTL)
             call put(lb//nodes(st)%name//' ('//list_text(st)//')')
         case (N_NAMELIST)
@@ -834,7 +865,10 @@ contains
                     at = at + DECL_INTENT_IN
             end if
         end if
-        if (nodes(st)%op == BASE_IMPLICIT) then
+        if (nodes(st)%op == BASE_IMPLICIT .and. ann(st)%ty /= TT_NONE) then
+            ! (DIMENSION x(n) and the like: the implicit type, made explicit.)
+            s = type_name_of(ann(st))
+        else if (nodes(st)%op == BASE_IMPLICIT) then
             ! Attributes alone, as in EXTERNAL f (the leading comma goes).
             s = ''
         else if (has(DECL_CLASS)) then
@@ -861,7 +895,7 @@ contains
         if (has(DECL_PUBLIC)) s = s//', public'
         if (has(DECL_PRIVATE)) s = s//', private'
         if (nodes(st)%b /= 0) s = s//', dimension('//shape_text(nodes(st)%b)//')'
-        if (nodes(st)%op == BASE_IMPLICIT) s = s(3:)
+        if (nodes(st)%op == BASE_IMPLICIT .and. ann(st)%ty == TT_NONE) s = s(3:)
         s = s//' :: '
         do j = 1, nkids(st)
             e = kid(st, j)

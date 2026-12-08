@@ -156,9 +156,12 @@ compile 0.000852 s, run 0.022312 s
 run over 10 runs: mean 0.000031 s, min 0.000027 s, max 0.000038 s (compile 0.000927 s)
 ```
 
-A declaration of a name declared before replaces the earlier one (only that
+A declaration of a name declared before replaces the earlier one, in its
+place, so that later lines using the name still come after it (only that
 name, when the earlier line declares several), with a note; so does a type,
-procedure or module entered again under the same name:
+procedure or module entered again under the same name. A replacement that a
+later line cannot use (an array bound that is no longer an INTEGER
+constant, say) is rejected with that line's number:
 
 ```text
 > integer, parameter :: n = 10
@@ -278,11 +281,33 @@ The backend translates most of what sfort supports, including modules,
 derived types, generic interfaces and defined operators, ALLOCATABLE and
 POINTER variables, DO CONCURRENT, FORALL and BLOCK. A unit with something it
 does not translate yet (type-bound procedures, interface bodies,
-IEEE_ARITHMETIC, implicit typing, ...) is copied from the source text as
+IEEE_ARITHMETIC, ...) is copied from the source text as
 written, so every program sfort accepts can be compiled. This is the first
 step towards a compiler: the generated code runs at gfortran's speed, and
 the same typed tree is meant to feed C or LLVM backends later
 ([docs/backend-options.md](docs/backend-options.md)).
+
+Old code comes out modernized: names typed implicitly (by IMPLICIT
+statements, `--implicit-typing` or a file in fixed form) are declared, each
+unit gets `implicit none`, IMPLICIT statements go, statement functions keep
+their form with their names declared, and an arithmetic IF becomes a BLOCK
+with an IF construct. With fixed-form input, `sfort --emit-fortran old.f`
+writes free-form Fortran:
+
+```fortran
+program classic
+    implicit none
+    integer :: i
+    integer :: isum
+    real(8) :: x(n)
+    ...
+    block
+        integer(4) :: sfort_aif
+        sfort_aif = isum - 35
+        if (sfort_aif < 0) then
+            go to 40
+        ...
+```
 
 ## Native modules
 

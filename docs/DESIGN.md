@@ -405,6 +405,19 @@ lexer does not join tokens across lines. The driver records the line ranges
 of fixed-form files (`add_fixed_range`), and `push_scope` gives program
 units there implicit typing.
 
+The typing pass for the backend applies the same rules (`imp_state` and
+the letter tables by scope; `typing_implicit` from the driver; fixed-form
+units by line): a name used without a declaration where implicit typing
+applies becomes a variable of its unit (`add_implicit`), as does an
+undeclared function result, and an untyped EXTERNAL called as a function
+gets its implicit type; all are recorded, and the emitter writes, after a
+unit's USE statements, IMPLICIT NONE (for a program, external procedure or
+module) and their declarations. A declaration with attributes only
+(DIMENSION x(n)) gets the implicit type in `ann` and is written with it;
+IMPLICIT statements are not written. Statement functions are typed (the
+function and its dummies) and written as they are; an arithmetic IF is
+written as a BLOCK with a temporary and an IF construct.
+
 `TYPE*n` is parsed as kind n (COMPLEX*n as kind n/2) by `star_kind`. An
 IMPLICIT statement other than IMPLICIT NONE is an N_IMPLICIT_NONE with the
 IMPLICIT_MAP bit and a kid per range of letters, so it goes wherever

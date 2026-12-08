@@ -1,0 +1,20 @@
+integer, parameter :: n = 10**3
+real :: x(n)
+x = 1
+print *, sum(x)/n
+integer, parameter :: n = 10**4
+size(x)
+type :: t
+  integer :: k = 1
+end type t
+type(t) :: v
+type :: t
+  integer :: k = 2
+  real :: r = 0
+end type t
+v%r
+.list
+integer, parameter :: m = 3
+real :: y(m)
+real, parameter :: m = 2.5
+.list

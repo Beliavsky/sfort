@@ -10,13 +10,14 @@
 ! main program, each external procedure, each module procedure and each
 ! module's specification part. An internal procedure belongs to its host.
 module sf_typing
-    use sf_base, only: i8, int_str
+    use sf_base, only: i8, int_str, fixed_line
     use sf_ast
     use sf_format, only: format_t, parse_format, data_edits_for
     implicit none
     private
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
+    public :: typing_implicit, implicit_none_for, implicit_declarations, why_t
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
@@ -118,6 +119,18 @@ module sf_typing
     integer :: nsym = 0
     integer, allocatable :: parent_of(:)
     integer :: nscope = 0
+
+    ! Implicit typing, as the compiler applies it (--implicit-typing, given
+    ! by the driver; files in fixed form; IMPLICIT statements, and IMPLICIT
+    ! NONE): by scope, imp_state 0 to follow the host, 1 for none, 2 for
+    ! implicit typing, and the types IMPLICIT gave letters (TT_NONE for the
+    ! default rule); scope_node, the unit a scope is of (0 for others). The
+    ! names typed so are declared in the backend's output (implicit_decl,
+    ! symbols), each unit given IMPLICIT NONE.
+    logical :: typing_implicit = .false.
+    integer, allocatable :: imp_state(:), imp_ty(:, :), imp_kind(:, :), scope_node(:)
+    integer, allocatable :: implicit_decl(:)
+    integer :: nimplicit = 0
     integer, allocatable :: uscope(:)
     ! The unit whose status failures change, and the scope being typed.
     integer :: cur_top = 0, cur_scope = 0
@@ -160,6 +173,8 @@ contains
         if (allocated(parent_of)) deallocate (parent_of)
         allocate (parent_of(64))
         nscope = 0
+        if (allocated(imp_state)) deallocate (imp_state, imp_ty, imp_kind, scope_node)
+        nimplicit = 0
         allocate (labels(64))
         nlabels = 0
         i = new_scope(0)     ! the file's scope
@@ -282,12 +297,143 @@ contains
         nscope = nscope + 1
         s = nscope
         parent_of(s) = parent
+        call grow_scope_arrays(s)
+        imp_state(s) = 0
+        imp_ty(:, s) = TT_NONE
+        imp_kind(:, s) = 0
+        scope_node(s) = 0
     end function new_scope
+
+    subroutine grow_scope_arrays(s)
+        integer, intent(in) :: s
+        integer, allocatable :: t1(:), t2(:, :), t3(:, :), t4(:)
+        integer :: n
+        if (.not. allocated(imp_state)) then
+            allocate (imp_state(64), imp_ty(26, 64), imp_kind(26, 64), scope_node(64))
+        end if
+        if (s <= size(imp_state)) return
+        n = 2*size(imp_state)
+        allocate (t1(n), t2(26, n), t3(26, n), t4(n))
+        t1(1:size(imp_state)) = imp_state
+        t2(:, 1:size(imp_state)) = imp_ty
+        t3(:, 1:size(imp_state)) = imp_kind
+        t4(1:size(imp_state)) = scope_node
+        call move_alloc(t1, imp_state)
+        call move_alloc(t2, imp_ty)
+        call move_alloc(t3, imp_kind)
+        call move_alloc(t4, scope_node)
+    end subroutine grow_scope_arrays
+
+    ! Whether implicit typing applies in scope s.
+    logical function implicit_on(s) result(yes)
+        integer, intent(in) :: s
+        integer :: sc
+        yes = typing_implicit
+        sc = s
+        do while (sc > 0)
+            if (imp_state(sc) /= 0) then
+                yes = imp_state(sc) == 2
+                return
+            end if
+            sc = parent_of(sc)
+        end do
+    end function implicit_on
+
+    ! The implicit type of name in scope s: given by IMPLICIT there or in a
+    ! host, else the default rule.
+    function implicit_tinfo(name, s) result(t)
+        character(*), intent(in) :: name
+        integer, intent(in) :: s
+        type(tinfo_t) :: t
+        integer :: sc, l
+        l = iachar(name(1:1)) - iachar('a') + 1
+        sc = s
+        do while (sc > 0 .and. l >= 1 .and. l <= 26)
+            if (imp_ty(l, sc) /= TT_NONE) then
+                t%ty = imp_ty(l, sc)
+                t%kind = imp_kind(l, sc)
+                return
+            end if
+            sc = parent_of(sc)
+        end do
+        if (index('ijklmn', name(1:1)) > 0) then
+            t%ty = TT_INT
+        else
+            t%ty = TT_REAL
+        end if
+        t%kind = 4
+    end function implicit_tinfo
+
+    ! A name used with no declaration where implicit typing applies: a
+    ! variable of the unit, of its implicit type, declared in the output.
+    integer function add_implicit(name, s, what) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: s, what
+        integer :: u
+        ! (Of the unit: not of a BLOCK inside it.)
+        u = s
+        do while (u > 0)
+            if (scope_node(u) /= 0) exit
+            u = parent_of(u)
+        end do
+        if (u == 0) u = s
+        id = add_sym(name, u, what)
+        syms(id)%t = implicit_tinfo(name, u)
+        call record_implicit(id)
+    end function add_implicit
+
+    subroutine record_implicit(id)
+        integer, intent(in) :: id
+        integer, allocatable :: tmp(:)
+        if (.not. allocated(implicit_decl)) allocate (implicit_decl(16))
+        if (nimplicit == size(implicit_decl)) then
+            allocate (tmp(2*nimplicit))
+            tmp(1:nimplicit) = implicit_decl(1:nimplicit)
+            call move_alloc(tmp, implicit_decl)
+        end if
+        nimplicit = nimplicit + 1
+        implicit_decl(nimplicit) = id
+    end subroutine record_implicit
+
+    ! Whether the backend gives unit u IMPLICIT NONE: a program, external
+    ! procedure or module in which implicit typing applied.
+    logical function implicit_none_for(u) result(yes)
+        integer, intent(in) :: u
+        integer :: s
+        yes = .false.
+        if (u > size(uscope)) return
+        s = uscope(u)
+        if (s == 0) return
+        if (parent_of(s) /= 1) return
+        yes = implicit_on(s)
+    end function implicit_none_for
+
+    ! The declarations of the names unit u typed implicitly.
+    subroutine implicit_declarations(u, lines)
+        integer, intent(in) :: u
+        type(why_t), allocatable, intent(out) :: lines(:)
+        type(tinfo_t) :: t
+        integer :: k, s
+        allocate (lines(0))
+        if (u > size(uscope)) return
+        s = uscope(u)
+        if (s == 0) return
+        do k = 1, nimplicit
+            if (syms(implicit_decl(k))%scope /= s) cycle
+            t = syms(implicit_decl(k))%t
+            t%rank = 0
+            lines = [lines, why_t(type_name_of(t)//' :: '//syms(implicit_decl(k))%name)]
+        end do
+    end subroutine implicit_declarations
 
     ! The scope of a unit (program, module or procedure), by its node.
     subroutine proc_scope_set(u, s)
         integer, intent(in) :: u, s
         uscope(u) = s
+        scope_node(s) = u
+        ! (A program, external procedure or module: implicit typing as the
+        ! compiler gives it, by the option or a file in fixed form.)
+        if (parent_of(s) == 1) imp_state(s) = merge(2, 1, typing_implicit .or. fixed_line(nodes(u)%line))
     end subroutine proc_scope_set
 
     integer function proc_scope(u)
@@ -402,6 +548,7 @@ contains
         call declare_spec(f, s)
         if (nodes(f)%op /= 1) then
             r = find_in(rname, s)
+            if (r == 0 .and. implicit_on(s)) r = add_implicit(rname, s, W_VAR)
             if (r == 0) then
                 call fail(f, 'the result of function "'//nodes(f)%name//'" has no declared type')
             else
@@ -490,6 +637,8 @@ contains
                 ! procedure's body is typed, see type_unit_body.)
                 if (nodes(st)%c == 1 .and. find_in(nodes(st)%name, 1) == 0) cycle
                 call use_module(st, s)
+            case (N_IMPLICIT_NONE)
+                call implicit_stmt(st, s)
             case (N_DECL)
                 call declare(st, s)
             case (N_TYPEDEF)
@@ -513,6 +662,32 @@ contains
             end select
         end do
     end subroutine declare_spec
+
+    ! IMPLICIT NONE, or IMPLICIT type (letters), in scope s.
+    subroutine implicit_stmt(st, s)
+        integer, intent(in) :: st, s
+        integer :: j, r, l
+        type(tinfo_t) :: t
+        if (iand(int(nodes(st)%ival), IMPLICIT_MAP) == 0) then
+            if (iand(int(nodes(st)%ival), IMPLICIT_NONE_TYPE) /= 0) imp_state(s) = 1
+            return
+        end if
+        imp_state(s) = 2
+        do j = 1, nkids(st)
+            r = kid(st, j)
+            t = tinfo_t()
+            call base_type(nodes(r)%op, nodes(r)%a, s, r, t)
+            if (t%ty == TT_NONE) return
+            if (t%ty == TT_CHAR) then
+                call fail(r, 'IMPLICIT CHARACTER is not translated yet')
+                return
+            end if
+            do l = iachar(nodes(r)%name(1:1)) - iachar('a') + 1, iachar(nodes(r)%name(2:2)) - iachar('a') + 1
+                imp_ty(l, s) = t%ty
+                imp_kind(l, s) = t%kind
+            end do
+        end do
+    end subroutine implicit_stmt
 
     ! A generic interface of module procedures (named, an operator or
     ! assignment); interface bodies are not translated yet.
@@ -699,6 +874,25 @@ contains
             end if
             t%dts = syms(id)%t%dts
             t%dt = syms(id)%t%dt
+        else if (nodes(st)%op == BASE_IMPLICIT) then
+            ! Attributes alone (DIMENSION x(n)): the implicit type, which the
+            ! output gives the declaration (ann).
+            if (.not. implicit_on(s)) then
+                call fail(st, 'this kind of declaration is not translated yet')
+                return
+            end if
+            t = implicit_tinfo(nodes(kid(st, 1))%name, s)
+            do j = 2, nkids(st)
+                block
+                    type(tinfo_t) :: t2
+                    t2 = implicit_tinfo(nodes(kid(st, j))%name, s)
+                    if (t2%ty /= t%ty .or. t2%kind /= t%kind) then
+                        call fail(st, 'names of different implicit types in one statement are not translated yet')
+                        return
+                    end if
+                end block
+            end do
+            ann(st) = t
         else
             call base_type(nodes(st)%op, nodes(st)%a, s, st, t)
             if (t%ty == TT_NONE) return
@@ -1008,6 +1202,7 @@ contains
     recursive subroutine type_unit_body(u, top)
         integer, intent(in) :: u, top
         integer :: j, c, k, save_scope
+        logical :: started
         cur_top = top
         save_scope = cur_scope
         cur_scope = proc_scope(u)
@@ -1018,6 +1213,7 @@ contains
             if (find_in(nodes(c)%name, cur_scope) /= 0) cycle
             call use_module(c, cur_scope)
         end do
+        started = .false.
         do j = 1, nkids(u)
             c = kid(u, j)
             if (nodes(c)%kind == N_CONTAINS) then
@@ -1026,10 +1222,56 @@ contains
                 end do
                 cur_scope = proc_scope(u)
             else
+                ! (A statement function ends the declarations; it is written
+                ! as it is.)
+                if (.not. started) then
+                    if (stmt_function(c)) cycle
+                    started = .not. spec_stmt(c)
+                end if
                 call type_stmt(c)
             end if
         end do
         cur_scope = save_scope
+    contains
+        logical function spec_stmt(st)
+            integer, intent(in) :: st
+            select case (nodes(st)%kind)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST)
+                spec_stmt = .true.
+            case default
+                spec_stmt = .false.
+            end select
+        end function spec_stmt
+
+        ! Whether st defines a statement function, f(x, y) = expr, f not an
+        ! array: f becomes a function of its type, and the dummies are
+        ! variables of the unit (declared in the output if typed implicitly).
+        logical function stmt_function(st) result(yes)
+            integer, intent(in) :: st
+            integer :: t, q, id, d
+            type(tinfo_t) :: tv
+            yes = .false.
+            if (nodes(st)%kind /= N_ASSIGN) return
+            t = nodes(st)%a
+            if (nodes(t)%kind /= N_CALL) return
+            do q = 1, nkids(t)
+                if (nodes(kid(t, q))%kind /= N_NAME) return
+            end do
+            id = find_in(nodes(t)%name, cur_scope)
+            if (id > 0) then
+                if (syms(id)%what /= W_VAR .or. syms(id)%t%rank /= 0) return
+            else
+                if (.not. implicit_on(cur_scope)) return
+                id = add_implicit(nodes(t)%name, cur_scope, W_VAR)
+            end if
+            syms(id)%what = W_FUNC
+            do q = 1, nkids(t)
+                d = lookup(nodes(kid(t, q))%name, cur_scope)
+                if (d == 0 .and. implicit_on(cur_scope)) d = add_implicit(nodes(kid(t, q))%name, cur_scope, W_VAR)
+            end do
+            tv = type_expr(nodes(st)%b)
+            yes = .true.
+        end function stmt_function
     end subroutine type_unit_body
 
     recursive subroutine type_internal(f, top)
@@ -1068,8 +1310,6 @@ contains
                 pdt_ref(kid(st, j)) = syms(syms(k)%t%dts)%pnode
             end do
         case (N_IMPLICIT_NONE, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE)
-            if (nodes(st)%kind == N_IMPLICIT_NONE .and. iand(int(nodes(st)%ival), IMPLICIT_MAP) /= 0) &
-                call fail(st, 'IMPLICIT statements are not translated yet')
         case (N_DECL)
             do j = 1, nkids(st)
                 k = kid(st, j)
@@ -1190,6 +1430,11 @@ contains
             end do
         case (N_GOTO)
             if (nodes(st)%op == 1) t = type_expr(nodes(st)%a)
+        case (N_ARITH_IF)
+            ! (Written as a BLOCK with the value in a temporary.)
+            t = type_expr(nodes(st)%a)
+            if (t%ty /= TT_INT .and. t%ty /= TT_REAL) call fail(st, 'arithmetic IF of this type is not translated yet')
+            ann(st) = t
         case (N_IOCTL, N_NULLIFY)
             do j = 1, nkids(st)
                 t = type_expr(kid(st, j))
@@ -1659,7 +1904,13 @@ contains
                 ! (.NIL., in a conditional argument: no value.)
                 continue
             else if (id == 0) then
-                call fail(e, '"'//nodes(e)%name//'" is not known here')
+                if (implicit_on(cur_scope)) then
+                    ! (Typed implicitly: declared in the output.)
+                    id = add_implicit(nodes(e)%name, cur_scope, W_VAR)
+                    t = syms(id)%t
+                else
+                    call fail(e, '"'//nodes(e)%name//'" is not known here')
+                end if
             else if (syms(id)%what == W_VAR .or. syms(id)%what == W_PARAM) then
                 t = syms(id)%t
             else if (syms(id)%what == W_FUNC .or. syms(id)%what == W_SUB .or. syms(id)%what == W_EXT) then
@@ -1993,6 +2244,21 @@ contains
                 end if
                 t = syms(id)%t
                 t%rank = 0
+                return
+            case (W_EXT)
+                ! An EXTERNAL procedure without a type, called as a function:
+                ! of its implicit type, declared in the output.
+                if (.not. implicit_on(cur_scope)) then
+                    call fail(e, '"'//nodes(e)%name//'" is not a function here')
+                    return
+                end if
+                do j = 1, nkids(e)
+                    ta = type_expr(kid(e, j))
+                end do
+                syms(id)%what = W_FUNC
+                syms(id)%t = implicit_tinfo(nodes(e)%name, cur_scope)
+                call record_implicit(id)
+                t = syms(id)%t
                 return
             case default
                 call fail(e, '"'//nodes(e)%name//'" is not a function here')

@@ -107,9 +107,10 @@ To do:
   wrappers, as native modules are built.
 - FORTRAN 77 forms: IMPLICIT statements, sized types (REAL*8, ...),
   statement functions, fixed source form. Next: COMMON and BLOCK DATA,
-  then EQUIVALENCE, ENTRY, ASSIGN, Hollerith constants; explicit types for
-  implicitly typed names in the backend's output; --dep finding the files
-  of external procedures.
+  then EQUIVALENCE, ENTRY, ASSIGN, Hollerith constants; --dep finding the
+  files of external procedures.
+- The backend writes old code in modern form: implicitly typed names
+  declared under IMPLICIT NONE, arithmetic IF as an IF construct.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
 - ALLOCATABLE array components of derived type, also in arrays of

@@ -2,7 +2,7 @@ note: n was 10 (line 1), now 20
 20
 note: b was integer :: b (line 2), now real :: b
 warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
-note: a was integer :: a (line 2), now integer(8) :: a
+note: a was integer :: a (line 3), now integer(8) :: a
 warning: 1 executable line already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
 1
 note: k was 7 (line 5), now 8
@@ -18,11 +18,11 @@ warning: 1 executable line already ran with the earlier declaration (a value tha
 2.00000000
 20
    1  integer, parameter :: n = 20
-   2  integer :: c
-   3  real :: b
-   4  integer(8) :: a
-   5  integer, parameter :: m = 5
-   6  integer, parameter :: k = 8
+   2  real :: b
+   3  integer(8) :: a
+   4  integer :: c
+   5  integer, parameter :: k = 8
+   6  integer, parameter :: m = 5
    7  real :: x(3)
    8  type :: pt
    9    real :: u = 1, v = 2
