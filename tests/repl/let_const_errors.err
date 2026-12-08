@@ -1,0 +1,8 @@
+error: LET variable "x" already exists; use assignment: x = ...
+error: CONST name "x" already exists; use reconst x = ... to replace a named constant
+error: CONST name "m" already exists; use reconst m = ... to replace a named constant
+error: RECONST name "x" exists but is not a named constant
+error: RECONST name "q" is not an existing named constant
+error: undeclared variable "undefined_thing" (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing) 
+error: cannot infer the length for let s(2); use an explicit declaration
+error: the type of a polymorphic value cannot be given to a new name 

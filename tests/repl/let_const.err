@@ -1,0 +1,1 @@
+error: undeclared variable "let" (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing) 

@@ -133,6 +133,27 @@ compile, or that fails when it runs, is rejected with sfort's message and the
 session is left as it was. SAVE variables, CLASS and ALLOCATABLE objects,
 derived types and the random number generator are kept between lines.
 
+Three shorthands, as in ofort, declare a name from its value. They are kept
+in the buffer as standard Fortran, so a saved session builds with gfortran:
+
+| Entered | Stored as |
+| --- | --- |
+| `let x = 2.5` | `real :: x` and `x = 2.5` |
+| `let v = [1, 2, 3] * n` | `integer, allocatable :: v(:)` and `v = [1, 2, 3] * n` |
+| `let t = trim(s) // '!'` | `character(:), allocatable :: t` and the assignment |
+| `let p = point(1, 2)` | `type(point) :: p` and the assignment |
+| `let u(3) = 0.0` | `real :: u(3)` and `u = 0.0` |
+| `const n = 10**6` | `integer, parameter :: n = 10**6` |
+| `const w = [1.0, 2.0]` | `real, parameter :: w(*) = [1.0, 2.0]` |
+| `reconst n = 1000` | the declaration of `n` replaced, in its place |
+
+The type, kind and rank are those of the value, which may be any expression
+(calls of the session's functions too); a CHARACTER literal gives a fixed
+length, another CHARACTER value a deferred one. `let` and `const` of a name
+that exists are errors (assign to a variable; `reconst` a named constant), as
+is a polymorphic value. A variable named `let` or `const` is unaffected: only
+`let name = value` (with an optional shape) is the shorthand.
+
 | Command | Purpose |
 | --- | --- |
 | `.` or `.run` | Run the whole buffer from the start |

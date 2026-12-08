@@ -393,6 +393,21 @@ elemental function, so any variable, element or array can receive it.
 
 `sfort --dump` writes the bytecode to standard error, for work on sfort.
 
+## The REPL's let, const and reconst
+
+`shorthand` (sf_repl.f90) recognizes `let name[(shape)] = value` and the
+`const` and `reconst` forms, and checks the name against the declarations
+of the buffer (outside blocks, so not type components). The type comes from
+a child step of mode `type`: the buffer's program, ending with
+`associate (sfort_probe_ => value); end associate`, is compiled but not run,
+and `gen_associate` writes the associate name's type, kind and rank
+(`probe_type`; for a structure value, from `is_struct` and `rank_of`, with
+no copy) to a file as `type-spec|rank`. The REPL then enters standard
+Fortran: for `let`, the declaration is appended to the declarations and the
+assignment entered as a statement (the declaration removed if it fails);
+`const` and `reconst` enter a PARAMETER declaration, which replaces an
+earlier one in its place.
+
 ## Modules of gfortran module files
 
 When a program uses a module that no source file defines, the driver looks

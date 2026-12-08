@@ -99,6 +99,14 @@ contains
             do j = 1, i - 1
                 if (nodes(kid(list, j))%name == an) call error('associate name "'//an//'" is given twice')
             end do
+            ! (The REPL's probe of a structure value: its type and rank, with
+            ! no copy, which an array of structures cannot have yet.)
+            if (allocated(probe_name)) then
+                if (an == probe_name .and. is_struct(sel, dt)) then
+                    probe_decl = 'type('//dtypes(dt)%name//')|'//int_str(int(rank_of(sel), i8))
+                    cycle
+                end if
+            end if
             if (nodes(sel)%kind == N_NAME) then
                 id = lookup(nodes(sel)%name)
                 if (id > 0) then
@@ -124,6 +132,12 @@ contains
                 call copy_into(an, sel, .true.)
             end if
         end do
+        if (allocated(probe_name)) then
+            do i = 1, nkids(list)
+                if (nodes(kid(list, i))%name /= probe_name) cycle
+                if (lookup(probe_name) > 0) call probe_type(lookup(probe_name), kid(list, i))
+            end do
+        end if
         call enter_block()
         do i = 1, nkids(s)
             call gen_stmt(kid(s, i))
@@ -143,6 +157,39 @@ contains
         call pop_construct(0, exit_target)
         cur_scope = saved
     end subroutine gen_associate
+
+    ! probe_decl for symbol id (see probe_name), at node at.
+    subroutine probe_type(id, at)
+        integer, intent(in) :: id, at
+        character(:), allocatable :: t
+        integer :: ty
+        if (id == 0) return
+        ty = syms(id)%ty
+        if (syms(id)%is_class .or. syms(id)%is_any) &
+            call error_at(at, 'the type of a polymorphic value cannot be given to a new name')
+        if (syms(id)%proc > 0) call error_at(at, 'a procedure cannot be given to a new name')
+        select case (ty)
+        case (TY_I4); t = 'integer'
+        case (TY_I8); t = 'integer(8)'
+        case (TY_R4); t = 'real'
+        case (TY_R8); t = 'real(8)'
+        case (TY_C4); t = 'complex'
+        case (TY_C8); t = 'complex(8)'
+        case (TY_L); t = 'logical'
+        case (TY_L1); t = 'logical(1)'
+        case (TY_L2); t = 'logical(2)'
+        case (TY_L8); t = 'logical(8)'
+        case (TY_STR); t = 'character'
+        case (TY_DT); t = 'type('//dtypes(syms(id)%dt)%name//')'
+        case default
+            if (is_enum(ty)) then
+                t = 'type('//enums(ty - TY_ENUM0)%name//')'
+            else
+                call error_at(at, 'the type of this value cannot be given to a new name')
+            end if
+        end select
+        probe_decl = t//'|'//int_str(int(syms(id)%rank, i8))
+    end subroutine probe_type
 
     ! An associate name for whole variable id (and, for a structure, its leaves).
     module subroutine alias_symbol(an, id)

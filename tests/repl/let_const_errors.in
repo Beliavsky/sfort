@@ -1,0 +1,13 @@
+! Errors of the shorthands: the session is unchanged by each.
+let x = 2.5
+let x = 3.0
+const x = 1
+const m = 5
+const m = 6
+reconst x = 1
+reconst q = 1
+let y = undefined_thing + 1
+let s(2) = trim('ab')
+class(*), allocatable :: any
+let c = any
+.list

@@ -1,0 +1,53 @@
+! The shorthands let, const and reconst (as in ofort): each is stored as
+! standard Fortran, the type, kind and rank inferred from the value.
+let x = 2.5
+let d = 1.0d0 / 3
+let n = 7
+const m = 10**3
+const v(3) = [10, 20, 30]
+let w = [1.5, 2.5] * x
+let s = 'hello'
+let t = trim(s) // ' world'
+let z = (1.0, 2.0)
+let ok = x > 2
+let a = reshape([1, 2, 3, 4], [2, 2])
+const names = ['ab', 'cd']
+let u(3) = 0.0
+let i8 = int(5, kind=8)
+const k = selected_real_kind(12)
+let r = 1.0_k
+let e = 'it''s'
+type :: point
+   real :: x = 0, y = 0
+end type point
+let p = point(1, 2)
+let ps = [point(1, 2), point(3, 4)]
+let xs = ps%x
+function sq(q) result(y)
+   real, intent(in) :: q(:)
+   real :: y(size(q))
+   y = q**2
+end function sq
+let y = sq(w)
+d
+n * m
+v
+w
+t
+z
+ok
+a
+names
+u
+kind(i8)
+kind(r)
+len(e)
+p
+xs
+y
+w = [w, 9.0]
+size(w)
+reconst m = 2000
+m
+let = 5
+.list

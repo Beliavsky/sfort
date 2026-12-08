@@ -1,0 +1,4 @@
+   1  real :: x
+   2  integer, parameter :: m = 5
+   3  class(*), allocatable :: any
+   4  x = 2.5

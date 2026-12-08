@@ -1,0 +1,67 @@
+0.33333333333333331
+7000
+10          20          30
+3.75000000       6.25000000
+hello world
+(1.00000000,2.00000000)
+T
+1           2           3           4
+abcd
+0.00000000       0.00000000       0.00000000
+8
+8
+4
+1.00000000       2.00000000
+1.00000000       3.00000000
+14.0625000       39.0625000
+3
+note: m was 10**3 (line 4), now 2000
+warning: 18 executable lines already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+2000
+   1  real :: x
+   2  real(8) :: d
+   3  integer :: n
+   4  integer, parameter :: m = 2000
+   5  integer, parameter :: v(3) = [10, 20, 30]
+   6  real, allocatable :: w(:)
+   7  character(len=5) :: s
+   8  character(:), allocatable :: t
+   9  complex :: z
+  10  logical :: ok
+  11  integer, allocatable :: a(:,:)
+  12  character(len=*), parameter :: names(*) = ['ab', 'cd']
+  13  real :: u(3)
+  14  integer(8) :: i8
+  15  integer, parameter :: k = selected_real_kind(12)
+  16  real(8) :: r
+  17  character(len=4) :: e
+  18  type :: point
+  19     real :: x = 0, y = 0
+  20  end type point
+  21  type(point) :: p
+  22  type(point), allocatable :: ps(:)
+  23  real, allocatable :: xs(:)
+  24  real, allocatable :: y(:)
+  25  x = 2.5
+  26  d = 1.0d0 / 3
+  27  n = 7
+  28  w = [1.5, 2.5] * x
+  29  s = 'hello'
+  30  t = trim(s) // ' world'
+  31  z = (1.0, 2.0)
+  32  ok = x > 2
+  33  a = reshape([1, 2, 3, 4], [2, 2])
+  34  u = 0.0
+  35  i8 = int(5, kind=8)
+  36  r = 1.0_k
+  37  e = 'it''s'
+  38  p = point(1, 2)
+  39  ps = [point(1, 2), point(3, 4)]
+  40  xs = ps%x
+  41  y = sq(w)
+  42  w = [w, 9.0]
+  43  function sq(q) result(y)
+  44     real, intent(in) :: q(:)
+  45     real :: y(size(q))
+  46     y = q**2
+  47  end function sq

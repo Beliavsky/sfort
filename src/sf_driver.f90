@@ -6,6 +6,7 @@ module sf_driver
     use sf_parser, only: parse_source
     use sf_std, only: std_set, std_level, std_name
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, &
+        probe_name, probe_decl, &
                            native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
                          build_libraries
@@ -878,7 +879,17 @@ contains
         call repl_stubs(src, skip)
         repl_skip_line = skip
         call register_native(src)
+        ! (LET and CONST: the type of the probe's selector, into file a(3);
+        ! nothing runs.)
+        if (mode == 'type') probe_name = 'sfort_probe_'
         call compile_program(parse_source(src))
+        if (mode == 'type') then
+            if (.not. allocated(probe_decl)) probe_decl = ''
+            open (newunit=i, file=trim(a(3)), status='replace', action='write')
+            write (i, '(a)') probe_decl
+            close (i)
+            call quit(0)
+        end if
         call repl_storage(repl_names, repl_isarr, repl_bank, repl_id, repl_kind)
         if (trim(a(2)) /= '-') repl_restore_file = trim(a(2))
         if (mode == 'run' .or. mode == 'quiet' .or. mode == 'query') then

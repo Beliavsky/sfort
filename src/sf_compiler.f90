@@ -36,7 +36,13 @@ module sf_compiler
     implicit none
     private
     public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, native_probe, &
-              native_external, name_t
+              native_external, name_t, probe_name, probe_decl
+
+    ! The REPL's LET and CONST (its step mode "type"): the associate name
+    ! probe_name of an ASSOCIATE the program ends with gets the type of its
+    ! selector, which probe_decl gives as the start of a declaration (type,
+    ! kind, attributes; then "|" and the rank). Empty if not found.
+    character(:), allocatable :: probe_name, probe_decl
 
     ! Implicit typing is off unless --implicit-typing is given: every scope
     ! starts as if it said IMPLICIT NONE.

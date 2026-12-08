@@ -66,7 +66,7 @@ module sf_repl
     logical :: needs_run = .false.
     ! Files of the session: the state kept, the next state, the program for
     ! the child, its error output.
-    character(:), allocatable :: st_cur, st_new, src_file, err_file, exe, prompt, time_file
+    character(:), allocatable :: st_cur, st_new, src_file, err_file, exe, prompt, time_file, probe_file
     logical :: have_state = .false., implicit_mode = .false.
 
     ! A construct being entered over several lines.
@@ -139,6 +139,7 @@ contains
                 if (.not. command(trim(adjustl(line)))) exit
                 cycle
             end if
+            if (shorthand(line)) cycle
             call enter(line)
         end do
         call cleanup()
@@ -229,12 +230,14 @@ contains
     end subroutine push_pending
 
     ! A complete entry (one or more lines) for section sct.
-    subroutine entry_done(lines, sct)
+    subroutine entry_done(lines, sct, accepted)
         type(line_t), intent(in) :: lines(:)
         integer, intent(in) :: sct
+        logical, intent(out), optional :: accepted
         integer :: k, n0, pos
         logical :: ok
         type(section_t) :: backup
+        if (present(accepted)) accepted = .false.
         if (sct == S_EXEC .and. size(lines) == 1) then
             if (is_query(lines(1)%s)) then
                 call query(trim(adjustl(lines(1)%s)))
@@ -266,6 +269,7 @@ contains
             sec(sct) = backup
             return
         end if
+        if (present(accepted)) accepted = .true.
         do k = 1, nnotes
             write (output_unit, '(a)') notes(k)%s
         end do
@@ -274,6 +278,216 @@ contains
                 trim(merge('s ', '  ', ndone > 1))//' already ran with the earlier declaration (a value that '// &
                 'no longer fits is now undefined); "." runs the buffer again'
     end subroutine entry_done
+
+    ! The shorthands of the prompt (as in ofort), stored as standard Fortran:
+    !   let x = expr        a declaration of x with the type, kind and rank of
+    !                       expr (an array ALLOCATABLE, a CHARACTER value not a
+    !                       literal of deferred length), then x = expr
+    !   const n = expr      a named constant: type, PARAMETER :: n = expr (an
+    !                       array of implied shape, a CHARACTER one len=*)
+    !   reconst n = expr    the same, replacing the declaration of the named
+    !                       constant n, in its place
+    ! x(3) or n(2,2) gives the shape. The type is the compiler's, of an
+    ! ASSOCIATE of expr (a child step of mode "type"). False if line is not
+    ! one of these.
+    logical function shorthand(line) result(yes)
+        character(*), intent(in) :: line
+        character(:), allocatable :: t, kw, nm, shape, rhs, decl, ty, text, dims, low
+        integer :: i, d, rank, rc, skip, u, ios, bar
+        character(256) :: buf
+        logical :: ok, is_param
+        type(section_t) :: backup
+        yes = .false.
+        t = trim(adjustl(line))
+        low = lower(t)
+        kw = ''
+        if (starts_with(low, 'let ')) kw = 'let'
+        if (starts_with(low, 'const ')) kw = 'const'
+        if (starts_with(low, 'reconst ')) kw = 'reconst'
+        if (len(kw) == 0) return
+        ! The name, the shape if given, "=", the value.
+        i = len(kw) + 1
+        do while (i <= len(t))
+            if (t(i:i) /= ' ') exit
+            i = i + 1
+        end do
+        if (i > len(t)) return
+        if (.not. is_letter(t(i:i))) return
+        d = i
+        do while (i <= len(t))
+            if (.not. is_name_char(t(i:i))) exit
+            i = i + 1
+        end do
+        nm = lower(t(d:i - 1))
+        shape = ''
+        if (i <= len(t)) then
+            if (t(i:i) == '(') then
+                d = 0
+                bar = i
+                do while (i <= len(t))
+                    if (t(i:i) == '(') d = d + 1
+                    if (t(i:i) == ')') d = d - 1
+                    i = i + 1
+                    if (d == 0) exit
+                end do
+                if (d /= 0) return
+                shape = t(bar:i - 1)
+            end if
+        end if
+        do while (i <= len(t))
+            if (t(i:i) /= ' ') exit
+            i = i + 1
+        end do
+        if (i >= len(t)) return
+        if (t(i:i) /= '=' .or. t(i + 1:i + 1) == '=') return
+        rhs = trim(adjustl(without_comment(t(i + 1:))))
+        if (len(rhs) == 0) return
+        yes = .true.
+        ! (What the name is now.)
+        is_param = .false.
+        ok = .false.
+        call find_declared(nm, ok, is_param)
+        if (kw == 'let' .and. ok) then
+            write (error_unit, '(a)') 'error: LET variable "'//nm//'" already exists; use assignment: '//nm//' = ...'
+            return
+        else if (kw == 'const' .and. ok) then
+            write (error_unit, '(a)') 'error: CONST name "'//nm//'" already exists; use reconst '//nm// &
+                ' = ... to replace a named constant'
+            return
+        else if (kw == 'reconst' .and. .not. is_param) then
+            if (ok) then
+                write (error_unit, '(a)') 'error: RECONST name "'//nm//'" exists but is not a named constant'
+            else
+                write (error_unit, '(a)') 'error: RECONST name "'//nm//'" is not an existing named constant'
+            end if
+            return
+        end if
+        ! The type of the value.
+        text = program_text(sec(S_EXEC)%n + 1, 'associate (sfort_probe_ => '//rhs//'); end associate', skip, &
+                            .false.)
+        call write_file(src_file, text)
+        call delete_file(probe_file)
+        call run_child('type', skip, .true., rc)
+        if (rc /= 0) then
+            call report_errors(0, 0)
+            return
+        end if
+        ty = ''
+        open (newunit=u, file=probe_file, status='old', action='read', iostat=ios)
+        if (ios == 0) then
+            read (u, '(a)', iostat=ios) buf
+            if (ios == 0) ty = trim(buf)
+            close (u)
+        end if
+        call delete_file(probe_file)
+        bar = index(ty, '|')
+        if (bar == 0) then
+            write (error_unit, '(a)') 'error: cannot infer the type for '//kw//'; use an explicit declaration'
+            return
+        end if
+        read (ty(bar + 1:), *) rank
+        ty = ty(1:bar - 1)
+        dims = ''
+        do i = 1, rank
+            if (i > 1) dims = dims//','
+            dims = dims//merge(':', '*', kw == 'let')
+        end do
+        if (rank > 0) dims = '('//dims//')'
+        if (len(shape) > 0) dims = shape
+        if (kw == 'let') then
+            if (ty == 'character') then
+                if (literal_length(rhs) >= 0) then
+                    ty = 'character(len='//int_str(int(literal_length(rhs), i8))//')'
+                else if (len(shape) > 0) then
+                    write (error_unit, '(a)') 'error: cannot infer the length for let '//nm//shape// &
+                        '; use an explicit declaration'
+                    return
+                else
+                    ty = 'character(:)'
+                    if (rank == 0) ty = ty//', allocatable'
+                end if
+            end if
+            if (rank > 0 .and. len(shape) == 0) ty = ty//', allocatable'
+            backup = sec(S_SPEC)
+            call append(S_SPEC, ty//' :: '//nm//dims)
+            call entry_done([line_t(nm//' = '//rhs)], S_EXEC, ok)
+            if (.not. ok) sec(S_SPEC) = backup
+        else
+            if (ty == 'character') ty = 'character(len=*)'
+            call entry_done([line_t(ty//', parameter :: '//nm//dims//' = '//rhs)], S_SPEC)
+        end if
+    contains
+        ! Whether name n is declared (found), and as a named constant.
+        subroutine find_declared(n, found, param)
+            character(*), intent(in) :: n
+            logical, intent(out) :: found, param
+            type(line_t), allocatable :: ents(:)
+            integer :: j, k, start, depth_at
+            found = .false.
+            param = .false.
+            ! (Not the components of a type definition, nor what an
+            ! interface block declares: lines inside blocks.)
+            depth_at = 0
+            do j = 1, sec(S_SPEC)%n
+                k = depth_at
+                call block_delta(sec(S_SPEC)%l(j)%s, depth_at)
+                if (k > 0) cycle
+                call decl_entities(sec(S_SPEC)%l(j)%s, ents, start)
+                do k = 1, size(ents)
+                    if (entity_name(ents(k)%s) /= n) cycle
+                    found = .true.
+                    param = index(lower(sec(S_SPEC)%l(j)%s(1:start - 1)), 'parameter') > 0
+                end do
+            end do
+        end subroutine find_declared
+    end function shorthand
+
+    ! Text t up to a comment (! outside quotes).
+    function without_comment(t) result(r)
+        character(*), intent(in) :: t
+        character(:), allocatable :: r
+        integer :: i
+        character :: q
+        q = ' '
+        r = t
+        do i = 1, len(t)
+            if (q /= ' ') then
+                if (t(i:i) == q) q = ' '
+                cycle
+            end if
+            if (t(i:i) == '"' .or. t(i:i) == "'") q = t(i:i)
+            if (t(i:i) == '!') then
+                r = t(1:i - 1)
+                return
+            end if
+        end do
+    end function without_comment
+
+    ! The length of the value of t if it is one character literal, or -1.
+    integer function literal_length(t) result(n)
+        character(*), intent(in) :: t
+        integer :: i
+        character :: q
+        n = -1
+        if (len(t) < 2) return
+        q = t(1:1)
+        if (q /= '"' .and. q /= "'") return
+        if (t(len(t):len(t)) /= q) return
+        n = 0
+        i = 2
+        do while (i < len(t))
+            if (t(i:i) == q) then
+                ! (Only a doubled quote inside.)
+                if (t(i + 1:i + 1) /= q .or. i + 1 == len(t)) then
+                    n = -1
+                    return
+                end if
+                i = i + 1
+            end if
+            n = n + 1
+            i = i + 1
+        end do
+    end function literal_length
 
     ! Lines inserted into section sct before line pos.
     subroutine insert_at(sct, pos, lines)
@@ -1200,6 +1414,7 @@ contains
         if (have_state .and. .not. fresh) sin = st_cur
         sout = '-'
         if (mode == 'run' .or. mode == 'quiet') sout = st_new
+        if (mode == 'type') sout = probe_file
         write (buf, '(i0)') skip
         cmd = quoted(exe)
         if (implicit_mode) cmd = cmd//' --implicit-typing'
@@ -1351,7 +1566,9 @@ contains
     subroutine help()
         write (output_unit, '(a)') 'Enter Fortran declarations, statements, constructs (over several lines),'
         write (output_unit, '(a)') 'procedures and modules. A statement runs when entered; an expression on its'
-        write (output_unit, '(a)') 'own line shows its value. Commands:'
+        write (output_unit, '(a)') 'own line shows its value. "let x = value" declares x with the type, kind and'
+        write (output_unit, '(a)') 'rank of the value and assigns it; "const n = value" declares a named constant;'
+        write (output_unit, '(a)') '"reconst n = value" replaces one. Commands:'
         write (output_unit, '(a)') '  . or .run       run the whole buffer from the start'
         write (output_unit, '(a)') '  .list [-n]      show the buffer (-n: the whole program, without numbers)'
         write (output_unit, '(a)') '  .del n[:m]      delete lines (also :m and n:)'
@@ -1980,6 +2197,7 @@ contains
         src_file = dir//'.f90'
         err_file = dir//'_err.txt'
         time_file = dir//'_time.txt'
+        probe_file = dir//'_type.txt'
     end subroutine session_files
 
     subroutine cleanup()
