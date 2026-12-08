@@ -293,6 +293,11 @@ Limits:
   and `__SFORT__` are defined. Line numbers in messages stay those of the
   file. As in gfortran, a file named by a Fortran INCLUDE line is not
   preprocessed (sfort reports a `#` line in it rather than ignoring it).
+- ISO_C_BINDING: the kinds of the C types (`real(c_double)`,
+  `integer(c_int)`, ... with gfortran's values on the system), the special
+  characters (`c_null_char`, ...) and `c_sizeof`; `bind(c)` and
+  `bind(c, name=...)` on types, variables and procedures. Not yet C
+  pointers (`c_ptr`, `c_loc`, `c_f_pointer`, ...) or calling C functions.
 - `implicit none` is the default: every variable must be declared, and the
   error for an undeclared one says so. `--implicit-typing` restores the
   classic rule (I–N integer, otherwise REAL) for scopes without

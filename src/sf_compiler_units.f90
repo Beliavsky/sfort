@@ -775,17 +775,20 @@ contains
         do i = 1, nmods
             if (mods(i)%name == mname) msc = mods(i)%scope
         end do
-        if (nodes(u)%op == 1 .or. (msc == 0 .and. (mname == 'iso_fortran_env' .or. mname == 'ieee_arithmetic'))) then
+        if (nodes(u)%op == 1 .or. (msc == 0 .and. (mname == 'iso_fortran_env' .or. mname == 'ieee_arithmetic' .or. &
+                                                    mname == 'iso_c_binding'))) then
             select case (mname)
             case ('iso_fortran_env')
                 msc = intrinsic_env()
+            case ('iso_c_binding')
+                msc = intrinsic_cbind()
             case ('ieee_arithmetic')
                 msc = intrinsic_ieee()
             case ('ieee_exceptions', 'ieee_features')
                 call error('intrinsic module "'//mname//'" is not supported yet')
             case default
-                call error('intrinsic module "'//mname//'" is not supported; only ISO_FORTRAN_ENV and '// &
-                           'IEEE_ARITHMETIC are')
+                call error('intrinsic module "'//mname//'" is not supported; only ISO_FORTRAN_ENV, '// &
+                           'ISO_C_BINDING and IEEE_ARITHMETIC are')
             end select
         end if
         if (msc == 0) call error('module "'//mname//'" is not defined; a module must come before its use')
@@ -953,6 +956,70 @@ contains
             cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
         end subroutine constant
     end function intrinsic_env
+
+    ! The intrinsic module ISO_C_BINDING, created on first use: the kinds of
+    ! the C types and the special characters, with gfortran's values (on this
+    ! system: C_LONG is 4 on Windows, 8 elsewhere), and C_SIZEOF; C_PTR,
+    ! C_LOC and the other parts of C pointers are there, to give a clear
+    ! error where they are used.
+    module integer function intrinsic_cbind() result(sc)
+        integer :: saved, k, sid
+        if (cbind_scope == 0) then
+            saved = cur_scope
+            cbind_scope = push_scope(0)
+            cur_scope = cbind_scope
+            call constant('c_int', 4); call constant('c_short', 2)
+            call constant('c_long', merge(4, 8, windows_host()))
+            call constant('c_long_long', 8); call constant('c_signed_char', 1)
+            call constant('c_size_t', 8); call constant('c_intmax_t', 8)
+            call constant('c_intptr_t', 8); call constant('c_ptrdiff_t', 8)
+            call constant('c_int8_t', 1); call constant('c_int16_t', 2)
+            call constant('c_int32_t', 4); call constant('c_int64_t', 8); call constant('c_int128_t', 16)
+            call constant('c_int_least8_t', 1); call constant('c_int_least16_t', 2)
+            call constant('c_int_least32_t', 4); call constant('c_int_least64_t', 8)
+            call constant('c_int_least128_t', 16)
+            call constant('c_int_fast8_t', 1); call constant('c_int_fast16_t', 2)
+            call constant('c_int_fast32_t', 4); call constant('c_int_fast64_t', 8)
+            call constant('c_int_fast128_t', 16)
+            call constant('c_float', 4); call constant('c_double', 8)
+            call constant('c_long_double', 10); call constant('c_float128', 16)
+            call constant('c_float_complex', 4); call constant('c_double_complex', 8)
+            call constant('c_long_double_complex', 10); call constant('c_float128_complex', 16)
+            call constant('c_bool', 1); call constant('c_char', 1)
+            call character_constant('c_null_char', 0); call character_constant('c_alert', 7)
+            call character_constant('c_backspace', 8); call character_constant('c_form_feed', 12)
+            call character_constant('c_new_line', 10); call character_constant('c_carriage_return', 13)
+            call character_constant('c_horizontal_tab', 9); call character_constant('c_vertical_tab', 11)
+            do k = 1, size(CBIND_NAMES)
+                sid = add_symbol(trim(CBIND_NAMES(k)), TY_NONE, 0, .false.)
+                syms(sid)%ieee = -k
+            end do
+            cur_scope = saved
+        end if
+        sc = cbind_scope
+    contains
+        subroutine constant(name, value)
+            character(*), intent(in) :: name
+            integer, intent(in) :: value
+            integer :: cid
+            cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
+        end subroutine constant
+
+        subroutine character_constant(name, code)
+            character(*), intent(in) :: name
+            integer, intent(in) :: code
+            integer :: cid
+            cid = add_symbol(name, TY_STR, new_slot(BANK_CHAR, name, .true., sval=achar(code)), .true.)
+        end subroutine character_constant
+
+        logical function windows_host()
+            character(len=16) :: os
+            integer :: ln, st
+            ! (Windows sets OS to Windows_NT.)
+            call get_environment_variable('OS', os, ln, st)
+            windows_host = os(1:7) == 'Windows'
+        end function windows_host
+    end function intrinsic_cbind
 
     ! ------------------------------------------------------------ functions
     module logical function is_dummy_or_result(name)

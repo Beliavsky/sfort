@@ -609,6 +609,8 @@ contains
             if (syms(id)%is_type) dt = syms(id)%dt
         end if
         if (dt == 0 .and. name == 'team_type') call error('TEAM_TYPE (coarray teams) is not supported yet')
+        if (dt == 0 .and. (name == 'c_ptr' .or. name == 'c_funptr')) &
+            call error(upper(name)//': C pointers (C_PTR, C_LOC, C_F_POINTER, ...) are not supported yet')
         if (dt == 0) call error('"'//name//'" is not a derived type')
     end function find_type
 

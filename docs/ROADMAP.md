@@ -96,6 +96,10 @@ To do:
   and the -I directories and ordered.
 - `--fpm`, `--test`, `--example`: programs of fpm packages, from fpm.toml.
 - STOP and ERROR STOP with QUIET= (F2018).
+- ISO_C_BINDING kinds, characters and C_SIZEOF; BIND(C) accepted. Next:
+  C_PTR and C_FUNPTR as handles to sfort's objects (C_LOC, C_F_POINTER,
+  C_ASSOCIATED, ...); later, calling C functions through generated
+  wrappers, as native modules are built.
 - INCLUDE lines; construct names on IF, and EXIT from IF, SELECT CASE and
   SELECT TYPE constructs.
 - ALLOCATABLE array components of derived type, also in arrays of

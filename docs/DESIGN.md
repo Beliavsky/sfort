@@ -678,6 +678,19 @@ gfortran's compile-time recurrence (`bessel_fold`): the two starting orders
 correctly rounded (from REAL(16)), then (2/X)*k*last1 - last2 in the
 result's precision. OUT_OF_RANGE is OP_OUT_OF_RANGE, compared in REAL(16).
 
+## ISO_C_BINDING
+
+`intrinsic_cbind` makes the module on first use: named INTEGER constants
+for the C kinds, with gfortran's values for the system (C_LONG is 4 on
+Windows), CHARACTER constants for the special characters, and symbols for
+its procedures and types marked with a negative `syms%ieee` (-1 C_SIZEOF;
+the C-pointer ones, which give an error where used). `ieee_resolve` turns a
+call of C_SIZEOF, under any local name, into `$c_sizeof`, compiled as
+`storage_size(x, 8)/8`, times `int(size(x), 8)` for an array. BIND(C) is
+parsed and recorded (FN_BIND, DECL_BIND, N_TYPEDEF d = 1) but changes
+nothing: a program run by sfort has no C code to share names or layouts
+with. The backend copies units with BIND(C) or ISO_C_BINDING as written.
+
 ## Coarrays (one image)
 
 Coarrays run as gfortran's -fcoarray=single runs them. A coarray is an

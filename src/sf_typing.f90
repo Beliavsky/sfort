@@ -386,6 +386,8 @@ contains
             id = add_sym(nodes(f)%name, host, W_FUNC)
         end if
         syms(id)%elemental = iand(nodes(f)%ival, int(FN_ELEMENTAL, i8)) /= 0
+        ! (BIND(C) units are copied as written, keeping it.)
+        if (iand(nodes(f)%ival, int(FN_BIND, i8)) /= 0) call fail(f, 'BIND(C) is not translated yet')
         syms(id)%pnode = f
         syms(id)%inner = s
         if (nodes(f)%op /= 1) then
@@ -491,6 +493,10 @@ contains
             case (N_DECL)
                 call declare(st, s)
             case (N_TYPEDEF)
+                if (nodes(st)%d == 1) then
+                    call fail(st, 'BIND(C) is not translated yet')
+                    cycle
+                end if
                 call declare_type(st, s)
             case (N_INTERFACE)
                 call declare_interface(st, s)
@@ -643,6 +649,10 @@ contains
         type(tinfo_t) :: t
         integer(i8) :: v
         logical :: ok
+        if (iand(nodes(st)%ival, int(DECL_BIND, i8)) /= 0) then
+            call fail(st, 'BIND(C) is not translated yet')
+            return
+        end if
         ! (A unit with coarrays is copied as written; gfortran builds it with
         ! -fcoarray=single.)
         do j = 1, nkids(st)

@@ -223,7 +223,8 @@ contains
             q = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
             nodes(q)%op = OP_EQ
             nodes(q)%a = sub
-            nodes(q)%b = array_node(lo(1:rk))
+            sub = array_node(lo(1:rk))
+            nodes(q)%b = sub
             call add_kid(k, q)
             call add_kid(r, k)
             nodes(n) = nodes(r)

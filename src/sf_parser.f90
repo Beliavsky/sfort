@@ -1145,15 +1145,25 @@ contains
             end if
             call expect_op(')')
         end if
-        if (is_word(0, 'result')) then
-            if (is_sub) call error_here('a subroutine has no RESULT')
-            p = p + 1
-            call expect_op('(')
-            r = new_node(N_NAME, cur_line(), cur_col())
-            nodes(r)%name = expect_name('a result name')
-            nodes(f)%b = r
-            call expect_op(')')
-        end if
+        ! RESULT(r) and BIND(C [, NAME=...]), in either order.
+        do
+            if (is_word(0, 'result')) then
+                if (is_sub) call error_here('a subroutine has no RESULT')
+                if (nodes(f)%b /= 0) call error_here('RESULT is given twice')
+                p = p + 1
+                call expect_op('(')
+                r = new_node(N_NAME, cur_line(), cur_col())
+                nodes(r)%name = expect_name('a result name')
+                nodes(f)%b = r
+                call expect_op(')')
+            else if (is_word(0, 'bind')) then
+                if (iand(int(nodes(f)%ival), FN_BIND) /= 0) call error_here('BIND is given twice')
+                call parse_bind_spec()
+                nodes(f)%ival = ior(int(nodes(f)%ival), FN_BIND)
+            else
+                exit
+            end if
+        end do
         call expect_eos()
         call parse_block(f, stop_at)
         call normalize_spec(f, args)
@@ -1245,8 +1255,26 @@ contains
         p = p + 1
     end function expect_name
 
+    ! BIND(C) or BIND(C, NAME=expr), at "bind". (The name matters only to C
+    ! code, which a program run by sfort does not have.)
+    subroutine parse_bind_spec()
+        integer :: e
+        p = p + 1
+        call expect_op('(')
+        if (.not. is_word(0, 'c')) call error_here('expected BIND(C)'//found())
+        p = p + 1
+        if (is_op(0, ',')) then
+            p = p + 1
+            if (.not. is_word(0, 'name')) call error_here('expected NAME= in BIND(C, ...)'//found())
+            p = p + 1
+            call expect_op('=')
+            e = parse_expr()
+            if (e < 0) continue
+        end if
+        call expect_op(')')
+    end subroutine parse_bind_spec
+
     subroutine expect_eos()
-        if (is_word(0, 'bind')) call error_here('BIND(C) is not supported yet')
         if (tk(0) /= T_EOS) call error_here('unexpected text at end of statement'//found())
         p = p + 1
     end subroutine expect_eos
@@ -3002,6 +3030,10 @@ contains
                 nodes(dims)%a = rexpr
                 call rank_shape(dims)
                 if (nodes(dims)%ival == 3) dims = 0
+            case ('bind')
+                p = p - 1
+                call parse_bind_spec()
+                attrs = ior(attrs, DECL_BIND)
             case ('pass')
                 if (base /= BASE_PROCEDURE) call error_here('PASS is only for procedure pointer components')
                 if (is_op(0, '(')) call error_here('PASS(name) for procedure pointer components is not supported yet')
@@ -4586,6 +4618,10 @@ contains
                 call expect_op(')')
             case ('abstract')
                 nodes(s)%op = 1
+            case ('bind')
+                p = p - 1
+                call parse_bind_spec()
+                nodes(s)%d = 1
             case default
                 call error_here('the '//upper_kw(attr)//' attribute of a type is not supported yet')
             end select

@@ -1082,6 +1082,43 @@ contains
             v = gen_storage_size(n)
             return
         end if
+        if (name == '$c_sizeof') then
+            ! C_SIZEOF(x): storage_size(x, 8)/8, times size(x, kind=8) for an
+            ! array; INTEGER(C_SIZE_T).
+            block
+                integer :: x, q, r, d
+                if (nkids(n) /= 1) call error('C_SIZEOF requires 1 argument, X')
+                x = kid(n, 1)
+                if (nodes(x)%kind == N_KWARG) then
+                    if (nodes(x)%name /= 'x') call error_at(x, 'C_SIZEOF has no argument '//upper(nodes(x)%name)//'=')
+                    x = nodes(x)%a
+                end if
+                q = call_node('storage_size', x)
+                r = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+                nodes(r)%op = OP_DIV
+                nodes(r)%a = q
+                q = eight()
+                nodes(r)%b = q
+                if (rank_of(x) > 0) then
+                    d = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+                    nodes(d)%op = OP_MUL
+                    nodes(d)%a = r
+                    ! (int(size(x), 8))
+                    q = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                    nodes(q)%name = 'size'
+                    call add_kid(q, x)
+                    r = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                    nodes(r)%name = 'int'
+                    call add_kid(r, q)
+                    q = eight()
+                    call add_kid(r, q)
+                    nodes(d)%b = r
+                    r = d
+                end if
+                v = gen_expr(r)
+            end block
+            return
+        end if
         if (name == 'is_contiguous') then
             v = gen_is_contiguous(n)
             return
@@ -1800,6 +1837,26 @@ contains
         if (spec_result /= TY_NONE) v = convert(v, spec_result)
 
     contains
+        ! name(x, kind=8)
+        integer function call_node(nm, x) result(c)
+            character(*), intent(in) :: nm
+            integer, intent(in) :: x
+            integer :: kw, c8
+            c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(c)%name = nm
+            call add_kid(c, x)
+            kw = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
+            nodes(kw)%name = 'kind'
+            c8 = eight()
+            nodes(kw)%a = c8
+            call add_kid(c, kw)
+        end function call_node
+
+        integer function eight() result(c)
+            c = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(c)%name = '8'
+        end function eight
+
 
         subroutine want_args(count)
             integer, intent(in) :: count

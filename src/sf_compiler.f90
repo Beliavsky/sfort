@@ -556,7 +556,12 @@ module sf_compiler
     ! Calls between functions: caller, callee and the source position.
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
-    integer :: env_scope = 0, ieee_scope = 0
+    integer :: env_scope = 0, ieee_scope = 0, cbind_scope = 0
+    ! The procedures and types of ISO_C_BINDING (syms%ieee = -k): C_SIZEOF,
+    ! which sfort has, then those of C pointers, which it has not yet.
+    character(len=*), parameter :: CBIND_NAMES(*) = [character(len=16) :: 'c_sizeof', 'c_loc', 'c_f_pointer', &
+        'c_associated', 'c_funloc', 'c_f_procpointer', 'c_f_strpointer', 'c_ptr', 'c_funptr', 'c_null_ptr', &
+        'c_null_funptr']
     ! DO CONCURRENT constructs being compiled (their statements cannot call impure procedures).
     integer :: concurrent_depth = 0
     ! Compiling the specification part of a module.
@@ -752,6 +757,9 @@ module sf_compiler
 
         module integer function intrinsic_env() result(sc)
         end function intrinsic_env
+
+        module integer function intrinsic_cbind() result(sc)
+        end function intrinsic_cbind
 
         module logical function is_dummy_or_result(name)
             character(*), intent(in) :: name
@@ -1425,6 +1433,11 @@ module sf_compiler
         module subroutine ieee_resolve(n)
             integer, intent(in) :: n
         end subroutine ieee_resolve
+
+        module function c_pointer_message(k) result(msg)
+            integer, intent(in) :: k
+            character(:), allocatable :: msg
+        end function c_pointer_message
 
         module logical function is_ieee_call(name)
             character(*), intent(in) :: name

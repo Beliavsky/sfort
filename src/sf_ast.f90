@@ -51,7 +51,7 @@ module sf_ast
                                   DECL_CLASS = 4096, DECL_EXTERNAL = 8192, DECL_POINTER = 16384, &
                                   DECL_TARGET = 32768, DECL_NOPASS = 65536, DECL_PASS = 131072, &
                                   DECL_VALUE = 262144, DECL_VOLATILE = 524288, DECL_CONTIGUOUS = 1048576, &
-                                  DECL_KIND = 2097152, DECL_LEN = 4194304
+                                  DECL_KIND = 2097152, DECL_LEN = 4194304, DECL_BIND = 8388608
     ! Function prefix bits (N_FUNCTION ival)
     integer, parameter, public :: FN_PURE = 1, FN_ELEMENTAL = 2, FN_RECURSIVE = 4, FN_IMPURE = 8
     ! A separate module procedure (F2008): an interface body or definition
@@ -61,6 +61,9 @@ module sf_ast
     integer, parameter, public :: FN_MODULE = 16, FN_MODPROC = 32, FN_FROMSUB = 64
     ! SIMPLE (F2023): also FN_PURE.
     integer, parameter, public :: FN_SIMPLE = 128
+    ! BIND(C) (and BIND(C, NAME=...)) on a procedure; on a derived type, its
+    ! N_TYPEDEF has d = 1.
+    integer, parameter, public :: FN_BIND = 256
     ! N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
     integer, parameter, public :: IMPLICIT_NONE_TYPE = 1, IMPLICIT_NONE_EXTERNAL = 2
 

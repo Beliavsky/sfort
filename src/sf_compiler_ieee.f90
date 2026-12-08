@@ -99,7 +99,7 @@ contains
     module subroutine ieee_resolve(n)
         integer, intent(in) :: n
         integer :: id
-        if (ieee_scope == 0 .or. n == 0) return
+        if ((ieee_scope == 0 .and. cbind_scope == 0) .or. n == 0) return
         if (nodes(n)%kind == N_CALL_STMT) then
             if (nodes(n)%a /= 0) return
         else if (nodes(n)%kind /= N_CALL) then
@@ -109,9 +109,21 @@ contains
         if (nodes(n)%name(1:1) == '$') return
         id = lookup(nodes(n)%name)
         if (id == 0) return
+        if (syms(id)%ieee < 0) then
+            ! ISO_C_BINDING: C_SIZEOF, or a part of C pointers.
+            if (syms(id)%ieee /= -1) call error_at(n, c_pointer_message(-syms(id)%ieee))
+            nodes(n)%name = '$c_sizeof'
+            return
+        end if
         if (syms(id)%ieee <= 0) return
         nodes(n)%name = '$'//trim(IEEE_NAMES(syms(id)%ieee))
     end subroutine ieee_resolve
+
+    module function c_pointer_message(k) result(msg)
+        integer, intent(in) :: k
+        character(:), allocatable :: msg
+        msg = upper(trim(CBIND_NAMES(k)))//': C pointers (C_PTR, C_LOC, C_F_POINTER, ...) are not supported yet'
+    end function c_pointer_message
 
     module logical function is_ieee_call(name)
         character(*), intent(in) :: name

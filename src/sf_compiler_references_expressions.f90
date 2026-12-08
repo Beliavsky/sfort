@@ -1687,6 +1687,8 @@ contains
                 if (syms(id)%enum > 0) call error('"'//syms(id)%name//'" is an enumeration type, not a value')
                 if (syms(id)%ieee > 0) call error('"'//syms(id)%name//'" is a procedure of IEEE_ARITHMETIC; '// &
                                                   'call it with arguments')
+                if (syms(id)%ieee == -1) call error('C_SIZEOF is a function; call it with an argument')
+                if (syms(id)%ieee < -1) call error(c_pointer_message(-syms(id)%ieee))
             end if
             id = named(n)
             if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
