@@ -256,6 +256,14 @@ program as it would to run it, writes Fortran from its syntax tree, and
 gfortran compiles that. `--emit-fortran` writes the Fortran instead
 (`-o file`, or standard output).
 
+Since sfort implements Fortran 2023 features that gfortran does not have
+yet, this also makes them usable with gfortran today:
+[docs/showcase.md](docs/showcase.md) shows examples (conditional
+expressions on arrays, enumeration types, TYPEOF, multiple subscripts, the
+AT edit descriptor, TOKENIZE and SPLIT), each with gfortran's errors on the
+original and the Fortran sfort writes for it. `python tools/showcase.py`
+regenerates the page from `examples/showcase`, checking every claim on it.
+
 - The compiler is gfortran, or the one given by `--fc name` or the
   `SFORT_FC` environment variable; `SFORT_FC_FLAGS` gives its options
   (default `-O2`). The build directory is under the native modules' cache.

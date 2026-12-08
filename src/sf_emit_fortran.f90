@@ -54,6 +54,9 @@ module sf_emit_fortran
     end type str_t
     integer, allocatable :: enum_node(:), enum_host(:)
     type(str_t), allocatable :: enum_mod(:)
+    ! (copy_unit: the lines of TYPEOF and CLASSOF declarations, rewritten.)
+    integer, allocatable :: typeof_line(:)
+    type(str_t), allocatable :: typeof_text(:)
     integer :: nenum = 0
     ! In a module's specification part; its generic names made PUBLIC.
     logical :: in_module = .false., enum_public_done = .false.
@@ -248,9 +251,18 @@ contains
         call put_comment('! sfort: copied, '//why)
         saved = depth
         depth = 0
+        ! (Its TYPEOF and CLASSOF declarations, F2023, with the type they
+        ! stand for: gfortran has neither.)
+        allocate (typeof_line(0), typeof_text(0))
+        call typeof_lines(u)
         do k = nodes(u)%line, nodes(u)%end_line
-            out = out//source_line(k)//achar(10)
+            if (any(typeof_line == k)) then
+                out = out//typeof_text(findloc(typeof_line, k, 1))%s//achar(10)
+            else
+                out = out//source_line(k)//achar(10)
+            end if
         end do
+        deallocate (typeof_line, typeof_text)
         depth = saved
         report = report//'copied     '//what//': '//why//achar(10)
         ! A module's submodules go with it.
@@ -260,6 +272,54 @@ contains
             end do
         end if
     end subroutine copy_unit
+
+    ! The declarations of TYPEOF or CLASSOF in (copied) unit n and the units
+    ! and constructs in it, their lines rewritten with the types: into
+    ! typeof_line and typeof_text.
+    recursive subroutine typeof_lines(n)
+        integer, intent(in) :: n
+        integer :: j, d, p, q, depthp
+        character(:), allocatable :: line, low, spec
+        do j = 1, nkids(n)
+            d = kid(n, j)
+            if (d <= 0) cycle
+            if (nodes(d)%kind == N_DECL .and. nodes(d)%op /= BASE_TYPEOF .and. nodes(d)%line > 0) then
+                line = source_line(nodes(d)%line)
+                low = lower_text(line)
+                p = index(low, 'typeof')
+                if (p == 0) p = index(low, 'classof')
+                if (p > 0) then
+                    if (len_trim(low(1:p - 1)) == 0) then
+                        ! (The ( ) after the keyword.)
+                        q = index(low(p:), '(') + p - 1
+                        depthp = 0
+                        do while (q <= len(low))
+                            if (low(q:q) == '(') depthp = depthp + 1
+                            if (low(q:q) == ')') depthp = depthp - 1
+                            if (depthp == 0) exit
+                            q = q + 1
+                        end do
+                        spec = type_spec(nodes(d)%op, nodes(d)%a, nodes(d)%c, int(nodes(d)%ival), nodes(d)%name)
+                        if (iand(nodes(d)%ival, int(DECL_CLASS, i8)) /= 0 .and. index(spec, 'type(') == 1) &
+                            spec = 'class('//spec(6:)
+                        typeof_line = [typeof_line, nodes(d)%line]
+                        typeof_text = [typeof_text, str_t(line(1:p - 1)//spec//line(q + 1:))]
+                    end if
+                end if
+            end if
+            call typeof_lines(d)
+        end do
+    end subroutine typeof_lines
+
+    function lower_text(t) result(r)
+        character(*), intent(in) :: t
+        character(len(t)) :: r
+        integer :: i
+        r = t
+        do i = 1, len(t)
+            if (t(i:i) >= 'A' .and. t(i:i) <= 'Z') r(i:i) = achar(iachar(t(i:i)) + 32)
+        end do
+    end function lower_text
 
     subroutine note_unit(u, what)
         integer, intent(in) :: u

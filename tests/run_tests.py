@@ -441,9 +441,16 @@ def main():
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
         total - failed, failed, n1, n2, n3, n4, "" if args.k else ", the feature checklist"))
-    elapsed = time.time() - start
-    print("Finished at {}; elapsed time {}:{:04.1f} ({:.1f} s)".format(
-        time.strftime("%Y-%m-%d %H:%M:%S"), int(elapsed // 60), elapsed % 60, elapsed))
+    end = time.time()
+    elapsed = end - start
+    t0, t1 = time.localtime(start), time.localtime(end)
+    # (The date once when the run starts and ends on the same day.)
+    if t0[:3] == t1[:3]:
+        when = "{} {} to {}".format(time.strftime("%Y-%m-%d", t0), time.strftime("%H:%M:%S", t0),
+                                    time.strftime("%H:%M:%S", t1))
+    else:
+        when = "{} to {}".format(time.strftime("%Y-%m-%d %H:%M:%S", t0), time.strftime("%Y-%m-%d %H:%M:%S", t1))
+    print("Ran {}; elapsed time {}:{:04.1f} ({:.1f} s)".format(when, int(elapsed // 60), elapsed % 60, elapsed))
     sys.exit(1 if failed else 0)
 
 

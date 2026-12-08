@@ -4,7 +4,6 @@
 ! CLASSOF dummy argument in SELECT TYPE. gfortran 17 does not have them;
 ! rfortran gives the same values for the intrinsic types (it has no
 ! derived-type TYPEOF yet), in typeof_classof.out.
-! BACKEND-SKIP: TYPEOF of USE-associated entities (gfortran lacks TYPEOF; the backend resolves only local and host ones)
 module typeof_shapes
 implicit none
 integer, parameter :: wp = kind(1d0)

@@ -88,6 +88,9 @@ module sf_typing
         ! instance, the scope holding its type parameters as constants.
         logical :: pdt = .false.
         integer :: tpscope = 0
+        ! W_VAR, W_PARAM: the N_DECL declaring it (kept by USE association,
+        ! for TYPEOF of a CHARACTER entity of a module: its length).
+        integer :: dnode = 0
     end type tsym_t
 
     ! The annotations, by node.
@@ -131,6 +134,11 @@ module sf_typing
     integer, allocatable :: imp_state(:), imp_ty(:, :), imp_kind(:, :), scope_node(:)
     integer, allocatable :: implicit_decl(:)
     integer :: nimplicit = 0
+    ! External functions referenced where implicit typing applies (the unit's
+    ! scope, the function's symbol): the output declares them, TYPE, EXTERNAL,
+    ! since its IMPLICIT NONE leaves them no type (gfortran finds the type
+    ! of one defined in the same file only without a type prefix).
+    integer, allocatable :: ext_ref_scope(:), ext_ref_id(:)
     integer, allocatable :: uscope(:)
     ! The unit whose status failures change, and the scope being typed.
     integer :: cur_top = 0, cur_scope = 0
@@ -175,6 +183,8 @@ contains
         nscope = 0
         if (allocated(imp_state)) deallocate (imp_state, imp_ty, imp_kind, scope_node)
         nimplicit = 0
+        if (allocated(ext_ref_scope)) deallocate (ext_ref_scope, ext_ref_id)
+        allocate (ext_ref_scope(0), ext_ref_id(0))
         allocate (labels(64))
         nlabels = 0
         i = new_scope(0)     ! the file's scope
@@ -395,6 +405,25 @@ contains
         implicit_decl(nimplicit) = id
     end subroutine record_implicit
 
+    ! A reference to external function id from the current scope: recorded
+    ! when implicit typing applies there (see ext_ref_scope).
+    subroutine note_external_ref(id)
+        integer, intent(in) :: id
+        integer :: u, k
+        if (.not. implicit_on(cur_scope)) return
+        u = cur_scope
+        do while (u > 0)
+            if (scope_node(u) /= 0) exit
+            u = parent_of(u)
+        end do
+        if (u == 0) u = cur_scope
+        do k = 1, size(ext_ref_id)
+            if (ext_ref_id(k) == id .and. ext_ref_scope(k) == u) return
+        end do
+        ext_ref_scope = [ext_ref_scope, u]
+        ext_ref_id = [ext_ref_id, id]
+    end subroutine note_external_ref
+
     ! Whether the backend gives unit u IMPLICIT NONE: a program, external
     ! procedure or module in which implicit typing applied.
     logical function implicit_none_for(u) result(yes)
@@ -423,6 +452,12 @@ contains
             t = syms(implicit_decl(k))%t
             t%rank = 0
             lines = [lines, why_t(type_name_of(t)//' :: '//syms(implicit_decl(k))%name)]
+        end do
+        do k = 1, size(ext_ref_id)
+            if (ext_ref_scope(k) /= s) cycle
+            t = syms(ext_ref_id(k))%t
+            t%rank = 0
+            lines = [lines, why_t(type_name_of(t)//', external :: '//syms(ext_ref_id(k))%name)]
         end do
     end subroutine implicit_declarations
 
@@ -838,10 +873,11 @@ contains
             end if
         end do
         if (nodes(st)%op == BASE_TYPEOF) then
-            ! (Of an entity of another unit: the parser gives the others a
-            ! type spec.)
-            call fail(st, 'TYPEOF or CLASSOF of a USE-associated entity is not translated yet')
-            return
+            ! (Of an entity of another unit, as by USE; the parser gives the
+            ! others a type spec.) The declaration gets x's type, its kind
+            ! as a number (its named constant may not be accessible here).
+            call typeof_used(st, s)
+            if (nodes(st)%op == BASE_TYPEOF) return
         end if
         if (iand(nodes(st)%ival, int(DECL_CLASS, i8)) /= 0 .and. nodes(st)%name == '*') then
             call fail(st, 'CLASS(*) is not translated yet')
@@ -920,6 +956,7 @@ contains
             syms(id)%what = what
             syms(id)%t = t
             syms(id)%t%rank = r
+            syms(id)%dnode = st
             syms(id)%alloc = iand(nodes(st)%ival, int(DECL_ALLOCATABLE, i8)) /= 0
             if (what == W_PARAM .and. t%ty == TT_INT .and. r == 0 .and. nodes(e)%a /= 0) then
                 call const_int(nodes(e)%a, s, v, ok)
@@ -930,6 +967,84 @@ contains
             end if
         end do
     end subroutine declare
+
+    ! TYPEOF(x) or CLASSOF(x) declaration st, x USE-associated: given x's type
+    ! (st's base, kind and type name), or left with a failure.
+    subroutine typeof_used(st, s)
+        integer, intent(in) :: st, s
+        integer :: id, tid, k, d0
+        integer(i8) :: v
+        logical :: ok
+        id = lookup(nodes(st)%name, s)
+        if (id == 0) then
+            call fail(st, 'TYPEOF or CLASSOF of "'//nodes(st)%name//'", not known here, is not translated')
+            return
+        end if
+        if (syms(id)%what /= W_VAR .and. syms(id)%what /= W_PARAM) then
+            call fail(st, 'TYPEOF or CLASSOF of "'//nodes(st)%name//'" is not translated')
+            return
+        end if
+        select case (syms(id)%t%ty)
+        case (TT_INT); nodes(st)%op = BASE_INTEGER
+        case (TT_REAL); nodes(st)%op = BASE_REAL
+        case (TT_COMPLEX); nodes(st)%op = BASE_COMPLEX
+        case (TT_LOGICAL); nodes(st)%op = BASE_LOGICAL
+        case (TT_DERIVED)
+            ! (Its type must be accessible here by its name.)
+            tid = lookup(syms(id)%t%dt, s)
+            if (tid == 0) then
+                call fail(st, 'TYPEOF or CLASSOF of "'//nodes(st)%name//'", whose type is not accessible here, '// &
+                          'is not translated yet')
+                return
+            end if
+            if (syms(tid)%what /= W_TYPE) then
+                call fail(st, 'TYPEOF or CLASSOF of "'//nodes(st)%name//'", whose type is not accessible here, '// &
+                          'is not translated yet')
+                return
+            end if
+            nodes(st)%op = BASE_DERIVED
+            nodes(st)%name = syms(id)%t%dt
+            return
+        case (TT_CHAR)
+            ! (Its length, from its declaration: a constant, or deferred.)
+            d0 = syms(id)%dnode
+            ok = .false.
+            if (d0 > 0) then
+                if (nodes(d0)%op == BASE_CHARACTER .and. nodes(d0)%a == 0) then
+                    if (iand(nodes(d0)%ival, int(DECL_LEN_COLON, i8)) /= 0) then
+                        nodes(st)%ival = ior(nodes(st)%ival, int(DECL_LEN_COLON, i8))
+                        ok = .true.
+                    else if (iand(nodes(d0)%ival, int(DECL_LEN_STAR, i8)) == 0) then
+                        if (nodes(d0)%c == 0) then
+                            v = 1
+                            ok = .true.
+                        else
+                            call const_int(nodes(d0)%c, s, v, ok)
+                        end if
+                        if (ok) then
+                            k = new_node(N_INT, nodes(st)%line, nodes(st)%col)
+                            nodes(k)%name = int_str(v)
+                            nodes(k)%ival = v
+                            nodes(st)%c = k
+                        end if
+                    end if
+                end if
+            end if
+            if (.not. ok) then
+                call fail(st, 'TYPEOF of a USE-associated CHARACTER entity of this length is not translated yet')
+                return
+            end if
+            nodes(st)%op = BASE_CHARACTER
+            return
+        case default
+            call fail(st, 'TYPEOF of "'//nodes(st)%name//'" is not translated yet')
+            return
+        end select
+        k = new_node(N_INT, nodes(st)%line, nodes(st)%col)
+        nodes(k)%name = int_str(int(syms(id)%t%kind, i8))
+        nodes(k)%ival = syms(id)%t%kind
+        nodes(st)%a = k
+    end subroutine typeof_used
 
     ! An enumeration type (F2023): a type of its own, with its enumerators as
     ! named constants of it (ordinals 1, 2, ...).
@@ -2215,6 +2330,7 @@ contains
                 return
             case (W_FUNC)
                 t = syms(id)%t
+                if (syms(id)%scope == 1) call note_external_ref(id)
                 r = 0
                 do j = 1, nkids(e)
                     ta = type_expr(kid(e, j))

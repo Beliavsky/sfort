@@ -714,8 +714,12 @@ some others.
 - TYPEOF(x) and CLASSOF(x) parse as BASE_TYPEOF; after parsing,
   `resolve_typeofs` copies the type spec of x's declaration in the unit or a
   host, and the compiler builds the rest from x's symbol
-  (`typeof_from_symbol`). The RANK clause becomes a shape of colons in the
-  parser (a named constant for the rank is found by the same pass).
+  (`typeof_from_symbol`). The backend, which parses the source again, does
+  the same in its typing pass (`typeof_used`: the kind written as a number,
+  a CHARACTER length from the module's declaration), and in a unit it copies
+  as written, `copy_unit` rewrites each TYPEOF or CLASSOF declaration line
+  with the resolved type spec. The RANK clause becomes a shape of colons in
+  the parser (a named constant for the rank is found by the same pass).
 - SIMPLE sets FN_PURE and FN_SIMPLE; `check_simple_ref` (in `canon_tree`)
   rejects host and module variables, and calls must be to simple procedures.
 - AT and the LZ modes are handled in sf_format: AT trims the value; LZS and
