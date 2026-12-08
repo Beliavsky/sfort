@@ -1,0 +1,2 @@
+EXIT: 2
+STDERR: text_lib.mod:7:5: error: native procedure "count_blanks" cannot be called from sfort: argument "s" is CHARACTER (not supported yet)

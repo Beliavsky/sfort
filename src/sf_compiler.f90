@@ -35,7 +35,8 @@ module sf_compiler
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, native_probe
+    public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, native_probe, &
+              native_external, name_t
 
     ! Implicit typing is off unless --implicit-typing is given: every scope
     ! starts as if it said IMPLICIT NONE.
@@ -523,6 +524,16 @@ module sf_compiler
     ! library of the module whose procedures are being compiled, or 0.
     type :: native_mod_t
         character(:), allocatable :: name, head, tail, wrappers
+        ! A module of a gfortran module file: the name of the module in the
+        ! library's source (which uses the real one), the options for
+        ! building it, and by procedure the name its wrapper calls.
+        character(:), allocatable :: libmod, flags
+        type(name_t), allocatable :: specs(:), calls(:)
+        ! (Its wrappers, one by procedure (wpid), of which the library gets
+        ! those of the procedures the program calls: a module such as
+        ! stdlib's has thousands.)
+        type(name_t), allocatable :: wtext(:)
+        integer, allocatable :: wpid(:)
     end type native_mod_t
     type(native_mod_t), allocatable :: native_mods(:)
     integer :: native_cur = 0
@@ -716,6 +727,11 @@ module sf_compiler
         module subroutine add_native_module(name, head, tail)
             character(*), intent(in) :: name, head, tail
         end subroutine add_native_module
+
+        module subroutine native_external(name, flags, specs, calls)
+            character(*), intent(in) :: name, flags
+            type(name_t), intent(in) :: specs(:), calls(:)
+        end subroutine native_external
 
         module integer function native_index(name) result(k)
             character(*), intent(in) :: name

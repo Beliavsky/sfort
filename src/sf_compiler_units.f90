@@ -416,8 +416,30 @@ contains
         tmp(n + 1)%head = head
         tmp(n + 1)%tail = tail
         tmp(n + 1)%wrappers = ''
+        tmp(n + 1)%libmod = name
+        tmp(n + 1)%flags = ''
+        allocate (tmp(n + 1)%specs(0), tmp(n + 1)%calls(0), tmp(n + 1)%wtext(0), tmp(n + 1)%wpid(0))
         call move_alloc(tmp, native_mods)
     end subroutine add_native_module
+
+    ! Native module name stands for a module of a gfortran module file: its
+    ! library's source is a module that uses the real one and holds the
+    ! wrappers, which call each procedure (specs) by its name there (calls).
+    module subroutine native_external(name, flags, specs, calls)
+        character(*), intent(in) :: name, flags
+        type(name_t), intent(in) :: specs(:), calls(:)
+        integer :: k
+        character(:), allocatable :: nl
+        nl = new_line('a')
+        k = native_index(name)
+        if (k == 0) return
+        native_mods(k)%libmod = 'sfortx_'//name
+        native_mods(k)%head = 'module sfortx_'//name//nl//'    use '//name//nl//'    implicit none'//nl//'contains'//nl
+        native_mods(k)%tail = 'end module sfortx_'//name//nl
+        native_mods(k)%flags = flags
+        native_mods(k)%specs = specs
+        native_mods(k)%calls = calls
+    end subroutine native_external
 
     module integer function native_index(name) result(k)
         character(*), intent(in) :: name
@@ -461,13 +483,37 @@ contains
 
     ! The libraries' sources, once every procedure has its wrapper.
     module subroutine finish_native()
-        integer :: k
+        integer :: k, i, j
+        logical, allocatable :: called(:), keep(:)
         if (.not. allocated(native_mods)) return
+        ! The procedures the program calls (the targets of its calls), whose
+        ! wrappers the libraries of module files get.
+        allocate (called(prog%nc + 1), keep(max(prog%nnative, 1)))
+        called = .false.
+        do i = 1, prog%nc
+            if (prog%op(i) == OP_CALL) then
+                if (prog%a(i) >= 1 .and. prog%a(i) <= prog%nc) called(prog%a(i)) = .true.
+            end if
+        end do
+        keep = .true.
+        do k = 1, size(native_mods)
+            if (native_mods(k)%libmod == native_mods(k)%name) cycle
+            do j = 1, size(native_mods(k)%wpid)
+                if (procs(native_mods(k)%wpid(j))%entry < 1 .or. procs(native_mods(k)%wpid(j))%entry > prog%nc) cycle
+                if (.not. called(procs(native_mods(k)%wpid(j))%entry)) cycle
+                native_mods(k)%wrappers = native_mods(k)%wrappers//native_mods(k)%wtext(j)%s
+            end do
+            do i = 1, prog%nnative
+                if (prog%natives(i)%lib /= k) cycle
+                keep(i) = index(native_mods(k)%wrappers, 'subroutine '//prog%natives(i)%symbol//'(') > 0
+            end do
+        end do
         prog%nlibs = size(native_mods)
         allocate (prog%libs(prog%nlibs))
         do k = 1, prog%nlibs
             prog%libs(k)%name = native_mods(k)%name
             prog%libs(k)%source = with_public(native_mods(k)%head, k)//native_mods(k)%wrappers//native_mods(k)%tail
+            prog%libs(k)%flags = native_mods(k)%flags
         end do
     contains
         ! The wrappers must be PUBLIC: in a module whose default is PRIVATE,
@@ -484,6 +530,7 @@ contains
             list = ''
             do i = 1, prog%nnative
                 if (prog%natives(i)%lib /= lib) cycle
+                if (.not. keep(i)) cycle
                 if (len(list) > 0) list = list//', '
                 list = list//prog%natives(i)%symbol
             end do
@@ -497,7 +544,7 @@ contains
                 j = index(text(i:), new_line('a'))
                 if (j == 0) j = len(text) - i + 2
                 line = lower(trim(adjustl(text(i:i + j - 2))))
-                if (first_two(line) == 'module '//native_mods(lib)%name) start = i
+                if (first_two(line) == 'module '//native_mods(lib)%libmod) start = i
                 i = i + j
             end do
             if (start == 0) return
@@ -640,7 +687,16 @@ contains
         call move_alloc(tmp, prog%natives)
         prog%nnative = prog%nnative + 1
         pc = emit(OP_NATIVE, 0, prog%nnative, 0, 0, 0, at_line, at_col)
-        native_mods(lib)%wrappers = native_mods(lib)%wrappers//native_wrapper(pid)
+        ! (With the library's index set, for the names its wrappers call.)
+        i = native_cur
+        native_cur = lib
+        if (native_mods(lib)%libmod /= native_mods(lib)%name) then
+            native_mods(lib)%wtext = [native_mods(lib)%wtext, name_t(native_wrapper(pid))]
+            native_mods(lib)%wpid = [native_mods(lib)%wpid, pid]
+        else
+            native_mods(lib)%wrappers = native_mods(lib)%wrappers//native_wrapper(pid)
+        end if
+        native_cur = i
     end subroutine gen_native
 
     ! Whether procedure f (or one inside it) declares a SAVE variable, by the
@@ -674,11 +730,19 @@ contains
     ! unallocated variable, so it is absent in the call too.
     module function native_wrapper(pid) result(w)
         integer, intent(in) :: pid
-        character(:), allocatable :: w, call_args, decl, setup, back, p, v, shp, name, nl
+        character(:), allocatable :: w, call_args, decl, setup, back, p, v, shp, name, nl, callee
         integer :: i, n, r, o, ty, intent
         logical :: conv, is_result
         nl = new_line('a')
         name = procs(pid)%name
+        ! (A procedure of a gfortran module file: called by its generic
+        ! name when the specific one is private there.)
+        callee = name
+        if (native_cur > 0) then
+            do i = 1, size(native_mods(native_cur)%specs)
+                if (native_mods(native_cur)%specs(i)%s == name) callee = native_mods(native_cur)%calls(i)%s
+            end do
+        end if
         decl = ''
         setup = ''
         back = ''
@@ -730,9 +794,9 @@ contains
             '        type(sf_cptr), intent(in) :: sf_argv(*)'//nl// &
             '        integer(sf_i64), intent(in) :: sf_dims(*)'//nl//decl//setup
         if (procs(pid)%is_sub) then
-            w = w//'        call '//name//'('//call_args//')'//nl
+            w = w//'        call '//callee//'('//call_args//')'//nl
         else
-            w = w//'        sf_p'//istr(n)//' = '//name//'('//call_args//')'//nl
+            w = w//'        sf_p'//istr(n)//' = '//callee//'('//call_args//')'//nl
         end if
         w = w//back//'        flush (6)'//nl//'    end subroutine sfort_w_'//name//nl
     contains

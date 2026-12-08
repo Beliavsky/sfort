@@ -393,6 +393,30 @@ elemental function, so any variable, element or array can receive it.
 
 `sfort --dump` writes the bytecode to standard error, for work on sfort.
 
+## Modules of gfortran module files
+
+When a program uses a module that no source file defines, the driver looks
+for `name.mod` in the -I directories and the current one
+(`add_module_stubs`), and `sf_modfile` turns it into the source of a stub
+module, written to the cache and read before the program's files (in the
+REPL, before the buffer, the line where new statements start shifted). The
+module file is gzip data (inflated by `sf_inflate.c`) of S-expressions: the
+reader takes the generic interfaces (section 2), the symbol records
+(section 6: id, name, module, binding label, namespace, and a list of the
+attributes, components, type spec, ..., the formal arguments, the array spec
+and the result; a PARAMETER has its value before its array spec) and the
+public names (section 7). The stub, marked `!$sfort native`, has the named
+constants (REAL values, written by gfortran as hexadecimal mantissa and
+exponent, converted), the derived types of intrinsic-type components, the
+generics, and each procedure that can be written (bounds and lengths are
+expressions of dummies, constants, operators and intrinsic calls) with
+empty bodies; ONLY lists narrow it. `native_external` makes its native
+module's library a module `sfortx_name` that uses the real one, with -I and
+the link options, whose wrappers call each procedure by its name or, when
+it is private, by its generic's; and only those of procedures the program
+calls (`finish_native`, from the targets of the calls). The backend leaves
+the stubs out and builds with -I and the link options.
+
 ## Standard conformance
 
 `sf_std` holds the standard chosen (`std_level`, its year; 0 without

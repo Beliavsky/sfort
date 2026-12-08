@@ -22,7 +22,9 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       "@ORDER" (ORDER as a list of files), which must give the
                       same result. An ARGS file replaces sfort's arguments; one with
                       a backslash in a path runs only on Windows. GFORTRAN_ARGS
-                      holds options gfortran needs too (-D, -I, ...).
+                      holds options gfortran needs too (-D, -I, ...). PREBUILD
+                      lists sources compiled by "gfortran -c" before sfort
+                      runs (modules it reads from .mod files).
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
                       name.out and name.err (an absent .err means none);
@@ -281,6 +283,16 @@ def multi_tests(args, sfort, workdir):
         PROGRESS.step(name)
         order = os.path.join(d, "ORDER")
         files = open(order, encoding="utf-8").read().split() if os.path.exists(order) else []
+        # PREBUILD: sources compiled by "gfortran -c" first (modules sfort
+        # reads from their .mod files and links from their .o files); what
+        # that makes is removed at the end.
+        prebuild = os.path.join(d, "PREBUILD")
+        made = []
+        if os.path.exists(prebuild):
+            before = set(os.listdir(d))
+            for src in open(prebuild, encoding="utf-8").read().split():
+                run([args.gfortran, "-c", src], d)
+            made = [f for f in os.listdir(d) if f not in before]
         args_file = os.path.join(d, "ARGS")
         if os.path.exists(args_file):
             sargs = open(args_file, encoding="utf-8").read().split()
@@ -297,6 +309,11 @@ def multi_tests(args, sfort, workdir):
                 failures.append((name, "sfort @ORDER differs from sfort with the files:\n" +
                                  normalize(m_err).decode(errors="replace")))
                 continue
+        for f in made:
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:
+                pass
         expect = os.path.join(d, "EXPECT")
         if os.path.exists(expect):
             text = open(expect, encoding="utf-8").read()

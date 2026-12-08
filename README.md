@@ -310,6 +310,36 @@ program classic
         ...
 ```
 
+## Modules compiled by gfortran
+
+A program (or the REPL) can use a module of which there is only the module
+file gfortran wrote (`name.mod`, format versions 15 and 16) and the compiled
+code: give the module file's directory with `-I`, and the object or library
+file (`-L`/`-l`, or the file):
+
+```sh
+sfort -I c:\stdlib\include main.f90 c:\stdlib\lib\libstdlib.a
+sfort -I c:\stdlib\include c:\stdlib\lib\libstdlib.a       # the REPL, with stdlib
+```
+
+sfort reads the module file (gzip-compressed S-expressions) into a stub
+module: its named constants with their values, its derived types, its
+generic interfaces and the interfaces of its procedures, which type checking
+and generic resolution use as for any module. Calls go, as for native
+modules, through wrappers in a library that uses the real module and links
+the object files; the library holds the wrappers of the procedures the
+program calls, and is built once and cached. With `--compile`, gfortran
+compiles the program against the real module and links the files directly.
+With an ONLY list, the stub has only the names it gives, which keeps a big
+module such as stdlib's quick to read.
+
+For now a procedure can be called with arguments of the types native calls
+take (INTEGER, REAL, COMPLEX and LOGICAL scalars and arrays, OPTIONAL ones);
+one with CHARACTER, derived-type, ALLOCATABLE or POINTER arguments, or an
+ALLOCATABLE result, is a run-time error when called. That is already about
+45% of stdlib's procedures (`mean`, `var`, `median`, `linspace`, `sort`, ...).
+Module variables are not reachable yet.
+
 ## Native modules
 
 A module marked with a `!$sfort native` comment is compiled by gfortran into a

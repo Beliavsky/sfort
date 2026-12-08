@@ -38,6 +38,8 @@ module sf_repl
     ! files bg_base_<hash>.f90, .exe, .log and the marker .ok or .fail.
     logical :: bg_on = .false.
     character(:), allocatable :: bg_busy
+    ! Options for the child sforts (-I, -L, -l, library files).
+    character(:), allocatable :: child_opts
     ! Native procedures: the procedures entered (with the USE and IMPLICIT
     ! lines) are also tried as a native module, repl_native, which the
     ! program uses, by "sfort --native-probe" in the background (files
@@ -90,10 +92,12 @@ module sf_repl
 
 contains
 
-    subroutine repl_main(implicit_typing, nologo, prompt_text, background)
+    subroutine repl_main(implicit_typing, nologo, prompt_text, background, options)
         logical, intent(in) :: implicit_typing, nologo
         character(*), intent(in) :: prompt_text
         logical, intent(in), optional :: background
+        ! (Options for the child sforts: -I, -L, -l, library files.)
+        character(*), intent(in), optional :: options
         character(:), allocatable :: line
         logical :: eof
         integer :: k
@@ -101,6 +105,8 @@ contains
         prompt = prompt_text
         bg_busy = ''
         bg_nbusy = ''
+        child_opts = ''
+        if (present(options)) child_opts = options
         if (present(background)) bg_on = background
         if (bg_on) call bg_environment()
         call session_files()
@@ -1197,6 +1203,7 @@ contains
         write (buf, '(i0)') skip
         cmd = quoted(exe)
         if (implicit_mode) cmd = cmd//' --implicit-typing'
+        cmd = cmd//child_opts
         cmd = cmd//' --repl-step '//quoted(src_file)//' '//quoted(sin)//' '//quoted(sout)//' '//trim(buf)//' '//mode
         if (present(names)) cmd = cmd//' '//names
         if (timing .and. .not. present(names)) then
@@ -1469,7 +1476,7 @@ contains
         call bg_program(text, h)
         if (exists(bg_file(h, '.ok')) .or. exists(bg_file(h, '.fail'))) return
         call write_file(bg_file(h, '.f90'), text)
-        flags = ' --compile'
+        flags = child_opts//' --compile'
         if (implicit_mode) flags = ' --implicit-typing'//flags
         call start_script(h, quoted(exe)//flags//' '//quoted(bg_file(h, '.f90'))//' -o '//quoted(bg_file(h, '.exe')))
         bg_busy = h

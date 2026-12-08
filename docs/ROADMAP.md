@@ -109,6 +109,10 @@ To do:
   statement functions, fixed source form. Next: COMMON and BLOCK DATA,
   then EQUIVALENCE, ENTRY, ASSIGN, Hollerith constants; --dep finding the
   files of external procedures.
+- Modules compiled by gfortran, through their .mod files (stdlib in the
+  REPL). Next: CHARACTER arguments and results, ALLOCATABLE results and
+  arguments, derived types, module variables (see the stdlib survey: 45%,
+  then 75%, 79%, 99% of its procedures).
 - `-std=` conformance checks (stage 1: statements, attributes, intrinsics,
   formats, constructors). Next: ISO_FORTRAN_ENV names by standard,
   internal procedures as actual arguments, finer rules, obsolescent

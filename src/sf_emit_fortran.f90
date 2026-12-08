@@ -15,7 +15,11 @@ module sf_emit_fortran
     use sf_typing
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types
+    public :: emit_fortran, expr_text, dump_types, external_modules
+
+    ! Modules of gfortran module files: their stubs are not written, since
+    ! gfortran uses the real modules.
+    character(len=63), allocatable :: external_modules(:)
 
     character(:), allocatable :: out, src_text
     integer, allocatable :: line_start(:)
@@ -127,6 +131,9 @@ contains
             call put_blank()
             select case (nodes(u)%kind)
             case (N_MODULE)
+                if (allocated(external_modules)) then
+                    if (any(external_modules == nodes(u)%name)) cycle
+                end if
                 if (unit_ok(u)) then
                     call emit_module(u)
                 else

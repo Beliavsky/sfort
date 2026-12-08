@@ -6,11 +6,11 @@ module sf_driver
     use sf_parser, only: parse_source
     use sf_std, only: std_set, std_level, std_name
     use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, &
-                           native_probe
+                           native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
                          build_libraries
     use sf_typing, only: type_file, typing_implicit
-    use sf_emit_fortran, only: emit_fortran, dump_types
+    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules
     use sf_vm, only: vm_run, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -18,6 +18,7 @@ module sf_driver
     use sf_repl, only: repl_main
     use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file
     use sf_fixed, only: fixed_to_free
+    use sf_modfile, only: mod_stub, mstring_t => string_t
     use sf_fpm, only: toml_entry_t, toml_read, toml_get, toml_count, toml_keys, toml_has_table, ARRAY_SEP
     implicit none
     private
@@ -51,6 +52,20 @@ module sf_driver
     integer :: form_mode = 0, fixed_len = 72
     ! -std: the first line longer than the standard allows (0 for none).
     integer :: long_line = 0
+
+    ! Modules of gfortran module files (.mod, found in the -I directories,
+    ! read as stubs; see sf_modfile): their names, the directories of their
+    ! .mod files, and by procedure the name a wrapper calls. link_opts: the
+    ! -L, -l options and the object and library files given, for building
+    ! their wrappers.
+    type :: ext_mod_t
+        ! (stub: the file of its stub in the cache; shown, the module file,
+        ! which messages about the stub name.)
+        character(:), allocatable :: name, dir, stub, shown
+        type(name_t), allocatable :: specs(:), calls(:)
+    end type ext_mod_t
+    type(ext_mod_t), allocatable :: ext_mods(:)
+    character(:), allocatable :: link_opts
     logical :: fixed_now = .false.
 
     ! --dep: the files of the modules the program uses are found (in the
@@ -106,6 +121,33 @@ contains
             select case (arg)
             case ('--repl-step')
                 call repl_step(i + 1, n)
+            case ('--mod-stub')
+                ! (For developing sfort: the stub module sfort makes of a
+                ! gfortran module file.)
+                if (i == n) then
+                    write (error_unit, '(a)') 'sfort: --mod-stub needs a .mod file'
+                    call quit(EXIT_SOURCE_ERROR)
+                end if
+                block
+                    character(:), allocatable :: v, stub, why
+                    type(mstring_t), allocatable :: specs(:), calls(:)
+                    integer :: ln, q
+                    logical :: ok
+                    call get_command_argument(i + 1, length=ln)
+                    allocate (character(ln) :: v)
+                    call get_command_argument(i + 1, v)
+                    q = max(index(v, '/', back=.true.), index(v, '\', back=.true.))
+                    call mod_stub(v, lower(v(q + 1:len(v) - 4)), stub, specs, calls, ok, why)
+                    if (.not. ok) then
+                        write (error_unit, '(a)') 'sfort: '//why
+                        call quit(EXIT_SOURCE_ERROR)
+                    end if
+                    write (output_unit, '(a)', advance='no') stub
+                    do q = 1, size(specs)
+                        write (output_unit, '(a)') '! '//specs(q)%s//' -> '//calls(q)%s
+                    end do
+                    call quit(0)
+                end block
             case ('--nologo')
                 nologo = .true.
             case ('--background-compile')
@@ -245,6 +287,11 @@ contains
                     end if
                 end if
                 if (len(arg) > 2) then
+                    if (arg(1:2) == '-L' .or. arg(1:2) == '-l') then
+                        call add_link_opt(arg(1:2)//'"'//arg(3:)//'"')
+                        deallocate (arg)
+                        cycle
+                    end if
                     if (arg(1:2) == '-D' .or. arg(1:2) == '-U' .or. arg(1:2) == '-I') then
                         call add_cpp_option(arg(2:2), arg(3:))
                         deallocate (arg)
@@ -257,6 +304,10 @@ contains
                 end if
                 if (arg(1:1) == '@') then
                     call read_manifest(arg(2:), paths)
+                else if (link_file(arg)) then
+                    ! (An object or library file, for the module files'
+                    ! procedures.)
+                    call add_link_opt('"'//arg//'"')
                 else
                     paths = [paths, string_t(arg)]
                 end if
@@ -266,13 +317,16 @@ contains
         if (want_fpm) call fpm_setup(paths)
         if (size(paths) == 0) then
             ! No source file: the interactive REPL.
-            call repl_main(implicit_typing, nologo, prompt, background_compile)
+            call repl_main(implicit_typing, nologo, prompt, background_compile, child_options())
         end if
         program_name = paths(1)%s
         if (.not. allocated(program_args)) allocate (program_args(0))
         if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
         if (want_dep) call resolve_deps(paths)
         call read_sources(paths, src)
+        ! (Modules used and not given, from gfortran module files: their stubs
+        ! first, and the sources read again.)
+        if (add_module_stubs(src, paths)) call read_sources(paths, src)
         if (emit_only .or. compile_exe .or. want_types) then
             call backend(paths(1)%s, src)
             call quit(0)
@@ -292,13 +346,19 @@ contains
     ! second parse, since compiling rewrites the tree it compiles.
     subroutine backend(srcname, src)
         character(*), intent(in) :: srcname, src
-        integer :: root
+        integer :: root, k
         character(:), allocatable :: text, summary
         call register_native(src)
         call compile_program(parse_source(src))
         call report_long_line()
         root = parse_source(src)
         typing_implicit = implicit_typing
+        if (allocated(ext_mods)) then
+            allocate (external_modules(size(ext_mods)))
+            do k = 1, size(ext_mods)
+                external_modules(k) = ext_mods(k)%name
+            end do
+        end if
         call type_file(root)
         if (want_types) call dump_types(error_unit)
         call emit_fortran(root, src, srcname, text, summary)
@@ -354,7 +414,16 @@ contains
         else
             cmd = 'cd "'//dir//'" && '
         end if
+        ! (Modules of gfortran module files: their directories, and the link
+        ! options, after the source.)
+        if (allocated(ext_mods)) then
+            do k = 1, size(ext_mods)
+                flags = flags//' -I"'//absolute_dir(ext_mods(k)%dir)//'"'
+            end do
+        end if
+        if (.not. allocated(link_opts)) link_opts = ''
         cmd = cmd//fc_name//' '//flags//' -ffree-line-length-none -fcoarray=single -o program.exe program.f90 '// &
+              absolute_links(link_opts)//' '// &
               '> build.log 2>&1'
         if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
         if (windows()) cmd = '"'//cmd//'"'
@@ -408,7 +477,333 @@ contains
         do k = 1, size(names)
             call add_native_module(names(k)%s, prefixes(k)%s//bodies(k)%s, tails(k)%s)
         end do
+        ! (Those of gfortran module files: libraries that use the real ones.)
+        if (.not. allocated(ext_mods)) return
+        if (.not. allocated(link_opts)) link_opts = ''
+        do k = 1, size(ext_mods)
+            call native_external(ext_mods(k)%name, '-I"'//ext_mods(k)%dir//'" '//link_opts, ext_mods(k)%specs, &
+                                 ext_mods(k)%calls)
+        end do
     end subroutine register_native
+
+    ! The name messages give file path: for the stub of a module file, the
+    ! module file.
+    function shown_name(path) result(s)
+        character(*), intent(in) :: path
+        character(:), allocatable :: s
+        integer :: k
+        s = path
+        if (.not. allocated(ext_mods)) return
+        do k = 1, size(ext_mods)
+            if (ext_mods(k)%stub == path) s = ext_mods(k)%shown
+        end do
+    end function shown_name
+
+    ! ",a,b" as the names a and b.
+    subroutine split_names(s, list)
+        character(*), intent(in) :: s
+        type(mstring_t), allocatable, intent(out) :: list(:)
+        integer :: i, j
+        allocate (list(0))
+        i = 1
+        do while (i <= len(s))
+            j = index(s(i:), ',')
+            if (j == 0) j = len(s) - i + 2
+            if (j > 1) list = [list, mstring_t(s(i:i + j - 2))]
+            i = i + j
+        end do
+    end subroutine split_names
+
+    ! The stubs of the modules of gfortran module files that the REPL's
+    ! program src uses, put before it; skip, the line from which statements
+    ! run, shifted with it.
+    subroutine repl_stubs(src, skip)
+        character(:), allocatable, intent(inout) :: src
+        integer, intent(inout) :: skip
+        type(string_t), allocatable :: paths(:)
+        character(:), allocatable :: all, t
+        integer :: k, line, j
+        if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
+        allocate (paths(1))
+        paths(1)%s = 'repl'
+        if (.not. add_module_stubs(src, paths)) return
+        all = ''
+        line = 1
+        do k = 1, size(paths) - 1
+            call read_source(paths(k)%s, t)
+            call add_source_file(shown_name(paths(k)%s), line, 1)
+            all = all//t
+            do j = 1, len(t)
+                if (t(j:j) == achar(10)) line = line + 1
+            end do
+        end do
+        call add_source_file('repl', line, 1)
+        src = all//src
+        if (skip > 0 .and. skip < huge(1)/2) skip = skip + line - 1
+    end subroutine repl_stubs
+
+    ! The options a REPL's child sforts need: the -I directories and the
+    ! link options (modules of gfortran module files, and their libraries).
+    function child_options() result(s)
+        character(:), allocatable :: s
+        integer :: k
+        s = ''
+        if (allocated(inc_dirs)) then
+            do k = 1, size(inc_dirs)
+                s = s//' -I"'//absolute_dir(inc_dirs(k)%s)//'"'
+            end do
+        end if
+        if (allocated(link_opts)) then
+            if (len(link_opts) > 0) s = s//' '//absolute_links(link_opts)
+        end if
+    end function child_options
+
+    ! (The build runs in its own directory: relative paths are made
+    ! relative to the current one by the shell's cd /d of the build dir.)
+    function absolute_dir(d) result(r)
+        character(*), intent(in) :: d
+        character(:), allocatable :: r
+        r = d
+        if (is_absolute(d)) return
+        r = current_dir()//sep()//d
+    end function absolute_dir
+
+    ! The link options, with relative paths of files and -L made absolute.
+    function absolute_links(opts) result(r)
+        character(*), intent(in) :: opts
+        character(:), allocatable :: r, w, inner
+        integer :: i, j
+        r = ''
+        i = 1
+        do while (i <= len(opts))
+            if (opts(i:i) == ' ') then
+                i = i + 1
+                cycle
+            end if
+            j = index(opts(i:), '" ')
+            if (j == 0) then
+                j = len(opts)
+            else
+                j = i + j - 1
+            end if
+            w = opts(i:j)
+            ! "file", -L"dir", -l"name"
+            if (w(1:1) == '"') then
+                inner = w(2:len(w) - 1)
+                w = '"'//absolute_dir(inner)//'"'
+            else if (len(w) > 3 .and. w(1:2) == '-L') then
+                inner = w(4:len(w) - 1)
+                w = '-L"'//absolute_dir(inner)//'"'
+            end if
+            if (len(r) > 0) r = r//' '
+            r = r//w
+            i = j + 1
+        end do
+    end function absolute_links
+
+    logical function is_absolute(p)
+        character(*), intent(in) :: p
+        is_absolute = .false.
+        if (len(p) == 0) return
+        is_absolute = p(1:1) == '/' .or. p(1:1) == '\'
+        if (len(p) >= 2) is_absolute = is_absolute .or. p(2:2) == ':'
+    end function is_absolute
+
+    ! The current directory, by the shell.
+    function current_dir() result(d)
+        character(:), allocatable :: d, tmp, text
+        integer :: es, cs, k
+        call make_dir(cache_dir())
+        tmp = cache_dir()//sep()//'cwd_'//hash_hex(program_name)//'.txt'
+        if (windows()) then
+            call execute_command_line('cd > "'//tmp//'"', exitstat=es, cmdstat=cs)
+        else
+            call execute_command_line('pwd > "'//tmp//'"', exitstat=es, cmdstat=cs)
+        end if
+        call read_source(tmp, text)
+        d = trim(text)
+        k = len(d)
+        if (k > 0) then
+            if (d(k:k) == achar(10)) d = d(1:k - 1)
+        end if
+        open (newunit=k, file=tmp, status='old', iostat=es)
+        if (es == 0) close (k, status='delete')
+    end function current_dir
+
+    logical function link_file(arg)
+        character(*), intent(in) :: arg
+        integer :: k
+        link_file = .false.
+        k = index(arg, '.', back=.true.)
+        if (k == 0) return
+        select case (lower(arg(k + 1:)))
+        case ('o', 'obj', 'a', 'lib', 'so', 'dll')
+            link_file = .true.
+        end select
+    end function link_file
+
+    subroutine add_link_opt(s)
+        character(*), intent(in) :: s
+        if (.not. allocated(link_opts)) link_opts = ''
+        if (len(link_opts) > 0) link_opts = link_opts//' '
+        link_opts = link_opts//s
+    end subroutine add_link_opt
+
+    ! The modules src uses and does not define, that are not intrinsic, and
+    ! of which a gfortran module file is found (in the -I directories, then
+    ! the current one): their stubs, written to the cache, go before the
+    ! source files in paths. True if there are any.
+    logical function add_module_stubs(src, paths) result(any_added)
+        character(*), intent(in) :: src
+        type(string_t), allocatable, intent(inout) :: paths(:)
+        type(string_t), allocatable :: defined(:), used(:), dirs(:), stubs(:)
+        ! By module used: the names its ONLY lists give, and whether a USE of
+        ! it has none (all of it is used).
+        type(mstring_t), allocatable :: onlys(:), onlyl(:)
+        logical, allocatable :: all_of(:)
+        type(ext_mod_t), allocatable :: tmp(:)
+        character(:), allocatable :: ln, st, w, rest, stub, why, path, file, nm
+        type(mstring_t), allocatable :: specs(:), calls(:)
+        integer :: i, j, k, q, u, ios
+        logical :: there, ok
+        any_added = .false.
+        allocate (defined(0), used(0), stubs(0), onlys(0), all_of(0))
+        if (.not. allocated(ext_mods)) allocate (ext_mods(0))
+        i = 1
+        do while (i <= len(src))
+            j = index(src(i:), achar(10))
+            if (j == 0) j = len(src) - i + 2
+            ln = lower(strip_comment(src(i:i + j - 2)))
+            i = i + j
+            ! (A statement continued with &: its lines joined.)
+            do while (len_trim(ln) > 0 .and. i <= len(src))
+                if (ln(len_trim(ln):len_trim(ln)) /= '&') exit
+                j = index(src(i:), achar(10))
+                if (j == 0) j = len(src) - i + 2
+                st = adjustl(lower(strip_comment(src(i:i + j - 2))))
+                if (len(st) > 0) then
+                    if (st(1:1) == '&') st = st(2:)
+                end if
+                ln = ln(1:len_trim(ln) - 1)//' '//st
+                i = i + j
+            end do
+            st = trim(adjustl(ln))
+            w = name_at(st)
+            if (len(w) == 0) cycle
+            rest = trim(adjustl(st(len(w) + 1:)))
+            select case (w)
+            case ('module')
+                if (len(rest) > 0) then
+                    if (len(name_at(rest)) == len_trim(rest) .and. rest /= 'procedure') &
+                        defined = [defined, string_t(trim(rest))]
+                end if
+            case ('use')
+                if (len(rest) == 0) cycle
+                if (rest(1:1) == ',') then
+                    q = index(rest, '::')
+                    if (q == 0) cycle
+                    if (index(rest(1:q), 'non_intrinsic') == 0 .and. index(rest(1:q), 'intrinsic') > 0) cycle
+                    rest = adjustl(rest(q + 2:))
+                else if (len(rest) >= 2) then
+                    if (rest(1:2) == '::') rest = adjustl(rest(3:))
+                end if
+                nm = name_at(rest)
+                if (len(nm) == 0) cycle
+                if (.not. has(used, nm)) then
+                    used = [used, string_t(nm)]
+                    onlys = [onlys, mstring_t('')]
+                    all_of = [all_of, .false.]
+                end if
+                do q = 1, size(used)
+                    if (used(q)%s == nm) exit
+                end do
+                ! (use m, only: a, b => c: names a and c.)
+                rest = adjustl(rest(len(nm) + 1:))
+                if (len(rest) > 0) then
+                    if (rest(1:1) == ',') rest = adjustl(rest(2:))
+                end if
+                if (index(rest, 'only') == 1 .and. index(rest, ':') > 0) then
+                    rest = rest(index(rest, ':') + 1:)
+                    do while (len_trim(rest) > 0)
+                        j = index(rest, ',')
+                        if (j == 0) j = len(rest) + 1
+                        st = trim(adjustl(rest(1:j - 1)))
+                        if (index(st, '=>') > 0) st = trim(adjustl(st(index(st, '=>') + 2:)))
+                        if (len(st) > 0) onlys(q)%s = onlys(q)%s//','//st
+                        if (j > len(rest)) exit
+                        rest = rest(j + 1:)
+                    end do
+                else
+                    all_of(q) = .true.
+                end if
+            end select
+        end do
+        allocate (dirs(0))
+        do k = 1, size(inc_dirs)
+            dirs = [dirs, string_t(with_sep(inc_dirs(k)%s))]
+        end do
+        dirs = [dirs, string_t('')]
+        do k = 1, size(used)
+            if (has(defined, used(k)%s) .or. intrinsic_module(used(k)%s)) cycle
+            do q = 1, size(ext_mods)
+                if (ext_mods(q)%name == used(k)%s) exit
+            end do
+            if (q <= size(ext_mods)) cycle
+            do q = 1, size(dirs)
+                path = dirs(q)%s//used(k)%s//'.mod'
+                inquire (file=path, exist=there)
+                if (there) exit
+            end do
+            if (.not. there) cycle
+            if (all_of(k)) then
+                call mod_stub(path, used(k)%s, stub, specs, calls, ok, why)
+            else
+                call split_names(onlys(k)%s, onlyl)
+                call mod_stub(path, used(k)%s, stub, specs, calls, ok, why, onlyl)
+            end if
+            if (.not. ok) then
+                write (error_unit, '(a)') 'sfort: '//why
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            call make_dir(cache_dir())
+            file = cache_dir()//sep()//'modstub_'//used(k)%s//'_'//hash_hex(stub)//'.f90'
+            inquire (file=file, exist=there)
+            if (.not. there) then
+                open (newunit=u, file=file, status='replace', action='write', access='stream', form='unformatted', &
+                      iostat=ios)
+                if (ios /= 0) then
+                    write (error_unit, '(a)') 'sfort: cannot write '//file
+                    call quit(EXIT_SOURCE_ERROR)
+                end if
+                write (u) stub
+                close (u)
+            end if
+            stubs = [stubs, string_t(file)]
+            allocate (tmp(size(ext_mods) + 1))
+            tmp(1:size(ext_mods)) = ext_mods
+            tmp(size(tmp))%name = used(k)%s
+            tmp(size(tmp))%stub = file
+            tmp(size(tmp))%shown = path
+            if (len(path) > 2) then
+                if (path(1:1) == '.' .and. scan(path(2:2), '/'//achar(92)) > 0) tmp(size(tmp))%shown = path(3:)
+            end if
+            ! (Without its last separator: "dir\" would escape the quote.)
+            tmp(size(tmp))%dir = dirs(q)%s
+            if (len(tmp(size(tmp))%dir) == 0) tmp(size(tmp))%dir = '.'
+            if (len(tmp(size(tmp))%dir) > 1) then
+                if (scan(tmp(size(tmp))%dir(len(tmp(size(tmp))%dir):), '/\') > 0) &
+                    tmp(size(tmp))%dir = tmp(size(tmp))%dir(1:len(tmp(size(tmp))%dir) - 1)
+            end if
+            allocate (tmp(size(tmp))%specs(size(specs)), tmp(size(tmp))%calls(size(calls)))
+            do q = 1, size(specs)
+                tmp(size(tmp))%specs(q)%s = specs(q)%s
+                tmp(size(tmp))%calls(q)%s = calls(q)%s
+            end do
+            call move_alloc(tmp, ext_mods)
+            any_added = .true.
+        end do
+        if (any_added) paths = [stubs, paths]
+    end function add_module_stubs
 
     ! --dump: the bytecode, one instruction a line (for developing sfort).
     subroutine dump_bytecode()
@@ -435,7 +830,9 @@ contains
         write (output_unit, '(a)') '                     f2023): later features and extensions are errors (legacy: no checks)'
         write (output_unit, '(a)') '  -ffixed-form, -ffree-form  the source form of every file (by default, fixed for'
         write (output_unit, '(a)') '                     .f, .for, .ftn, .f77 and .fpp); -ffixed-line-length-n (72, or none)'
-        write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files, and with --dep modules, in dir too'
+        write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files, gfortran module files (.mod), and'
+        write (output_unit, '(a)') '                     with --dep module sources, in dir too'
+        write (output_unit, '(a)') '  -Ldir, -lname, file.o, lib.a  objects and libraries of modules used through .mod files'
         write (output_unit, '(a)') '  --dep              read the files of the modules the program uses (found in its directory,'
         write (output_unit, '(a)') '                     then the -I directories) before it, in the order they need'
         write (output_unit, '(a)') '  --deps-list        with --dep, write the files in that order (an @list) instead of running'
@@ -476,6 +873,9 @@ contains
         call system_clock(clock_start, clock_rate)
         call set_source_name('repl')
         call read_source(trim(a(1)), src)
+        ! (Modules of gfortran module files: their stubs first, as files of
+        ! their own, the buffer's lines shifted by their length.)
+        call repl_stubs(src, skip)
         repl_skip_line = skip
         call register_native(src)
         call compile_program(parse_source(src))
@@ -1382,7 +1782,7 @@ contains
         integer :: i, j, local, chunk, col, k
         logical :: exists
         call read_source(path, text)
-        call add_source_file(path, line, 1)
+        call add_source_file(shown_name(path), line, 1)
         if (mode == 1) then
             call add_preprocessed(path, text, src, line, stack)
             return

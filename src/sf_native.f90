@@ -211,7 +211,12 @@ contains
             entries = c_null_funptr
             handles = c_null_ptr
         end if
-        if (.not. c_associated(entries(idx))) call load_library(prog%natives(idx)%lib)
+        if (.not. c_associated(entries(idx))) then
+            if (.not. c_associated(handles(prog%natives(idx)%lib))) call load_library(prog%natives(idx)%lib)
+            if (.not. c_associated(entries(idx))) &
+                call fatal('the library of native module "'//prog%libs(prog%natives(idx)%lib)%name// &
+                           '" has no entry "'//prog%natives(idx)%symbol//'"')
+        end if
         call c_f_procpointer(entries(idx), f)
         ! Output so far comes first: the library has its own run-time library.
         flush (output_unit)
@@ -234,7 +239,7 @@ contains
 
     subroutine load_library(lib)
         integer, intent(in) :: lib
-        character(:), allocatable :: dir, base, path, fc, flags
+        character(:), allocatable :: dir, base, path, fc, flags, extra
         integer :: i
         logical :: there
         call get_env('SFORT_NATIVE_FC', 'gfortran', fc)
@@ -244,31 +249,34 @@ contains
             call get_env('SFORT_NATIVE_FLAGS', '-O2 -fPIC', flags)
         end if
         dir = cache_dir()
-        base = 'sfn_'//prog%libs(lib)%name//'_'//hash_hex(prog%libs(lib)%source//fc//' '//flags)
+        ! (A module of a gfortran module file: -I its directory and the link
+        ! options, which go after the source; part of the library's name.)
+        extra = ''
+        if (allocated(prog%libs(lib)%flags)) extra = prog%libs(lib)%flags
+        base = 'sfn_'//prog%libs(lib)%name//'_'//hash_hex(prog%libs(lib)%source//fc//' '//flags//' '//extra)
         path = dir//sep()//base//lib_ext()
         inquire (file=path, exist=there)
         if (there) then
             call note('using the cached library of native module "'//prog%libs(lib)%name//'": '//path)
         else
-            call build(lib, dir, base, fc, flags)
+            call build(lib, dir, base, fc, flags, extra)
         end if
         handles(lib) = open_library(path)
         if (.not. c_associated(handles(lib))) &
             call fatal('cannot load the library of native module "'//prog%libs(lib)%name//'" ('//path//')')
+        ! (The library of a module file has the wrappers of the procedures
+        ! the program calls only: a missing one is an error when called.)
         do i = 1, prog%nnative
             if (prog%natives(i)%lib /= lib) cycle
             entries(i) = os_symbol(handles(lib), prog%natives(i)%symbol//c_null_char)
-            if (.not. c_associated(entries(i))) &
-                call fatal('the library of native module "'//prog%libs(lib)%name//'" has no entry "'// &
-                           prog%natives(i)%symbol//'"')
         end do
     end subroutine load_library
 
     ! Compile the library with fc into dir: to a temporary name, then renamed,
     ! so that an interrupted or concurrent build leaves no partial library.
-    subroutine build(lib, dir, base, fc, flags)
+    subroutine build(lib, dir, base, fc, flags, extra)
         integer, intent(in) :: lib
-        character(*), intent(in) :: dir, base, fc, flags
+        character(*), intent(in) :: dir, base, fc, flags, extra
         character(:), allocatable :: src, tmp, log, cmd
         integer :: unit, es, cs, ios
         integer(i8) :: tick
@@ -281,7 +289,8 @@ contains
         if (ios /= 0) call fatal('cannot write "'//src//'" for native module "'//prog%libs(lib)%name//'"')
         write (unit, '(a)', advance='no') prog%libs(lib)%source
         close (unit)
-        cmd = fc//' '//flags//' -shared -ffree-line-length-none -J "'//dir//'" -o "'//tmp//'" "'//src//'" > "'// &
+        cmd = fc//' '//flags//' -shared -ffree-line-length-none -J "'//dir//'" -o "'//tmp//'" "'//src//'" '//extra// &
+              ' > "'// &
               log//'" 2>&1'
         call note('compiling native module "'//prog%libs(lib)%name//'": '//cmd)
         if (windows()) cmd = '"'//cmd//'"'

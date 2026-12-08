@@ -322,7 +322,10 @@ module sf_bytecode
     end type native_t
     ! A library: the name of its native module and its complete source.
     type :: native_lib_t
-        character(:), allocatable :: name, source
+        ! The library's source; flags, options for building it (for a
+        ! module of a gfortran module file: -I its directory, the link
+        ! options).
+        character(:), allocatable :: name, source, flags
     end type native_lib_t
 
     type :: program_t
