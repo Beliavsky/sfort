@@ -1943,6 +1943,10 @@ module sf_compiler
             character(:), allocatable :: name
         end function hidden_struct
 
+        module integer function plain_scalar_actual(k, ty) result(id)
+            integer, value :: k, ty
+        end function plain_scalar_actual
+
         module subroutine emit_assignment(t, v)
             integer, value :: t, v
         end subroutine emit_assignment

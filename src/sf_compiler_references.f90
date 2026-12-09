@@ -2591,7 +2591,16 @@ contains
                     vals(i) = assumed_rank_actual(k)
                 else if (procs(pid)%drank(i) == 0) then
                     if (rank_of(k) > 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
-                    vals(i) = gen_expr(k)
+                    id = plain_scalar_actual(k, procs(pid)%dty(i))
+                    if (id > 0) then
+                        ! Its value and whether it is defined: an undefined
+                        ! one is an error only where the procedure uses it.
+                        how(i) = 9
+                        target(i) = syms(id)%slot
+                        vals(i) = val_t(syms(id)%slot, syms(id)%ty)
+                    else
+                        vals(i) = gen_expr(k)
+                    end if
                 else if (procs(pid)%dshape(i) /= 0) then
                     if (rank_of(k) == 0) then
                         how(i) = 6
@@ -2730,6 +2739,8 @@ contains
                 pc = emit(OP_AMOVE, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case (6)
                 pc = emit(OP_BIND_AT, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
+            case (9)
+                pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
@@ -2777,6 +2788,23 @@ contains
             w = trim(merge('OUT  ', 'INOUT', procs(pid)%dintent(j) == INTENT_OUT))
         end function intent_word
     end subroutine gen_sub_call
+
+    ! The symbol of actual argument k when it is a plain scalar variable of
+    ! type ty (not a pointer, an OPTIONAL dummy, a coarray, ...) whose slot
+    ! can be copied to an INTENT(IN) dummy with whether it is defined;
+    ! otherwise 0.
+    module integer function plain_scalar_actual(k, ty) result(id)
+        integer, value :: k, ty
+        id = 0
+        if (nodes(k)%kind /= N_NAME) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%slot <= 0 .or. syms(id)%rank /= 0 .or. syms(id)%ty /= ty .or. syms(id)%is_param .or. &
+            syms(id)%proc /= 0 .or. syms(id)%pres /= 0 .or. syms(id)%is_pointer .or. syms(id)%ptr_scalar .or. &
+            syms(id)%alloc_scalar .or. syms(id)%cdeferred .or. syms(id)%dt /= 0 .or. syms(id)%coshape /= 0 .or. &
+            syms(id)%is_class .or. syms(id)%is_any .or. syms(id)%ieee /= 0 .or. syms(id)%enum /= 0 .or. &
+            syms(id)%is_type .or. syms(id)%iface .or. syms(id)%gen /= 0) id = 0
+    end function plain_scalar_actual
 
     ! Variable id may be changed here: not an INTENT(IN) argument, not a
     ! module variable in a pure procedure, not a PROTECTED one outside its module.

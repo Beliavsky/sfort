@@ -748,7 +748,15 @@ contains
                 else if (procs(pid)%drank(i) == 0) then
                     if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
                         call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
-                    vals(i) = gen_expr(k)
+                    t = plain_scalar_actual(k, procs(pid)%dty(i))
+                    if (t > 0) then
+                        ! Its value and whether it is defined: an undefined
+                        ! one is an error only where the function uses it.
+                        how(i) = -5
+                        vals(i) = val_t(syms(t)%slot, syms(t)%ty)
+                    else
+                        vals(i) = gen_expr(k)
+                    end if
                 else if (procs(pid)%dshape(i) /= 0) then
                     ! Sequence association: any array, or an array element to start from.
                     if (rank_of(k) == 0) then
@@ -782,6 +790,9 @@ contains
                 else if (how(i) == -4) then
                     call pass_present(pid, i)
                     pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
+                else if (how(i) == -5) then
+                    call pass_present(pid, i)
+                    pc = emit(OP_MOVX, procs(pid)%xstore(i), vals(i)%slot, bank_of(vals(i)%ty), 0, 0, at_line, at_col)
                 else
                     call pass_present(pid, i)
                     if (procs(pid)%drank(i) == 0) then

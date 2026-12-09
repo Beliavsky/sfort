@@ -2441,7 +2441,20 @@ contains
             n = sec_size()
             call reset_entry(d)
             if (n == 0) then
-                call fail('a pointer to an empty section is not supported yet')
+                ! Associated, with no elements (its extents those of the section).
+                call untrack(sec_arr)
+                call slice(d, sec_arr, 1_i8, 0_i8)
+                ext = sec_shape()
+                r = arrs(d)%rank
+                do dm = 1, r
+                    arrs(d)%lo(dm) = 1
+                    arrs(d)%ext(dm) = ext(dm)
+                    arrs(d)%mult(dm) = 1
+                end do
+                arrs(d)%n = 0
+                arrs(d)%ndef = 0
+                arrs(d)%alloc = .true.
+                return
             end if
             do dm = 1, arrs(sec_arr)%rank
                 if (sec_kind(dm) == 3) call fail('a pointer to a section with a vector subscript is not allowed')
