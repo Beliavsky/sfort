@@ -12,7 +12,7 @@ source ─► lexer ─► parser ─► syntax tree ─► compiler ─► byte
 |---|---|
 | `sf_base` | Kinds, `file:line:col` diagnostics, process exit |
 | `sf_lexer` | Free-form tokens: continuation, comments, strings, dotted operators, kind suffixes |
-| `sf_ast` | Syntax tree: one node array, children by index |
+| `sf_ast` | Syntax tree: one node array, children by index (the array grows while the compiler adds nodes, so procedures take node indices as `integer, value`: a reference to an element such as `nodes(n)%a` would dangle after it grows) |
 | `sf_parser` | Recursive descent over statements and expressions |
 | `sf_compiler` | Symbols and scopes, type checking, constant evaluation, code generation: the types, state and procedure interfaces, with the procedures in submodules `sf_compiler_*` |
 | `sf_bytecode` | Instruction and slot layout |
@@ -1220,7 +1220,10 @@ values by a small scanner that handles separators, null values, repeat counts,
 the host compiler with the item's kind (and, for formatted input, the same
 edit descriptor and BN/BZ mode), so the accepted forms and the errors are
 gfortran's. A null value leaves its item unchanged; an array element is read
-through a copy that keeps its old value and defined flag.
+through a copy that keeps its old value and defined flag. As in gfortran,
+with DECIMAL='POINT' a `;` by itself after the first item is a null value
+(the standard makes it a separator only with DECIMAL='COMMA'), which data
+files written for gfortran use to end a line's values.
 
 ## Files
 

@@ -89,7 +89,7 @@ contains
 
         integer function enumerator(name, eid, ordinal) result(id)
             character(*), intent(in) :: name
-            integer, intent(in) :: eid, ordinal
+            integer, value :: eid, ordinal
             id = add_symbol(name, TY_ENUM0 + eid, new_slot(BANK_INT, name, .true., ival=int(ordinal, i8)), .true.)
         end function enumerator
     end function intrinsic_ieee
@@ -97,7 +97,7 @@ contains
     ! A call of an IEEE_ARITHMETIC procedure, by whatever local name: its
     ! hidden name, '$ieee_...'.
     module subroutine ieee_resolve(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: id
         if ((ieee_scope == 0 .and. cbind_scope == 0) .or. n == 0) return
         if (nodes(n)%kind == N_CALL_STMT) then
@@ -120,7 +120,7 @@ contains
     end subroutine ieee_resolve
 
     module function c_pointer_message(k) result(msg)
-        integer, intent(in) :: k
+        integer, value :: k
         character(:), allocatable :: msg
         msg = upper(trim(CBIND_NAMES(k)))//': C pointers (C_PTR, C_LOC, C_F_POINTER, ...) are not supported yet'
     end function c_pointer_message
@@ -134,14 +134,14 @@ contains
     ! A value of an opaque type (IEEE_CLASS_TYPE, IEEE_ROUND_TYPE) used
     ! where only assignment and == and /= are allowed.
     module subroutine check_opaque(ty, what)
-        integer, intent(in) :: ty
+        integer, value :: ty
         character(*), intent(in) :: what
         if (.not. is_enum(ty)) return
         if (enums(ty - TY_ENUM0)%opaque) call error('a value of '//type_name(ty)//' cannot be '//what)
     end subroutine check_opaque
 
     module recursive function gen_ieee(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         character(:), allocatable :: name, uname
         integer :: actual(3), pc, k, code
@@ -312,7 +312,7 @@ contains
 
         subroutine args2(d1, d2, nreq)
             character(*), intent(in) :: d1, d2
-            integer, intent(in) :: nreq
+            integer, value :: nreq
             character(11) :: dummies(2)
             ! (Not [character(11) :: d1, d2], which gfortran sizes by LEN(d1).)
             dummies(1) = d1
@@ -323,7 +323,7 @@ contains
         end subroutine args2
 
         subroutine require(nreq)
-            integer, intent(in) :: nreq
+            integer, value :: nreq
             integer :: i
             do i = 1, nreq
                 if (actual(i) == 0) call error_at(n, uname//' requires '//int_str(int(nreq, i8))// &
@@ -332,7 +332,7 @@ contains
         end subroutine require
 
         recursive function real_arg(i) result(r)
-            integer, intent(in) :: i
+            integer, value :: i
             type(val_t) :: r
             r = gen_expr(actual(i))
             call locate(n)
@@ -341,7 +341,7 @@ contains
 
         ! The X of an inquiry: only its type matters.
         subroutine real_inquiry(i)
-            integer, intent(in) :: i
+            integer, value :: i
             integer :: t
             t = value_type(actual(i))
             call locate(n)

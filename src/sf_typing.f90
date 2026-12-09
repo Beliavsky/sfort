@@ -157,7 +157,7 @@ contains
 
     ! ------------------------------------------------------------------ driver
     subroutine type_file(root)
-        integer, intent(in) :: root
+        integer, value :: root
         integer :: i, u, j, k, c
         if (allocated(ann)) deallocate (ann)
         if (allocated(unit_ok)) deallocate (unit_ok, whys, unit_why_node)
@@ -253,7 +253,7 @@ contains
         ! Whether module name is defined after unit number i of the file.
         logical function later_module(name, i) result(yes)
             character(*), intent(in) :: name
-            integer, intent(in) :: i
+            integer, value :: i
             integer :: q
             yes = .false.
             do q = i + 1, nkids(root)
@@ -279,7 +279,7 @@ contains
 
     ! ------------------------------------------------------------------ status
     subroutine fail(n, why)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: why
         if (cur_top == 0) return
         if (.not. unit_ok(cur_top)) return
@@ -289,7 +289,7 @@ contains
     end subroutine fail
 
     function unit_why(u) result(s)
-        integer, intent(in) :: u
+        integer, value :: u
         character(:), allocatable :: s
         s = ''
         if (allocated(whys(u)%s)) s = whys(u)%s
@@ -297,7 +297,7 @@ contains
 
     ! ------------------------------------------------------------------ scopes
     integer function new_scope(parent) result(s)
-        integer, intent(in) :: parent
+        integer, value :: parent
         integer, allocatable :: tmp(:)
         if (nscope == size(parent_of)) then
             allocate (tmp(2*nscope))
@@ -315,7 +315,7 @@ contains
     end function new_scope
 
     subroutine grow_scope_arrays(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer, allocatable :: t1(:), t2(:, :), t3(:, :), t4(:)
         integer :: n
         if (.not. allocated(imp_state)) then
@@ -336,7 +336,7 @@ contains
 
     ! Whether implicit typing applies in scope s.
     logical function implicit_on(s) result(yes)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: sc
         yes = typing_implicit
         sc = s
@@ -353,7 +353,7 @@ contains
     ! host, else the default rule.
     function implicit_tinfo(name, s) result(t)
         character(*), intent(in) :: name
-        integer, intent(in) :: s
+        integer, value :: s
         type(tinfo_t) :: t
         integer :: sc, l
         l = iachar(name(1:1)) - iachar('a') + 1
@@ -378,7 +378,7 @@ contains
     ! variable of the unit, of its implicit type, declared in the output.
     integer function add_implicit(name, s, what) result(id)
         character(*), intent(in) :: name
-        integer, intent(in) :: s, what
+        integer, value :: s, what
         integer :: u
         ! (Of the unit: not of a BLOCK inside it.)
         u = s
@@ -393,7 +393,7 @@ contains
     end function add_implicit
 
     subroutine record_implicit(id)
-        integer, intent(in) :: id
+        integer, value :: id
         integer, allocatable :: tmp(:)
         if (.not. allocated(implicit_decl)) allocate (implicit_decl(16))
         if (nimplicit == size(implicit_decl)) then
@@ -408,7 +408,7 @@ contains
     ! A reference to external function id from the current scope: recorded
     ! when implicit typing applies there (see ext_ref_scope).
     subroutine note_external_ref(id)
-        integer, intent(in) :: id
+        integer, value :: id
         integer :: u, k
         if (.not. implicit_on(cur_scope)) return
         u = cur_scope
@@ -427,7 +427,7 @@ contains
     ! Whether the backend gives unit u IMPLICIT NONE: a program, external
     ! procedure or module in which implicit typing applied.
     logical function implicit_none_for(u) result(yes)
-        integer, intent(in) :: u
+        integer, value :: u
         integer :: s
         yes = .false.
         if (u > size(uscope)) return
@@ -439,7 +439,7 @@ contains
 
     ! The declarations of the names unit u typed implicitly.
     subroutine implicit_declarations(u, lines)
-        integer, intent(in) :: u
+        integer, value :: u
         type(why_t), allocatable, intent(out) :: lines(:)
         type(tinfo_t) :: t
         integer :: k, s
@@ -463,7 +463,7 @@ contains
 
     ! The scope of a unit (program, module or procedure), by its node.
     subroutine proc_scope_set(u, s)
-        integer, intent(in) :: u, s
+        integer, value :: u, s
         uscope(u) = s
         scope_node(s) = u
         ! (A program, external procedure or module: implicit typing as the
@@ -472,13 +472,13 @@ contains
     end subroutine proc_scope_set
 
     integer function proc_scope(u)
-        integer, intent(in) :: u
+        integer, value :: u
         proc_scope = uscope(u)
     end function proc_scope
 
     integer function add_sym(name, scope, what) result(id)
         character(*), intent(in) :: name
-        integer, intent(in) :: scope, what
+        integer, value :: scope, what
         type(tsym_t), allocatable :: tmp(:)
         if (nsym == size(syms)) then
             allocate (tmp(2*nsym))
@@ -505,7 +505,7 @@ contains
     ! Name in scope s only.
     integer function find_in(name, s) result(id)
         character(*), intent(in) :: name
-        integer, intent(in) :: s
+        integer, value :: s
         do id = nsym, 1, -1
             if (syms(id)%scope == s) then
                 if (syms(id)%name == name) return
@@ -517,7 +517,7 @@ contains
     ! Name in scope s or its hosts.
     integer function lookup(name, s) result(id)
         character(*), intent(in) :: name
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: sc
         sc = s
         do while (sc > 0)
@@ -530,7 +530,7 @@ contains
 
     ! ------------------------------------------------------------------ units
     subroutine setup_module(m)
-        integer, intent(in) :: m
+        integer, value :: m
         integer :: s, id, j, f
         cur_top = m
         s = new_scope(1)
@@ -555,7 +555,7 @@ contains
     ! The scope of procedure f inside scope host: its declarations, and its
     ! symbol in host with its result type.
     recursive subroutine setup_procedure(f, host)
-        integer, intent(in) :: f, host
+        integer, value :: f, host
         integer :: s, id, r
         character(:), allocatable :: rname
         s = new_scope(host)
@@ -595,7 +595,7 @@ contains
     end subroutine setup_procedure
 
     recursive subroutine setup_internals(u, s)
-        integer, intent(in) :: u, s
+        integer, value :: u, s
         integer :: j, c, k
         do j = 1, nkids(u)
             c = kid(u, j)
@@ -609,7 +609,7 @@ contains
 
     ! The type of a function from its prefix (INTEGER FUNCTION f, ...).
     recursive subroutine prefix_type(f, s, t)
-        integer, intent(in) :: f, s
+        integer, value :: f, s
         type(tinfo_t), intent(out) :: t
         integer :: d
         d = nodes(f)%d
@@ -634,7 +634,7 @@ contains
 
     ! An intrinsic base type with kind expression kexpr (0 for the default).
     recursive subroutine base_type(base, kexpr, s, at, t)
-        integer, intent(in) :: base, kexpr, s, at
+        integer, value :: base, kexpr, s, at
         type(tinfo_t), intent(inout) :: t
         integer(i8) :: k
         logical :: ok
@@ -662,7 +662,7 @@ contains
 
     ! The specification statements of unit u, into scope s.
     recursive subroutine declare_spec(u, s)
-        integer, intent(in) :: u, s
+        integer, value :: u, s
         integer :: j, st
         do j = 1, nkids(u)
             st = kid(u, j)
@@ -700,7 +700,7 @@ contains
 
     ! IMPLICIT NONE, or IMPLICIT type (letters), in scope s.
     subroutine implicit_stmt(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: j, r, l
         type(tinfo_t) :: t
         if (iand(int(nodes(st)%ival), IMPLICIT_MAP) == 0) then
@@ -727,7 +727,7 @@ contains
     ! A generic interface of module procedures (named, an operator or
     ! assignment); interface bodies are not translated yet.
     subroutine declare_interface(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: j, id
         if (nodes(st)%op == 1 .or. len(nodes(st)%name) == 0) then
             call fail(st, 'interface bodies are not translated yet')
@@ -749,7 +749,7 @@ contains
     end subroutine declare_interface
 
     subroutine use_module(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: m, ms, i, k, id, n
         character(:), allocatable :: mname
         mname = nodes(st)%name
@@ -799,7 +799,7 @@ contains
         end do
     contains
         function module_name_of(k) result(nm)
-            integer, intent(in) :: k
+            integer, value :: k
             character(:), allocatable :: nm
             nm = nodes(k)%name
             if (nodes(k)%a /= 0) nm = nodes(nodes(k)%a)%name
@@ -808,7 +808,7 @@ contains
 
     ! The constants of ISO_FORTRAN_ENV that kinds and units use.
     subroutine intrinsic_module_env(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         character(23), parameter :: names(23) = [character(23) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
                                                  'real64', 'real128', 'input_unit', 'output_unit', 'error_unit', &
                                                  'iostat_end', 'iostat_eor', 'character_storage_size', &
@@ -854,7 +854,7 @@ contains
 
     ! N_DECL st: its entities into scope s.
     recursive subroutine declare(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: j, e, id, r, what
         type(tinfo_t) :: t
         integer(i8) :: v
@@ -971,7 +971,7 @@ contains
     ! TYPEOF(x) or CLASSOF(x) declaration st, x USE-associated: given x's type
     ! (st's base, kind and type name), or left with a failure.
     subroutine typeof_used(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: id, tid, k, d0
         integer(i8) :: v
         logical :: ok
@@ -1049,7 +1049,7 @@ contains
     ! An enumeration type (F2023): a type of its own, with its enumerators as
     ! named constants of it (ordinals 1, 2, ...).
     subroutine declare_enum(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: id, j, e
         if (s /= uscope_of_unit(s)) then
             call fail(st, 'an enumeration type in a BLOCK is not translated yet')
@@ -1070,7 +1070,7 @@ contains
 
     ! Whether scope s is that of a unit (not of a BLOCK or DO CONCURRENT).
     integer function uscope_of_unit(s) result(r)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: u
         r = -1
         do u = 1, size(uscope)
@@ -1095,7 +1095,7 @@ contains
     ! values, whose components are declared with the parameters as named
     ! constants (in a scope of their own, tpscope). 0 when it cannot be.
     recursive integer function instance(g, st, s) result(id)
-        integer, intent(in) :: g, st, s
+        integer, value :: g, st, s
         integer :: n, pl, j, k, a, npos, ps, cs, c, d, i
         integer(i8), allocatable :: vals(:)
         logical, allocatable :: given(:)
@@ -1203,7 +1203,7 @@ contains
 
     ! The N_DECL declaring type parameter name in TYPE definition n, or 0.
     integer function param_decl(n, name) result(d)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: name
         integer :: j, k
         do j = 1, nkids(n)
@@ -1220,7 +1220,7 @@ contains
     ! EXTERNAL procedures: functions when typed, otherwise of unknown kind
     ! (callable, and passable as arguments).
     recursive subroutine declare_external(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: j, id
         type(tinfo_t) :: t
         if (nodes(st)%op /= BASE_IMPLICIT .and. nodes(st)%op /= 0) then
@@ -1243,7 +1243,7 @@ contains
     end subroutine declare_external
 
     recursive subroutine declare_type(st, s)
-        integer, intent(in) :: st, s
+        integer, value :: st, s
         integer :: id, cs, j, c, p, k, n, j2, k2, id2
         type(tinfo_t) :: tb
         id = add_sym(nodes(st)%name, s, W_TYPE)
@@ -1315,7 +1315,7 @@ contains
 
     ! ------------------------------------------------------------------ bodies
     recursive subroutine type_unit_body(u, top)
-        integer, intent(in) :: u, top
+        integer, value :: u, top
         integer :: j, c, k, save_scope
         logical :: started
         cur_top = top
@@ -1349,7 +1349,7 @@ contains
         cur_scope = save_scope
     contains
         logical function spec_stmt(st)
-            integer, intent(in) :: st
+            integer, value :: st
             select case (nodes(st)%kind)
             case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST)
                 spec_stmt = .true.
@@ -1362,7 +1362,7 @@ contains
         ! array: f becomes a function of its type, and the dummies are
         ! variables of the unit (declared in the output if typed implicitly).
         logical function stmt_function(st) result(yes)
-            integer, intent(in) :: st
+            integer, value :: st
             integer :: t, q, id, d
             type(tinfo_t) :: tv
             yes = .false.
@@ -1390,7 +1390,7 @@ contains
     end subroutine type_unit_body
 
     recursive subroutine type_internal(f, top)
-        integer, intent(in) :: f, top
+        integer, value :: f, top
         integer :: saved(64), n0, i
         ! (An internal procedure has labels of its own.)
         n0 = min(nlabels, 64)
@@ -1404,7 +1404,7 @@ contains
     end subroutine type_internal
 
     recursive subroutine type_stmt(st)
-        integer, intent(in) :: st
+        integer, value :: st
         integer :: j, k, arm, id
         type(tinfo_t) :: ta
         type(tinfo_t) :: t
@@ -1592,7 +1592,7 @@ contains
 
     ! BLOCK: a scope of its own.
     recursive subroutine type_construct_block(st)
-        integer, intent(in) :: st
+        integer, value :: st
         integer :: s, saved
         saved = cur_scope
         s = new_scope(cur_scope)
@@ -1606,7 +1606,7 @@ contains
     ! construct (of the header's kind, or else of the variable of that name
     ! outside).
     recursive subroutine type_concurrent(st)
-        integer, intent(in) :: st
+        integer, value :: st
         integer :: s, saved, h, j, sp, id, outer
         integer(i8) :: k
         logical :: ok
@@ -1646,7 +1646,7 @@ contains
     end subroutine type_concurrent
 
     recursive subroutine check_enum_case(v)
-        integer, intent(in) :: v
+        integer, value :: v
         if (nodes(v)%kind == N_RANGE) then
             if (nodes(v)%a /= 0) call check_enum_case(nodes(v)%a)
             if (nodes(v)%b /= 0) call check_enum_case(nodes(v)%b)
@@ -1661,7 +1661,7 @@ contains
     ! moved). Only for a scalar target the constructor does not refer to,
     ! and a type that extends none.
     subroutine constructor_moves(st)
-        integer, intent(in) :: st
+        integer, value :: st
         integer :: c, ty, j, k, npos, comp, v, i
         character(:), allocatable :: tname
         logical :: any_moved
@@ -1716,7 +1716,7 @@ contains
         end do
     contains
         integer function nth_component(cs, n) result(id)
-            integer, intent(in) :: cs, n
+            integer, value :: cs, n
             integer :: q, m
             m = 0
             id = 0
@@ -1732,7 +1732,7 @@ contains
     end subroutine constructor_moves
 
     function base_name(e) result(nm)
-        integer, intent(in) :: e
+        integer, value :: e
         character(:), allocatable :: nm
         integer :: x
         x = e
@@ -1743,7 +1743,7 @@ contains
     end function base_name
 
     recursive logical function refers_to(e, nm) result(yes)
-        integer, intent(in) :: e
+        integer, value :: e
         character(*), intent(in) :: nm
         integer :: j
         yes = .false.
@@ -1769,7 +1769,7 @@ contains
     ! item meets one, whatever the sizes of arrays) and each item is a
     ! scalar, a whole array or an implied DO of scalars.
     subroutine check_at_format(st)
-        integer, intent(in) :: st
+        integer, value :: st
         type(format_t) :: fmt
         character(:), allocatable :: msg
         integer :: at, j, nat
@@ -1819,7 +1819,7 @@ contains
         ann(st)%at_lower = .true.
     contains
         recursive logical function at_item_ok(x, top) result(ok)
-            integer, intent(in) :: x
+            integer, value :: x
             logical, intent(in) :: top
             integer :: q
             ok = .true.
@@ -1848,7 +1848,7 @@ contains
 
     ! Whether format node f names a namelist group (NML=g, or g).
     logical function is_namelist_ref(f) result(yes)
-        integer, intent(in) :: f
+        integer, value :: f
         integer :: id
         yes = .false.
         if (nodes(f)%kind /= N_NAME) return
@@ -1862,7 +1862,7 @@ contains
 
     ! BOZ constant x (F2023) takes type t, if INTEGER or REAL.
     recursive subroutine mark_boz(x, t)
-        integer, intent(in) :: x
+        integer, value :: x
         type(tinfo_t), intent(in) :: t
         integer :: j
         if (x == 0) return
@@ -1883,7 +1883,7 @@ contains
     ! A conditional argument with .NIL. leaves its argument out: a positional
     ! one followed by other positional arguments would need their keywords.
     subroutine check_nil_arg(st, j)
-        integer, intent(in) :: st, j
+        integer, value :: st, j
         integer :: a, q, x
         logical :: nil
         a = kid(st, j)
@@ -1902,7 +1902,7 @@ contains
     end subroutine check_nil_arg
 
     recursive subroutine type_block(b)
-        integer, intent(in) :: b
+        integer, value :: b
         integer :: j
         do j = 1, nkids(b)
             call type_stmt(kid(b, j))
@@ -1910,7 +1910,7 @@ contains
     end subroutine type_block
 
     recursive subroutine type_shape(sh)
-        integer, intent(in) :: sh
+        integer, value :: sh
         integer :: j, k
         type(tinfo_t) :: t
         do j = 1, nkids(sh)
@@ -1925,7 +1925,7 @@ contains
     end subroutine type_shape
 
     subroutine note_label(st)
-        integer, intent(in) :: st
+        integer, value :: st
         integer :: i
         integer, allocatable :: tmp(:)
         do i = 1, nlabels
@@ -1944,7 +1944,7 @@ contains
     end subroutine note_label
 
     function construct_name(kind) result(s)
-        integer, intent(in) :: kind
+        integer, value :: kind
         character(:), allocatable :: s
         select case (kind)
         case (N_BLOCK); s = 'BLOCK'
@@ -1977,7 +1977,7 @@ contains
 
     ! ------------------------------------------------------------------ expressions
     recursive function type_expr(e) result(t)
-        integer, intent(in) :: e
+        integer, value :: e
         type(tinfo_t) :: t
         type(tinfo_t) :: ta, tb
         integer :: id, j, u
@@ -2147,7 +2147,7 @@ contains
 
     recursive integer function literal_kind(text, default, e) result(k)
         character(*), intent(in) :: text
-        integer, intent(in) :: default, e
+        integer, value :: default, e
         integer :: u, id, ios
         k = default
         u = index(text, '_')
@@ -2182,7 +2182,7 @@ contains
     end function promote
 
     recursive function type_component(e) result(t)
-        integer, intent(in) :: e
+        integer, value :: e
         type(tinfo_t) :: t
         type(tinfo_t) :: tp, ts
         integer :: id, c, j, r
@@ -2242,7 +2242,7 @@ contains
     ! each N_MULTI gets the number of subscripts it stands for (ann%pval),
     ! which the emitter writes out; a variable or an array constructor.
     subroutine count_multi(e, rank)
-        integer, intent(in) :: e, rank
+        integer, value :: e, rank
         integer :: j, k, nother, nmulti, x
         integer, allocatable :: sz(:)
         allocate (sz(nkids(e)))
@@ -2282,7 +2282,7 @@ contains
     contains
         ! -1 unknown, -2 not translatable, -3 absent.
         integer function part_size(p) result(n)
-            integer, intent(in) :: p
+            integer, value :: p
             integer :: q
             n = -3
             if (p == 0) return
@@ -2299,7 +2299,7 @@ contains
 
     ! name(args): an array element or section, a substring, a function call.
     recursive function type_call(e) result(t)
-        integer, intent(in) :: e
+        integer, value :: e
         type(tinfo_t) :: t
         type(tinfo_t) :: ta
         integer :: id, j, r
@@ -2388,7 +2388,7 @@ contains
     ! The result of reference e to generic g: that of the specific procedure
     ! its arguments (already typed) select.
     recursive function generic_call(g, e) result(t)
-        integer, intent(in) :: g, e
+        integer, value :: g, e
         type(tinfo_t) :: t
         integer :: p
         type(tinfo_t) :: at(nkids(e))
@@ -2416,7 +2416,7 @@ contains
     ! An operator applied to a structure, or a defined operator: the result
     ! of the specific procedure of its OPERATOR interface that matches.
     recursive function generic_operator(e, ta, tb, nopnd) result(t)
-        integer, intent(in) :: e, nopnd
+        integer, value :: e, nopnd
         type(tinfo_t), intent(in) :: ta, tb
         type(tinfo_t) :: t
         type(tinfo_t) :: at(nopnd)
@@ -2451,7 +2451,7 @@ contains
     ! The spellings of an operator in OPERATOR(...): its symbol, and the
     ! other form of a relational one.
     subroutine operator_names(op, unary, name, sym, alt)
-        integer, intent(in) :: op
+        integer, value :: op
         logical, intent(in) :: unary
         character(*), intent(in) :: name
         character(:), allocatable, intent(out) :: sym, alt
@@ -2482,7 +2482,7 @@ contains
     ! The specific procedure of generic g that actual arguments of types at
     ! (with keywords kw, '' for positional ones) select, or 0.
     recursive integer function pick_specific(g, at, kw) result(p)
-        integer, intent(in) :: g
+        integer, value :: g
         type(tinfo_t), intent(in) :: at(:)
         character(*), intent(in) :: kw(:)
         integer :: j, q, blk
@@ -2501,7 +2501,7 @@ contains
 
     ! Whether procedure q accepts actual arguments of types at.
     logical function matches(q, at, kw) result(yes)
-        integer, intent(in) :: q
+        integer, value :: q
         type(tinfo_t), intent(in) :: at(:)
         character(*), intent(in) :: kw(:)
         integer :: args, j, d, k, ds
@@ -2539,7 +2539,7 @@ contains
     ! The argument of intrinsic call e at position pos or with keyword kw (0
     ! when absent).
     integer function arg(e, pos, kw) result(a)
-        integer, intent(in) :: e, pos
+        integer, value :: e, pos
         character(*), intent(in) :: kw
         integer :: j, npos
         a = 0
@@ -2561,7 +2561,7 @@ contains
     end function arg
 
     recursive function type_intrinsic(e) result(t)
-        integer, intent(in) :: e
+        integer, value :: e
         type(tinfo_t) :: t
         type(tinfo_t) :: t1, t2, tk
         integer :: j, maxr, a1, a2, kexpr, dm
@@ -2786,7 +2786,7 @@ contains
             t%kind = int(k)
         end subroutine kind_arg
         integer function reduced(r, dimarg)
-            integer, intent(in) :: r, dimarg
+            integer, value :: r, dimarg
             reduced = 0
             if (dimarg /= 0) reduced = max(r - 1, 0)
         end function reduced
@@ -2812,7 +2812,7 @@ contains
     end function first_keyword
 
     function ann_of(n) result(t)
-        integer, intent(in) :: n
+        integer, value :: n
         type(tinfo_t) :: t
         t = ann(n)
         if (.not. allocated(t%dt)) t%dt = ''
@@ -2821,7 +2821,7 @@ contains
     ! ------------------------------------------------------------------ constants
     ! The value of INTEGER constant expression e in scope s, as kinds need.
     recursive subroutine const_int(e, s, v, ok)
-        integer, intent(in) :: e, s
+        integer, value :: e, s
         integer(i8), intent(out) :: v
         logical, intent(out) :: ok
         integer :: id, ios, a
@@ -2903,14 +2903,14 @@ contains
     end subroutine const_int
 
     integer function plain(k)
-        integer, intent(in) :: k
+        integer, value :: k
         plain = k
         if (nodes(k)%kind == N_KWARG) plain = nodes(k)%a
     end function plain
 
     ! SELECTED_REAL_KIND(p, r), as gfortran's kinds 4, 8, 10 and 16.
     recursive subroutine real_kind(e, s, v, ok)
-        integer, intent(in) :: e, s
+        integer, value :: e, s
         integer(i8), intent(out) :: v
         logical, intent(out) :: ok
         integer(i8) :: p, r

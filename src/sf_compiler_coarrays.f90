@@ -13,7 +13,7 @@ contains
     ! Declaration s: the coshapes of its coarrays, for symbols that exist
     ! (dummy arguments) or that add_symbol makes next.
     module subroutine note_coshapes(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, e, id
         integer, allocatable :: itmp(:)
         type(name_t), allocatable :: ntmp(:)
@@ -51,7 +51,7 @@ contains
     ! objects (an ALLOCATE's give the coarray its coshape), and a coarray
     ! inquiry becomes its value.
     module recursive subroutine caf_rewrite(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: j
         if (nodes(n)%a > 0) nodes(n)%a = stripped(nodes(n)%a)
         if (nodes(n)%b > 0) nodes(n)%b = stripped(nodes(n)%b)
@@ -63,7 +63,7 @@ contains
         if (nodes(n)%kind == N_CALL) call caf_inquiry(n)
     contains
         recursive integer function stripped(x) result(r)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: id, sh, q, k, rg
             r = x
             if (x > size(nodes)) return
@@ -99,7 +99,7 @@ contains
     ! Cosubscripts of x (of coarray id), all constants: the image they name
     ! must be 1, the one image.
     subroutine caf_check_image(x, id)
-        integer, intent(in) :: x, id
+        integer, value :: x, id
         integer(i8) :: lo(15), hi(15), img, mult
         integer :: q, k, nco, rk
         call caf_cobounds(id, x, lo, hi, rk)
@@ -124,7 +124,7 @@ contains
     ! The cobounds of coarray id (lo, hi; the last upper one, "*", is its
     ! lower one on one image) and its corank.
     subroutine caf_cobounds(id, at, lo, hi, rk)
-        integer, intent(in) :: id, at
+        integer, value :: id, at
         integer(i8), intent(out) :: lo(15), hi(15)
         integer, intent(out) :: rk
         integer :: sh, q, r
@@ -152,7 +152,7 @@ contains
     ! FAILED_IMAGES, STOPPED_IMAGES and IMAGE_STATUS on one image: node n
     ! becomes their value.
     subroutine caf_inquiry(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: co, dm, id, r, k, q, sub
         integer(i8) :: lo(15), hi(15), vals(15)
         integer :: rk
@@ -232,7 +232,7 @@ contains
     contains
         ! Argument number i, or by keyword kw, of n.
         integer function arg(i, kw) result(a)
-            integer, intent(in) :: i
+            integer, value :: i
             character(*), intent(in) :: kw
             integer :: j, npos
             a = 0
@@ -248,7 +248,7 @@ contains
         end function arg
 
         integer function dim_value(d, rk) result(v)
-            integer, intent(in) :: d, rk
+            integer, value :: d, rk
             if (.not. is_const_scalar(d)) call error_at(d, 'DIM must be a constant here (sfort runs one image)')
             v = int(const_int(d))
             call locate(n)
@@ -299,7 +299,7 @@ contains
     ! becomes 0 (and the images of SYNC IMAGES, if constant, must be 1).
     ! LOCK, UNLOCK and EVENT statements are not supported yet.
     module subroutine gen_caf_stmt(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: j, k, list, z
         call locate(s)
         select case (nodes(s)%kind)
@@ -360,7 +360,7 @@ contains
         end function spec
 
         integer function lit(v) result(x)
-            integer, intent(in) :: v
+            integer, value :: v
             x = new_node(N_INT, nodes(s)%line, nodes(s)%col)
             nodes(x)%name = int_str(int(v, i8))
         end function lit
@@ -372,7 +372,7 @@ contains
         end function logic
 
         integer function binary(op, a, b) result(x)
-            integer, intent(in) :: op, a, b
+            integer, value :: op, a, b
             x = new_node(N_BINARY, nodes(s)%line, nodes(s)%col)
             nodes(x)%op = op
             nodes(x)%a = a
@@ -381,7 +381,7 @@ contains
 
         ! The jump over the code that follows when condition c is false.
         integer function jump_unless(c) result(j)
-            integer, intent(in) :: c
+            integer, value :: c
             type(val_t) :: v
             v = gen_expr(c)
             call locate(s)
@@ -466,7 +466,7 @@ contains
         end subroutine gen_event
 
         recursive subroutine check_images(x)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             if (nodes(x)%kind == N_ARRAY_CONS) then
                 do q = 1, nkids(x)

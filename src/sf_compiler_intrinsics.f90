@@ -8,7 +8,7 @@ contains
     ! ------------------------------------------------------------ arrays: intrinsics
     ! Array intrinsics whose result is a scalar.
     module recursive function gen_array_intrinsic_scalar(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         integer :: actual(6), pc, id, first, h, hdt
         type(val_t) :: bi, one, x, y
@@ -89,7 +89,7 @@ contains
         end select
     contains
         subroutine check_dim_one(dnode)
-            integer, intent(in) :: dnode
+            integer, value :: dnode
             integer(i8) :: dv
             dv = const_int(dnode)
             call locate(n)
@@ -104,7 +104,7 @@ contains
     ! length), its elements not copied, so that undefined elements are not
     ! read; 0 when arg is not such a section.
     module recursive integer function section_shape(arg) result(t)
-        integer, intent(in) :: arg
+        integer, value :: arg
         integer :: id, pc
         type(subs_t) :: ss
         t = 0
@@ -141,7 +141,7 @@ contains
     ! (SIZE, SHAPE, the bounds): assigned to a hidden array of structures,
     ! whose name is returned (other nodes as they are).
     module recursive integer function struct_value(n) result(r)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: dt
         character(:), allocatable :: hn
         r = n
@@ -157,7 +157,7 @@ contains
 
     module recursive function array_inquiry(name, arg, dnode) result(v)
         character(*), intent(in) :: name
-        integer, intent(in) :: arg, dnode
+        integer, value :: arg, dnode
         type(val_t) :: v, dv, av
         integer :: id, a, pc, ds, dm, r
         integer(i8) :: value, lo, ext
@@ -218,7 +218,7 @@ contains
     ! of a whole array expression, as an element loop with an accumulator.
     module recursive function gen_reduction(name, src, mask) result(acc)
         character(*), intent(in) :: name
-        integer, intent(in) :: src, mask
+        integer, value :: src, mask
         type(val_t) :: acc
         integer :: lid, base, init, jskip, j, pc, first, saved_loop, saved_idx
         type(loop_t) :: lp
@@ -318,7 +318,7 @@ contains
     ! Starting value of MAXVAL (lowest) or MINVAL (highest), which is also the
     ! result for an empty array, as in gfortran.
     module function extreme(ty, lowest) result(v)
-        integer, intent(in) :: ty
+        integer, value :: ty
         logical, intent(in) :: lowest
         type(val_t) :: v
         select case (ty)
@@ -334,7 +334,7 @@ contains
     ! MAXLOC (which = 1), MINLOC (2) or FINDLOC (3) with DIM= of an array of
     ! rank 2 or more: OP_LOC_DIM, an array of rank one less.
     module recursive function loc_along_dim(which, src, dim, mask, value, back) result(av)
-        integer, intent(in) :: which, src, dim, mask, value, back
+        integer, value :: which, src, dim, mask, value, back
         type(val_t) :: av
         type(val_t) :: x, dv, mv, vv, bv
         integer :: t, pc, marr, mscal, bk
@@ -385,7 +385,7 @@ contains
 
     module recursive subroutine gen_location(name, src, mask, bi, first, value, back_node)
         character(*), intent(in) :: name
-        integer, intent(in) :: src, mask
+        integer, value :: src, mask
         type(val_t), intent(out) :: bi
         integer, intent(out) :: first
         integer, intent(in), optional :: value, back_node
@@ -495,7 +495,7 @@ contains
     end subroutine gen_location
 
     module recursive function gen_dot_product(a, b) result(acc)
-        integer, intent(in) :: a, b
+        integer, value :: a, b
         type(val_t) :: acc
         integer :: lid, base, init, j1, j2, pc, saved_loop, saved_idx
         type(loop_t) :: lp
@@ -551,7 +551,7 @@ contains
     end function gen_dot_product
 
     module function identity(ty, v) result(c)
-        integer, intent(in) :: ty, v
+        integer, value :: ty, v
         type(val_t) :: c
         if (is_int(ty)) then
             c = constant_int(int(v, i8), ty)
@@ -563,7 +563,7 @@ contains
     ! MERGE(a, fill, mask) for array a (already evaluated) and constant fill.
     module recursive function masked_values(a, mask, fill) result(r)
         type(val_t), intent(in) :: a, fill
-        integer, intent(in) :: mask
+        integer, value :: mask
         type(val_t) :: r
         integer :: e, na, nf, ida, idf
         nhidden = nhidden + 1
@@ -586,7 +586,7 @@ contains
     ! PACK: the elements of array where mask is true, then (with vector) the
     ! rest of vector.
     module recursive function gen_pack(n, src, mask, vector) result(av)
-        integer, intent(in) :: n, src, mask, vector
+        integer, value :: n, src, mask, vector
         type(val_t) :: av
         integer :: lid, base, t, pc, j, saved_loop, saved_idx
         type(loop_t) :: lp
@@ -634,7 +634,7 @@ contains
     ! UNPACK: an array of the shape of mask, taking the next element of
     ! vector where mask is true and the element of field elsewhere.
     module recursive function gen_unpack(n, vector, mask, field) result(av)
-        integer, intent(in) :: n, vector, mask, field
+        integer, value :: n, vector, mask, field
         type(val_t) :: av
         integer :: lid, base, t, pc, jf, jend, saved_loop, saved_idx, kslot, kidx, i
         type(loop_t) :: lp
@@ -692,7 +692,7 @@ contains
 
     ! SPREAD of a scalar: a rank-1 array of ncopies copies.
     module recursive function spread_scalar(n, source, dimn, ncopies) result(av)
-        integer, intent(in) :: n, source, dimn, ncopies
+        integer, value :: n, source, dimn, ncopies
         type(val_t) :: av
         integer :: t, pc, test, body, next
         type(val_t) :: v, nc, one, trips, cnt
@@ -721,7 +721,7 @@ contains
 
     ! Array intrinsics whose result is an array.
     module recursive function gen_array_intrinsic_array(n) result(av)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: av
         integer :: actual(6), pc, a, t, which, rt, first, ct, id, sarr, barr
         type(val_t) :: src, dv, bi, x, y, shp, padv, ordv
@@ -984,7 +984,7 @@ contains
         ! A constant expression: a literal, a named constant, or a sign
         ! and one of those.
         recursive logical function const_arg(x) result(yes)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: cid
             yes = .false.
             select case (nodes(x)%kind)
@@ -1038,7 +1038,7 @@ contains
 
     ! ------------------------------------------------------------ intrinsic functions
     module recursive function gen_call(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         character(:), allocatable :: name
         integer :: nargs, i, a, kind_node, pc, op, f, k, t, id, sel, spec_arg, spec_result, boz_k
@@ -1866,7 +1866,7 @@ contains
         ! name(x, kind=8)
         integer function call_node(nm, x) result(c)
             character(*), intent(in) :: nm
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: kw, c8
             c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
             nodes(c)%name = nm
@@ -1885,13 +1885,13 @@ contains
 
 
         subroutine want_args(count)
-            integer, intent(in) :: count
+            integer, value :: count
             if (nargs /= count) call error(upper(name)//' requires '//int_str(int(count, i8))//' argument'// &
                                            trim(merge('s', ' ', count /= 1)))
         end subroutine want_args
 
         recursive function numeric_arg(i) result(r)
-            integer, intent(in) :: i
+            integer, value :: i
             type(val_t) :: r
             r = gen_expr(args(i))
             call locate(n)
@@ -1901,7 +1901,7 @@ contains
 
         ! A numeric argument, or a BOZ literal constant as a REAL of kind kk.
         recursive function boz_or_numeric(i, kk) result(r)
-            integer, intent(in) :: i, kk
+            integer, value :: i, kk
             type(val_t) :: r
             if (nodes(args(i))%kind == N_BOZ) then
                 r = constant_real(boz_real(args(i), kk), real_type(kk))
@@ -1911,7 +1911,7 @@ contains
         end function boz_or_numeric
 
         recursive function complex_arg(i) result(r)
-            integer, intent(in) :: i
+            integer, value :: i
             type(val_t) :: r
             r = gen_expr(args(i))
             call locate(n)
@@ -1920,7 +1920,7 @@ contains
         end function complex_arg
 
         recursive function real_arg(i) result(r)
-            integer, intent(in) :: i
+            integer, value :: i
             type(val_t) :: r
             r = gen_expr(args(i))
             call locate(n)
@@ -1978,7 +1978,7 @@ contains
         end subroutine generic_of
 
         recursive function int_arg(i) result(r)
-            integer, intent(in) :: i
+            integer, value :: i
             type(val_t) :: r
             if (nodes(args(i))%kind == N_BOZ .and. boz_k > 0) then
                 r = constant_int(boz_int(args(i), boz_k), int_type(boz_k))
@@ -1991,7 +1991,7 @@ contains
         end function int_arg
 
         recursive function real_pair(code, fold) result(r)
-            integer, intent(in) :: code
+            integer, value :: code
             logical, intent(in), optional :: fold
             type(val_t) :: r, p, q
             integer :: ipc, c
@@ -2018,7 +2018,7 @@ contains
         end function folds
 
         recursive logical function constant_expr(x) result(yes)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: id
             yes = .false.
             select case (nodes(x)%kind)
@@ -2046,7 +2046,7 @@ contains
         end function supported_kind
 
         integer(i8) function int_arg_const(i)
-            integer, intent(in) :: i
+            integer, value :: i
             int_arg_const = const_int(args(i))
             call locate(n)
         end function int_arg_const
@@ -2093,7 +2093,7 @@ contains
 
     ! MERGE(tsource, fsource, mask): both values are evaluated, then one is chosen.
     module recursive function gen_merge(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         integer :: actual(3), pc, j
         type(val_t) :: x, y, m
@@ -2126,7 +2126,7 @@ contains
     end function is_char_intrinsic
 
     module recursive function gen_char_intrinsic(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         character(len=9) :: d(4)
         integer :: actual(4), nd, f, pc, i, back
@@ -2251,7 +2251,7 @@ contains
     ! components in order, each at a multiple of its alignment, the whole
     ! padded to a multiple of the largest alignment.
     module recursive function gen_storage_size(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         integer :: a, kn, i, k, ty, dt, ln, mul, eight, rt
         integer(i8) :: bytes, align
@@ -2311,7 +2311,7 @@ contains
     ! Size and alignment in bytes of an object of type ty (a CHARACTER of
     ! length clen).
     module subroutine scalar_layout(ty, clen, bytes, align)
-        integer, intent(in) :: ty, clen
+        integer, value :: ty, clen
         integer(i8), intent(out) :: bytes, align
         select case (ty)
         case (TY_I4, TY_R4, TY_L); bytes = 4; align = 4
@@ -2331,7 +2331,7 @@ contains
     end subroutine scalar_layout
 
     module recursive subroutine type_layout(dt, bytes, align)
-        integer, intent(in) :: dt
+        integer, value :: dt
         integer(i8), intent(out) :: bytes, align
         integer :: c, m
         integer(i8) :: cb, ca, cnt
@@ -2369,7 +2369,7 @@ contains
     end subroutine type_layout
 
     module recursive integer function value_type(a) result(t)
-        integer, intent(in) :: a
+        integer, value :: a
         integer :: saved
         logical :: saved_mode
         type(val_t) :: v
@@ -2379,14 +2379,30 @@ contains
         end if
         saved = prog%nc
         saved_mode = const_mode
+        ! (A variable may be the argument of an inquiry in a constant
+        ! expression, kind(x): only its type is used.)
+        if (inquired_variable(a)) const_mode = .false.
         v = gen_array(a, TY_NONE)
         call truncate_code(saved)
         const_mode = saved_mode
         t = v%ty
     end function value_type
 
+    ! Whether n is a variable or a part of one (not a function reference).
+    logical function inquired_variable(n) result(yes)
+        integer, value :: n
+        integer :: id
+        yes = .false.
+        select case (nodes(n)%kind)
+        case (N_NAME, N_CALL, N_COMPONENT, N_SUBSTR)
+            id = lookup(base_name(n))
+            if (id == 0) return
+            yes = syms(id)%proc == 0 .and. .not. syms(id)%is_type
+        end select
+    end function inquired_variable
+
     module integer function arg_type(a) result(t)
-        integer, intent(in) :: a
+        integer, value :: a
         integer :: saved, id
         logical :: saved_mode
         type(val_t) :: v
@@ -2397,6 +2413,7 @@ contains
         end if
         saved = prog%nc
         saved_mode = const_mode
+        if (inquired_variable(a)) const_mode = .false.
         v = gen_expr(a)
         call truncate_code(saved)
         const_mode = saved_mode
@@ -2405,7 +2422,7 @@ contains
 
     module recursive function inquiry(name, t) result(v)
         character(*), intent(in) :: name
-        integer, intent(in) :: t
+        integer, value :: t
         type(val_t) :: v
         if (name == 'kind') then
             if (t == TY_STR) then
@@ -2473,7 +2490,7 @@ contains
     ! name(i) for enumeration type eid: the enumerator with ordinal i,
     ! checked when the program runs (or when it is compiled, if constant).
     module recursive function gen_enum_ctor(n, eid) result(v)
-        integer, intent(in) :: n, eid
+        integer, value :: n, eid
         type(val_t) :: v
         type(val_t) :: x
         integer :: a, pc
@@ -2498,7 +2515,7 @@ contains
     ! enumerator. At the last (first) one the result is A and STAT is 1, or,
     ! without STAT, the program stops with an error; STAT is 0 otherwise.
     module recursive function gen_enum_step(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         type(val_t) :: x
         integer :: i, a, stat, k, pc, hid, hn, slot, t
@@ -2559,7 +2576,7 @@ contains
     ! run time; they differ from the dense ones only for an assumed-shape
     ! dummy whose actual argument was a section.
     module recursive function gen_is_contiguous(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         type(subs_t) :: ss
         integer :: a, id, pc, dm, sub, first_partial
@@ -2645,7 +2662,7 @@ contains
     contains
         ! lo:hi with constant bounds that are equal.
         logical function single_element(r) result(yes)
-            integer, intent(in) :: r
+            integer, value :: r
             yes = .false.
             if (nodes(r)%a == 0 .or. nodes(r)%b == 0) return
             if (.not. (const_tree(nodes(r)%a) .and. const_tree(nodes(r)%b))) return
@@ -2655,7 +2672,7 @@ contains
 
         ! An INTEGER expression of literals and named constants.
         recursive logical function const_tree(e) result(yes)
-            integer, intent(in) :: e
+            integer, value :: e
             select case (nodes(e)%kind)
             case (N_BINARY)
                 yes = const_tree(nodes(e)%a) .and. const_tree(nodes(e)%b)
@@ -2669,7 +2686,7 @@ contains
     ! The value of BOZ literal constant n as an INTEGER of kind k: its low 8*k
     ! bits, as a two's complement number.
     module integer(i8) function boz_int(n, k) result(value)
-        integer, intent(in) :: n, k
+        integer, value :: n, k
         value = boz_bits(n)
         if (k == 4) then
             value = iand(value, int(z'FFFFFFFF', i8))
@@ -2679,7 +2696,7 @@ contains
 
     ! The value of BOZ literal constant n as a REAL of kind k: its low 8*k bits.
     module real(dp) function boz_real(n, k) result(value)
-        integer, intent(in) :: n, k
+        integer, value :: n, k
         integer(i8) :: bits
         bits = boz_bits(n)
         if (k == 4) then
@@ -2692,7 +2709,7 @@ contains
     ! The order of BOZ literal constants a and b as unsigned numbers of 128 bits
     ! (gfortran's largest INTEGER kind): -1, 0 or 1.
     module integer function boz_compare(a, b) result(c)
-        integer, intent(in) :: a, b
+        integer, value :: a, b
         character(:), allocatable :: x, y
         x = boz_binary(a)
         y = boz_binary(b)
@@ -2708,7 +2725,7 @@ contains
     ! The bits of BOZ literal constant n as a string of 0s and 1s, at most 128
     ! of them, without leading zeros.
     function boz_binary(n) result(bits)
-        integer, intent(in) :: n
+        integer, value :: n
         character(:), allocatable :: bits, text
         integer :: i, d, width, b
         text = nodes(n)%name
@@ -2735,7 +2752,7 @@ contains
 
     ! The low 64 bits of BOZ literal constant n.
     integer(i8) function boz_bits(n) result(value)
-        integer, intent(in) :: n
+        integer, value :: n
         character(:), allocatable :: text
         integer :: i, width
         text = nodes(n)%name

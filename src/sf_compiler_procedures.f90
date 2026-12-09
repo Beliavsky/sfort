@@ -6,7 +6,7 @@ submodule (sf_compiler) sf_compiler_procedures
 contains
 
     module recursive subroutine compile_function(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat
         logical :: in_spec
         f = procs(pid)%node
@@ -309,7 +309,7 @@ contains
         ! How INTENT(OUT) array dummy i becomes undefined: box numbers are
         ! released (the components unallocated), other arrays undefined.
         integer function out_op(i) result(op)
-            integer, intent(in) :: i
+            integer, value :: i
             op = OP_AUNDEF
             if (box_dummy(pid, i)) op = OP_BOX_CLEAR
         end function out_op
@@ -327,7 +327,7 @@ contains
         end function contig_dummy
 
         subroutine value_array_copy(i)
-            integer, intent(in) :: i
+            integer, value :: i
             integer :: d, arr, lid, hid, t, v, jf
             d = procs(pid)%dstore(i)
             arr = new_array(procs(pid)%dname(i)%s, procs(pid)%drank(i))
@@ -357,7 +357,7 @@ contains
     end subroutine compile_function
 
     module recursive subroutine emit_rebound(arr, shape)
-        integer, intent(in) :: arr, shape
+        integer, value :: arr, shape
         integer :: dm, spec, pc, star
         type(val_t) :: lo, hi
         star = 0
@@ -382,7 +382,7 @@ contains
         pc = emit(OP_REBOUND, arr, 0, 0, 0, star, at_line, at_col)
     contains
         recursive function bound_expr(e) result(v)
-            integer, intent(in) :: e
+            integer, value :: e
             type(val_t) :: v
             v = gen_expr(e)
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
@@ -392,7 +392,7 @@ contains
     ! Symbols for a derived-type result and its leaves, which become undefined
     ! (or take their default values) on entry.
     module subroutine declare_result_leaves(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer :: dt, m, id, st, pc
         type(leaf_t) :: lf
         character(:), allocatable :: full
@@ -459,7 +459,7 @@ contains
     ! An explicit-shape array result is allocated on entry, after the
     ! declarations, since its bounds may use the arguments.
     module subroutine allocate_result(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer :: pc, al, k, i
         type(val_t) :: lv
         if (procs(pid)%rlen_node /= 0) then
@@ -489,7 +489,7 @@ contains
 
     ! Allocate the local array arr on entry, with bounds evaluated then.
     module subroutine allocate_automatic(arr, shape, name)
-        integer, intent(in) :: arr, shape
+        integer, value :: arr, shape
         character(*), intent(in) :: name
         integer :: dm, spec, pc
         type(val_t) :: lo, hi
@@ -512,7 +512,7 @@ contains
         pc = emit(OP_ALLOC, 0, arr, 0, 0, 0, at_line, at_col)
     contains
         function bound_expr(e) result(v)
-            integer, intent(in) :: e
+            integer, value :: e
             type(val_t) :: v
             v = gen_expr(e)
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
@@ -560,7 +560,7 @@ contains
     ! arguments and result separate from what callers use. On entry the frame
     ! of an active call is saved and the arguments are moved in.
     module subroutine open_frame(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer :: fid, i, st, pc, a, m
         fid = new_frame()
         procs(pid)%frame = fid
@@ -629,7 +629,7 @@ contains
     ! Before returning from a recursive procedure: move the result and the
     ! arguments back to the callers' storage, then restore the saved frame.
     module subroutine frame_epilogue(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer :: i, m, pc
         if (.not. procs(pid)%is_sub) then
             if (procs(pid)%rty == TY_DT) then
@@ -660,7 +660,7 @@ contains
     end subroutine frame_epilogue
 
     module subroutine close_frame(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer :: fid
         fid = procs(pid)%frame
         prog%frames(fid)%ihi = prog%ni
@@ -674,7 +674,7 @@ contains
     ! Rank of a reference to function pid: an elemental function has the rank
     ! of its array arguments.
     module recursive integer function user_call_rank(n, pid) result(r)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         integer :: i, k
         if (.not. procs(pid)%elemental) then
             r = procs(pid)%rrank
@@ -690,7 +690,7 @@ contains
 
     ! Call of function pid at node n.
     module recursive function gen_user_call(n, pid) result(v)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         type(val_t) :: v
         integer :: nd, i, k, pc, t, mark
         integer, allocatable :: actual(:), how(:), idx_of(:)
@@ -837,7 +837,7 @@ contains
     ! An array element k = a(i, j) passed to an explicit-shape or assumed-size
     ! dummy: the array, with the element's 0-based index in slot idx.
     module recursive integer function element_start(k, idx) result(arr)
-        integer, intent(in) :: k
+        integer, value :: k
         integer, intent(out) :: idx
         integer :: id
         call locate(k)
@@ -852,7 +852,7 @@ contains
 
     ! Whether actual argument k is a variable that a call may define.
     module logical function definable_actual(k) result(yes)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: id
         yes = .false.
         if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) return
@@ -872,7 +872,7 @@ contains
     ! variable (or component) of the same type and rank. Its descriptor is
     ! moved to the dummy for the call and back afterwards.
     module integer function alloc_actual(k, pid, i, what) result(arr)
-        integer, intent(in) :: k, pid, i
+        integer, value :: k, pid, i
         character(*), intent(in) :: what
         integer :: id
         call locate(k)
@@ -915,7 +915,7 @@ contains
     ! The CALL of pid for call node n (actual: the expanded actual arguments):
     ! through a dispatch table for a type-bound call on a polymorphic object.
     module recursive subroutine emit_call(n, pid, actual)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         integer, intent(in) :: actual(:)
         integer :: pc, d, t, h
         type(val_t) :: tid
@@ -1042,7 +1042,7 @@ contains
     ! Code that calls override pid with the arguments set for base (the
     ! same interface): the arguments are moved in, and the results out.
     module integer function stub(base, pid) result(entry)
-        integer, intent(in) :: base, pid
+        integer, value :: base, pid
         integer :: i, pc, m
         integer, allocatable :: tmp(:, :)
         do i = 1, nstubs
@@ -1105,7 +1105,7 @@ contains
     ! An absent OPTIONAL argument: its presence flag is false and the dummy
     ! is undefined (a scalar) or unallocated (an array).
     module subroutine pass_absent(pid, i)
-        integer, intent(in) :: pid, i
+        integer, value :: pid, i
         integer :: pc
         type(val_t) :: f
         f = logical_const(.false.)
@@ -1118,7 +1118,7 @@ contains
     end subroutine pass_absent
 
     module subroutine pass_present(pid, i)
-        integer, intent(in) :: pid, i
+        integer, value :: pid, i
         integer :: pc
         type(val_t) :: t
         if (.not. procs(pid)%dopt(i)) return
@@ -1129,7 +1129,7 @@ contains
     ! Actual k is an OPTIONAL dummy of the current procedure, passed on to
     ! OPTIONAL INTENT(IN) dummy i of pid, so its absence is passed on too.
     module logical function passes_optional(k, pid, i) result(yes)
-        integer, intent(in) :: k, pid, i
+        integer, value :: k, pid, i
         integer :: id
         yes = .false.
         if (nodes(k)%kind /= N_NAME) return
@@ -1144,7 +1144,7 @@ contains
     end function passes_optional
 
     module integer function passed_store(k) result(st)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: id
         id = lookup(nodes(k)%name)
         st = syms(id)%slot
@@ -1152,7 +1152,7 @@ contains
     end function passed_store
 
     module subroutine pass_optional(pid, i, k)
-        integer, intent(in) :: pid, i, k
+        integer, value :: pid, i, k
         integer :: id, pc, jf, jend
         id = lookup(nodes(k)%name)
         pc = emit(OP_MOVL, procs(pid)%xpres(i), syms(id)%pres, 0, 0, 0, at_line, at_col)
@@ -1170,7 +1170,7 @@ contains
     end subroutine pass_optional
 
     module subroutine grow_pending(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer, allocatable :: tmp(:)
         allocate (tmp(2*size(procs(pid)%pending)))
         tmp(1:procs(pid)%npending) = procs(pid)%pending(1:procs(pid)%npending)
@@ -1178,7 +1178,7 @@ contains
     end subroutine grow_pending
 
     module subroutine add_edge(from, to)
-        integer, intent(in) :: from, to
+        integer, value :: from, to
         integer, allocatable :: tmp(:, :)
         if (from == 0) return
         if (nedges == size(edges, 2)) then
@@ -1193,7 +1193,7 @@ contains
     ! Drop code after instruction saved (code compiled only for its type or
     ! value), forgetting calls in it that wait for an entry address.
     module subroutine truncate_code(saved)
-        integer, intent(in) :: saved
+        integer, value :: saved
         integer :: pid, i, n
         prog%nc = saved
         do pid = 1, nprocs
@@ -1229,13 +1229,13 @@ contains
     end subroutine check_recursion
 
     module function kind_word(pid) result(w)
-        integer, intent(in) :: pid
+        integer, value :: pid
         character(:), allocatable :: w
         w = trim(merge('subroutine', 'function  ', procs(pid)%is_sub))
     end function kind_word
 
     module recursive logical function reaches(from, target, seen) result(r)
-        integer, intent(in) :: from, target
+        integer, value :: from, target
         logical, intent(inout) :: seen(:)
         integer :: e
         r = from == target

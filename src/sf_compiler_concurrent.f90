@@ -30,7 +30,7 @@ contains
     ! INTEGER kind, or else that of the variable of the same name in the
     ! enclosing scope (cur_scope), which must be a scalar INTEGER.
     module integer function concurrent_index_type(h, sp, what) result(ty)
-        integer, intent(in) :: h, sp
+        integer, value :: h, sp
         character(*), intent(in) :: what
         integer :: id, k
         call locate(sp)
@@ -62,7 +62,7 @@ contains
     end function concurrent_index_type
 
     module recursive subroutine gen_do_concurrent(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: saved, sc, h, loc, i, j, k, sp, id, it, nspec, top, d, v, arm, blk, nloc
         integer, allocatable :: types(:), outer(:), bound(:, :)
         character(:), allocatable :: name
@@ -209,7 +209,7 @@ contains
     contains
 
         logical function has_alloc_components(dt) result(yes)
-            integer, intent(in) :: dt
+            integer, value :: dt
             integer :: m
             yes = .false.
             do m = 1, dtypes(dt)%nleaf
@@ -220,7 +220,7 @@ contains
         end function has_alloc_components
 
         subroutine check_reduce(it, id)
-            integer, intent(in) :: it, id
+            integer, value :: it, id
             integer :: ty
             character(:), allocatable :: want
             ty = syms(id)%ty
@@ -241,7 +241,7 @@ contains
 
         ! A hidden variable of type ty holding the value of bound expression e.
         integer function hidden_bound(e, ty) result(id)
-            integer, intent(in) :: e, ty
+            integer, value :: e, ty
             integer :: asg, t
             t = arg_type(e)
             call locate(e)
@@ -258,14 +258,14 @@ contains
         end function hidden_bound
 
         integer function name_node(id, at) result(n)
-            integer, intent(in) :: id, at
+            integer, value :: id, at
             n = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
             nodes(n)%name = syms(id)%name
         end function name_node
 
         integer function assignment(target, source, at) result(a)
             character(*), intent(in) :: target, source
-            integer, intent(in) :: at
+            integer, value :: at
             a = new_node(N_ASSIGN, nodes(at)%line, nodes(at)%col)
             nodes(a)%a = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
             nodes(nodes(a)%a)%name = target
@@ -276,7 +276,7 @@ contains
     end subroutine gen_do_concurrent
 
     logical function is_variable(id)
-        integer, intent(in) :: id
+        integer, value :: id
         is_variable = syms(id)%proc == 0 .and. .not. syms(id)%is_param .and. .not. syms(id)%is_type .and. &
                       syms(id)%enum == 0 .and. syms(id)%gen == 0 .and. syms(id)%ieee == 0 .and. &
                       syms(id)%ty /= TY_NONE
@@ -285,7 +285,7 @@ contains
     ! The declaration of LOCAL variable it, like the outer variable id: of
     ! its type, and of the bounds and length the outer one has.
     integer function local_decl(it, id) result(dn)
-        integer, intent(in) :: it, id
+        integer, value :: it, id
         integer :: ty, e, shp, r, rg, l, c, clen, arr
         l = nodes(it)%line
         c = nodes(it)%col
@@ -364,7 +364,7 @@ contains
     end function local_decl
 
     integer function dc_int(k, l, c) result(n)
-        integer, intent(in) :: k, l, c
+        integer, value :: k, l, c
         n = new_node(N_INT, l, c)
         nodes(n)%name = int_str(int(k, i8))
         nodes(n)%ival = k
@@ -372,7 +372,7 @@ contains
 
     integer function dc_name(nm, l, c) result(n)
         character(*), intent(in) :: nm
-        integer, intent(in) :: l, c
+        integer, value :: l, c
         n = new_node(N_NAME, l, c)
         nodes(n)%name = nm
     end function dc_name
@@ -380,7 +380,7 @@ contains
     ! LBOUND or UBOUND (fn) of array alias in dimension dim.
     integer function dc_bound(fn, alias, dim, l, c) result(n)
         character(*), intent(in) :: fn, alias
-        integer, intent(in) :: dim, l, c
+        integer, value :: dim, l, c
         n = new_node(N_CALL, l, c)
         nodes(n)%name = fn
         call add_kid(n, dc_name(alias, l, c))
@@ -390,7 +390,7 @@ contains
     ! An INTEGER constant, which may be negative.
     integer function dc_const(v, l, c) result(n)
         integer(i8), intent(in) :: v
-        integer, intent(in) :: l, c
+        integer, value :: l, c
         n = new_node(N_INT, l, c)
         nodes(n)%name = int_str(abs(v))
         nodes(n)%ival = abs(v)
@@ -405,7 +405,7 @@ contains
 
     ! Branches out of the construct, RETURN and STOP are not allowed.
     subroutine check_body(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: q
         if (allocated(dc_labels)) deallocate (dc_labels)
         if (allocated(inner)) deallocate (inner)
@@ -422,7 +422,7 @@ contains
     end subroutine check_body
 
     recursive subroutine collect_labels(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: m
         integer, allocatable :: tmp(:)
         if (n <= 0) return
@@ -441,7 +441,7 @@ contains
     end subroutine collect_labels
 
     recursive subroutine walk(n, loops)
-        integer, intent(in) :: n, loops
+        integer, value :: n, loops
         integer :: m, inner_loops
         character(len=64), allocatable :: tmp(:)
         logical :: pushed
@@ -500,7 +500,7 @@ contains
     end subroutine walk
 
     subroutine check_label(lbl)
-        integer, intent(in) :: lbl
+        integer, value :: lbl
         if (.not. any(dc_labels(1:nl) == lbl)) &
             call error('GO TO cannot branch out of a DO CONCURRENT construct (to label '// &
                        int_str(int(lbl, i8))//')')
@@ -510,7 +510,7 @@ contains
     ! except the indices and the variables of the construct's own BLOCKs,
     ! DO CONCURRENT headers and implied DOs.
     subroutine check_default_none(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: q
         if (allocated(dc_own)) deallocate (dc_own)
         allocate (dc_own(16))
@@ -539,7 +539,7 @@ contains
     end subroutine add_own
 
     recursive subroutine walk_names(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: m, mark, e, idn
         if (n <= 0) return
         mark = no

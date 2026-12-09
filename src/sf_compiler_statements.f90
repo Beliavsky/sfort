@@ -10,7 +10,7 @@ contains
     ! elsewhere, as by USE): declaration d gets x's type from its symbol, a
     ! CHARACTER one the length LEN(x) (or deferred, if x's is).
     module subroutine typeof_from_symbol(d)
-        integer, intent(in) :: d
+        integer, value :: d
         integer :: id, ty, k
         character(:), allocatable :: x
         logical :: classof
@@ -73,7 +73,7 @@ contains
     end subroutine typeof_from_symbol
 
     module subroutine declare(s)
-        integer, intent(in) :: s
+        integer, value :: s
         logical :: keep
         integer :: base, k, ty, i, e, id, slot, shape, pc, enum_ty
         logical :: is_param, is_alloc
@@ -281,7 +281,7 @@ contains
     ! constant length is evaluated now; in a procedure a length that depends
     ! on the arguments is computed on entry (decl_len_node).
     module subroutine char_length(s, is_param, is_alloc)
-        integer, intent(in) :: s
+        integer, value :: s
         logical, intent(in) :: is_param, is_alloc
         integer(i8) :: n
         decl_clen = 1
@@ -312,7 +312,7 @@ contains
     ! On entry to a procedure, CHARACTER slot gets the length given by
     ! expression len_node, as blanks (still undefined).
     module subroutine init_length(slot, len_node)
-        integer, intent(in) :: slot, len_node
+        integer, value :: slot, len_node
         integer :: pc
         type(val_t) :: v
         v = gen_expr(len_node)
@@ -326,7 +326,7 @@ contains
     ! SELECTED_REAL_KIND or SELECTED_INT_KIND gives when no kind fits.
     module function kind_message(what, k) result(msg)
         character(*), intent(in) :: what
-        integer, intent(in) :: k
+        integer, value :: k
         character(:), allocatable :: msg, has
         has = '; sfort has '//what//' kinds 4 and 8'
         if (k < 0) then
@@ -360,7 +360,7 @@ contains
 
     module function fit_text(s, n) result(r)
         character(*), intent(in) :: s
-        integer, intent(in) :: n
+        integer, value :: n
         character(:), allocatable :: r
         if (n >= len(s)) then
             r = s//repeat(' ', n - len(s))
@@ -375,7 +375,7 @@ contains
     ! the VM reads every variable from its storage, and how an array is
     ! stored is not visible except through pointers to sections.
     module subroutine check_volatile_contiguous(attrs, shape, nm, dummy, pure_unit)
-        integer, intent(in) :: attrs, shape
+        integer, value :: attrs, shape
         character(*), intent(in) :: nm
         logical, intent(in) :: dummy, pure_unit
         logical :: ok
@@ -394,7 +394,7 @@ contains
 
     module subroutine set_protected(name, attrs)
         character(*), intent(in) :: name
-        integer, intent(in) :: attrs
+        integer, value :: attrs
         integer :: id, m, dt, lid
         if (iand(attrs, DECL_PROTECTED) == 0) return
         if (.not. in_module) call error('the PROTECTED attribute is only allowed in a module')
@@ -413,7 +413,7 @@ contains
     ! A SAVE variable (bank, slot; or 0, array) of the recursive procedure being
     ! compiled: its frame keeps it when an activation returns.
     module subroutine frame_keep(bank, at)
-        integer, intent(in) :: bank, at
+        integer, value :: bank, at
         integer :: f
         f = procs(cur_proc)%frame
         if (f == 0) return
@@ -425,7 +425,7 @@ contains
     ! A PUBLIC or PRIVATE attribute, valid only in a module.
     module subroutine set_access(name, attrs)
         character(*), intent(in) :: name
-        integer, intent(in) :: attrs
+        integer, value :: attrs
         integer :: id
         if (iand(attrs, DECL_PUBLIC + DECL_PRIVATE) == 0) return
         if (.not. in_module) call error('PUBLIC and PRIVATE attributes are only allowed in a module')
@@ -434,7 +434,7 @@ contains
     end subroutine set_access
 
     module subroutine declare_array(e, name, ty, shape, is_param, is_alloc)
-        integer, intent(in) :: e, ty, shape
+        integer, value :: e, ty, shape
         character(*), intent(in) :: name
         logical, intent(in) :: is_param, is_alloc
         integer :: r, dm, spec, ndeferred, nimplied, arr, id, pc
@@ -510,14 +510,14 @@ contains
     end subroutine declare_array
 
     module subroutine emit_afree(arr)
-        integer, intent(in) :: arr
+        integer, value :: arr
         integer :: pc
         pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
     end subroutine emit_afree
 
     ! Evaluate the initializer of an array at compile time and keep its values.
     module subroutine init_array(arr, ty, r, rhs, name, implied)
-        integer, intent(in) :: arr, ty, r, rhs
+        integer, value :: arr, ty, r, rhs
         character(*), intent(in) :: name
         logical, intent(in) :: implied
         integer :: saved, pc, saved_loop, saved_idx
@@ -562,7 +562,7 @@ contains
     ! Compile expression n converted to type ty, run it, and return a new
     ! defined slot holding the result. The generated code is discarded.
     module recursive integer function const_value(n, ty, name) result(slot)
-        integer, intent(in) :: n, ty
+        integer, value :: n, ty
         character(*), intent(in) :: name
         integer :: saved, pc, saved_loop
         logical :: saved_mode
@@ -600,7 +600,7 @@ contains
     end function const_value
 
     module recursive integer(i8) function const_int(n) result(value)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: saved, pc, saved_loop
         logical :: saved_mode
         type(val_t) :: v
@@ -622,7 +622,7 @@ contains
 
     module function constant_int(value, ty) result(v)
         integer(i8), intent(in) :: value
-        integer, intent(in) :: ty
+        integer, value :: ty
         type(val_t) :: v
         v%ty = ty
         v%slot = new_slot(BANK_INT, '', .true., ival=value)
@@ -630,7 +630,7 @@ contains
 
     module function constant_real(value, ty) result(v)
         real(dp), intent(in) :: value
-        integer, intent(in) :: ty
+        integer, value :: ty
         type(val_t) :: v
         v%ty = ty
         if (is_complex(ty)) then
@@ -643,7 +643,7 @@ contains
     ! ------------------------------------------------------------ statements
     ! A statement; afterwards the function results it made are finalized.
     module recursive subroutine gen_stmt(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: mark
         mark = npend_fin
         user_assign = nodes(s)%kind == N_ASSIGN .and. nfinals_total > 0
@@ -653,7 +653,7 @@ contains
     end subroutine gen_stmt
 
     module recursive subroutine gen_stmt1(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: id, wmark
         call locate(s)
         if (nodes(s)%label /= 0) call define_label(s)
@@ -797,7 +797,7 @@ contains
     end subroutine gen_stmt1
 
     module recursive subroutine gen_block(parent)
-        integer, intent(in) :: parent
+        integer, value :: parent
         integer :: i
         if (blk_depth == size(blk_stack)) call error('blocks are nested too deeply')
         blk_count = blk_count + 1
@@ -820,7 +820,7 @@ contains
     ! alternatives must have the same type and kind (CHARACTER lengths may
     ! differ: the result has the chosen one's).
     module recursive function gen_conditional(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         type(val_t) :: c, x
         integer :: i, pc, jf, nend, sdt
@@ -854,7 +854,7 @@ contains
     contains
         subroutine take(val, at)
             type(val_t), intent(in) :: val
-            integer, intent(in) :: at
+            integer, value :: at
             if (first) then
                 v = temp(val%ty)
                 first = .false.
@@ -870,7 +870,7 @@ contains
     ! An array-valued conditional expression: the chosen alternative assigned
     ! to a hidden ALLOCATABLE array (the alternatives may differ in shape).
     module recursive function gen_conditional_array(n) result(av)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: av
         type(val_t) :: c
         integer :: i, pc, jf, nend, r, ty, arr, id
@@ -911,7 +911,7 @@ contains
         av = val_t(arr, ty)
     contains
         recursive subroutine take(x)
-            integer, intent(in) :: x
+            integer, value :: x
             if (rank_of(x) /= r) call error_at(x, 'the alternatives of a conditional expression must have the '// &
                                                'same rank')
             if (value_type(x) /= ty) call error_at(x, 'the alternatives of a conditional expression must have '// &
@@ -926,7 +926,7 @@ contains
     ! defined) and .NIL. leaves its argument out. (Other conditional
     ! arguments are values.)
     module recursive logical function lower_conditional_call(s) result(done)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: j, k, arg, ifn, arm, i, nk
         done = .false.
         do j = 1, nkids(s)
@@ -953,7 +953,7 @@ contains
         end do
     contains
         logical function needs_calls(c) result(yes)
-            integer, intent(in) :: c
+            integer, value :: c
             integer :: q, x
             logical :: all_vars
             yes = .false.
@@ -973,7 +973,7 @@ contains
         ! A copy of the call with argument j given by v (.NIL.: left out; a
         ! positional argument after it then needs its keyword).
         integer function call_with(j0, v) result(c)
-            integer, intent(in) :: j0, v
+            integer, value :: j0, v
             integer :: q, a, pid, npos, id, kw
             logical :: drop
             c = new_node(N_CALL_STMT, nodes(s)%line, nodes(s)%col)
@@ -1020,7 +1020,7 @@ contains
     ! is passed as it is (a section, copied); a scalar in a temporary array
     ! of rank 0.
     module recursive function assumed_rank_actual(k) result(v)
-        integer, intent(in) :: k
+        integer, value :: k
         type(val_t) :: v
         type(val_t) :: sv, zero
         integer :: t, pc
@@ -1040,7 +1040,7 @@ contains
     end function assumed_rank_actual
 
     module logical function is_assumed_rank_name(k) result(yes)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: id
         yes = .false.
         if (nodes(k)%kind /= N_NAME) return
@@ -1055,14 +1055,14 @@ contains
     ! dummy: checked at the call), or the selector of SELECT RANK, in whose
     ! blocks its name (if not given another) has a known rank.
     module subroutine check_assumed_rank_uses(f)
-        integer, intent(in) :: f
+        integer, value :: f
         integer :: j
         do j = 1, nkids(f)
             call walk(kid(f, j), 0, '')
         end do
     contains
         recursive subroutine walk(n, parent, shadow)
-            integer, intent(in) :: n, parent
+            integer, value :: n, parent
             character(*), intent(in) :: shadow
             integer :: j, g
             if (n == 0) return
@@ -1110,7 +1110,7 @@ contains
         end subroutine walk
 
         recursive subroutine walk_kids(g, shadow)
-            integer, intent(in) :: g
+            integer, value :: g
             character(*), intent(in) :: shadow
             integer :: j
             do j = 1, nkids(g)
@@ -1127,7 +1127,7 @@ contains
         end function assumed_rank_sym
 
         logical function allowed(p) result(yes)
-            integer, intent(in) :: p
+            integer, value :: p
             integer :: id
             yes = .false.
             if (p == 0) return
@@ -1156,7 +1156,7 @@ contains
     ! arguments, which sfort does not pass to assumed-rank dummies: it never
     ! matches.
     module recursive subroutine gen_select_rank(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: sel, xid, i, g, n, pc, jskip, nend, ends(MAX_RANK + 3), dflt
         logical :: seen(0:MAX_RANK), star
         type(val_t) :: r, c, cv
@@ -1210,7 +1210,7 @@ contains
     contains
         ! The block of guard g, with the name an of rank rk (-1: assumed).
         recursive subroutine rank_block(g, rk)
-            integer, intent(in) :: g, rk
+            integer, value :: g, rk
             integer :: saved, arr, id, x
             x = syms(xid)%arr
             saved = cur_scope
@@ -1235,7 +1235,7 @@ contains
     end subroutine gen_select_rank
 
     module recursive subroutine gen_select_type(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt, k2
         integer :: ends(512), nend, jumps(512), njump
         integer, allocatable :: order(:)
@@ -1387,7 +1387,7 @@ contains
     contains
         ! The type of guard gg (a wrapper type for an intrinsic type).
         integer function guard_type(gg) result(gty)
-            integer, intent(in) :: gg
+            integer, value :: gg
             integer :: bt, ity
             if (nodes(gg)%name(1:1) /= '$') then
                 gty = find_type(nodes(gg)%name)
@@ -1413,7 +1413,7 @@ contains
         ! scalar pointer to the wrapper object's component.
         subroutine intrinsic_guard_name(name, w, hsym)
             character(*), intent(in) :: name
-            integer, intent(in) :: w, hsym
+            integer, value :: w, hsym
             integer :: arr, id2, col, ipc
             type(val_t) :: one, idx
             arr = new_array(name, 1)
@@ -1434,7 +1434,7 @@ contains
 
         subroutine guard_name(name, t, is_poly, hsym)
             character(*), intent(in) :: name
-            integer, intent(in) :: t, hsym
+            integer, value :: t, hsym
             logical, intent(in) :: is_poly
             integer :: id2
             id2 = add_symbol(name, TY_DT, syms(hsym)%slot, .false.)
@@ -1451,7 +1451,7 @@ contains
     ! A POINTER entity: an array entry with no storage of its own until it is
     ! associated (a scalar pointer is an array of one element).
     module subroutine declare_pointer(e, name, ty, shape, clen, attrs)
-        integer, intent(in) :: e, ty, shape, clen, attrs
+        integer, value :: e, ty, shape, clen, attrs
         character(*), intent(in) :: name
         integer :: r, dm, spec, arr, id, pc
         r = 0
@@ -1481,7 +1481,7 @@ contains
     end subroutine declare_pointer
 
     module subroutine check_pure_pointer(t)
-        integer, intent(in) :: t
+        integer, value :: t
         integer :: id
         id = pointer_of(t)
         if (id > 0) call check_not_intent_in(id)
@@ -1490,7 +1490,7 @@ contains
     ! t => v: v is null(), a pointer, or a variable (or element, contiguous
     ! section or component) with the TARGET attribute.
     module recursive subroutine gen_ptr_assign(t, v)
-        integer, intent(in) :: t, v
+        integer, value :: t, v
         integer :: id, vid, pc, idx, r, hd, hdt
         type(subs_t) :: ss
         call locate(t)
@@ -1601,7 +1601,7 @@ contains
         ! or lower and upper bounds for each dimension, remapping the
         ! elements of a contiguous target of any rank.
         recursive subroutine ptr_with_bounds(id)
-            integer, intent(in) :: id
+            integer, value :: id
             integer :: q, sub, pn, nr, nlo, tid
             type(val_t) :: lo, hi, sz, one, dq
             type(subs_t) :: ts
@@ -1692,7 +1692,7 @@ contains
     end subroutine gen_ptr_assign
 
     module logical function is_dummy_symbol(id)
-        integer, intent(in) :: id
+        integer, value :: id
         integer :: i
         is_dummy_symbol = .false.
         if (cur_proc == 0) return
@@ -1702,7 +1702,7 @@ contains
     end function is_dummy_symbol
 
     module recursive subroutine gen_nullify(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, id, pc, h, hdt, z
         do i = 1, nkids(s)
             call locate(kid(s, i))
@@ -1734,7 +1734,7 @@ contains
 
     ! ASSOCIATED(pointer [, target]).
     module recursive function gen_associated(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         integer :: p, t, id, tid, pc, idx, h, hdt, ht, tdt
         type(val_t) :: x, y, z, c

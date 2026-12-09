@@ -53,7 +53,7 @@ contains
     ! Match the arguments of call n to the dummy names, by position or keyword.
     ! actual(i) is the expression node for dummies(i), or 0.
     module subroutine match_args(n, dummies, actual, user, constructor)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: dummies(:)
         integer, intent(out) :: actual(:)
         logical, intent(in), optional :: user, constructor
@@ -96,7 +96,7 @@ contains
 
     ! Arguments of an array intrinsic, in the order of its dummy arguments.
     module recursive subroutine array_args(n, actual)
-        integer, intent(in) :: n
+        integer, value :: n
         integer, intent(out) :: actual(6)
         character(len=8) :: d(6)
         integer :: nd, nreq, i
@@ -160,7 +160,7 @@ contains
     ! ------------------------------------------------------------ arrays: rank
     ! Rank of expression n, known at compile time; 0 for a scalar.
     module recursive integer function rank_of(n) result(r)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: id, i, k, rk
         r = 0
         if (n == 0) return
@@ -223,7 +223,7 @@ contains
     end function rank_of
 
     module integer function conform_rank(r1, r2, n) result(r)
-        integer, intent(in) :: r1, r2, n
+        integer, value :: r1, r2, n
         if (r1 > 0 .and. r2 > 0 .and. r1 /= r2) &
             call error_at(n, 'the operands are arrays of rank '//int_str(int(r1, i8))//' and '// &
                           int_str(int(r2, i8))//', which do not conform')
@@ -231,7 +231,7 @@ contains
     end function conform_rank
 
     module recursive integer function intrinsic_rank(n) result(r)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: actual(6), i, k, ra, rb
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -293,7 +293,7 @@ contains
     ! Number of elements of the SHAPE argument of RESHAPE, which must be
     ! known at compile time because it gives the rank of the result.
     module recursive integer function static_size(n) result(r)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: i, id, actual(6)
         r = -1
         select case (nodes(n)%kind)
@@ -324,7 +324,7 @@ contains
     ! An array-valued expression that is evaluated whole rather than element
     ! by element: a variable, section, constructor or transformational call.
     module logical function is_leaf(n)
-        integer, intent(in) :: n
+        integer, value :: n
         select case (nodes(n)%kind)
         case (N_NAME, N_ARRAY_CONS, N_COND)
             is_leaf = .true.
@@ -343,7 +343,7 @@ contains
 
     ! ------------------------------------------------------------ arrays: element loops
     module subroutine push_leaf(a)
-        integer, intent(in) :: a
+        integer, value :: a
         integer, allocatable :: tmp(:)
         if (nleaves == size(leaves)) then
             allocate (tmp(2*size(leaves)))
@@ -355,7 +355,7 @@ contains
     end subroutine push_leaf
 
     module subroutine record_prep(n, lid, what, v)
-        integer, intent(in) :: n, lid, what
+        integer, value :: n, lid, what
         type(val_t), intent(in) :: v
         call grow_prep()
         prep_loop(n) = lid
@@ -367,7 +367,7 @@ contains
     ! Evaluate, before element loop lid, everything in expression n that is
     ! not computed element by element.
     module recursive subroutine prepare(n, lid)
-        integer, intent(in) :: n, lid
+        integer, value :: n, lid
         type(val_t) :: v
         integer :: i, k
         logical :: user
@@ -448,7 +448,7 @@ contains
 
     ! Check at run time that the leaves above base all have one shape.
     module subroutine emit_conforms(base)
-        integer, intent(in) :: base
+        integer, value :: base
         integer :: i, pc
         do i = base + 2, nleaves
             if (leaves(i) /= leaves(base + 1)) &
@@ -457,13 +457,13 @@ contains
     end subroutine emit_conforms
 
     module integer function new_temp_array(rank, ty) result(t)
-        integer, intent(in) :: rank, ty
+        integer, value :: rank, ty
         t = new_array('', rank)
         if (ty /= TY_NONE) call set_array_type(t, ty)
     end function new_temp_array
 
     module subroutine set_array_type(t, ty)
-        integer, intent(in) :: t, ty
+        integer, value :: t, ty
         prog%arrays(t)%bank = bank_of(ty)
         prog%arrays(t)%kind = kind_of(ty)
     end subroutine set_array_type
@@ -471,7 +471,7 @@ contains
     ! Start a loop over the elements of array src. Nodes prepared for loop lid
     ! become visible to gen_expr; cur_idx is the 0-based element index.
     module subroutine loop_open(src, lid, lp)
-        integer, intent(in) :: src, lid
+        integer, value :: src, lid
         type(loop_t), intent(out) :: lp
         lp%idx = new_slot(BANK_INT, '', .false.)
         lp%cnt = new_slot(BANK_INT, '', .false.)
@@ -493,7 +493,7 @@ contains
     end subroutine loop_close
 
     module integer function mov_op(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         select case (bank_of(ty))
         case (BANK_INT); mov_op = OP_MOVI
         case (BANK_REAL); mov_op = OP_MOVR
@@ -511,7 +511,7 @@ contains
     end function logical_const
 
     module subroutine check_assignable(vty, ty, name)
-        integer, intent(in) :: vty, ty
+        integer, value :: vty, ty
         character(*), intent(in) :: name
         if ((ty == TY_STR) .neqv. (vty == TY_STR)) &
             call error('cannot assign a '//type_name(vty)//' value to '//type_name(ty)//' "'//name//'"')
@@ -524,7 +524,7 @@ contains
     ! n is a whole variable) and return its number in slot. A wanted type other
     ! than TY_NONE converts the elements.
     module recursive function gen_array(n, want) result(av)
-        integer, intent(in) :: n, want
+        integer, value :: n, want
         type(val_t) :: av
         integer :: saved_loop, saved_idx
         saved_loop = cur_loop
@@ -543,7 +543,7 @@ contains
     end function gen_array
 
     module recursive function gen_leaf(n) result(av)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: av
         integer :: id
         select case (nodes(n)%kind)
@@ -575,7 +575,7 @@ contains
 
     ! An elemental expression, computed element by element into a temporary.
     module recursive function gen_elemental(n) result(av)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: av
         integer :: lid, base, t, pc, first
         type(loop_t) :: lp
@@ -602,7 +602,7 @@ contains
 
     module recursive function convert_array(av, want) result(r)
         type(val_t), intent(in) :: av
-        integer, intent(in) :: want
+        integer, value :: want
         type(val_t) :: r, x, y
         integer :: t, pc
         type(loop_t) :: lp
@@ -624,7 +624,7 @@ contains
     ! allocatable array takes the shape of an array value, allocating or
     ! reallocating as needed.
     module recursive subroutine assign_whole_array(arr, ty, rank, is_alloc, rhs, name)
-        integer, intent(in) :: arr, ty, rank, rhs
+        integer, value :: arr, ty, rank, rhs
         logical, intent(in) :: is_alloc
         character(*), intent(in) :: name
         integer :: r, pc, lid, base, first, saved_loop, saved_idx
@@ -670,7 +670,7 @@ contains
     end subroutine assign_whole_array
 
     module recursive subroutine store_element(t, id, rhs)
-        integer, intent(in) :: t, id, rhs
+        integer, value :: t, id, rhs
         integer :: idx, pc
         type(val_t) :: v
         if (rank_of(rhs) > 0) call error('cannot assign an array to an element of "'//syms(id)%name//'"')
@@ -683,7 +683,7 @@ contains
     end subroutine store_element
 
     module recursive subroutine store_section(t, id, rhs)
-        integer, intent(in) :: t, id, rhs
+        integer, value :: t, id, rhs
         integer :: rt, rr, pc, c
         type(val_t) :: v
         type(subs_t) :: ss
@@ -719,7 +719,7 @@ contains
 
     ! ------------------------------------------------------------ arrays: subscripts
     module recursive function eval_subscripts(n, id) result(ss)
-        integer, intent(in) :: n, id
+        integer, value :: n, id
         type(subs_t) :: ss
         integer :: dm, k
         type(val_t) :: v
@@ -753,7 +753,7 @@ contains
     end function eval_subscripts
 
     module subroutine check_subscript_count(n, id)
-        integer, intent(in) :: n, id
+        integer, value :: n, id
         if (nkids(n) /= syms(id)%rank) &
             call error_at(n, 'array "'//syms(id)%name//'" has rank '//int_str(int(syms(id)%rank, i8))// &
                           ', but '//int_str(int(nkids(n), i8))//trim(merge(' subscript is given  ', &
@@ -761,13 +761,13 @@ contains
     end subroutine check_subscript_count
 
     module recursive integer function optional_subscript(n) result(slot)
-        integer, intent(in) :: n
+        integer, value :: n
         slot = 0
         if (n /= 0) slot = int_subscript(n)
     end function optional_subscript
 
     module recursive integer function int_subscript(n) result(slot)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         v = gen_expr(n)
         if (.not. is_int(v%ty)) call error_at(n, 'array subscripts must be INTEGER, not '//type_name(v%ty))
@@ -775,7 +775,7 @@ contains
     end function int_subscript
 
     module subroutine emit_section(arr, ss)
-        integer, intent(in) :: arr
+        integer, value :: arr
         type(subs_t), intent(in) :: ss
         integer :: dm, pc
         pc = emit(OP_SEC_BEGIN, 0, arr, 0, 0, 0, at_line, at_col)
@@ -789,7 +789,7 @@ contains
     end subroutine emit_section
 
     module recursive function gen_section_value(n, id) result(av)
-        integer, intent(in) :: n, id
+        integer, value :: n, id
         type(val_t) :: av
         integer :: t, pc
         type(subs_t) :: ss
@@ -802,7 +802,7 @@ contains
 
     ! Linear index slot of the element n (all subscripts scalar) of array id.
     module recursive integer function gen_index(n, id) result(idx)
-        integer, intent(in) :: n, id
+        integer, value :: n, id
         integer :: dm, s, pc
         call check_subscript_count(n, id)
         idx = new_slot(BANK_INT, '', .false.)
@@ -814,7 +814,7 @@ contains
     end function gen_index
 
     module recursive function gen_element(n, id) result(v)
-        integer, intent(in) :: n, id
+        integer, value :: n, id
         type(val_t) :: v
         integer :: idx, pc
         idx = gen_index(n, id)
@@ -824,7 +824,7 @@ contains
 
     ! ------------------------------------------------------------ arrays: constructors
     module integer function base_type(base, kexpr) result(ty)
-        integer, intent(in) :: base, kexpr
+        integer, value :: base, kexpr
         integer :: k
         k = merge(8, 4, base == BASE_DOUBLE .or. base == BASE_DCOMPLEX)
         if (base == BASE_CHARACTER) k = 1
@@ -851,7 +851,7 @@ contains
     end function base_type
 
     module recursive function gen_constructor(n) result(av)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: av
         integer :: t, ty, pc
         logical :: typed
@@ -880,7 +880,7 @@ contains
     end function gen_constructor
 
     module recursive subroutine cons_items(parent, t, ty, typed)
-        integer, intent(in) :: parent, t
+        integer, value :: parent, t
         integer, intent(inout) :: ty
         logical, intent(in) :: typed
         integer :: i, item, pc
@@ -906,7 +906,7 @@ contains
         end do
     contains
         subroutine item_type(xt)
-            integer, intent(in) :: xt
+            integer, value :: xt
             if (typed) then
                 if ((is_logical(xt)) .neqv. (is_logical(ty))) &
                     call error('a '//type_name(xt)//' item cannot be in a '//type_name(ty)//' array constructor')
@@ -923,7 +923,7 @@ contains
     ! In an output list the DO variable is the program's variable; in a
     ! constructor it is a new variable whose scope is the implied-DO.
     module recursive subroutine gen_implied_do(n, mode, t, ty, typed)
-        integer, intent(in) :: n, mode, t
+        integer, value :: n, mode, t
         integer, intent(inout) :: ty
         logical, intent(in) :: typed
         integer :: var, vty, id, k, pc, test, body, next, saved_scope
@@ -993,7 +993,7 @@ contains
 
     ! ------------------------------------------------------------ arrays: ALLOCATE
     module recursive subroutine gen_allocate(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2, hsrc, hdt2, jskip, mold, spec_ty, errmsg
         integer :: stat_ty
         logical :: fpoly
@@ -1350,7 +1350,7 @@ contains
 
         ! The type-spec of a typed ALLOCATE must be the object's type.
         subroutine check_spec(obj)
-            integer, intent(in) :: obj
+            integer, value :: obj
             integer :: oid
             oid = lookup(nodes(obj)%name)
             if (oid == 0) call error('"'//nodes(obj)%name//'" is not declared')
@@ -1360,7 +1360,7 @@ contains
 
         ! REPEAT(' ', n): the value of a new deferred-length scalar.
         integer function blanks(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
             integer :: b
             r = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
             nodes(r)%name = 'repeat'
@@ -1380,7 +1380,7 @@ contains
 
         ! SOURCE= of an ALLOCATABLE scalar: its value.
         subroutine scalar_source(sid)
-            integer, intent(in) :: sid
+            integer, value :: sid
             integer :: nn
             if (rank_of(source) > 0) call error('SOURCE= for the scalar "'//syms(sid)%name//'" must be a scalar')
             nn = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
@@ -1390,7 +1390,7 @@ contains
         end subroutine scalar_source
 
         integer function alloc_target(e) result(tid)
-            integer, intent(in) :: e
+            integer, value :: e
             tid = lookup(nodes(e)%name)
             if (tid == 0) call error('"'//nodes(e)%name//'" is not declared')
             if (.not. (syms(tid)%is_alloc .or. syms(tid)%is_pointer)) &
@@ -1399,7 +1399,7 @@ contains
         end function alloc_target
 
         function bound_value(e) result(v)
-            integer, intent(in) :: e
+            integer, value :: e
             type(val_t) :: v
             v = gen_expr(e)
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
@@ -1408,7 +1408,7 @@ contains
         ! ALLOCATE of an array of derived type: every leaf, with the leaf's own
         ! dimensions first, then the bounds given.
         subroutine allocate_dt(k, id, stat)
-            integer, intent(in) :: k, id, stat
+            integer, value :: k, id, stat
             integer :: dm, spec, m, lid, ipc, r, nb
             type(val_t) :: lo(MAX_RANK), hi(MAX_RANK), l, h
             type(leaf_t) :: lf
@@ -1457,7 +1457,7 @@ contains
         ! each type that could be, a test of the type number and the
         ! allocation of that type, with its default values.
         subroutine new_like(sid, hm, hdt, dm)
-            integer, intent(in) :: sid, hm, hdt, dm
+            integer, value :: sid, hm, hdt, dm
             integer :: t, tn, jf, ipc, nend
             integer, allocatable :: ends(:)
             type(val_t) :: tv, c, tc
@@ -1486,7 +1486,7 @@ contains
 
         ! Whether MOLD node m is a structure of the type of object id.
         logical function same_struct_type(id, m) result(yes)
-            integer, intent(in) :: id, m
+            integer, value :: id, m
             integer :: mdt
             yes = .false.
             if (.not. is_struct(m, mdt)) return
@@ -1496,7 +1496,7 @@ contains
         ! Item k (an array's name) with the bounds of m: name(lbound(m, 1):
         ! ubound(m, 1), ...).
         integer function bounds_from(k, m, r) result(c)
-            integer, intent(in) :: k, m, r
+            integer, value :: k, m, r
             integer :: j, rg
             c = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
             nodes(c)%name = nodes(k)%name
@@ -1510,7 +1510,7 @@ contains
 
         integer function inquiry_node(fn, m, j) result(q)
             character(*), intent(in) :: fn
-            integer, intent(in) :: m, j
+            integer, value :: m, j
             integer :: dn
             q = new_node(N_CALL, nodes(m)%line, nodes(m)%col)
             nodes(q)%name = fn
@@ -1523,7 +1523,7 @@ contains
         ! allocated yet, and the jump over the allocation when it is (0 for a
         ! pointer, which may be allocated again).
         recursive integer function alloc_check(ak, sh) result(j)
-            integer, intent(in) :: ak, sh
+            integer, value :: ak, sh
             integer :: aid, msg, ipc
             type(val_t) :: hv, ok
             j = 0
@@ -1542,7 +1542,7 @@ contains
         ! ALLOCATE or DEALLOCATE of CLASS array k (symbol cid): its handles,
         ! and an object for each.
         recursive subroutine class_array_alloc(k, cid)
-            integer, intent(in) :: k, cid
+            integer, value :: k, cid
             integer :: cdm, cadt, sdt, hs, hdt, iv, top, jexit, hid, ipc
             character(:), allocatable :: hname
             type(val_t) :: hv

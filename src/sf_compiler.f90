@@ -674,29 +674,29 @@ module sf_compiler
     ! The procedures, defined in the submodules sf_compiler_*.
     interface
         module subroutine compile_program(root)
-            integer, intent(in) :: root
+            integer, value :: root
         end subroutine compile_program
 
         module subroutine declare_ptr_struct_array(e, name, dt, shape)
-            integer, intent(in) :: e, dt, shape
+            integer, value :: e, dt, shape
             character(*), intent(in) :: name
         end subroutine declare_ptr_struct_array
 
         module recursive logical function ptr_struct_op(t, v, what) result(done)
-            integer, intent(in) :: t, v, what
+            integer, value :: t, v, what
         end function ptr_struct_op
 
         module subroutine mark_recursive_cycles(root)
-            integer, intent(in) :: root
+            integer, value :: root
         end subroutine mark_recursive_cycles
 
         module logical function is_value_dummy(pid, name) result(yes)
-            integer, intent(in) :: pid
+            integer, value :: pid
             character(*), intent(in) :: name
         end function is_value_dummy
 
         module subroutine implicit_none_stmt(s, sc)
-            integer, intent(in) :: s, sc
+            integer, value :: s, sc
         end subroutine implicit_none_stmt
 
         module subroutine repl_storage(names, isarr, banks, ids, kinds)
@@ -706,27 +706,27 @@ module sf_compiler
         end subroutine repl_storage
 
         module integer function push_scope(parent) result(sc)
-            integer, intent(in) :: parent
+            integer, value :: parent
         end function push_scope
 
         module subroutine compile_main(root)
-            integer, intent(in) :: root
+            integer, value :: root
         end subroutine compile_main
 
         module subroutine declare_internals(host, sc)
-            integer, intent(in) :: host, sc
+            integer, value :: host, sc
         end subroutine declare_internals
 
         module recursive subroutine compile_internals(host)
-            integer, intent(in) :: host
+            integer, value :: host
         end subroutine compile_internals
 
         module integer function internal_part(host) result(c)
-            integer, intent(in) :: host
+            integer, value :: host
         end function internal_part
 
         module subroutine compile_module(m, bodies)
-            integer, intent(in) :: m
+            integer, value :: m
             logical, intent(in) :: bodies
         end subroutine compile_module
 
@@ -744,70 +744,70 @@ module sf_compiler
         end function native_index
 
         module subroutine check_native_module(m, sc)
-            integer, intent(in) :: m, sc
+            integer, value :: m, sc
         end subroutine check_native_module
 
         module subroutine check_probe_module(m, sc)
-            integer, intent(in) :: m, sc
+            integer, value :: m, sc
         end subroutine check_probe_module
 
         module subroutine finish_native()
         end subroutine finish_native
 
         module function native_unsupported(pid) result(why)
-            integer, intent(in) :: pid
+            integer, value :: pid
             character(:), allocatable :: why
         end function native_unsupported
 
         module subroutine gen_native(pid, lib)
-            integer, intent(in) :: pid, lib
+            integer, value :: pid, lib
         end subroutine gen_native
 
         module function native_wrapper(pid) result(w)
-            integer, intent(in) :: pid
+            integer, value :: pid
             character(:), allocatable :: w
         end function native_wrapper
 
         module function storage_type(ty) result(t)
-            integer, intent(in) :: ty
+            integer, value :: ty
             character(:), allocatable :: t
         end function storage_type
 
         module function exact_type(ty) result(t)
-            integer, intent(in) :: ty
+            integer, value :: ty
             character(:), allocatable :: t
         end function exact_type
 
         module function convert_to(ty, x) result(t)
-            integer, intent(in) :: ty
+            integer, value :: ty
             character(*), intent(in) :: x
             character(:), allocatable :: t
         end function convert_to
 
         module subroutine resolve_access(m, sc, nspec, default_private)
-            integer, intent(in) :: m, sc, nspec
+            integer, value :: m, sc, nspec
             logical, intent(in) :: default_private
         end subroutine resolve_access
 
         module logical function in_module_scope(sc)
-            integer, intent(in) :: sc
+            integer, value :: sc
         end function in_module_scope
 
         module integer function find_proc(node) result(pid)
-            integer, intent(in) :: node
+            integer, value :: node
         end function find_proc
 
         module integer function find_in_scope(sc, name) result(id)
-            integer, intent(in) :: sc
+            integer, value :: sc
             character(*), intent(in) :: name
         end function find_in_scope
 
         module subroutine import_use(u)
-            integer, intent(in) :: u
+            integer, value :: u
         end subroutine import_use
 
         module recursive subroutine import_symbol(id, local)
-            integer, intent(in) :: id
+            integer, value :: id
             character(*), intent(in) :: local
         end subroutine import_symbol
 
@@ -818,11 +818,11 @@ module sf_compiler
         end function intrinsic_cbind
 
         module logical function stmt_function_def(s) result(yes)
-            integer, intent(in) :: s
+            integer, value :: s
         end function stmt_function_def
 
         module recursive subroutine stmt_function_expand(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine stmt_function_expand
 
         module logical function is_dummy_or_result(name)
@@ -830,7 +830,7 @@ module sf_compiler
         end function is_dummy_or_result
 
         module subroutine declare_function(f, msc)
-            integer, intent(in) :: f, msc
+            integer, value :: f, msc
         end subroutine declare_function
 
         module integer function interface_proc(name) result(ipid)
@@ -847,46 +847,46 @@ module sf_compiler
         end function implicit_proc
 
         module recursive logical function called_in(f, name, calls) result(yes)
-            integer, intent(in) :: f
+            integer, value :: f
             character(*), intent(in) :: name
             logical, intent(in) :: calls
         end function called_in
 
         module recursive subroutine implicit_call(n, id)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
         end subroutine implicit_call
 
         module recursive subroutine declare_dummy_interfaces(f, msc)
-            integer, intent(in) :: f, msc
+            integer, value :: f, msc
         end subroutine declare_dummy_interfaces
 
         module logical function same_interface(a, b) result(yes)
-            integer, intent(in) :: a, b
+            integer, value :: a, b
         end function same_interface
 
         module integer function ptab_of(pid) result(t)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end function ptab_of
 
         module subroutine add_ptarget(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine add_ptarget
 
         module recursive integer function proc_value(k, ipid, what) result(v)
-            integer, intent(in) :: k, ipid
+            integer, value :: k, ipid
             character(*), intent(in) :: what
         end function proc_value
 
         module subroutine declare_procvar(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine declare_procvar
 
         module logical function is_assumed_shape(shape) result(yes)
-            integer, intent(in) :: shape
+            integer, value :: shape
         end function is_assumed_shape
 
         module subroutine expand_dummies(pid, ddt, dlo)
-            integer, intent(in) :: pid
+            integer, value :: pid
             integer, intent(in) :: ddt(:)
             integer(i8), intent(inout), allocatable :: dlo(:, :)
         end subroutine expand_dummies
@@ -898,46 +898,46 @@ module sf_compiler
         end function leaf_storage
 
         module recursive integer function heap_copy(k, dt, back) result(h)
-            integer, intent(in) :: k, dt
+            integer, value :: k, dt
             logical, intent(in) :: back
         end function heap_copy
 
         module recursive integer function any_copy(k, back) result(h)
-            integer, intent(in) :: k
+            integer, value :: k
             logical, intent(in) :: back
         end function any_copy
 
         module recursive subroutine finish_copies(mark)
-            integer, intent(in) :: mark
+            integer, value :: mark
         end subroutine finish_copies
 
         module logical function struct_variable(k) result(yes)
-            integer, intent(in) :: k
+            integer, value :: k
         end function struct_variable
 
         module recursive subroutine expand_actuals(n, pid, actual)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
             integer, intent(out) :: actual(:)
         end subroutine expand_actuals
 
         module recursive subroutine compile_function(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine compile_function
 
         module recursive subroutine emit_rebound(arr, shape)
-            integer, intent(in) :: arr, shape
+            integer, value :: arr, shape
         end subroutine emit_rebound
 
         module subroutine declare_result_leaves(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine declare_result_leaves
 
         module subroutine allocate_result(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine allocate_result
 
         module subroutine allocate_automatic(arr, shape, name)
-            integer, intent(in) :: arr, shape
+            integer, value :: arr, shape
             character(*), intent(in) :: name
         end subroutine allocate_automatic
 
@@ -945,42 +945,42 @@ module sf_compiler
         end subroutine emit_return
 
         module subroutine open_frame(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine open_frame
 
         module subroutine frame_epilogue(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine frame_epilogue
 
         module subroutine close_frame(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine close_frame
 
         module recursive integer function user_call_rank(n, pid) result(r)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
         end function user_call_rank
 
         module recursive function gen_user_call(n, pid) result(v)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
             type(val_t) :: v
         end function gen_user_call
 
         module recursive integer function element_start(k, idx) result(arr)
-            integer, intent(in) :: k
+            integer, value :: k
             integer, intent(out) :: idx
         end function element_start
 
         module logical function definable_actual(k) result(yes)
-            integer, intent(in) :: k
+            integer, value :: k
         end function definable_actual
 
         module integer function alloc_actual(k, pid, i, what) result(arr)
-            integer, intent(in) :: k, pid, i
+            integer, value :: k, pid, i
             character(*), intent(in) :: what
         end function alloc_actual
 
         module recursive subroutine emit_call(n, pid, actual)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
             integer, intent(in) :: actual(:)
         end subroutine emit_call
 
@@ -991,56 +991,56 @@ module sf_compiler
         end subroutine build_ptabs
 
         module integer function stub(base, pid) result(entry)
-            integer, intent(in) :: base, pid
+            integer, value :: base, pid
         end function stub
 
         module subroutine pass_absent(pid, i)
-            integer, intent(in) :: pid, i
+            integer, value :: pid, i
         end subroutine pass_absent
 
         module subroutine pass_present(pid, i)
-            integer, intent(in) :: pid, i
+            integer, value :: pid, i
         end subroutine pass_present
 
         module logical function passes_optional(k, pid, i) result(yes)
-            integer, intent(in) :: k, pid, i
+            integer, value :: k, pid, i
         end function passes_optional
 
         module integer function passed_store(k) result(st)
-            integer, intent(in) :: k
+            integer, value :: k
         end function passed_store
 
         module subroutine pass_optional(pid, i, k)
-            integer, intent(in) :: pid, i, k
+            integer, value :: pid, i, k
         end subroutine pass_optional
 
         module subroutine grow_pending(pid)
-            integer, intent(in) :: pid
+            integer, value :: pid
         end subroutine grow_pending
 
         module subroutine add_edge(from, to)
-            integer, intent(in) :: from, to
+            integer, value :: from, to
         end subroutine add_edge
 
         module subroutine truncate_code(saved)
-            integer, intent(in) :: saved
+            integer, value :: saved
         end subroutine truncate_code
 
         module subroutine check_recursion()
         end subroutine check_recursion
 
         module function kind_word(pid) result(w)
-            integer, intent(in) :: pid
+            integer, value :: pid
             character(:), allocatable :: w
         end function kind_word
 
         module recursive logical function reaches(from, target, seen) result(r)
-            integer, intent(in) :: from, target
+            integer, value :: from, target
             logical, intent(inout) :: seen(:)
         end function reaches
 
         module subroutine locate(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine locate
 
         module subroutine error(msg)
@@ -1048,12 +1048,12 @@ module sf_compiler
         end subroutine error
 
         module subroutine error_at(n, msg)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: msg
         end subroutine error_at
 
         module function type_name(ty) result(s)
-            integer, intent(in) :: ty
+            integer, value :: ty
             character(:), allocatable :: s
         end function type_name
 
@@ -1063,61 +1063,61 @@ module sf_compiler
         end function upper
 
         module logical function is_int(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function is_int
 
         module logical function is_logical(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function is_logical
 
         module integer function logical_type(k)
-            integer, intent(in) :: k
+            integer, value :: k
         end function logical_type
 
         module logical function is_real(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function is_real
 
         module logical function is_complex(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function is_complex
 
         module logical function is_numeric(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function is_numeric
 
         module integer function complex_type(k)
-            integer, intent(in) :: k
+            integer, value :: k
         end function complex_type
 
         module integer function kind_of(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function kind_of
 
         module integer function bank_of(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function bank_of
 
         module integer function int_type(k)
-            integer, intent(in) :: k
+            integer, value :: k
         end function int_type
 
         module integer function real_type(k)
-            integer, intent(in) :: k
+            integer, value :: k
         end function real_type
 
         module integer function common_type(t1, t2)
-            integer, intent(in) :: t1, t2
+            integer, value :: t1, t2
         end function common_type
 
         module function temp(ty) result(v)
-            integer, intent(in) :: ty
+            integer, value :: ty
             type(val_t) :: v
         end function temp
 
         module recursive function convert(v, ty) result(r)
             type(val_t), intent(in) :: v
-            integer, intent(in) :: ty
+            integer, value :: ty
             type(val_t) :: r
         end function convert
 
@@ -1127,7 +1127,7 @@ module sf_compiler
 
         module integer function add_symbol(name, ty, slot, is_param) result(id)
             character(*), intent(in) :: name
-            integer, intent(in) :: ty, slot
+            integer, value :: ty, slot
             logical, intent(in) :: is_param
         end function add_symbol
 
@@ -1150,241 +1150,241 @@ module sf_compiler
         end function implicit_type
 
         module subroutine declare_interface(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine declare_interface
 
         module integer function merged_generic(g1, g2, name) result(gid)
-            integer, intent(in) :: g1, g2
+            integer, value :: g1, g2
             character(*), intent(in) :: name
         end function merged_generic
 
         module subroutine resolve_generic(gid)
-            integer, intent(in) :: gid
+            integer, value :: gid
         end subroutine resolve_generic
 
         module recursive integer function choose_specific(gid, args) result(pid)
-            integer, intent(in) :: gid
+            integer, value :: gid
             integer, intent(in) :: args(:)
         end function choose_specific
 
         module recursive logical function specific_matches(pid, args) result(ok)
-            integer, intent(in) :: pid
+            integer, value :: pid
             integer, intent(in) :: args(:)
         end function specific_matches
 
         module function proc_alias(pid) result(alias)
-            integer, intent(in) :: pid
+            integer, value :: pid
             character(:), allocatable :: alias
         end function proc_alias
 
         module recursive subroutine resolve_generic_use(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine resolve_generic_use
 
         module recursive logical function type_bound_use(n, gname, args) result(done)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: gname
             integer, intent(in) :: args(:)
         end function type_bound_use
 
         module function op_symbol_of(op, unary) result(t)
-            integer, intent(in) :: op
+            integer, value :: op
             logical, intent(in) :: unary
             character(:), allocatable :: t
         end function op_symbol_of
 
         module subroutine check_interface(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine check_interface
 
         module subroutine gen_data(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_data
 
         module logical function external_type_decl(s, e, ty) result(yes)
-            integer, intent(in) :: s, e, ty
+            integer, value :: s, e, ty
         end function external_type_decl
 
         module subroutine declare_external_here(id, iface)
-            integer, intent(in) :: id
+            integer, value :: id
             logical, intent(in) :: iface
         end subroutine declare_external_here
 
         module subroutine check_external_interface(n, pid)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
         end subroutine check_external_interface
 
         module subroutine check_external_type(n, pid)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
         end subroutine check_external_type
 
         module subroutine implicit_decl(s, base, k)
-            integer, intent(in) :: s
+            integer, value :: s
             integer, intent(out) :: base, k
         end subroutine implicit_decl
 
         module subroutine declare(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine declare
 
         module subroutine char_length(s, is_param, is_alloc)
-            integer, intent(in) :: s
+            integer, value :: s
             logical, intent(in) :: is_param, is_alloc
         end subroutine char_length
 
         module subroutine init_length(slot, len_node)
-            integer, intent(in) :: slot, len_node
+            integer, value :: slot, len_node
         end subroutine init_length
 
         module function kind_message(what, k) result(msg)
             character(*), intent(in) :: what
-            integer, intent(in) :: k
+            integer, value :: k
             character(:), allocatable :: msg
         end function kind_message
 
         module function fit_text(s, n) result(r)
             character(*), intent(in) :: s
-            integer, intent(in) :: n
+            integer, value :: n
             character(:), allocatable :: r
         end function fit_text
 
         module subroutine set_protected(name, attrs)
             character(*), intent(in) :: name
-            integer, intent(in) :: attrs
+            integer, value :: attrs
         end subroutine set_protected
 
         module subroutine set_access(name, attrs)
             character(*), intent(in) :: name
-            integer, intent(in) :: attrs
+            integer, value :: attrs
         end subroutine set_access
 
         module subroutine declare_array(e, name, ty, shape, is_param, is_alloc)
-            integer, intent(in) :: e, ty, shape
+            integer, value :: e, ty, shape
             character(*), intent(in) :: name
             logical, intent(in) :: is_param, is_alloc
         end subroutine declare_array
 
         module subroutine emit_afree(arr)
-            integer, intent(in) :: arr
+            integer, value :: arr
         end subroutine emit_afree
 
         module subroutine init_array(arr, ty, r, rhs, name, implied)
-            integer, intent(in) :: arr, ty, r, rhs
+            integer, value :: arr, ty, r, rhs
             character(*), intent(in) :: name
             logical, intent(in) :: implied
         end subroutine init_array
 
         module recursive integer function const_value(n, ty, name) result(slot)
-            integer, intent(in) :: n, ty
+            integer, value :: n, ty
             character(*), intent(in) :: name
         end function const_value
 
         module recursive integer(i8) function const_int(n) result(value)
-            integer, intent(in) :: n
+            integer, value :: n
         end function const_int
 
         module function constant_int(value, ty) result(v)
             integer(i8), intent(in) :: value
-            integer, intent(in) :: ty
+            integer, value :: ty
             type(val_t) :: v
         end function constant_int
 
         module function constant_real(value, ty) result(v)
             real(dp), intent(in) :: value
-            integer, intent(in) :: ty
+            integer, value :: ty
             type(val_t) :: v
         end function constant_real
 
         module recursive function gen_is_contiguous(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_is_contiguous
 
         module integer(i8) function boz_int(n, k) result(value)
-            integer, intent(in) :: n, k
+            integer, value :: n, k
         end function boz_int
 
         module real(dp) function boz_real(n, k) result(value)
-            integer, intent(in) :: n, k
+            integer, value :: n, k
         end function boz_real
 
         module integer function boz_compare(a, b) result(c)
-            integer, intent(in) :: a, b
+            integer, value :: a, b
         end function boz_compare
 
         module recursive subroutine gen_stmt(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_stmt
 
         module recursive subroutine gen_stmt1(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_stmt1
 
         module recursive subroutine gen_block(parent)
-            integer, intent(in) :: parent
+            integer, value :: parent
         end subroutine gen_block
 
         module recursive subroutine gen_select_type(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_select_type
 
         module subroutine declare_pointer(e, name, ty, shape, clen, attrs)
-            integer, intent(in) :: e, ty, shape, clen, attrs
+            integer, value :: e, ty, shape, clen, attrs
             character(*), intent(in) :: name
         end subroutine declare_pointer
 
         module subroutine check_pure_pointer(t)
-            integer, intent(in) :: t
+            integer, value :: t
         end subroutine check_pure_pointer
 
         module recursive subroutine gen_ptr_assign(t, v)
-            integer, intent(in) :: t, v
+            integer, value :: t, v
         end subroutine gen_ptr_assign
 
         module logical function is_dummy_symbol(id)
-            integer, intent(in) :: id
+            integer, value :: id
         end function is_dummy_symbol
 
         module recursive subroutine gen_nullify(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_nullify
 
         module recursive function gen_associated(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_associated
 
         module recursive subroutine gen_block_construct(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_block_construct
 
         module subroutine enter_block()
         end subroutine enter_block
 
         module recursive subroutine gen_associate(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_associate
 
         module subroutine alias_symbol(an, id)
             character(*), intent(in) :: an
-            integer, intent(in) :: id
+            integer, value :: id
         end subroutine alias_symbol
 
         module recursive integer function designator_base(n) result(id)
-            integer, intent(in) :: n
+            integer, value :: n
         end function designator_base
 
         module recursive subroutine freeze_subscripts(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine freeze_subscripts
 
         module recursive integer function frozen(e) result(h)
-            integer, intent(in) :: e
+            integer, value :: e
         end function frozen
 
         module recursive subroutine copy_into(an, sel, readonly)
             character(*), intent(in) :: an
-            integer, intent(in) :: sel
+            integer, value :: sel
             logical, intent(in) :: readonly
         end subroutine copy_into
 
@@ -1392,40 +1392,40 @@ module sf_compiler
         end subroutine begin_labels
 
         module subroutine define_label(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine define_label
 
         module function here(num, pc, n) result(l)
-            integer, intent(in) :: num, pc, n
+            integer, value :: num, pc, n
             type(label_t) :: l
         end function here
 
         module subroutine branch_to(num, pc, n)
-            integer, intent(in) :: num, pc, n
+            integer, value :: num, pc, n
         end subroutine branch_to
 
         module subroutine resolve_labels()
         end subroutine resolve_labels
 
         module recursive subroutine gen_goto(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_goto
 
         module subroutine gen_io_branches(s, ios, user, reading)
-            integer, intent(in) :: s, ios
+            integer, value :: s, ios
             logical, intent(in) :: user, reading
         end subroutine gen_io_branches
 
         module logical function retarget(pc0, t, dest, bank) result(ok)
-            integer, intent(in) :: pc0, t, dest, bank
+            integer, value :: pc0, t, dest, bank
         end function retarget
 
         module recursive subroutine gen_assign(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_assign
 
         module subroutine allocate_scalar_if_needed(id)
-            integer, intent(in) :: id
+            integer, value :: id
         end subroutine allocate_scalar_if_needed
 
         module integer function find_type(name) result(dt)
@@ -1433,48 +1433,48 @@ module sf_compiler
         end function find_type
 
         module function dt_name(dt) result(s)
-            integer, intent(in) :: dt
+            integer, value :: dt
             character(:), allocatable :: s
         end function dt_name
 
         module subroutine constant_shape(shape, name, lo, ext, ndef)
-            integer, intent(in) :: shape
+            integer, value :: shape
             character(*), intent(in) :: name
             integer(i8), intent(out) :: lo(MAX_RANK), ext(MAX_RANK)
             integer, intent(out) :: ndef
         end subroutine constant_shape
 
         module recursive subroutine compile_typedef(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine compile_typedef
 
         module recursive subroutine resolve_pdt_decl(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine resolve_pdt_decl
 
         module integer function tparam_inquiry(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function tparam_inquiry
 
         module logical function pdt_compatible(ddt, adt) result(yes)
-            integer, intent(in) :: ddt, adt
+            integer, value :: ddt, adt
         end function pdt_compatible
 
         module integer function pdt_runtime_list(s) result(list)
-            integer, intent(in) :: s
+            integer, value :: s
         end function pdt_runtime_list
 
         module recursive subroutine pdt_runtime_init(name, dt, list, ashape)
             character(*), intent(in) :: name
-            integer, intent(in) :: dt, list, ashape
+            integer, value :: dt, list, ashape
         end subroutine pdt_runtime_init
 
         module subroutine compile_enum_type(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine compile_enum_type
 
         module logical function is_enum(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function is_enum
 
         module integer function enum_decl_type(name) result(ty)
@@ -1482,33 +1482,33 @@ module sf_compiler
         end function enum_decl_type
 
         module recursive function gen_enum_ctor(n, eid) result(v)
-            integer, intent(in) :: n, eid
+            integer, value :: n, eid
             type(val_t) :: v
         end function gen_enum_ctor
 
         module recursive function gen_enum_step(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_enum_step
 
         module integer function concurrent_index_type(h, sp, what) result(ty)
-            integer, intent(in) :: h, sp
+            integer, value :: h, sp
             character(*), intent(in) :: what
         end function concurrent_index_type
 
         module recursive subroutine gen_do_concurrent(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_do_concurrent
 
         module integer function intrinsic_ieee() result(sc)
         end function intrinsic_ieee
 
         module subroutine ieee_resolve(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine ieee_resolve
 
         module function c_pointer_message(k) result(msg)
-            integer, intent(in) :: k
+            integer, value :: k
             character(:), allocatable :: msg
         end function c_pointer_message
 
@@ -1517,151 +1517,151 @@ module sf_compiler
         end function is_ieee_call
 
         module recursive function gen_ieee(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_ieee
 
         module subroutine check_opaque(ty, what)
-            integer, intent(in) :: ty
+            integer, value :: ty
             character(*), intent(in) :: what
         end subroutine check_opaque
 
         module subroutine make_heap(dt)
-            integer, intent(in) :: dt
+            integer, value :: dt
         end subroutine make_heap
 
         module subroutine make_wrappers()
         end subroutine make_wrappers
 
         module logical function is_any_node(n) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
         end function is_any_node
 
         module function wrapper_value(w, h) result(e)
-            integer, intent(in) :: w, h
+            integer, value :: w, h
             integer :: e
         end function wrapper_value
 
         module subroutine any_combine(hsym, t, row)
-            integer, intent(in) :: hsym, row
+            integer, value :: hsym, row
             type(val_t), intent(in) :: t
         end subroutine any_combine
 
         module recursive integer function any_value(e, row, w) result(hid)
-            integer, intent(in) :: e
+            integer, value :: e
             integer, intent(out) :: row, w
         end function any_value
 
         module recursive subroutine any_store(t, e)
-            integer, intent(in) :: t, e
+            integer, value :: t, e
         end subroutine any_store
 
         module recursive subroutine raw_store(t, v)
-            integer, intent(in) :: t, v
+            integer, value :: t, v
         end subroutine raw_store
 
         module function tid_name(dt) result(nm)
-            integer, intent(in) :: dt
+            integer, value :: dt
             character(:), allocatable :: nm
         end function tid_name
 
         module logical function extends_type(t, base) result(yes)
-            integer, intent(in) :: t, base
+            integer, value :: t, base
         end function extends_type
 
         module recursive subroutine new_object(hsym, dt)
-            integer, intent(in) :: hsym, dt
+            integer, value :: hsym, dt
         end subroutine new_object
 
         module recursive subroutine clone_object(hsym, src, dt)
-            integer, intent(in) :: hsym, src, dt
+            integer, value :: hsym, src, dt
         end subroutine clone_object
 
         module recursive subroutine copy_owned(t, v, dt)
-            integer, intent(in) :: t, v, dt
+            integer, value :: t, v, dt
         end subroutine copy_owned
 
         module integer function hidden_handle() result(hid)
         end function hidden_handle
 
         module function name_node_of(hid) result(e)
-            integer, intent(in) :: hid
+            integer, value :: hid
             integer :: e
         end function name_node_of
 
         module function heap_name(dt) result(nm)
-            integer, intent(in) :: dt
+            integer, value :: dt
             character(:), allocatable :: nm
         end function heap_name
 
         module subroutine alias_heap(dt)
-            integer, intent(in) :: dt
+            integer, value :: dt
         end subroutine alias_heap
 
         module integer function heap_element(dt, h, poly) result(e)
-            integer, intent(in) :: dt, h
+            integer, value :: dt, h
             logical, intent(in), optional :: poly
         end function heap_element
 
         module recursive integer function dt_handle(n, dt, poly) result(h)
-            integer, intent(in) :: n
+            integer, value :: n
             integer, intent(out) :: dt
             logical, intent(out), optional :: poly
         end function dt_handle
 
         module recursive integer function dt_deref(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function dt_deref
 
         module recursive logical function fin_static(dt) result(yes)
-            integer, intent(in) :: dt
+            integer, value :: dt
         end function fin_static
 
         module recursive logical function needs_final(dt, poly) result(yes)
-            integer, intent(in) :: dt
+            integer, value :: dt
             logical, intent(in) :: poly
         end function needs_final
 
         module integer function final_proc(dt, r, elem) result(pid)
-            integer, intent(in) :: dt, r
+            integer, value :: dt, r
             logical, intent(in) :: elem
         end function final_proc
 
         module integer function checked_final(dt, k) result(pid)
-            integer, intent(in) :: dt, k
+            integer, value :: dt, k
         end function checked_final
 
         module subroutine check_finals()
         end subroutine check_finals
 
         module recursive subroutine call_final(pid, n)
-            integer, intent(in) :: pid, n
+            integer, value :: pid, n
         end subroutine call_final
 
         module function comp_node(n, name) result(c)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: name
             integer :: c
         end function comp_node
 
         module recursive subroutine finalize_obj(n, dt, mode)
-            integer, intent(in) :: n, dt, mode
+            integer, value :: n, dt, mode
         end subroutine finalize_obj
 
         module recursive subroutine finalize_row(h, t)
-            integer, intent(in) :: h, t
+            integer, value :: h, t
         end subroutine finalize_row
 
         module recursive subroutine make_finalizer(t)
-            integer, intent(in) :: t
+            integer, value :: t
         end subroutine make_finalizer
 
         module recursive subroutine finalize_arr(n, dt)
-            integer, intent(in) :: n, dt
+            integer, value :: n, dt
         end subroutine finalize_arr
 
         module recursive subroutine finalize_handle(h, dt, poly, mode)
-            integer, intent(in) :: h, dt
+            integer, value :: h, dt
             logical, intent(in) :: poly
             integer, intent(in), optional :: mode
         end subroutine finalize_handle
@@ -1676,63 +1676,63 @@ module sf_compiler
         end function alloc_call
 
         module recursive subroutine finalize_target(t, dt)
-            integer, intent(in) :: t, dt
+            integer, value :: t, dt
         end subroutine finalize_target
 
         module subroutine register_local(name, dt, poly, attrs)
             character(*), intent(in) :: name
-            integer, intent(in) :: dt, attrs
+            integer, value :: dt, attrs
             logical, intent(in) :: poly
         end subroutine register_local
 
         module recursive subroutine finalize_locals(mark)
-            integer, intent(in) :: mark
+            integer, value :: mark
         end subroutine finalize_locals
 
         module subroutine pend_result(name, dt)
             character(*), intent(in) :: name
-            integer, intent(in) :: dt
+            integer, value :: dt
         end subroutine pend_result
 
         module recursive subroutine flush_results(mark)
-            integer, intent(in) :: mark
+            integer, value :: mark
         end subroutine flush_results
 
         module logical function final_out(pid, i) result(yes)
-            integer, intent(in) :: pid, i
+            integer, value :: pid, i
         end function final_out
 
         module logical function box_dummy(pid, i) result(yes)
-            integer, intent(in) :: pid, i
+            integer, value :: pid, i
         end function box_dummy
 
         module logical function has_array_arg(s) result(yes)
-            integer, intent(in) :: s
+            integer, value :: s
         end function has_array_arg
 
         module recursive subroutine gen_elemental_call(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_elemental_call
 
         module recursive function array_temp(k) result(tname)
-            integer, intent(in) :: k
+            integer, value :: k
             character(:), allocatable :: tname
         end function array_temp
 
         module logical function alloc_scalars(s) result(yes)
-            integer, intent(in) :: s
+            integer, value :: s
         end function alloc_scalars
 
         module integer function class_array_dt(n) result(dt)
-            integer, intent(in) :: n
+            integer, value :: n
         end function class_array_dt
 
         module logical function is_class_array(id) result(yes)
-            integer, intent(in) :: id
+            integer, value :: id
         end function is_class_array
 
         module subroutine declare_class_array(e, s, dt, attrs)
-            integer, intent(in) :: e, s, dt, attrs
+            integer, value :: e, s, dt, attrs
         end subroutine declare_class_array
 
         module integer function bound_call(name, arr) result(c)
@@ -1741,7 +1741,7 @@ module sf_compiler
 
         module integer function element_of(arr, iv) result(c)
             character(*), intent(in) :: arr
-            integer, intent(in) :: iv
+            integer, value :: iv
         end function element_of
 
         module recursive subroutine loop_begin(arr, iv, top, jexit)
@@ -1750,16 +1750,16 @@ module sf_compiler
         end subroutine loop_begin
 
         module subroutine loop_end(iv, top, jexit)
-            integer, intent(in) :: iv, top, jexit
+            integer, value :: iv, top, jexit
         end subroutine loop_end
 
         module recursive subroutine alloc_handles(kind, hname, item)
-            integer, intent(in) :: kind, item
+            integer, value :: kind, item
             character(*), intent(in) :: hname
         end subroutine alloc_handles
 
         module recursive integer function array_heap_copy(k, dt, back) result(h)
-            integer, intent(in) :: k, dt
+            integer, value :: k, dt
             logical, intent(in) :: back
         end function array_heap_copy
 
@@ -1768,62 +1768,62 @@ module sf_compiler
         end subroutine finish_array_copy
 
         module subroutine declare_any(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine declare_any
 
         module subroutine declare_dtptr(e, name, dt)
-            integer, intent(in) :: e, dt
+            integer, value :: e, dt
             character(*), intent(in) :: name
         end subroutine declare_dtptr
 
         module recursive subroutine gen_dt_ptr_assign(h, dt, v)
-            integer, intent(in) :: h, dt, v
+            integer, value :: h, dt, v
         end subroutine gen_dt_ptr_assign
 
         module recursive subroutine heap_new(h, dt)
-            integer, intent(in) :: h, dt
+            integer, value :: h, dt
         end subroutine heap_new
 
         module subroutine add_binding(dt, d)
-            integer, intent(in) :: dt, d
+            integer, value :: dt, d
         end subroutine add_binding
 
         module subroutine set_binding(dt, k, d)
-            integer, intent(in) :: dt, k, d
+            integer, value :: dt, k, d
         end subroutine set_binding
 
         module recursive integer function component_path_len(dt, name) result(n)
-            integer, intent(in) :: dt
+            integer, value :: dt
             character(*), intent(in) :: name
         end function component_path_len
 
         module integer function find_tgen(dt, name) result(k)
-            integer, intent(in) :: dt
+            integer, value :: dt
             character(*), intent(in) :: name
         end function find_tgen
 
         module integer function binding_proc(dt, b) result(pid)
-            integer, intent(in) :: dt, b
+            integer, value :: dt, b
         end function binding_proc
 
         module recursive function choose_tbinding(dt, g, obj, args) result(bname)
-            integer, intent(in) :: dt, g, obj
+            integer, value :: dt, g, obj
             integer, intent(in) :: args(:)
             character(:), allocatable :: bname
         end function choose_tbinding
 
         module integer function find_binding(dt, name) result(k)
-            integer, intent(in) :: dt
+            integer, value :: dt
             character(*), intent(in) :: name
         end function find_binding
 
         module recursive subroutine rewrite_binding_call(n, comp, stmt)
-            integer, intent(in) :: n, comp
+            integer, value :: n, comp
             logical, intent(in) :: stmt
         end subroutine rewrite_binding_call
 
         module subroutine new_dispatch(n, dt, binding, base, pass)
-            integer, intent(in) :: n, dt, base, pass
+            integer, value :: n, dt, base, pass
             character(*), intent(in) :: binding
         end subroutine new_dispatch
 
@@ -1832,70 +1832,70 @@ module sf_compiler
         end function new_ppc
 
         module integer function ppc_proc(k) result(pid)
-            integer, intent(in) :: k
+            integer, value :: k
         end function ppc_proc
 
         module recursive integer function ppc_leaf(n, dt) result(m)
-            integer, intent(in) :: n
+            integer, value :: n
             integer, intent(out) :: dt
         end function ppc_leaf
 
         module recursive logical function ppc_call(n, comp) result(yes)
-            integer, intent(in) :: n, comp
+            integer, value :: n, comp
         end function ppc_call
 
         module recursive logical function is_binding_ref(n) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
         end function is_binding_ref
 
         module subroutine add_component(dt, cname, ty, cdt, crank, lo, ext, clen, init_slot, alloc, deferred, pointer, ptr_scalar)
-            integer, intent(in) :: dt, ty, cdt, crank, clen, init_slot
+            integer, value :: dt, ty, cdt, crank, clen, init_slot
             logical, intent(in) :: alloc, deferred, pointer, ptr_scalar
             character(*), intent(in) :: cname
             integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
         end subroutine add_component
 
         module subroutine push_leaf_def(dt, lf)
-            integer, intent(in) :: dt
+            integer, value :: dt
             type(leaf_t), intent(in) :: lf
         end subroutine push_leaf_def
 
         module recursive subroutine declare_dt(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine declare_dt
 
         module subroutine declare_dt_var(name, dt, shape, is_alloc)
             character(*), intent(in) :: name
-            integer, intent(in) :: dt, shape
+            integer, value :: dt, shape
             logical, intent(in) :: is_alloc
         end subroutine declare_dt_var
 
         module subroutine make_leaf(full, lf, r, olo, oext, is_alloc)
             character(*), intent(in) :: full
             type(leaf_t), intent(in) :: lf
-            integer, intent(in) :: r
+            integer, value :: r
             integer(i8), intent(in) :: olo(MAX_RANK), oext(MAX_RANK)
             logical, intent(in) :: is_alloc
         end subroutine make_leaf
 
         module subroutine copy_initial(slot, from, ty)
-            integer, intent(in) :: slot, from, ty
+            integer, value :: slot, from, ty
         end subroutine copy_initial
 
         module subroutine allocate_constant(arr, lo, ext, r)
-            integer, intent(in) :: arr, r
+            integer, value :: arr, r
             integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
         end subroutine allocate_constant
 
         module recursive subroutine resolve(n, sr, found)
-            integer, intent(in) :: n
+            integer, value :: n
             type(sref_t), intent(out) :: sr
             logical, intent(out) :: found
         end subroutine resolve
 
         module function leaf_node(sr, m) result(e)
             type(sref_t), intent(in) :: sr
-            integer, intent(in) :: m
+            integer, value :: m
             integer :: e
         end function leaf_node
 
@@ -1904,69 +1904,69 @@ module sf_compiler
         end function struct_rank
 
         module recursive subroutine canon_tree(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine canon_tree
 
         module recursive subroutine canon_fields(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine canon_fields
 
         module recursive integer function canon_leaf(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function canon_leaf
 
         module recursive integer function struct_parent(a) result(r)
-            integer, intent(in) :: a
+            integer, value :: a
         end function struct_parent
 
         module recursive integer function deref(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function deref
 
         module integer function pointer_of(n) result(id)
-            integer, intent(in) :: n
+            integer, value :: n
         end function pointer_of
 
         module recursive logical function is_struct(n, dt) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
             integer, intent(out) :: dt
         end function is_struct
 
         module recursive subroutine struct_ref(n, sr)
-            integer, intent(in) :: n
+            integer, value :: n
             type(sref_t), intent(out) :: sr
         end subroutine struct_ref
 
         module function hidden_struct(dt, rank) result(name)
-            integer, intent(in) :: dt
+            integer, value :: dt
             integer, intent(in), optional :: rank
             character(:), allocatable :: name
         end function hidden_struct
 
         module subroutine emit_assignment(t, v)
-            integer, intent(in) :: t, v
+            integer, value :: t, v
         end subroutine emit_assignment
 
         module recursive logical function assign_polymorphic(t, v) result(done)
-            integer, intent(in) :: t, v
+            integer, value :: t, v
         end function assign_polymorphic
 
         module recursive subroutine assign_struct_constructor(t, cons, dt)
-            integer, intent(in) :: t, cons, dt
+            integer, value :: t, cons, dt
         end subroutine assign_struct_constructor
 
         module recursive subroutine assign_struct(tr, src)
             type(sref_t), intent(in) :: tr
-            integer, intent(in) :: src
+            integer, value :: src
         end subroutine assign_struct
 
         module recursive subroutine assign_extended_constructor(tr, src, dt)
             type(sref_t), intent(in) :: tr
-            integer, intent(in) :: src, dt
+            integer, value :: src, dt
         end subroutine assign_extended_constructor
 
         module recursive integer function ragged_ref(e, sid) result(r)
-            integer, intent(in) :: e, sid
+            integer, value :: e, sid
         end function ragged_ref
 
         module recursive integer function window_object(sr) result(r)
@@ -1974,59 +1974,59 @@ module sf_compiler
         end function window_object
 
         module recursive subroutine bind_window(w)
-            integer, intent(in) :: w
+            integer, value :: w
         end subroutine bind_window
 
         module subroutine unbind_windows(mark)
-            integer, intent(in) :: mark
+            integer, value :: mark
         end subroutine unbind_windows
 
         module recursive subroutine bind_statement_windows(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine bind_statement_windows
 
         module recursive logical function own_element_only(st, f) result(yes)
-            integer, intent(in) :: st, f
+            integer, value :: st, f
         end function own_element_only
 
         module recursive subroutine struct_section_items(n, reading)
-            integer, intent(in) :: n
+            integer, value :: n
             logical, intent(in) :: reading
         end subroutine struct_section_items
 
         module recursive logical function struct_merge(n) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
         end function struct_merge
 
         module recursive logical function struct_intrinsic(n, fn) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: fn
         end function struct_intrinsic
 
         module integer function kid_value(k) result(v)
-            integer, intent(in) :: k
+            integer, value :: k
         end function kid_value
 
         module subroutine frame_keep(bank, at)
-            integer, intent(in) :: bank, at
+            integer, value :: bank, at
         end subroutine frame_keep
 
         module recursive function elemental_results(n, pid) result(name)
-            integer, intent(in) :: n, pid
+            integer, value :: n, pid
             character(:), allocatable :: name
         end function elemental_results
 
         module recursive integer function loop_element(k) result(e)
-            integer, intent(in) :: k
+            integer, value :: k
         end function loop_element
 
         module recursive subroutine add_subobjects(prefix, dt)
             character(*), intent(in) :: prefix
-            integer, intent(in) :: dt
+            integer, value :: dt
         end subroutine add_subobjects
 
         module logical function hidden_component(dt, c)
-            integer, intent(in) :: dt, c
+            integer, value :: dt, c
         end function hidden_component
 
         module subroutine check_ctor_access(dt, actual, first, n)
@@ -2034,124 +2034,124 @@ module sf_compiler
         end subroutine check_ctor_access
 
         module recursive integer function ctor_count(t) result(n)
-            integer, intent(in) :: t
+            integer, value :: t
         end function ctor_count
 
         module recursive subroutine own_components(tr, own, dt)
             type(sref_t), intent(in) :: tr
-            integer, intent(in) :: own, dt
+            integer, value :: own, dt
         end subroutine own_components
 
         module recursive subroutine owned_from(t, v, lf)
-            integer, intent(in) :: t, v
+            integer, value :: t, v
             type(leaf_t), intent(in) :: lf
         end subroutine owned_from
 
         module recursive subroutine assign_leaf(t, v, lf)
-            integer, intent(in) :: t, v
+            integer, value :: t, v
             type(leaf_t), intent(in) :: lf
         end subroutine assign_leaf
 
         module recursive integer function struct_value(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function struct_value
 
         module recursive function loc_along_dim(which, src, dim, mask, value, back) result(av)
-            integer, intent(in) :: which, src, dim, mask, value, back
+            integer, value :: which, src, dim, mask, value, back
             type(val_t) :: av
         end function loc_along_dim
 
         module subroutine note_coshapes(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine note_coshapes
 
         module recursive subroutine caf_rewrite(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine caf_rewrite
 
         module subroutine gen_caf_stmt(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_caf_stmt
 
         module subroutine declare_namelist(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine declare_namelist
 
         module integer function namelist_of(fn) result(id)
-            integer, intent(in) :: fn
+            integer, value :: fn
         end function namelist_of
 
         module subroutine gen_namelist_items(gid)
-            integer, intent(in) :: gid
+            integer, value :: gid
         end subroutine gen_namelist_items
 
         module subroutine typeof_from_symbol(d)
-            integer, intent(in) :: d
+            integer, value :: d
         end subroutine typeof_from_symbol
 
         module recursive subroutine expand_bounds(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine expand_bounds
 
         module recursive subroutine expand_multi(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine expand_multi
 
         module function boz_as(n, ty) result(c)
-            integer, intent(in) :: n, ty
+            integer, value :: n, ty
             integer :: c
         end function boz_as
 
         module recursive integer function mode_slot(e, code) result(slot)
-            integer, intent(in) :: e, code
+            integer, value :: e, code
         end function mode_slot
 
         module recursive subroutine gen_io_modes(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_io_modes
 
         module recursive subroutine gen_tokenize(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_tokenize
 
         module recursive function gen_conditional(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_conditional
 
         module recursive function gen_conditional_array(n) result(av)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: av
         end function gen_conditional_array
 
         module recursive logical function lower_conditional_call(s) result(done)
-            integer, intent(in) :: s
+            integer, value :: s
         end function lower_conditional_call
 
         module recursive function assumed_rank_actual(k) result(v)
-            integer, intent(in) :: k
+            integer, value :: k
             type(val_t) :: v
         end function assumed_rank_actual
 
         module logical function is_assumed_rank_name(k) result(yes)
-            integer, intent(in) :: k
+            integer, value :: k
         end function is_assumed_rank_name
 
         module subroutine check_assumed_rank_uses(f)
-            integer, intent(in) :: f
+            integer, value :: f
         end subroutine check_assumed_rank_uses
 
         module recursive subroutine gen_select_rank(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_select_rank
 
         module logical function alloc_variable_for(v, lf) result(yes)
-            integer, intent(in) :: v
+            integer, value :: v
             type(leaf_t), intent(in) :: lf
         end function alloc_variable_for
 
         module subroutine clear_leaf(t, lf)
-            integer, intent(in) :: t
+            integer, value :: t
             type(leaf_t), intent(in) :: lf
         end subroutine clear_leaf
 
@@ -2160,7 +2160,7 @@ module sf_compiler
         end function has_default
 
         module subroutine fill_default(arr, lf, static)
-            integer, intent(in) :: arr
+            integer, value :: arr
             type(leaf_t), intent(in) :: lf
             logical, intent(in) :: static
         end subroutine fill_default
@@ -2171,16 +2171,16 @@ module sf_compiler
         end function constant_node
 
         module integer function proxy_leaf(id) result(lid)
-            integer, intent(in) :: id
+            integer, value :: id
         end function proxy_leaf
 
         module recursive subroutine struct_array_items(n, reading)
-            integer, intent(in) :: n
+            integer, value :: n
             logical, intent(in) :: reading
         end subroutine struct_array_items
 
         module recursive subroutine struct_items(n, reading)
-            integer, intent(in) :: n
+            integer, value :: n
             logical, intent(in) :: reading
         end subroutine struct_items
 
@@ -2194,7 +2194,7 @@ module sf_compiler
         end function int_node
 
         module recursive subroutine struct_ref_var(n, sr)
-            integer, intent(in) :: n
+            integer, value :: n
             type(sref_t), intent(out) :: sr
         end subroutine struct_ref_var
 
@@ -2202,22 +2202,22 @@ module sf_compiler
         end subroutine grow_prep
 
         module logical function is_char_scalar(t)
-            integer, intent(in) :: t
+            integer, value :: t
         end function is_char_scalar
 
         module recursive subroutine store_char(t, v, record)
-            integer, intent(in) :: t
+            integer, value :: t
             type(val_t), intent(in) :: v
             logical, intent(in), optional :: record
         end subroutine store_char
 
         module recursive subroutine substring_range(t, lo, hi)
-            integer, intent(in) :: t
+            integer, value :: t
             integer, intent(out) :: lo, hi
         end subroutine substring_range
 
         module recursive subroutine substring_range_node(r, lo, hi)
-            integer, intent(in) :: r
+            integer, value :: r
             integer, intent(out) :: lo, hi
         end subroutine substring_range_node
 
@@ -2228,11 +2228,11 @@ module sf_compiler
         end function in_simple
 
         module subroutine check_simple_ref(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine check_simple_ref
 
         module subroutine check_volatile_contiguous(attrs, shape, nm, dummy, pure_unit)
-            integer, intent(in) :: attrs, shape
+            integer, value :: attrs, shape
             character(*), intent(in) :: nm
             logical, intent(in) :: dummy, pure_unit
         end subroutine check_volatile_contiguous
@@ -2242,56 +2242,56 @@ module sf_compiler
         end function unit_name
 
         module recursive subroutine gen_sub_call(s, pid)
-            integer, intent(in) :: s, pid
+            integer, value :: s, pid
         end subroutine gen_sub_call
 
         module subroutine check_not_intent_in(id)
-            integer, intent(in) :: id
+            integer, value :: id
         end subroutine check_not_intent_in
 
         module subroutine gen_move_alloc(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_move_alloc
 
         module recursive subroutine gen_call_stmt(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_call_stmt
 
         module integer function whole_int_array(n, what, any_kind) result(arr)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: what
             logical, intent(in), optional :: any_kind
         end function whole_int_array
 
         module recursive subroutine set_by_call(n, which, want_real)
-            integer, intent(in) :: n, which
+            integer, value :: n, which
             logical, intent(in) :: want_real
         end subroutine set_by_call
 
         module recursive function gen_condition(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_condition
 
         module recursive subroutine gen_if(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_if
 
         module recursive subroutine gen_select(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_select
 
         module recursive subroutine gen_where(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_where
 
         module integer function mask_combine(rem, mk, negate, r) result(t)
-            integer, intent(in) :: rem, mk, r
+            integer, value :: rem, mk, r
             logical, intent(in) :: negate
         end function mask_combine
 
         module recursive subroutine masked_assign(st, mask, r)
-            integer, intent(in) :: st, mask, r
+            integer, value :: st, mask, r
         end subroutine masked_assign
 
         module subroutine push_construct(name, loop)
@@ -2300,141 +2300,141 @@ module sf_compiler
         end subroutine push_construct
 
         module subroutine pop_construct(cycle_target, exit_target)
-            integer, intent(in) :: cycle_target, exit_target
+            integer, value :: cycle_target, exit_target
         end subroutine pop_construct
 
         module recursive subroutine gen_forall(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_forall
 
         module recursive subroutine gen_forall_push(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_forall_push
 
         module recursive integer function loop_nest(f, st) result(top)
-            integer, intent(in) :: f, st
+            integer, value :: f, st
         end function loop_nest
 
         module recursive logical function depends(st, m) result(yes)
-            integer, intent(in) :: st, m
+            integer, value :: st, m
         end function depends
 
         module recursive logical function depends_inside(f) result(yes)
-            integer, intent(in) :: f
+            integer, value :: f
         end function depends_inside
 
         module recursive function base_name(n) result(name)
-            integer, intent(in) :: n
+            integer, value :: n
             character(:), allocatable :: name
         end function base_name
 
         module recursive logical function refers_to(n, name, subscripts_only) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: name
             logical, intent(in), optional :: subscripts_only
         end function refers_to
 
         module recursive subroutine gen_do(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_do
 
         module recursive function numeric_operand(n, what) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: what
             type(val_t) :: v
         end function numeric_operand
 
         module recursive subroutine gen_loop(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_loop
 
         module recursive subroutine gen_exit_cycle(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_exit_cycle
 
         module recursive subroutine gen_print(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_print
 
         module recursive subroutine gen_read(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_read
 
         module recursive logical function is_const_scalar(n) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
         end function is_const_scalar
 
         module function const_text(n, what) result(text)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: what
             character(:), allocatable :: text
         end function const_text
 
         module integer function io_int_var(n, what) result(slot)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: what
         end function io_int_var
 
         module integer function io_var(n, what, kind_words) result(slot)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: what, kind_words
         end function io_var
 
         module recursive subroutine gen_ioctl(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_ioctl
 
         module recursive subroutine read_items(parent)
-            integer, intent(in) :: parent
+            integer, value :: parent
         end subroutine read_items
 
         module recursive subroutine read_target(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end subroutine read_target
 
         module subroutine emit_read(slot, ty, deferred)
-            integer, intent(in) :: slot, ty
+            integer, value :: slot, ty
             logical, intent(in) :: deferred
         end subroutine emit_read
 
         module logical function is_char_designator(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end function is_char_designator
 
         module recursive subroutine print_items(parent)
-            integer, intent(in) :: parent
+            integer, value :: parent
         end subroutine print_items
 
         module recursive subroutine print_one(item)
-            integer, intent(in) :: item
+            integer, value :: item
         end subroutine print_one
 
         module recursive subroutine gen_stop(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_stop
 
         module recursive function gen_expr(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_expr
 
         module recursive function gen_substring(n, id) result(v)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
             type(val_t) :: v
         end function gen_substring
 
         module recursive function substring_of(s, r) result(v)
             type(val_t), intent(in) :: s
-            integer, intent(in) :: r
+            integer, value :: r
             type(val_t) :: v
         end function substring_of
 
         module integer function named(n) result(id)
-            integer, intent(in) :: n
+            integer, value :: n
         end function named
 
         module function int_literal(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function int_literal
 
@@ -2443,51 +2443,51 @@ module sf_compiler
         end function literal_kind
 
         module function real_literal(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function real_literal
 
         module recursive function gen_unary(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_unary
 
         module function op_symbol(op) result(s)
-            integer, intent(in) :: op
+            integer, value :: op
             character(:), allocatable :: s
         end function op_symbol
 
         module recursive function gen_binary(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_binary
 
         module recursive function complex_literal(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function complex_literal
 
         module recursive logical function is_const_part(n) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
         end function is_const_part
 
         module function arith_vals(op, x0, y0) result(v)
-            integer, intent(in) :: op
+            integer, value :: op
             type(val_t), intent(in) :: x0, y0
             type(val_t) :: v
         end function arith_vals
 
         module integer function arith_code(op, t) result(code)
-            integer, intent(in) :: op, t
+            integer, value :: op, t
         end function arith_code
 
         module integer function compare_op(op, int_operands) result(code)
-            integer, intent(in) :: op
+            integer, value :: op
             logical, intent(in) :: int_operands
         end function compare_op
 
         module integer function arith_op(op, int_operands) result(code)
-            integer, intent(in) :: op
+            integer, value :: op
             logical, intent(in) :: int_operands
         end function arith_op
 
@@ -2505,64 +2505,64 @@ module sf_compiler
         end function is_array_intrinsic
 
         module subroutine match_args(n, dummies, actual, user, constructor)
-            integer, intent(in) :: n
+            integer, value :: n
             character(*), intent(in) :: dummies(:)
             integer, intent(out) :: actual(:)
             logical, intent(in), optional :: user, constructor
         end subroutine match_args
 
         module recursive subroutine array_args(n, actual)
-            integer, intent(in) :: n
+            integer, value :: n
             integer, intent(out) :: actual(6)
         end subroutine array_args
 
         module recursive integer function rank_of(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function rank_of
 
         module integer function conform_rank(r1, r2, n) result(r)
-            integer, intent(in) :: r1, r2, n
+            integer, value :: r1, r2, n
         end function conform_rank
 
         module recursive integer function intrinsic_rank(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function intrinsic_rank
 
         module recursive integer function static_size(n) result(r)
-            integer, intent(in) :: n
+            integer, value :: n
         end function static_size
 
         module logical function is_leaf(n)
-            integer, intent(in) :: n
+            integer, value :: n
         end function is_leaf
 
         module subroutine push_leaf(a)
-            integer, intent(in) :: a
+            integer, value :: a
         end subroutine push_leaf
 
         module subroutine record_prep(n, lid, what, v)
-            integer, intent(in) :: n, lid, what
+            integer, value :: n, lid, what
             type(val_t), intent(in) :: v
         end subroutine record_prep
 
         module recursive subroutine prepare(n, lid)
-            integer, intent(in) :: n, lid
+            integer, value :: n, lid
         end subroutine prepare
 
         module subroutine emit_conforms(base)
-            integer, intent(in) :: base
+            integer, value :: base
         end subroutine emit_conforms
 
         module integer function new_temp_array(rank, ty) result(t)
-            integer, intent(in) :: rank, ty
+            integer, value :: rank, ty
         end function new_temp_array
 
         module subroutine set_array_type(t, ty)
-            integer, intent(in) :: t, ty
+            integer, value :: t, ty
         end subroutine set_array_type
 
         module subroutine loop_open(src, lid, lp)
-            integer, intent(in) :: src, lid
+            integer, value :: src, lid
             type(loop_t), intent(out) :: lp
         end subroutine loop_open
 
@@ -2571,7 +2571,7 @@ module sf_compiler
         end subroutine loop_close
 
         module integer function mov_op(ty)
-            integer, intent(in) :: ty
+            integer, value :: ty
         end function mov_op
 
         module function logical_const(value) result(v)
@@ -2580,104 +2580,104 @@ module sf_compiler
         end function logical_const
 
         module subroutine check_assignable(vty, ty, name)
-            integer, intent(in) :: vty, ty
+            integer, value :: vty, ty
             character(*), intent(in) :: name
         end subroutine check_assignable
 
         module recursive function gen_array(n, want) result(av)
-            integer, intent(in) :: n, want
+            integer, value :: n, want
             type(val_t) :: av
         end function gen_array
 
         module recursive function gen_leaf(n) result(av)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: av
         end function gen_leaf
 
         module recursive function gen_elemental(n) result(av)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: av
         end function gen_elemental
 
         module recursive function convert_array(av, want) result(r)
             type(val_t), intent(in) :: av
-            integer, intent(in) :: want
+            integer, value :: want
             type(val_t) :: r
         end function convert_array
 
         module recursive subroutine assign_whole_array(arr, ty, rank, is_alloc, rhs, name)
-            integer, intent(in) :: arr, ty, rank, rhs
+            integer, value :: arr, ty, rank, rhs
             logical, intent(in) :: is_alloc
             character(*), intent(in) :: name
         end subroutine assign_whole_array
 
         module recursive subroutine store_element(t, id, rhs)
-            integer, intent(in) :: t, id, rhs
+            integer, value :: t, id, rhs
         end subroutine store_element
 
         module recursive subroutine store_section(t, id, rhs)
-            integer, intent(in) :: t, id, rhs
+            integer, value :: t, id, rhs
         end subroutine store_section
 
         module recursive function eval_subscripts(n, id) result(ss)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
             type(subs_t) :: ss
         end function eval_subscripts
 
         module subroutine check_subscript_count(n, id)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
         end subroutine check_subscript_count
 
         module recursive integer function optional_subscript(n) result(slot)
-            integer, intent(in) :: n
+            integer, value :: n
         end function optional_subscript
 
         module recursive integer function int_subscript(n) result(slot)
-            integer, intent(in) :: n
+            integer, value :: n
         end function int_subscript
 
         module subroutine emit_section(arr, ss)
-            integer, intent(in) :: arr
+            integer, value :: arr
             type(subs_t), intent(in) :: ss
         end subroutine emit_section
 
         module recursive function gen_section_value(n, id) result(av)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
             type(val_t) :: av
         end function gen_section_value
 
         module recursive integer function gen_index(n, id) result(idx)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
         end function gen_index
 
         module recursive function gen_element(n, id) result(v)
-            integer, intent(in) :: n, id
+            integer, value :: n, id
             type(val_t) :: v
         end function gen_element
 
         module integer function base_type(base, kexpr) result(ty)
-            integer, intent(in) :: base, kexpr
+            integer, value :: base, kexpr
         end function base_type
 
         module recursive function gen_constructor(n) result(av)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: av
         end function gen_constructor
 
         module recursive subroutine cons_items(parent, t, ty, typed)
-            integer, intent(in) :: parent, t
+            integer, value :: parent, t
             integer, intent(inout) :: ty
             logical, intent(in) :: typed
         end subroutine cons_items
 
         module recursive subroutine gen_implied_do(n, mode, t, ty, typed)
-            integer, intent(in) :: n, mode, t
+            integer, value :: n, mode, t
             integer, intent(inout) :: ty
             logical, intent(in) :: typed
         end subroutine gen_implied_do
 
         module recursive subroutine gen_allocate(s)
-            integer, intent(in) :: s
+            integer, value :: s
         end subroutine gen_allocate
 
         module recursive function transfer_array(n, actual, one) result(av)
@@ -2687,83 +2687,83 @@ module sf_compiler
         end function transfer_array
 
         module recursive function gen_array_intrinsic_scalar(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_array_intrinsic_scalar
 
         module recursive integer function section_shape(arg) result(t)
-            integer, intent(in) :: arg
+            integer, value :: arg
         end function section_shape
 
         module recursive function array_inquiry(name, arg, dnode) result(v)
             character(*), intent(in) :: name
-            integer, intent(in) :: arg, dnode
+            integer, value :: arg, dnode
             type(val_t) :: v
         end function array_inquiry
 
         module recursive function gen_reduction(name, src, mask) result(acc)
             character(*), intent(in) :: name
-            integer, intent(in) :: src, mask
+            integer, value :: src, mask
             type(val_t) :: acc
         end function gen_reduction
 
         module function extreme(ty, lowest) result(v)
-            integer, intent(in) :: ty
+            integer, value :: ty
             logical, intent(in) :: lowest
             type(val_t) :: v
         end function extreme
 
         module recursive subroutine gen_location(name, src, mask, bi, first, value, back_node)
             character(*), intent(in) :: name
-            integer, intent(in) :: src, mask
+            integer, value :: src, mask
             type(val_t), intent(out) :: bi
             integer, intent(out) :: first
             integer, intent(in), optional :: value, back_node
         end subroutine gen_location
 
         module recursive function gen_dot_product(a, b) result(acc)
-            integer, intent(in) :: a, b
+            integer, value :: a, b
             type(val_t) :: acc
         end function gen_dot_product
 
         module function identity(ty, v) result(c)
-            integer, intent(in) :: ty, v
+            integer, value :: ty, v
             type(val_t) :: c
         end function identity
 
         module recursive function masked_values(a, mask, fill) result(r)
             type(val_t), intent(in) :: a, fill
-            integer, intent(in) :: mask
+            integer, value :: mask
             type(val_t) :: r
         end function masked_values
 
         module recursive function gen_pack(n, src, mask, vector) result(av)
-            integer, intent(in) :: n, src, mask, vector
+            integer, value :: n, src, mask, vector
             type(val_t) :: av
         end function gen_pack
 
         module recursive function gen_unpack(n, vector, mask, field) result(av)
-            integer, intent(in) :: n, vector, mask, field
+            integer, value :: n, vector, mask, field
             type(val_t) :: av
         end function gen_unpack
 
         module recursive function spread_scalar(n, source, dimn, ncopies) result(av)
-            integer, intent(in) :: n, source, dimn, ncopies
+            integer, value :: n, source, dimn, ncopies
             type(val_t) :: av
         end function spread_scalar
 
         module recursive function gen_array_intrinsic_array(n) result(av)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: av
         end function gen_array_intrinsic_array
 
         module recursive function gen_call(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_call
 
         module recursive function gen_merge(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_merge
 
@@ -2772,36 +2772,36 @@ module sf_compiler
         end function is_char_intrinsic
 
         module recursive function gen_char_intrinsic(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_char_intrinsic
 
         module recursive function gen_storage_size(n) result(v)
-            integer, intent(in) :: n
+            integer, value :: n
             type(val_t) :: v
         end function gen_storage_size
 
         module subroutine scalar_layout(ty, clen, bytes, align)
-            integer, intent(in) :: ty, clen
+            integer, value :: ty, clen
             integer(i8), intent(out) :: bytes, align
         end subroutine scalar_layout
 
         module recursive subroutine type_layout(dt, bytes, align)
-            integer, intent(in) :: dt
+            integer, value :: dt
             integer(i8), intent(out) :: bytes, align
         end subroutine type_layout
 
         module recursive integer function value_type(a) result(t)
-            integer, intent(in) :: a
+            integer, value :: a
         end function value_type
 
         module integer function arg_type(a) result(t)
-            integer, intent(in) :: a
+            integer, value :: a
         end function arg_type
 
         module recursive function inquiry(name, t) result(v)
             character(*), intent(in) :: name
-            integer, intent(in) :: t
+            integer, value :: t
             type(val_t) :: v
         end function inquiry
     end interface

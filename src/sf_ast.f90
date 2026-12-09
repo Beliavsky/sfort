@@ -253,7 +253,7 @@ module sf_ast
 contains
 
     integer function new_node(kind, line, col) result(id)
-        integer, intent(in) :: kind, line, col
+        integer, value :: kind, line, col
         type(node_t), allocatable :: tmp(:)
         if (.not. allocated(nodes)) allocate (nodes(1024))
         if (count == size(nodes)) then
@@ -270,7 +270,7 @@ contains
     end function new_node
 
     subroutine add_kid(parent, child)
-        integer, intent(in) :: parent, child
+        integer, value :: parent, child
         integer, allocatable :: tmp(:)
         associate (p => nodes(parent))
             if (.not. allocated(p%kids)) allocate (p%kids(4))
@@ -285,12 +285,12 @@ contains
     end subroutine add_kid
 
     pure integer function nkids(id)
-        integer, intent(in) :: id
+        integer, value :: id
         nkids = nodes(id)%nk
     end function nkids
 
     pure integer function kid(id, i)
-        integer, intent(in) :: id, i
+        integer, value :: id, i
         kid = nodes(id)%kids(i)
     end function kid
 

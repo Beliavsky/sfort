@@ -7,7 +7,7 @@ contains
 
     ! ------------------------------------------------------------ diagnostics
     module subroutine locate(n)
-        integer, intent(in) :: n
+        integer, value :: n
         at_line = nodes(n)%line
         at_col = nodes(n)%col
     end subroutine locate
@@ -18,13 +18,13 @@ contains
     end subroutine error
 
     module subroutine error_at(n, msg)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: msg
         call die(nodes(n)%line, nodes(n)%col, msg, EXIT_SOURCE_ERROR)
     end subroutine error_at
 
     module function type_name(ty) result(s)
-        integer, intent(in) :: ty
+        integer, value :: ty
         character(:), allocatable :: s
         select case (ty)
         case (TY_I4); s = 'INTEGER(4)'
@@ -46,7 +46,7 @@ contains
     end function type_name
 
     module logical function is_enum(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         is_enum = ty > TY_ENUM0
     end function is_enum
 
@@ -73,18 +73,18 @@ contains
 
     ! ------------------------------------------------------------ types
     module logical function is_int(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         is_int = ty == TY_I4 .or. ty == TY_I8
     end function is_int
 
     module logical function is_logical(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         is_logical = ty == TY_L .or. ty == TY_L1 .or. ty == TY_L2 .or. ty == TY_L8
     end function is_logical
 
     ! LOGICAL(k), for k = 1, 2, 4 or 8.
     module integer function logical_type(k)
-        integer, intent(in) :: k
+        integer, value :: k
         select case (k)
         case (1); logical_type = TY_L1
         case (2); logical_type = TY_L2
@@ -94,27 +94,27 @@ contains
     end function logical_type
 
     module logical function is_real(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         is_real = ty == TY_R4 .or. ty == TY_R8
     end function is_real
 
     module logical function is_complex(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         is_complex = ty == TY_C4 .or. ty == TY_C8
     end function is_complex
 
     module logical function is_numeric(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         is_numeric = is_int(ty) .or. is_real(ty) .or. is_complex(ty)
     end function is_numeric
 
     module integer function complex_type(k)
-        integer, intent(in) :: k
+        integer, value :: k
         complex_type = merge(TY_C8, TY_C4, k == 8)
     end function complex_type
 
     module integer function kind_of(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         select case (ty)
         case (TY_I8, TY_R8, TY_C8, TY_L8); kind_of = 8
         case (TY_STR, TY_L1); kind_of = 1
@@ -124,7 +124,7 @@ contains
     end function kind_of
 
     module integer function bank_of(ty)
-        integer, intent(in) :: ty
+        integer, value :: ty
         if (is_int(ty) .or. ty > TY_ENUM0) then
             bank_of = BANK_INT
         else if (is_real(ty)) then
@@ -139,12 +139,12 @@ contains
     end function bank_of
 
     module integer function int_type(k)
-        integer, intent(in) :: k
+        integer, value :: k
         int_type = merge(TY_I8, TY_I4, k == 8)
     end function int_type
 
     module integer function real_type(k)
-        integer, intent(in) :: k
+        integer, value :: k
         real_type = merge(TY_R8, TY_R4, k == 8)
     end function real_type
 
@@ -153,7 +153,7 @@ contains
     ! With a COMPLEX operand the result is COMPLEX, of the larger kind of the
     ! REAL or COMPLEX operands.
     module integer function common_type(t1, t2)
-        integer, intent(in) :: t1, t2
+        integer, value :: t1, t2
         integer :: k
         if (is_complex(t1) .or. is_complex(t2)) then
             k = 4
@@ -166,7 +166,7 @@ contains
     end function common_type
 
     module function temp(ty) result(v)
-        integer, intent(in) :: ty
+        integer, value :: ty
         type(val_t) :: v
         v%ty = ty
         v%slot = new_slot(bank_of(ty), '', .false.)
@@ -174,7 +174,7 @@ contains
 
     module recursive function convert(v, ty) result(r)
         type(val_t), intent(in) :: v
-        integer, intent(in) :: ty
+        integer, value :: ty
         type(val_t) :: r
         integer :: pc
         if (v%ty == ty) then
@@ -247,7 +247,7 @@ contains
 
     module integer function add_symbol(name, ty, slot, is_param) result(id)
         character(*), intent(in) :: name
-        integer, intent(in) :: ty, slot
+        integer, value :: ty, slot
         logical, intent(in) :: is_param
         type(sym_t), allocatable :: tmp(:)
         if (.not. allocated(syms)) allocate (syms(64))
@@ -342,7 +342,7 @@ contains
     ! An interface block, generic (with a name, operator or assignment) or
     ! not. Interface bodies describe external procedures.
     module subroutine declare_interface(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, k, gid, id, j, saved, imported
         type(generic_t), allocatable :: tmp(:)
         type(name_t), allocatable :: ntmp(:)
@@ -432,7 +432,7 @@ contains
 
     ! A generic in the current scope with the specifics of generics g1 and g2.
     module integer function merged_generic(g1, g2, name) result(gid)
-        integer, intent(in) :: g1, g2
+        integer, value :: g1, g2
         character(*), intent(in) :: name
         type(generic_t), allocatable :: tmp(:)
         integer :: i
@@ -461,7 +461,7 @@ contains
     ! Look up the specific names of generic gid (once its scope's procedures
     ! are declared).
     module subroutine resolve_generic(gid)
-        integer, intent(in) :: gid
+        integer, value :: gid
         integer :: i, id, saved, pid
         integer, allocatable :: ptmp(:)
         if (generics(gid)%resolved) return
@@ -503,7 +503,7 @@ contains
     ! The specific procedure of generic gid matching actual arguments args
     ! (by type, kind and rank, as the standard requires), or 0.
     module recursive integer function choose_specific(gid, args) result(pid)
-        integer, intent(in) :: gid
+        integer, value :: gid
         integer, intent(in) :: args(:)
         integer :: c
         call resolve_generic(gid)
@@ -515,7 +515,7 @@ contains
     end function choose_specific
 
     module recursive logical function specific_matches(pid, args) result(ok)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer, intent(in) :: args(:)
         integer :: no, i, j, a, pos, dt, ty, r, e
         integer, allocatable :: actual(:)
@@ -575,7 +575,7 @@ contains
     ! A hidden name of procedure pid in the current scope (which may not see
     ! the procedure itself, if it is PRIVATE to its module).
     module function proc_alias(pid) result(alias)
-        integer, intent(in) :: pid
+        integer, value :: pid
         character(:), allocatable :: alias
         integer :: id, aid, sc
         alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
@@ -594,9 +594,10 @@ contains
     ! Calls of generic names, defined operators and defined assignment become
     ! calls of the matching specific procedure (n is rewritten in place).
     module recursive subroutine resolve_generic_use(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: id, pid, dt, a, b, i
         integer, allocatable :: args(:)
+        logical :: intrinsic_operands
         character(:), allocatable :: gname
         select case (nodes(n)%kind)
         case (N_CALL, N_CALL_STMT)
@@ -621,13 +622,29 @@ contains
             b = 0
             if (nodes(n)%kind == N_BINARY) b = nodes(n)%b
             if (nodes(n)%op /= OP_DEFINED) then
-                ! Only operands of derived type can have a defined meaning
-                ! for an intrinsic operator.
-                if (.not. is_struct(a, dt)) then
-                    if (b == 0) return
-                    if (.not. is_struct(b, dt)) return
-                end if
                 gname = 'operator('//op_symbol_of(nodes(n)%op, b == 0)//')'
+                ! Operands of intrinsic types: a defined meaning only where
+                ! the intrinsic one does not apply (+ of CHARACTER values,
+                ! say), which is when a specific matches them (one cannot
+                ! overlap an intrinsic meaning).
+                if (.not. is_struct(a, dt)) then
+                    if (b == 0) then
+                        intrinsic_operands = .true.
+                    else
+                        intrinsic_operands = .not. is_struct(b, dt)
+                    end if
+                    if (intrinsic_operands) then
+                        id = lookup(gname)
+                        if (id == 0) return
+                        if (syms(id)%gen == 0) return
+                        if (b == 0) then
+                            args = [a]
+                        else
+                            args = [a, b]
+                        end if
+                        if (choose_specific(syms(id)%gen, args) == 0) return
+                    end if
+                end if
             else
                 gname = 'operator('//nodes(n)%name//')'
             end if
@@ -690,7 +707,7 @@ contains
     ! operand as the object (so that the call is dispatched if it is
     ! polymorphic). False if no such binding fits.
     module recursive logical function type_bound_use(n, gname, args) result(done)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: gname
         integer, intent(in) :: args(:)
         integer :: i, dt, g, b, pid, j, k, comp
@@ -740,7 +757,7 @@ contains
 
     ! The symbol of operator op as written in an OPERATOR(...) interface.
     module function op_symbol_of(op, unary) result(t)
-        integer, intent(in) :: op
+        integer, value :: op
         logical, intent(in) :: unary
         character(:), allocatable :: t
         select case (op)
@@ -760,7 +777,7 @@ contains
     ! An interface block: each body must describe an external procedure
     ! defined in this file, which is what calls use.
     module subroutine check_interface(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, f, id, pid
         character(:), allocatable :: what
         do i = 1, nkids(s)
@@ -788,7 +805,7 @@ contains
     ! DATA: initial values of variables, array elements (constant subscripts)
     ! and implied-DO lists of them, set in the static storage at compile time.
     module subroutine gen_data(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, j, objs, vals, nv, iv, left
         integer, allocatable :: vnode(:)
         integer(i8), allocatable :: vrep(:)
@@ -818,7 +835,7 @@ contains
     contains
         ! The next value, as a constant slot of type ty.
         integer function next_value(ty, name, at) result(slot)
-            integer, intent(in) :: ty, at
+            integer, value :: ty, at
             character(*), intent(in) :: name
             if (iv > nv) call error_at(at, 'DATA has fewer values than variables')
             if (nodes(vnode(iv))%kind == N_BOZ) then
@@ -837,7 +854,7 @@ contains
         end function next_value
 
         recursive subroutine data_object(o)
-            integer, intent(in) :: o
+            integer, value :: o
             integer :: id, sl, arr, k, dm, saved_scope, cid
             integer(i8) :: n, lin, sub, lo, hi, st, ival
             call locate(o)
@@ -909,7 +926,7 @@ contains
         end subroutine data_object
 
         subroutine ensure_init(arr, n, ty)
-            integer, intent(in) :: arr, ty
+            integer, value :: arr, ty
             integer(i8), intent(in) :: n
             integer(i8) :: q
             if (prog%arrays(arr)%has_init) return
@@ -928,7 +945,7 @@ contains
         end subroutine ensure_init
 
         subroutine set_element(arr, lin, sl, ty)
-            integer, intent(in) :: arr, sl, ty
+            integer, value :: arr, sl, ty
             integer(i8), intent(in) :: lin
             select case (bank_of(ty))
             case (BANK_INT); prog%arrays(arr)%iv(lin) = prog%iinit(sl)
@@ -944,7 +961,7 @@ contains
     ! external function, as in "real :: f" or "real, external :: f", rather
     ! than a variable. The type must agree with the function's.
     module logical function external_type_decl(s, e, ty) result(yes)
-        integer, intent(in) :: s, e, ty
+        integer, value :: s, e, ty
         integer :: id, pid
         character(:), allocatable :: name
         yes = .false.
@@ -974,7 +991,7 @@ contains
     ! The external procedure of symbol id is declared in the current scope
     ! (by a type declaration or an interface), which gives a function its type.
     module subroutine declare_external_here(id, iface)
-        integer, intent(in) :: id
+        integer, value :: id
         logical, intent(in) :: iface
         integer :: aid, sc
         aid = find_in_scope(cur_scope, syms(id)%name)
@@ -991,7 +1008,7 @@ contains
     ! (assumed-shape, ALLOCATABLE or OPTIONAL arguments, an array or
     ! deferred-length result, keyword arguments) without one in scope.
     module subroutine check_external_interface(n, pid)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         integer :: id, i
         character(:), allocatable :: why
         id = lookup(nodes(n)%name)
@@ -1022,7 +1039,7 @@ contains
     ! it: as in Fortran, its type must be known here, so it must be declared
     ! (or have its implicit type).
     module subroutine check_external_type(n, pid)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         integer :: id
         id = lookup(nodes(n)%name)
         if (id == 0) return
@@ -1038,7 +1055,7 @@ contains
     ! A name given attributes (DIMENSION, PARAMETER, ...) but no type: the
     ! implicit type, unless IMPLICIT NONE is in effect.
     module subroutine implicit_decl(s, base, k)
-        integer, intent(in) :: s
+        integer, value :: s
         integer, intent(out) :: base, k
         integer :: ty
         character(:), allocatable :: name

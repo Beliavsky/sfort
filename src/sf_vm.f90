@@ -5647,7 +5647,13 @@ contains
         hfmt = '*'
         call ld_next(tok, quoted, status)
         select case (status)
-        case (LD_VALUE); text = tok
+        case (LD_VALUE)
+            ! (As gfortran: with DECIMAL='POINT', a ";" by itself after the
+            ! first item is a null value, leaving its item unchanged.)
+            if (.not. quoted .and. .not. cur_comma .and. rd_item > 1) then
+                if (tok == ';') return
+            end if
+            text = tok
         case (LD_EOF); call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)), 'End of file')
         end select
     end subroutine next_input
@@ -5996,8 +6002,9 @@ contains
         case (OP_CFUNC)
             call char_function(c, d, a, b, k)
         case (OP_ALEN)
-            ! d = element length of CHARACTER array a
-            if (.not. arrs(a)%alloc) call not_allocated(a)
+            ! d = element length of CHARACTER array a (an unallocated one's
+            ! too, unless its length is deferred)
+            if (.not. arrs(a)%alloc .and. arrs(a)%clen < 0) call not_allocated(a)
             if (arrs(a)%clen >= 0) then
                 ib(d) = arrs(a)%clen
             else if (arrs(a)%n > 0) then

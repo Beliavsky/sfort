@@ -97,7 +97,7 @@ contains
     ! spec, with its kind and length expressions, which name what is visible
     ! there too. Others are left for the compiler, which uses x's symbol.
     recursive subroutine resolve_typeofs(u, chain)
-        integer, intent(in) :: u
+        integer, value :: u
         integer, intent(in) :: chain(:)
         integer :: j, k
         do j = 1, nkids(u)
@@ -126,7 +126,7 @@ contains
         end do
     contains
         recursive subroutine find_blocks(s, ch)
-            integer, intent(in) :: s
+            integer, value :: s
             integer, intent(in) :: ch(:)
             integer :: q
             if (s <= 0) return
@@ -145,7 +145,7 @@ contains
     ! INTEGER literal, n dimensions ":" (ival 0, or ival 3 for RANK(0), a
     ! scalar); otherwise left for resolve_typeofs (chain: where to find n).
     subroutine rank_shape(sh, chain)
-        integer, intent(in) :: sh
+        integer, value :: sh
         integer, intent(in), optional :: chain(:)
         integer :: e, r, j, q, s, src, rng
         e = nodes(sh)%a
@@ -236,7 +236,7 @@ contains
 
     ! An image selector after designator d: d[i, j, STAT=s].
     integer function parse_image_selector(d) result(e)
-        integer, intent(in) :: d
+        integer, value :: d
         integer :: x, kw
         e = new_node(N_COINDEX, cur_line(), cur_col())
         nodes(e)%a = d
@@ -413,7 +413,7 @@ contains
 
     ! A mode specifier (DECIMAL=, SIGN=, ...) of READ or WRITE s, at name =.
     subroutine add_mode(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: kw, v
         if (nodes(s)%modes == 0) nodes(s)%modes = new_node(N_ARGLIST, cur_line(), cur_col())
         kw = new_node(N_KWARG, cur_line(), cur_col())
@@ -425,13 +425,13 @@ contains
     end subroutine add_mode
 
     subroutine error_at_node(n, msg)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: msg
         call die(nodes(n)%line, nodes(n)%col, msg, EXIT_SOURCE_ERROR)
     end subroutine error_at_node
 
     recursive subroutine resolve_typeof(d, chain, depth)
-        integer, intent(in) :: d, depth
+        integer, value :: d, depth
         integer, intent(in) :: chain(:)
         integer :: i, j, q, s, src
         character(:), allocatable :: x
@@ -654,7 +654,7 @@ contains
     !   its USE statements, if it has declarations); its other procedures
     !   are PRIVATE too.
     subroutine merge_submodules(root)
-        integer, intent(in) :: root
+        integer, value :: root
         integer :: i, u, m, nsub, progress
         logical, allocatable :: done(:)
         integer, allocatable :: keep(:)
@@ -708,7 +708,7 @@ contains
         end do
     contains
         logical function is_submodule(x)
-            integer, intent(in) :: x
+            integer, value :: x
             is_submodule = nodes(x)%kind == N_MODULE .and. nodes(x)%op == 1
         end function is_submodule
 
@@ -736,7 +736,7 @@ contains
 
     ! Submodule s into module m.
     subroutine merge_one(s, m)
-        integer, intent(in) :: s, m
+        integer, value :: s, m
         integer :: j, k, x, uses, acc, list
         logical :: has_decls
         ! Its USE statements (for its procedures, and its declarations).
@@ -797,7 +797,7 @@ contains
         call add_kid(list, s)
     contains
         subroutine add_name(a, name, at)
-            integer, intent(in) :: a, at
+            integer, value :: a, at
             character(*), intent(in) :: name
             integer :: v
             v = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
@@ -809,7 +809,7 @@ contains
     ! Statement x into the specification part of module m: a USE statement
     ! after its USE statements, anything else before its first procedure.
     subroutine insert_spec(m, x, is_use)
-        integer, intent(in) :: m, x
+        integer, value :: m, x
         logical, intent(in) :: is_use
         integer :: j, at
         integer, allocatable :: k(:)
@@ -835,7 +835,7 @@ contains
 
     ! Copies of the USE statements uses at the start of procedure f.
     subroutine prepend_uses(f, uses)
-        integer, intent(in) :: f, uses
+        integer, value :: f, uses
         integer :: j, c
         integer, allocatable :: k(:)
         if (nkids(uses) == 0) return
@@ -855,7 +855,7 @@ contains
     ! submodule s, or of m itself when s = m): each completed from its
     ! interface body in m, which goes.
     subroutine complete_separate(m, s)
-        integer, intent(in) :: m, s
+        integer, value :: m, s
         integer :: j, f, ib, blk
         integer, allocatable :: procs(:)
         ! (The procedures listed first: an emptied interface block leaves m.)
@@ -882,7 +882,7 @@ contains
     ! The interface body named name (with the MODULE prefix) in module m:
     ! its interface block and node, or 0.
     subroutine find_body(m, name, blk, ib)
-        integer, intent(in) :: m
+        integer, value :: m
         character(*), intent(in) :: name
         integer, intent(out) :: blk, ib
         integer :: j, k, x
@@ -905,7 +905,7 @@ contains
     ! MODULE PROCEDURE f: the header and declarations of interface body ib
     ! (copied), then f's own statements.
     subroutine take_interface(f, ib)
-        integer, intent(in) :: f, ib
+        integer, value :: f, ib
         integer :: j, n, c, nu
         integer, allocatable :: k(:)
         nodes(f)%op = nodes(ib)%op
@@ -956,7 +956,7 @@ contains
     ! its name stays as a specific procedure; an unnamed block left empty
     ! goes from module m).
     subroutine remove_body(blk, ib, m)
-        integer, intent(in) :: blk, ib, m
+        integer, value :: blk, ib, m
         integer :: j, n, v
         integer, allocatable :: k(:)
         if (len(nodes(blk)%name) > 0) then
@@ -991,7 +991,7 @@ contains
 
     ! A deep copy of the tree at n (0 for none).
     recursive integer function clone(n) result(c)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: j, x
         c = 0
         if (n == 0) return
@@ -1215,25 +1215,25 @@ contains
 
     ! ---------------------------------------------------------------- tokens
     integer function tk(offset)
-        integer, intent(in) :: offset
+        integer, value :: offset
         tk = tl%kind(min(p + offset, tl%n))
     end function tk
 
     function tx(offset) result(s)
-        integer, intent(in) :: offset
+        integer, value :: offset
         character(:), allocatable :: s
         s = tl%str(min(p + offset, tl%n))
     end function tx
 
     logical function is_op(offset, text)
-        integer, intent(in) :: offset
+        integer, value :: offset
         character(*), intent(in) :: text
         is_op = tk(offset) == T_OP
         if (is_op) is_op = tx(offset) == text
     end function is_op
 
     logical function is_word(offset, text)
-        integer, intent(in) :: offset
+        integer, value :: offset
         character(*), intent(in) :: text
         is_word = tk(offset) == T_NAME
         if (is_word) is_word = tx(offset) == text
@@ -1329,7 +1329,7 @@ contains
     ! INTEGER, REAL, DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL, with
     ! a kind ((k), (kind=k) or *n), and CHARACTER.
     integer function parse_implicit(line, col) result(s)
-        integer, intent(in) :: line, col
+        integer, value :: line, col
         integer :: base, kexpr, j, depth, la, lf, r
         character(:), allocatable :: w, first, last
         s = new_node(N_IMPLICIT_NONE, line, col)
@@ -1415,7 +1415,7 @@ contains
 
     ! The kind of a type written TYPE*n (at "*"): an N_INT node.
     integer function star_kind(base) result(k)
-        integer, intent(in) :: base
+        integer, value :: base
         integer :: n
         character(16) :: buf
         call std_extension('the "*n" form of a type, as in REAL*8,', cur_line(), cur_col())
@@ -1516,7 +1516,7 @@ contains
     ! After CONTAINS in a program or procedure: its internal procedures, up to
     ! the END of the host, as an N_CONTAINS kid of the host.
     recursive subroutine parse_internals(host)
-        integer, intent(in) :: host
+        integer, value :: host
         integer :: c, f, b
         c = new_node(N_CONTAINS, cur_line(), cur_col())
         p = p + 1
@@ -1628,7 +1628,7 @@ contains
     ! construct being parsed. Report a stray END/ELSE as such; otherwise report
     ! the construct (at line, col) that is missing its END.
     subroutine stray_end(stop_at, construct, line, col)
-        integer, intent(in) :: stop_at
+        integer, value :: stop_at
         character(*), intent(in), optional :: construct
         integer, intent(in), optional :: line, col
         select case (stop_at)
@@ -1663,7 +1663,7 @@ contains
 
     ! Parse statements into parent until a block-ending statement; report which.
     recursive subroutine parse_block(parent, stop_at)
-        integer, intent(in) :: parent
+        integer, value :: parent
         integer, intent(out) :: stop_at
         integer :: s, lbl
         do
@@ -1708,7 +1708,7 @@ contains
     ! Add statement s (0 for a CONTINUE) with label lbl to parent; after an IF
     ! or SELECT CASE construct whose END had a label, add a labeled CONTINUE.
     subroutine add_stmt(parent, s, lbl)
-        integer, intent(in) :: parent, s, lbl
+        integer, value :: parent, s, lbl
         integer :: t, c
         t = s
         if (t == 0 .and. lbl /= 0) t = new_node(N_CONTINUE, cur_line(), cur_col())
@@ -1726,7 +1726,7 @@ contains
     ! The body of DO n ..., up to and including the statement labeled n (or
     ! "n END DO"); loops may share that statement.
     recursive subroutine parse_labeled_body(s, target, line, col)
-        integer, intent(in) :: s, target, line, col
+        integer, value :: s, target, line, col
         integer :: lbl, st, b
         do
             call skip_eos()
@@ -1767,7 +1767,7 @@ contains
     ! rebuilt from the tokens: blanks outside strings do not matter in a
     ! format, and the tokens keep the characters of names and numbers.
     subroutine parse_format_stmt(lbl)
-        integer, intent(in) :: lbl
+        integer, value :: lbl
         character(:), allocatable :: text, next_name
         integer :: line, col
         line = cur_line()
@@ -1812,7 +1812,7 @@ contains
     subroutine add_format(list, n, lbl, node, text, line, col)
         type(format_t), allocatable, intent(inout) :: list(:)
         integer, intent(inout) :: n
-        integer, intent(in) :: lbl, node
+        integer, value :: lbl, node
         character(*), intent(in) :: text
         integer, intent(in), optional :: line, col
         type(format_t), allocatable :: tmp(:)
@@ -1838,7 +1838,7 @@ contains
     ! At the end of a program unit whose FORMAT statements and references
     ! start after d0 and r0: give each reference its format.
     subroutine resolve_formats(d0, r0)
-        integer, intent(in) :: d0, r0
+        integer, value :: d0, r0
         integer :: i, j, k
         logical :: found
         do i = d0 + 1, nfmt_defs
@@ -1871,7 +1871,7 @@ contains
     end subroutine text_int
 
     function int_text(v) result(t)
-        integer, intent(in) :: v
+        integer, value :: v
         character(:), allocatable :: t
         character(12) :: buf
         write (buf, '(i0)') v
@@ -2183,7 +2183,7 @@ contains
     end function generic_name
 
     subroutine parse_name_list(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: item
         do
             item = new_node(N_NAME, cur_line(), cur_col())
@@ -2269,7 +2269,7 @@ contains
     ! Offset from p of the token after the parenthesized list that starts at
     ! offset k.
     integer function after_brackets(k) result(j)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: level
         level = 0
         j = k
@@ -2288,7 +2288,7 @@ contains
     end function after_brackets
 
     integer function after_parens(k) result(j)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: level
         level = 0
         j = k
@@ -2309,7 +2309,7 @@ contains
     ! Arguments or subscripts after "(", through the closing ")". Each is an
     ! expression, a keyword argument (N_KWARG) or a subscript triplet (N_RANGE).
     recursive subroutine parse_args(parent)
-        integer, intent(in) :: parent
+        integer, value :: parent
         integer :: arg, val
         if (is_op(0, ')')) then
             p = p + 1
@@ -2560,7 +2560,7 @@ contains
 
     ! END=, ERR= or EOR= label of a READ or WRITE statement s.
     subroutine add_branch(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: k, b
         if (nodes(s)%branches == 0) then
             b = new_node(N_ARGLIST, cur_line(), cur_col())
@@ -2825,7 +2825,7 @@ contains
     ! may use constants defined before it). A name with no type
     ! declaration gets a BASE_IMPLICIT one. nd dummies (from args) keep SAVE off.
     subroutine normalize_spec(unit, args)
-        integer, intent(in) :: unit, args
+        integer, value :: unit, args
         integer, allocatable :: list(:), out(:)
         integer :: n, i, j, k, s, e, d, nl, no, spec_end, m
         logical :: save_all
@@ -2981,7 +2981,7 @@ contains
         end subroutine data_saves
 
         recursive subroutine save_object(o)
-            integer, intent(in) :: o
+            integer, value :: o
             integer :: q, t, y
             if (nodes(o)%kind == N_IMPLIED_DO) then
                 do q = 1, nkids(o)
@@ -3009,7 +3009,7 @@ contains
         subroutine push(a, na, v)
             integer, allocatable, intent(inout) :: a(:)
             integer, intent(inout) :: na
-            integer, intent(in) :: v
+            integer, value :: v
             integer, allocatable :: t(:)
             if (na == size(a)) then
                 allocate (t(2*na))
@@ -3023,7 +3023,7 @@ contains
         subroutine remove(a, na, v)
             integer, intent(inout) :: a(:)
             integer, intent(inout) :: na
-            integer, intent(in) :: v
+            integer, value :: v
             integer :: q
             do q = 1, na
                 if (a(q) == v) then
@@ -3054,7 +3054,7 @@ contains
         end function find_decl
 
         logical function in_out(dd)
-            integer, intent(in) :: dd
+            integer, value :: dd
             in_out = any(out(1:no) == dd)
         end function in_out
 
@@ -3404,7 +3404,7 @@ contains
     ! CLASS DEFAULT blocks, then END SELECT.
     recursive integer function parse_select_type(cname, line, col) result(s)
         character(*), intent(in) :: cname
-        integer, intent(in) :: line, col
+        integer, value :: line, col
         integer :: sel, g, stop_at, an, e
         p = p + 1
         s = new_node(N_SELECT_TYPE, line, col)
@@ -3581,7 +3581,7 @@ contains
     ! RANK (after SELECT).
     recursive integer function parse_select_rank(cname, line, col) result(s)
         character(*), intent(in) :: cname
-        integer, intent(in) :: line, col
+        integer, value :: line, col
         integer :: an, sel, c, r, stop_at
         p = p + 1
         s = new_node(N_SELECT_RANK, line, col)
@@ -3851,7 +3851,7 @@ contains
     ! The header of FORALL or DO CONCURRENT: ([integer [(kind)] ::] i = lo:hi
     ! [:stride], ... [, mask]), into a and b of s.
     subroutine parse_concurrent_header(s, what)
-        integer, intent(in) :: s
+        integer, value :: s
         character(*), intent(in) :: what
         integer :: h, sp, e
         call expect_op('(')
@@ -4051,7 +4051,7 @@ contains
     ! The format of PRINT or WRITE: "*" for list-directed output, or a
     ! character literal.
     subroutine parse_format_spec(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: f, line, col
         if (is_op(0, '*')) then
             p = p + 1
@@ -4312,7 +4312,7 @@ contains
     end function parse_io_control
 
     subroutine parse_items(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: e
         do
             e = parse_expr()
@@ -4324,7 +4324,7 @@ contains
     end subroutine parse_items
 
     integer function parse_stop(line, col, is_error) result(s)
-        integer, intent(in) :: line, col
+        integer, value :: line, col
         logical, intent(in) :: is_error
         integer :: e
         s = new_node(N_STOP, line, col)
@@ -4366,7 +4366,7 @@ contains
 
     ! A .name. operator that is not intrinsic.
     logical function is_defined_op(k)
-        integer, intent(in) :: k
+        integer, value :: k
         character(:), allocatable :: t
         is_defined_op = .false.
         if (tk(k) /= T_OP) return
@@ -4727,7 +4727,7 @@ contains
     ! The rest of a conditional expression, after "(" and its first condition
     ! cond: "? e1 [: c2 ? e2] ... : e )".
     recursive integer function parse_conditional(cond, l, c) result(e)
-        integer, intent(in) :: cond, l, c
+        integer, value :: cond, l, c
         integer :: x
         call std_require(2023, 'a conditional expression', l, c)
         e = new_node(N_COND, l, c)
@@ -4926,7 +4926,7 @@ contains
     ! The type-bound procedures after CONTAINS in a type definition, up to END TYPE:
     ! PROCEDURE [, PASS[(arg)] | NOPASS | PUBLIC | PRIVATE | NON_OVERRIDABLE] [::] b [=> p], ...
     subroutine parse_bindings(t)
-        integer, intent(in) :: t
+        integer, value :: t
         integer :: b, nm, flags, pass_arg, iface
         character(:), allocatable :: attr
         do
@@ -5044,7 +5044,7 @@ contains
 
     ! Array constructor after "[" or "(/"; closer is "]" or "/".
     recursive integer function parse_constructor(l, c, closer) result(e)
-        integer, intent(in) :: l, c
+        integer, value :: l, c
         character(*), intent(in) :: closer
         integer :: item
         e = new_node(N_ARRAY_CONS, l, c)
@@ -5086,7 +5086,7 @@ contains
     ! typed ALLOCATE): op of node e = its BASE_ type, a = kind expression, b =
     ! CHARACTER length expression; false (consuming nothing) if there is none.
     logical function parse_type_spec(e, where) result(found_spec)
-        integer, intent(in) :: e
+        integer, value :: e
         character(*), intent(in) :: where
         integer :: j, kexpr, lexpr, lflags
         found_spec = .false.
@@ -5136,7 +5136,7 @@ contains
 
     ! After "(" first "," : the rest of an implied-DO (items..., var = start, end [, step]).
     recursive integer function parse_implied_do(first, l, c) result(e)
-        integer, intent(in) :: first, l, c
+        integer, value :: first, l, c
         integer :: item, var, x
         e = new_node(N_IMPLIED_DO, l, c)
         call add_kid(e, first)
@@ -5166,14 +5166,14 @@ contains
     end function parse_implied_do
 
     integer function unary(op, a, l, c) result(e)
-        integer, intent(in) :: op, a, l, c
+        integer, value :: op, a, l, c
         e = new_node(N_UNARY, l, c)
         nodes(e)%op = op
         nodes(e)%a = a
     end function unary
 
     integer function binary(op, a, b, l, c) result(e)
-        integer, intent(in) :: op, a, b, l, c
+        integer, value :: op, a, b, l, c
         e = new_node(N_BINARY, l, c)
         nodes(e)%op = op
         nodes(e)%a = a

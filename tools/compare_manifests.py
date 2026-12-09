@@ -15,6 +15,11 @@ A difference is checked by running the gfortran executable again: a
 program whose own runs differ (random seeds, times) is reported as
 nondeterministic, not as an sfort problem.
 
+--max-failures N stops after N programs that sfort fails on (any outcome
+below from "output differs" to "sfort timeout", or a nondeterministic one
+where sfort's exit status differs); the programs not run then can be run
+with --resume.
+
 Results go to OUT.jsonl (a line per manifest, written as each finishes) and
 OUT.txt (a summary by outcome, with details). --resume OUT.jsonl skips the
 manifests done in an earlier run and adds to that file.
@@ -22,6 +27,7 @@ manifests done in an earlier run and adds to that file.
 Usage:
   python tools/compare_manifests.py c:\\fortran\\2015
   python tools/compare_manifests.py c:\\fortran\\2015 -k abc --jobs 4
+  python tools/compare_manifests.py c:\\fortran\\2015 --max-failures 20
   python tools/compare_manifests.py c:\\fortran\\2015 --resume results_manifests_20261208_1830.jsonl
 
 Outcomes:
@@ -35,6 +41,8 @@ Outcomes:
   nondeterministic      two gfortran runs differ
   gfortran build fails  gfortran cannot build it (sfort's result noted)
   gfortran timeout      the gfortran executable runs longer than --timeout
+  gfortran crashes      the gfortran executable stops on a signal (a segmentation
+                        fault, say); sfort's result is noted
   skipped               not a manifest (an entry that is not an existing Fortran source)
 """
 import argparse
@@ -58,7 +66,7 @@ BUILD_PRODUCTS = (".exe", ".o", ".obj", ".mod", ".smod", ".a", ".lib")
 LITERAL = re.compile(r"""['"]([A-Za-z0-9_.\-]+\.[A-Za-z0-9]{1,6})['"]""")
 OUTCOMES = ["pass", "output differs", "files differ", "exit status differs", "sfort rejects",
             "sfort run-time error", "sfort timeout", "nondeterministic", "gfortran build fails",
-            "gfortran timeout", "skipped"]
+            "gfortran timeout", "gfortran crashes", "skipped"]
 
 
 def find_sfort():
@@ -125,7 +133,8 @@ def data_files(sources, directory, max_mb):
             continue
         for m in LITERAL.finditer(text):
             n = m.group(1)
-            if n.lower() in seen or n.lower().endswith(FORTRAN_SUFFIXES) or n.lower().endswith(BUILD_PRODUCTS):
+            # (Sources too: a program may read one as data.)
+            if n.lower() in seen or n.lower().endswith(BUILD_PRODUCTS):
                 continue
             seen.add(n.lower())
             p = os.path.join(directory, n)
@@ -237,6 +246,12 @@ def compare(manifest, args, env, work_root):
         r["gfortran exit"], r["sfort exit"] = g_rc, s_rc
         same_out = g_out == s_out
         same_files = g_files == s_files
+        if "Program received signal" in g_err and not (same_out and g_rc == s_rc):
+            # (Undefined behavior, which sfort may report as an error.)
+            r["outcome"] = "gfortran crashes"
+            r["gfortran signal"] = first_error(g_err) or g_err.strip().splitlines()[0][:200]
+            r["sfort"] = "exit %d" % s_rc + ((": " + first_error(s_err)) if s_rc else "")
+            return r
         if same_out and same_files and g_rc == s_rc:
             r["outcome"] = "pass"
             return r
@@ -321,7 +336,7 @@ class Progress:
         short = {"pass": "pass", "output differs": "out", "files differ": "files", "exit status differs": "exit",
                  "sfort rejects": "rej", "sfort run-time error": "rt", "sfort timeout": "tmo",
                  "nondeterministic": "nondet", "gfortran build fails": "gfail", "gfortran timeout": "gtmo",
-                 "skipped": "skip"}
+                 "gfortran crashes": "gcrash", "skipped": "skip"}
         counts = " ".join("%s:%d" % (short[k], self.counts[k]) for k in OUTCOMES if k in self.counts)
         line = "[%s] %d/%d %s | %s elapsed, ETA %s | %s" % (bar, self.done, self.total, counts, hms(el), hms(eta),
                                                                self.last)
@@ -338,7 +353,17 @@ def hms(s):
     return "%d:%02d:%02d" % (s // 3600, s % 3600 // 60, s % 60)
 
 
-def summary(results, args, started, ended):
+SFORT_FAILURES = ("output differs", "files differ", "exit status differs", "sfort rejects", "sfort run-time error",
+                  "sfort timeout")
+
+
+def sfort_failed(r):
+    if r["outcome"] in SFORT_FAILURES:
+        return True
+    return r["outcome"] == "nondeterministic" and r.get("sfort exit same") is False
+
+
+def summary(results, args, started, ended, stopped=""):
     by = {}
     for r in results:
         by.setdefault(r["outcome"], []).append(r)
@@ -346,8 +371,10 @@ def summary(results, args, started, ended):
              "sfort: %s" % args.sfort,
              "gfortran: %s %s" % (args.gfortran, args.gfortran_flags),
              "started %s, ended %s" % (started, ended), ""]
+    if stopped:
+        lines += [stopped, ""]
     real = [r for r in results if r["outcome"] not in ("skipped", "gfortran build fails", "gfortran timeout",
-                                                         "nondeterministic")]
+                                                         "gfortran crashes", "nondeterministic")]
     npass = len(by.get("pass", []))
     lines.append("%d manifests; %d comparable (gfortran builds and runs them, deterministically): %d pass (%.1f%%)" %
                  (len(results), len(real), npass, 100.0 * npass / len(real) if real else 0))
@@ -393,6 +420,8 @@ def main():
     ap.add_argument("--max-copy-mb", type=float, default=200, help="data copied per run, at most (default 200 MB)")
     ap.add_argument("--out", default=None, help="results prefix (default results_manifests_DATE_TIME)")
     ap.add_argument("--resume", default=None, help="a .jsonl of an earlier run: skip its manifests, add to it")
+    ap.add_argument("--max-failures", type=int, default=0,
+                    help="stop after N programs that sfort fails on (default: no limit)")
     ap.add_argument("--keep", action="store_true", help="keep the scratch directories of programs that do not pass")
     args = ap.parse_args()
     args.dir = os.path.abspath(args.dir)
@@ -420,16 +449,32 @@ def main():
     started = time.strftime("%Y-%m-%d %H:%M:%S")
     progress = Progress(len(manifests))
     lock = threading.Lock()
+    stopped = ""
+    failures = 0
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             futures = {pool.submit(compare, m, args, env, work_root): m for m in manifests}
+            pending = set(futures)
             for fut in concurrent.futures.as_completed(futures):
+                pending.discard(fut)
+                if fut.cancelled():
+                    continue
                 r = fut.result()
                 with lock:
                     results.append(r)
                     with open(jsonl, "a", encoding="utf-8") as f:
                         f.write(json.dumps(r) + "\n")
                 progress.step(r["outcome"], r["manifest"])
+                if sfort_failed(r):
+                    failures += 1
+                if args.max_failures and failures >= args.max_failures and not stopped:
+                    # Those not started are dropped; those running finish
+                    # and are recorded.
+                    for p in pending:
+                        p.cancel()
+                    stopped = "stopped after %d sfort failures (--max-failures); the rest: --resume %s" % \
+                              (failures, jsonl)
+                    sys.stderr.write("\n" + stopped + "; finishing the programs running\n")
     except KeyboardInterrupt:
         print("\ninterrupted: resume with --resume %s" % jsonl, file=sys.stderr)
         os._exit(1)
@@ -437,7 +482,7 @@ def main():
         if not args.keep:
             shutil.rmtree(work_root, ignore_errors=True)
     sys.stderr.write("\n")
-    text = summary(results, args, started, time.strftime("%Y-%m-%d %H:%M:%S"))
+    text = summary(results, args, started, time.strftime("%Y-%m-%d %H:%M:%S"), stopped)
     open(prefix + ".txt", "w", encoding="utf-8").write(text)
     print("\n".join(text.split("\n")[:22]))
     print("details in %s.txt" % prefix)

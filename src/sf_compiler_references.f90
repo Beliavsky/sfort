@@ -12,7 +12,7 @@ contains
     ! a component reference) into sr. On return sr%dt is the type when the
     ! designator is a structure, or 0 when it is a leaf (sr%leaf_ty etc.).
     module recursive subroutine resolve(n, sr, found)
-        integer, intent(in) :: n
+        integer, value :: n
         type(sref_t), intent(out) :: sr
         logical, intent(out) :: found
         integer :: id, c, dt, k
@@ -84,7 +84,7 @@ contains
     ! itself): the hidden variable with subscripts for every dimension.
     module function leaf_node(sr, m) result(e)
         type(sref_t), intent(in) :: sr
-        integer, intent(in) :: m
+        integer, value :: m
         integer :: e, lev, j, inner, sub
         logical :: explicit
         character(:), allocatable :: full
@@ -155,7 +155,7 @@ contains
     ! seen through a window, a new array whose subscripts are those of e
     ! that index the box; the others pick the element (they must be scalars).
     module recursive integer function ragged_ref(e, sid) result(r)
-        integer, intent(in) :: e, sid
+        integer, value :: e, sid
         integer :: nb, no, j, idx, w, k
         logical :: whole
         r = e
@@ -198,7 +198,7 @@ contains
     contains
         integer function new_window(base, rank, ty, clen, h, at) result(id)
             character(*), intent(in) :: base
-            integer, intent(in) :: rank, ty, clen, h, at
+            integer, value :: rank, ty, clen, h, at
             integer :: arr
             character(:), allocatable :: wname
             nwindows = nwindows + 1
@@ -288,7 +288,7 @@ contains
     ! Bind window w (a symbol) to the box of its element, until the end of
     ! the statement being compiled.
     module recursive subroutine bind_window(w)
-        integer, intent(in) :: w
+        integer, value :: w
         integer :: i, h, pc, sid
         integer, allocatable :: tmp(:)
         do i = 1, nbound
@@ -313,7 +313,7 @@ contains
 
     ! Write back the windows bound since mark (the latest first).
     module subroutine unbind_windows(mark)
-        integer, intent(in) :: mark
+        integer, value :: mark
         integer :: i, w, pc
         do i = nbound, mark + 1, -1
             w = bound_win(i)
@@ -325,7 +325,7 @@ contains
     ! Bind the windows that statement s itself uses (not those of the
     ! statements inside it, which bind their own).
     module recursive subroutine bind_statement_windows(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, k
         select case (nodes(s)%kind)
         case (N_DO_WHILE)
@@ -351,7 +351,7 @@ contains
         end do
     contains
         recursive subroutine bind_in(n, everything)
-            integer, intent(in) :: n
+            integer, value :: n
             logical, intent(in) :: everything
             integer :: j, id, m
             if (n <= 0) return
@@ -384,7 +384,7 @@ contains
         end subroutine bind_in
 
         recursive logical function uses_window(n) result(yes)
-            integer, intent(in) :: n
+            integer, value :: n
             integer :: j
             yes = .false.
             if (n <= 0) return
@@ -398,7 +398,7 @@ contains
         end function uses_window
 
         logical function is_statement(n)
-            integer, intent(in) :: n
+            integer, value :: n
             select case (nodes(n)%kind)
             case (N_ASSIGN, N_IF, N_DO, N_DO_WHILE, N_DO_FOREVER, N_EXIT, N_CYCLE, N_PRINT, N_STOP, N_CONTINUE, &
                   N_CALL_STMT, N_ALLOCATE, N_DEALLOCATE, N_RETURN, N_SELECT, N_READ, N_WHERE, N_IOCTL, N_BLOCK, &
@@ -435,7 +435,7 @@ contains
     ! Rewrite component references in the tree of statement s into references
     ! to leaf variables; references to whole structures are left as they are.
     module recursive subroutine canon_tree(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: i, k, r, comp
         if (n == 0) return
         ! (-std: an intrinsic procedure of a later standard.)
@@ -613,7 +613,7 @@ contains
     ! as in a%x for an array a: never contiguous in gfortran (its stride is
     ! the size of the type). Marked on the call (ival = IS_CONTIG_NO).
     subroutine component_contiguity(call, arg)
-        integer, intent(in) :: call, arg
+        integer, value :: call, arg
         type(sref_t) :: sr
         logical :: found
         integer :: lev, j, q, ra
@@ -637,7 +637,7 @@ contains
     end subroutine component_contiguity
 
     module recursive subroutine canon_fields(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: i, k, r
         if (nodes(n)%a /= 0) then
             call canon_tree(nodes(n)%a)
@@ -660,7 +660,7 @@ contains
     ! A structure component such as a%k may have at most one part of nonzero
     ! rank (a whole array, or one with a section or vector subscript).
     subroutine check_one_ranked_part(n, sr)
-        integer, intent(in) :: n
+        integer, value :: n
         type(sref_t), intent(in) :: sr
         integer :: lev, j, nranked, sub
         logical :: ranked
@@ -684,7 +684,7 @@ contains
     end subroutine check_one_ranked_part
 
     module recursive integer function canon_leaf(n) result(r)
-        integer, intent(in) :: n
+        integer, value :: n
         type(sref_t) :: sr
         logical :: found
         integer :: k
@@ -737,7 +737,7 @@ contains
     ! The parent of a component reference: a pointer to a derived type (or a
     ! pointer component) becomes the object it points to.
     module recursive integer function struct_parent(a) result(r)
-        integer, intent(in) :: a
+        integer, value :: a
         type(sref_t) :: sr
         logical :: found
         r = a
@@ -758,7 +758,7 @@ contains
     ! A use of scalar pointer n becomes a reference to its element, marked
     ! (ival = -1) so that the pointer itself can be recovered.
     module recursive integer function deref(n) result(r)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: id, one
         r = n
         if (nodes(n)%kind == N_CALL .and. nodes(n)%ival /= -1) then
@@ -792,7 +792,7 @@ contains
 
     ! The pointer symbol named by n (a pointer, or a dereferenced scalar one), or 0.
     module integer function pointer_of(n) result(id)
-        integer, intent(in) :: n
+        integer, value :: n
         id = 0
         if (nodes(n)%kind == N_NAME .or. (nodes(n)%kind == N_CALL .and. nodes(n)%ival == -1)) &
             id = lookup(nodes(n)%name)
@@ -805,14 +805,14 @@ contains
     ! constructor or function result. dt is its type.
     ! Whether n is the intrinsic MERGE with a structure as its first argument.
     module recursive logical function struct_merge(n) result(yes)
-        integer, intent(in) :: n
+        integer, value :: n
         yes = struct_intrinsic(n, 'merge')
     end function struct_merge
 
     ! Whether n is a call of intrinsic fn (such as PACK) with a structure as
     ! its first argument.
     module recursive logical function struct_intrinsic(n, fn) result(yes)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: fn
         integer :: d
         yes = .false.
@@ -823,13 +823,13 @@ contains
 
     ! An argument node without its keyword.
     module integer function kid_value(k) result(v)
-        integer, intent(in) :: k
+        integer, value :: k
         v = k
         if (nodes(k)%kind == N_KWARG) v = nodes(k)%a
     end function kid_value
 
     module recursive logical function is_struct(n, dt) result(yes)
-        integer, intent(in) :: n
+        integer, value :: n
         integer, intent(out) :: dt
         type(sref_t) :: sr
         logical :: found
@@ -890,7 +890,7 @@ contains
     ! A designator for the structure value n: n itself when it is a variable
     ! or part of one, otherwise a hidden variable holding the value.
     module recursive subroutine struct_ref(n, sr)
-        integer, intent(in) :: n
+        integer, value :: n
         type(sref_t), intent(out) :: sr
         logical :: found
         integer :: dt, nm
@@ -963,7 +963,7 @@ contains
     ! (whole arrays of rank 1): a hidden array of the results, filled by
     ! h(k) = f(x(lbound(x, 1) + k - 1), ...) for each k.
     module recursive function elemental_results(n, pid) result(name)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         character(:), allocatable :: name
         integer :: i, a, arg, first, loop, asg, e, el, al, sz, one, c2, kw
         character(:), allocatable :: kname
@@ -1050,7 +1050,7 @@ contains
     contains
         ! A name for the value of array expression x, held in a hidden array.
         recursive integer function hidden_value(x) result(nm)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: d, m, hid
             type(sref_t) :: sr, hs
             type(val_t) :: av
@@ -1075,7 +1075,7 @@ contains
 
         ! x(lbound(x, 1) + k - 1)
         integer function element_of(x) result(r)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: lb, plus, minus
             lb = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
             nodes(lb)%name = 'lbound'
@@ -1101,7 +1101,7 @@ contains
         end function name_ref
 
         integer function int_ref(v) result(r)
-            integer, intent(in) :: v
+            integer, value :: v
             r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
             nodes(r)%name = int_str(int(v, i8))
             nodes(r)%ival = v
@@ -1109,7 +1109,7 @@ contains
     end function elemental_results
 
     module function hidden_struct(dt, rank) result(name)
-        integer, intent(in) :: dt
+        integer, value :: dt
         ! An ALLOCATABLE array of this rank, to receive an array result.
         integer, intent(in), optional :: rank
         character(:), allocatable :: name
@@ -1130,7 +1130,7 @@ contains
     end function hidden_struct
 
     module subroutine emit_assignment(t, v)
-        integer, intent(in) :: t, v
+        integer, value :: t, v
         integer :: a
         a = new_node(N_ASSIGN, nodes(t)%line, nodes(t)%col)
         nodes(a)%a = t
@@ -1141,7 +1141,7 @@ contains
     ! x = v for a CLASS allocatable x (t, its dereferenced object): x gets a new
     ! object of v's type. False when x is not such a variable.
     module recursive logical function assign_polymorphic(t, v) result(done)
-        integer, intent(in) :: t, v
+        integer, value :: t, v
         integer :: h, id, vdt, pc, hd, ddt
         type(val_t) :: old
         done = .false.
@@ -1192,7 +1192,7 @@ contains
     ! type: element by element, after allocating t to the right size when it
     ! is allocatable.
     module recursive subroutine assign_struct_constructor(t, cons, dt)
-        integer, intent(in) :: t, cons, dt
+        integer, value :: t, cons, dt
         integer :: id, i, j, item, nplain, cnt, idx, al, loop, k, idt, saved_scope, vty
         character(:), allocatable :: hname
         integer(i8) :: n
@@ -1372,7 +1372,7 @@ contains
         end function all_plain
 
         subroutine check_array_item(it)
-            integer, intent(in) :: it
+            integer, value :: it
             integer :: idt2, aid
             if (nodes(it)%kind /= N_NAME) call error_at(it, 'an array item in an array constructor of derived '// &
                                                         'type must be a whole array variable')
@@ -1385,7 +1385,7 @@ contains
         end subroutine check_array_item
 
         subroutine check_item(it)
-            integer, intent(in) :: it
+            integer, value :: it
             integer :: idt2
             if (nodes(it)%kind == N_IMPLIED_DO) call error_at(it, 'nested implied DO loops in an array constructor '// &
                                                               'of derived type are not supported yet')
@@ -1403,7 +1403,7 @@ contains
         end function hidden_int
 
         integer function name_of(hid) result(e)
-            integer, intent(in) :: hid
+            integer, value :: hid
             e = name_node(syms(hid)%name)
         end function name_of
 
@@ -1421,7 +1421,7 @@ contains
         end function int_node
 
         integer function add_node(x, y) result(e)
-            integer, intent(in) :: x, y
+            integer, value :: x, y
             e = new_node(N_BINARY, nodes(t)%line, nodes(t)%col)
             nodes(e)%op = OP_ADD
             nodes(e)%a = x
@@ -1429,7 +1429,7 @@ contains
         end function add_node
 
         integer function mul_node(x, y) result(e)
-            integer, intent(in) :: x, y
+            integer, value :: x, y
             e = new_node(N_BINARY, nodes(t)%line, nodes(t)%col)
             nodes(e)%op = OP_MUL
             nodes(e)%a = x
@@ -1438,7 +1438,7 @@ contains
 
         ! max((hi - lo + st) / st, 0) for an implied DO.
         integer function trips_node(it) result(e)
-            integer, intent(in) :: it
+            integer, value :: it
             integer :: st, d, m
             st = nodes(it)%d
             if (st == 0) st = int_node(1_i8)
@@ -1458,7 +1458,7 @@ contains
         end function trips_node
 
         integer function element_assign(it) result(a)
-            integer, intent(in) :: it
+            integer, value :: it
             integer :: el
             el = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
             nodes(el)%name = nodes(t)%name
@@ -1478,7 +1478,7 @@ contains
     ! Assign structure value src to the structure designated by tr.
     module recursive subroutine assign_struct(tr, src)
         type(sref_t), intent(in) :: tr
-        integer, intent(in) :: src
+        integer, value :: src
         integer :: actual3(3)
         type(sref_t) :: sr, sub
         logical :: found
@@ -1612,7 +1612,7 @@ contains
     ! component from a constructor of the parent and the rest as usual.
     module recursive subroutine assign_extended_constructor(tr, src, dt)
         type(sref_t), intent(in) :: tr
-        integer, intent(in) :: src, dt
+        integer, value :: src, dt
         integer :: pdt, np, i, a, npos, pc_node, own, whole
         type(sref_t) :: sub
         character(:), allocatable :: pname
@@ -1664,7 +1664,7 @@ contains
         call own_components(tr, own, dt)
     contains
         logical function in_ctor(t, name)
-            integer, intent(in) :: t
+            integer, value :: t
             character(*), intent(in) :: name
             in_ctor = component_path_len(t, name) > 0 .or. name == dtypes(t)%name
         end function in_ctor
@@ -1673,7 +1673,7 @@ contains
     ! Whether component c of type dt is PRIVATE and the code being compiled
     ! is outside the module that defines the type.
     module logical function hidden_component(dt, c) result(hidden)
-        integer, intent(in) :: dt, c
+        integer, value :: dt, c
         integer :: sc
         hidden = .false.
         if (.not. dtypes(dt)%comps(c)%private) return
@@ -1712,7 +1712,7 @@ contains
 
     ! The number of components in the constructor order of type t.
     module recursive integer function ctor_count(t) result(n)
-        integer, intent(in) :: t
+        integer, value :: t
         integer :: c
         ! (The placeholder of a type without components is not one.)
         n = 0
@@ -1726,7 +1726,7 @@ contains
     ! arguments of constructor node own (by position from the first own one).
     module recursive subroutine own_components(tr, own, dt)
         type(sref_t), intent(in) :: tr
-        integer, intent(in) :: own, dt
+        integer, value :: own, dt
         integer :: c, m, v, no
         integer, allocatable :: actual(:)
         character(len=63), allocatable :: cn(:)
@@ -1780,7 +1780,7 @@ contains
     ! An ALLOCATABLE component (handle t) given by value v in a constructor:
     ! a new object of v's type (a copy of v's object, if polymorphic).
     module recursive subroutine owned_from(t, v, lf)
-        integer, intent(in) :: t, v
+        integer, value :: t, v
         type(leaf_t), intent(in) :: lf
         integer :: hv, vdt, hid
         if (lf%is_any) then
@@ -1805,7 +1805,7 @@ contains
     ! Assign one leaf of a structure. An ALLOCATABLE component takes the
     ! allocation status of the source (and a deferred-length one its length).
     module recursive subroutine assign_leaf(t, v, lf)
-        integer, intent(in) :: t, v
+        integer, value :: t, v
         type(leaf_t), intent(in) :: lf
         integer :: pc, it, iv
         if (lf%owned .and. lf%is_any .and. .not. raw_any) then
@@ -1876,7 +1876,7 @@ contains
     ! ALLOCATABLE (or deferred-length) component, which then gets its
     ! allocation status too (F2008 4.5.10: unallocated gives unallocated).
     module logical function alloc_variable_for(v, lf) result(yes)
-        integer, intent(in) :: v
+        integer, value :: v
         type(leaf_t), intent(in) :: lf
         integer :: id
         yes = .false.
@@ -1896,7 +1896,7 @@ contains
     ! An omitted ALLOCATABLE component of a constructor: unallocated, or for
     ! deferred-length CHARACTER undefined.
     module subroutine clear_leaf(t, lf)
-        integer, intent(in) :: t
+        integer, value :: t
         type(leaf_t), intent(in) :: lf
         integer :: pc, it, e
         if (lf%deferred .and. nodes(t)%kind == N_CALL) then
@@ -1943,7 +1943,7 @@ contains
     ! scalar one in each, or an array one in turn for each object): in the
     ! static data, or by code.
     module subroutine fill_default(arr, lf, static)
-        integer, intent(in) :: arr
+        integer, value :: arr
         type(leaf_t), intent(in) :: lf
         logical, intent(in) :: static
         integer :: pc, p
@@ -1983,7 +1983,7 @@ contains
     ! A leaf of a scalar component of array variable id, to stand for it in
     ! SIZE, LBOUND, UBOUND, SHAPE and ALLOCATED.
     module integer function proxy_leaf(id) result(lid)
-        integer, intent(in) :: id
+        integer, value :: id
         integer :: m, dt
         dt = syms(id)%dt
         do m = 1, dtypes(dt)%nleaf
@@ -2006,7 +2006,7 @@ contains
     ! A whole array of derived type as an I/O item: its elements in array
     ! element order, as the implied DO ((a(i, j), i = ...), j = ...).
     module recursive subroutine struct_array_items(n, reading)
-        integer, intent(in) :: n
+        integer, value :: n
         logical, intent(in) :: reading
         integer :: id, r, dm, inner, imp, el, v, b, t
         integer :: idx(MAX_RANK)
@@ -2037,7 +2037,7 @@ contains
     contains
         integer function bound_call(fn, d) result(c)
             character(*), intent(in) :: fn
-            integer, intent(in) :: d
+            integer, value :: d
             c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
             nodes(c)%name = fn
             b = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
@@ -2053,7 +2053,7 @@ contains
     ! A section a(..., lo:hi:st, ...) of an array of derived type as an I/O
     ! item: its elements, as the implied DO ((a(..., i, ..., j, ...), i = lo, hi, st), j = ...).
     module recursive subroutine struct_section_items(n, reading)
-        integer, intent(in) :: n
+        integer, value :: n
         logical, intent(in) :: reading
         integer :: el, inner, imp, d, k, v, t, id
         integer :: vars(MAX_RANK)
@@ -2096,7 +2096,7 @@ contains
     contains
         integer function bound_of(fn, dm) result(c)
             character(*), intent(in) :: fn
-            integer, intent(in) :: dm
+            integer, value :: dm
             integer :: b
             c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
             nodes(c)%name = fn
@@ -2111,7 +2111,7 @@ contains
     end subroutine struct_section_items
 
     module recursive subroutine struct_items(n, reading)
-        integer, intent(in) :: n
+        integer, value :: n
         logical, intent(in) :: reading
         type(sref_t) :: sr
         integer :: m, e
@@ -2230,7 +2230,7 @@ contains
 
     ! A structure that is a variable (for READ and INTENT(OUT) arguments).
     module recursive subroutine struct_ref_var(n, sr)
-        integer, intent(in) :: n
+        integer, value :: n
         type(sref_t), intent(out) :: sr
         logical :: found
         call resolve(n, sr, found)
@@ -2260,7 +2260,7 @@ contains
 
     ! Node t (N_CALL) is a substring of a CHARACTER scalar, as in s(i:j).
     module logical function is_char_scalar(t)
-        integer, intent(in) :: t
+        integer, value :: t
         integer :: id
         is_char_scalar = .false.
         id = lookup(nodes(t)%name)
@@ -2272,7 +2272,7 @@ contains
     ! Store CHARACTER value v into designator t: a scalar variable, a
     ! substring s(i:j), an array element a(k) or a substring a(k)(i:j).
     module recursive subroutine store_char(t, v, record)
-        integer, intent(in) :: t
+        integer, value :: t
         type(val_t), intent(in) :: v
         ! The record of an internal WRITE, which must fit.
         logical, intent(in), optional :: record
@@ -2318,14 +2318,14 @@ contains
 
     ! The range of substring reference t = s(i:j): slots of i and j (0 when absent).
     module recursive subroutine substring_range(t, lo, hi)
-        integer, intent(in) :: t
+        integer, value :: t
         integer, intent(out) :: lo, hi
         if (nkids(t) /= 1) call error_at(t, 'a substring has the form s(i:j)')
         call substring_range_node(kid(t, 1), lo, hi)
     end subroutine substring_range
 
     module recursive subroutine substring_range_node(r, lo, hi)
-        integer, intent(in) :: r
+        integer, value :: r
         integer, intent(out) :: lo, hi
         if (nodes(r)%kind /= N_RANGE) call error_at(r, 'a substring has the form s(i:j)')
         if (nodes(r)%c /= 0) call error_at(r, 'a substring cannot have a stride')
@@ -2347,7 +2347,7 @@ contains
     ! In a SIMPLE procedure (F2023), name node n may not be a variable of
     ! its host or of a module (named constants are fine).
     module subroutine check_simple_ref(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: id
         if (.not. in_simple()) return
         if (len(nodes(n)%name) == 0) return
@@ -2378,7 +2378,7 @@ contains
     ! a whole array shares its storage; an array section is copied into a
     ! temporary and back.
     module recursive subroutine gen_sub_call(s, pid)
-        integer, intent(in) :: s, pid
+        integer, value :: s, pid
         integer :: nd, i, j, k, id, pc, t, mark
         integer, allocatable :: actual(:), how(:), target(:), idx(:)
         type(val_t), allocatable :: vals(:)
@@ -2619,7 +2619,7 @@ contains
         end subroutine not_variable
 
         function intent_word(j) result(w)
-            integer, intent(in) :: j
+            integer, value :: j
             character(:), allocatable :: w
             w = trim(merge('OUT  ', 'INOUT', procs(pid)%dintent(j) == INTENT_OUT))
         end function intent_word
@@ -2628,7 +2628,7 @@ contains
     ! Variable id may be changed here: not an INTENT(IN) argument, not a
     ! module variable in a pure procedure, not a PROTECTED one outside its module.
     module subroutine check_not_intent_in(id)
-        integer, intent(in) :: id
+        integer, value :: id
         if (syms(id)%intent_in) call error('cannot assign to INTENT(IN) argument "'//syms(id)%name//'"')
         if (syms(id)%assoc_value) call error('cannot change associate name "'//syms(id)%name// &
                                              '": its selector is an expression or cannot be changed')
@@ -2646,7 +2646,7 @@ contains
     ! MOVE_ALLOC(FROM, TO): TO takes over the allocation of FROM, which becomes
     ! unallocated.
     module subroutine gen_move_alloc(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: actual(4), ids(2), j, pc, sid
         character(len=6) :: dn(4)
         type(val_t) :: z
@@ -2688,7 +2688,7 @@ contains
     ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by
     ! position or keyword; each present argument is a variable the call sets.
     module recursive subroutine gen_call_stmt(s)
-        integer, intent(in) :: s
+        integer, value :: s
         character(:), allocatable :: name
         integer :: i, j, n, arg, pos, pc, e, asg
         integer :: actual(5)
@@ -2756,6 +2756,11 @@ contains
         case ('execute_command_line')
             dummies = [character(10) :: 'command', 'wait', 'exitstat', 'cmdstat', 'cmdmsg']
             ndummy = 5; nrequired = 1
+        case ('system')
+            ! (gfortran's extension SYSTEM(COMMAND [, STATUS]).)
+            dummies(1:2) = [character(10) :: 'command', 'status']
+            ndummy = 2; nrequired = 1
+            call std_extension('the subroutine SYSTEM', at_line, at_col)
         case default
             if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
@@ -2856,6 +2861,14 @@ contains
             call give(actual(3), TY_I8, S_EXEC_EXIT, 0)
             call give(actual(4), TY_I8, S_EXEC_CMDSTAT, 0)
             call give(actual(5), TY_STR, S_EXEC_MSG, 0)
+        case ('system')
+            ! As EXECUTE_COMMAND_LINE, STATUS its exit status.
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (v%ty /= TY_STR) call error('the COMMAND argument of SYSTEM must be CHARACTER')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, v%slot, 0, S_EXEC_RUN, 1, at_line, at_col)
+            call give(actual(2), TY_I8, S_EXEC_EXIT, 0)
         case ('mvbits')
             ! to = $mvbits(from, frompos, len, to, topos), an elemental function
             ! of the five arguments, assigned like any other value.
@@ -2991,7 +3004,7 @@ contains
         end subroutine gen_event_query
 
         recursive subroutine give(act, ty, which, input)
-            integer, intent(in) :: act, ty, which, input
+            integer, value :: act, ty, which, input
             type(val_t) :: r
             integer :: hid, nm, ipc
             if (act == 0) return
@@ -3010,7 +3023,7 @@ contains
     ! FIRST, LAST) (F2023): each result made in a hidden array, then
     ! assigned to the ALLOCATABLE argument.
     module recursive subroutine gen_tokenize(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: actual(4), i, j, arg, pos, form, pc
         character(len=9) :: dummies(4)
         type(val_t) :: str, set
@@ -3066,14 +3079,14 @@ contains
         end do
     contains
         subroutine set_form(f)
-            integer, intent(in) :: f
+            integer, value :: f
             if (form /= 0 .and. form /= f) &
                 call error_at(arg, 'TOKENIZE takes TOKENS and SEPARATOR, or FIRST and LAST')
             form = f
         end subroutine set_form
 
         recursive subroutine result_to(j)
-            integer, intent(in) :: j
+            integer, value :: j
             integer :: x, id, arr, ty, hid
             x = actual(j)
             call locate(x)
@@ -3112,7 +3125,7 @@ contains
     ! The array of a whole rank-1 INTEGER array variable n, which an
     ! intrinsic subroutine sets: of default kind unless any_kind.
     module integer function whole_int_array(n, what, any_kind) result(arr)
-        integer, intent(in) :: n
+        integer, value :: n
         character(*), intent(in) :: what
         logical, intent(in), optional :: any_kind
         integer :: id
@@ -3129,7 +3142,7 @@ contains
     ! Emit an intrinsic subroutine call that sets the variable named by node n.
     ! RANDOM_NUMBER also accepts an array, an element or a section.
     module recursive subroutine set_by_call(n, which, want_real)
-        integer, intent(in) :: n, which
+        integer, value :: n, which
         logical, intent(in) :: want_real
         integer :: id, pc, t, idx
         type(val_t) :: v
@@ -3189,14 +3202,14 @@ contains
     end subroutine set_by_call
 
     module recursive function gen_condition(n) result(v)
-        integer, intent(in) :: n
+        integer, value :: n
         type(val_t) :: v
         v = gen_expr(n)
         if (.not. is_logical(v%ty)) call error_at(n, 'a LOGICAL condition is required, not '//type_name(v%ty))
     end function gen_condition
 
     module recursive subroutine gen_if(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, arm, jf, pc, nend
         integer :: ends(nkids(s))
         type(val_t) :: c
@@ -3225,7 +3238,7 @@ contains
     ! tested (they are constants that do not overlap, so order does not
     ! matter); control goes to the matching block, else to CASE DEFAULT.
     module recursive subroutine gen_select(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, j, c, items, item, pc, ndefault, def_case, nc, njump, nend, kind_sel
         integer, allocatable :: jumps(:), jump_case(:), ends(:)
         type(val_t) :: sel, lo, hi, t
@@ -3343,7 +3356,7 @@ contains
         end subroutine add_seen
 
         subroutine copy_bound(k)
-            integer, intent(in) :: k
+            integer, value :: k
             has_hi(k) = has_lo(k)
             ihi(k) = ilo(k)
             shi(k) = slo(k)
@@ -3352,7 +3365,7 @@ contains
         ! A constant case value of the selector's type; lower tells which
         ! bound of entry k of the seen list it is.
         recursive function case_value(e, k, lower) result(v)
-            integer, intent(in) :: e, k
+            integer, value :: e, k
             logical, intent(in) :: lower
             type(val_t) :: v
             integer(i8) :: iv
@@ -3396,7 +3409,7 @@ contains
 
         ! A case value must have the selector's type (any INTEGER kind).
         subroutine check_case_type(e)
-            integer, intent(in) :: e
+            integer, value :: e
             integer :: saved, saved_loop
             logical :: saved_mode
             type(val_t) :: probe
@@ -3438,7 +3451,7 @@ contains
 
         subroutine compare(x, y, op, r)
             type(val_t), intent(in) :: x, y
-            integer, intent(in) :: op
+            integer, value :: op
             type(val_t), intent(in) :: r
             integer :: ipc
             if (kind_sel == 2) then
@@ -3450,7 +3463,7 @@ contains
 
         subroutine jump_if_true(r, case_index)
             type(val_t), intent(in) :: r
-            integer, intent(in) :: case_index
+            integer, value :: case_index
             njump = njump + 1
             if (njump > size(jumps)) call grow_jumps()
             jumps(njump) = emit(OP_JMPT, 0, r%slot, 0, 0, 0, at_line, at_col)
@@ -3459,7 +3472,7 @@ contains
 
         ! The value or range k must not overlap an earlier one.
         subroutine check_overlap(k)
-            integer, intent(in) :: k
+            integer, value :: k
             integer :: m
             logical :: clash
             do m = 1, k - 1

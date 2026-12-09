@@ -97,7 +97,7 @@ contains
     ! The program root (as parsed, then typed by type_file) as Fortran
     ! source; src is the program's text, whose lines copied units come from.
     subroutine emit_fortran(root, src, srcname, text, summary)
-        integer, intent(in) :: root
+        integer, value :: root
         character(*), intent(in) :: src, srcname
         character(:), allocatable, intent(out) :: text, summary
         integer :: i, u
@@ -187,7 +187,7 @@ contains
     end subroutine index_lines
 
     function source_line(k) result(s)
-        integer, intent(in) :: k
+        integer, value :: k
         character(:), allocatable :: s
         s = ''
         if (k < 1 .or. k > nlines) return
@@ -233,14 +233,14 @@ contains
     end subroutine put
 
     function label_of(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         s = ''
         if (nodes(st)%label /= 0) s = int_str(int(nodes(st)%label, i8))//' '
     end function label_of
 
     subroutine copy_unit(u, what)
-        integer, intent(in) :: u
+        integer, value :: u
         character(*), intent(in) :: what
         integer :: k, w, saved
         character(:), allocatable :: why
@@ -277,7 +277,7 @@ contains
     ! and constructs in it, their lines rewritten with the types: into
     ! typeof_line and typeof_text.
     recursive subroutine typeof_lines(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: j, d, p, q, depthp
         character(:), allocatable :: line, low, spec
         do j = 1, nkids(n)
@@ -322,7 +322,7 @@ contains
     end function lower_text
 
     subroutine note_unit(u, what)
-        integer, intent(in) :: u
+        integer, value :: u
         character(*), intent(in) :: what
         if (u < 0) return
         report = report//'translated '//what//achar(10)
@@ -330,7 +330,7 @@ contains
 
     ! ------------------------------------------------------------------ units
     subroutine emit_program(u)
-        integer, intent(in) :: u
+        integer, value :: u
         if (len(nodes(u)%name) > 0) call put('program '//nodes(u)%name)
         depth = depth + 1
         call emit_body(u)
@@ -343,7 +343,7 @@ contains
     end subroutine emit_program
 
     subroutine emit_module(m)
-        integer, intent(in) :: m
+        integer, value :: m
         integer :: j, f
         logical :: any_proc
         call put('module '//nodes(m)%name)
@@ -382,7 +382,7 @@ contains
     end subroutine emit_module
 
     recursive subroutine emit_procedure(f)
-        integer, intent(in) :: f
+        integer, value :: f
         character(:), allocatable :: h, what
         integer :: j, d, mark
         h = ''
@@ -424,7 +424,7 @@ contains
     ! come first (with those of the unit's enumeration types); the copies of
     ! VALUE arrays are made where the executable part starts.
     recursive subroutine emit_body(u)
-        integer, intent(in) :: u
+        integer, value :: u
         integer :: j, c, k
         logical :: started
         call emit_uses(u)
@@ -456,7 +456,7 @@ contains
     end subroutine emit_body
 
     logical function is_spec(st)
-        integer, intent(in) :: st
+        integer, value :: st
         select case (nodes(st)%kind)
         case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST)
             is_spec = .true.
@@ -467,7 +467,7 @@ contains
 
     ! The unit's USE statements, then the modules of its enumeration types.
     subroutine emit_uses(u)
-        integer, intent(in) :: u
+        integer, value :: u
         integer :: j
         do j = 1, nkids(u)
             if (nodes(kid(u, j))%kind == N_USE) call emit_stmt(kid(u, j))
@@ -482,7 +482,7 @@ contains
     ! Where implicit typing applied: IMPLICIT NONE (in a program, external
     ! procedure or module), and declarations of the names it typed.
     subroutine emit_implicit(u)
-        integer, intent(in) :: u
+        integer, value :: u
         type(why_t), allocatable :: lines(:)
         integer :: j
         if (implicit_none_for(u)) call put('implicit none')
@@ -494,7 +494,7 @@ contains
 
     ! ------------------------------------------------------------------ statements
     recursive subroutine emit_stmt(st)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s, lb, cn
         integer :: j, arm
         logical :: enum_sel
@@ -742,7 +742,7 @@ contains
     end subroutine emit_stmt
 
     recursive function data_values(v) result(s)
-        integer, intent(in) :: v
+        integer, value :: v
         character(:), allocatable :: s
         integer :: j, k
         s = ''
@@ -759,7 +759,7 @@ contains
 
     ! The header of DO CONCURRENT or FORALL: [type ::] indices [, mask].
     recursive function header_text(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         integer :: h, j, sp
         h = nodes(st)%a
@@ -780,7 +780,7 @@ contains
 
     ! The locality specifiers of DO CONCURRENT, one per variable.
     function locality_text(loc) result(s)
-        integer, intent(in) :: loc
+        integer, value :: loc
         character(:), allocatable :: s
         integer :: j, k
         s = ''
@@ -798,7 +798,7 @@ contains
     end function locality_text
 
     function reduce_op(op) result(s)
-        integer, intent(in) :: op
+        integer, value :: op
         character(:), allocatable :: s
         select case (op)
         case (OP_ADD); s = '+'
@@ -817,7 +817,7 @@ contains
     end function reduce_op
 
     recursive subroutine emit_block(b)
-        integer, intent(in) :: b
+        integer, value :: b
         integer :: j
         depth = depth + 1
         do j = 1, nkids(b)
@@ -827,14 +827,14 @@ contains
     end subroutine emit_block
 
     function end_name(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         s = ''
         if (len(nodes(st)%name) > 0) s = ' '//nodes(st)%name
     end function end_name
 
     subroutine emit_typedef(st)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         integer :: j, i, k, pl
         if (nodes(st)%b /= 0 .and. .not. lower_pdts) then
@@ -902,7 +902,7 @@ contains
     end subroutine emit_typedef
 
     recursive function use_text(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         if (nodes(st)%op == 1) then
             s = 'use, intrinsic :: '//nodes(st)%name
@@ -919,7 +919,7 @@ contains
     ! The declaration st, or with only, only its entity only (a VALUE array
     ! among them is then declared INTENT(IN), not VALUE: see value copies).
     recursive function decl_text(st, only) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         integer, intent(in), optional :: only
         character(:), allocatable :: s
         integer :: j, e
@@ -983,7 +983,7 @@ contains
         end do
     contains
         logical function has(bit)
-            integer, intent(in) :: bit
+            integer, value :: bit
             has = iand(at, int(bit, i8)) /= 0
         end function has
     end function decl_text
@@ -991,7 +991,7 @@ contains
     ! The derived type that declaration st names: an instance's own name for
     ! a parameterized type.
     function type_name_in(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         s = nodes(st)%name
         if (lower_pdts .and. decl_inst(st) > 0) then
@@ -1004,7 +1004,7 @@ contains
     ! The names in N_ACCESS or N_USE list st, an instance's for a
     ! parameterized type (none if it has none); for USE, renames as "a => b".
     function names_text(st, renames) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         logical, intent(in) :: renames
         character(:), allocatable :: s
         integer :: j, k, i
@@ -1028,7 +1028,7 @@ contains
     ! An intrinsic or derived type: base, kind expression, CHARACTER length
     ! expression (with DECL_LEN_STAR or DECL_LEN_COLON in flags), type name.
     recursive function type_spec(base, kexpr, lexpr, flags, tname) result(s)
-        integer, intent(in) :: base, kexpr, lexpr, flags
+        integer, value :: base, kexpr, lexpr, flags
         character(*), intent(in) :: tname
         character(:), allocatable :: s, ln
         select case (base)
@@ -1064,7 +1064,7 @@ contains
     end function type_spec
 
     recursive function shape_text(sh) result(s)
-        integer, intent(in) :: sh
+        integer, value :: sh
         character(:), allocatable :: s
         integer :: j, k
         s = ''
@@ -1090,7 +1090,7 @@ contains
     ! Element p of the rank-1 array v of a multiple subscript: an item of
     ! an array constructor, or v(lbound(v, 1) + p - 1).
     recursive function part_text(v, p) result(s)
-        integer, intent(in) :: v, p
+        integer, value :: v, p
         character(:), allocatable :: s
         if (nodes(v)%kind == N_ARRAY_CONS) then
             s = expr_text(kid(v, p))
@@ -1101,7 +1101,7 @@ contains
     end function part_text
 
     recursive function list_text(n) result(s)
-        integer, intent(in) :: n
+        integer, value :: n
         character(:), allocatable :: s
         integer :: j
         s = ''
@@ -1113,14 +1113,14 @@ contains
 
     ! Whether format node f is NML=group.
     logical function nml_format(f)
-        integer, intent(in) :: f
+        integer, value :: f
         nml_format = .false.
         if (f == 0) return
         nml_format = nodes(f)%kind == N_NAME .and. nodes(f)%ival == 1
     end function nml_format
 
     recursive function format_text(f) result(s)
-        integer, intent(in) :: f
+        integer, value :: f
         character(:), allocatable :: s
         if (f == 0) then
             s = '*'
@@ -1133,7 +1133,7 @@ contains
 
     ! PRINT, or WRITE when there is more than a format.
     recursive function write_text(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         logical :: unformatted
         character(:), allocatable :: ft, items
@@ -1208,7 +1208,7 @@ contains
     ! The items of a PRINT or WRITE with AT edits: CHARACTER scalars as
     ! trim(x), CHARACTER arrays as their temporary's elements, trimmed.
     recursive function at_items(n) result(s)
-        integer, intent(in) :: n
+        integer, value :: n
         character(:), allocatable :: s, nm
         integer :: j, x
         s = ''
@@ -1232,7 +1232,7 @@ contains
     end function at_items
 
     recursive function read_text(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         logical :: unformatted
         unformatted = nodes(st)%name == 'unformatted'
@@ -1257,7 +1257,7 @@ contains
 
     ! IOSTAT=, ADVANCE=, IOMSG= and the branch specifiers (END=, ERR=, EOR=).
     recursive function control_specs(st) result(s)
-        integer, intent(in) :: st
+        integer, value :: st
         character(:), allocatable :: s
         integer :: j, k
         s = ''
@@ -1280,7 +1280,7 @@ contains
 
     ! ------------------------------------------------------------------ expressions
     integer function prec(e)
-        integer, intent(in) :: e
+        integer, value :: e
         prec = P_PRIMARY
         select case (nodes(e)%kind)
         case (N_BINARY)
@@ -1306,7 +1306,7 @@ contains
     end function prec
 
     function op_text(op, name) result(s)
-        integer, intent(in) :: op
+        integer, value :: op
         character(*), intent(in) :: name
         character(:), allocatable :: s
         select case (op)
@@ -1334,7 +1334,7 @@ contains
     end function op_text
 
     recursive function expr_text(e) result(s)
-        integer, intent(in) :: e
+        integer, value :: e
         character(:), allocatable :: s
         character(:), allocatable :: nm, args
         integer :: p, x
@@ -1500,7 +1500,7 @@ contains
     end function quoted
 
     logical function all_translated(root) result(yes)
-        integer, intent(in) :: root
+        integer, value :: root
         integer :: i, u, j
         yes = .true.
         do i = 1, nkids(root)
@@ -1518,7 +1518,7 @@ contains
     ! The type parameter values of TYPE(t(...)) or a constructor t(...)(...),
     ! as written: "*" assumed, ":" deferred.
     recursive function params_text(list) result(s)
-        integer, intent(in) :: list
+        integer, value :: list
         character(:), allocatable :: s
         integer :: j, k, v
         s = ''
@@ -1542,7 +1542,7 @@ contains
     ! Whether conditional argument c needs a call for each alternative: its
     ! alternatives are all variables, or include .NIL.
     logical function needs_calls(c) result(yes)
-        integer, intent(in) :: c
+        integer, value :: c
         integer :: q, x
         logical :: all_vars
         yes = .false.
@@ -1562,7 +1562,7 @@ contains
     ! The conditional expressions of arrays in the assignments, CALLs and
     ! PRINTs of unit u (not its internal procedures): each a temporary.
     recursive subroutine declare_hoists(u)
-        integer, intent(in) :: u
+        integer, value :: u
         integer :: j
         logical :: need_k
         need_k = .false.
@@ -1572,7 +1572,7 @@ contains
         if (need_k) call put('integer :: sfort_k')
     contains
         recursive subroutine scan_stmt(st)
-            integer, intent(in) :: st
+            integer, value :: st
             integer :: q, a
             select case (nodes(st)%kind)
             case (N_ASSIGN)
@@ -1616,7 +1616,7 @@ contains
         end subroutine scan_stmt
 
         recursive subroutine scan_kids(x)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             do q = 1, nkids(x)
                 call scan_expr(kid(x, q))
@@ -1624,7 +1624,7 @@ contains
         end subroutine scan_kids
 
         recursive subroutine scan_expr(x)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             character(:), allocatable :: shp
             if (x == 0) return
@@ -1672,7 +1672,7 @@ contains
     ! Before statement st: its conditional expressions of arrays, innermost
     ! first, each into its temporary.
     recursive subroutine emit_hoists(st, lb)
-        integer, intent(in) :: st
+        integer, value :: st
         character(*), intent(in) :: lb
         logical :: first
         first = .true.
@@ -1681,7 +1681,7 @@ contains
         call walk_kids(st)
     contains
         recursive subroutine walk_kids(x)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             do q = 1, nkids(x)
                 call walk(kid(x, q))
@@ -1689,7 +1689,7 @@ contains
         end subroutine walk_kids
 
         recursive subroutine walk(x)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             character(:), allocatable :: nm
             if (x == 0) return
@@ -1780,7 +1780,7 @@ contains
     ! Whether node n's subtree has a CALL of an intrinsic that the backend
     ! supplies (TOKENIZE, which gfortran does not have yet).
     recursive logical function helper_calls(n) result(yes)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: j
         yes = .false.
         if (n <= 0) return
@@ -1882,7 +1882,7 @@ contains
     ! The enumeration types of the translated units, each with its module's
     ! name and the unit that declares it (where the module is used).
     subroutine find_enums(root)
-        integer, intent(in) :: root
+        integer, value :: root
         integer :: i, u, j
         nenum = 0
         if (allocated(enum_node)) deallocate (enum_node, enum_host, enum_mod)
@@ -1902,7 +1902,7 @@ contains
         end do
     contains
         recursive subroutine scan_unit(v)
-            integer, intent(in) :: v
+            integer, value :: v
             integer :: k, c, m
             character(:), allocatable :: nm
             do k = 1, nkids(v)
@@ -1941,7 +1941,7 @@ contains
     ! component (the ordinal), its enumerators as constants, and generic
     ! INT, HUGE, NEXT, PREVIOUS and relational operators.
     subroutine emit_enum_module(k)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: e, j, n
         character(:), allocatable :: t, list, nn
         character(2), parameter :: rel_name(6) = ['eq', 'ne', 'lt', 'le', 'gt', 'ge']
@@ -2046,7 +2046,7 @@ contains
 
     ! CASE values of an enumeration: the enumerators' ordinals.
     function ordinals_text(list) result(s)
-        integer, intent(in) :: list
+        integer, value :: list
         character(:), allocatable :: s
         integer :: j, v
         s = ''
@@ -2065,7 +2065,7 @@ contains
 
     ! ------------------------------------------------------------------ VALUE arrays
     integer function entity_rank(st, e) result(r)
-        integer, intent(in) :: st, e
+        integer, value :: st, e
         r = 0
         if (nodes(e)%b /= 0) then
             r = nkids(nodes(e)%b)
@@ -2075,7 +2075,7 @@ contains
     end function entity_rank
 
     logical function has_value_array(st) result(yes)
-        integer, intent(in) :: st
+        integer, value :: st
         integer :: j
         yes = .false.
         if (iand(nodes(st)%ival, int(DECL_VALUE, i8)) == 0) return
@@ -2087,7 +2087,7 @@ contains
     ! The VALUE array dummies of procedure f, pushed (inactive until its
     ! executable part starts).
     subroutine find_value_arrays(f)
-        integer, intent(in) :: f
+        integer, value :: f
         integer :: j, k, st
         integer, allocatable :: t1(:), t2(:)
         logical, allocatable :: t3(:)
@@ -2193,7 +2193,7 @@ contains
 
     ! ------------------------------------------------------------------ constructors
     logical function has_moves(c) result(yes)
-        integer, intent(in) :: c
+        integer, value :: c
         integer :: j
         yes = .false.
         if (nodes(c)%kind /= N_CALL) return
@@ -2205,7 +2205,7 @@ contains
     ! x = t(..., m, ...): the constructor without the moved arguments (by
     ! keyword), then each moved one assigned if allocated.
     subroutine emit_moves(st, lb)
-        integer, intent(in) :: st
+        integer, value :: st
         character(*), intent(in) :: lb
         integer :: c, j, k
         character(:), allocatable :: s, target, comp
@@ -2240,7 +2240,7 @@ contains
     ! ------------------------------------------------------------------ --dump-types
     ! Each typed expression, by line and column (for developing sfort).
     subroutine dump_types(unit)
-        integer, intent(in) :: unit
+        integer, value :: unit
         integer :: n
         do n = 1, size(ann)
             if (n > size(nodes)) exit

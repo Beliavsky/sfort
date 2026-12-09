@@ -8,7 +8,7 @@ contains
     ! Compile a file: its modules (with their functions), then the main
     ! program. The code starts with a jump over the functions to the program.
     module subroutine compile_program(root)
-        integer, intent(in) :: root
+        integer, value :: root
         integer :: i, u, pc, main, start
         allocate (cstack(64))
         allocate (prep_loop(size(nodes)), prep_kind(size(nodes)), prep_slot(size(nodes)), prep_ty(size(nodes)))
@@ -124,7 +124,7 @@ contains
         kinds = kinds(1:n)
     contains
         function scope_label(s0) result(l)
-            integer, intent(in) :: s0
+            integer, value :: s0
             character(:), allocatable :: l
             integer :: j
             ! The main program's variables keep their own names.
@@ -147,7 +147,7 @@ contains
     end subroutine repl_storage
 
     module integer function push_scope(parent) result(sc)
-        integer, intent(in) :: parent
+        integer, value :: parent
         type(scope_t), allocatable :: tmp(:)
         if (nscopes == size(scopes)) then
             allocate (tmp(2*size(scopes)))
@@ -171,7 +171,7 @@ contains
     end function push_scope
 
     module subroutine compile_main(root)
-        integer, intent(in) :: root
+        integer, value :: root
         integer :: i, s, pc, msc, jskip
         logical :: in_spec, seen_decl
         call locate(root)
@@ -258,7 +258,7 @@ contains
     ! sc: their signatures, declared in the host's scope when its executable
     ! part begins, and later their bodies, which see the host's entities.
     module subroutine declare_internals(host, sc)
-        integer, intent(in) :: host, sc
+        integer, value :: host, sc
         integer :: c, i, saved_proc
         c = internal_part(host)
         if (c == 0) return
@@ -278,7 +278,7 @@ contains
     end subroutine declare_internals
 
     module recursive subroutine compile_internals(host)
-        integer, intent(in) :: host
+        integer, value :: host
         integer :: c, i
         c = internal_part(host)
         if (c == 0) return
@@ -288,7 +288,7 @@ contains
     end subroutine compile_internals
 
     module integer function internal_part(host) result(c)
-        integer, intent(in) :: host
+        integer, value :: host
         c = 0
         if (nkids(host) == 0) return
         if (nodes(kid(host, nkids(host)))%kind == N_CONTAINS) c = kid(host, nkids(host))
@@ -298,7 +298,7 @@ contains
     ! A module: with bodies false its specification part and the signatures of
     ! its procedures; with bodies true, the bodies of its procedures.
     module subroutine compile_module(m, bodies)
-        integer, intent(in) :: m
+        integer, value :: m
         logical, intent(in) :: bodies
         integer :: i, s, sc, first_fn
         type(module_t), allocatable :: tmp(:)
@@ -453,7 +453,7 @@ contains
 
     ! A native module may not have variables: the library would have its own.
     module subroutine check_native_module(m, sc)
-        integer, intent(in) :: m, sc
+        integer, value :: m, sc
         integer :: id
         do id = 1, nsyms
             if (syms(id)%scope /= sc) cycle
@@ -469,7 +469,7 @@ contains
     ! either, since a native procedure using it would see the library's own
     ! copy of them.
     module subroutine check_probe_module(m, sc)
-        integer, intent(in) :: m, sc
+        integer, value :: m, sc
         integer :: id
         do id = 1, nsyms
             if (syms(id)%scope /= sc) cycle
@@ -523,7 +523,7 @@ contains
         ! (the module's own, not that of a type definition).
         function with_public(text, lib) result(r)
             character(*), intent(in) :: text
-            integer, intent(in) :: lib
+            integer, value :: lib
             character(:), allocatable :: r, line, w1, list
             integer :: i, j, start, at, depth
             logical :: found
@@ -601,7 +601,7 @@ contains
 
     ! Why procedure pid cannot be called natively, or ''.
     module function native_unsupported(pid) result(why)
-        integer, intent(in) :: pid
+        integer, value :: pid
         character(:), allocatable :: why
         integer :: i
         why = ''
@@ -638,7 +638,7 @@ contains
     ! The body of procedure pid of native module lib: a call of its wrapper,
     ! which is added to the library's source.
     module subroutine gen_native(pid, lib)
-        integer, intent(in) :: pid, lib
+        integer, value :: pid, lib
         character(:), allocatable :: why, name
         type(native_t) :: nt
         type(native_t), allocatable :: tmp(:)
@@ -702,7 +702,7 @@ contains
     ! Whether procedure f (or one inside it) declares a SAVE variable, by the
     ! attribute or an initial value.
     recursive logical function has_saved(f) result(yes)
-        integer, intent(in) :: f
+        integer, value :: f
         integer :: j, k, d
         yes = .false.
         if (f == 0) return
@@ -729,7 +729,7 @@ contains
     ! argument has a null address, which gives a disassociated pointer or an
     ! unallocated variable, so it is absent in the call too.
     module function native_wrapper(pid) result(w)
-        integer, intent(in) :: pid
+        integer, value :: pid
         character(:), allocatable :: w, call_args, decl, setup, back, p, v, shp, name, nl, callee
         integer :: i, n, r, o, ty, intent
         logical :: conv, is_result
@@ -801,14 +801,14 @@ contains
         w = w//back//'        flush (6)'//nl//'    end subroutine sfort_w_'//name//nl
     contains
         function istr(k) result(t)
-            integer, intent(in) :: k
+            integer, value :: k
             character(:), allocatable :: t
             t = int_str(int(k, i8))
         end function istr
     end function native_wrapper
 
     module function storage_type(ty) result(t)
-        integer, intent(in) :: ty
+        integer, value :: ty
         character(:), allocatable :: t
         select case (ty)
         case (TY_I4, TY_I8); t = 'integer(8)'
@@ -819,7 +819,7 @@ contains
     end function storage_type
 
     module function exact_type(ty) result(t)
-        integer, intent(in) :: ty
+        integer, value :: ty
         character(:), allocatable :: t
         select case (ty)
         case (TY_I4); t = 'integer(4)'
@@ -829,7 +829,7 @@ contains
     end function exact_type
 
     module function convert_to(ty, x) result(t)
-        integer, intent(in) :: ty
+        integer, value :: ty
         character(*), intent(in) :: x
         character(:), allocatable :: t
         select case (ty)
@@ -843,7 +843,7 @@ contains
     ! Apply the PUBLIC and PRIVATE statements among the first nspec
     ! statements of module m to the entities of its scope sc.
     module subroutine resolve_access(m, sc, nspec, default_private)
-        integer, intent(in) :: m, sc, nspec
+        integer, value :: m, sc, nspec
         logical, intent(in) :: default_private
         integer :: i, j, s, id, want
         do id = 1, nsyms
@@ -872,7 +872,7 @@ contains
     end subroutine resolve_access
 
     module logical function in_module_scope(sc)
-        integer, intent(in) :: sc
+        integer, value :: sc
         integer :: i
         in_module_scope = .false.
         do i = 1, nmods
@@ -881,7 +881,7 @@ contains
     end function in_module_scope
 
     module integer function find_proc(node) result(pid)
-        integer, intent(in) :: node
+        integer, value :: node
         do pid = 1, nprocs
             if (procs(pid)%node == node) return
         end do
@@ -889,7 +889,7 @@ contains
     end function find_proc
 
     module integer function find_in_scope(sc, name) result(id)
-        integer, intent(in) :: sc
+        integer, value :: sc
         character(*), intent(in) :: name
         do id = 1, nsyms
             if (syms(id)%scope == sc) then
@@ -902,7 +902,7 @@ contains
     ! USE: make the module's entities (or those listed in ONLY) visible in the
     ! current scope, under their local names.
     module subroutine import_use(u)
-        integer, intent(in) :: u
+        integer, value :: u
         integer :: msc, i, j, k, id
         character(:), allocatable :: mname, local, remote
         mname = nodes(u)%name
@@ -964,7 +964,7 @@ contains
     end subroutine import_use
 
     module recursive subroutine import_symbol(id, local)
-        integer, intent(in) :: id
+        integer, value :: id
         character(*), intent(in) :: local
         type(sym_t) :: s0
         integer :: old, nid, m, lid, n0
@@ -1087,7 +1087,7 @@ contains
 
         subroutine constant(name, value)
             character(*), intent(in) :: name
-            integer, intent(in) :: value
+            integer, value :: value
             integer :: cid
             cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
         end subroutine constant
@@ -1136,14 +1136,14 @@ contains
     contains
         subroutine constant(name, value)
             character(*), intent(in) :: name
-            integer, intent(in) :: value
+            integer, value :: value
             integer :: cid
             cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
         end subroutine constant
 
         subroutine character_constant(name, code)
             character(*), intent(in) :: name
-            integer, intent(in) :: code
+            integer, value :: code
             integer :: cid
             cid = add_symbol(name, TY_STR, new_slot(BANK_CHAR, name, .true., sval=achar(code)), .true.)
         end subroutine character_constant
@@ -1162,7 +1162,7 @@ contains
     ! statement function, f(x, y) = expr, f not an array and the arguments
     ! distinct names; if so it is recorded.
     module logical function stmt_function_def(s) result(yes)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: t, j, id, k, ty
         type(stmt_fn_t) :: sf
         type(stmt_fn_t), allocatable :: tmp(:)
@@ -1221,7 +1221,7 @@ contains
         yes = .true.
     contains
         recursive logical function refers_to(x) result(r)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             r = .false.
             if (x == 0) return
@@ -1239,7 +1239,7 @@ contains
     ! A reference n of a statement function: n becomes its expression, with
     ! the arguments for the dummies, converted to the function's type.
     module recursive subroutine stmt_function_expand(n)
-        integer, intent(in) :: n
+        integer, value :: n
         integer :: k, sc, id, j, e, r, kw, kn, a, at
         character(:), allocatable :: conv
         if (nstmt_fns == 0) return
@@ -1301,7 +1301,7 @@ contains
     contains
         ! A copy of the tree at x, with the arguments (copies) for the dummies.
         recursive integer function copy_subst(x) result(c)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q, y, lhs
             c = 0
             if (x == 0) return
@@ -1335,7 +1335,7 @@ contains
 
         ! A copy of an argument, in parentheses (a value, not a variable).
         recursive integer function copy_subst_arg(x) result(c)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: y
             c = new_node(N_UNARY, nodes(x)%line, nodes(x)%col)
             nodes(c)%op = OP_PLUS
@@ -1345,7 +1345,7 @@ contains
         end function copy_subst_arg
 
         recursive integer function plain_copy(x) result(c)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q, y
             c = 0
             if (x == 0) return
@@ -1369,7 +1369,7 @@ contains
         end function plain_copy
 
         recursive subroutine expand_all(x)
-            integer, intent(in) :: x
+            integer, value :: x
             integer :: q
             if (x == 0) return
             call stmt_function_expand(x)
@@ -1403,7 +1403,7 @@ contains
     ! arguments and result, and their storage. Checks the restrictions on
     ! pure functions that concern declarations.
     module subroutine declare_function(f, msc)
-        integer, intent(in) :: f, msc
+        integer, value :: f, msc
         integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep
         logical :: use_handle, any_decl, is_ar
         integer(i8), allocatable :: dlo(:, :)
@@ -1922,7 +1922,7 @@ contains
 
         ! PROCEDURE(iface) declarations of dummies.
         subroutine procedure_dummies(d)
-            integer, intent(in) :: d
+            integer, value :: d
             integer :: ii, jj, ee, ipid, at
             at = int(nodes(d)%ival)
             do ii = 1, nkids(d)
@@ -2007,7 +2007,7 @@ contains
     contains
         integer function made_decl(ename, ety, edt, er) result(d)
             character(*), intent(in) :: ename
-            integer, intent(in) :: ety, edt, er
+            integer, value :: ety, edt, er
             integer :: e, kn, sh, dm, rg
             d = new_node(N_DECL, at_line, at_col)
             kn = 0
@@ -2071,7 +2071,7 @@ contains
     ! Whether name is called in the statements of procedure f: with CALL
     ! (calls), or as a function (otherwise).
     module recursive logical function called_in(f, name, calls) result(yes)
-        integer, intent(in) :: f
+        integer, value :: f
         character(*), intent(in) :: name
         logical, intent(in) :: calls
         logical, allocatable :: seen(:)
@@ -2080,7 +2080,7 @@ contains
         yes = walk(f)
     contains
         recursive logical function walk(n) result(found)
-            integer, intent(in) :: n
+            integer, value :: n
             integer :: i
             found = .false.
             ! (Some fields hold numbers, not nodes; each node is seen once.)
@@ -2109,7 +2109,7 @@ contains
     ! interface: an interface is made from its arguments, and n becomes a
     ! call of it through the dummy's value.
     module recursive subroutine implicit_call(n, id)
-        integer, intent(in) :: n, id
+        integer, value :: n, id
         integer :: k, a, sdt, ipid, i, v
         integer, allocatable :: ty(:), dt(:), r(:)
         character(:), allocatable :: key, what
@@ -2177,7 +2177,7 @@ contains
     ! its node is marked with it, so that it is not taken as describing an
     ! external procedure.
     module recursive subroutine declare_dummy_interfaces(f, msc)
-        integer, intent(in) :: f, msc
+        integer, value :: f, msc
         integer :: k, s, i, e, j, args, sc, saved, usaved
         logical :: is_dummy
         args = nodes(f)%a
@@ -2208,7 +2208,7 @@ contains
 
     ! Whether the interfaces of procedures a and b agree (arguments and result).
     module logical function same_interface(a, b) result(yes)
-        integer, intent(in) :: a, b
+        integer, value :: a, b
         integer :: i
         ! An implicit interface agrees with any procedure.
         yes = .true.
@@ -2229,7 +2229,7 @@ contains
 
     ! The table of interface pid, for calls through dummies and pointers.
     module integer function ptab_of(pid) result(t)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer, allocatable :: tmp(:)
         do t = 1, nptab
             if (ptab_iface(t) == pid) return
@@ -2247,7 +2247,7 @@ contains
 
     ! Procedure pid may be called through dummies and pointers.
     module subroutine add_ptarget(pid)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer, allocatable :: tmp(:)
         if (nptarget > 0) then
             if (any(ptargets(1:nptarget) == pid)) return
@@ -2266,7 +2266,7 @@ contains
     ! null()) given where the interface of ipid is expected: a node of the
     ! procedure's number (or of the variable holding it).
     module recursive integer function proc_value(k, ipid, what) result(v)
-        integer, intent(in) :: k, ipid
+        integer, value :: k, ipid
         character(*), intent(in) :: what
         integer :: id, t
         call locate(k)
@@ -2301,7 +2301,7 @@ contains
     contains
         ! A hidden INTEGER(8) variable holding n.
         integer function i8_value(nv) result(r)
-            integer, intent(in) :: nv
+            integer, value :: nv
             integer :: hid, pc
             type(val_t) :: c
             hid = hidden_handle()
@@ -2313,7 +2313,7 @@ contains
 
     ! PROCEDURE(iface), POINTER :: names [=> null()]: procedure pointers.
     module subroutine declare_procvar(s)
-        integer, intent(in) :: s
+        integer, value :: s
         integer :: i, e, ipid, attrs, slot, id, k, pc
         attrs = int(nodes(s)%ival)
         do i = 1, nkids(s)
@@ -2348,7 +2348,7 @@ contains
 
     ! Whether a shape is assumed, as (:, :) or (0:).
     module logical function is_assumed_shape(shape) result(yes)
-        integer, intent(in) :: shape
+        integer, value :: shape
         integer :: dm, spec
         yes = .true.
         do dm = 1, nkids(shape)
@@ -2365,7 +2365,7 @@ contains
     ! becomes one dummy per leaf, named p%x. The dummies as declared are kept
     ! for matching actual arguments.
     module subroutine expand_dummies(pid, ddt, dlo)
-        integer, intent(in) :: pid
+        integer, value :: pid
         integer, intent(in) :: ddt(:)
         integer(i8), intent(inout), allocatable :: dlo(:, :)
         integer :: no, ne, j, m, k, dt, r
@@ -2526,7 +2526,7 @@ contains
     ! node of its handle. It is copied back (if back and k is a variable) and
     ! freed after the call.
     module recursive integer function heap_copy(k, dt, back) result(h)
-        integer, intent(in) :: k, dt
+        integer, value :: k, dt
         logical, intent(in) :: back
         integer :: hid
         if (dtypes(dt)%heap == 0) call error(dt_name(dt)//' cannot be passed to a CLASS dummy yet, since it has '// &
@@ -2546,7 +2546,7 @@ contains
     ! Value k passed to a CLASS(*) dummy: the node of a CLASS(*) copy of it,
     ! copied back (if back and k is a variable) and freed after the call.
     module recursive integer function any_copy(k, back) result(h)
-        integer, intent(in) :: k
+        integer, value :: k
         logical, intent(in) :: back
         integer :: hid, row, w
         hid = any_value(k, row, w)
@@ -2564,7 +2564,7 @@ contains
 
     ! After a call: copy back and free the objects made by heap_copy since mark.
     module recursive subroutine finish_copies(mark)
-        integer, intent(in) :: mark
+        integer, value :: mark
         integer :: i, pc
         do i = ncopyback, mark + 1, -1
             if (copybacks(i)%arr) then
@@ -2593,7 +2593,7 @@ contains
 
     ! Whether structure designator k is a variable (not a constructor or result).
     module logical function struct_variable(k) result(yes)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: id
         yes = .true.
         if (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL) then
@@ -2605,7 +2605,7 @@ contains
     end function struct_variable
 
     module recursive subroutine expand_actuals(n, pid, actual)
-        integer, intent(in) :: n, pid
+        integer, value :: n, pid
         integer, intent(out) :: actual(:)
         integer :: no, j, m, k, dt, e
         integer, allocatable :: oact(:)
@@ -2723,7 +2723,7 @@ contains
     ! The element, in the current element loop, of array of structures k: a
     ! whole array variable of rank 1, as k(lbound(k, 1) + index).
     module recursive integer function loop_element(k) result(e)
-        integer, intent(in) :: k
+        integer, value :: k
         integer :: id, ix, lb, one, add, i, a, kw, dim
         call locate(k)
         if (nodes(k)%kind == N_COMPONENT) then
@@ -2861,7 +2861,7 @@ contains
     ! Whether dummy name (or a leaf of it, name%...) of procedure pid has the
     ! VALUE attribute.
     module logical function is_value_dummy(pid, name) result(yes)
-        integer, intent(in) :: pid
+        integer, value :: pid
         character(*), intent(in) :: name
         integer :: i, k
         character(:), allocatable :: base
@@ -2877,7 +2877,7 @@ contains
 
     ! IMPLICIT NONE statement s in scope sc: (TYPE), (EXTERNAL) or both.
     module subroutine implicit_none_stmt(s, sc)
-        integer, intent(in) :: s, sc
+        integer, value :: s, sc
         integer :: j, r, ty, k, l
         if (iand(int(nodes(s)%ival), IMPLICIT_MAP) /= 0) then
             ! IMPLICIT type (letters): implicit typing in this scope (and
@@ -2935,7 +2935,7 @@ contains
     end subroutine implicit_none_stmt
 
     module subroutine mark_recursive_cycles(root)
-        integer, intent(in) :: root
+        integer, value :: root
         ! The graph: vertices 1..np are procedures, then names; adjacency lists.
         integer, allocatable :: pnode(:), head(:), nxt(:), dst(:)
         integer :: np, ne, nv
@@ -2971,7 +2971,7 @@ contains
         call mark()
     contains
         recursive subroutine find_procs(n, in_interface)
-            integer, intent(in) :: n
+            integer, value :: n
             logical, intent(in) :: in_interface
             integer :: k
             integer, allocatable :: tmp(:)
@@ -3053,7 +3053,7 @@ contains
         end subroutine grow_head
 
         subroutine add_edge(a, b)
-            integer, intent(in) :: a, b
+            integer, value :: a, b
             integer, allocatable :: tmp(:)
             if (ne == size(dst)) then
                 allocate (tmp(2*ne))
@@ -3072,7 +3072,7 @@ contains
 
         ! Generic names, bindings and operators: name -> the names it stands for.
         recursive subroutine walk(n)
-            integer, intent(in) :: n
+            integer, value :: n
             integer :: k, g, c
             if (n <= 0 .or. n > size(nodes)) return
             if (seen(n) == 0) return
@@ -3109,7 +3109,7 @@ contains
         ! The names procedure cur may call: in its statements, not in those of
         ! its internal procedures (procedures of their own).
         recursive subroutine walk_body(n)
-            integer, intent(in) :: n
+            integer, value :: n
             integer :: k
             do k = 1, nkids(n)
                 select case (nodes(kid(n, k))%kind)
@@ -3121,7 +3121,7 @@ contains
         end subroutine walk_body
 
         recursive subroutine refs(n)
-            integer, intent(in) :: n
+            integer, value :: n
             integer :: k
             if (n <= 0 .or. n > size(nodes)) return
             if (seen(n) == cur) return
