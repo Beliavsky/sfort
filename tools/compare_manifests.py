@@ -44,6 +44,13 @@ below from "output differs" to "sfort timeout", or a nondeterministic one
 where sfort's exit status differs); the programs not run then can be run
 with --resume.
 
+--order chooses the order in which manifests are run: name (the default),
+reverse (reverse alphabetical), newest (most recently modified manifest
+first, to look at new programs quickly) or random (a shuffle, so --limit N
+gives a sample of the whole directory; the seed is in the summary, and
+--seed repeats a shuffle). --limit N takes the first N in that order of
+the manifests not done before (with --resume).
+
 Results go to OUT.jsonl (a line per manifest, written as each finishes) and
 OUT.txt (a summary by outcome, with details). --resume OUT.jsonl skips the
 manifests done in an earlier run and adds to that file.
@@ -52,6 +59,8 @@ Usage:
   python tools/compare_manifests.py c:\\fortran\\2015
   python tools/compare_manifests.py c:\\fortran\\2015 -k abc --jobs 4
   python tools/compare_manifests.py c:\\fortran\\2015 --max-failures 20
+  python tools/compare_manifests.py c:\\fortran\\2015 --order newest --limit 20
+  python tools/compare_manifests.py c:\\fortran\\2015 --order random --limit 50 --seed 7
   python tools/compare_manifests.py c:\\fortran\\2015 --resume results_manifests_20261208_1830.jsonl
 
 Outcomes:
@@ -76,6 +85,7 @@ import glob
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -599,7 +609,9 @@ def summary(results, args, started, ended, stopped=""):
     lines = ["sfort compared with gfortran on manifests in %s" % args.dir,
              "sfort: %s" % args.sfort,
              "gfortran: %s %s" % (args.gfortran, args.gfortran_flags),
-             "started %s, ended %s" % (started, ended)]
+             "started %s, ended %s" % (started, ended),
+             "order: %s" % args.order + (" (--seed %d)" % args.seed if args.order == "random" else "") +
+             (", first %d" % args.limit if args.limit else "")]
     if args.fixed_seed:
         fixed = [r for r in results if r.get("seeds fixed")]
         unfixed = [r for r in results if r.get("seeds not fixed")]
@@ -648,7 +660,11 @@ def main():
     ap.add_argument("dir", help="directory of the manifests and sources")
     ap.add_argument("--pattern", default="*files.txt", help="manifest file names (default *files.txt)")
     ap.add_argument("-k", default="", help="only manifests whose name contains this text")
-    ap.add_argument("--limit", type=int, default=0, help="only the first N manifests")
+    ap.add_argument("--limit", type=int, default=0, help="only the first N manifests (in --order, of those not done)")
+    ap.add_argument("--order", choices=["name", "reverse", "newest", "random"], default="name",
+                    help="order of the manifests: name (default), reverse, newest (modified most recently first), "
+                         "random")
+    ap.add_argument("--seed", type=int, default=None, help="seed of --order random (default: chosen and reported)")
     ap.add_argument("--jobs", type=int, default=4, help="programs compared at once (default 4)")
     ap.add_argument("--timeout", type=float, default=60, help="seconds for a gfortran executable (default 60)")
     ap.add_argument("--sfort-timeout", type=float, default=300, help="seconds for sfort (default 300)")
@@ -672,8 +688,14 @@ def main():
     args.sfort = os.path.abspath(args.sfort or find_sfort())
     manifests = sorted(glob.glob(os.path.join(args.dir, args.pattern)))
     manifests = [m for m in manifests if args.k in os.path.basename(m)]
-    if args.limit:
-        manifests = manifests[:args.limit]
+    if args.order == "reverse":
+        manifests.reverse()
+    elif args.order == "newest":
+        manifests.sort(key=lambda m: (-os.path.getmtime(m), m))
+    elif args.order == "random":
+        if args.seed is None:
+            args.seed = random.SystemRandom().randrange(1, 10**6)
+        random.Random(args.seed).shuffle(manifests)
     results = []
     if args.resume:
         jsonl = args.resume
@@ -682,7 +704,9 @@ def main():
         done = {r["manifest"] for r in results}
         manifests = [m for m in manifests if os.path.basename(m) not in done]
         prefix = jsonl[:-6] if jsonl.endswith(".jsonl") else jsonl
-    else:
+    if args.limit:
+        manifests = manifests[:args.limit]
+    if not args.resume:
         prefix = args.out or "results_manifests_" + time.strftime("%Y%m%d_%H%M")
         jsonl = prefix + ".jsonl"
         open(jsonl, "w").close()
