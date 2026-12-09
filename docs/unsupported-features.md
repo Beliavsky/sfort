@@ -56,7 +56,7 @@ supported); the notes say what is missing.
 | ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type, polymorphic ones (of the mold's dynamic type) included, not CLASS arrays; SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only (empty ones too), and only to derived-type objects allocated through pointers |
 | Pointer bounds remapping | F2003 | 🟡 | Lower bounds, `p(0:) => a`, and remapping, `p(1:2, 1:3) => a`, for pointers to intrinsic types; a remapped target of rank 1 (a whole array or a contiguous section). Not pointers to derived types, or remapping a target of higher rank |
-| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; scalar pointers to a type with ALLOCATABLE components pointing to elements of one rank-1 array (`p => a(i)`); not other scalar pointers to derived-type variables |
+| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`), variables and dummy arguments, ALLOCATEd or pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; scalar pointers to a type with ALLOCATABLE components pointing to elements of one rank-1 array (`p => a(i)`); not other scalar pointers to derived-type variables |
 
 ## Derived types
 
@@ -78,7 +78,7 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | External procedures, compiled separately | F77 or earlier | 🟡 | External procedures work, but all files are given to sfort together; there is no separate compilation |
 | Modules or procedures after the main program in the same file | Mixed | 🟡 | External procedures may come after the main program; modules must come before it |
-| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only (array expressions, CHARACTER ones too, and absent OPTIONAL arrays among them). Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures |
+| PURE and ELEMENTAL | Mixed | 🟡 | RECURSIVE ELEMENTAL procedures (F2018). ELEMENTAL subroutines take arrays of rank 1 only (array expressions, CHARACTER ones too, and absent OPTIONAL arrays among them); elemental functions in array expressions take OPTIONAL dummy arrays of the caller, absent or not. Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures |
 | Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments |
 | Procedure pointers | F2003 | 🟡 | Not as function results |
 | ENTRY statements | F77 or earlier | ❌ |  |

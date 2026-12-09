@@ -1324,8 +1324,16 @@ contains
                 end if
                 if (nodes(k)%kind /= N_CALL) call error('expected an array to allocate')
                 id = alloc_target(k)
-                ! A pointer gets new storage, whatever it was associated with.
-                if (syms(id)%is_pointer) pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                ! A pointer gets new storage, whatever it was associated with
+                ! (an array of pointers to a derived type: each leaf).
+                if (syms(id)%is_pointer .and. syms(id)%ty == TY_DT) then
+                    do dm = 1, dtypes(syms(id)%dt)%nleaf
+                        sid = lookup(syms(id)%name//'%'//dtypes(syms(id)%dt)%leaves(dm)%path)
+                        if (sid > 0) pc = emit(OP_PNULLIFY, 0, syms(sid)%arr, 0, 0, 0, at_line, at_col)
+                    end do
+                else if (syms(id)%is_pointer) then
+                    pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                end if
                 call check_subscript_count(k, id)
                 if (syms(id)%ty == TY_DT) then
                     call allocate_dt(k, id, stat)

@@ -200,8 +200,9 @@ from a procedure to every name it uses (including component names and
 `operator(op)` for each operator and `assignment(=)` for each assignment),
 from a generic name or binding to its specifics, and from a name to the
 procedures of that name; a procedure in a strongly connected component with
-other procedures is on a cycle. ELEMENTAL procedures cannot be recursive and
-are left alone. During compilation calls are recorded in a graph that is
+other procedures is on a cycle. ELEMENTAL procedures are left alone; one
+declared RECURSIVE (Fortran 2018) is compiled so, each per-element call
+with a frame of its own. During compilation calls are recorded in a graph that is
 checked for cycles, so a procedure that calls itself directly without
 RECURSIVE is still an error, as in gfortran.
 

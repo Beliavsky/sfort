@@ -1715,6 +1715,9 @@ contains
                     ! A CLASS dummy of a type that cannot be in a heap is passed
                     ! like TYPE(t), without polymorphism.
                     use_handle = iand(attrs, DECL_POINTER) /= 0
+                    ! (An array of pointers to TYPE(t): a structure of POINTER
+                    ! array leaves, as such a variable is, not handles.)
+                    if (sdt /= 0 .and. shape /= 0 .and. iand(attrs, DECL_CLASS) == 0) use_handle = .false.
                     if (sdt /= 0 .and. iand(attrs, DECL_CLASS) /= 0) use_handle = dtypes(sdt)%heap /= 0
                     if (sdt /= 0 .and. use_handle) then
                         ! A pointer to a derived type, or a polymorphic (CLASS)
