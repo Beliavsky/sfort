@@ -679,7 +679,9 @@ stack of its own, so that it can call itself.
 An ELEMENTAL subroutine called with arrays is called in a loop over the
 first array's elements; other arrays are indexed at the same offset from
 their lower bounds, and an array expression is first stored in a hidden
-array.
+array (of deferred length, for CHARACTER). An array argument that is an
+OPTIONAL dummy of the caller splits the call: element by element if it is
+present, otherwise a call without it (the arguments after it by keyword).
 
 ## Procedure arguments and pointers
 
@@ -1133,7 +1135,10 @@ of derived type fills a hidden array of results, one call per element, after
 evaluating array arguments that are not variables into hidden arrays.
 MERGE (with a scalar mask) and PACK of structures, array constructors of
 structures used as arguments, and `(x)` (a copy) of a structure are compiled
-leaf by leaf into hidden variables. Sections of arrays of structures are I/O
+leaf by leaf into hidden variables; PACK of structures with array,
+ALLOCATABLE or POINTER components packs the indices of the selected elements
+(so the mask is evaluated once) and copies those elements, and then VECTOR's
+remaining ones, into a hidden array through an array constructor. Sections of arrays of structures are I/O
 items through an implied DO over their elements (input) or a hidden copy
 (output).
 

@@ -2,6 +2,9 @@
 ! Part of the compiler (see sf_compiler.f90): finalization.
 submodule (sf_compiler) sf_compiler_finalization
     implicit none
+    ! The OPTIONAL array arguments (their nodes) of the elemental calls being
+    ! generated that are known to be present.
+    integer :: known_present(32) = 0, nknown_present = 0
 
 contains
 
@@ -513,6 +516,7 @@ contains
         integer, allocatable :: offs(:)
         character(:), allocatable :: tname
         call locate(s)
+        if (absent_array_split(s)) return
         a1 = 0
         allocate (offs(nkids(s)))
         offs = 0
@@ -584,16 +588,98 @@ contains
         call loop_end(iv, top, jexit)
     end subroutine gen_elemental_call
 
+    ! An array argument of an elemental call that is an OPTIONAL dummy
+    ! argument of the caller may be absent (when another argument is an
+    ! array): if it is present, the call is made element by element as usual;
+    ! otherwise without it, the arguments after it given by keyword. True
+    ! when s had such an argument (and its code is generated).
+    recursive logical function absent_array_split(s) result(split)
+        integer, value :: s
+        integer :: i, k, id, pid, s2, a, x, pc, jf, je, p, pnode, arg
+        integer, allocatable :: kids0(:), kwa0(:)
+        type(val_t) :: c
+        split = .false.
+        id = lookup(nodes(s)%name)
+        if (id == 0) return
+        pid = syms(id)%proc
+        if (pid == 0) return
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
+            if (nodes(k)%kind /= N_NAME) cycle
+            if (any(known_present(1:nknown_present) == k)) cycle
+            if (rank_of(k) == 0) cycle
+            id = lookup(nodes(k)%name)
+            if (id == 0) cycle
+            if (syms(id)%pres == 0) cycle
+            split = .true.
+            exit
+        end do
+        if (.not. split) return
+        ! IF (PRESENT(x)): the call as it is, with x known to be present.
+        pnode = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+        nodes(pnode)%name = 'present'
+        arg = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+        nodes(arg)%name = nodes(k)%name
+        call add_kid(pnode, arg)
+        c = gen_condition(pnode)
+        jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        if (nknown_present == size(known_present)) call error_at(k, 'too many OPTIONAL array arguments')
+        nknown_present = nknown_present + 1
+        known_present(nknown_present) = k
+        ! (Which rewrites expression arguments in s as hidden arrays, assigned
+        ! only on this branch: the other uses the arguments as they were.)
+        allocate (kids0(nkids(s)), kwa0(nkids(s)))
+        do a = 1, nkids(s)
+            kids0(a) = kid(s, a)
+            kwa0(a) = 0
+            if (nodes(kids0(a))%kind == N_KWARG) kwa0(a) = nodes(kids0(a))%a
+        end do
+        call gen_elemental_call(s)
+        do a = 1, size(kids0)
+            nodes(s)%kids(a) = kids0(a)
+            if (kwa0(a) /= 0) nodes(kids0(a))%a = kwa0(a)
+        end do
+        nknown_present = nknown_present - 1
+        je = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+        call patch_target(jf, prog%nc + 1)
+        ! ELSE: the call without x.
+        s2 = new_node(N_CALL_STMT, nodes(s)%line, nodes(s)%col)
+        nodes(s2)%name = nodes(s)%name
+        p = 0
+        do a = 1, nkids(s)
+            x = kid(s, a)
+            if (a == i) cycle
+            if (a > i .and. nodes(x)%kind /= N_KWARG) then
+                if (a > procs(pid)%ono) call error_at(x, 'too many arguments to "'//nodes(s)%name//'"')
+                p = new_node(N_KWARG, nodes(x)%line, nodes(x)%col)
+                nodes(p)%name = procs(pid)%oname(a)%s
+                nodes(p)%a = x
+                x = p
+            end if
+            call add_kid(s2, x)
+        end do
+        call gen_stmt(s2)
+        call patch_target(je, prog%nc + 1)
+        call locate(s)
+        pc = 0
+    end function absent_array_split
+
     ! A hidden ALLOCATABLE array of rank 1 holding the value of expression k.
     module recursive function array_temp(k) result(tname)
         integer, value :: k
         character(:), allocatable :: tname
-        integer :: e, shape, r, ty
+        integer :: e, shape, r, ty, keep_clen, keep_len_node
         logical :: keep
         ty = value_type(k)
         call locate(k)
-        if (ty == TY_DT .or. ty == TY_STR .or. ty == TY_NONE) &
+        if (ty == TY_DT .or. ty == TY_NONE) &
             call error_at(k, 'this array argument of an ELEMENTAL subroutine must be a variable (for now)')
+        ! (CHARACTER: of deferred length, which the value gives.)
+        keep_clen = decl_clen
+        keep_len_node = decl_len_node
+        decl_clen = -1
+        decl_len_node = 0
         nhidden = nhidden + 1
         tname = '$ea'//int_str(int(nhidden, i8))
         e = new_node(N_ENTITY, at_line, at_col)
@@ -605,6 +691,8 @@ contains
         static_decl = .false.
         call declare_array(e, tname, ty, shape, .false., .true.)
         static_decl = keep
+        decl_clen = keep_clen
+        decl_len_node = keep_len_node
         e = new_node(N_NAME, at_line, at_col)
         nodes(e)%name = tname
         call emit_assignment(e, k)

@@ -1514,9 +1514,12 @@ contains
             if (dt /= tr%dt) call error('cannot assign a '//dt_name(dt)//' value to a '//dt_name(tr%dt)//' variable')
             do m = 1, dtypes(dt)%nleaf
                 if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%pointer .or. &
-                    dtypes(dt)%leaves(m)%rank > 0) &
-                    call error('PACK of structures with array, ALLOCATABLE or POINTER components is not '// &
-                               'supported yet')
+                    dtypes(dt)%leaves(m)%rank > 0) then
+                    call pack_structs_by_element(tr, src, actual3, dt)
+                    return
+                end if
+            end do
+            do m = 1, dtypes(dt)%nleaf
                 v = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
                 nodes(v)%name = 'pack'
                 call add_kid(v, leaf_node(sr, m))
@@ -1605,6 +1608,152 @@ contains
             call assign_leaf(leaf_node(tr, m), leaf_node(sr, m), dtypes(dt)%leaves(m))
         end do
     end subroutine assign_struct
+
+    ! tr = PACK(array, mask [, vector]) for structures with array, ALLOCATABLE
+    ! or POINTER components, which are not packed leaf by leaf: the indices of
+    ! the selected elements are packed first (so the mask is evaluated once,
+    ! before tr changes), then the elements are copied one by one into a
+    ! hidden array, which is assigned to tr.
+    recursive subroutine pack_structs_by_element(tr, src, actual3, dt)
+        type(sref_t), intent(in) :: tr
+        integer, value :: src, dt
+        integer, intent(in) :: actual3(3)
+        integer :: ivar, jvar, cons, ido, k, idx, pk, el, tmp, sz, sav, x
+        type(val_t) :: av
+        character(:), allocatable :: aname, vname, iname, tname
+        call locate(src)
+        if (rank_of(actual3(1)) /= 1) &
+            call error('PACK of structures with array, ALLOCATABLE or POINTER components is supported only for '// &
+                       'an ARRAY of rank 1')
+        aname = named_struct(actual3(1))
+        vname = ''
+        if (actual3(3) /= 0) vname = named_struct(actual3(3))
+        ! $idx = pack([(i, i = lbound(array, 1), ubound(array, 1))], mask)
+        ivar = hidden_int()
+        ido = new_node(N_IMPLIED_DO, nodes(src)%line, nodes(src)%col)
+        call add_kid(ido, name_nd(syms(ivar)%name))
+        x = name_nd(syms(ivar)%name)
+        nodes(ido)%a = x
+        x = bound_nd('lbound', aname)
+        nodes(ido)%b = x
+        x = bound_nd('ubound', aname)
+        nodes(ido)%c = x
+        cons = new_node(N_ARRAY_CONS, nodes(src)%line, nodes(src)%col)
+        call add_kid(cons, ido)
+        pk = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+        nodes(pk)%name = 'pack'
+        call add_kid(pk, cons)
+        call add_kid(pk, actual3(2))
+        av = gen_array(pk, TY_NONE)
+        nhidden = nhidden + 1
+        idx = add_symbol('$a'//int_str(int(nhidden, i8)), av%ty, 0, .false.)
+        syms(idx)%rank = 1
+        syms(idx)%arr = av%slot
+        iname = syms(idx)%name
+        ! $tmp = [(array($idx(j)), j = 1, size($idx)),
+        !         (vector(lbound(vector, 1) - 1 + j), j = size($idx) + 1, size(vector))]
+        cons = new_node(N_ARRAY_CONS, nodes(src)%line, nodes(src)%col)
+        jvar = hidden_int()
+        ido = new_node(N_IMPLIED_DO, nodes(src)%line, nodes(src)%col)
+        k = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+        nodes(k)%name = iname
+        call add_kid(k, name_nd(syms(jvar)%name))
+        el = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+        nodes(el)%name = aname
+        call add_kid(el, k)
+        call add_kid(ido, el)
+        x = name_nd(syms(jvar)%name)
+        nodes(ido)%a = x
+        x = int_nd(1)
+        nodes(ido)%b = x
+        x = size_nd(iname)
+        nodes(ido)%c = x
+        call add_kid(cons, ido)
+        if (vname /= '') then
+            ido = new_node(N_IMPLIED_DO, nodes(src)%line, nodes(src)%col)
+            k = binary_nd(OP_SUB, bound_nd('lbound', vname), int_nd(1))
+            k = binary_nd(OP_ADD, k, name_nd(syms(jvar)%name))
+            el = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+            nodes(el)%name = vname
+            call add_kid(el, k)
+            call add_kid(ido, el)
+            x = name_nd(syms(jvar)%name)
+            nodes(ido)%a = x
+            x = binary_nd(OP_ADD, size_nd(iname), int_nd(1))
+            nodes(ido)%b = x
+            x = size_nd(vname)
+            nodes(ido)%c = x
+            call add_kid(cons, ido)
+        end if
+        tname = hidden_struct(dt, 1)
+        tmp = name_nd(tname)
+        call assign_struct_constructor(tmp, cons, dt)
+        sz = name_nd(tname)
+        sav = sz
+        call assign_struct(tr, sav)
+    contains
+        ! A name for structure array x: its own when it is a whole variable,
+        ! otherwise a hidden array holding its value.
+        recursive function named_struct(x) result(nm)
+            integer, value :: x
+            character(:), allocatable :: nm
+            integer :: d, h
+            if (nodes(x)%kind == N_NAME) then
+                nm = nodes(x)%name
+                return
+            end if
+            if (.not. is_struct(x, d)) call error_at(x, 'this argument of PACK must be of derived type')
+            nm = hidden_struct(d, 1)
+            h = name_nd(nm)
+            call emit_assignment(h, x)
+        end function named_struct
+
+        integer function hidden_int() result(hid)
+            nhidden = nhidden + 1
+            hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+        end function hidden_int
+
+        integer function name_nd(nm) result(e)
+            character(*), intent(in) :: nm
+            e = new_node(N_NAME, nodes(src)%line, nodes(src)%col)
+            nodes(e)%name = nm
+        end function name_nd
+
+        integer function int_nd(v) result(e)
+            integer, value :: v
+            e = new_node(N_INT, nodes(src)%line, nodes(src)%col)
+            nodes(e)%name = int_str(int(v, i8))
+            nodes(e)%ival = v
+        end function int_nd
+
+        integer function bound_nd(fn, nm) result(e)
+            character(*), intent(in) :: fn, nm
+            integer :: x
+            e = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+            nodes(e)%name = fn
+            x = name_nd(nm)
+            call add_kid(e, x)
+            x = int_nd(1)
+            call add_kid(e, x)
+        end function bound_nd
+
+        integer function size_nd(nm) result(e)
+            character(*), intent(in) :: nm
+            integer :: x
+            e = new_node(N_CALL, nodes(src)%line, nodes(src)%col)
+            nodes(e)%name = 'size'
+            x = name_nd(nm)
+            call add_kid(e, x)
+        end function size_nd
+
+        integer function binary_nd(op, x, y) result(e)
+            integer, value :: op, x, y
+            e = new_node(N_BINARY, nodes(src)%line, nodes(src)%col)
+            nodes(e)%op = op
+            nodes(e)%a = x
+            nodes(e)%b = y
+        end function binary_nd
+    end subroutine pack_structs_by_element
 
     ! t(...) for an extended type t: the components in order are those of the
     ! parent type (given by position or keyword, or all at once by the
@@ -1863,6 +2012,10 @@ contains
                 pc = emit(OP_PASSOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
             else if (lf%alloc) then
                 pc = emit(OP_ASSIGN_ALLOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
+            else if (syms(it)%rank > 0) then
+                ! A deferred-length CHARACTER component of an array of
+                ! structures: an array of the elements' values.
+                call emit_assignment(t, v)
             else
                 pc = emit(OP_MOVX, syms(it)%slot, syms(iv)%slot, BANK_CHAR, 0, 0, at_line, at_col)
             end if

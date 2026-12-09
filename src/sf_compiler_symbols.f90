@@ -544,7 +544,7 @@ contains
         do j = 1, no
             e = procs(pid)%ofirst(j)
             if (actual(j) == 0) then
-                if (procs(pid)%odt(j) /= 0) return
+                ! (An OPTIONAL dummy of derived type too: its first leaf's flag.)
                 if (.not. procs(pid)%dopt(e)) return
                 cycle
             end if

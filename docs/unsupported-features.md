@@ -78,7 +78,7 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | External procedures, compiled separately | F77 or earlier | 🟡 | External procedures work, but all files are given to sfort together; there is no separate compilation |
 | Modules or procedures after the main program in the same file | Mixed | 🟡 | External procedures may come after the main program; modules must come before it |
-| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only. Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures |
+| PURE and ELEMENTAL | Mixed | 🟡 | ELEMENTAL subroutines take arrays of rank 1 only (array expressions, CHARACTER ones too, and absent OPTIONAL arrays among them). Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures |
 | Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments |
 | Procedure pointers | F2003 | 🟡 | Not as function results |
 | ENTRY statements | F77 or earlier | ❌ |  |
@@ -99,7 +99,7 @@ supported); the notes say what is missing.
 | Feature | Introduced | Status | Notes |
 |---|---|---|---|
 | Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | 🟡 | REAL arguments; not COMPLEX |
-| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Array SHIFT and BOUNDARY for CSHIFT and EOSHIFT, PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (of types with scalar components) |
+| Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Array SHIFT and BOUNDARY for CSHIFT and EOSHIFT, PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (an ARRAY of rank 1 for types with array, ALLOCATABLE or POINTER components) |
 | `STORAGE_SIZE` | F2008 | 🟡 | Intrinsic types, CHARACTER (also of run-time length) and derived types laid out as gfortran lays them out; not types with ALLOCATABLE or POINTER components |
 
 ## Parallel features
