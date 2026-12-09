@@ -10,7 +10,12 @@ writes.
 Your directory is not written to. Each program runs in its own scratch
 directory (one for the gfortran build, one for sfort), into which the data
 files its sources name in string literals ('prices.dat', "x.csv", ...) are
-copied. gnuplot is taken off PATH for the runs, standard input is empty.
+copied. The sources are compiled from copies in the scratch directory,
+each in a directory of its own with the files it INCLUDEs, so that
+gfortran sees only the module files it builds: not old .mod files beside
+the sources, which would hide a manifest that is out of order or lacks a
+source (messages name the sources themselves). gnuplot is taken off PATH
+for the runs, standard input is empty.
 A difference is checked by running the gfortran executable again: a
 program whose own runs differ (random seeds, times) is reported as
 nondeterministic, not as an sfort problem. When only some lines of output
@@ -31,9 +36,9 @@ operating system when a program starts, and again at each "call
 random_seed()" without arguments; so "call fixseed_rnd()", a subroutine
 added to the program that puts a fixed seed, is inserted before the main
 program's first executable statement and replaces each such call, and
-both runs draw the same numbers (sfort uses gfortran's generator). The
-sources changed are copied into the scratch directory (yours are not
-written to), and a program's result says in how many places
+both runs draw the same numbers (sfort uses gfortran's generator). Only
+the copies are changed (yours are not written to), and a program's result
+says in how many places
 ("seeds fixed"); if gfortran cannot build the changed sources, the
 sources as they are are used ("seeds not fixed"). --no-fixed-seed runs
 the sources as they are. Seeds made otherwise (from SYSTEM_CLOCK, say)
@@ -247,58 +252,96 @@ def program_start(lines, fixed):
     return None
 
 
-def fix_seeds(sources, work):
-    """The sources with a call of fixseed_rnd at the start of the main
-    program (gfortran seeds from the operating system when a program
-    starts) and in place of each RANDOM_SEED() call without arguments
-    (changed sources copied into work/src, the subroutine's source added):
-    (sources, include directories, places changed)."""
-    out, incs, total = [], [], 0
-    for i, src in enumerate(sources):
+# INCLUDE 'file' or #include "file" (or <file>).
+INCLUDE_LINE = re.compile(r"""^\s*(?:include\s*['"]([^'"]+)['"]|#\s*include\s*["<]([^">]+)[">])""", re.IGNORECASE)
+
+
+def copy_includes(src, text, d, seen):
+    """Copy the files that src (with text) includes, found beside it, into
+    directory d (at the same relative paths), and the files they include."""
+    for line in text.split("\n"):
+        m = INCLUDE_LINE.match(line)
+        if not m:
+            continue
+        name = m.group(1) or m.group(2)
+        p = os.path.join(os.path.dirname(src), name)
+        if not os.path.isfile(p) or os.path.abspath(p).lower() in seen:
+            continue
+        seen.add(os.path.abspath(p).lower())
+        dst = os.path.join(d, name)
+        os.makedirs(os.path.dirname(dst) or d, exist_ok=True)
+        shutil.copy2(p, dst)
         try:
-            text = open(src, encoding="utf-8", errors="surrogateescape").read()
+            inner = open(p, encoding="utf-8", errors="replace").read()
         except OSError:
-            out.append(src)
             continue
-        lines = text.split("\n")
-        n = 0
-        j = program_start(lines, fixed_form(src))
-        if j is not None:
-            if fixed_form(src):
-                lines.insert(j, "      call " + FIXED_SEED_NAME + "()")
-            else:
-                indent = lines[j][:len(lines[j]) - len(lines[j].lstrip())]
-                lines.insert(j, indent + "call " + FIXED_SEED_NAME + "() ! (added by compare_manifests.py)")
-            n += 1
-        for j, line in enumerate(lines):
-            st = line.lstrip()
-            if not st or st.startswith("!") or (fixed_form(src) and line[:1] in ("c", "C", "*")):
-                continue
-            # (Not after a "!" that begins a comment; strings with "!" are rare here.)
-            code, bang, comment = line.partition("!")
-            new, k = RANDOM_SEED_CALL.subn(lambda m: "call" + m.group(1) + FIXED_SEED_NAME + (m.group(2) or ""),
-                                          code)
-            if k:
-                lines[j] = new + bang + comment
-                n += k
-        if not n:
-            out.append(src)
+        copy_includes(p, inner, os.path.dirname(dst), seen)
+
+
+def fix_seed_lines(lines, fixed):
+    """Insert a call of fixseed_rnd at the start of the main program
+    (gfortran seeds from the operating system when a program starts) and
+    put it in place of each RANDOM_SEED() call without arguments: the
+    number of places changed."""
+    n = 0
+    j = program_start(lines, fixed)
+    if j is not None:
+        if fixed:
+            lines.insert(j, "      call " + FIXED_SEED_NAME + "()")
+        else:
+            indent = lines[j][:len(lines[j]) - len(lines[j].lstrip())]
+            lines.insert(j, indent + "call " + FIXED_SEED_NAME + "() ! (added by compare_manifests.py)")
+        n += 1
+    for j, line in enumerate(lines):
+        st = line.lstrip()
+        if not st or st.startswith("!") or (fixed and line[:1] in ("c", "C", "*")):
             continue
+        # (Not after a "!" that begins a comment; strings with "!" are rare here.)
+        code, bang, comment = line.partition("!")
+        new, k = RANDOM_SEED_CALL.subn(lambda m: "call" + m.group(1) + FIXED_SEED_NAME + (m.group(2) or ""), code)
+        if k:
+            lines[j] = new + bang + comment
+            n += k
+    return n
+
+
+def stage_sources(sources, work, fix_seeds):
+    """Copies of the sources in work/src, each in a directory of its own
+    with the files it includes, so that gfortran sees no module files but
+    those it builds (not old .mod files beside the sources); with
+    fix_seeds, random seeds fixed in them (and the subroutine's source
+    added): (copies, places changed)."""
+    out, total = [], 0
+    seen = set()
+    for i, src in enumerate(sources):
         d = os.path.join(work, "src", str(i))
         os.makedirs(d, exist_ok=True)
         dst = os.path.join(d, os.path.basename(src))
+        try:
+            text = open(src, encoding="utf-8", errors="surrogateescape", newline="").read()
+        except OSError:
+            out.append(src)
+            continue
+        if fix_seeds:
+            # (Line ends kept: "\r" stays at the end of each line.)
+            lines = text.split("\n")
+            n = fix_seed_lines(lines, fixed_form(src))
+            if n:
+                cr = "\r" if text.count("\r\n") > text.count("\n") // 2 else ""
+                for j in range(len(lines)):
+                    if cr and lines[j] and not lines[j].endswith("\r") and j < len(lines) - 1:
+                        lines[j] += cr
+                text = "\n".join(lines)
+                total += n
         with open(dst, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
-            f.write("\n".join(lines))
-        # (INCLUDE files are found beside the original.)
-        if os.path.dirname(src) not in incs:
-            incs.append(os.path.dirname(src))
+            f.write(text)
+        copy_includes(src, text, d, seen)
         out.append(dst)
-        total += n
     if total:
         p = os.path.join(work, "src", FIXED_SEED_NAME + ".f90")
         open(p, "w", encoding="utf-8").write(FIXED_SEED_SOURCE)
         out.append(p)
-    return out, incs, total
+    return out, total
 
 
 def data_files(sources, directory, max_mb):
@@ -416,6 +459,15 @@ def manifest_digest(manifest, sources, args):
     return h.hexdigest()[:16]
 
 
+def originals(text, copies, sources):
+    """text (messages) with the paths of the copies of the sources replaced
+    by the sources' own."""
+    for c, o in zip(copies, sources):
+        for q in {c, c.replace("\\", "/")}:
+            text = text.replace(q, o)
+    return text
+
+
 def compare(manifest, args, env, work_root):
     name = os.path.basename(manifest)
     r = {"manifest": name}
@@ -436,27 +488,26 @@ def compare(manifest, args, env, work_root):
             shutil.copy2(os.path.join(args.dir, n), os.path.join(sdir, n))
         if big:
             r["not copied (too big)"] = big
-        sfort_list = "@" + manifest
-        build = sources
-        incs = []
-        if args.fixed_seed:
-            build, incs, nfixed = fix_seeds(sources, work)
-            if nfixed:
-                r["seeds fixed"] = nfixed
-                sfort_list = os.path.join(work, "manifest.txt")
-                open(sfort_list, "w", encoding="utf-8").write("\n".join(build) + "\n")
-                sfort_list = "@" + sfort_list
-        iflags = ["-I" + d for d in incs]
+        # (Copies of the sources, so that old .mod files beside them are not
+        # seen; with random seeds fixed.)
+        build, nfixed = stage_sources(sources, work, args.fixed_seed)
+        if nfixed:
+            r["seeds fixed"] = nfixed
+        sfort_list = os.path.join(work, "manifest.txt")
+        open(sfort_list, "w", encoding="utf-8").write("\n".join(build) + "\n")
         # gfortran: build, run
-        gcmd = [args.gfortran] + args.gfortran_flags.split() + iflags + build + ["-o", "prog.exe"]
+        gcmd = [args.gfortran] + args.gfortran_flags.split() + build + ["-o", "prog.exe"]
         rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
-        if rc != 0 and r.get("seeds fixed"):
+        if rc != 0 and nfixed:
             # (The changed sources do not build: the sources as they are.)
             del r["seeds fixed"]
-            r["seeds not fixed"] = "gfortran cannot build the changed sources: " + first_error(err)
-            sfort_list, iflags = "@" + manifest, []
-            gcmd = [args.gfortran] + args.gfortran_flags.split() + sources + ["-o", "prog.exe"]
+            r["seeds not fixed"] = "gfortran cannot build the changed sources: " + \
+                first_error(originals(err, build, sources))
+            build, _ = stage_sources(sources, work, False)
+            open(sfort_list, "w", encoding="utf-8").write("\n".join(build) + "\n")
+            gcmd = [args.gfortran] + args.gfortran_flags.split() + build + ["-o", "prog.exe"]
             rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
+        err = originals(err, build, sources)
         r["gfortran build s"] = round(secs, 2)
         g_built = rc == 0
         if not g_built:
@@ -472,8 +523,9 @@ def compare(manifest, args, env, work_root):
             g_files = written(gdir, before_g)
         # sfort
         before_s = snapshot(sdir)
-        s_rc, s_out, s_err, secs = run([args.sfort] + iflags + [sfort_list], sdir, args.sfort_timeout, env)
-        s_out = normalized(s_out, sdir, build + [sfort_list[1:], manifest])
+        s_rc, s_out, s_err, secs = run([args.sfort, "@" + sfort_list], sdir, args.sfort_timeout, env)
+        s_out = normalized(s_out, sdir, build + [sfort_list, manifest])
+        s_err = originals(s_err, build, sources)
         r["sfort s"] = round(secs, 2)
         if not g_built:
             r["outcome"] = "gfortran build fails"

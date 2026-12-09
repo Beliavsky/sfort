@@ -354,7 +354,10 @@ assumed-shape one (with its constant lower bounds), and on entry the
 actual's extents are checked against the declared ones; an automatic
 array of derived type is ALLOCATABLE, allocated on entry. An array
 result of a type with ALLOCATABLE components keeps, as an array of that
-type does, the box numbers of each element's arrays. A scalar variable
+type does, the box numbers of each element's arrays. An array constructor
+whose implied DO uses such a component of an element, `[(a(i)%x, i = 1,
+n)]`, which a window (bound once for a statement) cannot follow, is built
+first in a hidden array, item by item, by a DO loop over a hidden variable. A scalar variable
 passed to an INTENT(IN) dummy is copied in with
 whether it is defined (`OP_MOVX`), so an undefined value is an error only
 where the procedure uses it.

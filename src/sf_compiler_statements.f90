@@ -658,9 +658,11 @@ contains
         call locate(s)
         if (nodes(s)%label /= 0) call define_label(s)
         wmark = nbound
+        call lower_box_implied_dos(s, .true.)
         canonicalizing = .true.
         call canon_tree(s)
         canonicalizing = .false.
+        call lower_box_implied_dos(s, .false.)
         if (nwindows > 0) call bind_statement_windows(s)
         if (nodes(s)%kind /= N_ASSIGN) user_assign = .false.
         call grow_prep()

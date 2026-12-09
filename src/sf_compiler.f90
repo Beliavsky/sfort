@@ -574,6 +574,10 @@ module sf_compiler
     ! assumed-shape ones: the procedure, the declared shape (node) and the
     ! dummy's name, whose extents are checked on entry.
     integer :: ndt_shape = 0
+    ! Array constructors (nodes) with implied DOs over ALLOCATABLE components
+    ! of elements of arrays of structures, to be built before their statements.
+    integer :: nmarked_cons = 0
+    integer, allocatable :: marked_cons(:)
     integer, allocatable :: dt_shape_pid(:), dt_shape_node(:)
     type(name_t), allocatable :: dt_shape_name(:)
     logical :: user_assign = .false., assign_user = .false.
@@ -1948,6 +1952,11 @@ module sf_compiler
             integer, intent(in), optional :: rank
             character(:), allocatable :: name
         end function hidden_struct
+
+        module recursive subroutine lower_box_implied_dos(s, mark)
+            integer, value :: s
+            logical, intent(in) :: mark
+        end subroutine lower_box_implied_dos
 
         module integer function plain_scalar_actual(k, ty) result(id)
             integer, value :: k, ty

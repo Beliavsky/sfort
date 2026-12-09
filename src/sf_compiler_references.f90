@@ -150,6 +150,327 @@ contains
         end if
     end function leaf_node
 
+    ! ------------------------------------------------------------ implied DOs over boxes
+    ! An array constructor whose implied DO uses an ALLOCATABLE component of
+    ! an element of an array of structures, [(a(i)%c, i = 1, n)], which a
+    ! window (bound once for a statement) cannot follow, is built before its
+    ! statement in a hidden array h, item by item: h = [h, item], the implied
+    ! DO a DO loop. Before a statement is canonicalized (which also turns the
+    ! components in the statements inside it into windows), mark = .true.
+    ! marks such constructors in it and its statements and renames each
+    ! implied-DO variable to a hidden one (the loop's, so that the program's
+    ! variable of that name is untouched and the windows index with it);
+    ! afterwards, mark = .false. builds those of the statement itself and
+    ! replaces them by h.
+    module recursive subroutine lower_box_implied_dos(s, mark)
+        integer, value :: s
+        logical, intent(in) :: mark
+        integer :: i, k
+        if (.not. mark .and. nmarked_cons == 0) return
+        if (mark) then
+            call walk_all(s, .false.)
+            return
+        end if
+        call walk(nodes(s)%a)
+        call walk(nodes(s)%b)
+        call walk(nodes(s)%c)
+        call walk(nodes(s)%d)
+        do i = 1, nkids(s)
+            k = kid(s, i)
+            if (nodes(k)%kind == N_ARM) then
+                call walk(nodes(k)%a)
+            else if (.not. is_statement(k)) then
+                call walk(k)
+            end if
+        end do
+    contains
+        ! The constructors in the tree at n: those of the statement itself
+        ! (nested = .false.) built now, before it is canonicalized (generic
+        ! calls are resolved then), those of the statements in it marked.
+        recursive subroutine walk_all(n, nested)
+            integer, value :: n
+            logical, intent(in) :: nested
+            integer :: j, x, v, m
+            logical :: found, inner
+            character(:), allocatable :: var
+            if (n <= 0) return
+            inner = nested .or. (n /= s .and. is_statement(n))
+            if (nodes(n)%kind == N_ARRAY_CONS) then
+                found = .false.
+                do j = 1, nkids(n)
+                    x = kid(n, j)
+                    if (nodes(x)%kind /= N_IMPLIED_DO) cycle
+                    if (.not. uses_box(x)) cycle
+                    found = .true.
+                    ! (The loop's variable, hidden.)
+                    var = nodes(nodes(x)%a)%name
+                    nhidden = nhidden + 1
+                    v = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+                    do m = 1, nkids(x)
+                        call rename(kid(x, m), var, syms(v)%name)
+                    end do
+                    nodes(nodes(x)%a)%name = syms(v)%name
+                end do
+                if (found .and. .not. inner) then
+                    call lower_cons(n, .true.)
+                    return
+                end if
+                if (found) then
+                    if (.not. allocated(marked_cons)) allocate (marked_cons(16))
+                    if (nmarked_cons == size(marked_cons)) call grow_marked()
+                    nmarked_cons = nmarked_cons + 1
+                    marked_cons(nmarked_cons) = n
+                end if
+            end if
+            call walk_all(nodes(n)%a, inner)
+            call walk_all(nodes(n)%b, inner)
+            call walk_all(nodes(n)%c, inner)
+            call walk_all(nodes(n)%d, inner)
+            do j = 1, nkids(n)
+                call walk_all(kid(n, j), inner)
+            end do
+        end subroutine walk_all
+
+        subroutine grow_marked()
+            integer, allocatable :: tmp(:)
+            allocate (tmp(2*size(marked_cons)))
+            tmp(1:nmarked_cons) = marked_cons(1:nmarked_cons)
+            call move_alloc(tmp, marked_cons)
+        end subroutine grow_marked
+
+        ! Build the marked constructors among the expressions at n.
+        recursive subroutine walk(n)
+            integer, value :: n
+            integer :: j
+            if (n <= 0) return
+            if (is_statement(n)) return
+            if (nodes(n)%kind == N_ARRAY_CONS) then
+                do j = 1, nmarked_cons
+                    if (marked_cons(j) == n) then
+                        marked_cons(j) = marked_cons(nmarked_cons)
+                        nmarked_cons = nmarked_cons - 1
+                        call lower_cons(n, .false.)
+                        return
+                    end if
+                end do
+            end if
+            call walk(nodes(n)%a)
+            call walk(nodes(n)%b)
+            call walk(nodes(n)%c)
+            call walk(nodes(n)%d)
+            do j = 1, nkids(n)
+                call walk(kid(n, j))
+            end do
+        end subroutine walk
+
+        ! Whether n refers to an ALLOCATABLE component of an element of an
+        ! array of structures, as in a(i)%c.
+        recursive logical function uses_box(n) result(yes)
+            integer, value :: n
+            integer :: j, base, id, c
+            yes = .false.
+            if (n <= 0) return
+            if (nodes(n)%kind == N_COMPONENT) then
+                base = nodes(n)%a
+                if (base > 0) then
+                    if (nodes(base)%kind == N_CALL) then
+                        id = lookup(nodes(base)%name)
+                        if (id > 0) then
+                            if (syms(id)%dt > 0 .and. syms(id)%rank > 0) then
+                                do c = 1, dtypes(syms(id)%dt)%ncomp
+                                    if (dtypes(syms(id)%dt)%comps(c)%name /= nodes(n)%name) cycle
+                                    ! (Of derived type: the component's flag; otherwise its leaf's.)
+                                    if (dtypes(syms(id)%dt)%comps(c)%alloc) yes = .true.
+                                    if (dtypes(syms(id)%dt)%comps(c)%dt == 0) then
+                                        if (dtypes(syms(id)%dt)%leaves(dtypes(syms(id)%dt)%comps(c)%leaf0)%alloc) &
+                                            yes = .true.
+                                    end if
+                                end do
+                                if (yes) return
+                            end if
+                        end if
+                    end if
+                end if
+            end if
+            yes = uses_box(nodes(n)%a) .or. uses_box(nodes(n)%b) .or. uses_box(nodes(n)%c) .or. &
+                  uses_box(nodes(n)%d)
+            if (yes) return
+            do j = 1, nkids(n)
+                if (uses_box(kid(n, j))) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function uses_box
+
+        ! Build constructor cons in a hidden array, which then replaces it;
+        ! raw: cons is not canonicalized yet.
+        recursive subroutine lower_cons(cons, raw)
+            integer, value :: cons
+            logical, intent(in) :: raw
+            integer :: j, m, x, item, dt, ty, v, loop, asg, app, al, ref, zero, e, shp, rng, keep_clen, &
+                       keep_len_node, pc, lid
+            logical :: keep, hidden_do
+            character(:), allocatable :: h
+            call locate(cons)
+            ! The type of the elements: that of the first item.
+            item = kid(cons, 1)
+            if (nodes(item)%kind == N_IMPLIED_DO) item = kid(item, 1)
+            if (raw) then
+                ! (A copy of it canonicalized, components becoming leaves,
+                ! windows not bound; inside a constructor, since canonicalizing
+                ! replaces the kids of a node.)
+                e = new_node(N_ARRAY_CONS, nodes(cons)%line, nodes(cons)%col)
+                item = copy_tree(item)
+                call add_kid(e, item)
+                keep = canonicalizing
+                canonicalizing = .true.
+                call canon_tree(e)
+                canonicalizing = keep
+                item = kid(e, 1)
+            end if
+            if (is_struct(item, dt)) then
+                h = hidden_struct(dt, 1)
+                ! (Freed first: a statement in a loop builds it again.)
+                do m = 1, dtypes(dt)%nleaf
+                    lid = lookup(h//'%'//dtypes(dt)%leaves(m)%path)
+                    if (lid > 0) then
+                        if (syms(lid)%arr > 0) pc = emit(OP_AFREE, 0, syms(lid)%arr, 0, 0, 0, at_line, at_col)
+                    end if
+                end do
+            else
+                ty = value_type(item)
+                if (ty == TY_NONE .or. ty == TY_DT) &
+                    call error_at(item, 'this item of an array constructor is not supported in an implied DO yet')
+                nhidden = nhidden + 1
+                h = '$lc'//int_str(int(nhidden, i8))
+                e = new_node(N_ENTITY, at_line, at_col)
+                nodes(e)%name = h
+                shp = new_node(N_SHAPE, at_line, at_col)
+                rng = new_node(N_RANGE, at_line, at_col)
+                call add_kid(shp, rng)
+                keep = static_decl
+                keep_clen = decl_clen
+                keep_len_node = decl_len_node
+                static_decl = .false.
+                decl_clen = -1
+                decl_len_node = 0
+                call declare_array(e, h, ty, shp, .false., .true.)
+                static_decl = keep
+                decl_clen = keep_clen
+                decl_len_node = keep_len_node
+                pc = emit(OP_AFREE, 0, syms(lookup(h))%arr, 0, 0, 0, at_line, at_col)
+            end if
+            ! ALLOCATE (h(0))
+            al = new_node(N_ALLOCATE, nodes(cons)%line, nodes(cons)%col)
+            ref = new_node(N_CALL, nodes(cons)%line, nodes(cons)%col)
+            nodes(ref)%name = h
+            zero = new_node(N_INT, nodes(cons)%line, nodes(cons)%col)
+            nodes(zero)%name = '0'
+            nodes(zero)%ival = 0
+            call add_kid(ref, zero)
+            call add_kid(al, ref)
+            call gen_allocate(al)
+            do j = 1, nkids(cons)
+                x = kid(cons, j)
+                app = new_node(N_ARRAY_CONS, nodes(x)%line, nodes(x)%col)
+                v = name_nd(h, x)
+                call add_kid(app, v)
+                asg = new_node(N_ASSIGN, nodes(x)%line, nodes(x)%col)
+                e = name_nd(h, x)
+                nodes(asg)%a = e
+                nodes(asg)%b = app
+                hidden_do = .false.
+                if (nodes(x)%kind == N_IMPLIED_DO) hidden_do = index(nodes(nodes(x)%a)%name, '$k') == 1
+                if (hidden_do) then
+                    ! DO $k = start, end, step: h = [h, items]
+                    do m = 1, nkids(x)
+                        call add_kid(app, kid(x, m))
+                    end do
+                    loop = new_node(N_DO, nodes(x)%line, nodes(x)%col)
+                    nodes(loop)%name = ''
+                    e = name_nd(nodes(nodes(x)%a)%name, x)
+                    nodes(loop)%a = e
+                    nodes(loop)%b = nodes(x)%b
+                    nodes(loop)%c = nodes(x)%c
+                    nodes(loop)%d = nodes(x)%d
+                    call add_kid(loop, asg)
+                    call gen_stmt(loop)
+                else
+                    call add_kid(app, x)
+                    call gen_stmt(asg)
+                end if
+            end do
+            call locate(cons)
+            ! The constructor becomes a reference to h.
+            nodes(cons)%kind = N_NAME
+            nodes(cons)%name = h
+            nodes(cons)%nk = 0
+            nodes(cons)%op = 0
+        end subroutine lower_cons
+
+        integer function name_nd(nm, at) result(e)
+            character(*), intent(in) :: nm
+            integer, value :: at
+            e = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
+            nodes(e)%name = nm
+        end function name_nd
+
+        ! A copy of the tree at n.
+        recursive integer function copy_tree(n) result(c)
+            integer, value :: n
+            integer :: j, x
+            c = 0
+            if (n <= 0) return
+            c = new_node(nodes(n)%kind, nodes(n)%line, nodes(n)%col)
+            nodes(c) = nodes(n)
+            x = copy_tree(nodes(n)%a)
+            nodes(c)%a = x
+            x = copy_tree(nodes(n)%b)
+            nodes(c)%b = x
+            x = copy_tree(nodes(n)%c)
+            nodes(c)%c = x
+            x = copy_tree(nodes(n)%d)
+            nodes(c)%d = x
+            do j = 1, nkids(n)
+                x = copy_tree(kid(n, j))
+                nodes(c)%kids(j) = x
+            end do
+        end function copy_tree
+
+        ! Names old in tree n become new (an implied-DO variable).
+        recursive subroutine rename(n, old, new)
+            integer, value :: n
+            character(*), intent(in) :: old, new
+            integer :: j
+            if (n <= 0) return
+            if (nodes(n)%kind == N_NAME) then
+                if (nodes(n)%name == old) nodes(n)%name = new
+                return
+            end if
+            call rename(nodes(n)%a, old, new)
+            call rename(nodes(n)%b, old, new)
+            call rename(nodes(n)%c, old, new)
+            call rename(nodes(n)%d, old, new)
+            do j = 1, nkids(n)
+                call rename(kid(n, j), old, new)
+            end do
+        end subroutine rename
+
+        logical function is_statement(n)
+            integer, value :: n
+            select case (nodes(n)%kind)
+            case (N_ASSIGN, N_IF, N_DO, N_DO_WHILE, N_DO_FOREVER, N_EXIT, N_CYCLE, N_PRINT, N_STOP, N_CONTINUE, &
+                  N_CALL_STMT, N_ALLOCATE, N_DEALLOCATE, N_RETURN, N_SELECT, N_READ, N_WHERE, N_IOCTL, N_BLOCK, &
+                  N_ASSOCIATE, N_PTR_ASSIGN, N_NULLIFY, N_SELECT_TYPE, N_GOTO, N_ARITH_IF, N_FORALL, N_DO_CONCURRENT, &
+                  N_FORALL_PUSH, N_DECL)
+                is_statement = .true.
+            case default
+                is_statement = .false.
+            end select
+        end function is_statement
+    end subroutine lower_box_implied_dos
+
     ! ------------------------------------------------------------ windows on boxes
     ! Reference e (built by leaf_node) to ragged leaf sid: an element's box
     ! seen through a window, a new array whose subscripts are those of e
@@ -3346,10 +3667,15 @@ contains
         end if
         id = variable(nodes(n)%name)
         if (syms(id)%rank > 0) then
-            if (which /= S_RANDOM_NUMBER) call error('this argument must be a scalar')
+            ! (An array element is a scalar, for every one of them.)
+            if (which /= S_RANDOM_NUMBER .and. rank_of(n) > 0) call error('this argument must be a scalar')
             if (syms(id)%is_param) call error('cannot pass PARAMETER "'//syms(id)%name//'" as an argument that is set')
-            if (.not. is_real(syms(id)%ty)) &
-                call error('this argument must be REAL, not '//type_name(syms(id)%ty))
+            if (want_real) then
+                if (.not. is_real(syms(id)%ty)) &
+                    call error('this argument must be REAL, not '//type_name(syms(id)%ty))
+            else if (syms(id)%ty /= TY_I4 .and. syms(id)%ty /= TY_I8) then
+                call error('this argument must be INTEGER, not '//type_name(syms(id)%ty))
+            end if
             call check_not_intent_in(id)
             v = temp(syms(id)%ty)
             if (nodes(n)%kind == N_NAME) then
