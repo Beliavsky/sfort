@@ -137,7 +137,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Vector subscripts | F90 | ✅ |  | arrays_basic |
 | Whole-array arithmetic and elemental intrinsics | F90 | ✅ | REAL array expressions and reductions run as vector loops | arrays_basic, vector_loops |
 | WHERE, ELSEWHERE, nested WHERE | Mixed | ✅ | Masked ELSEWHERE and nested WHERE constructs and statements, each under its enclosing control mask | array_features, nested_where, arrayf_where_statement |
-| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side uses its target only as the element assigned, as in `x(i)%c = f(x(i)%c)`; not an assignment to a section that its right side uses, or WHERE inside | forall, feature_forall, forall_own_element, forall_dependent_section, forall_where_inside, forall_bounds_use_index |
+| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side and mask read its target only where the same index values assign it, as in `x(i)%c = f(x(i)%c)` or `x(:, i) = c * x(:, i) + y`; not an assignment to a section whose right side reads what other index values assign (`a(:, i) = a(:, i - 1)`), or WHERE inside | forall, feature_forall, forall_own_element, forall_own_slab, forall_dependent_section, forall_where_inside, forall_bounds_use_index |
 | Empty arrays | F90 | ✅ |  | arrays_edge, feature_empty_arrays |
 | `SIZE`, `SHAPE`, `LBOUND`, `UBOUND` | F90 | ✅ |  | arrays_intrinsics |
 

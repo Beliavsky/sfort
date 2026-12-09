@@ -526,11 +526,17 @@ done for all index values in turn:
   or the target's subscripts gives the same result as nested DO loops, so it
   becomes those loops (one DO per index, the first outermost) with an IF for
   the mask around it.
-- So does an assignment whose target is an element `a(i, j)` (or a
-  component of one) subscripted by distinct FORALL indices, when its right
-  side and the mask use `a` only as that same element, as in
-  `x(i)%c = f(x(i)%c)`: each index value reads only what it assigns.
-- Otherwise pass one runs the same loops and saves each value and the
+- So does an assignment whose target has FORALL indices by themselves as
+  subscripts in some dimensions (distinct, at least one), its other
+  subscripts (scalars, or a section's bounds) not using it, when its right
+  side and the mask use `a` only with those same indices in those
+  dimensions (`own_element_only`): each index value assigns within its own
+  slab of `a` and reads only that slab, before assigning it. This covers
+  `x(i)%c = f(x(i)%c)`, `x(:, i) = c * x(:, i) + y` and a mask
+  `sum(x(:, i)) > 0` for a target `x(2:3, i)`.
+- Otherwise (for an element of an array of intrinsic type; a section that
+  reads what other index values assign, as `a(:, i) = a(:, i - 1)`, is not
+  supported yet) pass one runs the same loops and saves each value and the
   linear index of its target element in two arrays, built with the array
   constructor instructions; pass two assigns them. This is how the standard
   defines FORALL: every value is computed before any is assigned.

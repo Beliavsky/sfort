@@ -251,8 +251,9 @@ contains
                     rank_of(lhs) > 0) tid = 0
             end if
             call locate(st)
-            if (tid == 0) call error('a FORALL assignment whose right side or mask uses its target is only '// &
-                                     'supported yet for an element of an array of intrinsic type, such as a(i)')
+            if (tid == 0) call error('a FORALL assignment whose right side or mask reads elements of its '// &
+                                     'target that other index values assign is only supported yet for an '// &
+                                     'element of an array of intrinsic type, such as a(i) = a(i - 1)')
             tv = new_temp_array(1, syms(tid)%ty)
             tx = new_temp_array(1, TY_I8)
             pc = emit(OP_ACON_BEGIN, tv, 0, 0, 0, 0, at_line, at_col)
@@ -345,7 +346,7 @@ contains
     ! only the element it assigns, and nested DO loops give the same result.
     module recursive logical function own_element_only(st, f) result(yes)
         integer, intent(in) :: st, f
-        integer :: base, i, j, h
+        integer :: base, i, j, h, nplain
         character(:), allocatable :: name
         yes = .false.
         base = nodes(st)%a
@@ -359,13 +360,27 @@ contains
         if (nodes(base)%kind /= N_CALL .or. nkids(base) == 0) return
         name = nodes(base)%name
         h = nodes(f)%a
+        ! The target's subscripts: FORALL indices by themselves (each in one
+        ! dimension, at least one), which keep the elements of different
+        ! iterations apart; any others (a section's ":" or bounds, other
+        ! scalars) not using the target. Each iteration then assigns within
+        ! its own slab (the elements with those indices in those dimensions),
+        ! and a reference to the target elsewhere with the same indices in
+        ! the same dimensions reads only its own slab, before assigning it:
+        ! xran(:, i) = c * xran(:, i) + y, or a mask sum(x(:, i)) > 0 for
+        ! x(2:3, i). Such an assignment is the same in nested DO loops.
+        nplain = 0
         do i = 1, nkids(base)
-            if (nodes(kid(base, i))%kind /= N_NAME) return
-            if (.not. any([(nodes(kid(h, j))%name == nodes(kid(base, i))%name, j = 1, nkids(h))])) return
+            if (refers_to(kid(base, i), name)) return
+            if (nodes(kid(base, i))%kind /= N_NAME) cycle
+            if (.not. any([(nodes(kid(h, j))%name == nodes(kid(base, i))%name, j = 1, nkids(h))])) cycle
             do j = 1, i - 1
+                if (nodes(kid(base, j))%kind /= N_NAME) cycle
                 if (nodes(kid(base, j))%name == nodes(kid(base, i))%name) return
             end do
+            nplain = nplain + 1
         end do
+        if (nplain == 0) return
         yes = .not. (other_use(nodes(st)%b) .or. other_use(nodes(f)%b))
     contains
         recursive logical function other_use(n) result(bad)
@@ -386,10 +401,10 @@ contains
                         return
                     end if
                     do k = 1, nkids(n)
-                        if (nodes(kid(n, k))%kind /= N_NAME) then
-                            bad = .true.
-                        else if (nodes(kid(n, k))%name /= nodes(kid(base, k))%name) then
-                            bad = .true.
+                        if (plain(kid(base, k))) then
+                            if (.not. same_tree(kid(n, k), kid(base, k))) bad = .true.
+                        else
+                            if (other_use(kid(n, k))) bad = .true.
                         end if
                     end do
                     return
@@ -404,7 +419,39 @@ contains
                 if (other_use(kid(n, k))) bad = .true.
             end do
         end function other_use
+
+        ! Whether subscript e of the target is a FORALL index by itself.
+        logical function plain(e)
+            integer, intent(in) :: e
+            integer :: q
+            plain = .false.
+            if (nodes(e)%kind /= N_NAME) return
+            do q = 1, nkids(h)
+                if (nodes(kid(h, q))%name == nodes(e)%name) plain = .true.
+            end do
+        end function plain
     end function own_element_only
+
+    ! Whether expressions a and b are written the same (node by node).
+    recursive logical function same_tree(a, b) result(yes)
+        integer, intent(in) :: a, b
+        integer :: k
+        yes = a == b
+        if (yes .or. a <= 0 .or. b <= 0) return
+        if (nodes(a)%kind /= nodes(b)%kind .or. nodes(a)%op /= nodes(b)%op .or. &
+            nodes(a)%ival /= nodes(b)%ival .or. nodes(a)%rval /= nodes(b)%rval) return
+        if (allocated(nodes(a)%name) .neqv. allocated(nodes(b)%name)) return
+        if (allocated(nodes(a)%name)) then
+            if (nodes(a)%name /= nodes(b)%name) return
+        end if
+        if (nkids(a) /= nkids(b)) return
+        if (.not. (same_tree(nodes(a)%a, nodes(b)%a) .and. same_tree(nodes(a)%b, nodes(b)%b) .and. &
+                   same_tree(nodes(a)%c, nodes(b)%c) .and. same_tree(nodes(a)%d, nodes(b)%d))) return
+        do k = 1, nkids(a)
+            if (.not. same_tree(kid(a, k), kid(b, k))) return
+        end do
+        yes = .true.
+    end function same_tree
 
     ! Whether some assignment inside FORALL f (or one nested in it) depends
     ! on its target.
