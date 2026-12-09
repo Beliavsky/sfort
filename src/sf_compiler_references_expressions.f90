@@ -225,7 +225,13 @@ contains
             case (N_PTR_ASSIGN)
                 call error('pointer assignment in a FORALL is not supported yet')
             case (N_WHERE)
-                call error('WHERE in a FORALL is not supported yet')
+                ! As nested DO loops when no index value reads what another
+                ! assigns: the WHERE's masks and values (and the FORALL's mask)
+                ! use none of the arrays it assigns.
+                if (where_depends(st, nodes(s)%b)) &
+                    call error('a WHERE in a FORALL whose masks or values use the arrays it assigns is not '// &
+                               'supported yet')
+                call gen_stmt(loop_nest(s, st))
             case default
                 call error('only assignments and FORALL can be in a FORALL construct')
             end select
@@ -452,6 +458,58 @@ contains
         end do
         yes = .true.
     end function same_tree
+
+    ! Whether WHERE construct w (in a FORALL with mask m) uses, in a mask or
+    ! a value, an array that one of its assignments assigns.
+    module recursive logical function where_depends(w, m) result(yes)
+        integer, value :: w, m
+        integer :: i, j, arm, st, k
+        character(:), allocatable :: name
+        yes = .false.
+        do i = 1, nkids(w)
+            arm = kid(w, i)
+            do j = 1, nkids(arm)
+                st = kid(arm, j)
+                if (nodes(st)%kind /= N_ASSIGN) then
+                    yes = .true.
+                    return
+                end if
+                name = base_name(nodes(st)%a)
+                if (refers_to(m, name)) yes = .true.
+                do k = 1, nkids(w)
+                    if (refers_to(nodes(kid(w, k))%a, name)) yes = .true.
+                    if (any_value_uses(kid(w, k), name)) yes = .true.
+                end do
+                if (yes) return
+            end do
+        end do
+    contains
+        logical function any_value_uses(a, nm) result(uses)
+            integer, value :: a
+            character(*), intent(in) :: nm
+            integer :: q, t
+            uses = .false.
+            do q = 1, nkids(a)
+                t = kid(a, q)
+                if (refers_to(nodes(t)%b, nm)) uses = .true.
+                ! (The target's subscripts too.)
+                if (nodes(nodes(t)%a)%kind == N_CALL .or. nodes(nodes(t)%a)%kind == N_COMPONENT) then
+                    if (subscripts_use(nodes(t)%a, nm)) uses = .true.
+                end if
+            end do
+        end function any_value_uses
+
+        recursive logical function subscripts_use(t, nm) result(uses)
+            integer, value :: t
+            character(*), intent(in) :: nm
+            integer :: q
+            uses = .false.
+            do q = 1, nkids(t)
+                if (refers_to(kid(t, q), nm)) uses = .true.
+            end do
+            if (nodes(t)%kind == N_COMPONENT) uses = uses .or. subscripts_use(nodes(t)%a, nm)
+        end function subscripts_use
+    end function where_depends
 
     ! Whether some assignment inside FORALL f (or one nested in it) depends
     ! on its target.

@@ -617,6 +617,13 @@ still points there after the statement that bound the window ends. The
 TARGET attribute is checked on the structure, not its leaves; NULLIFY
 nullifies every leaf, and ASSOCIATED looks at the first.
 
+A type with ALLOCATABLE components has no heap. A scalar pointer to it can
+point to elements of one rank-1 array of the type: `p => a(i)` makes the
+handle the subscript i and `a` the pointer's array (`alias_of`, found
+before the statements are canonicalized), and `p` is dereferenced to
+`a(p$h)`, so its components, including the boxes of ALLOCATABLE ones,
+are those of the element.
+
 ## Type extension and polymorphism
 
 An extended type's first component is its parent (named like the parent

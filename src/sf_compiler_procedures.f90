@@ -107,42 +107,8 @@ contains
                 end if
             end if
         end do
-        ! Explicit-shape and assumed-size dummies take their declared bounds,
-        ! which may use the other arguments.
-        do i = 1, procs(pid)%nd
-            if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
-        end do
-        ! Explicit-shape dummy arrays of derived type, received as assumed-shape
-        ! ones: the actual's extents must be the declared ones.
-        do i = 1, ndt_shape
-            if (dt_shape_pid(i) == pid) call check_dt_shape(pid, dt_shape_name(i)%s, dt_shape_node(i))
-        end do
-        ! Assumed-rank dummies: only where their rank does not matter.
-        if (procs(pid)%nd > 0) then
-            if (any(procs(pid)%dassumed_rank(1:procs(pid)%nd))) call check_assumed_rank_uses(procs(pid)%node)
-        end if
-        ! VALUE arrays: a local copy of each, under the dummy's name.
-        do i = 1, procs(pid)%nd
-            if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
-            if (.not. is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
-            call value_array_copy(i)
-        end do
-        ! Assumed-shape dummies, for IS_CONTIGUOUS: a CONTIGUOUS one is a copy
-        ! in gfortran, so it is contiguous whatever its actual argument was.
-        do i = 1, procs(pid)%nd
-            if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
-            if (procs(pid)%dshape(i) /= 0 .or. procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) cycle
-            if (is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
-            id = find_in_scope(cur_scope, procs(pid)%dname(i)%s)
-            if (id == 0) cycle
-            if (contig_dummy(procs(pid)%dname(i)%s)) then
-                syms(id)%contiguous = .true.
-                pc = emit(OP_CALL_INTRINSIC, 0, syms(id)%arr, 0, S_DENSE, 0, at_line, at_col)
-            else
-                syms(id)%assumed_shape = .true.
-            end if
-        end do
-        ! Derived-type dummies: a symbol for the structure, whose leaves are above.
+        ! Derived-type dummies: a symbol for the structure, whose leaves are above
+        ! (before the bounds of the other dummies, which may use it).
         do i = 1, procs(pid)%ono
             if (procs(pid)%odt(i) == 0) cycle
             id = add_symbol(procs(pid)%oname(i)%s, TY_DT, 0, .false.)
@@ -176,6 +142,41 @@ contains
                     syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
                     syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
                 end do
+            end if
+        end do
+        ! Explicit-shape and assumed-size dummies take their declared bounds,
+        ! which may use the other arguments.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
+        end do
+        ! Explicit-shape dummy arrays of derived type, received as assumed-shape
+        ! ones: the actual's extents must be the declared ones.
+        do i = 1, ndt_shape
+            if (dt_shape_pid(i) == pid) call check_dt_shape(pid, dt_shape_name(i)%s, dt_shape_node(i))
+        end do
+        ! Assumed-rank dummies: only where their rank does not matter.
+        if (procs(pid)%nd > 0) then
+            if (any(procs(pid)%dassumed_rank(1:procs(pid)%nd))) call check_assumed_rank_uses(procs(pid)%node)
+        end if
+        ! VALUE arrays: a local copy of each, under the dummy's name.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
+            if (.not. is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
+            call value_array_copy(i)
+        end do
+        ! Assumed-shape dummies, for IS_CONTIGUOUS: a CONTIGUOUS one is a copy
+        ! in gfortran, so it is contiguous whatever its actual argument was.
+        do i = 1, procs(pid)%nd
+            if (procs(pid)%drank(i) == 0 .or. procs(pid)%dproc(i) /= 0) cycle
+            if (procs(pid)%dshape(i) /= 0 .or. procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) cycle
+            if (is_value_dummy(pid, procs(pid)%dname(i)%s)) cycle
+            id = find_in_scope(cur_scope, procs(pid)%dname(i)%s)
+            if (id == 0) cycle
+            if (contig_dummy(procs(pid)%dname(i)%s)) then
+                syms(id)%contiguous = .true.
+                pc = emit(OP_CALL_INTRINSIC, 0, syms(id)%arr, 0, S_DENSE, 0, at_line, at_col)
+            else
+                syms(id)%assumed_shape = .true.
             end if
         end do
         ! INTENT(OUT) structures of types with finalization: finalized, then
@@ -413,7 +414,7 @@ contains
             x = int_lit(off + d)
             call add_kid(sz, x)
             cond = binary(OP_NE, sz, ext)
-            c = gen_condition(cond)
+            c = gen_condition(canon_expr(cond))
             jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='the actual argument of "'//nm// &
                       '" does not have its declared shape (sequence association of arrays of derived type is '// &
@@ -470,7 +471,7 @@ contains
         recursive function bound_expr(e) result(v)
             integer, value :: e
             type(val_t) :: v
-            v = gen_expr(e)
+            v = gen_expr(canon_expr(e))
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
         end function bound_expr
     end subroutine emit_rebound
@@ -566,7 +567,7 @@ contains
             if (procs(pid)%rrank == 0) then
                 call init_length(procs(pid)%rstore, procs(pid)%rlen_node)
             else
-                lv = gen_expr(procs(pid)%rlen_node)
+                lv = gen_expr(canon_expr(procs(pid)%rlen_node))
                 if (.not. is_int(lv%ty)) call error_at(procs(pid)%rlen_node, 'a CHARACTER length must be INTEGER')
                 pc = emit(OP_ACLEN, procs(pid)%rstore, lv%slot, 0, 0, 0, at_line, at_col)
             end if
@@ -578,7 +579,8 @@ contains
             k = new_node(N_CALL, at_line, at_col)
             nodes(k)%name = procs(pid)%rname
             do i = 1, nkids(procs(pid)%rshape)
-                call add_kid(k, kid(procs(pid)%rshape, i))
+                ! (Canonicalized: a bound may call a generic, say.)
+                call add_kid(k, canon_expr(kid(procs(pid)%rshape, i)))
             end do
             call add_kid(al, k)
             call gen_allocate(al)
@@ -614,7 +616,7 @@ contains
         function bound_expr(e) result(v)
             integer, value :: e
             type(val_t) :: v
-            v = gen_expr(e)
+            v = gen_expr(canon_expr(e))
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
         end function bound_expr
     end subroutine allocate_automatic

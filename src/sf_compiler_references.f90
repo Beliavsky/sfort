@@ -150,6 +150,20 @@ contains
         end if
     end function leaf_node
 
+    ! Expression e of a declaration (a bound or a length) canonicalized, as
+    ! statements are, so that generic calls in it are resolved: its node.
+    module recursive integer function canon_expr(e) result(r)
+        integer, value :: e
+        logical :: keep
+        r = e
+        if (e <= 0) return
+        keep = canonicalizing
+        canonicalizing = .true.
+        call canon_tree(e)
+        r = canon_leaf(e)
+        canonicalizing = keep
+    end function canon_expr
+
     ! ------------------------------------------------------------ implied DOs over boxes
     ! An array constructor whose implied DO uses an ALLOCATABLE component of
     ! an element of an array of structures, [(a(i)%c, i = 1, n)], which a
@@ -195,6 +209,7 @@ contains
             character(:), allocatable :: var
             if (n <= 0) return
             inner = nested .or. (n /= s .and. is_statement(n))
+            if (nodes(n)%kind == N_PTR_ASSIGN) call early_alias(n)
             if (nodes(n)%kind == N_ARRAY_CONS) then
                 found = .false.
                 do j = 1, nkids(n)
@@ -230,6 +245,30 @@ contains
                 call walk_all(kid(n, j), inner)
             end do
         end subroutine walk_all
+
+        ! p => x(i), for a pointer p to a type without a heap (with ALLOCATABLE
+        ! components) and x a rank-1 array of the type: p points into x, known
+        ! before the statements around it are canonicalized (which
+        ! dereference p). gen_dt_ptr_assign checks the assignment itself.
+        subroutine early_alias(n)
+            integer, value :: n
+            integer :: t, v, hid, aid, dt
+            t = nodes(n)%a
+            v = nodes(n)%b
+            if (t <= 0 .or. v <= 0) return
+            if (nodes(t)%kind /= N_NAME .or. nodes(v)%kind /= N_CALL) return
+            hid = lookup(nodes(t)%name//'$h')
+            if (hid == 0) return
+            dt = syms(hid)%ptr_dt
+            if (dt == 0) return
+            if (dtypes(dt)%heap /= 0 .or. syms(hid)%alias_of /= 0) return
+            aid = lookup(nodes(v)%name)
+            if (aid == 0) return
+            if (syms(aid)%dt /= dt .or. syms(aid)%rank /= 1 .or. syms(aid)%ty /= TY_DT) return
+            if (nkids(v) /= 1) return
+            if (nodes(kid(v, 1))%kind == N_RANGE .or. nodes(kid(v, 1))%kind == N_KWARG) return
+            syms(hid)%alias_of = aid
+        end subroutine early_alias
 
         subroutine grow_marked()
             integer, allocatable :: tmp(:)
@@ -790,6 +829,8 @@ contains
             if (len(nodes(n)%name) > 6) then
                 if (nodes(n)%name(1:6) == '$heap#') return
             end if
+            ! (So is the object x(handle) of a pointer into array x.)
+            if (nodes(n)%ival == -2) return
         end if
         ! Their statements are canonicalized as they are compiled, once the
         ! construct's own names exist.
@@ -829,6 +870,8 @@ contains
             keep_pointers = .true.
             call canon_fields(n)
             keep_pointers = .false.
+            ! (ALLOCATED and ASSOCIATED may be extended by generics.)
+            if (nodes(n)%kind == N_CALL .and. (ngenerics > 0 .or. ntgens_total > 0)) call resolve_generic_use(n)
             return
         end if
         if (nodes(n)%kind == N_ASSOCIATE) then
@@ -1379,12 +1422,19 @@ contains
         ! A name for the value of array expression x, held in a hidden array.
         recursive integer function hidden_value(x) result(nm)
             integer, value :: x
-            integer :: d, m, hid
+            integer :: d, m, hid, hs_node
             type(sref_t) :: sr, hs
             type(val_t) :: av
             logical :: found
             nm = new_node(N_NAME, nodes(x)%line, nodes(x)%col)
-            if (is_struct(x, d)) then
+            if (nodes(x)%kind == N_ARRAY_CONS .and. is_struct(x, d)) then
+                ! [a, b] of structures: assigned to the hidden array, as
+                ! constructors are (element by element).
+                nodes(nm)%name = hidden_struct(d, 1)
+                hs_node = new_node(N_NAME, nodes(x)%line, nodes(x)%col)
+                nodes(hs_node)%name = nodes(nm)%name
+                call emit_assignment(hs_node, x)
+            else if (is_struct(x, d)) then
                 call struct_ref(x, sr)
                 nodes(nm)%name = hidden_struct(sr%dt, 1)
                 call resolve(nm, hs, found)
@@ -1525,8 +1575,15 @@ contains
         character(:), allocatable :: hname
         integer(i8) :: n
         call locate(t)
-        if (nodes(t)%kind /= N_NAME) call error('an array constructor of derived type can only be assigned to '// &
-                                                'a whole array')
+        if (nodes(t)%kind /= N_NAME) then
+            ! (A component, x%c = [...], say: built in a hidden array first.)
+            hname = hidden_struct(dt, 1)
+            k = name_node(hname)
+            call assign_struct_constructor(k, cons, dt)
+            k = name_node(hname)
+            call emit_assignment(t, k)
+            return
+        end if
         id = lookup(nodes(t)%name)
         if (syms(id)%rank /= 1) call error('an array constructor can only be assigned to an array of rank 1')
         call check_not_intent_in(id)

@@ -199,6 +199,7 @@ contains
         case (N_CALL)
             call ieee_resolve(n)
             id = lookup(nodes(n)%name)
+            if (generic_intrinsic(n)) id = 0
             if (id > 0) then
                 if (syms(id)%is_type) return
                 if (syms(id)%proc > 0) then
@@ -221,6 +222,19 @@ contains
             end if
         end select
     end function rank_of
+
+    ! Whether call n is of an intrinsic function that a generic of the same
+    ! name extends (a call that matched one of its specifics was rewritten).
+    module logical function generic_intrinsic(n) result(yes)
+        integer, value :: n
+        integer :: id
+        yes = .false.
+        if (nodes(n)%kind /= N_CALL) return
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (syms(id)%gen == 0 .or. syms(id)%proc /= 0) return
+        yes = index(STANDARD_FUNCTIONS, ' '//nodes(n)%name//' ') > 0
+    end function generic_intrinsic
 
     module integer function conform_rank(r1, r2, n) result(r)
         integer, value :: r1, r2, n
@@ -315,6 +329,7 @@ contains
             if (id > 0) then
                 if (syms(id)%rank == 1 .and. prog%arrays(syms(id)%arr)%is_static) &
                     r = int(prog%arrays(syms(id)%arr)%ext(1))
+                if (r < 0 .and. syms(id)%rank == 1) r = syms(id)%const_size
             end if
         end select
         if (r < 1 .or. r > MAX_RANK) &
@@ -329,7 +344,9 @@ contains
         case (N_NAME, N_ARRAY_CONS, N_COND)
             is_leaf = .true.
         case (N_CALL)
-            if (lookup(nodes(n)%name) > 0) then
+            if (generic_intrinsic(n)) then
+                is_leaf = .not. is_elemental(nodes(n)%name)
+            else if (lookup(nodes(n)%name) > 0) then
                 is_leaf = .true.
                 if (syms(lookup(nodes(n)%name))%proc > 0) &
                     is_leaf = .not. procs(syms(lookup(nodes(n)%name))%proc)%elemental
@@ -434,8 +451,10 @@ contains
         case (N_CALL)
             ! An elemental intrinsic (whose keyword arguments are kinds) or an
             ! elemental function (whose keyword arguments are values).
-            user = lookup(nodes(n)%name) > 0
+            user = lookup(nodes(n)%name) > 0 .and. .not. generic_intrinsic(n)
             do i = 1, nkids(n)
+                k = kid(n, i)
+                if (user) call struct_cons_arg(n, i)
                 k = kid(n, i)
                 if (nodes(k)%kind /= N_KWARG) then
                     call prepare(k, lid)
@@ -444,6 +463,42 @@ contains
                 end if
             end do
         end select
+    contains
+        ! An array constructor of structures, or a function's array result of
+        ! derived type, as argument i of elemental call c: assigned (before the
+        ! element loop) to a hidden array of structures, the argument then.
+        recursive subroutine struct_cons_arg(c, i)
+            integer, value :: c, i
+            integer :: a, kw, d, t, r, fid
+            character(:), allocatable :: hn
+            a = kid(c, i)
+            kw = 0
+            if (nodes(a)%kind == N_KWARG) then
+                kw = a
+                a = nodes(a)%a
+            end if
+            if (nodes(a)%kind == N_CALL) then
+                fid = lookup(nodes(a)%name)
+                if (fid == 0) return
+                if (syms(fid)%proc == 0) return
+                if (procs(syms(fid)%proc)%elemental .or. procs(syms(fid)%proc)%rty /= TY_DT) return
+                if (rank_of(a) == 0) return
+            else if (nodes(a)%kind /= N_ARRAY_CONS) then
+                return
+            end if
+            if (.not. is_struct(a, d)) return
+            hn = hidden_struct(d, 1)
+            t = new_node(N_NAME, nodes(a)%line, nodes(a)%col)
+            nodes(t)%name = hn
+            call emit_assignment(t, a)
+            r = new_node(N_NAME, nodes(a)%line, nodes(a)%col)
+            nodes(r)%name = hn
+            if (kw /= 0) then
+                nodes(kw)%a = r
+            else
+                nodes(c)%kids(i) = r
+            end if
+        end subroutine struct_cons_arg
     end subroutine prepare
 
     ! Check at run time that the leaves above base all have one shape.
@@ -556,6 +611,7 @@ contains
             av = gen_conditional_array(n)
         case default
             id = lookup(nodes(n)%name)
+            if (generic_intrinsic(n)) id = 0
             if (id > 0) then
                 if (syms(id)%proc > 0) then
                     av = gen_user_call(n, syms(id)%proc)

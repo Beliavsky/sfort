@@ -315,7 +315,7 @@ contains
         integer, value :: slot, len_node
         integer :: pc
         type(val_t) :: v
-        v = gen_expr(len_node)
+        v = gen_expr(canon_expr(len_node))
         if (.not. is_int(v%ty)) call error_at(len_node, 'a CHARACTER length must be INTEGER')
         pc = emit(OP_CINIT, slot, v%slot, 0, 0, 0, at_line, at_col)
     end subroutine init_length
@@ -465,7 +465,7 @@ contains
             prog%arrays(arr)%clen = decl_clen
             if (decl_len_node /= 0) then
                 ! The element length of a local array, computed on entry.
-                lv = gen_expr(decl_len_node)
+                lv = gen_expr(canon_expr(decl_len_node))
                 if (.not. is_int(lv%ty)) call error_at(decl_len_node, 'a CHARACTER length must be INTEGER')
                 pc = emit(OP_ACLEN, arr, lv%slot, 0, 0, 0, at_line, at_col)
             end if
@@ -507,6 +507,21 @@ contains
         syms(id)%rank = r
         syms(id)%arr = arr
         syms(id)%is_alloc = is_alloc
+        ! (The size of a rank-1 array whose bounds are constants.)
+        if (r == 1 .and. .not. is_alloc .and. ndeferred == 0 .and. nimplied == 0) then
+            spec = kid(shape, 1)
+            if (nodes(spec)%kind == N_RANGE) then
+                if (nodes(spec)%b /= 0 .and. nodes(spec)%ival == 0) then
+                    if (is_const_scalar(nodes(spec)%b) .and. (nodes(spec)%a == 0 .or. is_const_scalar(nodes(spec)%a))) then
+                        lo = 1
+                        if (nodes(spec)%a /= 0) lo = const_int(nodes(spec)%a)
+                        syms(id)%const_size = int(max(const_int(nodes(spec)%b) - lo + 1, 0_i8))
+                    end if
+                end if
+            else if (is_const_scalar(spec)) then
+                syms(id)%const_size = int(max(const_int(spec), 0_i8))
+            end if
+        end if
     end subroutine declare_array
 
     module subroutine emit_afree(arr)

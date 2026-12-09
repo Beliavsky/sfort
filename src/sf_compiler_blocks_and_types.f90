@@ -1910,10 +1910,29 @@ contains
         integer, value :: n
         integer :: h, dt
         logical :: poly
+        integer :: hid
         r = n
         if (nodes(n)%kind == N_CALL .and. nodes(n)%ival <= -2) return
+        ! (A pointer's handle itself, p$h, as a subscript of its object's leaves.)
+        if (nodes(n)%kind == N_NAME .and. len(nodes(n)%name) > 2) then
+            if (nodes(n)%name(len(nodes(n)%name) - 1:) == '$h') return
+        end if
         h = dt_handle(n, dt, poly)
-        if (h /= 0) r = heap_element(dt, h, poly)
+        if (h == 0) return
+        if (nodes(h)%kind == N_NAME) then
+            hid = lookup(nodes(h)%name)
+            if (hid > 0) then
+                if (syms(hid)%alias_of > 0) then
+                    ! A pointer into an array of the type: x(handle).
+                    r = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                    nodes(r)%name = syms(syms(hid)%alias_of)%name
+                    nodes(r)%ival = -2
+                    call add_kid(r, h)
+                    return
+                end if
+            end if
+        end if
+        r = heap_element(dt, h, poly)
     end function dt_deref
 
 end submodule sf_compiler_blocks_and_types

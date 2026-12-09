@@ -121,6 +121,13 @@ module sf_compiler
         logical :: intent_in = .false.
         ! An OPTIONAL dummy argument: the logical slot telling whether it is present.
         integer :: pres = 0
+        ! The handle (p$h) of a pointer to a derived type without a heap: the
+        ! rank-1 array of the type whose elements it points to (the handle is
+        ! the subscript), 0 while it has not pointed to one.
+        integer :: alias_of = 0
+        ! A rank-1 array of constant bounds: its size (for RESHAPE's SHAPE),
+        ! also when it is allocated on entry; -1 otherwise.
+        integer :: const_size = -1
         ! A CHARACTER scalar of deferred length (len=:), which takes the length
         ! of each value assigned; otherwise values are padded or truncated.
         logical :: cdeferred = .false.
@@ -2534,6 +2541,18 @@ module sf_compiler
             integer, value :: n
             integer, intent(out) :: actual(6)
         end subroutine array_args
+
+        module recursive logical function where_depends(w, m) result(yes)
+            integer, value :: w, m
+        end function where_depends
+
+        module recursive integer function canon_expr(e) result(r)
+            integer, value :: e
+        end function canon_expr
+
+        module logical function generic_intrinsic(n) result(yes)
+            integer, value :: n
+        end function generic_intrinsic
 
         module recursive integer function rank_of(n) result(r)
             integer, value :: n

@@ -507,8 +507,16 @@ contains
         integer, intent(in) :: args(:)
         integer :: c
         call resolve_generic(gid)
+        ! A nonelemental specific that matches is chosen over an elemental one
+        ! (which matches arrays too).
         do c = 1, size(generics(gid)%pids)
             pid = generics(gid)%pids(c)
+            if (procs(pid)%elemental) cycle
+            if (specific_matches(pid, args)) return
+        end do
+        do c = 1, size(generics(gid)%pids)
+            pid = generics(gid)%pids(c)
+            if (.not. procs(pid)%elemental) cycle
             if (specific_matches(pid, args)) return
         end do
         pid = 0
@@ -618,6 +626,8 @@ contains
                                      '" matches these arguments')
             nodes(n)%name = proc_alias(pid)
         case (N_BINARY, N_UNARY)
+            ! ((x), a copy of a variable, is not a unary +.)
+            if (nodes(n)%kind == N_UNARY .and. nodes(n)%ival == 1) return
             a = nodes(n)%a
             b = 0
             if (nodes(n)%kind == N_BINARY) b = nodes(n)%b

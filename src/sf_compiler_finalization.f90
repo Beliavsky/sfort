@@ -1023,8 +1023,8 @@ contains
         integer :: slot, id, pc
         if (nodes(e)%b /= 0) call error_at(e, 'arrays of pointers to derived types are not supported yet')
         if (nodes(e)%a /= 0 .and. nodes(e)%ival /= 1) call error_at(e, 'a pointer is initialized with "=> null()"')
-        if (dtypes(dt)%heap == 0) call error_at(e, 'pointers and CLASS variables of '//dt_name(dt)// &
-                                                ' are not supported yet, since it has ALLOCATABLE or POINTER components')
+        ! (A type without a heap: the pointer can point to elements of an array
+        ! of the type, gen_dt_ptr_assign.)
         if (nodes(e)%a /= 0) then
             slot = new_slot(BANK_INT, name, .true., ival=0_i8)
             if (.not. static_decl) pc = emit(OP_MOVI, slot, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, &
@@ -1044,7 +1044,7 @@ contains
     ! p => q for pointers to type dt: handles.
     module recursive subroutine gen_dt_ptr_assign(h, dt, v)
         integer, value :: h, dt, v
-        integer :: hv, vdt, z, id
+        integer :: hv, vdt, z, id, hid
         call locate(v)
         id = lookup(nodes(h)%name)
         if (syms(id)%intent_in) call error('cannot change the association of an INTENT(IN) pointer')
@@ -1056,8 +1056,13 @@ contains
         end if
         hv = dt_handle(v, vdt)
         if (hv == 0) then
-            if (is_struct(v, vdt)) call error('pointing to a '//dt_name(vdt)//' variable is not supported yet; '// &
-                                              'only to objects allocated through pointers')
+            if (alias_assign(id, dt, v)) return
+            if (is_struct(v, vdt)) then
+                if (dtypes(vdt)%heap == 0) call error('pointing to a '//dt_name(vdt)//' variable is not supported '// &
+                                                      'yet; only to elements of a rank-1 array of the type')
+                call error('pointing to a '//dt_name(vdt)//' variable is not supported yet; '// &
+                           'only to objects allocated through pointers')
+            end if
             call error('the target of a pointer to '//dt_name(dt)//' must be such a pointer or null()')
         end if
         if (syms(id)%is_class) then
@@ -1066,7 +1071,71 @@ contains
         else if (vdt /= dt) then
             call error('a pointer to '//dt_name(dt)//' cannot point to a '//dt_name(vdt))
         end if
+        if (syms(id)%alias_of /= 0) then
+            ! (Another pointer: it must point into the same array.)
+            hid = 0
+            if (nodes(hv)%kind == N_NAME) hid = lookup(nodes(hv)%name)
+            if (hid == 0) call error('pointer "'//pointer_name(id)//'" points to elements of "'// &
+                                     syms(syms(id)%alias_of)%name//'", so it can only be associated with them')
+            if (syms(hid)%alias_of /= syms(id)%alias_of) &
+                call error('pointer "'//pointer_name(id)//'" points to elements of "'//syms(syms(id)%alias_of)%name// &
+                           '", so it can only be associated with them')
+        else if (dtypes(dt)%heap == 0) then
+            hid = 0
+            if (nodes(hv)%kind == N_NAME) hid = lookup(nodes(hv)%name)
+            if (hid > 0) syms(id)%alias_of = syms(hid)%alias_of
+        end if
         call emit_assignment(h, hv)
+    contains
+        function pointer_name(k) result(nm)
+            integer, value :: k
+            character(:), allocatable :: nm
+            nm = syms(k)%name
+            if (len(nm) > 2) then
+                if (nm(len(nm) - 1:) == '$h') nm = nm(1:len(nm) - 2)
+            end if
+        end function pointer_name
+
+        ! p => x(i) for a type without a heap (with ALLOCATABLE components):
+        ! the handle is the subscript, and p points into x from now on.
+        ! False when v is not an element of a rank-1 array of the type.
+        logical function alias_assign(k, pdt, x) result(done)
+            integer, value :: k, pdt, x
+            integer :: aid, sub, one, cond, jf, pc2
+            type(val_t) :: c
+            done = .false.
+            if (dtypes(pdt)%heap /= 0) return
+            if (nodes(x)%kind /= N_CALL) return
+            aid = lookup(nodes(x)%name)
+            if (aid == 0) return
+            if (syms(aid)%dt /= pdt .or. syms(aid)%rank /= 1 .or. syms(aid)%ty /= TY_DT) return
+            if (nkids(x) /= 1) return
+            sub = kid(x, 1)
+            if (nodes(sub)%kind == N_RANGE .or. nodes(sub)%kind == N_KWARG) return
+            if (rank_of(sub) /= 0) return
+            if (syms(k)%alias_of /= 0 .and. syms(k)%alias_of /= aid) &
+                call error('pointer "'//pointer_name(k)//'" points to elements of "'//syms(syms(k)%alias_of)%name// &
+                           '" and of "'//syms(aid)%name//'"; pointing into more than one array is not supported yet')
+            if (.not. (syms(aid)%is_pointer .or. syms(aid)%is_target .or. syms(aid)%intent_in .or. &
+                       is_dummy_symbol(aid))) &
+                call error('"'//syms(aid)%name//'" needs the TARGET attribute to be the target of a pointer')
+            syms(k)%alias_of = aid
+            call emit_assignment(h, sub)
+            ! (0 means null: the subscript must be positive.)
+            one = new_node(N_INT, nodes(x)%line, nodes(x)%col)
+            nodes(one)%name = '1'
+            nodes(one)%ival = 1
+            cond = new_node(N_BINARY, nodes(x)%line, nodes(x)%col)
+            nodes(cond)%op = OP_LT
+            nodes(cond)%a = h
+            nodes(cond)%b = one
+            c = gen_condition(cond)
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            pc2 = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='a pointer to an element of "'// &
+                       syms(aid)%name//'" with a subscript below 1 is not supported yet'), 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+            done = .true.
+        end function alias_assign
     end subroutine gen_dt_ptr_assign
 
     ! ALLOCATE(p) for a pointer to type dt: a new object at the end of the
@@ -1936,7 +2005,8 @@ contains
                 ref = new_node(N_CALL, nodes(shape)%line, nodes(shape)%col)
                 nodes(ref)%name = name
                 do d = 1, nkids(shape)
-                    call add_kid(ref, kid(shape, d))
+                    sp = canon_expr(kid(shape, d))
+                    call add_kid(ref, sp)
                 end do
                 call add_kid(al, ref)
                 call gen_allocate(al)

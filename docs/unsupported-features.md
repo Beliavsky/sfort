@@ -47,7 +47,7 @@ supported); the notes say what is missing.
 | Array bounds as arrays, `a(lo:hi)` with rank-1 `lo` and `hi` | F2023 | 🟡 | In declarations, when the bound arrays' sizes are known at compile time (constructors, explicit-shape arrays), and in ALLOCATE; not from dummy arrays in a declaration, and not in pointer bounds remapping. `--compile` cannot write them yet |
 | Assumed-rank dummies `x(..)` | F2018 | 🟡 | Of intrinsic types, taking scalars (copied back when not INTENT(IN)) and arrays of any rank; RANK, SIZE, SHAPE, the bounds and other inquiries of them, SELECT RANK, passing them on. Not ALLOCATABLE or POINTER ones, or of derived type |
 | TRANSFER | F90 | 🟡 | INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER sources and molds of every kind sfort has, scalar and array, with SIZE; the bytes are those of compiled code (gfortran's layout). Not derived types |
-| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side and mask read its target only where the same index values assign it, as in `x(i)%c = f(x(i)%c)` or `x(:, i) = c * x(:, i) + y`; not an assignment to a section whose right side reads what other index values assign (`a(:, i) = a(:, i - 1)`), or WHERE inside |
+| FORALL | F95 | 🟡 | Statements and constructs, masks, strides, nesting; an assignment whose right side and mask read its target only where the same index values assign it, as in `x(i)%c = f(x(i)%c)` or `x(:, i) = c * x(:, i) + y`; not an assignment to a section whose right side reads what other index values assign (`a(:, i) = a(:, i - 1)`), or a WHERE inside whose masks or values use the arrays it assigns (one that does not runs as DO loops) |
 
 ## ALLOCATABLE and POINTER
 
@@ -56,7 +56,7 @@ supported); the notes say what is missing.
 | ALLOCATE with SOURCE=, MOLD=, STAT=, ERRMSG= | Mixed | 🟡 | SOURCE= and STAT=; MOLD= for arrays, intrinsic scalars and objects of derived type, polymorphic ones (of the mold's dynamic type) included, not CLASS arrays; SOURCE= or MOLD= without bounds gives an array its shape; ERRMSG= with gfortran's messages |
 | POINTER association with TARGET | Mixed | 🟡 | To contiguous sections only (empty ones too), and only to derived-type objects allocated through pointers |
 | Pointer bounds remapping | F2003 | 🟡 | Lower bounds, `p(0:) => a`, and remapping, `p(1:2, 1:3) => a`, for pointers to intrinsic types; a remapped target of rank 1 (a whole array or a contiguous section). Not pointers to derived types, or remapping a target of higher rank |
-| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; not scalar pointers to derived-type variables |
+| CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`) pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; scalar pointers to a type with ALLOCATABLE components pointing to elements of one rank-1 array (`p => a(i)`); not other scalar pointers to derived-type variables |
 
 ## Derived types
 
