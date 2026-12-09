@@ -357,7 +357,10 @@ result of a type with ALLOCATABLE components keeps, as an array of that
 type does, the box numbers of each element's arrays. An array constructor
 whose implied DO uses such a component of an element, `[(a(i)%x, i = 1,
 n)]`, which a window (bound once for a statement) cannot follow, is built
-first in a hidden array, item by item, by a DO loop over a hidden variable. A scalar variable
+first in a hidden array, item by item, by a DO loop over a hidden variable.
+A section `a(lo:hi:st)` of a rank-1 array of such a type, where it is a
+value, becomes the constructor `[(a(k), k = lo, hi, st)]` of its elements
+before the statement is canonicalized. A scalar variable
 passed to an INTENT(IN) dummy is copied in with
 whether it is defined (`OP_MOVX`), so an undefined value is an error only
 where the procedure uses it.

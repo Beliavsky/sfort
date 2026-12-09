@@ -555,6 +555,8 @@ contains
                 call fill_default(st, lf, .false.)
             end if
         end do
+        ! (ALLOCATABLE array components of derived type, as of a variable.)
+        call add_subobjects(procs(pid)%rname, dt)
     end subroutine declare_result_leaves
 
     ! An explicit-shape array result is allocated on entry, after the
@@ -794,7 +796,8 @@ contains
     module recursive function gen_user_call(n, pid) result(v)
         integer, value :: n, pid
         type(val_t) :: v
-        integer :: nd, i, k, pc, t, mark
+        integer :: nd, i, k, pc, t, mark, id6, jf6
+        type(val_t) :: v6
         integer, allocatable :: actual(:), how(:), idx_of(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
@@ -830,6 +833,12 @@ contains
                     if (.not. procs(pid)%dopt(i)) &
                         call error_at(n, 'function "'//fname//'" requires the argument "'//dname//'"')
                     how(i) = -1
+                    cycle
+                end if
+                if (optional_element(k, pid, i)) then
+                    ! (Its element, in the element loop, given below.)
+                    how(i) = -6
+                    vals(i) = val_t(0, procs(pid)%dty(i))
                     cycle
                 end if
                 if (passes_optional(k, pid, i)) then
@@ -892,6 +901,22 @@ contains
                 else if (how(i) == -4) then
                     call pass_present(pid, i)
                     pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
+                else if (how(i) == -6) then
+                    ! An element of an OPTIONAL array of the caller: present
+                    ! when the array is.
+                    id6 = lookup(nodes(actual(i))%name)
+                    pc = emit(OP_MOVL, procs(pid)%xpres(i), syms(id6)%pres, 0, 0, 0, at_line, at_col)
+                    jf6 = emit(OP_JMPF, 0, syms(id6)%pres, 0, 0, 0, at_line, at_col)
+                    ! (The element at the loop's index: the array is not one of
+                    ! the loop's leaves, since it may be absent.)
+                    v6 = temp(syms(id6)%ty)
+                    pc = emit(OP_ALOAD, v6%slot, syms(id6)%arr, cur_idx, 0, 0, at_line, at_col)
+                    call locate(n)
+                    if (v6%ty /= procs(pid)%dty(i)) &
+                        call error_at(actual(i), 'argument "'//procs(pid)%dname(i)%s//'" of "'//fname//'" must be '// &
+                                      type_name(procs(pid)%dty(i))//', not '//type_name(v6%ty))
+                    pc = emit(mov_op(v6%ty), procs(pid)%xstore(i), v6%slot, 0, 0, 0, at_line, at_col)
+                    call patch_target(jf6, prog%nc + 1)
                 else if (how(i) == -5) then
                     call pass_present(pid, i)
                     pc = emit(OP_MOVX, procs(pid)%xstore(i), vals(i)%slot, bank_of(vals(i)%ty), 0, 0, at_line, at_col)
@@ -1238,6 +1263,21 @@ contains
         t = logical_const(.true.)
         pc = emit(OP_MOVL, procs(pid)%xpres(i), t%slot, 0, 0, 0, at_line, at_col)
     end subroutine pass_present
+
+    ! Actual k, in an element loop, is an OPTIONAL dummy array of the current
+    ! procedure given to scalar OPTIONAL INTENT(IN) dummy i of elemental pid:
+    ! each element is passed, or the absence of the array.
+    module logical function optional_element(k, pid, i) result(yes)
+        integer, value :: k, pid, i
+        integer :: id
+        yes = .false.
+        if (cur_loop == 0 .or. .not. procs(pid)%elemental) return
+        if (nodes(k)%kind /= N_NAME) return
+        if (.not. procs(pid)%dopt(i) .or. procs(pid)%dintent(i) /= INTENT_IN .or. procs(pid)%drank(i) /= 0) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        yes = syms(id)%pres /= 0 .and. syms(id)%rank > 0
+    end function optional_element
 
     ! Actual k is an OPTIONAL dummy of the current procedure, passed on to
     ! OPTIONAL INTENT(IN) dummy i of pid, so its absence is passed on too.

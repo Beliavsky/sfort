@@ -456,6 +456,11 @@ contains
                 k = kid(n, i)
                 if (user) call struct_cons_arg(n, i)
                 k = kid(n, i)
+                ! (An OPTIONAL dummy array, which may be absent, does not give
+                ! the loop its shape when another argument is an array.)
+                if (user) then
+                    if (optional_array_arg(n, i)) cycle
+                end if
                 if (nodes(k)%kind /= N_KWARG) then
                     call prepare(k, lid)
                 else if (user .or. nodes(k)%name /= 'kind') then
@@ -464,6 +469,30 @@ contains
             end do
         end select
     contains
+        ! Whether argument i of elemental call c is an OPTIONAL dummy array of
+        ! the caller and another argument is an array.
+        logical function optional_array_arg(c, i) result(yes)
+            integer, value :: c, i
+            integer :: a, id, j, b
+            yes = .false.
+            id = lookup(nodes(c)%name)
+            if (id == 0) return
+            if (syms(id)%proc <= 0) return
+            if (.not. procs(syms(id)%proc)%elemental) return
+            a = kid(c, i)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            if (nodes(a)%kind /= N_NAME) return
+            id = lookup(nodes(a)%name)
+            if (id == 0) return
+            if (syms(id)%pres == 0 .or. syms(id)%rank == 0) return
+            do j = 1, nkids(c)
+                if (j == i) cycle
+                b = kid(c, j)
+                if (nodes(b)%kind == N_KWARG) b = nodes(b)%a
+                if (rank_of(b) > 0) yes = .true.
+            end do
+        end function optional_array_arg
+
         ! An array constructor of structures, or a function's array result of
         ! derived type, as argument i of elemental call c: assigned (before the
         ! element loop) to a hidden array of structures, the argument then.

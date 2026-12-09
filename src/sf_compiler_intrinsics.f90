@@ -148,8 +148,19 @@ contains
         integer :: id
         r = n
         if (nodes(n)%kind == N_CALL) then
-            ! (A function's array result of derived type too.)
+            ! (A function's array result of derived type too, and PACK of
+            ! structures.)
             id = lookup(nodes(n)%name)
+            if (id == 0 .and. nodes(n)%name == 'pack') then
+                if (.not. is_struct(n, dt)) return
+                hn = hidden_struct(dt, 1)
+                r = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                nodes(r)%name = hn
+                call emit_assignment(r, n)
+                r = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                nodes(r)%name = hn
+                return
+            end if
             if (id == 0) return
             if (syms(id)%proc == 0) return
             if (rank_of(n) == 0) return

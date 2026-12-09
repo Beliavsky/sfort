@@ -6,4 +6,4 @@ program p
     end forall
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: forall_where_inside.f90:5:9: error: WHERE in a FORALL is not supported yet
+! EXPECT-STDERR: forall_where_inside.f90:5:9: error: a WHERE in a FORALL whose masks or values use the arrays it assigns is not supported yet

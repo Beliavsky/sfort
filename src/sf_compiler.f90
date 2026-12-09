@@ -2542,6 +2542,10 @@ module sf_compiler
             integer, intent(out) :: actual(6)
         end subroutine array_args
 
+        module logical function optional_element(k, pid, i) result(yes)
+            integer, value :: k, pid, i
+        end function optional_element
+
         module recursive logical function where_depends(w, m) result(yes)
             integer, value :: w, m
         end function where_depends

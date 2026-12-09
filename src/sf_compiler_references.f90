@@ -182,6 +182,7 @@ contains
         integer :: i, k
         if (.not. mark .and. nmarked_cons == 0) return
         if (mark) then
+            call sec_walk(s, .true.)
             call walk_all(s, .false.)
             return
         end if
@@ -198,6 +199,176 @@ contains
             end if
         end do
     contains
+        ! Sections x(lo:hi:st) of a rank-1 array of structures with ALLOCATABLE
+        ! components (each element's own arrays, in boxes), where they are
+        ! values (not targets, nor arguments that may be changed), become
+        ! [(x($k), $k = lo, hi, st)]: the elements, which the array
+        ! constructors of structures take.
+        recursive subroutine sec_walk(n, allowed)
+            integer, value :: n
+            logical, intent(in) :: allowed
+            integer :: j, k
+            if (n <= 0) return
+            if (is_statement(n)) then
+                select case (nodes(n)%kind)
+                case (N_ASSIGN)
+                    call sec_walk(nodes(n)%a, .false.)
+                    call sec_walk(nodes(n)%b, .true.)
+                case (N_PTR_ASSIGN, N_ALLOCATE, N_DEALLOCATE, N_NULLIFY, N_READ, N_DECL)
+                    return
+                case (N_CALL_STMT)
+                    do j = 1, nkids(n)
+                        call sec_walk(kid(n, j), intent_in_arg(n, j))
+                    end do
+                case default
+                    call sec_walk(nodes(n)%b, .true.)
+                    call sec_walk(nodes(n)%c, .true.)
+                    call sec_walk(nodes(n)%d, .true.)
+                    if (nodes(n)%kind /= N_DO) call sec_walk(nodes(n)%a, .true.)
+                    do j = 1, nkids(n)
+                        k = kid(n, j)
+                        if (nodes(k)%kind == N_ARM) then
+                            call sec_walk(nodes(k)%a, .true.)
+                            call sec_kids(k)
+                        else
+                            call sec_walk(k, .true.)
+                        end if
+                    end do
+                end select
+                return
+            end if
+            if (nodes(n)%kind == N_CALL) then
+                if (allowed .and. box_section(n)) then
+                    call section_elements(n)
+                    return
+                end if
+                ! (Subscripts and arguments are values.)
+                do j = 1, nkids(n)
+                    call sec_walk(kid(n, j), .true.)
+                end do
+                return
+            end if
+            if (nodes(n)%kind == N_COMPONENT) then
+                ! (Not the parent of a component: x(2:3)%c.)
+                call sec_walk(nodes(n)%a, .false.)
+                do j = 1, nkids(n)
+                    call sec_walk(kid(n, j), .true.)
+                end do
+                return
+            end if
+            if (nodes(n)%kind == N_KWARG) then
+                call sec_walk(nodes(n)%a, allowed)
+                return
+            end if
+            call sec_walk(nodes(n)%a, allowed)
+            call sec_walk(nodes(n)%b, allowed)
+            call sec_walk(nodes(n)%c, allowed)
+            call sec_walk(nodes(n)%d, allowed)
+            do j = 1, nkids(n)
+                call sec_walk(kid(n, j), allowed)
+            end do
+        end subroutine sec_walk
+
+        recursive subroutine sec_kids(n)
+            integer, value :: n
+            integer :: j
+            do j = 1, nkids(n)
+                call sec_walk(kid(n, j), .true.)
+            end do
+        end subroutine sec_kids
+
+        ! Whether argument j of CALL c is an INTENT(IN) dummy of the
+        ! subroutine (a specific one, not a generic: then not known yet).
+        logical function intent_in_arg(c, j) result(yes)
+            integer, value :: c, j
+            integer :: id, pid, a, e, pos, q
+            yes = .false.
+            id = lookup(nodes(c)%name)
+            if (id == 0) return
+            if (syms(id)%proc <= 0) return
+            pid = syms(id)%proc
+            if (.not. allocated(procs(pid)%oname)) return
+            a = kid(c, j)
+            if (nodes(a)%kind == N_KWARG) then
+                do e = 1, procs(pid)%ono
+                    if (procs(pid)%oname(e)%s == nodes(a)%name) yes = procs(pid)%ointent(e) == INTENT_IN
+                end do
+                return
+            end if
+            pos = 0
+            do q = 1, j
+                if (nodes(kid(c, q))%kind /= N_KWARG) pos = pos + 1
+            end do
+            if (pos >= 1 .and. pos <= procs(pid)%ono) yes = procs(pid)%ointent(pos) == INTENT_IN
+        end function intent_in_arg
+
+        ! Whether n is a section x(lo:hi:st) of a rank-1 array of structures
+        ! whose type has ALLOCATABLE components of intrinsic type.
+        logical function box_section(n) result(yes)
+            integer, value :: n
+            integer :: id, m, dt
+            yes = .false.
+            if (nkids(n) /= 1) return
+            if (nodes(kid(n, 1))%kind /= N_RANGE) return
+            id = lookup(nodes(n)%name)
+            if (id == 0) return
+            if (syms(id)%ty /= TY_DT .or. syms(id)%proc /= 0 .or. syms(id)%rank /= 1 .or. syms(id)%ptr_leaves) return
+            dt = syms(id)%dt
+            if (dt <= 0) return
+            do m = 1, dtypes(dt)%nleaf
+                if (dtypes(dt)%leaves(m)%alloc .and. dtypes(dt)%leaves(m)%ptr_dt == 0) yes = .true.
+            end do
+        end function box_section
+
+        ! Section n becomes [(x($k), $k = lo, hi, st)].
+        subroutine section_elements(n)
+            integer, value :: n
+            integer :: r, v, ido, el, x, lo, hi, one
+            character(:), allocatable :: xname
+            xname = nodes(n)%name
+            r = kid(n, 1)
+            nhidden = nhidden + 1
+            v = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+            lo = nodes(r)%a
+            if (lo == 0) lo = bound_of('lbound', xname, n)
+            hi = nodes(r)%b
+            if (hi == 0) hi = bound_of('ubound', xname, n)
+            ido = new_node(N_IMPLIED_DO, nodes(n)%line, nodes(n)%col)
+            el = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(el)%name = xname
+            x = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(x)%name = syms(v)%name
+            call add_kid(el, x)
+            call add_kid(ido, el)
+            x = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+            nodes(x)%name = syms(v)%name
+            nodes(ido)%a = x
+            nodes(ido)%b = lo
+            nodes(ido)%c = hi
+            nodes(ido)%d = nodes(r)%c
+            one = 0
+            nodes(n)%kind = N_ARRAY_CONS
+            nodes(n)%name = ''
+            nodes(n)%op = 0
+            nodes(n)%nk = 0
+            call add_kid(n, ido)
+        end subroutine section_elements
+
+        integer function bound_of(fn, xname, at) result(e)
+            character(*), intent(in) :: fn, xname
+            integer, value :: at
+            integer :: x, one
+            e = new_node(N_CALL, nodes(at)%line, nodes(at)%col)
+            nodes(e)%name = fn
+            x = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
+            nodes(x)%name = xname
+            call add_kid(e, x)
+            one = new_node(N_INT, nodes(at)%line, nodes(at)%col)
+            nodes(one)%name = '1'
+            nodes(one)%ival = 1
+            call add_kid(e, one)
+        end function bound_of
+
         ! The constructors in the tree at n: those of the statement itself
         ! (nested = .false.) built now, before it is canonicalized (generic
         ! calls are resolved then), those of the statements in it marked.
@@ -1218,9 +1389,14 @@ contains
                     return
                 end if
             end if
-            ! An array constructor of structures, judged by its first item.
+            ! An array constructor of structures, judged by its first item
+            ! (an implied DO's first one).
             if (nkids(n) == 0) return
-            if (nodes(kid(n, 1))%kind == N_IMPLIED_DO) return
+            if (nodes(kid(n, 1))%kind == N_IMPLIED_DO) then
+                if (nkids(kid(n, 1)) == 0) return
+                yes = is_struct(kid(kid(n, 1), 1), dt)
+                return
+            end if
             yes = is_struct(kid(n, 1), dt)
             return
         end if
