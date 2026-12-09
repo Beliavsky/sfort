@@ -118,6 +118,11 @@ contains
                                  .not. is_value_dummy(pid, procs(pid)%oname(i)%s)
             ! An OPTIONAL structure is present when its leaves are.
             syms(id)%pres = procs(pid)%dpres(procs(pid)%ofirst(i))
+            ! An array of pointers to the type: its leaves are POINTER arrays.
+            if (procs(pid)%opointer(i)) then
+                syms(id)%ptr_leaves = .true.
+                syms(id)%is_pointer = .true.
+            end if
             syms(id)%is_alloc = procs(pid)%orank(i) > 0 .and. procs(pid)%dalloc(procs(pid)%ofirst(i))
             if (procs(pid)%orank(i) == 0) then
                 call add_subobjects(procs(pid)%oname(i)%s, procs(pid)%odt(i))

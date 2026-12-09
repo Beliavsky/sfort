@@ -204,6 +204,8 @@ module sf_compiler
         ! Dummies with the CONTIGUOUS attribute.
         type(name_t), allocatable :: contig_names(:)
         integer, allocatable :: odt(:), orank(:), ointent(:), ofirst(:)
+        ! A dummy (as declared) that is an array of pointers to a derived type.
+        logical, allocatable :: opointer(:)
         ! A derived-type result: its type and the storage of its leaves.
         integer :: rdt = 0
         integer, allocatable :: rl_store(:)

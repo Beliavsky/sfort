@@ -1442,8 +1442,10 @@ contains
         procs(pid)%elemental = iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0
         procs(pid)%is_sub = nodes(f)%op == 1
         procs(pid)%recursive = iand(int(nodes(f)%ival), FN_RECURSIVE) /= 0
+        ! (Fortran 2018 allows a RECURSIVE ELEMENTAL procedure; it is called per
+        ! element, each call a frame of its own.)
         if (procs(pid)%recursive .and. iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0) &
-            call error('ELEMENTAL procedures cannot be RECURSIVE')
+            call std_require(2018, 'a RECURSIVE ELEMENTAL procedure', nodes(f)%line, nodes(f)%col)
         procs(pid)%pure = iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) /= 0 .and. &
                           iand(int(nodes(f)%ival), FN_IMPURE) == 0
         procs(pid)%simple = iand(int(nodes(f)%ival), FN_SIMPLE) /= 0
@@ -1673,8 +1675,17 @@ contains
                         call error('ALLOCATABLE dummy argument "'//nm//'" of '//what//' needs an INTENT')
                     if (iand(attrs, DECL_POINTER) /= 0) then
                         if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures cannot be pointers')
-                        if (sdt /= 0) then
-                            if (shape /= 0) call error('arrays of pointers to derived types are not supported yet')
+                        if (sdt /= 0 .and. shape /= 0) then
+                            ! An array of pointers to the type: its leaves are
+                            ! POINTER arrays (expand_dummies), as for a variable.
+                            do dm = 1, dtypes(sdt)%nleaf
+                                if (dtypes(sdt)%leaves(dm)%alloc .or. dtypes(sdt)%leaves(dm)%pointer .or. &
+                                    dtypes(sdt)%leaves(dm)%deferred .or. dtypes(sdt)%leaves(dm)%ptr_dt /= 0) &
+                                    call error('arrays of pointers to '//dt_name(sdt)//' are not supported yet, '// &
+                                               'since it has ALLOCATABLE or POINTER components')
+                            end do
+                            procs(pid)%dpointer(j) = .true.
+                        else if (sdt /= 0) then
                             if (dtypes(sdt)%heap == 0) call error('pointers to '//dt_name(sdt)//' are not '// &
                                                                   'supported yet, since it has ALLOCATABLE or POINTER components')
                         else
@@ -2425,13 +2436,14 @@ contains
         no = procs(pid)%nd
         procs(pid)%ono = no
         allocate (procs(pid)%oname(no), procs(pid)%odt(no), procs(pid)%orank(no), procs(pid)%ointent(no), &
-                  procs(pid)%ofirst(no))
+                  procs(pid)%ofirst(no), procs(pid)%opointer(no))
         ne = 0
         do j = 1, no
             procs(pid)%oname(j)%s = procs(pid)%dname(j)%s
             procs(pid)%odt(j) = ddt(j)
             procs(pid)%orank(j) = procs(pid)%drank(j)
             procs(pid)%ointent(j) = procs(pid)%dintent(j)
+            procs(pid)%opointer(j) = ddt(j) /= 0 .and. procs(pid)%dpointer(j) .and. procs(pid)%drank(j) > 0
             procs(pid)%ofirst(j) = ne + 1
             if (ddt(j) == 0) then
                 ne = ne + 1
@@ -2507,7 +2519,7 @@ contains
                         cycle
                     end if
                     ndefer(k) = dtypes(dt)%leaves(m)%deferred
-                    npointer(k) = dtypes(dt)%leaves(m)%pointer
+                    npointer(k) = dtypes(dt)%leaves(m)%pointer .or. procs(pid)%opointer(j)
                     nptrs(k) = dtypes(dt)%leaves(m)%ptr_scalar
                     nascal(k) = dtypes(dt)%leaves(m)%alloc_scalar
                     nptrdt(k) = dtypes(dt)%leaves(m)%ptr_dt

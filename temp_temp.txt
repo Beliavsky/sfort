@@ -3,3 +3,21 @@
 
  Directory of c:\fortran\sfort
 
+12/01/2026  04:57 PM               163 main.f90
+12/01/2026  05:12 PM               129 main1.f90
+12/01/2026  05:59 PM               109 main2.f90
+12/01/2026  08:45 PM               129 main3.f90
+12/01/2026  10:03 PM               494 xstats.f90
+12/02/2026  06:27 AM                91 main4.f90
+12/03/2026  03:43 PM               352 ximplicit_none.f90
+12/03/2026  04:08 PM               349 xvalue.f90
+12/03/2026  04:35 PM               329 xvalue_array.f90
+12/08/2026  11:22 AM               129 main5.f90
+12/08/2026  11:23 AM                78 main6.f90
+12/08/2026  06:18 PM                88 main7.f90
+12/08/2026  06:21 PM               110 main8.f90
+12/08/2026  07:10 PM               110 main9.f90
+12/08/2026  07:11 PM               126 main10.f90
+12/09/2026  12:33 PM             3,764 monthly_data.f90
+              16 File(s)          6,550 bytes
+               0 Dir(s)  18,404,900,864 bytes free
