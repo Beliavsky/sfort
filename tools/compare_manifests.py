@@ -13,7 +13,31 @@ files its sources name in string literals ('prices.dat', "x.csv", ...) are
 copied. gnuplot is taken off PATH for the runs, standard input is empty.
 A difference is checked by running the gfortran executable again: a
 program whose own runs differ (random seeds, times) is reported as
-nondeterministic, not as an sfort problem.
+nondeterministic, not as an sfort problem. When only some lines of output
+differ between gfortran's two runs (an elapsed time, a date), with the
+same number of lines, exit status and files written, the other lines are
+compared with sfort's: "pass (stable lines)" when they agree, "output
+differs" (at the first stable line that does not) otherwise.
+--no-mask-unstable reports such programs as nondeterministic.
+
+Before outputs are compared, the scratch directory of each run is
+replaced by <dir> and the program's own name (gfortran's prog.exe,
+sfort's sources and list) by <program>, so a program that prints where it
+runs or its name (from GET_COMMAND_ARGUMENT(0)) is not reported as
+differing.
+
+Random seeds are fixed by default. gfortran seeds RANDOM_NUMBER from the
+operating system when a program starts, and again at each "call
+random_seed()" without arguments; so "call fixseed_rnd()", a subroutine
+added to the program that puts a fixed seed, is inserted before the main
+program's first executable statement and replaces each such call, and
+both runs draw the same numbers (sfort uses gfortran's generator). The
+sources changed are copied into the scratch directory (yours are not
+written to), and a program's result says in how many places
+("seeds fixed"); if gfortran cannot build the changed sources, the
+sources as they are are used ("seeds not fixed"). --no-fixed-seed runs
+the sources as they are. Seeds made otherwise (from SYSTEM_CLOCK, say)
+are left alone.
 
 --max-failures N stops after N programs that sfort fails on (any outcome
 below from "output differs" to "sfort timeout", or a nondeterministic one
@@ -32,6 +56,7 @@ Usage:
 
 Outcomes:
   pass                  same output, exit status and files written
+  pass (stable lines)   the same on the lines that gfortran's two runs agree on
   output differs        standard output differs (the first differing line)
   files differ          the files written differ
   exit status differs   same output, different exit status
@@ -64,7 +89,24 @@ ROOT = os.path.dirname(HERE)
 FORTRAN_SUFFIXES = (".f90", ".f", ".for", ".f95", ".f03", ".f08", ".f18", ".ftn", ".fpp", ".F90", ".F")
 BUILD_PRODUCTS = (".exe", ".o", ".obj", ".mod", ".smod", ".a", ".lib")
 LITERAL = re.compile(r"""['"]([A-Za-z0-9_.\-]+\.[A-Za-z0-9]{1,6})['"]""")
-OUTCOMES = ["pass", "output differs", "files differ", "exit status differs", "sfort rejects",
+# "call random_seed()" or "call random_seed" with nothing after it but a
+# comment or the end of the statement (not in a comment line).
+RANDOM_SEED_CALL = re.compile(r"\bcall(\s+)random_seed(\s*\(\s*\))?(?=\s*(?:!|;|$))", re.IGNORECASE | re.MULTILINE)
+# (Of the length of "random_seed", so fixed-form lines keep their columns.)
+FIXED_SEED_NAME = "fixseed_rnd"
+FIXED_SEED_SOURCE = """! Added by tools/compare_manifests.py: a fixed seed in place of the
+! operating system's, for RANDOM_SEED called without arguments.
+subroutine fixseed_rnd()
+   implicit none
+   integer :: n, i
+   integer, allocatable :: seed(:)
+   call random_seed(size=n)
+   allocate (seed(n))
+   seed = [(1234567 + 7919*i, i = 1, n)]
+   call random_seed(put=seed)
+end subroutine fixseed_rnd
+"""
+OUTCOMES = ["pass", "pass (stable lines)", "output differs", "files differ", "exit status differs", "sfort rejects",
             "sfort run-time error", "sfort timeout", "nondeterministic", "gfortran build fails",
             "gfortran timeout", "gfortran crashes", "skipped"]
 
@@ -119,6 +161,125 @@ def sources_of(manifest, directory):
             return None
         paths.append(os.path.abspath(p))
     return paths
+
+
+def fixed_form(path):
+    return path.lower().endswith((".f", ".for", ".ftn")) or path.endswith(".F")
+
+
+PROGRAM_STMT = re.compile(r"^\s*program\s+\w+\s*(!.*)?$", re.IGNORECASE)
+# Statements of a specification part (after "program"): skipped to find
+# the first executable statement.
+SPEC_START = re.compile(r"^(use\b|implicit\b|import\b|integer\b|real\b|double\s*precision\b|double\s*complex\b|"
+                        r"complex\b|logical\b|character\b|type\s*\(|class\s*\(|procedure\b|parameter\b|"
+                        r"dimension\b|allocatable\b|pointer\b|target\b|save\b|external\b|intrinsic\b|namelist\b|"
+                        r"common\b|equivalence\b|include\b|data\b|contiguous\b|volatile\b|asynchronous\b|"
+                        r"protected\b|value\b|optional\b|intent\b|bind\b|format\b|#|enumerator\b)", re.IGNORECASE)
+# The start of a block of the specification part, and its end.
+SPEC_BLOCK = [(re.compile(r"^(abstract\s+)?interface\b", re.IGNORECASE), re.compile(r"^end\s*interface\b", re.I)),
+              (re.compile(r"^type\b(?!\s*\()(?!\s+is\b)", re.IGNORECASE), re.compile(r"^end\s*type\b", re.I)),
+              (re.compile(r"^enum\b", re.IGNORECASE), re.compile(r"^end\s*enum\b", re.I))]
+
+
+def program_start(lines, fixed):
+    """The index of the line before which the main program's first
+    executable statement (or its CONTAINS or END) comes, or None."""
+    start = None
+    for j, line in enumerate(lines):
+        if fixed and line[:1] in ("c", "C", "*", "!"):
+            continue
+        if PROGRAM_STMT.match(line):
+            start = j + 1
+            break
+    if start is None:
+        return None
+    end_block = None
+    continued = False
+    for j in range(start, len(lines)):
+        line = lines[j]
+        if fixed:
+            if line[:1] in ("c", "C", "*", "!"):
+                continue
+            if len(line) > 5 and line[5] not in (" ", "0", "\t"):
+                continue
+            st = line[6:].strip() if len(line) > 6 else ""
+        else:
+            st = line.strip()
+        if not st or st.startswith("!"):
+            continue
+        code = st.split("!")[0].rstrip()
+        was_continued = continued
+        continued = not fixed and code.endswith("&")
+        if was_continued:
+            continue
+        if end_block is not None:
+            if end_block.match(st):
+                end_block = None
+            continue
+        if SPEC_START.match(st):
+            continue
+        for begin, end in SPEC_BLOCK:
+            if begin.match(st):
+                end_block = end
+                break
+        if end_block is not None:
+            continue
+        return j
+    return None
+
+
+def fix_seeds(sources, work):
+    """The sources with a call of fixseed_rnd at the start of the main
+    program (gfortran seeds from the operating system when a program
+    starts) and in place of each RANDOM_SEED() call without arguments
+    (changed sources copied into work/src, the subroutine's source added):
+    (sources, include directories, places changed)."""
+    out, incs, total = [], [], 0
+    for i, src in enumerate(sources):
+        try:
+            text = open(src, encoding="utf-8", errors="surrogateescape").read()
+        except OSError:
+            out.append(src)
+            continue
+        lines = text.split("\n")
+        n = 0
+        j = program_start(lines, fixed_form(src))
+        if j is not None:
+            if fixed_form(src):
+                lines.insert(j, "      call " + FIXED_SEED_NAME + "()")
+            else:
+                indent = lines[j][:len(lines[j]) - len(lines[j].lstrip())]
+                lines.insert(j, indent + "call " + FIXED_SEED_NAME + "() ! (added by compare_manifests.py)")
+            n += 1
+        for j, line in enumerate(lines):
+            st = line.lstrip()
+            if not st or st.startswith("!") or (fixed_form(src) and line[:1] in ("c", "C", "*")):
+                continue
+            # (Not after a "!" that begins a comment; strings with "!" are rare here.)
+            code, bang, comment = line.partition("!")
+            new, k = RANDOM_SEED_CALL.subn(lambda m: "call" + m.group(1) + FIXED_SEED_NAME + (m.group(2) or ""),
+                                          code)
+            if k:
+                lines[j] = new + bang + comment
+                n += k
+        if not n:
+            out.append(src)
+            continue
+        d = os.path.join(work, "src", str(i))
+        os.makedirs(d, exist_ok=True)
+        dst = os.path.join(d, os.path.basename(src))
+        with open(dst, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            f.write("\n".join(lines))
+        # (INCLUDE files are found beside the original.)
+        if os.path.dirname(src) not in incs:
+            incs.append(os.path.dirname(src))
+        out.append(dst)
+        total += n
+    if total:
+        p = os.path.join(work, "src", FIXED_SEED_NAME + ".f90")
+        open(p, "w", encoding="utf-8").write(FIXED_SEED_SOURCE)
+        out.append(p)
+    return out, incs, total
 
 
 def data_files(sources, directory, max_mb):
@@ -178,9 +339,32 @@ def written(d, before):
     return {k: v for k, v in now.items() if before.get(k) != v}
 
 
-def first_difference(a, b):
+def normalized(out, directory, programs):
+    """out with the names of the program (programs) replaced by <program>
+    and directory by <dir>, as written with either slash."""
+    for p in sorted(programs, key=len, reverse=True):
+        for q in {p, p.replace("\\", "/"), p.replace("/", "\\")}:
+            out = out.replace(q.encode(errors="replace"), b"<program>")
+    for q in {directory, directory.replace("\\", "/")}:
+        out = out.replace(q.encode(errors="replace"), b"<dir>")
+    return out
+
+
+def unstable_lines(a, b):
+    """The numbers (0-based) of the lines of output a that differ from those
+    of output b of another run, or None when they do not line up (different
+    numbers of lines)."""
+    la, lb = a.split(b"\n"), b.split(b"\n")
+    if len(la) != len(lb):
+        return None
+    return {i for i in range(len(la)) if la[i] != lb[i]}
+
+
+def first_difference(a, b, skip=()):
     la, lb = a.decode(errors="replace").split("\n"), b.decode(errors="replace").split("\n")
     for i in range(max(len(la), len(lb))):
+        if i in skip:
+            continue
         x = la[i] if i < len(la) else "<end of output>"
         y = lb[i] if i < len(lb) else "<end of output>"
         if x != y:
@@ -215,9 +399,27 @@ def compare(manifest, args, env, work_root):
             shutil.copy2(os.path.join(args.dir, n), os.path.join(sdir, n))
         if big:
             r["not copied (too big)"] = big
+        sfort_list = "@" + manifest
+        build = sources
+        incs = []
+        if args.fixed_seed:
+            build, incs, nfixed = fix_seeds(sources, work)
+            if nfixed:
+                r["seeds fixed"] = nfixed
+                sfort_list = os.path.join(work, "manifest.txt")
+                open(sfort_list, "w", encoding="utf-8").write("\n".join(build) + "\n")
+                sfort_list = "@" + sfort_list
+        iflags = ["-I" + d for d in incs]
         # gfortran: build, run
-        rc, out, err, secs = run([args.gfortran] + args.gfortran_flags.split() + sources + ["-o", "prog.exe"],
-                                 gdir, args.compile_timeout, env)
+        gcmd = [args.gfortran] + args.gfortran_flags.split() + iflags + build + ["-o", "prog.exe"]
+        rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
+        if rc != 0 and r.get("seeds fixed"):
+            # (The changed sources do not build: the sources as they are.)
+            del r["seeds fixed"]
+            r["seeds not fixed"] = "gfortran cannot build the changed sources: " + first_error(err)
+            sfort_list, iflags = "@" + manifest, []
+            gcmd = [args.gfortran] + args.gfortran_flags.split() + sources + ["-o", "prog.exe"]
+            rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
         r["gfortran build s"] = round(secs, 2)
         g_built = rc == 0
         if not g_built:
@@ -225,6 +427,7 @@ def compare(manifest, args, env, work_root):
         before_g = snapshot(gdir)
         if g_built:
             g_rc, g_out, g_err, secs = run([os.path.join(gdir, "prog.exe")], gdir, args.timeout, env)
+            g_out = normalized(g_out, gdir, [os.path.join(gdir, "prog.exe"), "prog.exe"])
             r["gfortran run s"] = round(secs, 2)
             if g_rc is None:
                 r["outcome"] = "gfortran timeout"
@@ -232,7 +435,8 @@ def compare(manifest, args, env, work_root):
             g_files = written(gdir, before_g)
         # sfort
         before_s = snapshot(sdir)
-        s_rc, s_out, s_err, secs = run([args.sfort, "@" + manifest], sdir, args.sfort_timeout, env)
+        s_rc, s_out, s_err, secs = run([args.sfort] + iflags + [sfort_list], sdir, args.sfort_timeout, env)
+        s_out = normalized(s_out, sdir, build + [sfort_list[1:], manifest])
         r["sfort s"] = round(secs, 2)
         if not g_built:
             r["outcome"] = "gfortran build fails"
@@ -264,12 +468,37 @@ def compare(manifest, args, env, work_root):
         os.makedirs(gdir)
         for n in data:
             shutil.copy2(os.path.join(args.dir, n), os.path.join(gdir, n))
-        rc, out, err, secs = run([args.gfortran] + args.gfortran_flags.split() + sources + ["-o", "prog.exe"],
-                                 gdir, args.compile_timeout, env)
+        rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
         if rc == 0:
             before_g2 = snapshot(gdir)
             g2_rc, g2_out, _, _ = run([os.path.join(gdir, "prog.exe")], gdir, args.timeout, env)
-            if g2_out != g_out or g2_rc != g_rc or written(gdir, before_g2) != g_files:
+            g2_out = normalized(g2_out, gdir, [os.path.join(gdir, "prog.exe"), "prog.exe"])
+            g2_files = written(gdir, before_g2)
+            skip = None
+            if args.mask_unstable and g2_out != g_out and g2_rc == g_rc and g2_files == g_files:
+                skip = unstable_lines(g_out, g2_out)
+                # (sfort's output must line up with gfortran's too.)
+                if skip is not None and s_out.count(b"\n") != g_out.count(b"\n"):
+                    skip = None
+            if skip is not None:
+                # Only some lines are unstable: the others are compared.
+                r["unstable lines"] = len(skip)
+                if not first_difference(g_out, s_out, skip)[0] and same_files and g_rc == s_rc:
+                    r["outcome"] = "pass (stable lines)"
+                    return r
+                if s_rc == 2 and g_rc != 2:
+                    r["outcome"] = "sfort run-time error"
+                    r["message"] = first_error(s_err)
+                    return r
+                line, g, s = first_difference(g_out, s_out, skip)
+                if line:
+                    r["outcome"] = "output differs"
+                    r["first difference"] = {"line": line, "gfortran": g, "sfort": s}
+                    if s_err.strip():
+                        r["sfort stderr"] = first_error(s_err)
+                    return r
+                same_out = True
+            elif g2_out != g_out or g2_rc != g_rc or g2_files != g_files:
                 # (Outputs cannot be compared; whether sfort ran as gfortran
                 # did, and the lines of output of each, can.)
                 r["outcome"] = "nondeterministic"
@@ -333,7 +562,7 @@ class Progress:
         bar = "#" * int(width * frac) + "-" * (width - int(width * frac))
         el = time.time() - self.t0
         eta = el / self.done * (self.total - self.done) if self.done else 0
-        short = {"pass": "pass", "output differs": "out", "files differ": "files", "exit status differs": "exit",
+        short = {"pass": "pass", "pass (stable lines)": "pass~", "output differs": "out", "files differ": "files", "exit status differs": "exit",
                  "sfort rejects": "rej", "sfort run-time error": "rt", "sfort timeout": "tmo",
                  "nondeterministic": "nondet", "gfortran build fails": "gfail", "gfortran timeout": "gtmo",
                  "gfortran crashes": "gcrash", "skipped": "skip"}
@@ -370,12 +599,22 @@ def summary(results, args, started, ended, stopped=""):
     lines = ["sfort compared with gfortran on manifests in %s" % args.dir,
              "sfort: %s" % args.sfort,
              "gfortran: %s %s" % (args.gfortran, args.gfortran_flags),
-             "started %s, ended %s" % (started, ended), ""]
+             "started %s, ended %s" % (started, ended)]
+    if args.fixed_seed:
+        fixed = [r for r in results if r.get("seeds fixed")]
+        unfixed = [r for r in results if r.get("seeds not fixed")]
+        lines.append("random seeds fixed (at the start of the main program and for RANDOM_SEED() without "
+                     "arguments) in %d programs, %d places%s; --no-fixed-seed to run the sources as they are" %
+                     (len(fixed), sum(r["seeds fixed"] for r in fixed),
+                      "; not in %d whose changed sources gfortran cannot build" % len(unfixed) if unfixed else ""))
+    else:
+        lines.append("random seeds as in the sources (--no-fixed-seed)")
+    lines.append("")
     if stopped:
         lines += [stopped, ""]
     real = [r for r in results if r["outcome"] not in ("skipped", "gfortran build fails", "gfortran timeout",
                                                          "gfortran crashes", "nondeterministic")]
-    npass = len(by.get("pass", []))
+    npass = len(by.get("pass", [])) + len(by.get("pass (stable lines)", []))
     lines.append("%d manifests; %d comparable (gfortran builds and runs them, deterministically): %d pass (%.1f%%)" %
                  (len(results), len(real), npass, 100.0 * npass / len(real) if real else 0))
     lines.append("")
@@ -422,6 +661,11 @@ def main():
     ap.add_argument("--resume", default=None, help="a .jsonl of an earlier run: skip its manifests, add to it")
     ap.add_argument("--max-failures", type=int, default=0,
                     help="stop after N programs that sfort fails on (default: no limit)")
+    ap.add_argument("--no-fixed-seed", dest="fixed_seed", action="store_false",
+                    help="run the sources as they are, without replacing RANDOM_SEED() calls by a fixed seed")
+    ap.add_argument("--no-mask-unstable", dest="mask_unstable", action="store_false",
+                    help="report programs whose gfortran runs differ in some lines as nondeterministic, without "
+                         "comparing the other lines")
     ap.add_argument("--keep", action="store_true", help="keep the scratch directories of programs that do not pass")
     args = ap.parse_args()
     args.dir = os.path.abspath(args.dir)
