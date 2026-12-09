@@ -137,15 +137,25 @@ contains
         end function whole_component
     end function section_shape
 
-    ! An array constructor of structures n, as an argument of an inquiry
-    ! (SIZE, SHAPE, the bounds): assigned to a hidden array of structures,
+    ! An array constructor of structures n, or a function's array result of
+    ! derived type, as an argument of an inquiry (SIZE, SHAPE, the bounds):
+    ! assigned to a hidden array of structures,
     ! whose name is returned (other nodes as they are).
     module recursive integer function struct_value(n) result(r)
         integer, value :: n
         integer :: dt
         character(:), allocatable :: hn
+        integer :: id
         r = n
-        if (nodes(n)%kind /= N_ARRAY_CONS) return
+        if (nodes(n)%kind == N_CALL) then
+            ! (A function's array result of derived type too.)
+            id = lookup(nodes(n)%name)
+            if (id == 0) return
+            if (syms(id)%proc == 0) return
+            if (rank_of(n) == 0) return
+        else if (nodes(n)%kind /= N_ARRAY_CONS) then
+            return
+        end if
         if (.not. is_struct(n, dt)) return
         hn = hidden_struct(dt, 1)
         r = new_node(N_NAME, nodes(n)%line, nodes(n)%col)

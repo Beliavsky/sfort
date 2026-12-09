@@ -1758,17 +1758,23 @@ contains
                             ! Explicit shape, as in x(n) or x(0:n), or assumed size, as in x(*).
                             if (procs(pid)%dalloc(j)) call error('ALLOCATABLE dummy array "'//nm// &
                                                                  '" must have a deferred shape, such as (:)')
-                            if (sdt /= 0) call error('explicit-shape dummy arrays of derived type are not supported yet')
                             if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures must be scalars')
-                            do dm = 1, nkids(shape)
-                                spec = kid(shape, dm)
-                                if (nodes(spec)%kind == N_RANGE) then
-                                    if (nodes(spec)%ival == 1 .and. dm < nkids(shape)) &
-                                        call error('only the last bound of "'//nm//'" can be *')
-                                    if (nodes(spec)%ival == 0 .and. nodes(spec)%b == 0) call assumed_only()
-                                end if
-                            end do
-                            procs(pid)%dshape(j) = shape
+                            if (sdt /= 0) then
+                                ! Of derived type: passed as an assumed-shape
+                                ! array (with constant lower bounds), whose
+                                ! extents must be the declared ones.
+                                call dt_explicit_shape(shape)
+                            else
+                                do dm = 1, nkids(shape)
+                                    spec = kid(shape, dm)
+                                    if (nodes(spec)%kind == N_RANGE) then
+                                        if (nodes(spec)%ival == 1 .and. dm < nkids(shape)) &
+                                            call error('only the last bound of "'//nm//'" can be *')
+                                        if (nodes(spec)%ival == 0 .and. nodes(spec)%b == 0) call assumed_only()
+                                    end if
+                                end do
+                                procs(pid)%dshape(j) = shape
+                            end if
                         end if
                     end if
                 else if (nm == procs(pid)%rname) then
@@ -1781,12 +1787,13 @@ contains
                     procs(pid)%rty = ty
                     procs(pid)%rdt = sdt
                     if (sdt /= 0 .and. shape /= 0) then
+                        ! (ALLOCATABLE components of intrinsic type are boxes
+                        ! of each element, as in arrays of the type.)
                         do dm = 1, dtypes(sdt)%nleaf
-                            if (dtypes(sdt)%leaves(dm)%alloc .or. dtypes(sdt)%leaves(dm)%pointer .or. &
-                                dtypes(sdt)%leaves(dm)%deferred .or. dtypes(sdt)%leaves(dm)%ptr_dt /= 0 .or. &
+                            if (dtypes(sdt)%leaves(dm)%pointer .or. dtypes(sdt)%leaves(dm)%ptr_dt /= 0 .or. &
                                 dtypes(sdt)%leaves(dm)%ragged) &
-                                call error('array results of a type with ALLOCATABLE or POINTER components are '// &
-                                           'not supported yet')
+                                call error('array results of a type with POINTER components or ALLOCATABLE '// &
+                                           'components of derived type are not supported yet')
                         end do
                     end if
                     if (shape /= 0) then
@@ -1919,6 +1926,46 @@ contains
             call error('the bounds of dummy array "'//nm//'" must all be assumed, as in '//nm// &
                        '(:), or all given, as in '//nm//'(n) or '//nm//'(*)')
         end subroutine assumed_only
+
+        ! Explicit-shape dummy array nm (dummy j) of derived type, with
+        ! declared shape shp: received as an assumed-shape array with the
+        ! declared (constant) lower bounds; on entry its extents are checked
+        ! against the declared ones (sequence association, as with an
+        ! array element or an actual of another shape, is not supported).
+        subroutine dt_explicit_shape(shp)
+            integer, value :: shp
+            integer :: d, sp
+            integer, allocatable :: ipid(:), inode(:)
+            type(name_t), allocatable :: inm(:)
+            do d = 1, nkids(shp)
+                sp = kid(shp, d)
+                if (nodes(sp)%kind == N_RANGE) then
+                    if (nodes(sp)%ival == 1) call error('assumed-size dummy arrays of derived type, as in '// &
+                                                        nm//'(*), are not supported yet')
+                    if (nodes(sp)%a /= 0) then
+                        if (.not. is_const_scalar(nodes(sp)%a)) &
+                            call error('explicit-shape dummy arrays of derived type are supported only with '// &
+                                       'constant lower bounds')
+                        dlo(d, j) = const_int(nodes(sp)%a)
+                    end if
+                end if
+            end do
+            if (.not. allocated(dt_shape_pid)) then
+                allocate (dt_shape_pid(16), dt_shape_node(16), dt_shape_name(16))
+            else if (ndt_shape == size(dt_shape_pid)) then
+                allocate (ipid(2*ndt_shape), inode(2*ndt_shape), inm(2*ndt_shape))
+                ipid(1:ndt_shape) = dt_shape_pid
+                inode(1:ndt_shape) = dt_shape_node
+                inm(1:ndt_shape) = dt_shape_name
+                call move_alloc(ipid, dt_shape_pid)
+                call move_alloc(inode, dt_shape_node)
+                call move_alloc(inm, dt_shape_name)
+            end if
+            ndt_shape = ndt_shape + 1
+            dt_shape_pid(ndt_shape) = pid
+            dt_shape_node(ndt_shape) = shp
+            dt_shape_name(ndt_shape)%s = nm
+        end subroutine dt_explicit_shape
 
         ! PROCEDURE(iface) declarations of dummies.
         subroutine procedure_dummies(d)
@@ -2499,6 +2546,13 @@ contains
         ! The rank of an array result of the type, whose leaves are arrays.
         integer, intent(in), optional :: extra
         if (present(extra)) then
+            if (extra > 0 .and. lf%alloc .and. lf%ptr_dt == 0 .and. .not. lf%ragged) then
+                ! An ALLOCATABLE component of each element: box numbers.
+                st = new_array(full, extra)
+                call set_array_type(st, TY_I8)
+                prog%arrays(st)%is_allocatable = .true.
+                return
+            end if
             if (extra > 0) then
                 st = new_array(full, lf%rank + extra)
                 call set_array_type(st, lf%ty)

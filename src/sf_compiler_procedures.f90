@@ -112,6 +112,11 @@ contains
         do i = 1, procs(pid)%nd
             if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
         end do
+        ! Explicit-shape dummy arrays of derived type, received as assumed-shape
+        ! ones: the actual's extents must be the declared ones.
+        do i = 1, ndt_shape
+            if (dt_shape_pid(i) == pid) call check_dt_shape(pid, dt_shape_name(i)%s, dt_shape_node(i))
+        end do
         ! Assumed-rank dummies: only where their rank does not matter.
         if (procs(pid)%nd > 0) then
             if (any(procs(pid)%dassumed_rank(1:procs(pid)%nd))) call check_assumed_rank_uses(procs(pid)%node)
@@ -356,6 +361,87 @@ contains
 
     end subroutine compile_function
 
+    ! On entry: an error unless explicit-shape dummy nm of derived type of
+    ! procedure pid (if present) has the extents of its declared shape shp,
+    ! measured on its first leaf (in which the structures' dimensions come
+    ! after the component's own).
+    recursive subroutine check_dt_shape(pid, nm, shp)
+        integer, value :: pid
+        character(*), intent(in) :: nm
+        integer, value :: shp
+        integer :: d, sp, ext, sz, cond, x, jp, jf, pc, id, j, dt, off
+        type(val_t) :: c
+        character(:), allocatable :: leaf
+        dt = 0
+        do j = 1, procs(pid)%ono
+            if (procs(pid)%oname(j)%s == nm) dt = procs(pid)%odt(j)
+        end do
+        if (dt == 0) return
+        if (dtypes(dt)%nleaf == 0) return
+        leaf = nm//'%'//dtypes(dt)%leaves(1)%path
+        off = dtypes(dt)%leaves(1)%rank
+        ! (An ALLOCATABLE array component: box numbers, of the structures' shape.)
+        if (dtypes(dt)%leaves(1)%alloc .and. dtypes(dt)%leaves(1)%ptr_dt == 0) off = 0
+        id = lookup(leaf)
+        if (id == 0) return
+        jp = 0
+        if (id > 0) then
+            if (syms(id)%pres /= 0) jp = emit(OP_JMPF, 0, syms(id)%pres, 0, 0, 0, at_line, at_col)
+        end if
+        do d = 1, nkids(shp)
+            sp = kid(shp, d)
+            call locate(sp)
+            if (nodes(sp)%kind == N_RANGE) then
+                ! hi - lo + 1
+                x = binary(OP_SUB, nodes(sp)%b, nodes(sp)%a)
+                ext = binary(OP_ADD, x, int_lit(1))
+            else
+                ext = sp
+            end if
+            ! max(ext, 0) /= size(nm, d)
+            x = new_node(N_CALL, nodes(sp)%line, nodes(sp)%col)
+            nodes(x)%name = 'max'
+            call add_kid(x, ext)
+            sz = int_lit(0)
+            call add_kid(x, sz)
+            ext = x
+            sz = new_node(N_CALL, nodes(sp)%line, nodes(sp)%col)
+            nodes(sz)%name = 'size'
+            x = new_node(N_NAME, nodes(sp)%line, nodes(sp)%col)
+            nodes(x)%name = leaf
+            call add_kid(sz, x)
+            x = int_lit(off + d)
+            call add_kid(sz, x)
+            cond = binary(OP_NE, sz, ext)
+            c = gen_condition(cond)
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='the actual argument of "'//nm// &
+                      '" does not have its declared shape (sequence association of arrays of derived type is '// &
+                      'not supported yet)'), 0, 0, 0, at_line, at_col)
+            call patch_target(jf, prog%nc + 1)
+        end do
+        if (jp /= 0) call patch_target(jp, prog%nc + 1)
+    contains
+        ! a op b (b = 0: 1, for a missing lower bound)
+        integer function binary(op, a, b) result(e)
+            integer, value :: op, a, b
+            integer :: bb
+            bb = b
+            if (bb == 0) bb = int_lit(1)
+            e = new_node(N_BINARY, nodes(shp)%line, nodes(shp)%col)
+            nodes(e)%op = op
+            nodes(e)%a = a
+            nodes(e)%b = bb
+        end function binary
+
+        integer function int_lit(v) result(e)
+            integer, value :: v
+            e = new_node(N_INT, nodes(shp)%line, nodes(shp)%col)
+            nodes(e)%name = int_str(int(v, i8))
+            nodes(e)%ival = v
+        end function int_lit
+    end subroutine check_dt_shape
+
     module recursive subroutine emit_rebound(arr, shape)
         integer, value :: arr, shape
         integer :: dm, spec, pc, star
@@ -406,6 +492,20 @@ contains
             syms(id)%is_alloc = .true.
             do m = 1, dtypes(dt)%nleaf
                 lf = dtypes(dt)%leaves(m)
+                if (lf%alloc .and. lf%ptr_dt == 0 .and. .not. lf%ragged) then
+                    ! An ALLOCATABLE component: box numbers, one per element.
+                    id = add_symbol(procs(pid)%rname//'%'//lf%path, TY_I8, 0, .false.)
+                    syms(id)%rank = procs(pid)%rrank
+                    syms(id)%arr = procs(pid)%rl_store(m)
+                    syms(id)%is_alloc = .true.
+                    syms(id)%ragged = .true.
+                    syms(id)%box_rank = lf%rank
+                    syms(id)%box_ty = lf%ty
+                    syms(id)%box_clen = lf%clen
+                    syms(id)%box_scalar = lf%alloc_scalar
+                    pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
+                    cycle
+                end if
                 if (lf%alloc_scalar) call error('arrays of a derived type with ALLOCATABLE scalar components are not supported yet')
                 id = add_symbol(procs(pid)%rname//'%'//lf%path, lf%ty, 0, .false.)
                 syms(id)%rank = lf%rank + procs(pid)%rrank

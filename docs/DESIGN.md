@@ -349,7 +349,13 @@ makes the actual undefined. A whole array is shared, and after the call the
 actual takes back the dummy's record of which elements are defined
 (`OP_UNBIND`). An array section is copied into a temporary with its defined
 flags and copied back afterwards. An INTENT(OUT) dummy is made undefined on
-entry. A scalar variable passed to an INTENT(IN) dummy is copied in with
+entry. An explicit-shape dummy array of derived type is received as an
+assumed-shape one (with its constant lower bounds), and on entry the
+actual's extents are checked against the declared ones; an automatic
+array of derived type is ALLOCATABLE, allocated on entry. An array
+result of a type with ALLOCATABLE components keeps, as an array of that
+type does, the box numbers of each element's arrays. A scalar variable
+passed to an INTENT(IN) dummy is copied in with
 whether it is defined (`OP_MOVX`), so an undefined value is an error only
 where the procedure uses it.
 

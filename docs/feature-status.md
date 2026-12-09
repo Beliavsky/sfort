@@ -119,7 +119,7 @@ revisions; **N/A** is compiler behavior rather than language.
 
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
-| Explicit-shape arrays, ranks 1–15 | Mixed | ✅ |  | arrays_basic, arrays_rank3 |
+| Explicit-shape arrays, ranks 1–15 | Mixed | ✅ | Dummy arrays of derived type too, with constant lower bounds, when the actual argument has the declared shape (an error otherwise: sequence association of arrays of derived type is not supported yet) | arrays_basic, arrays_rank3, derived_explicit_shape_dummy, derived_explicit_shape_mismatch |
 | RANK clause, `real, rank(2), allocatable :: a` | F2023 | ✅ | For ALLOCATABLE, POINTER and assumed-shape arrays; the rank a literal or a named constant (with a literal value) of the unit or a host; RANK(0) a scalar | rank_clause, rank_clause_dimension, rank_clause_unknown, rank_clause_too_big |
 | Array bounds as arrays, `a(lo:hi)` with rank-1 `lo` and `hi` | F2023 | 🟡 | In declarations, when the bound arrays' sizes are known at compile time (constructors, explicit-shape arrays), and in ALLOCATE; not from dummy arrays in a declaration, and not in pointer bounds remapping. `--compile` cannot write them yet | array_bounds_f2023, array_bounds_dummy, array_bounds_allocate_rank |
 | Multiple subscripts, `a(@v)` and `a(@lo:hi)` | F2023 | ✅ | With other subscripts, as values and variables, from variables, constructors and other expressions (evaluated for each subscript); several `@` need sizes known at compile time. Checked with rfortran; `--compile` writes those of variables and constructors | multiple_subscripts, multiple_subscripts_expr, multiple_subscript_count, multiple_subscript_scalar, multiple_subscript_alone, multiple_subscript_unknown_sizes, multiple_subscript_rank |
@@ -129,7 +129,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Assumed-size dummies `x(*)` | F77 or earlier | ✅ | A dummy that needs more elements than the actual has is a run-time error | feature_assumed_size |
 | Array element actuals for array dummies (sequence association) | F77 or earlier | ✅ |  | external_procedures, f77_style, feature_assumed_size |
 | TRANSFER | F90 | 🟡 | INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER sources and molds of every kind sfort has, scalar and array, with SIZE; the bytes are those of compiled code (gfortran's layout). Not derived types | transfer, transfer_negative_size, unsupported_transfer_derived |
-| Automatic arrays `w(n)` | F90 | ✅ |  | functions_more |
+| Automatic arrays `w(n)` | F90 | ✅ | Of derived type too | functions_more, derived_explicit_shape_dummy |
 | Array constructors and implied-DO | F90 | ✅ |  | arrays_constructors |
 | Typed and empty constructors | F2003 | ✅ |  | arrays_constructors |
 | Sections with constant bounds | F90 | ✅ |  | arrays_basic |
@@ -183,7 +183,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Scalar components and default initialization | Mixed | ✅ |  | derived_types |
 | Structure constructors, including keyword components | Mixed | ✅ |  | struct_constructors |
 | Derived array constructors with scalar and array-valued items | Mixed | 🟡 | In assignments to rank-1 arrays (with a type-spec too, `[t ::]` and `[t :: t(1), ...]`, and appending, `x = [x, t(k)]`), as procedure arguments, in output, and as arguments of SIZE, SHAPE, LBOUND and UBOUND; not elsewhere in expressions | feature_derived_ctor_arr, derived_array_constructor_arg, derived_typed_constructor, derived_constructor_inquiry, constructor_implied_do_variable, component_two_ranked_parts |
-| Array, ALLOCATABLE and POINTER components | Mixed | ✅ |  | allocatable_components, pointers |
+| Array, ALLOCATABLE and POINTER components | Mixed | ✅ | Array function results of a type with ALLOCATABLE components of intrinsic type too (explicit-shape or ALLOCATABLE; not with POINTER components or ALLOCATABLE components of derived type) | allocatable_components, pointers, array_result_allocatable_components |
 | Recursive derived types (linked lists, trees) | Mixed | ✅ |  | linked_structures, final_recursive |
 | Nested derived-type components | F90 | ✅ |  | derived_types |
 | Components that are arrays of a derived type, fixed or ALLOCATABLE | Mixed | ✅ | Also in arrays of structures, each element with its own array, two levels deep; not sections such as a(2:3)%x | derived_types, feature_comp_array_of_type, alloc_comp_derived, alloc_comp_ragged, alloc_comp_ragged_copy, alloc_comp_module, ragged_section, ragged_three_levels, intent_out_array_struct_components, array_constructor_struct_alloc_components |

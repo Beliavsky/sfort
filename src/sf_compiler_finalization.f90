@@ -1900,16 +1900,49 @@ contains
     end subroutine declare_dt
 
     ! A variable of type dt: its symbol and one hidden variable per leaf.
-    module subroutine declare_dt_var(name, dt, shape, is_alloc)
+    module recursive subroutine declare_dt_var(name, dt, shape, is_alloc)
         character(*), intent(in) :: name
         integer, value :: dt, shape
         logical, intent(in) :: is_alloc
-        integer :: r, ndef, id, m
+        integer :: r, ndef, id, m, d, sp, shp2, rng, al, ref
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK)
+        logical :: automatic
         r = 0
         lo = 1
         ext = 0
         ndef = 0
+        if (shape /= 0 .and. .not. is_alloc .and. .not. static_decl) then
+            ! An automatic array (bounds given by expressions that are not
+            ! constant, such as size(x) of a dummy x): ALLOCATABLE, allocated
+            ! here, on entry.
+            automatic = .false.
+            do d = 1, nkids(shape)
+                sp = kid(shape, d)
+                if (nodes(sp)%kind == N_RANGE) then
+                    if (nodes(sp)%a /= 0) automatic = automatic .or. .not. is_const_scalar(nodes(sp)%a)
+                    if (nodes(sp)%b /= 0) automatic = automatic .or. .not. is_const_scalar(nodes(sp)%b)
+                else
+                    automatic = automatic .or. .not. is_const_scalar(sp)
+                end if
+            end do
+            if (automatic) then
+                shp2 = new_node(N_SHAPE, nodes(shape)%line, nodes(shape)%col)
+                do d = 1, nkids(shape)
+                    rng = new_node(N_RANGE, nodes(shape)%line, nodes(shape)%col)
+                    call add_kid(shp2, rng)
+                end do
+                call declare_dt_var(name, dt, shp2, .true.)
+                al = new_node(N_ALLOCATE, nodes(shape)%line, nodes(shape)%col)
+                ref = new_node(N_CALL, nodes(shape)%line, nodes(shape)%col)
+                nodes(ref)%name = name
+                do d = 1, nkids(shape)
+                    call add_kid(ref, kid(shape, d))
+                end do
+                call add_kid(al, ref)
+                call gen_allocate(al)
+                return
+            end if
+        end if
         if (shape /= 0) then
             r = nkids(shape)
             call constant_shape(shape, name, lo, ext, ndef)

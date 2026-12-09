@@ -55,6 +55,15 @@ Results go to OUT.jsonl (a line per manifest, written as each finishes) and
 OUT.txt (a summary by outcome, with details). --resume OUT.jsonl skips the
 manifests done in an earlier run and adds to that file.
 
+Each result has a digest of what was compared: the manifest, its sources,
+the data files copied for it, and the options that change what a pass
+means (--gfortran-flags, --no-fixed-seed, --no-mask-unstable).
+--skip-passed FILE.jsonl (which may be given more than once) skips the
+manifests that passed in those results with the same digest, so a
+program changed since is run again. sfort itself is not in the digest: a
+program that passed may fail with a newer sfort, which a run without
+--skip-passed shows.
+
 Usage:
   python tools/compare_manifests.py c:\\fortran\\2015
   python tools/compare_manifests.py c:\\fortran\\2015 -k abc --jobs 4
@@ -390,6 +399,23 @@ def first_error(err):
     return lines[0].strip()[:300] if lines else ""
 
 
+def manifest_digest(manifest, sources, args):
+    """A digest of what is compared for manifest: its text, its sources and
+    data files (names and contents), and the options that change the
+    comparison."""
+    h = hashlib.sha1()
+    opts = "%s|%s|%s" % (args.gfortran_flags, args.fixed_seed, args.mask_unstable)
+    h.update(opts.encode())
+    names = [manifest] + sources + [os.path.join(args.dir, n) for n in data_files(sources, args.dir, args.max_copy_mb)[0]]
+    for p in names:
+        h.update(os.path.basename(p).lower().encode() + b"\0")
+        try:
+            h.update(digest(p).encode())
+        except OSError:
+            h.update(b"missing")
+    return h.hexdigest()[:16]
+
+
 def compare(manifest, args, env, work_root):
     name = os.path.basename(manifest)
     r = {"manifest": name}
@@ -398,6 +424,7 @@ def compare(manifest, args, env, work_root):
         r["outcome"] = "skipped"
         return r
     r["files"] = len(sources)
+    r["digest"] = manifest_digest(manifest, sources, args)
     work = tempfile.mkdtemp(prefix=os.path.splitext(name)[0] + "_", dir=work_root)
     gdir, sdir = os.path.join(work, "g"), os.path.join(work, "s")
     os.makedirs(gdir)
@@ -612,6 +639,9 @@ def summary(results, args, started, ended, stopped=""):
              "started %s, ended %s" % (started, ended),
              "order: %s" % args.order + (" (--seed %d)" % args.seed if args.order == "random" else "") +
              (", first %d" % args.limit if args.limit else "")]
+    if args.skip_passed:
+        lines.append("skipped %d manifests that passed before, unchanged (--skip-passed %s)" %
+                     (args.nskipped_passed, " ".join(args.skip_passed)))
     if args.fixed_seed:
         fixed = [r for r in results if r.get("seeds fixed")]
         unfixed = [r for r in results if r.get("seeds not fixed")]
@@ -650,7 +680,7 @@ def summary(results, args, started, ended, stopped=""):
             continue
         lines += ["", "== %s" % k]
         for r in sorted(by[k], key=lambda r: r["manifest"]):
-            extra = {x: y for x, y in r.items() if x not in ("manifest", "outcome")}
+            extra = {x: y for x, y in r.items() if x not in ("manifest", "outcome", "digest")}
             lines.append("  %s  %s" % (r["manifest"], json.dumps(extra)))
     return "\n".join(lines) + "\n"
 
@@ -682,6 +712,9 @@ def main():
     ap.add_argument("--no-mask-unstable", dest="mask_unstable", action="store_false",
                     help="report programs whose gfortran runs differ in some lines as nondeterministic, without "
                          "comparing the other lines")
+    ap.add_argument("--skip-passed", action="append", default=[], metavar="FILE.jsonl",
+                    help="skip the manifests that passed in these earlier results and have not changed since "
+                         "(may be given more than once)")
     ap.add_argument("--keep", action="store_true", help="keep the scratch directories of programs that do not pass")
     args = ap.parse_args()
     args.dir = os.path.abspath(args.dir)
@@ -704,6 +737,27 @@ def main():
         done = {r["manifest"] for r in results}
         manifests = [m for m in manifests if os.path.basename(m) not in done]
         prefix = jsonl[:-6] if jsonl.endswith(".jsonl") else jsonl
+    args.nskipped_passed = 0
+    if args.skip_passed:
+        passed = {}
+        for f in args.skip_passed:
+            with open(f, encoding="utf-8") as fh:
+                for l in fh:
+                    if not l.strip():
+                        continue
+                    r = json.loads(l)
+                    if r.get("outcome") in ("pass", "pass (stable lines)") and r.get("digest"):
+                        passed.setdefault(r["manifest"], set()).add(r["digest"])
+        keep = []
+        for m in manifests:
+            ds = passed.get(os.path.basename(m))
+            if ds:
+                srcs = sources_of(m, args.dir)
+                if srcs is not None and manifest_digest(m, srcs, args) in ds:
+                    args.nskipped_passed += 1
+                    continue
+            keep.append(m)
+        manifests = keep
     if args.limit:
         manifests = manifests[:args.limit]
     if not args.resume:

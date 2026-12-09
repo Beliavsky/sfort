@@ -570,6 +570,12 @@ module sf_compiler
     integer :: nfinals_total = 0, nfinloc = 0, npend_fin = 0, fin_blocks = 0, fin_depth = 0
     type(name_t), allocatable :: finloc(:), pend_fin(:)
     integer, allocatable :: pend_fin_dt(:)
+    ! Explicit-shape dummy arrays of derived type, which are passed as
+    ! assumed-shape ones: the procedure, the declared shape (node) and the
+    ! dummy's name, whose extents are checked on entry.
+    integer :: ndt_shape = 0
+    integer, allocatable :: dt_shape_pid(:), dt_shape_node(:)
+    type(name_t), allocatable :: dt_shape_name(:)
     logical :: user_assign = .false., assign_user = .false.
 
     ! While set, scalar pointers are not rewritten to their element (in
@@ -1864,7 +1870,7 @@ module sf_compiler
             integer, value :: s
         end subroutine declare_dt
 
-        module subroutine declare_dt_var(name, dt, shape, is_alloc)
+        module recursive subroutine declare_dt_var(name, dt, shape, is_alloc)
             character(*), intent(in) :: name
             integer, value :: dt, shape
             logical, intent(in) :: is_alloc

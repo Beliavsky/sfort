@@ -998,6 +998,13 @@ contains
             if (rank_of(arg) > 0 .and. first == 0) first = arg
         end do
         name = hidden_struct(procs(pid)%rdt, 1)
+        ! (Freed first: a statement in a loop allocates it again.)
+        do i = 1, dtypes(procs(pid)%rdt)%nleaf
+            a = lookup(name//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
+            if (a > 0) then
+                if (syms(a)%arr > 0) el = emit(OP_AFREE, 0, syms(a)%arr, 0, 0, 0, at_line, at_col)
+            end if
+        end do
         ! ALLOCATE (h(size(x)))
         al = new_node(N_ALLOCATE, nodes(n)%line, nodes(n)%col)
         e = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
