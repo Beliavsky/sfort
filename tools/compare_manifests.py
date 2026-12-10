@@ -448,6 +448,8 @@ def manifest_digest(manifest, sources, args):
     comparison."""
     h = hashlib.sha1()
     opts = "%s|%s|%s" % (args.gfortran_flags, args.fixed_seed, args.mask_unstable)
+    if args.sfort_flags:
+        opts += "|" + args.sfort_flags
     h.update(opts.encode())
     names = [manifest] + sources + [os.path.join(args.dir, n) for n in data_files(sources, args.dir, args.max_copy_mb)[0]]
     for p in names:
@@ -523,7 +525,8 @@ def compare(manifest, args, env, work_root):
             g_files = written(gdir, before_g)
         # sfort
         before_s = snapshot(sdir)
-        s_rc, s_out, s_err, secs = run([args.sfort, "@" + sfort_list], sdir, args.sfort_timeout, env)
+        s_rc, s_out, s_err, secs = run([args.sfort] + args.sfort_flags.split() + ["@" + sfort_list], sdir,
+                                       args.sfort_timeout, env)
         s_out = normalized(s_out, sdir, build + [sfort_list, manifest])
         s_err = originals(s_err, build, sources)
         r["sfort s"] = round(secs, 2)
@@ -686,7 +689,7 @@ def summary(results, args, started, ended, stopped=""):
     for r in results:
         by.setdefault(r["outcome"], []).append(r)
     lines = ["sfort compared with gfortran on manifests in %s" % args.dir,
-             "sfort: %s" % args.sfort,
+             "sfort: %s %s" % (args.sfort, args.sfort_flags),
              "gfortran: %s %s" % (args.gfortran, args.gfortran_flags),
              "started %s, ended %s" % (started, ended),
              "order: %s" % args.order + (" (--seed %d)" % args.seed if args.order == "random" else "") +
@@ -752,6 +755,7 @@ def main():
     ap.add_argument("--sfort-timeout", type=float, default=300, help="seconds for sfort (default 300)")
     ap.add_argument("--compile-timeout", type=float, default=300, help="seconds for a gfortran build (default 300)")
     ap.add_argument("--sfort", default=None, help="sfort executable (default: newest under build/)")
+    ap.add_argument("--sfort-flags", default="", help='options for sfort, e.g. "-fwrapv"')
     ap.add_argument("--gfortran", default="gfortran")
     ap.add_argument("--gfortran-flags", default="", help='options for gfortran, e.g. "-O2"')
     ap.add_argument("--max-copy-mb", type=float, default=200, help="data copied per run, at most (default 200 MB)")

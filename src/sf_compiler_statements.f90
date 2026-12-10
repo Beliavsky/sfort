@@ -170,8 +170,8 @@ contains
                                                nodes(e)%line, nodes(e)%col)
                 cycle
             end if
-            if (external_type_decl(s, e, ty)) cycle
             if (intrinsic_type_decl(s, e)) cycle
+            if (external_type_decl(s, e, ty)) cycle
             if (iand(int(nodes(s)%ival), DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                 call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
             if (iand(int(nodes(s)%ival), DECL_OPTIONAL) /= 0) &

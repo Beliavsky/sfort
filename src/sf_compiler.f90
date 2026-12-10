@@ -28,14 +28,14 @@
 ! may call each other in any order; recursion is reported at compile time.
 module sf_compiler
     use sf_base
-    use sf_std, only: std_level, std_require, std_intrinsic, std_extension, std_deleted, std_obsolescent, std_format
+    use sf_std, only: std_level, intrinsic_year, std_require, std_intrinsic, std_extension, std_deleted, std_obsolescent, std_format
     use sf_ast
     use sf_bytecode
     use sf_vm, only: vm_run, ib, rb, lb, cb, zb, arrs
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, native_probe, &
+    public :: compile_program, implicit_typing, complex_as_real, repl_skip_line, repl_storage, add_native_module, native_probe, &
               native_external, name_t, probe_name, probe_decl
 
     ! The REPL's LET and CONST (its step mode "type"): the associate name
@@ -47,6 +47,13 @@ module sf_compiler
     ! Implicit typing is off unless --implicit-typing is given: every scope
     ! starts as if it said IMPLICIT NONE.
     logical :: implicit_typing = .false.
+    ! --complex-as-real: a COMPLEX array passed to a REAL dummy array of its
+    ! kind (explicit-shape or assumed-size) as twice as many REALs, real
+    ! and imaginary parts in turn, and a REAL one to a COMPLEX dummy as half
+    ! as many COMPLEX values, as old programs pass them (Numerical Recipes'
+    ! realft, four1, fourn): converted into a temporary, and back after the
+    ! call.
+    logical :: complex_as_real = .false.
 
     ! --native-probe (the REPL's background builds): whether the program's
     ! native modules can stand in for interpreted code with nothing lost; a
@@ -130,6 +137,9 @@ module sf_compiler
         integer :: const_size = -1
         ! An array declared with a shape (an N_SHAPE): it, for COMMON.
         integer :: decl_shape = 0
+        ! A name typed in its unit that stays an intrinsic function, hiding
+        ! an external procedure of that name: lookup does not find it.
+        logical :: intrinsic_name = .false.
         ! A CHARACTER scalar of deferred length (len=:), which takes the length
         ! of each value assigned; otherwise values are padded or truncated.
         logical :: cdeferred = .false.
@@ -543,6 +553,8 @@ module sf_compiler
     integer :: repl_skip_line = 0, main_scope = 0
     ! (The node of the main program being compiled.)
     integer :: main_node = 0
+    ! (The root of the program's tree: its units.)
+    integer :: root_node = 0
 
     ! Native modules (see sf_native): the name of each, the source text of
     ! its library around the wrappers (the modules before it and its own text;
@@ -2575,6 +2587,19 @@ module sf_compiler
             integer, value :: fn
             character(*), intent(in) :: dn
         end function changes_dummy
+
+        module integer function complex_real_actual(k, pid, j) result(aid)
+            integer, value :: k, pid, j
+        end function complex_real_actual
+
+        module integer function complex_real_temp(k, aid, pid, j, back) result(t)
+            integer, value :: k, aid, pid, j
+            logical, intent(in) :: back
+        end function complex_real_temp
+
+        module logical function has_body(f) result(yes)
+            integer, value :: f
+        end function has_body
 
         module logical function dummy_unchanged(pid, i) result(yes)
             integer, value :: pid, i

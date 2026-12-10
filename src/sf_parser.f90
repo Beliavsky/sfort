@@ -31,6 +31,8 @@ module sf_parser
 
     ! Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
+    ! (The BLOCK DATA units seen, for the names of their subroutines.)
+    integer :: nblock_data = 0
     ! Inside SELECT RANK, where RANK (n) and RANK DEFAULT begin blocks.
     integer :: rank_depth = 0
 
@@ -74,6 +76,12 @@ contains
                 call add_kid(root, u)
                 cycle
             end if
+            if ((is_word(0, 'block') .and. is_word(1, 'data')) .or. is_word(0, 'blockdata')) then
+                ! BLOCK DATA: initial values of COMMON blocks.
+                u = parse_block_data()
+                call add_kid(root, u)
+                cycle
+            end if
             if (have_program) then
                 if (is_word(0, 'module')) call error_here('modules must come before the main program')
                 call error_here('only one main program is supported; text follows END PROGRAM')
@@ -81,7 +89,6 @@ contains
             if (is_word(0, 'module') .and. tk(1) == T_NAME .and. .not. is_word(1, 'procedure')) then
                 u = parse_module()
             else
-                if (is_word(0, 'block') .and. is_word(1, 'data')) call error_here('BLOCK DATA is not supported')
                 u = parse_program()
                 have_program = .true.
             end if
@@ -1542,6 +1549,69 @@ contains
         call add_kid(host, c)
     end subroutine parse_internals
 
+    ! BLOCK DATA [name], specification statements, END [BLOCK DATA [name]]:
+    ! an external subroutine that is never called (named "block data" and
+    ! a number), whose DATA statements give COMMON objects their initial
+    ! values.
+    integer function parse_block_data() result(f)
+        integer :: line, col, args, stop_at, q
+        character(:), allocatable :: bname
+        character(len=12) :: num
+        line = cur_line()
+        col = cur_col()
+        if (is_word(0, 'blockdata')) then
+            p = p + 1
+        else
+            p = p + 2
+        end if
+        bname = ''
+        if (tk(0) == T_NAME) then
+            bname = tx(0)
+            p = p + 1
+        end if
+        call expect_eos()
+        f = new_node(N_FUNCTION, line, col)
+        nodes(f)%op = 1
+        nblock_data = nblock_data + 1
+        write (num, '(i0)') nblock_data
+        nodes(f)%name = 'block data '//trim(num)
+        args = new_node(N_ARGLIST, line, col)
+        nodes(f)%a = args
+        call parse_block(f, stop_at)
+        call normalize_spec(f, args)
+        if (stop_at /= S_END .and. stop_at /= S_END_BLOCK) call error_here('expected END BLOCK DATA')
+        do q = 1, nkids(f)
+            select case (nodes(kid(f, q))%kind)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_EQUIV, N_COMMON)
+            case default
+                call die(nodes(kid(f, q))%line, nodes(kid(f, q))%col, &
+                         'BLOCK DATA can only have specification statements', EXIT_SOURCE_ERROR)
+            end select
+        end do
+        nodes(f)%end_line = cur_line()
+        ! END, END BLOCK DATA, END BLOCKDATA, ENDBLOCK DATA, ENDBLOCKDATA.
+        if (is_word(0, 'endblockdata')) then
+            p = p + 1
+        else if (is_word(0, 'endblock')) then
+            p = p + 1
+            if (is_word(0, 'data')) p = p + 1
+        else
+            p = p + 1
+            if (is_word(0, 'blockdata')) then
+                p = p + 1
+            else if (is_word(0, 'block')) then
+                p = p + 1
+                if (.not. is_word(0, 'data')) call error_here('expected END BLOCK DATA')
+                p = p + 1
+            end if
+        end if
+        if (tk(0) == T_NAME) then
+            if (tx(0) /= bname) call error_here('END BLOCK DATA name "'//tx(0)//'" does not match "'//bname//'"')
+            p = p + 1
+        end if
+        call expect_eos()
+    end function parse_block_data
+
     integer function block_end()
         block_end = S_NONE
         if (tk(0) /= T_NAME .or. is_op(1, '=')) return
@@ -1569,7 +1639,7 @@ contains
                 block_end = S_END_WHERE
             else if (is_word(1, 'interface')) then
                 block_end = S_END_INTERFACE
-            else if (is_word(1, 'block')) then
+            else if (is_word(1, 'block') .or. is_word(1, 'blockdata')) then
                 block_end = S_END_BLOCK
             else if (is_word(1, 'critical')) then
                 block_end = S_END_CRITICAL
@@ -1591,7 +1661,7 @@ contains
         case ('endtype'); block_end = S_END_TYPE
         case ('endwhere'); block_end = S_END_WHERE
         case ('endinterface'); block_end = S_END_INTERFACE
-        case ('endblock'); block_end = S_END_BLOCK
+        case ('endblock', 'endblockdata'); block_end = S_END_BLOCK
         case ('endcritical'); block_end = S_END_CRITICAL
         case ('endassociate'); block_end = S_END_ASSOCIATE
         case ('endforall'); block_end = S_END_FORALL

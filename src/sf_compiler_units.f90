@@ -18,6 +18,7 @@ contains
         allocate (procs(16), mods(8), edges(4, 64))
         nscopes = 0
         call mark_recursive_cycles(root)
+        root_node = root
         start = emit(OP_JMP, 0, 0, 0, 0, 0, 1, 1)
         ! External procedures are in a scope that encloses all program units.
         ext_scope = push_scope(0)
@@ -219,6 +220,7 @@ contains
                 seen_decl = .true.
                 call compile_enum_type(s)
             case (N_DATA)
+                if (in_spec .and. npend_common > 0) call apply_commons()
                 call gen_data(s)
             case (N_EQUIV)
                 call gen_equivalence(s)
@@ -1464,7 +1466,8 @@ contains
                 ! An argument of a function reference, which may change it,
                 ! as ran1(idum) does (or a subscript, taken as one), but not
                 ! of an elemental intrinsic.
-                if (nodes(n)%name /= dn .and. .not. is_elemental(nodes(n)%name)) then
+                if (nodes(n)%name /= dn .and. (.not. is_elemental(nodes(n)%name) .or. &
+                                               external_named(nodes(n)%name))) then
                     do q = 1, nkids(n)
                         if (nodes(kid(n, q))%kind == N_NAME .or. nodes(kid(n, q))%kind == N_KWARG) then
                             if (base_is(kid(n, q))) found = .true.
@@ -1489,6 +1492,19 @@ contains
             end do
         end function walk
 
+        ! Whether the program has an external function named nm.
+        logical function external_named(nm) result(has)
+            character(*), intent(in) :: nm
+            integer :: q
+            has = .false.
+            if (root_node <= 0) return
+            do q = 1, nkids(root_node)
+                if (nodes(kid(root_node, q))%kind == N_FUNCTION) then
+                    if (nodes(kid(root_node, q))%name == nm) has = .true.
+                end if
+            end do
+        end function external_named
+
         recursive logical function base_is(x) result(same)
             integer, value :: x
             same = .false.
@@ -1507,6 +1523,23 @@ contains
     ! Whether dummy i (without INTENT) of procedure pid is never changed by
     ! its body, so that it is passed in only: known when the procedure has a
     ! body (not an interface's), its executable statements.
+    ! Whether procedure node f has executable statements (a body), not
+    ! only a specification part, as an interface body has.
+    module logical function has_body(f) result(yes)
+        integer, value :: f
+        integer :: q
+        yes = .false.
+        do q = 1, nkids(f)
+            select case (nodes(kid(f, q))%kind)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, &
+                  N_EQUIV, N_COMMON, N_NAMELIST, N_CONTAINS)
+            case default
+                yes = .true.
+                return
+            end select
+        end do
+    end function has_body
+
     module logical function dummy_unchanged(pid, i) result(yes)
         integer, value :: pid, i
         integer :: f, q, at
@@ -1817,9 +1850,14 @@ contains
                     ! function (not a pure one) may change it: then, as a
                     ! subroutine's, it is passed in and back out when the actual
                     ! argument is a variable.
+                    ! (An interface, with no body to tell, keeps it: the
+                    ! procedure it describes may change it, as ran1(idum).)
                     if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) then
-                        if (procs(pid)%pure .or. procs(pid)%elemental .or. .not. changes_dummy(f, nm)) &
+                        if (procs(pid)%pure .or. procs(pid)%elemental) then
                             procs(pid)%dintent(j) = INTENT_IN
+                        else if (has_body(f)) then
+                            if (.not. changes_dummy(f, nm)) procs(pid)%dintent(j) = INTENT_IN
+                        end if
                     end if
                     if (iand(attrs, DECL_OPTIONAL) /= 0) then
                         procs(pid)%dopt(j) = .true.

@@ -5,6 +5,7 @@ module sf_ast
     implicit none
     private
     public :: node_t, nodes, new_node, add_kid, nkids, kid
+    public :: zarg_t, zargs, nzargs, add_zarg, find_zarg
 
     ! Expression node kinds
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
@@ -251,7 +252,46 @@ module sf_ast
     type(node_t), allocatable :: nodes(:)
     integer :: count = 0
 
+    ! --complex-as-real: the actual arguments (by line, column and name,
+    ! which a second parse of the source keeps) that the compiler passed as
+    ! arrays of the other type, for the Fortran backend, which converts
+    ! them explicitly. dir = 1 a COMPLEX array as REAL, 2 a REAL array as
+    ! COMPLEX; back when it is converted back after the call.
+    type :: zarg_t
+        integer :: line = 0, col = 0, dir = 0
+        character(:), allocatable :: name
+        logical :: back = .false.
+    end type zarg_t
+    type(zarg_t), allocatable :: zargs(:)
+    integer :: nzargs = 0
+
 contains
+
+    subroutine add_zarg(line, col, name, dir, back)
+        integer, intent(in) :: line, col, dir
+        character(*), intent(in) :: name
+        logical, intent(in) :: back
+        type(zarg_t), allocatable :: tmp(:)
+        if (find_zarg(line, col, name) > 0) return
+        if (.not. allocated(zargs)) allocate (zargs(8))
+        if (nzargs == size(zargs)) then
+            allocate (tmp(2*nzargs))
+            tmp(1:nzargs) = zargs(1:nzargs)
+            call move_alloc(tmp, zargs)
+        end if
+        nzargs = nzargs + 1
+        zargs(nzargs) = zarg_t(line, col, dir, name, back)
+    end subroutine add_zarg
+
+    ! The record of the actual argument at line and col named name, or 0.
+    integer function find_zarg(line, col, name) result(z)
+        integer, intent(in) :: line, col
+        character(*), intent(in) :: name
+        do z = 1, nzargs
+            if (zargs(z)%line == line .and. zargs(z)%col == col .and. zargs(z)%name == name) return
+        end do
+        z = 0
+    end function find_zarg
 
     integer function new_node(kind, line, col) result(id)
         integer, value :: kind, line, col

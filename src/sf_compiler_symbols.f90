@@ -237,9 +237,14 @@ contains
         do while (sc > 0)
             do id = nsyms, 1, -1
                 if (syms(id)%scope == sc) then
-                    if (syms(id)%name == name) return
+                    if (syms(id)%name == name) then
+                        if (.not. syms(id)%intrinsic_name) return
+                        sc = 0
+                        exit
+                    end if
                 end if
             end do
+            if (sc == 0) exit
             sc = scopes(sc)%parent
         end do
         id = 0
@@ -1080,17 +1085,29 @@ contains
 
     ! Whether entity e of declaration s gives the type of an elemental
     ! intrinsic function the unit calls (and does not define), as in
-    ! "LOGICAL btest" in FORTRAN 77 programs: it stays the intrinsic.
+    ! "LOGICAL btest" in FORTRAN 77 programs: it stays the intrinsic, as
+    ! the standard has it, also when the program has an external function
+    ! of that name (as Numerical Recipes' erf): only EXTERNAL makes the name
+    ! that function's. (Unless the intrinsic is of a later standard than
+    ! the one asked for.)
     module logical function intrinsic_type_decl(s, e) result(yes)
         integer, value :: s, e
-        integer :: u
+        integer :: u, id, y
         character(:), allocatable :: name
         yes = .false.
         name = nodes(e)%name
         if (iand(int(nodes(s)%ival), DECL_EXTERNAL + DECL_PARAMETER) /= 0) return
         if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
-        if (lookup(name) /= 0) return
         if (.not. is_elemental(name)) return
+        id = lookup(name)
+        if (id /= 0) then
+            if (syms(id)%scope /= ext_scope .or. syms(id)%proc == 0) return
+            ! (Not over an intrinsic newer than F2018, such as NEXT, which
+            ! programs written before it, and gfortran, take as theirs.)
+            y = intrinsic_year(name)
+            if (y < 0 .or. y > 2018) return
+            if (std_level /= 0 .and. y > std_level) return
+        end if
         u = 0
         if (cur_proc > 0) then
             u = procs(cur_proc)%node
@@ -1101,6 +1118,10 @@ contains
         if (.not. called_in(u, name, .false.)) return
         if (changes_dummy(u, name)) return
         yes = .true.
+        if (id /= 0) then
+            id = add_symbol(name, TY_NONE, 0, .false.)
+            syms(id)%intrinsic_name = .true.
+        end if
     end function intrinsic_type_decl
 
     ! The external procedure of symbol id is declared in the current scope

@@ -244,6 +244,22 @@ one. The type at a position, and an array's shape, must agree. A shape in
 the COMMON statement, `common /b/ x(n)`, is moved to the declaration by
 `normalize_spec`, as for DIMENSION. Storage is shared by object, not by
 byte, so blocks laid out differently in different units are not supported.
+A DATA statement in a specification part applies the pending COMMON
+statements first, so that it initializes the shared storage. BLOCK DATA is
+parsed as an external subroutine (named "block data" and a number, which no
+call can name) of specification statements only, never called: its DATA
+statements set the static initial values of its COMMON objects.
+
+With `--complex-as-real`, a whole COMPLEX array passed to an
+explicit-shape or assumed-size REAL dummy array of its kind (or the
+reverse) is converted by `OP_ZASREAL` into a rank-1 temporary of the
+dummy's type, two REALs for each COMPLEX value, which is bound to the
+dummy; after a call that may change it, the temporary is converted back.
+The compiler records each such argument (`add_zarg`, by line, column and
+name, since the Fortran backend parses the source again), and the backend
+writes the same conversions as standard Fortran: a CALL becomes a BLOCK
+with temporaries copied in and out, and a function's argument, only read,
+becomes a TRANSFER.
 
 Explicit-shape dummies are rebound on entry. A dummy whose bounds use a
 name the body has not declared yet, such as a PARAMETER of its own

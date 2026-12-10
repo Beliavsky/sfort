@@ -66,6 +66,9 @@ module sf_emit_fortran
     logical, allocatable :: val_active(:)
     integer :: nval = 0
     logical :: no_rename = .false.
+    ! (--complex-as-real) While a CALL converting its arguments is written:
+    ! names of converted arrays as written, not converted in place.
+    logical :: zarg_plain = .false.
     ! - An instance of a parameterized derived type (insts, from the typing
     !   pass) becomes a derived type of its own, written where its type is
     !   defined, with the parameters' values in place of their names
@@ -638,6 +641,8 @@ contains
                 end do
                 if (ann(st)%helper) then
                     call emit_call('sfort_tokenize', kws, vals, lb)
+                else if (any_zarg(vals)) then
+                    call emit_zarg_call(nodes(st)%name, kws, vals, lb)
                 else
                     call emit_call(nodes(st)%name, kws, vals, lb)
                 end if
@@ -1356,7 +1361,7 @@ contains
         integer, value :: e
         character(:), allocatable :: s
         character(:), allocatable :: nm, args
-        integer :: p, x
+        integer :: p, x, z
         s = ''
         if (e == 0) return
         select case (nodes(e)%kind)
@@ -1383,6 +1388,18 @@ contains
         case (N_NAME)
             s = renamed(nodes(e)%name)
             if (nodes(e)%name == '$nil') s = '.nil.'
+            ! (--complex-as-real) An array passed to a function as one of
+            ! the other type (only read): its elements' storage as that type.
+            if (.not. zarg_plain .and. nzargs > 0) then
+                z = find_zarg(nodes(e)%line, nodes(e)%col, nodes(e)%name)
+                if (z > 0) then
+                    if (zargs(z)%dir == 1) then
+                        s = 'transfer('//s//', real(0, kind('//s//')), 2*size('//s//'))'
+                    else
+                        s = 'transfer('//s//', cmplx(0, 0, kind('//s//')), size('//s//')/2)'
+                    end if
+                end if
+            end if
         case (N_UNARY)
             if (nodes(e)%ival == 1) then
                 s = '('//expr_text(nodes(e)%a)//')'
@@ -1690,6 +1707,90 @@ contains
 
     ! Before statement st: its conditional expressions of arrays, innermost
     ! first, each into its temporary.
+    ! (--complex-as-real) Whether an actual argument of a call was passed
+    ! as an array of the other type.
+    logical function any_zarg(vals) result(yes)
+        integer, intent(in) :: vals(:)
+        integer :: q
+        yes = .false.
+        do q = 1, size(vals)
+            if (nodes(vals(q))%kind /= N_NAME) cycle
+            if (find_zarg(nodes(vals(q))%line, nodes(vals(q))%col, nodes(vals(q))%name) > 0) yes = .true.
+        end do
+    end function any_zarg
+
+    ! (--complex-as-real) CALL name(args) where COMPLEX arrays are passed
+    ! as REAL ones (or the reverse), as standard Fortran: in a BLOCK, each
+    ! such array copied into a temporary of the dummy's type (real and
+    ! imaginary parts in turn, in array element order), passed, and
+    ! copied back.
+    recursive subroutine emit_zarg_call(name, kws, vals, lb)
+        character(*), intent(in) :: name, lb
+        type(str_t), intent(in) :: kws(:)
+        integer, intent(in) :: vals(:)
+        integer, allocatable :: v2(:)
+        integer :: q, z, n
+        character(:), allocatable :: a, t, w
+        v2 = vals
+        zarg_plain = .true.
+        call put(lb//'block')
+        depth = depth + 1
+        n = 0
+        do q = 1, size(vals)
+            if (nodes(vals(q))%kind /= N_NAME) cycle
+            z = find_zarg(nodes(vals(q))%line, nodes(vals(q))%col, nodes(vals(q))%name)
+            if (z == 0) cycle
+            n = n + 1
+            a = expr_text(vals(q))
+            t = 'sfort_cr'//int_str(int(n, i8))
+            if (zargs(z)%dir == 1) then
+                call put('real(kind('//a//')) :: '//t//'(2*size('//a//'))')
+            else
+                call put('real(kind('//a//')) :: '//t//'r(size('//a//'))')
+                call put('complex(kind('//a//')) :: '//t//'(size('//a//')/2)')
+            end if
+            v2(q) = new_node(N_NAME, nodes(vals(q))%line, nodes(vals(q))%col)
+            nodes(v2(q))%name = t
+        end do
+        n = 0
+        do q = 1, size(vals)
+            if (v2(q) == vals(q)) cycle
+            z = find_zarg(nodes(vals(q))%line, nodes(vals(q))%col, nodes(vals(q))%name)
+            n = n + 1
+            a = expr_text(vals(q))
+            t = 'sfort_cr'//int_str(int(n, i8))
+            if (zargs(z)%dir == 1) then
+                call put(t//'(1::2) = real(pack('//a//', .true.))')
+                call put(t//'(2::2) = aimag(pack('//a//', .true.))')
+            else
+                w = t//'r'
+                call put(w//' = pack('//a//', .true.)')
+                call put(t//' = cmplx('//w//'(1:2*size('//t//'):2), '//w//'(2:2*size('//t//'):2), kind('//a//'))')
+            end if
+        end do
+        call emit_call(name, kws, v2, '')
+        n = 0
+        do q = 1, size(vals)
+            if (v2(q) == vals(q)) cycle
+            z = find_zarg(nodes(vals(q))%line, nodes(vals(q))%col, nodes(vals(q))%name)
+            n = n + 1
+            if (.not. zargs(z)%back) cycle
+            a = expr_text(vals(q))
+            t = 'sfort_cr'//int_str(int(n, i8))
+            if (zargs(z)%dir == 1) then
+                call put(a//' = reshape(cmplx('//t//'(1::2), '//t//'(2::2), kind('//a//')), shape('//a//'))')
+            else
+                w = t//'r'
+                call put(w//'(1:2*size('//t//'):2) = real('//t//')')
+                call put(w//'(2:2*size('//t//'):2) = aimag('//t//')')
+                call put(a//' = reshape('//w//', shape('//a//'))')
+            end if
+        end do
+        depth = depth - 1
+        call put('end block')
+        zarg_plain = .false.
+    end subroutine emit_zarg_call
+
     recursive subroutine emit_hoists(st, lb)
         integer, value :: st
         character(*), intent(in) :: lb

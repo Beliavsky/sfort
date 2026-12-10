@@ -113,10 +113,14 @@ def sfort_options(path):
 
 
 def gfortran_options(path):
-    """The preprocessor and source-form options among a test's SFORT-OPTIONS,
-    which gfortran takes too."""
-    return [o for o in sfort_options(path) if o == "-cpp" or o[:2] in ("-D", "-U", "-I") or
-            o in ("-ffixed-form", "-ffree-form") or o.startswith("-ffixed-line-length-")]
+    """The preprocessor, source-form and -fwrapv options among a test's
+    SFORT-OPTIONS, which gfortran takes too (and for --complex-as-real,
+    -fallow-argument-mismatch)."""
+    opts = sfort_options(path)
+    # (--complex-as-real: gfortran passes the arrays by address anyway.)
+    extra = ["-fallow-argument-mismatch", "-w"] if "--complex-as-real" in opts else []
+    return [o for o in opts if o == "-cpp" or o[:2] in ("-D", "-U", "-I") or
+            o in ("-ffixed-form", "-ffree-form", "-fwrapv") or o.startswith("-ffixed-line-length-")] + extra
 
 
 def program_tests(args, sfort, workdir):

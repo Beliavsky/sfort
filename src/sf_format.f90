@@ -985,7 +985,19 @@ contains
                 fmt%e(fmt%ne)%n = r
                 i = i + 1
             case ('H')
-                call fail_at('Hollerith (nH) edit descriptors are not supported; use a quoted string')
+                ! Hollerith, nHtext (deleted in F77, as gfortran accepts it):
+                ! the next n characters, blanks too, are written as a string.
+                if (.not. have_r) then
+                    call fail_at('H needs a count of characters, as in 5Hhello')
+                    return
+                end if
+                if (i + r > len(text)) then
+                    call fail_at('the Hollerith (nH) text runs past the end of the format')
+                    return
+                end if
+                call add(ED_STR)
+                fmt%e(fmt%ne)%text = text(i + 1:i + r)
+                i = i + r + 1
             case ('T')
                 if (have_r) then
                     call fail_at('T cannot have a repeat count')

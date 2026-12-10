@@ -3147,6 +3147,24 @@ contains
             ! argument is a variable, and only in otherwise.
             in_only = procs(pid)%dintent(i) == INTENT_IN
             if (procs(pid)%dintent(i) == 0) in_only = .not. definable_actual(k) .or. dummy_unchanged(pid, i)
+            if (complex_as_real) then
+                id = complex_real_actual(k, pid, i)
+                if (id > 0) then
+                    ! A COMPLEX array as a REAL one (or the reverse): a
+                    ! temporary, converted back after the call.
+                    t = complex_real_temp(k, id, pid, i, .not. in_only)
+                    vals(i) = val_t(t, procs(pid)%dty(i))
+                    if (.not. in_only) then
+                        if (syms(id)%is_param) call error('cannot pass PARAMETER "'//syms(id)%name// &
+                                                          '" to argument "'//dname//'", which may change it')
+                        call check_not_intent_in(id)
+                        how(i) = 10
+                        target(i) = syms(id)%arr
+                        idx(i) = merge(2, 4, is_complex(syms(id)%ty))
+                    end if
+                    cycle
+                end if
+            end if
             if (in_only) then
                 if (procs(pid)%dassumed_rank(i)) then
                     vals(i) = assumed_rank_actual(k)
@@ -3334,10 +3352,15 @@ contains
                 tv = temp(vals(i)%ty)
                 pc = emit(OP_ALOAD, tv%slot, vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
                 pc = emit(OP_ASTOREX, 0, target(i), idx(i), tv%slot, 0, at_line, at_col)
+            case (10)
+                ! (--complex-as-real) The temporary back into the array.
+                pc = emit(OP_UNBIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                pc = emit(OP_ZASREAL, target(i), vals(i)%slot, 0, 0, idx(i), at_line, at_col)
             end select
         end do
         call finish_copies(mark)
     contains
+
         ! Whether actual j, naming the variable that actual i (which may
         ! change it) names, is harmless, for dummies without INTENT, as in
         ! FORTRAN 77 (with INTENT, the aliasing the standard forbids is an
@@ -3365,6 +3388,42 @@ contains
             w = trim(merge('OUT  ', 'INOUT', procs(pid)%dintent(j) == INTENT_OUT))
         end function intent_word
     end subroutine gen_sub_call
+
+    ! (--complex-as-real) The symbol of actual k when it is a whole COMPLEX
+    ! array and dummy j of procedure pid a REAL array of its kind
+    ! (explicit-shape or assumed-size), or the reverse; otherwise 0.
+    module integer function complex_real_actual(k, pid, j) result(aid)
+        integer, value :: k, pid, j
+        integer :: dty, aty
+        aid = 0
+        if (.not. complex_as_real) return
+        if (nodes(k)%kind /= N_NAME) return
+        if (procs(pid)%drank(j) == 0 .or. procs(pid)%dshape(j) == 0) return
+        if (procs(pid)%dalloc(j) .or. procs(pid)%dpointer(j) .or. procs(pid)%dproc(j) /= 0) return
+        aid = lookup(nodes(k)%name)
+        if (aid == 0) return
+        if (syms(aid)%rank == 0 .or. syms(aid)%proc /= 0 .or. syms(aid)%arr == 0) then
+            aid = 0
+            return
+        end if
+        dty = procs(pid)%dty(j)
+        aty = syms(aid)%ty
+        if (.not. ((aty == TY_C4 .and. dty == TY_R4) .or. (aty == TY_C8 .and. dty == TY_R8) .or. &
+                   (aty == TY_R4 .and. dty == TY_C4) .or. (aty == TY_R8 .and. dty == TY_C8))) aid = 0
+    end function complex_real_actual
+
+    ! The array temporary for actual k (symbol aid, from
+    ! complex_real_actual) passed to dummy j of pid: aid's array converted
+    ! to the dummy's type, recorded for the Fortran backend.
+    module integer function complex_real_temp(k, aid, pid, j, back) result(t)
+        integer, value :: k, aid, pid, j
+        logical, intent(in) :: back
+        integer :: pc
+        t = new_temp_array(1, procs(pid)%dty(j))
+        call locate(k)
+        pc = emit(OP_ZASREAL, t, syms(aid)%arr, 0, 0, merge(1, 3, is_complex(syms(aid)%ty)), at_line, at_col)
+        call add_zarg(nodes(k)%line, nodes(k)%col, nodes(k)%name, merge(1, 2, is_complex(syms(aid)%ty)), back)
+    end function complex_real_temp
 
     ! The symbol of actual argument k when it is a plain scalar variable of
     ! type ty (not a pointer, an OPTIONAL dummy, a coarray, ...) whose slot

@@ -5,14 +5,14 @@ module sf_driver
     use sf_base
     use sf_parser, only: parse_source
     use sf_std, only: std_set, std_level, std_name
-    use sf_compiler, only: compile_program, implicit_typing, repl_skip_line, repl_storage, add_native_module, &
+    use sf_compiler, only: compile_program, implicit_typing, complex_as_real, repl_skip_line, repl_storage, add_native_module, &
         probe_name, probe_decl, &
                            native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
                          build_libraries
     use sf_typing, only: type_file, typing_implicit
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules
-    use sf_vm, only: vm_run, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
+    use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
     use sf_format, only: strip_output, discard_output
@@ -209,6 +209,10 @@ contains
                 exit
             case ('--implicit-typing')
                 implicit_typing = .true.
+            case ('-fwrapv')
+                wrap_ints = .true.
+            case ('--complex-as-real')
+                complex_as_real = .true.
             case ('-ffixed-form')
                 form_mode = 1
             case ('-ffree-form')
@@ -822,6 +826,11 @@ contains
         write (output_unit, '(a)') '  --no-native        interpret modules marked !$sfort native instead of compiling them'
         write (output_unit, '(a)') '  --verbose          report on standard error how native modules are built or loaded'
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
+        write (output_unit, '(a)') '  -fwrapv            INTEGER overflow wraps around, as with gfortran -fwrapv (by default'
+        write (output_unit, '(a)') '                     it is an error)'
+        write (output_unit, '(a)') '  --complex-as-real  pass a COMPLEX array to a REAL dummy array as twice as many REALs'
+        write (output_unit, '(a)') '                     (real and imaginary parts), and a REAL one to a COMPLEX dummy'
+        write (output_unit, '(a)') '                     as half as many COMPLEX values, as old programs do'
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
@@ -1329,6 +1338,8 @@ contains
         do k = 1, size(names)
             cmd = '"'//self//'" --'//trim(fpm_kind)//' '//names(k)%s
             if (implicit_typing) cmd = cmd//' --implicit-typing'
+            if (wrap_ints) cmd = cmd//' -fwrapv'
+            if (complex_as_real) cmd = cmd//' --complex-as-real'
             if (windows()) cmd = '"'//cmd//'"'
             flush (output_unit)
             call execute_command_line(cmd, exitstat=es, cmdstat=cs)

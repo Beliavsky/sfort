@@ -34,7 +34,11 @@ module sf_vm
     ! (For folding constants correctly rounded.)
     integer, parameter :: qp = real128
     private
-    public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t, program_name, program_args
+    public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t, program_name, program_args, wrap_ints
+    ! -fwrapv: INTEGER overflow wraps around (two's complement) rather than
+    ! being an error.
+    logical :: wrap_ints = .false.
+    integer, parameter :: i16 = selected_int_kind(30)
     public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show
 
     type :: arr_t
@@ -368,20 +372,26 @@ contains
                 x = geti(a); y = geti(b)
                 if (k == 4) then
                     r = x + y
-                    if (r > MAX4 .or. r < MIN4) call overflow()
+                    if (r > MAX4 .or. r < MIN4) r = wrapped(int(r, i16), 4)
                 else
-                    if ((y > 0 .and. x > MAX8 - y) .or. (y < 0 .and. x < MIN8 - y)) call overflow()
-                    r = x + y
+                    if ((y > 0 .and. x > MAX8 - y) .or. (y < 0 .and. x < MIN8 - y)) then
+                        r = wrapped(int(x, i16) + y, 8)
+                    else
+                        r = x + y
+                    end if
                 end if
                 call seti(d, r)
             case (OP_ISUB)
                 x = geti(a); y = geti(b)
                 if (k == 4) then
                     r = x - y
-                    if (r > MAX4 .or. r < MIN4) call overflow()
+                    if (r > MAX4 .or. r < MIN4) r = wrapped(int(r, i16), 4)
                 else
-                    if ((y < 0 .and. x > MAX8 + y) .or. (y > 0 .and. x < MIN8 + y)) call overflow()
-                    r = x - y
+                    if ((y < 0 .and. x > MAX8 + y) .or. (y > 0 .and. x < MIN8 + y)) then
+                        r = wrapped(int(x, i16) - y, 8)
+                    else
+                        r = x - y
+                    end if
                 end if
                 call seti(d, r)
             case (OP_IMUL)
@@ -706,6 +716,8 @@ contains
                 bound_arr = b
             case (OP_FAIL_MSG)
                 call fail(cb(a)%s)
+            case (OP_ZASREAL)
+                call complex_as_real(d, a, k)
             case (OP_AFILL_PAT)
                 block
                     integer(i8) :: ii, np
@@ -3578,8 +3590,7 @@ contains
                         src = il + lstride*(jj + e*ih) + 1
                         select case (which)
                         case (R_SUM)
-                            if (add_overflows(iacc, arrs(a)%iv(src), k)) call overflow()
-                            iacc = iacc + arrs(a)%iv(src)
+                            iacc = checked_add(iacc, arrs(a)%iv(src), k)
                         case (R_IANY); iacc = ior(iacc, arrs(a)%iv(src))
                         case (R_IALL); iacc = iand(iacc, arrs(a)%iv(src))
                         case (R_IPARITY); iacc = ieor(iacc, arrs(a)%iv(src))
@@ -3793,8 +3804,11 @@ contains
     integer(i8) function checked_add(x, y, k) result(r)
         integer(i8), intent(in) :: x, y
         integer, intent(in) :: k
-        if (add_overflows(x, y, k)) call overflow()
-        r = x + y
+        if (add_overflows(x, y, k)) then
+            r = wrapped(int(x, i16) + y, k)
+        else
+            r = x + y
+        end if
     end function checked_add
 
     subroutine transpose_op(d, a)
@@ -6769,6 +6783,97 @@ contains
         call fail('INTEGER overflow')
     end subroutine overflow
 
+    ! --complex-as-real (see OP_ZASREAL): the elements of COMPLEX array and
+    ! REAL array, two REALs for each COMPLEX, in array element order. A
+    ! new array is a rank-1 temporary; an element is defined when its
+    ! parts are.
+    subroutine complex_as_real(d, a, k)
+        integer, intent(in) :: d, a, k
+        integer(i8) :: j, n
+        logical :: tracked
+        if (.not. arrs(a)%alloc) call fail('array "'//aname(a)//'" is not allocated')
+        tracked = associated(arrs(a)%def)
+        select case (k)
+        case (1)
+            n = arrs(a)%n
+            call arr_allocate(d, [1_i8], [2*n], .false.)
+            arrs(d)%tracked = .true.
+            do j = 1, n
+                arrs(d)%rv(2*j - 1) = real(arrs(a)%zv(j), dp)
+                arrs(d)%rv(2*j) = aimag(arrs(a)%zv(j))
+            end do
+            if (tracked) then
+                do j = 1, n
+                    if (.not. arrs(a)%def(j)) then
+                        call mark_undefined(d, 2*j - 1)
+                        call mark_undefined(d, 2*j)
+                    end if
+                end do
+            end if
+        case (3)
+            n = arrs(a)%n
+            if (mod(n, 2_i8) /= 0) call fail('REAL array "'//aname(a)//'" passed as a COMPLEX array has an '// &
+                                             'odd number of elements, '//int_str(n))
+            call arr_allocate(d, [1_i8], [n/2], .false.)
+            arrs(d)%tracked = .true.
+            do j = 1, n/2
+                arrs(d)%zv(j) = cmplx(arrs(a)%rv(2*j - 1), arrs(a)%rv(2*j), dp)
+            end do
+            if (tracked) then
+                do j = 1, n/2
+                    if (.not. (arrs(a)%def(2*j - 1) .and. arrs(a)%def(2*j))) call mark_undefined(d, j)
+                end do
+            end if
+        case (2)
+            ! REAL temporary a back into COMPLEX array d.
+            n = min(arrs(d)%n, arrs(a)%n/2)
+            do j = 1, n
+                arrs(d)%zv(j) = cmplx(arrs(a)%rv(2*j - 1), arrs(a)%rv(2*j), dp)
+                if (tracked) then
+                    if (arrs(a)%def(2*j - 1) .and. arrs(a)%def(2*j)) then
+                        if (associated(arrs(d)%def)) call mark_defined(d, j)
+                    else
+                        call mark_undefined(d, j)
+                    end if
+                else if (associated(arrs(d)%def)) then
+                    call mark_defined(d, j)
+                end if
+            end do
+        case (4)
+            ! COMPLEX temporary a back into REAL array d.
+            n = min(arrs(d)%n/2, arrs(a)%n)
+            do j = 1, n
+                arrs(d)%rv(2*j - 1) = real(arrs(a)%zv(j), dp)
+                arrs(d)%rv(2*j) = aimag(arrs(a)%zv(j))
+                if (tracked) then
+                    if (.not. arrs(a)%def(j)) then
+                        call mark_undefined(d, 2*j - 1)
+                        call mark_undefined(d, 2*j)
+                        cycle
+                    end if
+                end if
+                if (associated(arrs(d)%def)) then
+                    call mark_defined(d, 2*j - 1)
+                    call mark_defined(d, 2*j)
+                end if
+            end do
+        end select
+    end subroutine complex_as_real
+
+    ! The value r, outside the range of INTEGER(k): an error, or with
+    ! -fwrapv, r wrapped around to that range (two's complement), as
+    ! gfortran -fwrapv computes it.
+    integer(i8) function wrapped(r, k) result(w)
+        integer(i16), intent(in) :: r
+        integer, intent(in) :: k
+        integer(i16) :: m, v
+        if (.not. wrap_ints) call overflow()
+        m = shiftl(1_i16, 8*k)
+        v = modulo(r, m)
+        if (v >= m/2) v = v - m
+        w = int(v, i8)
+    end function wrapped
+
     ! ------------------------------------------------------------ INTEGER helpers
     logical function add_overflows(x, y, k)
         integer(i8), intent(in) :: x, y
@@ -6783,16 +6888,20 @@ contains
     integer(i8) function negate(x, k)
         integer(i8), intent(in) :: x
         integer, intent(in) :: k
-        if ((k == 4 .and. x == MIN4) .or. (k == 8 .and. x == MIN8)) call overflow()
+        if ((k == 4 .and. x == MIN4) .or. (k == 8 .and. x == MIN8)) then
+            negate = wrapped(-int(x, i16), k)
+            return
+        end if
         negate = -x
     end function negate
 
     integer(i8) function checked_mul(x, y, k) result(r)
         integer(i8), intent(in) :: x, y
         integer, intent(in) :: k
+        logical :: over
         if (k == 4) then
             r = x*y      ! cannot overflow int64 for INTEGER(4) operands
-            if (r > MAX4 .or. r < MIN4) call overflow()
+            if (r > MAX4 .or. r < MIN4) r = wrapped(int(r, i16), 4)
             return
         end if
         if (x == 0 .or. y == 0) then
@@ -6801,18 +6910,22 @@ contains
         end if
         if (x > 0) then
             if (y > 0) then
-                if (x > MAX8/y) call overflow()
+                over = x > MAX8/y
             else
-                if (y < MIN8/x) call overflow()
+                over = y < MIN8/x
             end if
         else
             if (y > 0) then
-                if (x < MIN8/y) call overflow()
+                over = x < MIN8/y
             else
-                if (x < MAX8/y) call overflow()
+                over = x < MAX8/y
             end if
         end if
-        r = x*y
+        if (over) then
+            r = wrapped(int(x, i16)*y, 8)
+        else
+            r = x*y
+        end if
     end function checked_mul
 
     ! Fortran INTEGER exponentiation: a negative power gives 1/(x**-n) truncated.
@@ -7096,10 +7209,13 @@ contains
             if (x > y) then
                 if (k == 4) then
                     r = x - y
-                    if (r > MAX4) call overflow()
+                    if (r > MAX4) r = wrapped(int(r, i16), 4)
                 else
-                    if (y < 0 .and. x > huge(x) + y) call overflow()
-                    r = x - y
+                    if (y < 0 .and. x > huge(x) + y) then
+                        r = wrapped(int(x, i16) - y, 8)
+                    else
+                        r = x - y
+                    end if
                 end if
             end if
             return

@@ -290,6 +290,8 @@ contains
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 call compile_enum_type(s)
             case (N_DATA)
+                ! (Of COMMON objects too, as in BLOCK DATA: the shared storage.)
+                if (in_spec .and. npend_common > 0) call apply_commons()
                 call gen_data(s)
             case (N_EQUIV)
                 call gen_equivalence(s)
@@ -925,6 +927,10 @@ contains
                     else
                         vals(i) = gen_expr(k)
                     end if
+                else if (complex_real_actual(k, pid, i) > 0) then
+                    ! (--complex-as-real) A COMPLEX array as a REAL one, or the reverse.
+                    vals(i) = val_t(complex_real_temp(k, complex_real_actual(k, pid, i), pid, i, .false.), &
+                                    procs(pid)%dty(i))
                 else if (procs(pid)%dshape(i) /= 0) then
                     ! Sequence association: any array, or an array element to start from.
                     if (rank_of(k) == 0) then

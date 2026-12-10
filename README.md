@@ -50,6 +50,8 @@ sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
 sfort --verbose program.f90          # report how native modules are built or loaded
 sfort --implicit-typing program.f90  # allow implicit typing
+sfort -fwrapv program.f90            # INTEGER overflow wraps around instead of stopping
+sfort --complex-as-real old.f       # pass COMPLEX arrays as REAL ones (and back), as old code does
 sfort --compile program.f90 -o prog  # build an executable, through Fortran compiled by gfortran
 sfort --emit-fortran program.f90     # write that Fortran to standard output (or -o file)
 sfort program.f90 -- a b c           # pass arguments a, b, c to the program
@@ -1163,7 +1165,9 @@ returns 1 or 2.
 
 - INTEGER overflow, division by zero, `mod(x, 0)`, a zero DO step and
   REAL-to-INTEGER conversions out of range are runtime errors, where compiled
-  code would silently give wrong answers.
+  code would silently give wrong answers. With `-fwrapv`, INTEGER overflow
+  wraps around (two's complement) as in gfortran `-fwrapv`, for programs such
+  as hashes and random number generators that rely on it.
 - Reading a variable or array element before it has a value is a runtime
   error.
 - Array subscripts and sections out of bounds, arrays of different shapes in

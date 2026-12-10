@@ -7,7 +7,7 @@ module sf_std
     use sf_base, only: die, warn, EXIT_SOURCE_ERROR
     implicit none
     private
-    public :: std_level, std_set, std_require, std_extension, std_deleted, std_obsolescent, std_intrinsic, &
+    public :: std_level, intrinsic_year, std_set, std_require, std_extension, std_deleted, std_obsolescent, std_intrinsic, &
               std_name, std_format
 
     ! The standard checked against, by its year (1990, 1995, 2003, 2008,
@@ -205,7 +205,7 @@ contains
             y = 2018
         case ('acosd', 'asind', 'atand', 'atan2d', 'cosd', 'sind', 'tand', 'acospi', 'asinpi', 'atanpi', 'atan2pi', &
               'cospi', 'sinpi', 'tanpi', 'selected_logical_kind', 'split', 'tokenize', 'c_f_strpointer', &
-              'f_c_string')
+              'f_c_string', 'next', 'previous')
             y = 2023
         case ('isnan', 'dimag', 'dconjg', 'dcmplx', 'dreal', 'iargc', 'getarg', 'getenv', 'system', 'sleep', &
               'flush_', 'rand', 'srand', 'irand', 'etime', 'dtime', 'fdate', 'time', 'ctime')

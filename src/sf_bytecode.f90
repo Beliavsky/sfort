@@ -163,6 +163,11 @@ module sf_bytecode
         OP_AFILL_PAT = 293, &
         ! A run-time error with the message in CHARACTER slot a
         OP_FAIL_MSG = 294, &
+        ! --complex-as-real: COMPLEX array a as REAL array d of twice its
+        ! elements (real and imaginary parts in turn), or the reverse; k = 1
+        ! COMPLEX a into new REAL d, 2 REAL a back into COMPLEX d, 3 REAL a
+        ! into new COMPLEX d, 4 COMPLEX a back into REAL d
+        OP_ZASREAL = 295, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
