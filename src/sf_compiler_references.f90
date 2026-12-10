@@ -3146,7 +3146,7 @@ contains
             ! An argument without INTENT is passed in and out when the actual
             ! argument is a variable, and only in otherwise.
             in_only = procs(pid)%dintent(i) == INTENT_IN
-            if (procs(pid)%dintent(i) == 0) in_only = .not. definable_actual(k)
+            if (procs(pid)%dintent(i) == 0) in_only = .not. definable_actual(k) .or. dummy_unchanged(pid, i)
             if (in_only) then
                 if (procs(pid)%dassumed_rank(i)) then
                     vals(i) = assumed_rank_actual(k)

@@ -43,6 +43,8 @@ contains
                 call declare_function(u, ext_scope)
             end if
         end do
+        ! (Interface bodies in modules for external procedures declared since.)
+        call fix_forward_interfaces()
         do i = 1, nkids(root)
             u = kid(root, i)
             if (nodes(u)%kind == N_MODULE) call compile_module(u, .true.)
@@ -182,6 +184,7 @@ contains
         cur_proc = 0
         call begin_labels()
         in_spec = .true.
+        npend_common = 0
         seen_decl = .false.
         do i = 1, nkids(root)
             s = kid(root, i)
@@ -218,6 +221,8 @@ contains
                 call gen_data(s)
             case (N_EQUIV)
                 call gen_equivalence(s)
+            case (N_COMMON)
+                call pend_common(s)
             case (N_NAMELIST)
                 if (.not. in_spec) call error('NAMELIST statements must come before executable statements')
                 call declare_namelist(s)
@@ -233,6 +238,7 @@ contains
                 ! A copy of cur_scope, which declare_internals changes.
                 msc = cur_scope
                 if (in_spec) call declare_internals(root, msc)
+                if (in_spec) call apply_commons()
                 in_spec = .false.
                 if (repl_skip_line > 0) then
                     if (nodes(s)%line < repl_skip_line .and. jskip == 0) then
@@ -247,6 +253,7 @@ contains
         end do
         msc = cur_scope
         if (in_spec) call declare_internals(root, msc)
+        if (in_spec) call apply_commons()
         call locate(root)
         if (jskip > 0) call patch_target(jskip, prog%nc + 1)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
@@ -380,6 +387,9 @@ contains
             case (N_EQUIV)
                 call locate(s)
                 call error('EQUIVALENCE of module variables is not supported yet')
+            case (N_COMMON)
+                call locate(s)
+                call error('COMMON statements in a module are not supported yet')
             case (N_NAMELIST)
                 call declare_namelist(s)
             case (N_INTERFACE)
@@ -1022,6 +1032,8 @@ contains
         syms(nid)%nml_scope = s0%nml_scope
         syms(nid)%is_protected = s0%protected_decl .or. s0%is_protected
         syms(nid)%gen = s0%gen
+        ! (An external procedure with an interface block in the module.)
+        syms(nid)%iface = s0%iface
         syms(nid)%is_pointer = s0%is_pointer
         syms(nid)%ptr_scalar = s0%ptr_scalar
         syms(nid)%is_target = s0%is_target
@@ -1423,7 +1435,7 @@ contains
     ! Whether the body of procedure fn may change its dummy argument dn:
     ! assign to it (or to an element or component), read it, use it as a DO
     ! variable, allocate or deallocate it, or pass it to a subroutine.
-    logical function changes_dummy(fn, dn) result(yes)
+    module logical function changes_dummy(fn, dn) result(yes)
         integer, value :: fn
         character(*), intent(in) :: dn
         logical, allocatable :: seen(:)
@@ -1480,6 +1492,33 @@ contains
         end function base_is
     end function changes_dummy
 
+    ! Whether dummy i (without INTENT) of procedure pid is never changed by
+    ! its body, so that it is passed in only: known when the procedure has a
+    ! body (not an interface's), its executable statements.
+    module logical function dummy_unchanged(pid, i) result(yes)
+        integer, value :: pid, i
+        integer :: f, q, at
+        character(:), allocatable :: dn
+        yes = .false.
+        if (procs(pid)%dintent(i) /= 0) return
+        f = procs(pid)%node
+        if (f <= 0) return
+        if (nodes(f)%kind /= N_FUNCTION) return
+        do q = 1, nkids(f)
+            select case (nodes(kid(f, q))%kind)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, &
+                  N_EQUIV, N_COMMON, N_NAMELIST, N_CONTAINS)
+            case default
+                ! (An executable statement: a body.)
+                dn = procs(pid)%dname(i)%s
+                at = index(dn, '%')
+                if (at > 0) dn = dn(1:at - 1)
+                yes = .not. changes_dummy(f, dn)
+                return
+            end select
+        end do
+    end function dummy_unchanged
+
     ! Collect the signature of function f: the types and ranks of its dummy
     ! arguments and result, and their storage. Checks the restrictions on
     ! pure functions that concern declarations.
@@ -1501,6 +1540,16 @@ contains
         id = find_in_scope(msc, fname)
         if (id > 0) then
             if (syms(id)%gen > 0 .and. syms(id)%proc == 0) gen_keep = syms(id)%gen
+        end if
+        if (id > 0 .and. gen_keep == 0 .and. msc == ext_scope) then
+            ! (One declared from an interface body: replaced, see
+            ! fix_forward_interfaces.)
+            if (syms(id)%proc > 0) then
+                if (procs(syms(id)%proc)%fwd_iface) then
+                    syms(id)%name = '$fwd$'//fname
+                    id = 0
+                end if
+            end if
         end if
         if (id > 0 .and. gen_keep == 0) then
             if (msc == ext_scope) call error('external procedure "'//fname//'" is defined twice')
@@ -1629,18 +1678,23 @@ contains
                 if (nodes(s)%c == 1 .and. .not. module_compiled(nodes(s)%name)) cycle
                 call import_use(s)
             case (N_DECL)
-                if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) call declare(s)
+                ! (Not one whose values use the dummies, EPS = epsilon(x): no
+                ! dummy's declaration can use it; the body declares it.)
+                if (iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0) then
+                    if (.not. uses_dummies(s)) call declare(s)
+                end if
             case (N_ENUM_TYPE)
                 ! Its type and enumerators, for the arguments' declarations.
                 call compile_enum_type(s)
-            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_NAMELIST, N_EQUIV); cycle
+            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_NAMELIST, N_EQUIV, N_COMMON); cycle
             case default; exit
             end select
         end do
         do k = 1, nkids(f)
             s = kid(f, k)
             if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
-                nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE .or. nodes(s)%kind == N_EQUIV) cycle
+                nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE .or. nodes(s)%kind == N_EQUIV .or. &
+                nodes(s)%kind == N_COMMON) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -1882,7 +1936,11 @@ contains
                     if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                         call error('INTENT is only for dummy arguments')
                     if (any_decl) call error('CLASS(*) function results are not supported yet')
-                    if (iand(attrs, DECL_POINTER) /= 0) call error('pointer function results are not supported yet')
+                    if (iand(attrs, DECL_POINTER) /= 0) then
+                        if (shape == 0 .or. sdt /= 0) &
+                            call error('pointer function results are only supported yet for arrays of intrinsic type')
+                        procs(pid)%rpointer = .true.
+                    end if
                     if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
                     if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
                     procs(pid)%rty = ty
@@ -1899,7 +1957,7 @@ contains
                     end if
                     if (shape /= 0) then
                         procs(pid)%rrank = nkids(shape)
-                        procs(pid)%ralloc = iand(attrs, DECL_ALLOCATABLE) /= 0
+                        procs(pid)%ralloc = iand(attrs, DECL_ALLOCATABLE) /= 0 .or. procs(pid)%rpointer
                         if (.not. procs(pid)%ralloc) procs(pid)%rshape = shape
                     else if (ty == TY_STR) then
                         if (iand(attrs, DECL_LEN_STAR) /= 0) &
@@ -2023,6 +2081,26 @@ contains
         syms(id)%proc = pid
         syms(id)%rank = procs(pid)%rrank
     contains
+
+        ! Whether the values in PARAMETER declaration d use a dummy argument.
+        logical function uses_dummies(d) result(yes)
+            integer, value :: d
+            integer :: q, r
+            yes = .false.
+            do q = 1, nkids(d)
+                if (nodes(kid(d, q))%a == 0) cycle
+                do r = 1, nkids(nodes(f)%a)
+                    if (refers_to(nodes(kid(d, q))%a, nodes(kid(nodes(f)%a, r))%name)) yes = .true.
+                end do
+                ! (And the result: big = huge(modint) in FUNCTION modint.)
+                if (refers_to(nodes(kid(d, q))%a, nodes(f)%name)) yes = .true.
+                if (allocated(procs(pid)%rname)) then
+                    if (len(procs(pid)%rname) > 0) then
+                        if (refers_to(nodes(kid(d, q))%a, procs(pid)%rname)) yes = .true.
+                    end if
+                end if
+            end do
+        end function uses_dummies
         subroutine assumed_only()
             call error('the bounds of dummy array "'//nm//'" must all be assumed, as in '//nm// &
                        '(:), or all given, as in '//nm//'(n) or '//nm//'(*)')

@@ -428,6 +428,8 @@ contains
             k = kid(s, i)
             if (nodes(k)%kind == N_FUNCTION) then
                 j = find_in_scope(ext_scope, nodes(k)%name)
+                if (j == 0) cycle
+                if (syms(j)%proc == 0) cycle
                 ptmp = [generics(gid)%pids, syms(j)%proc]
                 call move_alloc(ptmp, generics(gid)%pids)
             else
@@ -794,6 +796,52 @@ contains
         if (unary .and. op == OP_NEG) t = '-'
     end function op_symbol_of
 
+    ! The external procedure of interface body f, declared from it (without a
+    ! body) in the scope of external procedures.
+    subroutine forward_external(f)
+        integer, value :: f
+        integer :: saved_scope, saved_unit, saved_proc, id
+        saved_scope = cur_scope
+        saved_unit = unit_scope
+        saved_proc = cur_proc
+        cur_scope = ext_scope
+        unit_scope = ext_scope
+        cur_proc = 0
+        call declare_function(f, ext_scope)
+        cur_scope = saved_scope
+        unit_scope = saved_unit
+        cur_proc = saved_proc
+        id = find_in_scope(ext_scope, nodes(f)%name)
+        procs(syms(id)%proc)%fwd_iface = .true.
+        ! (Until fix_forward_interfaces finds the procedure: interface bodies
+        ! met after it, as in the main program, describe none in the file.)
+        procs(syms(id)%proc)%missing = .true.
+    end subroutine forward_external
+
+    ! References to procedures declared from interface bodies become
+    ! references to the external procedures declared since; one the program
+    ! lacks is missing (calling it is an error).
+    module subroutine fix_forward_interfaces()
+        integer :: p, e, np, i, g
+        do p = 1, nprocs
+            if (.not. procs(p)%fwd_iface) cycle
+            e = find_in_scope(ext_scope, procs(p)%name)
+            np = 0
+            if (e > 0) np = syms(e)%proc
+            if (np == p .or. np == 0) then
+                procs(p)%missing = .true.
+                cycle
+            end if
+            do i = 1, nsyms
+                if (syms(i)%proc == p) syms(i)%proc = np
+            end do
+            do g = 1, ngenerics
+                if (.not. allocated(generics(g)%pids)) cycle
+                where (generics(g)%pids == p) generics(g)%pids = np
+            end do
+        end do
+    end subroutine fix_forward_interfaces
+
     ! An interface block: each body must describe an external procedure
     ! defined in this file, which is what calls use.
     module subroutine check_interface(s)
@@ -811,8 +859,15 @@ contains
             if (pid == 0 .and. iand(nodes(f)%ival, int(FN_MODULE, i8)) /= 0) &
                 call error('separate module procedure "'//nodes(f)%name//'" is not defined: no submodule (or '// &
                            'the module itself) has MODULE PROCEDURE '//nodes(f)%name)
-            if (pid == 0) call error('the interface describes '//what//' "'//nodes(f)%name// &
-                                     '", but there is no such external procedure in this file')
+            if (pid == 0) then
+                ! An external procedure not declared yet (a module's interface
+                ! bodies come first) or that the program lacks (a module of
+                ! interfaces for a whole library): declared from the interface,
+                ! to be replaced by the procedure itself.
+                call forward_external(f)
+                id = find_in_scope(ext_scope, nodes(f)%name)
+                pid = syms(id)%proc
+            end if
             if (procs(pid)%is_sub .neqv. nodes(f)%op == 1) &
                 call error('"'//nodes(f)%name//'" is a '//kind_word(pid)//', but its interface describes a '//what)
             call declare_external_here(id, .true.)

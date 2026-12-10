@@ -215,6 +215,13 @@ module sf_compiler
         integer, allocatable :: xstore(:), xpres(:), xrl(:)
         integer :: xrstore = 0
         logical :: recursive = .false.
+        ! A POINTER array result (of intrinsic type): compiled as an
+        ! ALLOCATABLE one, whose storage p => f(...) takes over.
+        logical :: rpointer = .false.
+        ! Declared from an interface body (in a module) for an external
+        ! procedure not declared yet: replaced by the procedure when it is
+        ! (fix_forward_interfaces); missing, when the program lacks it.
+        logical :: fwd_iface = .false., missing = .false.
         integer :: frame = 0
         ! Dummies that are ALLOCATABLE arrays, and deferred-length CHARACTER.
         logical, allocatable :: dalloc(:), ddefer(:)
@@ -585,6 +592,14 @@ module sf_compiler
     integer :: ndt_shape = 0
     ! Array constructors (nodes) with implied DOs over ALLOCATABLE components
     ! of elements of arrays of structures, to be built before their statements.
+    ! The COMMON statements of the unit being compiled, applied at the end of
+    ! its specification part; the storage of each COMMON object (by block
+    ! and position): a slot, and its type.
+    integer :: npend_common = 0
+    integer, allocatable :: pend_commons(:)
+    integer :: ncommon_obj = 0
+    type(name_t), allocatable :: common_key(:)
+    integer, allocatable :: common_slot(:), common_ty(:)
     integer :: nmarked_cons = 0
     integer, allocatable :: marked_cons(:)
     integer, allocatable :: dt_shape_pid(:), dt_shape_node(:)
@@ -2547,6 +2562,25 @@ module sf_compiler
         module logical function optional_element(k, pid, i) result(yes)
             integer, value :: k, pid, i
         end function optional_element
+
+        module logical function changes_dummy(fn, dn) result(yes)
+            integer, value :: fn
+            character(*), intent(in) :: dn
+        end function changes_dummy
+
+        module logical function dummy_unchanged(pid, i) result(yes)
+            integer, value :: pid, i
+        end function dummy_unchanged
+
+        module subroutine fix_forward_interfaces()
+        end subroutine fix_forward_interfaces
+
+        module subroutine pend_common(s)
+            integer, value :: s
+        end subroutine pend_common
+
+        module subroutine apply_commons()
+        end subroutine apply_commons
 
         module subroutine gen_equivalence(s)
             integer, value :: s

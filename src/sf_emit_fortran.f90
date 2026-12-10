@@ -459,7 +459,7 @@ contains
         integer, value :: st
         select case (nodes(st)%kind)
         case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST, &
-              N_EQUIV)
+              N_EQUIV, N_COMMON)
             is_spec = .true.
         case default
             is_spec = .false.
@@ -716,6 +716,12 @@ contains
             call put(s)
             depth = depth - 1
             call put('end interface')
+        case (N_COMMON)
+            s = 'common '
+            do j = 1, nkids(st)
+                s = s//'/'//nodes(kid(st, j))%name//'/ '//list_text(kid(st, j))//' '
+            end do
+            call put(lb//s)
         case (N_EQUIV)
             s = 'equivalence '
             do j = 1, nkids(st)

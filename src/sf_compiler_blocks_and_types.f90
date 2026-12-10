@@ -29,6 +29,7 @@ contains
             case (N_USE); call import_use(k)
             case (N_DATA); call gen_data(k)
             case (N_EQUIV); call error('EQUIVALENCE statements are not allowed in a BLOCK')
+            case (N_COMMON); call error('COMMON statements are not allowed in a BLOCK')
             case (N_NAMELIST); call error('NAMELIST statements are not allowed in a BLOCK')
             case (N_IMPLICIT_NONE); call error('IMPLICIT statements are not allowed in a BLOCK')
             case (N_ACCESS); call error('PUBLIC and PRIVATE statements are not allowed in a BLOCK')

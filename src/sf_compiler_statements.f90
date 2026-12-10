@@ -311,6 +311,86 @@ contains
 
     ! On entry to a procedure, CHARACTER slot gets the length given by
     ! expression len_node, as blanks (still undefined).
+    ! A COMMON statement of the unit being compiled, applied at the end of its
+    ! specification part (its objects may be declared after it).
+    module subroutine pend_common(s)
+        integer, value :: s
+        integer, allocatable :: tmp(:)
+        if (.not. allocated(pend_commons)) allocate (pend_commons(8))
+        if (npend_common == size(pend_commons)) then
+            allocate (tmp(2*npend_common))
+            tmp(1:npend_common) = pend_commons(1:npend_common)
+            call move_alloc(tmp, pend_commons)
+        end if
+        npend_common = npend_common + 1
+        pend_commons(npend_common) = s
+    end subroutine pend_common
+
+    ! The COMMON objects of the unit: each the variable of that name, now
+    ! the storage of its block's object in that position, which every unit
+    ! with the block shares (created the first time). Scalars of one type in
+    ! every unit; not arrays yet.
+    module subroutine apply_commons()
+        integer :: i, g, j, x, id, k, slot
+        character(:), allocatable :: key
+        do i = 1, npend_common
+            do g = 1, nkids(pend_commons(i))
+                do j = 1, nkids(kid(pend_commons(i), g))
+                    x = kid(kid(pend_commons(i), g), j)
+                    call locate(x)
+                    if (nodes(x)%kind /= N_NAME) &
+                        call error_at(x, 'arrays in COMMON blocks are not supported yet')
+                    id = find_in_scope(cur_scope, nodes(x)%name)
+                    if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in a COMMON statement is not declared')
+                    if (syms(id)%rank > 0) call error_at(x, 'arrays in COMMON blocks are not supported yet')
+                    if (syms(id)%ty == TY_DT .or. syms(id)%ty == TY_STR) &
+                        call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
+                    if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
+                        syms(id)%slot <= 0 .or. is_dummy_or_result(syms(id)%name)) &
+                        call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
+                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(j, i8))
+                    slot = 0
+                    do k = 1, ncommon_obj
+                        if (common_key(k)%s == key) then
+                            if (common_ty(k) /= syms(id)%ty) &
+                                call error_at(x, '"'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &
+                                              ', but this object of the COMMON block is '//type_name(common_ty(k))// &
+                                              ' elsewhere; storage shared by different types is not supported')
+                            slot = common_slot(k)
+                        end if
+                    end do
+                    if (slot == 0) then
+                        slot = new_slot(bank_of(syms(id)%ty), syms(id)%name, .false.)
+                        call add_common(key, slot, syms(id)%ty)
+                    end if
+                    syms(id)%slot = slot
+                end do
+            end do
+        end do
+        npend_common = 0
+    contains
+        subroutine add_common(kname, kslot, kty)
+            character(*), intent(in) :: kname
+            integer, value :: kslot, kty
+            type(name_t), allocatable :: tk2(:)
+            integer, allocatable :: ts(:), tt(:)
+            if (.not. allocated(common_key)) allocate (common_key(8), common_slot(8), common_ty(8))
+            if (ncommon_obj == size(common_key)) then
+                allocate (tk2(2*ncommon_obj), ts(2*ncommon_obj), tt(2*ncommon_obj))
+                tk2(1:ncommon_obj) = common_key(1:ncommon_obj)
+                ts(1:ncommon_obj) = common_slot(1:ncommon_obj)
+                tt(1:ncommon_obj) = common_ty(1:ncommon_obj)
+                call move_alloc(tk2, common_key)
+                call move_alloc(ts, common_slot)
+                call move_alloc(tt, common_ty)
+            end if
+            ncommon_obj = ncommon_obj + 1
+            common_key(ncommon_obj)%s = kname
+            common_slot(ncommon_obj) = kslot
+            common_ty(ncommon_obj) = kty
+        end subroutine add_common
+    end subroutine apply_commons
+
     ! EQUIVALENCE (a, b, ...) ...: in each group, one object (an element of an
     ! array with constant subscripts, an array, which is its first element,
     ! or a scalar) keeps its storage, and the others, scalar variables of the
@@ -1649,6 +1729,21 @@ contains
             call gen_dt_ptr_assign(hd, hdt, v)
             return
         end if
+        if (nodes(t)%kind == N_NAME .and. cur_proc > 0) then
+            if (procs(cur_proc)%rpointer .and. nodes(t)%name == procs(cur_proc)%rname) then
+                ! The POINTER array result of the function being compiled,
+                ! kept as an allocatable array: => null() leaves it
+                ! unallocated, => target copies the target's values.
+                call locate(v)
+                if (nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null' .and. nkids(v) == 0) then
+                    id = lookup(nodes(t)%name)
+                    pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                else
+                    call emit_assignment(t, v)
+                end if
+                return
+            end if
+        end if
         id = pointer_of(t)
         if (id == 0) call error('the left side of => must be a pointer')
         if (syms(id)%intent_in) call error('cannot change the association of INTENT(IN) pointer "'// &
@@ -1664,7 +1759,23 @@ contains
             call error('the target of => must be a variable, a pointer or null()')
         vid = lookup(nodes(v)%name)
         if (vid == 0) call error('"'//nodes(v)%name//'" is not declared')
-        if (syms(vid)%proc > 0) call error('pointers to functions (results) are not supported yet')
+        if (syms(vid)%proc > 0) then
+            ! p => f(...) for a function with a POINTER array result: p takes
+            ! over the result's storage.
+            if (.not. procs(syms(vid)%proc)%rpointer) call error('pointers to functions (results) are not supported yet')
+            if (procs(syms(vid)%proc)%rty /= syms(id)%ty) &
+                call error('pointer "'//syms(id)%name//'" is '//type_name(syms(id)%ty)//', but the result of "'// &
+                           nodes(v)%name//'" is '//type_name(procs(syms(vid)%proc)%rty))
+            if (syms(id)%ptr_scalar .or. procs(syms(vid)%proc)%rrank /= syms(id)%rank) &
+                call error('pointer "'//syms(id)%name//'" and the result of "'//nodes(v)%name//'" differ in rank')
+            block
+                type(val_t) :: av
+                av = gen_array(v, TY_NONE)
+                call locate(v)
+                pc = emit(OP_AMOVE, syms(id)%arr, av%slot, 0, 0, 0, at_line, at_col)
+            end block
+            return
+        end if
         if (syms(vid)%is_param) call error('a PARAMETER cannot be a pointer target')
         if (syms(vid)%ty == TY_DT) call error('pointers to derived types are not supported yet')
         if (syms(vid)%ty /= syms(id)%ty) call error('pointer "'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &

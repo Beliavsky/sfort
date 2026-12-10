@@ -1517,22 +1517,28 @@ contains
     ! the END of the host, as an N_CONTAINS kid of the host.
     recursive subroutine parse_internals(host)
         integer, value :: host
-        integer :: c, f, b
+        integer :: c, f, b, lbl
         c = new_node(N_CONTAINS, cur_line(), cur_col())
         p = p + 1
         call expect_eos()
         internal_depth = internal_depth + 1
+        lbl = 0
         do
             call skip_eos()
             if (tk(0) == T_EOF) call error_here('unexpected end of file after CONTAINS')
+            ! (The host's END may have a label, as in 99 END PROGRAM x: a
+            ! branch to it ends the host.)
+            if (tk(0) == T_INT) lbl = read_label()
             b = block_end()
             if (b == S_END .or. b == S_END_PROGRAM .or. b == S_END_FUNCTION .or. b == S_END_SUBROUTINE .or. &
                 b == S_END_MODULE .or. b == S_END_PROCEDURE) exit
+            if (lbl /= 0) call error_here('a statement label is not allowed here')
             if (is_word(0, 'module')) call error_here('a module cannot be inside a program or procedure')
             f = parse_function()
             call add_kid(c, f)
         end do
         internal_depth = internal_depth - 1
+        if (lbl /= 0) call add_stmt(host, 0, lbl)
         call add_kid(host, c)
     end subroutine parse_internals
 
@@ -2134,8 +2140,9 @@ contains
             call error_here('FAIL IMAGE is not supported yet')
         case ('equivalence')
             s = parse_equivalence()
+        case ('common')
+            s = parse_common()
         case ('contains', &
-              'common', &
               'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case ('forall')
@@ -2697,6 +2704,40 @@ contains
         call expect_eos()
     end function parse_enum
 
+    ! COMMON [/name/] objects [[,] /name/ objects] ...: N_COMMON, a kid
+    ! (N_ARGLIST, name = the block's name, '' for blank common) for each block.
+    integer function parse_common() result(s)
+        integer :: g, e
+        s = new_node(N_COMMON, cur_line(), cur_col())
+        p = p + 1
+        do
+            g = new_node(N_ARGLIST, cur_line(), cur_col())
+            nodes(g)%name = ''
+            if (is_op(0, '//')) then
+                p = p + 1
+            else if (is_op(0, '/')) then
+                p = p + 1
+                if (.not. is_op(0, '/')) then
+                    if (tk(0) /= T_NAME) call error_here('expected a COMMON block name'//found())
+                    nodes(g)%name = tx(0)
+                    p = p + 1
+                end if
+                call expect_op('/')
+            end if
+            do
+                if (tk(0) /= T_NAME) call error_here('expected a variable in the COMMON statement'//found())
+                e = parse_primary()
+                call add_kid(g, e)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+                if (is_op(0, '/')) exit
+            end do
+            call add_kid(s, g)
+            if (.not. is_op(0, '/') .and. .not. is_op(0, '//')) exit
+        end do
+        call expect_eos()
+    end function parse_common
+
     ! EQUIVALENCE (a, b [, ...]) [, (...)] ...: N_EQUIV, a kid (N_ARGLIST) for
     ! each group of objects.
     integer function parse_equivalence() result(s)
@@ -2860,7 +2901,7 @@ contains
         spec_end = n + 1
         do i = 1, n
             select case (nodes(kid(unit, i))%kind)
-            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, N_EQUIV)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, N_EQUIV, N_COMMON)
             case default
                 spec_end = i
                 exit
@@ -3095,11 +3136,23 @@ contains
         end function is_arg
     end subroutine normalize_spec
 
+    ! Whether lengths a and b (nodes; 0 for "*") are the same: the same node,
+    ! or the same INTEGER literal.
+    logical function same_length(a, b)
+        integer, value :: a, b
+        same_length = a == b
+        if (same_length .or. a <= 0 .or. b <= 0) return
+        if (nodes(a)%kind == N_INT .and. nodes(b)%kind == N_INT) same_length = nodes(a)%name == nodes(b)%name
+    end function same_length
+
     integer function parse_declaration() result(s)
-        integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs
-        logical :: has_colons, is_class
+        integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs, ent_len
+        logical :: has_colons, is_class, ent_star, seen_plain, len_from_entity
         character(:), allocatable :: attr, tname
         integer :: rexpr, codims
+        seen_plain = .false.
+        len_from_entity = .false.
+        ent_len = 0
         line = cur_line()
         col = cur_col()
         kind_expr = 0
@@ -3311,8 +3364,39 @@ contains
             else
                 nodes(e)%c = codims
             end if
-            if (is_op(0, '*')) call error_here('a length for one entity, as in "name*n", is not supported; '// &
-                                               'give the length in the type, as in character(len=n)')
+            if (is_op(0, '*')) then
+                ! CHARACTER name*n or name(dims)*n: the length of the
+                ! declaration, when its entities all have that length.
+                if (base /= BASE_CHARACTER) call error_here('only a CHARACTER entity can have a length, as in name*n')
+                p = p + 1
+                ent_star = .false.
+                if (is_op(0, '(')) then
+                    p = p + 1
+                    if (is_op(0, '*')) then
+                        ent_star = .true.
+                        ent_len = 0
+                        p = p + 1
+                    else
+                        ent_len = parse_expr()
+                    end if
+                    call expect_op(')')
+                else
+                    ent_len = parse_primary()
+                end if
+                if (nodes(s)%c == 0 .and. iand(int(nodes(s)%ival), DECL_LEN_STAR + DECL_LEN_COLON) == 0 .and. &
+                    .not. seen_plain) then
+                    nodes(s)%c = ent_len
+                    if (ent_star) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_LEN_STAR, i8))
+                    len_from_entity = .true.
+                else if (.not. (len_from_entity .and. same_length(nodes(s)%c, ent_len))) then
+                    call error_here('CHARACTER entities of different lengths in one declaration are not supported '// &
+                                    'yet; declare them separately')
+                end if
+            else if (base == BASE_CHARACTER) then
+                if (len_from_entity) call error_here('CHARACTER entities of different lengths in one declaration '// &
+                                                     'are not supported yet; declare them separately')
+                seen_plain = .true.
+            end if
             if (is_op(0, '=>')) then
                 if (.not. has_colons) call error_here('an initializer requires "::" in the declaration')
                 if (iand(attrs, DECL_POINTER) == 0) call error_here('only a POINTER can be initialized with =>')

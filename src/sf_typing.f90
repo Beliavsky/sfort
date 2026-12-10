@@ -1352,7 +1352,7 @@ contains
             integer, value :: st
             select case (nodes(st)%kind)
             case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST, &
-                  N_EQUIV)
+                  N_EQUIV, N_COMMON)
                 spec_stmt = .true.
             case default
                 spec_stmt = .false.
@@ -1959,6 +1959,7 @@ contains
         case (N_ARITH_IF); s = 'arithmetic IF'
         case (N_DATA); s = 'DATA'
         case (N_EQUIV); s = 'EQUIVALENCE'
+        case (N_COMMON); s = 'COMMON'
         case (N_INTERFACE); s = 'an interface block'
         case (N_ENUM_TYPE); s = 'an enumeration type'
         case default; s = 'this statement'

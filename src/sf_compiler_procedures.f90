@@ -259,6 +259,7 @@ contains
             pc = emit(OP_AFREE, 0, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
         end if
         in_spec = .true.
+        npend_common = 0
         do k = 1, nkids(f)
             s = kid(f, k)
             call locate(s)
@@ -282,6 +283,8 @@ contains
                 call gen_data(s)
             case (N_EQUIV)
                 call gen_equivalence(s)
+            case (N_COMMON)
+                call pend_common(s)
             case (N_NAMELIST)
                 if (.not. in_spec) call error('NAMELIST statements must come before executable statements')
                 call declare_namelist(s)
@@ -297,6 +300,7 @@ contains
                 if (in_spec) then
                     call declare_internals(f, sc)
                     call allocate_result(pid)
+                    call apply_commons()
                 end if
                 in_spec = .false.
                 call gen_stmt(s)
@@ -309,6 +313,7 @@ contains
         else if (in_spec) then
             call declare_internals(f, sc)
             call allocate_result(pid)
+            call apply_commons()
         end if
         call locate(f)
         call emit_return()
@@ -659,7 +664,8 @@ contains
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
         else if (procs(cur_proc)%rrank == 0) then
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
-        else
+        else if (.not. procs(cur_proc)%rpointer) then
+            ! (A POINTER result may be disassociated.)
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, 0, msg, 0, at_line, at_col)
         end if
         if (procs(cur_proc)%recursive) call frame_epilogue(cur_proc)
@@ -976,7 +982,9 @@ contains
             pc = emit(mov_op(v%ty), v%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
         else
             t = new_temp_array(procs(pid)%rrank, procs(pid)%rty)
-            pc = emit(OP_TAKE, t, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+            ! (A POINTER result's elements may be undefined: k = 1 keeps
+            ! their record instead of requiring them.)
+            pc = emit(OP_TAKE, t, procs(pid)%xrstore, 0, 0, merge(1, 0, procs(pid)%rpointer), at_line, at_col)
             v = val_t(t, procs(pid)%rty)
         end if
     end function gen_user_call
@@ -1066,6 +1074,8 @@ contains
         integer, intent(in) :: actual(:)
         integer :: pc, d, t, h
         type(val_t) :: tid
+        if (procs(pid)%missing) call error_at(n, '"'//procs(pid)%name//'" has an interface, but the program does '// &
+                                              'not define it (no external procedure of that name)')
         if (nodes(n)%branches > 0) then
             d = nodes(n)%branches
             h = actual(procs(pid)%ofirst(dispatches(d)%pass))

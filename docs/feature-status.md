@@ -64,7 +64,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | VOLATILE attribute | F2003 | ✅ | Attribute and statement, also for variables of a module or the host; not for PARAMETERs, components or in PURE procedures. It has no effect, since the VM always reads variables from their storage | volatile_contiguous, volatile_parameter, volatile_pure_local, volatile_component |
 | Statement labels | F77 or earlier | ✅ |  | labels, f77_labels |
 | Construct and procedure endings | Mixed | ✅ |  | syntax_forms |
-| COMMON blocks | F77 or earlier | ❌ |  | unsupported_common |
+| COMMON blocks | F77 or earlier | 🟡 | Named and blank COMMON of scalars, the same block in several units sharing storage by position; not arrays in COMMON or BLOCK DATA | common_scalars |
 | BLOCK DATA | F77 or earlier | ❌ |  | unsupported_block_data |
 | DATA statements | F77 or earlier | ✅ | Scalars, arrays, elements, implied-DO lists; also among executable statements | data_statements, data_late |
 | EQUIVALENCE | F77 or earlier | 🟡 | Scalars with an element of an array (constant subscripts), an array (its first element) or another scalar of the same type and kind, in programs and procedures; not objects of different types (sfort keeps values typed), arrays with each other, CHARACTER, derived types or module variables | equivalence_scalars, equivalence_element, equivalence_types |
@@ -159,6 +159,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | ALLOCATE of a POINTER | F90 | ✅ |  | pointers, linked_structures |
 | Pointer bounds remapping | F2003 | 🟡 | Lower bounds, `p(0:) => a`, and remapping, `p(1:2, 1:3) => a`, for pointers to intrinsic types; a remapped target of rank 1 (a whole array or a contiguous section). Not pointers to derived types, or remapping a target of higher rank | pointer_bounds, pointer_bounds_too_many, pointer_bounds_mixed, pointer_bounds_count |
 | CHARACTER and derived-type pointers | F90 | 🟡 | CHARACTER pointers; pointers to derived types for linked structures; arrays of pointers to derived types (`type(t), pointer :: p(:)`), variables and dummy arguments, ALLOCATEd or pointing to arrays, contiguous sections and ALLOCATABLE components of structures, for types without ALLOCATABLE or POINTER components; scalar pointers to a type with ALLOCATABLE components pointing to elements of one rank-1 array (`p => a(i)`); not other scalar pointers to derived-type variables | feature_char_ptr, linked_structures, pointer_struct_array, dtptr_array, pointer_into_array_allocatable_components, pointer_into_two_arrays, pointer_struct_array_dummy |
+| POINTER function results | F90 | 🟡 | Arrays of intrinsic type: the result is a copy, so `p => f(x)` gives `p` the values (as in `nrutil`'s `reallocate`), and `r => t` in the function copies `t`; `r => null()` returns a disassociated result. Not scalars or derived types, and the result does not alias its target | pointer_function_result, pointer_result_associate |
 
 ## CHARACTER
 
@@ -231,7 +232,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Generic interfaces | F90 | ✅ | A module may extend a generic name or operator it imports; a generic may extend an intrinsic such as REPEAT or ALLOCATED (also called with arrays, where the intrinsic applies, inside its module); a call may omit OPTIONAL arguments of derived type; a matching nonelemental specific is chosen over an elemental one; generics in specification expressions (bounds of automatic arrays, dummies and results) ; a generic with the name of a derived type (user-defined constructors) | generic_interfaces, generic_type_constructor, public_undefined_operator, generic_optional_derived_dummy, generic_extends_intrinsic_arrays, generic_nonelemental_first, generic_in_declaration_bound, generic_in_dummy_bounds, paren_struct_defined_plus, generic_extend_imported, generic_extends_intrinsic |
 | Interface blocks for external procedures | F90 | ✅ |  | external_procedures |
 | Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments | procedure_arguments, implicit_dummy_procedures, unsupported_intrinsic_actual |
-| Procedure pointers | F2003 | 🟡 | Not as function results | procedure_pointers, unsupported_ptr_func |
+| Procedure pointers | F2003 | 🟡 | Not as function results | procedure_pointers |
 | ENTRY statements | F77 or earlier | ❌ |  | unsupported_entry |
 | Statement functions | F77 or earlier | 🟡 | `f(x, y) = expr` after the declarations; each reference is the expression with the arguments, which must have the dummies' types, converted to the function's type; references to earlier statement functions; in programs and procedures, and their internal procedures. Not CHARACTER statement functions | f77_statement_functions, stmt_function_argument_type, stmt_function_argument_count, stmt_function_recursive, stmt_function_character, stmt_function_no_type |
 

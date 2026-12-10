@@ -1923,7 +1923,7 @@ contains
         case (OP_BIND)
             call bind(d, a)
         case (OP_TAKE)
-            call take(d, a)
+            call take(d, a, k == 1)
         case (OP_ACON_PAD)
             call acon_pad(d, a)
         case (OP_SPREAD)
@@ -2351,11 +2351,27 @@ contains
 
     ! Temporary d takes over the storage of array result a, which must be
     ! completely defined.
-    subroutine take(d, a)
+    subroutine take(d, a, keep_def)
         integer, intent(in) :: d, a
+        ! (A POINTER result: its elements' record of being defined is kept.)
+        logical, intent(in), optional :: keep_def
         integer :: r
-        if (.not. arrs(a)%alloc) call fail('the result "'//aname(a)//'" of the function is not allocated')
-        call require_defined(a)
+        logical :: keep
+        logical, pointer, contiguous :: def(:)
+        integer(i8) :: ndef
+        logical :: tracked
+        keep = .false.
+        if (present(keep_def)) keep = keep_def
+        if (.not. arrs(a)%alloc) then
+            if (.not. keep) call fail('the result "'//aname(a)//'" of the function is not allocated')
+            ! (A disassociated POINTER result.)
+            if (arrs(d)%alloc) call arr_free(d)
+            return
+        end if
+        if (.not. keep) call require_defined(a)
+        def => arrs(a)%def
+        ndef = arrs(a)%ndef
+        tracked = arrs(a)%tracked
         if (arrs(d)%alloc) call arr_free(d)
         if (associated(arrs(d)%iv) .and. arrs(d)%owner) deallocate (arrs(d)%iv)
         if (associated(arrs(d)%rv) .and. arrs(d)%owner) deallocate (arrs(d)%rv)
@@ -2374,6 +2390,11 @@ contains
         arrs(d)%tracked = .false.
         arrs(d)%n = arrs(a)%n
         arrs(d)%ndef = arrs(a)%n
+        if (keep .and. tracked) then
+            arrs(d)%def => def
+            arrs(d)%ndef = ndef
+            arrs(d)%tracked = .true.
+        end if
         arrs(d)%ext(1:r) = arrs(a)%ext(1:r)
         arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
         arrs(d)%lo(1:r) = 1

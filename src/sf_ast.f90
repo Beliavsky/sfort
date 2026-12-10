@@ -24,7 +24,7 @@ module sf_ast
                                   N_FORALL_PUSH = 64, N_ENUM_TYPE = 65, &
                                   N_DO_CONCURRENT = 66, N_LOCALITY = 67, N_SELECT_RANK = 68, &
                                   N_NAMELIST = 69, N_SYNC = 70, N_LOCK = 71, N_EVENT = 72, &
-                                  N_EQUIV = 73
+                                  N_EQUIV = 73, N_COMMON = 74
     ! Program units
     integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
     ! Operators (node%op for N_UNARY and N_BINARY)
