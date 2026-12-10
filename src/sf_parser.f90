@@ -2022,6 +2022,13 @@ contains
         case ('errorstop')
             p = p + 1
             s = parse_stop(line, col, .true.)
+        case ('pause')
+            ! PAUSE [code] (deleted in F95): N_STOP with ival 2.
+            call std_deleted(1995, 'PAUSE', line, col)
+            p = p + 1
+            s = parse_stop(line, col, .false.)
+            if (nodes(s)%b /= 0) call error_at_node(s, 'PAUSE has no QUIET=')
+            nodes(s)%ival = 2
         case ('continue')
             p = p + 1
             call expect_eos()
@@ -2726,7 +2733,12 @@ contains
             end if
             do
                 if (tk(0) /= T_NAME) call error_here('expected a variable in the COMMON statement'//found())
-                e = parse_primary()
+                ! (A name, with b its shape when given here, which
+                ! normalize_spec moves to its declaration.)
+                e = new_node(N_NAME, cur_line(), cur_col())
+                nodes(e)%name = tx(0)
+                p = p + 1
+                if (is_op(0, '(')) nodes(e)%b = parse_shape()
                 call add_kid(g, e)
                 if (.not. is_op(0, ',')) exit
                 p = p + 1
@@ -2823,7 +2835,7 @@ contains
     ! INTENT statement.
     integer function parse_attr_stmt(kw) result(s)
         character(*), intent(in) :: kw
-        integer :: e, v, sh
+        integer :: e, v, sh, nblocks
         s = new_node(N_ATTR, cur_line(), cur_col())
         nodes(s)%name = kw
         p = p + 1
@@ -2866,8 +2878,18 @@ contains
             end if
         end select
         if (is_op(0, '::')) p = p + 1
+        nblocks = 0
         do
-            if (kw == 'save' .and. is_op(0, '/')) call error_here('COMMON blocks are not supported')
+            if (kw == 'save' .and. is_op(0, '/')) then
+                ! SAVE /block/: COMMON blocks are global, so always kept.
+                p = p + 1
+                if (expect_name('a COMMON block name') == '') continue
+                call expect_op('/')
+                nblocks = nblocks + 1
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+                cycle
+            end if
             e = new_node(N_ENTITY, cur_line(), cur_col())
             nodes(e)%name = expect_name('a name')
             if (is_op(0, '(')) then
@@ -2883,6 +2905,8 @@ contains
             p = p + 1
         end do
         call expect_eos()
+        ! (Only blocks, not SAVE of everything: a COMMON statement of none.)
+        if (nblocks > 0 .and. nkids(s) == 0) s = new_node(N_COMMON, nodes(s)%line, nodes(s)%col)
     end function parse_attr_stmt
 
     ! Merge the attribute statements of the specification part of unit into
@@ -2908,7 +2932,7 @@ contains
             end select
         end do
         call data_saves()
-        if (.not. any_attr()) return
+        if (.not. any_attr() .and. .not. own_lengths()) return
         allocate (list(4*n + 4), out(4*n + 4))
         nl = 0
         do i = 1, spec_end - 1
@@ -2920,6 +2944,11 @@ contains
                     nodes(d)%nk = 0
                     deallocate (nodes(d)%kids)
                     call add_kid(d, kid(s, j))
+                    ! (CHARACTER name*n of a length of its own.)
+                    if (nodes(kid(s, j))%d /= 0) then
+                        nodes(d)%c = nodes(kid(s, j))%d
+                        nodes(kid(s, j))%d = 0
+                    end if
                     call push(list, nl, d)
                 end do
             else
@@ -2930,6 +2959,11 @@ contains
         save_all = .false.
         do i = 1, nl
             s = list(i)
+            if (nodes(s)%kind == N_COMMON) then
+                call push(out, no, s)
+                call common_shapes(s)
+                cycle
+            end if
             if (nodes(s)%kind /= N_ATTR) then
                 call push(out, no, s)
                 cycle
@@ -3066,12 +3100,63 @@ contains
         end subroutine save_object
 
         logical function any_attr()
-            integer :: q
+            integer :: q, g, x
             any_attr = .false.
             do q = 1, spec_end - 1
                 if (nodes(kid(unit, q))%kind == N_ATTR) any_attr = .true.
+                ! (So do shapes given in COMMON statements.)
+                if (nodes(kid(unit, q))%kind == N_COMMON) then
+                    do g = 1, nkids(kid(unit, q))
+                        do x = 1, nkids(kid(kid(unit, q), g))
+                            if (nodes(kid(kid(kid(unit, q), g), x))%b /= 0) any_attr = .true.
+                        end do
+                    end do
+                end if
             end do
         end function any_attr
+
+        ! Whether a declaration has CHARACTER entities of lengths of their own.
+        logical function own_lengths()
+            integer :: q, w
+            own_lengths = .false.
+            do q = 1, spec_end - 1
+                if (nodes(kid(unit, q))%kind /= N_DECL) cycle
+                do w = 1, nkids(kid(unit, q))
+                    if (nodes(kid(kid(unit, q), w))%d /= 0) own_lengths = .true.
+                end do
+            end do
+        end function own_lengths
+
+        ! The shapes in COMMON statement s, COMMON /b/ x(n), as by DIMENSION.
+        subroutine common_shapes(s)
+            integer, value :: s
+            integer :: g, q, x, k, d, m
+            do g = 1, nkids(s)
+                do q = 1, nkids(kid(s, g))
+                    x = kid(kid(s, g), q)
+                    if (nodes(x)%b == 0) cycle
+                    k = find_decl(nodes(x)%name)
+                    if (k == 0) then
+                        k = new_node(N_DECL, nodes(x)%line, nodes(x)%col)
+                        nodes(k)%op = BASE_IMPLICIT
+                        m = new_node(N_ENTITY, nodes(x)%line, nodes(x)%col)
+                        nodes(m)%name = nodes(x)%name
+                        call add_kid(k, m)
+                        call push(out, no, k)
+                    end if
+                    d = kid(k, 1)
+                    if (nodes(d)%b /= 0 .or. nodes(k)%b /= 0) call die(nodes(x)%line, nodes(x)%col, &
+                                                                       'the shape of "'//nodes(x)%name// &
+                                                                       '" is given twice', EXIT_SOURCE_ERROR)
+                    nodes(d)%b = nodes(x)%b
+                    nodes(x)%b = 0
+                    if (in_out(k)) then
+                        call remove(out, no, k)
+                        call push(out, no, k)
+                    end if
+                end do
+            end do
+        end subroutine common_shapes
 
         subroutine push(a, na, v)
             integer, allocatable, intent(inout) :: a(:)
@@ -3389,12 +3474,23 @@ contains
                     if (ent_star) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_LEN_STAR, i8))
                     len_from_entity = .true.
                 else if (.not. (len_from_entity .and. same_length(nodes(s)%c, ent_len))) then
-                    call error_here('CHARACTER entities of different lengths in one declaration are not supported '// &
-                                    'yet; declare them separately')
+                    ! A length of its own: d, for normalize_spec, which
+                    ! gives the entity a declaration of its own.
+                    if (ent_star .or. iand(int(nodes(s)%ival), DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &
+                        call error_here('CHARACTER entities of different lengths in one declaration are not '// &
+                                        'supported yet with * or :; declare them separately')
+                    nodes(e)%d = ent_len
                 end if
             else if (base == BASE_CHARACTER) then
-                if (len_from_entity) call error_here('CHARACTER entities of different lengths in one declaration '// &
-                                                     'are not supported yet; declare them separately')
+                if (len_from_entity) then
+                    ! (The declaration's length, 1, after name*n set it.)
+                    if (iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0) &
+                        call error_here('CHARACTER entities of different lengths in one declaration are not '// &
+                                        'supported yet with *; declare them separately')
+                    nodes(e)%d = new_node(N_INT, cur_line(), cur_col())
+                    nodes(nodes(e)%d)%name = '1'
+                    nodes(nodes(e)%d)%ival = 1
+                end if
                 seen_plain = .true.
             end if
             if (is_op(0, '=>')) then
@@ -4947,7 +5043,7 @@ contains
 
     ! TYPE [, attributes] [::] name, component declarations, END TYPE [name].
     integer function parse_type_def() result(s)
-        integer :: line, col, d, stop_at, pn
+        integer :: line, col, d, stop_at, pn, j, dd
         character(:), allocatable :: tname, attr
         line = cur_line()
         col = cur_col()
@@ -5018,7 +5114,24 @@ contains
             if (nodes(d)%kind /= N_DECL) &
                 call die(nodes(d)%line, nodes(d)%col, 'only component declarations can appear in a type definition', &
                          EXIT_SOURCE_ERROR)
-            call add_kid(s, d)
+            if (any([(nodes(kid(d, j))%d /= 0, j=1, nkids(d))])) then
+                ! CHARACTER components name*n of lengths of their own: a
+                ! declaration for each.
+                do j = 1, nkids(d)
+                    dd = new_node(N_DECL, nodes(d)%line, nodes(d)%col)
+                    nodes(dd) = nodes(d)
+                    nodes(dd)%nk = 0
+                    deallocate (nodes(dd)%kids)
+                    call add_kid(dd, kid(d, j))
+                    if (nodes(kid(d, j))%d /= 0) then
+                        nodes(dd)%c = nodes(kid(d, j))%d
+                        nodes(kid(d, j))%d = 0
+                    end if
+                    call add_kid(s, dd)
+                end do
+            else
+                call add_kid(s, d)
+            end if
         end do
         if (block_end() /= S_END_TYPE) call die(line, col, 'this TYPE has no matching END TYPE', EXIT_SOURCE_ERROR)
         if (is_word(0, 'endtype')) then

@@ -234,11 +234,21 @@ points references to the stand-in (symbols and generic specifics) at the
 real procedure; one with no real procedure stays missing, and calling it
 is an error, as an unresolved name is at link time.
 
-COMMON blocks hold scalars only. Each block and position gets one global
-slot, created by the first unit that names it (`common_key`/`common_slot`),
-and `apply_commons`, at the end of each unit's specification part, makes
-the unit's variables in the block aliases of those slots; the types at a
-position must agree.
+COMMON blocks hold scalars and explicit-shape arrays. Each block and
+position gets one global slot, or one static array (stored as its negated
+number), created by the first unit that names it
+(`common_key`/`common_slot`), and `apply_commons`, at the end of each
+unit's specification part, makes the unit's variables in the block
+aliases of those: a scalar's slot or an array's `arr` becomes the shared
+one. The type at a position, and an array's shape, must agree. A shape in
+the COMMON statement, `common /b/ x(n)`, is moved to the declaration by
+`normalize_spec`, as for DIMENSION. Storage is shared by object, not by
+byte, so blocks laid out differently in different units are not supported.
+
+Explicit-shape dummies are rebound on entry. A dummy whose bounds use a
+name the body has not declared yet, such as a PARAMETER of its own
+(`real p(n)` with `parameter (n=4)`), is rebound when the specification
+part ends instead.
 
 An explicit-shape or assumed-size dummy array is bound to its actual's
 storage like an assumed-shape one (from an element on, with `OP_BIND_AT`,

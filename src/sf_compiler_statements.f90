@@ -171,6 +171,7 @@ contains
                 cycle
             end if
             if (external_type_decl(s, e, ty)) cycle
+            if (intrinsic_type_decl(s, e)) cycle
             if (iand(int(nodes(s)%ival), DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                 call error('"'//name//'" is not a dummy argument, so it cannot have INTENT')
             if (iand(int(nodes(s)%ival), DECL_OPTIONAL) /= 0) &
@@ -338,20 +339,24 @@ contains
                 do j = 1, nkids(kid(pend_commons(i), g))
                     x = kid(kid(pend_commons(i), g), j)
                     call locate(x)
-                    if (nodes(x)%kind /= N_NAME) &
-                        call error_at(x, 'arrays in COMMON blocks are not supported yet')
                     id = find_in_scope(cur_scope, nodes(x)%name)
                     if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in a COMMON statement is not declared')
-                    if (syms(id)%rank > 0) call error_at(x, 'arrays in COMMON blocks are not supported yet')
+                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(j, i8))
+                    if (syms(id)%rank > 0) then
+                        call common_array(x, id, key)
+                        cycle
+                    end if
                     if (syms(id)%ty == TY_DT .or. syms(id)%ty == TY_STR) &
                         call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
                     if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
                         syms(id)%slot <= 0 .or. is_dummy_or_result(syms(id)%name)) &
                         call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
-                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(j, i8))
                     slot = 0
                     do k = 1, ncommon_obj
                         if (common_key(k)%s == key) then
+                            if (common_slot(k) < 0) &
+                                call error_at(x, '"'//syms(id)%name//'" is a scalar, but this object of the '// &
+                                              'COMMON block is an array elsewhere; that is not supported yet')
                             if (common_ty(k) /= syms(id)%ty) &
                                 call error_at(x, '"'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &
                                               ', but this object of the COMMON block is '//type_name(common_ty(k))// &
@@ -369,6 +374,66 @@ contains
         end do
         npend_common = 0
     contains
+        ! Array id in a COMMON block (its object key): every unit's array of
+        ! that object is one static array (entered as -its number), of the
+        ! same type and shape in each.
+        subroutine common_array(x, id, key)
+            integer, value :: x, id
+            character(*), intent(in) :: key
+            integer :: sh, r, dm, spec, k, arr
+            integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), hi
+            sh = syms(id)%decl_shape
+            if (syms(id)%ty == TY_DT .or. syms(id)%ty == TY_STR) &
+                call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
+            if (sh == 0 .or. syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. &
+                is_dummy_or_result(syms(id)%name)) &
+                call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
+            r = syms(id)%rank
+            do dm = 1, r
+                spec = kid(sh, dm)
+                if (nodes(spec)%kind == N_RANGE) then
+                    if (nodes(spec)%ival /= 0 .or. nodes(spec)%b == 0) &
+                        call error_at(x, 'an array in a COMMON block needs an explicit shape')
+                    lo(dm) = 1
+                    if (nodes(spec)%a /= 0) lo(dm) = const_int(nodes(spec)%a)
+                    hi = const_int(nodes(spec)%b)
+                else
+                    lo(dm) = 1
+                    hi = const_int(spec)
+                end if
+                ext(dm) = max(hi - lo(dm) + 1, 0_i8)
+            end do
+            do k = 1, ncommon_obj
+                if (common_key(k)%s /= key) cycle
+                if (common_slot(k) > 0) &
+                    call error_at(x, '"'//syms(id)%name//'" is an array, but this object of the COMMON block '// &
+                                  'is a scalar elsewhere; that is not supported yet')
+                arr = -common_slot(k)
+                if (common_ty(k) /= syms(id)%ty) &
+                    call error_at(x, '"'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &
+                                  ', but this object of the COMMON block is '//type_name(common_ty(k))// &
+                                  ' elsewhere; storage shared by different types is not supported')
+                if (prog%arrays(arr)%rank /= r) then
+                    call error_at(x, 'array "'//syms(id)%name//'" has a different shape from this object of '// &
+                                  'the COMMON block elsewhere; that is not supported yet')
+                else if (any(prog%arrays(arr)%lo(1:r) /= lo(1:r)) .or. any(prog%arrays(arr)%ext(1:r) /= ext(1:r))) then
+                    call error_at(x, 'array "'//syms(id)%name//'" has a different shape from this object of '// &
+                                  'the COMMON block elsewhere; that is not supported yet')
+                end if
+                syms(id)%arr = arr
+                return
+            end do
+            arr = new_array(syms(id)%name, r)
+            prog%arrays(arr)%bank = prog%arrays(syms(id)%arr)%bank
+            prog%arrays(arr)%kind = prog%arrays(syms(id)%arr)%kind
+            prog%arrays(arr)%clen = prog%arrays(syms(id)%arr)%clen
+            prog%arrays(arr)%lo(1:r) = lo(1:r)
+            prog%arrays(arr)%ext(1:r) = ext(1:r)
+            prog%arrays(arr)%is_static = .true.
+            call add_common(key, -arr, syms(id)%ty)
+            syms(id)%arr = arr
+        end subroutine common_array
+
         subroutine add_common(kname, kslot, kty)
             character(*), intent(in) :: kname
             integer, value :: kslot, kty
@@ -676,6 +741,7 @@ contains
         id = add_symbol(name, ty, 0, is_param)
         syms(id)%rank = r
         syms(id)%arr = arr
+        syms(id)%decl_shape = shape
         syms(id)%is_alloc = is_alloc
         ! (The size of a rank-1 array whose bounds are constants.)
         if (r == 1 .and. .not. is_alloc .and. ndeferred == 0 .and. nimplied == 0) then
@@ -921,6 +987,7 @@ contains
         case (N_EQUIV)
             call gen_equivalence(s)
         case (N_STOP)
+            if (in_pure() .and. nodes(s)%ival == 2) call error('PAUSE is not allowed in '//unit_name())
             if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
             call gen_stop(s)
         case (N_CALL_STMT)

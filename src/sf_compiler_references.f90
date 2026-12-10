@@ -3262,7 +3262,7 @@ contains
                     do j = 1, nd
                         if (j == i .or. actual(j) == 0) cycle
                         if (nodes(actual(j))%kind == N_NAME .or. nodes(actual(j))%kind == N_CALL) then
-                            if (nodes(actual(j))%name == nodes(k)%name) &
+                            if (nodes(actual(j))%name == nodes(k)%name .and. .not. harmless_alias(j)) &
                                 call error('"'//nodes(k)%name//'" is passed to "'//sname//'" twice, and argument "'// &
                                            dname//'" can change it')
                         end if
@@ -3338,6 +3338,22 @@ contains
         end do
         call finish_copies(mark)
     contains
+        ! Whether actual j, naming the variable that actual i (which may
+        ! change it) names, is harmless, for dummies without INTENT, as in
+        ! FORTRAN 77 (with INTENT, the aliasing the standard forbids is an
+        ! error): j is passed in only, so not copied back over it, or both
+        ! are whole arrays, bound to the same storage as compiled code
+        ! passes them.
+        logical function harmless_alias(j) result(ok)
+            integer, value :: j
+            ok = .false.
+            if (procs(pid)%dintent(i) /= 0 .or. procs(pid)%dintent(j) /= 0) return
+            ok = .not. definable_actual(actual(j)) .or. dummy_unchanged(pid, j)
+            if (ok) return
+            ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
+                 nodes(actual(j))%kind == N_NAME .and. procs(pid)%drank(j) > 0
+        end function harmless_alias
+
         subroutine not_variable()
             call error('argument "'//dname//'" of "'//sname//'" is INTENT('//intent_word(i)// &
                        '), so it must be a variable')

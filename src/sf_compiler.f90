@@ -128,6 +128,8 @@ module sf_compiler
         ! A rank-1 array of constant bounds: its size (for RESHAPE's SHAPE),
         ! also when it is allocated on entry; -1 otherwise.
         integer :: const_size = -1
+        ! An array declared with a shape (an N_SHAPE): it, for COMMON.
+        integer :: decl_shape = 0
         ! A CHARACTER scalar of deferred length (len=:), which takes the length
         ! of each value assigned; otherwise values are padded or truncated.
         logical :: cdeferred = .false.
@@ -539,6 +541,8 @@ module sf_compiler
     ! but jumped over (they ran in earlier steps); 0 for none. The scope of
     ! the main program.
     integer :: repl_skip_line = 0, main_scope = 0
+    ! (The node of the main program being compiled.)
+    integer :: main_node = 0
 
     ! Native modules (see sf_native): the name of each, the source text of
     ! its library around the wrappers (the modules before it and its own text;
@@ -1234,6 +1238,10 @@ module sf_compiler
         module subroutine gen_data(s)
             integer, value :: s
         end subroutine gen_data
+
+        module logical function intrinsic_type_decl(s, e) result(yes)
+            integer, value :: s, e
+        end function intrinsic_type_decl
 
         module logical function external_type_decl(s, e, ty) result(yes)
             integer, value :: s, e, ty

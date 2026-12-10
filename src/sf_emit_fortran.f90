@@ -600,8 +600,12 @@ contains
         case (N_RETURN)
             call put(lb//'return')
         case (N_STOP)
-            s = merge('error stop', 'stop      ', nodes(st)%ival == 1)
-            s = trim(s)
+            if (nodes(st)%ival == 2) then
+                s = 'pause'
+            else
+                s = merge('error stop', 'stop      ', nodes(st)%ival == 1)
+                s = trim(s)
+            end if
             if (nodes(st)%a /= 0) s = s//' '//expr_text(nodes(st)%a)
             if (nodes(st)%b /= 0) s = s//', quiet='//expr_text(nodes(st)%b)
             call put(lb//s)
@@ -717,6 +721,7 @@ contains
             depth = depth - 1
             call put('end interface')
         case (N_COMMON)
+            if (nkids(st) == 0) return
             s = 'common '
             do j = 1, nkids(st)
                 s = s//'/'//nodes(kid(st, j))%name//'/ '//list_text(kid(st, j))//' '

@@ -1037,7 +1037,7 @@ contains
     ! than a variable. The type must agree with the function's.
     module logical function external_type_decl(s, e, ty) result(yes)
         integer, value :: s, e, ty
-        integer :: id, pid
+        integer :: id, pid, u
         character(:), allocatable :: name
         yes = .false.
         name = nodes(e)%name
@@ -1056,12 +1056,52 @@ contains
         end if
         if (lookup(name) /= id) return
         if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
+        if (iand(int(nodes(s)%ival), DECL_EXTERNAL) == 0 .and. .not. is_dummy_or_result(name)) then
+            ! (A unit that defines the name, assigning it or passing it to a
+            ! subroutine, which needs EXTERNAL for a procedure, and does not
+            ! call it, has a variable named like an external procedure, as
+            ! F77 programs often do.)
+            u = 0
+            if (cur_proc > 0) then
+                u = procs(cur_proc)%node
+            else if (cur_scope == main_scope) then
+                u = main_node
+            end if
+            if (u > 0) then
+                if (changes_dummy(u, name) .and. .not. called_in(u, name, .false.)) return
+            end if
+        end if
         if (procs(pid)%is_sub) call error('"'//name//'" is an external subroutine, so it has no type')
         if (procs(pid)%rty /= ty) call error('external function "'//name//'" returns '//type_name(procs(pid)%rty)// &
                                              ', not '//type_name(ty))
         call declare_external_here(id, .false.)
         yes = .true.
     end function external_type_decl
+
+    ! Whether entity e of declaration s gives the type of an elemental
+    ! intrinsic function the unit calls (and does not define), as in
+    ! "LOGICAL btest" in FORTRAN 77 programs: it stays the intrinsic.
+    module logical function intrinsic_type_decl(s, e) result(yes)
+        integer, value :: s, e
+        integer :: u
+        character(:), allocatable :: name
+        yes = .false.
+        name = nodes(e)%name
+        if (iand(int(nodes(s)%ival), DECL_EXTERNAL + DECL_PARAMETER) /= 0) return
+        if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
+        if (lookup(name) /= 0) return
+        if (.not. is_elemental(name)) return
+        u = 0
+        if (cur_proc > 0) then
+            u = procs(cur_proc)%node
+        else if (cur_scope == main_scope) then
+            u = main_node
+        end if
+        if (u <= 0) return
+        if (.not. called_in(u, name, .false.)) return
+        if (changes_dummy(u, name)) return
+        yes = .true.
+    end function intrinsic_type_decl
 
     ! The external procedure of symbol id is declared in the current scope
     ! (by a type declaration or an interface), which gives a function its type.

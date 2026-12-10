@@ -64,7 +64,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | VOLATILE attribute | F2003 | ✅ | Attribute and statement, also for variables of a module or the host; not for PARAMETERs, components or in PURE procedures. It has no effect, since the VM always reads variables from their storage | volatile_contiguous, volatile_parameter, volatile_pure_local, volatile_component |
 | Statement labels | F77 or earlier | ✅ |  | labels, f77_labels |
 | Construct and procedure endings | Mixed | ✅ |  | syntax_forms |
-| COMMON blocks | F77 or earlier | 🟡 | Named and blank COMMON of scalars, the same block in several units sharing storage by position; not arrays in COMMON or BLOCK DATA | common_scalars |
+| COMMON blocks | F77 or earlier | 🟡 | Named and blank COMMON of scalars and explicit-shape arrays (the shape in the declaration or the COMMON statement), the same block in several units sharing storage by position, `SAVE /name/`. Each object must have the same type, and an array the same shape, in every unit; not BLOCK DATA, CHARACTER or derived-type objects | common_scalars, common_arrays, common_array_shapes |
 | BLOCK DATA | F77 or earlier | ❌ |  | unsupported_block_data |
 | DATA statements | F77 or earlier | ✅ | Scalars, arrays, elements, implied-DO lists; also among executable statements | data_statements, data_late |
 | EQUIVALENCE | F77 or earlier | 🟡 | Scalars with an element of an array (constant subscripts), an array (its first element) or another scalar of the same type and kind, in programs and procedures; not objects of different types (sfort keeps values typed), arrays with each other, CHARACTER, derived types or module variables | equivalence_scalars, equivalence_element, equivalence_types |
@@ -114,6 +114,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | STOP with a code | Mixed | ✅ |  | stop_code, stop_message |
 | ERROR STOP | F2008 | ✅ |  | error_stop_code |
 | STOP and ERROR STOP with QUIET= | F2018 | ✅ | Nothing written; the exit status kept | stop_quiet, stop_quiet_code, stop_quiet_false, stop_quiet_not_logical |
+| PAUSE | F77 or earlier; deleted in F95 | ✅ | As in gfortran: the code and a prompt on standard error, then a line of input; `go` resumes, other input or its end ends the program with status 0. An error with `-std=f95` and later | pause_statement, pause_f95 |
 
 ## Arrays
 
@@ -170,6 +171,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ |  | character_basics |
 | Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec | feature_deferred_char_arr2, alloc_typed |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
+| Lengths of entities, `character a*2, b(3)*5` | F77 or earlier | ✅ | Different lengths in one declaration, also for components; not mixed with `*(*)` or `:` | char_entity_lengths |
 | Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |
 | CHARACTER functions | F77 or earlier | ✅ |  | function_prefixes, character_arrays |
 | String intrinsics | Mixed | ✅ |  | character_basics, feature_string_intrinsics2 |
@@ -231,7 +233,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Internal procedures with host association | F90 | ✅ |  | internal_procedures, internal_procedures2 |
 | Generic interfaces | F90 | ✅ | A module may extend a generic name or operator it imports; a generic may extend an intrinsic such as REPEAT or ALLOCATED (also called with arrays, where the intrinsic applies, inside its module); a call may omit OPTIONAL arguments of derived type; a matching nonelemental specific is chosen over an elemental one; generics in specification expressions (bounds of automatic arrays, dummies and results) ; a generic with the name of a derived type (user-defined constructors) | generic_interfaces, generic_type_constructor, public_undefined_operator, generic_optional_derived_dummy, generic_extends_intrinsic_arrays, generic_nonelemental_first, generic_in_declaration_bound, generic_in_dummy_bounds, paren_struct_defined_plus, generic_extend_imported, generic_extends_intrinsic |
 | Interface blocks for external procedures | F90 | ✅ |  | external_procedures |
-| Dummy procedures | F77 or earlier | 🟡 | Not intrinsic procedures as actual arguments | procedure_arguments, implicit_dummy_procedures, unsupported_intrinsic_actual |
+| Dummy procedures | F77 or earlier | 🟡 | With implicit interfaces (EXTERNAL) too, and passed on through them. Not intrinsic procedures as actual arguments | procedure_arguments, implicit_dummy_procedures, implicit_procedure_argument, unsupported_intrinsic_actual |
 | Procedure pointers | F2003 | 🟡 | Not as function results | procedure_pointers |
 | ENTRY statements | F77 or earlier | ❌ |  | unsupported_entry |
 | Statement functions | F77 or earlier | 🟡 | `f(x, y) = expr` after the declarations; each reference is the expression with the arguments, which must have the dummies' types, converted to the function's type; references to earlier statement functions; in programs and procedures, and their internal procedures. Not CHARACTER statement functions | f77_statement_functions, stmt_function_argument_type, stmt_function_argument_count, stmt_function_recursive, stmt_function_character, stmt_function_no_type |

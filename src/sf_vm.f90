@@ -26,7 +26,7 @@ module sf_vm
     use sf_native, only: native_call
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
-                         fmt_in_begin, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
+                         fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
                          put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
                          fmt_set_modes, ld_set_comma, in_pad_no, nml_find_group, nml_designator, nml_value_ahead, &
                          in_forget
@@ -595,9 +595,11 @@ contains
                 ! d = CHARACTER slot receiving the record of an internal WRITE
                 call print_end(d)
             case (OP_STOP)
-                ! d = 1 for ERROR STOP; k = 0 none, 1 INTEGER code in slot a, 2 string a;
-                ! b = the LOGICAL slot of QUIET= (0 for none)
-                if (b /= 0) then
+                ! d = 1 for ERROR STOP, 2 for PAUSE; k = 0 none, 1 INTEGER code
+                ! in slot a, 2 string a; b = the LOGICAL slot of QUIET= (0 for none)
+                if (d == 2) then
+                    call do_pause(k, a)
+                else if (b /= 0) then
                     call do_stop(d == 1, k, a, getl(b))
                 else
                     call do_stop(d == 1, k, a, .false.)
@@ -2910,6 +2912,9 @@ contains
         arrs(a)%def => arrs(d)%def
         arrs(a)%ndef = arrs(d)%ndef
         if (associated(arrs(a)%def) .and. arrs(d)%n /= arrs(a)%n) arrs(a)%ndef = count(arrs(a)%def(1:arrs(a)%n))
+        ! (No flags: every element is defined, also those of an actual with
+        ! more elements than the dummy.)
+        if (.not. associated(arrs(a)%def)) arrs(a)%ndef = arrs(a)%n
         nullify (arrs(d)%iv, arrs(d)%rv, arrs(d)%lv, arrs(d)%sv, arrs(d)%zv, arrs(d)%def)
         arrs(d)%owner = .true.
         arrs(d)%alloc = .false.
@@ -5617,6 +5622,7 @@ contains
                 call read_element(a, i)
             end do
         case (OP_READ_END)
+            if (rd_formatted .and. .not. rd_failed .and. .not. rd_noadv) call fmt_in_end()
             call check_eor()
             if (rd_size /= 0) call seti(rd_size, int(in_size, i8))
             if (rd_noadv .and. .not. rd_failed) call in_keep()
@@ -7804,5 +7810,33 @@ contains
         end select
         call quit(code)
     end subroutine do_stop
+
+    ! PAUSE, as gfortran: the code and a prompt on standard error, then a
+    ! line of standard input; "go" resumes, anything else (or the end of
+    ! the input) ends the program, with status 0 and no message.
+    subroutine do_pause(how, a)
+        !GCC$ ATTRIBUTES NOINLINE :: do_pause
+        integer, intent(in) :: how, a
+        character(len=256) :: line
+        integer :: ios
+        flush (output_unit)
+        select case (how)
+        case (1)
+            write (error_unit, '(a)') 'PAUSE '//int_str(geti(a))
+        case (2)
+            write (error_unit, '(a)') 'PAUSE '//getc(a)
+        case default
+            write (error_unit, '(a)') 'PAUSE '
+        end select
+        write (error_unit, '(a)') 'To resume execution, type go.  Other input will terminate the job.'
+        read (5, '(a)', iostat=ios) line
+        if (ios == 0) then
+            if (trim(line) == 'go') then
+                write (error_unit, '(a)') 'RESUMED'
+                return
+            end if
+        end if
+        call quit(0)
+    end subroutine do_pause
 
 end module sf_vm

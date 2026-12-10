@@ -9,6 +9,7 @@ contains
         integer, value :: pid
         integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat
         logical :: in_spec
+        logical, allocatable :: late_rebound(:)
         f = procs(pid)%node
         ! A procedure of a native module: its body is a call of the library.
         nat = native_cur
@@ -150,9 +151,18 @@ contains
             end if
         end do
         ! Explicit-shape and assumed-size dummies take their declared bounds,
-        ! which may use the other arguments.
+        ! which may use the other arguments; bounds using names the body
+        ! declares, its PARAMETERs (as p(n) with PARAMETER (n=4)), at the end
+        ! of its specification part.
+        allocate (late_rebound(procs(pid)%nd))
+        late_rebound = .false.
         do i = 1, procs(pid)%nd
-            if (procs(pid)%dshape(i) /= 0) call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
+            if (procs(pid)%dshape(i) == 0) cycle
+            if (names_known(procs(pid)%dshape(i))) then
+                call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
+            else
+                late_rebound(i) = .true.
+            end if
         end do
         ! Explicit-shape dummy arrays of derived type, received as assumed-shape
         ! ones: the actual's extents must be the declared ones.
@@ -301,6 +311,7 @@ contains
                     call declare_internals(f, sc)
                     call allocate_result(pid)
                     call apply_commons()
+                    call late_rebounds()
                 end if
                 in_spec = .false.
                 call gen_stmt(s)
@@ -314,6 +325,7 @@ contains
             call declare_internals(f, sc)
             call allocate_result(pid)
             call apply_commons()
+            call late_rebounds()
         end if
         call locate(f)
         call emit_return()
@@ -372,6 +384,36 @@ contains
             syms(lid)%is_alloc = .false.
         end subroutine value_array_copy
 
+        ! The bounds of dummies left until the specification part is done.
+        subroutine late_rebounds()
+            integer :: q
+            do q = 1, procs(pid)%nd
+                if (.not. late_rebound(q)) cycle
+                call locate(procs(pid)%dshape(q))
+                call emit_rebound(procs(pid)%dstore(q), procs(pid)%dshape(q))
+                late_rebound(q) = .false.
+            end do
+        end subroutine late_rebounds
+
+        ! Whether the names in expression (or shape) n are all declared.
+        recursive logical function names_known(n) result(ok)
+            integer, value :: n
+            integer :: q
+            ok = .true.
+            if (n <= 0) return
+            if (nodes(n)%kind == N_NAME) then
+                if (lookup(nodes(n)%name) == 0) then
+                    ok = .false.
+                    return
+                end if
+            end if
+            if (.not. names_known(nodes(n)%a)) ok = .false.
+            if (ok .and. .not. names_known(nodes(n)%b)) ok = .false.
+            do q = 1, nkids(n)
+                if (.not. ok) exit
+                if (.not. names_known(kid(n, q))) ok = .false.
+            end do
+        end function names_known
     end subroutine compile_function
 
     ! On entry: an error unless explicit-shape dummy nm of derived type of

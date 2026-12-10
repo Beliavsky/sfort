@@ -180,6 +180,7 @@ contains
         cur_scope = push_scope(ext_scope)
         unit_scope = cur_scope
         main_scope = cur_scope
+        main_node = root
         jskip = 0
         cur_proc = 0
         call begin_labels()
@@ -1459,6 +1460,17 @@ contains
                 do q = 1, nkids(n)
                     if (base_is(kid(n, q))) found = .true.
                 end do
+            case (N_CALL)
+                ! An argument of a function reference, which may change it,
+                ! as ran1(idum) does (or a subscript, taken as one), but not
+                ! of an elemental intrinsic.
+                if (nodes(n)%name /= dn .and. .not. is_elemental(nodes(n)%name)) then
+                    do q = 1, nkids(n)
+                        if (nodes(kid(n, q))%kind == N_NAME .or. nodes(kid(n, q))%kind == N_KWARG) then
+                            if (base_is(kid(n, q))) found = .true.
+                        end if
+                    end do
+                end if
             case (N_FUNCTION)
                 ! (An internal procedure's own dummy of that name is not it.)
                 if (n /= fn) return
@@ -2237,6 +2249,17 @@ contains
             integer :: e, kn, sh, dm, rg
             d = new_node(N_DECL, at_line, at_col)
             kn = 0
+            if (er < 0) then
+                ! (A dummy procedure: EXTERNAL, typed if a function.)
+                nodes(d)%ival = DECL_EXTERNAL
+                if (ety == TY_NONE) then
+                    nodes(d)%op = BASE_IMPLICIT
+                    e = new_node(N_ENTITY, at_line, at_col)
+                    nodes(e)%name = ename
+                    call add_kid(d, e)
+                    return
+                end if
+            end if
             select case (ety)
             case (TY_I4, TY_I8)
                 nodes(d)%op = BASE_INTEGER
@@ -2252,7 +2275,7 @@ contains
                 kn = kind_of(ety)
             case (TY_STR)
                 nodes(d)%op = BASE_CHARACTER
-                nodes(d)%ival = DECL_LEN_STAR
+                nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_STAR, kind(nodes(d)%ival)))
             case (TY_DT)
                 nodes(d)%op = BASE_DERIVED
                 nodes(d)%name = dtypes(edt)%name
@@ -2358,8 +2381,18 @@ contains
             if (nodes(a)%kind == N_NAME) then
                 i = lookup(nodes(a)%name)
                 if (i > 0) then
-                    if (syms(i)%proc > 0 .or. syms(i)%pslot > 0) &
-                        call error_at(a, 'passing a procedure through an implicit interface is not supported yet')
+                    if (syms(i)%proc > 0 .or. syms(i)%pslot > 0) then
+                        ! A procedure: a dummy procedure of the interface (rank
+                        ! -1), EXTERNAL, of the procedure's type if a function.
+                        dt(k) = 0
+                        ty(k) = syms(i)%ty
+                        if (syms(i)%proc > 0) then
+                            if (procs(syms(i)%proc)%is_sub) ty(k) = TY_NONE
+                        end if
+                        r(k) = -1
+                        key = key//',P'//int_str(int(ty(k), i8))
+                        cycle
+                    end if
                 end if
             end if
             dt(k) = 0

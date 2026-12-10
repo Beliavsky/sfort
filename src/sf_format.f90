@@ -23,7 +23,7 @@ module sf_format
     public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_set_modes, ld_set_comma, &
               nml_find_group, nml_designator, nml_value_ahead, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_push, fmt_pop, &
-              in_begin, in_end, in_eof, fmt_in_begin, fmt_in_field, ld_begin, ld_next, &
+              in_begin, in_end, in_eof, fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
 
     integer, parameter :: ED_DATA = 1, ED_STR = 2, ED_X = 3, ED_TL = 4, ED_TR = 5, ED_T = 6, &
@@ -286,6 +286,38 @@ contains
         lz_mode = ''
         scale = 0
     end subroutine fmt_in_begin
+
+    ! At the end of the input list: the control edits up to the next data
+    ! edit, a colon or the end of the format, as '/' in "(15x,12a5/)",
+    ! which skips a record.
+    subroutine fmt_in_end()
+        if (.not. associated(f)) return
+        do
+            if (pos > size(f%e)) exit
+            select case (f%e(pos)%kind)
+            case (ED_DATA, ED_END, ED_COLON)
+                exit
+            case (ED_GSTART)
+                nstack = nstack + 1
+                gstart(nstack) = pos
+                gleft(nstack) = f%e(pos)%n
+                pos = pos + 1
+            case (ED_GEND)
+                gleft(nstack) = gleft(nstack) - 1
+                if (gleft(nstack) > 0) then
+                    pos = gstart(nstack) + 1
+                else
+                    nstack = nstack - 1
+                    pos = pos + 1
+                end if
+            case default
+                call control(f%e(pos))
+                pos = pos + 1
+            end select
+            if (in_eof) exit
+        end do
+        f => null()
+    end subroutine fmt_in_end
 
     ! The field for the next input item, whose type is what ('I' INTEGER, 'R'
     ! REAL, 'L' LOGICAL, 'C' CHARACTER of length clen), and the host format
