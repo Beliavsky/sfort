@@ -15,7 +15,7 @@ module sf_emit_fortran
     use sf_typing
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types, external_modules
+    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused
 
     ! Modules of gfortran module files: their stubs are not written, since
     ! gfortran uses the real modules.
@@ -66,6 +66,17 @@ module sf_emit_fortran
     logical, allocatable :: val_active(:)
     integer :: nval = 0
     logical :: no_rename = .false.
+    ! Units left out of the output because nothing kept refers to them
+    ! (external procedures, modules and module procedures), unless
+    ! --keep-unused; pruned_names: the names of such module procedures, for
+    ! the PUBLIC and PRIVATE lists.
+    logical :: keep_unused = .false.
+    ! The comments of the source are kept: cmt_last is the last source line
+    ! whose comments are written (or dropped), trail_line the last whose
+    ! trailing comment is.
+    integer :: cmt_last = 0, trail_line = 0
+    logical, allocatable :: pruned(:)
+    type(str_t), allocatable :: pruned_names(:)
     ! (--complex-as-real) While a CALL converting its arguments is written:
     ! names of converted arrays as written, not converted in place.
     logical :: zarg_plain = .false.
@@ -132,8 +143,20 @@ contains
             call emit_helper_module()
         end if
         pending_subs = [integer ::]
+        cmt_last = 0
+        trail_line = 0
+        call prune_units(root)
         do i = 1, nkids(root)
             u = kid(root, i)
+            if (pruned(u)) then
+                ! (Its comments go with it.)
+                cmt_last = max(cmt_last, nodes(u)%end_line)
+                call put_blank()
+                call put_comment('! sfort: omitted, never referenced: '//trim(merge('module   ', 'procedure', &
+                                 nodes(u)%kind == N_MODULE))//' '//nodes(u)%name)
+                report = report//'omitted    '//nodes(u)%name//': never referenced'//achar(10)
+                cycle
+            end if
             call put_blank()
             select case (nodes(u)%kind)
             case (N_MODULE)
@@ -251,6 +274,7 @@ contains
         why = unit_why(u)
         if (w /= 0) why = why//' (line '//int_str(int(nodes(w)%line, i8))//')'
         if (len(why) == 0) why = 'with its module'
+        call comments_before(nodes(u)%line)
         call put_comment('! sfort: copied, '//why)
         saved = depth
         depth = 0
@@ -266,6 +290,8 @@ contains
             end if
         end do
         deallocate (typeof_line, typeof_text)
+        ! (Its comments are in the text.)
+        cmt_last = max(cmt_last, nodes(u)%end_line)
         depth = saved
         report = report//'copied     '//what//': '//why//achar(10)
         ! A module's submodules go with it.
@@ -334,9 +360,14 @@ contains
     ! ------------------------------------------------------------------ units
     subroutine emit_program(u)
         integer, value :: u
+        integer :: at
+        call comments_before(nodes(u)%line)
+        at = len(out)
         if (len(nodes(u)%name) > 0) call put('program '//nodes(u)%name)
+        call trailing_comment(nodes(u)%line, at)
         depth = depth + 1
         call emit_body(u)
+        call comments_before(nodes(u)%end_line)
         depth = depth - 1
         if (len(nodes(u)%name) > 0) then
             call put('end program '//nodes(u)%name)
@@ -347,9 +378,12 @@ contains
 
     subroutine emit_module(m)
         integer, value :: m
-        integer :: j, f
+        integer :: j, f, at
         logical :: any_proc
+        call comments_before(nodes(m)%line)
+        at = len(out)
         call put('module '//nodes(m)%name)
+        call trailing_comment(nodes(m)%line, at)
         depth = depth + 1
         any_proc = .false.
         in_module = .true.
@@ -357,7 +391,7 @@ contains
         call emit_uses(m)
         do j = 1, nkids(m)
             if (nodes(kid(m, j))%kind == N_FUNCTION) then
-                any_proc = .true.
+                if (.not. pruned(kid(m, j))) any_proc = .true.
             else if (nodes(kid(m, j))%kind /= N_USE) then
                 call emit_stmt(kid(m, j))
             end if
@@ -372,6 +406,12 @@ contains
                 f = kid(m, j)
                 if (nodes(f)%kind /= N_FUNCTION) cycle
                 call put_blank()
+                if (pruned(f)) then
+                    cmt_last = max(cmt_last, nodes(f)%end_line)
+                    call put_comment('! sfort: omitted, never referenced: procedure '//nodes(f)%name)
+                    report = report//'omitted    '//nodes(f)%name//': never referenced'//achar(10)
+                    cycle
+                end if
                 if (unit_ok(f)) then
                     call emit_procedure(f)
                     call note_unit(f, 'procedure '//nodes(f)%name)
@@ -380,14 +420,24 @@ contains
                 end if
             end do
             depth = depth - 1
+        else
+            ! (Its procedures all left out.)
+            do j = 1, nkids(m)
+                f = kid(m, j)
+                if (nodes(f)%kind /= N_FUNCTION) cycle
+                call put_comment('! sfort: omitted, never referenced: procedure '//nodes(f)%name)
+                report = report//'omitted    '//nodes(f)%name//': never referenced'//achar(10)
+                cmt_last = max(cmt_last, nodes(f)%end_line)
+            end do
         end if
+        call comments_before(nodes(m)%end_line)
         call put('end module '//nodes(m)%name)
     end subroutine emit_module
 
     recursive subroutine emit_procedure(f)
         integer, value :: f
         character(:), allocatable :: h, what
-        integer :: j, d, mark
+        integer :: j, d, mark, at
         h = ''
         if (iand(nodes(f)%ival, int(FN_IMPURE, i8)) /= 0) h = h//'impure '
         if (iand(nodes(f)%ival, int(FN_PURE, i8)) /= 0) h = h//'pure '
@@ -413,12 +463,16 @@ contains
         end do
         h = h//')'
         if (nodes(f)%b /= 0) h = h//' result('//nodes(nodes(f)%b)%name//')'
+        call comments_before(nodes(f)%line)
+        at = len(out)
         call put(h)
+        call trailing_comment(nodes(f)%line, at)
         depth = depth + 1
         mark = nval
         call find_value_arrays(f)
         call emit_body(f)
         nval = mark
+        call comments_before(nodes(f)%end_line)
         depth = depth - 1
         call put('end '//what//' '//nodes(f)%name)
     end subroutine emit_procedure
@@ -497,7 +551,76 @@ contains
     end subroutine emit_implicit
 
     ! ------------------------------------------------------------------ statements
+    ! Statement st, with the comments of the source before it and the
+    ! trailing comment of its line.
     recursive subroutine emit_stmt(st)
+        integer, value :: st
+        integer :: at
+        if (nodes(st)%line <= 0) then
+            call emit_stmt_text(st)
+            return
+        end if
+        call comments_before(nodes(st)%line)
+        at = len(out)
+        call emit_stmt_text(st)
+        call trailing_comment(nodes(st)%line, at)
+    end subroutine emit_stmt
+
+    ! The comment lines of the source after those written, up to line k
+    ! (not included), indented as the code: whole-line comments, and
+    ! directives (!$omp ...) as written.
+    subroutine comments_before(k)
+        integer, value :: k
+        integer :: q
+        character(:), allocatable :: t
+        if (k <= 0) return
+        do q = cmt_last + 1, k - 1
+            t = trim(adjustl(source_line(q)))
+            if (len(t) == 0) cycle
+            if (t(1:1) == '!') call put_comment(t)
+        end do
+        cmt_last = max(cmt_last, k - 1)
+    end subroutine comments_before
+
+    ! The comment at the end of source line k (code, then "! text"), at the
+    ! end of the first line written since position at of the output (on a
+    ! line of its own before it when that line would be too long).
+    subroutine trailing_comment(k, at)
+        integer, value :: k, at
+        character(:), allocatable :: s, c
+        character :: q
+        integer :: i, nl
+        if (k <= 0 .or. k == trail_line) return
+        trail_line = k
+        cmt_last = max(cmt_last, k)
+        s = source_line(k)
+        q = ' '
+        c = ''
+        do i = 1, len(s)
+            if (q == ' ') then
+                if (s(i:i) == "'" .or. s(i:i) == '"') then
+                    q = s(i:i)
+                else if (s(i:i) == '!') then
+                    c = trim(s(i:))
+                    exit
+                end if
+            else if (s(i:i) == q) then
+                q = ' '
+            end if
+        end do
+        if (len(c) == 0) return
+        if (len_trim(s(1:i - 1)) == 0) return
+        if (at >= len(out)) return
+        nl = index(out(at + 1:), achar(10))
+        if (nl == 0) return
+        if (nl - 1 + 2 + len(c) <= 132) then
+            out = out(1:at + nl - 1)//'  '//c//out(at + nl:)
+        else
+            out = out(1:at)//repeat(' ', 4*depth)//c//achar(10)//out(at + 1:)
+        end if
+    end subroutine trailing_comment
+
+    recursive subroutine emit_stmt_text(st)
         integer, value :: st
         character(:), allocatable :: s, lb, cn
         integer :: j, arm
@@ -715,11 +838,21 @@ contains
         case (N_NULLIFY)
             call put(lb//'nullify ('//list_text(st)//')')
         case (N_INTERFACE)
+            ! (Left out, or without the specifics left out: prune_units.)
+            if (allocated(pruned)) then
+                if (pruned(st)) then
+                    call put_comment('! sfort: omitted, never referenced: interface '//nodes(st)%name)
+                    return
+                end if
+            end if
             call put(lb//'interface '//nodes(st)%name)
             depth = depth + 1
             s = 'module procedure '
+            arm = 0
             do j = 1, nkids(st)
-                if (j > 1) s = s//', '
+                if (is_pruned_name(nodes(kid(st, j))%name)) cycle
+                if (arm > 0) s = s//', '
+                arm = arm + 1
                 s = s//nodes(kid(st, j))%name
             end do
             call put(s)
@@ -763,7 +896,7 @@ contains
             ! (The typing pass rejects units with other statements.)
             call put('! sfort: internal error: statement kind '//int_str(int(nodes(st)%kind, i8)))
         end select
-    end subroutine emit_stmt
+    end subroutine emit_stmt_text
 
     recursive function data_values(v) result(s)
         integer, value :: v
@@ -1043,11 +1176,237 @@ contains
                 end do
                 cycle
             end if
+            ! (A PUBLIC or PRIVATE list: not module procedures left out.)
+            if (.not. renames .and. is_pruned_name(nodes(k)%name)) cycle
             if (len(s) > 0) s = s//', '
             s = s//nodes(k)%name
             if (renames .and. nodes(k)%a /= 0) s = s//' => '//nodes(nodes(k)%a)%name
         end do
     end function names_text
+
+    logical function is_pruned_name(name) result(yes)
+        character(*), intent(in) :: name
+        integer :: q
+        yes = .false.
+        if (.not. allocated(pruned_names)) return
+        do q = 1, size(pruned_names)
+            if (pruned_names(q)%s == name) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function is_pruned_name
+
+    ! The units to leave out (pruned): external procedures, modules and
+    ! module procedures that nothing kept refers to by name, starting from
+    ! the main program. Kept code refers to every name in it: a module's
+    ! specification part (type-bound procedures and USE lists keep the
+    ! procedures they name; PUBLIC and PRIVATE lists do not), the whole of
+    ! a procedure. A generic interface of a module (translated, not copied)
+    ! keeps only the specifics that references to it resolve to (the
+    ! typing's ann%specific), or all of them where that is not known: a
+    ! reference without it, one from a unit copied as written, any
+    ! ASSIGNMENT(=), or, with a copied unit kept, any OPERATOR. Modules
+    ! copied as written keep all their procedures; BLOCK DATA is always
+    ! kept. (By name, so a variable named like a procedure keeps it: never
+    ! too little.)
+    subroutine prune_units(root)
+        integer, value :: root
+        type(str_t), allocatable :: refs(:)
+        integer, allocatable :: cand(:), host(:), gens(:), ghost(:)
+        logical, allocatable :: kept(:), seen(:), gall(:), gdone(:)
+        integer :: nrefs, ncand, i, j, u, f, g, q
+        logical :: changed, any_copied, copied_now
+        if (allocated(pruned)) deallocate (pruned)
+        allocate (pruned(size(nodes)))
+        pruned = .false.
+        pruned_names = [str_t ::]
+        if (keep_unused) return
+        allocate (refs(64), seen(size(nodes)))
+        nrefs = 0
+        seen = .false.
+        ! Candidates: external procedures, modules, module procedures
+        ! (host: their module's place in cand).
+        allocate (cand(0), host(0), gens(0), ghost(0))
+        any_copied = .false.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            select case (nodes(u)%kind)
+            case (N_FUNCTION)
+                if (index(nodes(u)%name, ' ') > 0) cycle
+                cand = [cand, u]
+                host = [host, 0]
+            case (N_MODULE)
+                if (allocated(external_modules)) then
+                    if (any(external_modules == nodes(u)%name)) cycle
+                end if
+                cand = [cand, u]
+                host = [host, 0]
+                j = size(cand)
+                do f = 1, nkids(u)
+                    if (nodes(kid(u, f))%kind == N_INTERFACE .and. unit_ok(u)) then
+                        ! (A generic interface of specifics: kept as used.)
+                        if (len(nodes(kid(u, f))%name) > 0 .and. generic_list(kid(u, f))) then
+                            gens = [gens, kid(u, f)]
+                            ghost = [ghost, j]
+                        end if
+                    end if
+                    if (nodes(kid(u, f))%kind /= N_FUNCTION) cycle
+                    cand = [cand, kid(u, f)]
+                    host = [host, j]
+                end do
+            end select
+        end do
+        allocate (gall(size(gens)), gdone(size(gens)))
+        gall = .false.
+        gdone = .false.
+        ncand = size(cand)
+        allocate (kept(ncand))
+        kept = .false.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_PROGRAM) call collect(u, .false.)
+            ! (BLOCK DATA, named with a blank.)
+            if (nodes(u)%kind == N_FUNCTION .and. index(nodes(u)%name, ' ') > 0) call collect(u, .false.)
+        end do
+        changed = .true.
+        do while (changed)
+            changed = .false.
+            ! Generic interfaces whose specifics are all kept.
+            do g = 1, size(gens)
+                if (gdone(g) .or. .not. kept(ghost(g))) cycle
+                if (index(nodes(gens(g))%name, 'assignment(') == 1 .or. &
+                    (any_copied .and. index(nodes(gens(g))%name, 'operator(') == 1)) gall(g) = .true.
+                if (.not. gall(g)) cycle
+                gdone(g) = .true.
+                changed = .true.
+                do q = 1, nkids(gens(g))
+                    call add_ref(nodes(kid(gens(g), q))%name)
+                end do
+            end do
+            do i = 1, ncand
+                if (kept(i)) cycle
+                if (host(i) > 0) then
+                    if (.not. kept(host(i))) cycle
+                end if
+                if (.not. referenced(nodes(cand(i))%name)) then
+                    ! (A module copied as written keeps its procedures.)
+                    if (host(i) == 0) cycle
+                    if (unit_ok(cand(host(i)))) cycle
+                end if
+                kept(i) = .true.
+                changed = .true.
+                call collect(cand(i), nodes(cand(i))%kind == N_MODULE)
+            end do
+        end do
+        do i = 1, ncand
+            if (kept(i)) cycle
+            pruned(cand(i)) = .true.
+            if (host(i) > 0) pruned_names = [pruned_names, str_t(nodes(cand(i))%name)]
+        end do
+        ! Generic interfaces left with no specific: left out too.
+        do g = 1, size(gens)
+            if (.not. kept(ghost(g))) cycle
+            if (any([(.not. is_pruned_name(nodes(kid(gens(g), q))%name), q=1, nkids(gens(g)))])) cycle
+            pruned(gens(g)) = .true.
+            pruned_names = [pruned_names, str_t(nodes(gens(g))%name)]
+        end do
+    contains
+        ! Whether interface block x is a list of specific procedures (MODULE
+        ! PROCEDURE names only).
+        logical function generic_list(x) result(yes)
+            integer, value :: x
+            integer :: w
+            yes = nkids(x) > 0
+            do w = 1, nkids(x)
+                if (nodes(kid(x, w))%kind /= N_NAME) yes = .false.
+            end do
+        end function generic_list
+
+        logical function referenced(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q
+            yes = .false.
+            do q = 1, nrefs
+                if (refs(q)%s == name) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function referenced
+
+        subroutine add_ref(name)
+            character(*), intent(in) :: name
+            type(str_t), allocatable :: tmp(:)
+            if (len(name) == 0) return
+            if (referenced(name)) return
+            if (nrefs == size(refs)) then
+                allocate (tmp(2*nrefs))
+                tmp(1:nrefs) = refs(1:nrefs)
+                call move_alloc(tmp, refs)
+            end if
+            nrefs = nrefs + 1
+            refs(nrefs)%s = name
+        end subroutine add_ref
+
+        ! The names in unit u: for a module (spec_only), in its
+        ! specification part.
+        subroutine collect(u, spec_only)
+            integer, value :: u
+            logical, intent(in) :: spec_only
+            integer :: q, x
+            ! (A unit copied as written has no typing: its references to
+            ! generics keep all their specifics.)
+            copied_now = .not. unit_ok(u)
+            if (copied_now) any_copied = .true.
+            do q = 1, nkids(u)
+                x = kid(u, q)
+                if (spec_only .and. nodes(x)%kind == N_FUNCTION) cycle
+                if (nodes(x)%kind == N_ACCESS) cycle
+                if (any(gens == x)) cycle
+                call walk(x)
+            end do
+            call walk(nodes(u)%a)
+            call walk(nodes(u)%b)
+        end subroutine collect
+
+        recursive subroutine walk(n)
+            integer, value :: n
+            integer :: q
+            integer :: w
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (allocated(nodes(n)%name)) call add_ref(nodes(n)%name)
+            ! A reference to a generic: the specific it resolves to, or all.
+            if (n <= size(ann)) then
+                if (allocated(ann(n)%specific) .and. .not. copied_now) call add_ref(ann(n)%specific)
+            end if
+            if (allocated(nodes(n)%name) .and. size(gens) > 0) then
+                if (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_CALL_STMT) then
+                    ! (Every generic of that name: by name, never too little.)
+                    do w = 1, size(gens)
+                        if (nodes(gens(w))%name /= nodes(n)%name) cycle
+                        if (copied_now) then
+                            gall(w) = .true.
+                        else if (n > size(ann)) then
+                            gall(w) = .true.
+                        else if (.not. allocated(ann(n)%specific)) then
+                            gall(w) = .true.
+                        end if
+                    end do
+                end if
+            end if
+            call walk(nodes(n)%a)
+            call walk(nodes(n)%b)
+            call walk(nodes(n)%d)
+            ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type.)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call walk(nodes(n)%c)
+            do q = 1, nkids(n)
+                call walk(kid(n, q))
+            end do
+        end subroutine walk
+    end subroutine prune_units
 
     ! An intrinsic or derived type: base, kind expression, CHARACTER length
     ! expression (with DECL_LEN_STAR or DECL_LEN_COLON in flags), type name.

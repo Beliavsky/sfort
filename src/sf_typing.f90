@@ -46,6 +46,10 @@ module sf_typing
         logical :: at_lower = .false.
         ! (Such an item: written trimmed.)
         logical :: at_trim = .false.
+        ! A reference to a generic procedure (a function, a CALL, an
+        ! operator): the specific procedure it resolves to, for the
+        ! backend's pruning of unused procedures.
+        character(:), allocatable :: specific
     end type tinfo_t
 
     ! An instance of a parameterized derived type (its TYPE definition node,
@@ -152,6 +156,8 @@ module sf_typing
     ! from nested DO loops that shared it).
     integer, allocatable :: labels(:)
     integer :: nlabels = 0
+    ! The file's root node (its units).
+    integer :: file_root = 0
 
 contains
 
@@ -159,6 +165,7 @@ contains
     subroutine type_file(root)
         integer, value :: root
         integer :: i, u, j, k, c
+        file_root = root
         if (allocated(ann)) deallocate (ann)
         if (allocated(unit_ok)) deallocate (unit_ok, whys, unit_why_node)
         allocate (ann(size(nodes)), unit_ok(size(nodes)), whys(size(nodes)), unit_why_node(size(nodes)))
@@ -1236,11 +1243,31 @@ contains
             else if (syms(id)%what == W_VAR) then
                 ! (Typed before: a function.)
                 syms(id)%what = W_FUNC
+            else if (implicit_on(s) .and. file_function(nodes(kid(st, j))%name)) then
+                ! (A function of the file, only passed as an argument here: of
+                ! its implicit type, declared in the output, so that the
+                ! compiler knows it is a function.)
+                syms(id)%what = W_FUNC
+                syms(id)%t = implicit_tinfo(nodes(kid(st, j))%name, s)
+                call record_implicit(id)
             else
                 syms(id)%what = W_EXT
             end if
         end do
     end subroutine declare_external
+
+    ! Whether the file defines an external function named name.
+    logical function file_function(name) result(yes)
+        character(*), intent(in) :: name
+        integer :: i, u
+        yes = .false.
+        if (file_root == 0) return
+        do i = 1, nkids(file_root)
+            u = kid(file_root, i)
+            if (nodes(u)%kind /= N_FUNCTION) cycle
+            if (nodes(u)%name == name .and. nodes(u)%op /= 1) yes = .true.
+        end do
+    end function file_function
 
     recursive subroutine declare_type(st, s)
         integer, value :: st, s
@@ -1513,6 +1540,10 @@ contains
                 call check_nil_arg(st, j)
             end do
             hoist_ok = .false.
+            ! A generic subroutine: the specific its arguments select.
+            if (k > 0) then
+                if (syms(k)%what == W_GENERIC) call call_specific(st, k)
+            end if
         case (N_SELECT)
             t = type_expr(nodes(st)%a)
             enum_sel = enum_count(t) > 0
@@ -2041,7 +2072,7 @@ contains
             ta = type_expr(nodes(e)%a)
             if (ta%ty == TT_DERIVED .or. nodes(e)%op == OP_DEFINED) then
                 t = generic_operator(e, ta, ta, 1)
-            else
+            else if (.not. defined_intrinsic_op(e, ta, ta, 1, t)) then
                 t = ta
             end if
         case (N_BINARY)
@@ -2058,6 +2089,10 @@ contains
             end if
             if (ta%ty == TT_DERIVED .or. tb%ty == TT_DERIVED .or. nodes(e)%op == OP_DEFINED) then
                 t = generic_operator(e, ta, tb, 2)
+                ann(e) = t
+                return
+            end if
+            if (defined_intrinsic_op(e, ta, tb, 2, t)) then
                 ann(e) = t
                 return
             end if
@@ -2312,6 +2347,16 @@ contains
             select case (syms(id)%what)
             case (W_VAR, W_PARAM)
                 t = syms(id)%t
+                if (t%rank == 0 .and. t%ty /= TT_CHAR .and. syms(id)%what == W_VAR .and. &
+                    file_function(nodes(e)%name)) then
+                    ! (A type declaration of an external function of the file,
+                    ! referenced without EXTERNAL.)
+                    syms(id)%what = W_FUNC
+                    do j = 1, nkids(e)
+                        ta = type_expr(kid(e, j))
+                    end do
+                    return
+                end if
                 if (t%rank == 0) then
                     if (t%ty /= TT_CHAR) call fail(e, 'scalar "'//nodes(e)%name//'" has subscripts')
                     do j = 1, nkids(e)
@@ -2414,7 +2459,24 @@ contains
         t = syms(p)%t
         if (syms(p)%elemental .and. t%rank == 0) t%rank = r
         if (t%ty == TT_NONE) call fail(e, 'the type of function "'//syms(p)%name//'" is not known')
+        t%specific = syms(p)%name
     end function generic_call
+
+    ! CALL st of generic subroutine g: the specific its arguments select,
+    ! kept in ann(st)%specific.
+    recursive subroutine call_specific(st, g)
+        integer, value :: st, g
+        type(tinfo_t) :: at(nkids(st))
+        character(64) :: kw(nkids(st))
+        integer :: j, p
+        do j = 1, nkids(st)
+            at(j) = ann_of(kid(st, j))
+            kw(j) = ''
+            if (nodes(kid(st, j))%kind == N_KWARG) kw(j) = nodes(kid(st, j))%name
+        end do
+        p = pick_specific(g, at, kw)
+        if (p > 0) ann(st)%specific = syms(p)%name
+    end subroutine call_specific
 
     ! An operator applied to a structure, or a defined operator: the result
     ! of the specific procedure of its OPERATOR interface that matches.
@@ -2449,7 +2511,39 @@ contains
         end if
         t = syms(p)%t
         if (syms(p)%elemental .and. t%rank == 0) t%rank = max(ta%rank, tb%rank)
+        t%specific = syms(p)%name
     end function generic_operator
+
+    ! An intrinsic operator applied to operands of intrinsic types, which an
+    ! OPERATOR interface extends (as + of CHARACTER values): whether one of
+    ! its specifics matches them, and then its result t. (A specific may
+    ! not match operands the intrinsic operation accepts, so a match is the
+    ! defined operation.)
+    recursive logical function defined_intrinsic_op(e, ta, tb, nopnd, t) result(yes)
+        integer, value :: e, nopnd
+        type(tinfo_t), intent(in) :: ta, tb
+        type(tinfo_t), intent(inout) :: t
+        type(tinfo_t) :: at(nopnd)
+        character(64) :: kw(nopnd)
+        character(:), allocatable :: sym, alt
+        integer :: g, p
+        yes = .false.
+        if (ta%ty == TT_NONE .or. tb%ty == TT_NONE) return
+        call operator_names(nodes(e)%op, nodes(e)%kind == N_UNARY, nodes(e)%name, sym, alt)
+        g = lookup('operator('//sym//')', cur_scope)
+        if (g == 0 .and. len(alt) > 0) g = lookup('operator('//alt//')', cur_scope)
+        if (g == 0) return
+        if (syms(g)%what /= W_GENERIC) return
+        at(1) = ta
+        if (nopnd == 2) at(2) = tb
+        kw = ''
+        p = pick_specific(g, at, kw)
+        if (p == 0) return
+        yes = .true.
+        t = syms(p)%t
+        if (syms(p)%elemental .and. t%rank == 0) t%rank = max(ta%rank, tb%rank)
+        t%specific = syms(p)%name
+    end function defined_intrinsic_op
 
     ! The spellings of an operator in OPERATOR(...): its symbol, and the
     ! other form of a relational one.
@@ -2483,21 +2577,25 @@ contains
     end subroutine operator_names
 
     ! The specific procedure of generic g that actual arguments of types at
-    ! (with keywords kw, '' for positional ones) select, or 0.
+    ! (with keywords kw, '' for positional ones) select, or 0. A
+    ! nonelemental one is preferred to an elemental one.
     recursive integer function pick_specific(g, at, kw) result(p)
         integer, value :: g
         type(tinfo_t), intent(in) :: at(:)
         character(*), intent(in) :: kw(:)
-        integer :: j, q, blk
+        integer :: j, q, blk, pass
         blk = syms(g)%pnode
-        do j = 1, nkids(blk)
-            q = lookup(nodes(kid(blk, j))%name, syms(g)%inner)
-            if (q == 0) cycle
-            if (syms(q)%what /= W_FUNC .and. syms(q)%what /= W_SUB) cycle
-            if (matches(q, at, kw)) then
-                p = q
-                return
-            end if
+        do pass = 1, 2
+            do j = 1, nkids(blk)
+                q = lookup(nodes(kid(blk, j))%name, syms(g)%inner)
+                if (q == 0) cycle
+                if (syms(q)%what /= W_FUNC .and. syms(q)%what /= W_SUB) cycle
+                if (syms(q)%elemental .neqv. pass == 2) cycle
+                if (matches(q, at, kw)) then
+                    p = q
+                    return
+                end if
+            end do
         end do
         p = 0
     end function pick_specific
@@ -2535,6 +2633,17 @@ contains
                 if (syms(ds)%t%kind /= at(j)%kind) return
             end if
             if (syms(ds)%t%rank /= at(j)%rank .and. .not. (syms(q)%elemental .and. syms(ds)%t%rank == 0)) return
+        end do
+        ! The dummies without an actual argument must be OPTIONAL.
+        do k = 1, nkids(args)
+            if (k <= size(at)) then
+                if (len_trim(kw(k)) == 0) cycle
+            end if
+            if (any(kw == nodes(kid(args, k))%name)) cycle
+            ds = find_in(nodes(kid(args, k))%name, syms(q)%inner)
+            if (ds == 0) cycle
+            if (syms(ds)%dnode == 0) cycle
+            if (iand(nodes(syms(ds)%dnode)%ival, int(DECL_OPTIONAL, i8)) == 0) return
         end do
         yes = .true.
     end function matches

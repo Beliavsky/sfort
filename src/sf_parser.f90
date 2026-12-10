@@ -2989,7 +2989,8 @@ contains
         integer, value :: unit, args
         integer, allocatable :: list(:), out(:)
         integer :: n, i, j, k, s, e, d, nl, no, spec_end, m
-        logical :: save_all
+        logical :: save_all, data_split
+        data_split = .false.
         n = nkids(unit)
         if (n == 0) return
         spec_end = n + 1
@@ -3002,7 +3003,7 @@ contains
             end select
         end do
         call data_saves()
-        if (.not. any_attr() .and. .not. own_lengths()) return
+        if (.not. any_attr() .and. .not. own_lengths() .and. .not. data_split) return
         allocate (list(4*n + 4), out(4*n + 4))
         nl = 0
         do i = 1, spec_end - 1
@@ -3130,6 +3131,16 @@ contains
                 nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
             end do
         end if
+        ! DATA objects declared with dummies: SAVEd now, alone.
+        if (data_split) then
+            do i = 1, no
+                s = out(i)
+                if (nodes(s)%kind /= N_DECL) cycle
+                if (nkids(s) /= 1) cycle
+                if (is_arg(nodes(kid(s, 1))%name)) cycle
+                if (data_object(nodes(kid(s, 1))%name)) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
+            end do
+        end if
         do i = spec_end, n
             call push(out, no, kid(unit, i))
         end do
@@ -3153,7 +3164,7 @@ contains
 
         recursive subroutine save_object(o)
             integer, value :: o
-            integer :: q, t, y
+            integer :: q, t, y, w
             if (nodes(o)%kind == N_IMPLIED_DO) then
                 do q = 1, nkids(o)
                     call save_object(kid(o, q))
@@ -3164,10 +3175,45 @@ contains
                 t = kid(unit, q)
                 if (nodes(t)%kind /= N_DECL) cycle
                 do y = 1, nkids(t)
-                    if (nodes(kid(t, y))%name == nodes(o)%name) nodes(t)%ival = ior(nodes(t)%ival, int(DECL_SAVE, i8))
+                    if (nodes(kid(t, y))%name /= nodes(o)%name) cycle
+                    ! (Declared with a dummy, which is not SAVEd: split first.)
+                    if (any([(is_arg(nodes(kid(t, w))%name), w=1, nkids(t))])) then
+                        data_split = .true.
+                    else
+                        nodes(t)%ival = ior(nodes(t)%ival, int(DECL_SAVE, i8))
+                    end if
                 end do
             end do
         end subroutine save_object
+
+        ! Whether name is an object of a DATA statement of the unit.
+        logical function data_object(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q, w, x
+            yes = .false.
+            do q = 1, n
+                if (nodes(kid(unit, q))%kind /= N_DATA) cycle
+                do w = 1, nkids(kid(unit, q))
+                    do x = 1, nkids(nodes(kid(kid(unit, q), w))%a)
+                        if (named_in(kid(nodes(kid(kid(unit, q), w))%a, x), name)) yes = .true.
+                    end do
+                end do
+            end do
+        end function data_object
+
+        recursive logical function named_in(o, name) result(yes)
+            integer, value :: o
+            character(*), intent(in) :: name
+            integer :: q
+            yes = .false.
+            if (nodes(o)%kind == N_IMPLIED_DO) then
+                do q = 1, nkids(o)
+                    if (named_in(kid(o, q), name)) yes = .true.
+                end do
+                return
+            end if
+            yes = nodes(o)%name == name
+        end function named_in
 
         logical function any_attr()
             integer :: q, g, x

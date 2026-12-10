@@ -291,6 +291,20 @@ regenerates the page from `examples/showcase`, checking every claim on it.
   `SFORT_FC` environment variable; `SFORT_FC_FLAGS` gives its options
   (default `-O2`). The build directory is under the native modules' cache.
 - `--keep-generated` also keeps the generated source, as `prog.sfort.f90`.
+- Procedures and modules that nothing in the program refers to are left out
+  of the generated Fortran, each named in a comment (`! sfort: omitted, never
+  referenced: ...`), so that code the program never uses cannot keep it from
+  compiling. A procedure counts as used when its name appears in code that
+  is kept, including type-bound procedures, USE lists and actual arguments,
+  or when a reference to a generic interface (a function, a CALL, an
+  operator) resolves to it: a specific no reference selects is left out of
+  its interface, and an interface left with none goes too. Where the
+  specific is not known (an ASSIGNMENT(=) interface, a unit copied as
+  written), every specific is kept. `--keep-unused` keeps everything.
+- The comments of the source are kept: whole-line comments (and directives
+  such as `!$omp`) before the statement they precede, trailing comments at the
+  end of their statement's first line. A comment between continuation lines
+  moves after its statement, and one on an END line (`end if ! ...`) is lost.
 - `--verbose` lists the units (main program, procedures, modules) that were
   translated, and those copied as written, with the reason.
 

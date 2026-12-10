@@ -11,7 +11,7 @@ module sf_driver
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
                          build_libraries
     use sf_typing, only: type_file, typing_implicit
-    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules
+    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -213,6 +213,8 @@ contains
                 wrap_ints = .true.
             case ('--complex-as-real')
                 complex_as_real = .true.
+            case ('--keep-unused')
+                keep_unused = .true.
             case ('-ffixed-form')
                 form_mode = 1
             case ('-ffree-form')
@@ -851,6 +853,8 @@ contains
         write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
         write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2)'
         write (output_unit, '(a)') '  --keep-generated   with --compile, keep the generated source as name.sfort.f90'
+        write (output_unit, '(a)') '  --keep-unused      with --emit-fortran or --compile, keep procedures and modules that'
+        write (output_unit, '(a)') '                     nothing refers to (by default they are left out)'
         write (output_unit, '(a)') '  --dump-types       write the type of each expression to standard error (for developing sfort)'
         write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'
