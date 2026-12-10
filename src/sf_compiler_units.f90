@@ -860,6 +860,16 @@ contains
             do j = 1, nkids(s)
                 call locate(kid(s, j))
                 id = find_in_scope(sc, nodes(kid(s, j))%name)
+                ! (A defined operator or assignment the module does not define:
+                ! nothing to make PUBLIC or PRIVATE. gfortran accepts it silently;
+                ! a warning, since it is likely a mistake.)
+                if (id == 0 .and. (index(nodes(kid(s, j))%name, 'operator(') == 1 .or. &
+                                   index(nodes(kid(s, j))%name, 'assignment(') == 1)) then
+                    call warn(nodes(kid(s, j))%line, nodes(kid(s, j))%col, '"'//nodes(kid(s, j))%name//'" in a '// &
+                              trim(merge('PRIVATE', 'PUBLIC ', want == 2))//' statement is not defined in module "'// &
+                              nodes(m)%name//'"')
+                    cycle
+                end if
                 if (id == 0) call error('"'//nodes(kid(s, j))%name//'" in a '// &
                                         trim(merge('PRIVATE', 'PUBLIC ', want == 2))// &
                                         ' statement is not an entity of module "'//nodes(m)%name//'"')

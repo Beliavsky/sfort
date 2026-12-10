@@ -131,7 +131,12 @@ Reductions (`sum`, `maxval`, `count`, `maxloc`, `dot_product` and so on) use
 the same loop with an accumulator, so they reuse the scalar instructions and
 their checks, including INTEGER overflow and REAL(4) rounding. `matmul`,
 `transpose`, `reshape`, reductions along a dimension and section copies are
-done natively in the VM.
+done natively in the VM. `matmul` of REAL(4) and REAL(8) arrays calls
+gfortran's MATMUL with the ranks compiled code gives it, since its library
+sums in blocks (and, on some processors, with fused multiply-adds), so that
+the results agree to the last bit; an optimized build of sfort must then not
+inline MATMUL (`-finline-matmul-limit=0`). Integer and COMPLEX products sum
+each element's products in order.
 
 ### Vector loops
 

@@ -3708,6 +3708,33 @@ contains
         end if
         call arr_allocate(d, one, ext, .false.)
         k = arrs(a)%kind
+        if (arrs(a)%bank == BANK_REAL .and. (k == 4 .or. k == 8)) then
+            ! gfortran's own MATMUL, called with the ranks compiled code gives
+            ! it: its library sums in blocks, and on some processors with
+            ! fused multiply-adds, so only it agrees to the last bit.
+            if (k == 8) then
+                if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
+                    arrs(d)%rv(1:n*p) = reshape(matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), &
+                                                       reshape(arrs(b)%rv(1:m*p), [m, p])), [n*p])
+                else if (arrs(a)%rank == 2) then
+                    arrs(d)%rv(1:n) = matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), arrs(b)%rv(1:m))
+                else
+                    arrs(d)%rv(1:p) = matmul(arrs(a)%rv(1:m), reshape(arrs(b)%rv(1:m*p), [m, p]))
+                end if
+            else
+                if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
+                    arrs(d)%rv(1:n*p) = real(reshape(matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
+                                                            reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])), [n*p]), dp)
+                else if (arrs(a)%rank == 2) then
+                    arrs(d)%rv(1:n) = real(matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
+                                                  real(arrs(b)%rv(1:m), sp)), dp)
+                else
+                    arrs(d)%rv(1:p) = real(matmul(real(arrs(a)%rv(1:m), sp), &
+                                                  reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])), dp)
+                end if
+            end if
+            return
+        end if
         do j = 0, p - 1
             do i = 0, n - 1
                 if (arrs(a)%bank == BANK_INT) then
