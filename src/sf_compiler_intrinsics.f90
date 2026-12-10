@@ -1,9 +1,31 @@
 ! SPDX-License-Identifier: MIT
 ! Part of the compiler (see sf_compiler.f90): intrinsics.
 submodule (sf_compiler) sf_compiler_intrinsics
+    use, intrinsic :: iso_fortran_env, only: host_compiler_version => compiler_version
     implicit none
 
 contains
+
+    ! The options sfort was given (its arguments starting with "-", before
+    ! those of the program, after "--").
+    function sfort_options() result(opts)
+        character(:), allocatable :: opts, arg
+        integer :: i, n
+        opts = ''
+        do i = 1, command_argument_count()
+            call get_command_argument(i, length=n)
+            allocate (character(n) :: arg)
+            call get_command_argument(i, arg)
+            if (arg == '--') exit
+            if (n > 0) then
+                if (arg(1:1) == '-') then
+                    if (len(opts) > 0) opts = opts//' '
+                    opts = opts//arg
+                end if
+            end if
+            deallocate (arg)
+        end do
+    end function sfort_options
 
     ! ------------------------------------------------------------ arrays: intrinsics
     ! Array intrinsics whose result is a scalar.
@@ -1103,6 +1125,18 @@ contains
         end if
         if (name == 'storage_size') then
             v = gen_storage_size(n)
+            return
+        end if
+        if (name == '$compiler_version' .or. name == '$compiler_options') then
+            ! ISO_FORTRAN_ENV: sfort's version (and the compiler that built
+            ! sfort), or the options sfort was given.
+            if (nkids(n) /= 0) call error(name(2:)//' takes no arguments')
+            if (name == '$compiler_version') then
+                v = val_t(new_slot(BANK_CHAR, '', .true., sval='sfort '//SFORT_VERSION//' (built with '// &
+                                   host_compiler_version()//')'), TY_STR)
+            else
+                v = val_t(new_slot(BANK_CHAR, '', .true., sval=sfort_options()), TY_STR)
+            end if
             return
         end if
         if (name == '$c_sizeof') then

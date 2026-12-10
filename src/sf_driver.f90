@@ -25,8 +25,6 @@ module sf_driver
     private
     public :: run_command_line, SFORT_VERSION
 
-    character(*), parameter :: SFORT_VERSION = '0.1.0'
-
     ! --no-native: modules marked !$sfort native are interpreted.
     logical :: no_native = .false.
 

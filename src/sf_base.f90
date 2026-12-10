@@ -5,7 +5,10 @@ module sf_base
     use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
-    public :: add_fixed_range, fixed_line
+    public :: add_fixed_range, fixed_line, SFORT_VERSION
+
+    ! sfort's version (--version, and COMPILER_VERSION of ISO_FORTRAN_ENV).
+    character(*), parameter :: SFORT_VERSION = '0.1.0'
     public :: i4, i8, sp, dp, lower, int_str, object_of, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 

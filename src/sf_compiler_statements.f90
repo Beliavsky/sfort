@@ -311,6 +311,96 @@ contains
 
     ! On entry to a procedure, CHARACTER slot gets the length given by
     ! expression len_node, as blanks (still undefined).
+    ! EQUIVALENCE (a, b, ...) ...: in each group, one object (an element of an
+    ! array with constant subscripts, an array, which is its first element,
+    ! or a scalar) keeps its storage, and the others, scalar variables of the
+    ! same type and kind, become names of that storage: pointers to it,
+    ! associated here (on entry, or at the start of the program). sfort's
+    ! values are typed, so objects of different types (storage of one read
+    ! as another) cannot share storage; nor can arrays yet.
+    module subroutine gen_equivalence(s)
+        integer, value :: s
+        integer :: g, j, x, anchor, aid, id, arr, pc, idx
+        type(val_t) :: z
+        call locate(s)
+        do g = 1, nkids(s)
+            anchor = 0
+            ! The object that keeps its storage: an array (element) if any.
+            do j = 1, nkids(kid(s, g))
+                x = kid(kid(s, g), j)
+                id = equiv_symbol(x)
+                if (syms(id)%rank > 0) then
+                    if (anchor /= 0) then
+                        if (syms(equiv_symbol(anchor))%rank > 0) &
+                            call error_at(x, 'EQUIVALENCE of arrays with each other is not supported yet')
+                    end if
+                    anchor = x
+                end if
+            end do
+            if (anchor == 0) anchor = kid(kid(s, g), 1)
+            aid = equiv_symbol(anchor)
+            do j = 1, nkids(kid(s, g))
+                x = kid(kid(s, g), j)
+                if (x == anchor) cycle
+                call locate(x)
+                id = equiv_symbol(x)
+                if (nodes(x)%kind /= N_NAME .or. syms(id)%rank > 0) &
+                    call error_at(x, 'EQUIVALENCE of arrays with each other is not supported yet')
+                if (syms(id)%ty /= syms(aid)%ty) &
+                    call error_at(x, 'EQUIVALENCE of "'//syms(id)%name//'" ('//type_name(syms(id)%ty)//') with "'// &
+                                  syms(aid)%name//'" ('//type_name(syms(aid)%ty)//'), objects of different types, '// &
+                                  'is not supported: sfort keeps values typed')
+                if (syms(id)%ty == TY_STR) call error_at(x, 'EQUIVALENCE of CHARACTER variables is not supported yet')
+                if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
+                    syms(id)%pres /= 0 .or. syms(id)%intent_in .or. is_dummy_or_result(syms(id)%name)) &
+                    call error_at(x, '"'//syms(id)%name//'" cannot be in an EQUIVALENCE group')
+                ! x becomes a pointer to the anchor's storage.
+                arr = new_array(syms(id)%name, 1)
+                call set_array_type(arr, syms(id)%ty)
+                prog%arrays(arr)%is_pointer = .true.
+                syms(id)%rank = 1
+                syms(id)%arr = arr
+                syms(id)%slot = 0
+                syms(id)%is_pointer = .true.
+                syms(id)%ptr_scalar = .true.
+                if (syms(aid)%rank == 0) then
+                    pc = emit(OP_PASSOC_SLOT, arr, syms(aid)%slot, bank_of(syms(aid)%ty), 0, 0, at_line, at_col)
+                else if (nodes(anchor)%kind == N_NAME) then
+                    z = constant_int(0_i8, TY_I8)
+                    pc = emit(OP_PASSOC_ELEM, arr, syms(aid)%arr, z%slot, 0, 0, at_line, at_col)
+                else
+                    idx = gen_index(anchor, aid)
+                    call locate(x)
+                    pc = emit(OP_PASSOC_ELEM, arr, syms(aid)%arr, idx, 0, 0, at_line, at_col)
+                end if
+            end do
+        end do
+    contains
+        ! The variable of EQUIVALENCE object x (a name, or an array element
+        ! with constant subscripts).
+        integer function equiv_symbol(x) result(id)
+            integer, value :: x
+            integer :: k
+            call locate(x)
+            if (nodes(x)%kind /= N_NAME .and. nodes(x)%kind /= N_CALL) &
+                call error_at(x, 'an EQUIVALENCE object must be a variable or an array element')
+            id = lookup(nodes(x)%name)
+            if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in an EQUIVALENCE statement is not declared (yet)')
+            if (syms(id)%ty == TY_DT) call error_at(x, 'EQUIVALENCE of derived-type variables is not supported yet')
+            if (syms(id)%is_global) call error_at(x, 'EQUIVALENCE of module variables is not supported yet')
+            if (nodes(x)%kind == N_CALL) then
+                if (syms(id)%rank == 0 .or. syms(id)%proc /= 0) &
+                    call error_at(x, 'an EQUIVALENCE object must be a variable or an array element')
+                if (nkids(x) /= syms(id)%rank) call error_at(x, 'this array element needs '// &
+                                                             int_str(int(syms(id)%rank, i8))//' subscripts')
+                do k = 1, nkids(x)
+                    if (.not. is_const_scalar(kid(x, k))) &
+                        call error_at(kid(x, k), 'the subscripts of an EQUIVALENCE object must be constants')
+                end do
+            end if
+        end function equiv_symbol
+    end subroutine gen_equivalence
+
     module subroutine init_length(slot, len_node)
         integer, value :: slot, len_node
         integer :: pc
@@ -748,6 +838,8 @@ contains
         case (N_DATA)
             ! Initial values, set at compile time wherever the statement is.
             call gen_data(s)
+        case (N_EQUIV)
+            call gen_equivalence(s)
         case (N_STOP)
             if (in_pure() .and. nodes(s)%ival /= 1) call error('STOP is not allowed in '//unit_name()//'; ERROR STOP is')
             call gen_stop(s)

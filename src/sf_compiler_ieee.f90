@@ -99,7 +99,7 @@ contains
     module subroutine ieee_resolve(n)
         integer, value :: n
         integer :: id
-        if ((ieee_scope == 0 .and. cbind_scope == 0) .or. n == 0) return
+        if ((ieee_scope == 0 .and. cbind_scope == 0 .and. env_scope == 0) .or. n == 0) return
         if (nodes(n)%kind == N_CALL_STMT) then
             if (nodes(n)%a /= 0) return
         else if (nodes(n)%kind /= N_CALL) then
@@ -109,6 +109,11 @@ contains
         if (nodes(n)%name(1:1) == '$') return
         id = lookup(nodes(n)%name)
         if (id == 0) return
+        if (syms(id)%ieee == -100 .or. syms(id)%ieee == -101) then
+            ! ISO_FORTRAN_ENV: COMPILER_VERSION or COMPILER_OPTIONS.
+            nodes(n)%name = trim(merge('$compiler_version', '$compiler_options', syms(id)%ieee == -100))
+            return
+        end if
         if (syms(id)%ieee < 0) then
             ! ISO_C_BINDING: C_SIZEOF, or a part of C pointers.
             if (syms(id)%ieee /= -1) call error_at(n, c_pointer_message(-syms(id)%ieee))

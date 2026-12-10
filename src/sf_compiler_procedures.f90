@@ -280,6 +280,8 @@ contains
                 call compile_enum_type(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_EQUIV)
+                call gen_equivalence(s)
             case (N_NAMELIST)
                 if (.not. in_spec) call error('NAMELIST statements must come before executable statements')
                 call declare_namelist(s)
@@ -819,8 +821,10 @@ contains
             call error('"'//fname//'" is not simple, so '//unit_name()//' cannot call it')
         if (concurrent_depth > 0 .and. .not. procs(pid)%pure) &
             call error('"'//fname//'" is not pure, so a DO CONCURRENT construct cannot call it')
+        ! (A dummy without INTENT here is one the function may change.)
         if (any(procs(pid)%dintent(1:procs(pid)%nd) == INTENT_OUT .or. &
-                procs(pid)%dintent(1:procs(pid)%nd) == INTENT_INOUT)) then
+                procs(pid)%dintent(1:procs(pid)%nd) == INTENT_INOUT .or. &
+                procs(pid)%dintent(1:procs(pid)%nd) == 0)) then
             ! The function changes an argument: its arguments are passed as a
             ! subroutine's are, copied back after the call.
             call gen_sub_call(n, pid)

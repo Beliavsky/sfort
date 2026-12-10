@@ -458,7 +458,8 @@ contains
     logical function is_spec(st)
         integer, value :: st
         select case (nodes(st)%kind)
-        case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST)
+        case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST, &
+              N_EQUIV)
             is_spec = .true.
         case default
             is_spec = .false.
@@ -715,6 +716,13 @@ contains
             call put(s)
             depth = depth - 1
             call put('end interface')
+        case (N_EQUIV)
+            s = 'equivalence '
+            do j = 1, nkids(st)
+                if (j > 1) s = s//', '
+                s = s//'('//list_text(kid(st, j))//')'
+            end do
+            call put(lb//s)
         case (N_DATA)
             s = 'data '
             do j = 1, nkids(st)

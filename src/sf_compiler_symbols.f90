@@ -348,6 +348,7 @@ contains
         type(name_t), allocatable :: ntmp(:)
         integer, allocatable :: ptmp(:)
         integer :: ieee_op
+        logical :: type_gen
         if (nodes(s)%op == 1) then
             ! An abstract interface: a procedure without a body, called only
             ! through dispatch for a DEFERRED binding.
@@ -372,7 +373,11 @@ contains
         if (id > 0 .and. gid == 0) then
             if (syms(id)%ieee > 0) ieee_op = id
         end if
-        if (id > 0 .and. gid == 0 .and. ieee_op == 0) &
+        ! (A generic with the name of a derived type of this scope: its
+        ! constructors, besides the structure constructor.)
+        type_gen = .false.
+        if (id > 0 .and. gid == 0 .and. ieee_op == 0) type_gen = syms(id)%is_type
+        if (id > 0 .and. gid == 0 .and. ieee_op == 0 .and. .not. type_gen) &
             call error('"'//nodes(s)%name//'" is already declared, so it cannot be a generic name here')
         ! A generic imported by USE is extended by a new one of this scope,
         ! which starts with its specifics.
@@ -404,6 +409,8 @@ contains
                 syms(id)%gen = gid
             else if (ieee_op > 0) then
                 syms(ieee_op)%gen = gid
+            else if (type_gen) then
+                syms(id)%gen = gid
             else
                 j = lookup(nodes(s)%name)
                 if (j > 0) then
@@ -622,6 +629,9 @@ contains
             ! call that no specific matches is the intrinsic's.
             if (pid == 0 .and. nodes(n)%kind == N_CALL .and. &
                 index(STANDARD_FUNCTIONS, ' '//nodes(n)%name//' ') > 0) return
+            ! (A generic named as a derived type: otherwise its structure
+            ! constructor.)
+            if (pid == 0 .and. nodes(n)%kind == N_CALL .and. syms(id)%is_type) return
             if (pid == 0) call error('no specific procedure of generic "'//nodes(n)%name// &
                                      '" matches these arguments')
             nodes(n)%name = proc_alias(pid)

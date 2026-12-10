@@ -2548,6 +2548,10 @@ module sf_compiler
             integer, value :: k, pid, i
         end function optional_element
 
+        module subroutine gen_equivalence(s)
+            integer, value :: s
+        end subroutine gen_equivalence
+
         module recursive logical function where_depends(w, m) result(yes)
             integer, value :: w, m
         end function where_depends

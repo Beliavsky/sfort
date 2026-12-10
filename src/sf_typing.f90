@@ -1351,7 +1351,8 @@ contains
         logical function spec_stmt(st)
             integer, value :: st
             select case (nodes(st)%kind)
-            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST, &
+                  N_EQUIV)
                 spec_stmt = .true.
             case default
                 spec_stmt = .false.
@@ -1957,6 +1958,7 @@ contains
         case (N_NULLIFY); s = 'NULLIFY'
         case (N_ARITH_IF); s = 'arithmetic IF'
         case (N_DATA); s = 'DATA'
+        case (N_EQUIV); s = 'EQUIVALENCE'
         case (N_INTERFACE); s = 'an interface block'
         case (N_ENUM_TYPE); s = 'an enumeration type'
         case default; s = 'this statement'

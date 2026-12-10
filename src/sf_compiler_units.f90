@@ -216,6 +216,8 @@ contains
                 call compile_enum_type(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_EQUIV)
+                call gen_equivalence(s)
             case (N_NAMELIST)
                 if (.not. in_spec) call error('NAMELIST statements must come before executable statements')
                 call declare_namelist(s)
@@ -375,6 +377,9 @@ contains
                 call declare(s)
             case (N_DATA)
                 call gen_data(s)
+            case (N_EQUIV)
+                call locate(s)
+                call error('EQUIVALENCE of module variables is not supported yet')
             case (N_NAMELIST)
                 call declare_namelist(s)
             case (N_INTERFACE)
@@ -1050,7 +1055,7 @@ contains
 
     ! The intrinsic module ISO_FORTRAN_ENV, created on first use.
     module integer function intrinsic_env() result(sc)
-        integer :: saved
+        integer :: saved, cid
         if (env_scope == 0) then
             saved = cur_scope
             env_scope = push_scope(0)
@@ -1071,6 +1076,12 @@ contains
             ! event's count, in a component of each.
             call caf_type('lock_type')
             call caf_type('event_type')
+            ! COMPILER_VERSION() and COMPILER_OPTIONS(): calls become those
+            ! of hidden intrinsics (ieee_resolve).
+            cid = add_symbol('compiler_version', TY_STR, 0, .false.)
+            syms(cid)%ieee = -100
+            cid = add_symbol('compiler_options', TY_STR, 0, .false.)
+            syms(cid)%ieee = -101
             cur_scope = saved
         end if
         sc = env_scope
@@ -1409,6 +1420,66 @@ contains
         end do
     end function is_dummy_or_result
 
+    ! Whether the body of procedure fn may change its dummy argument dn:
+    ! assign to it (or to an element or component), read it, use it as a DO
+    ! variable, allocate or deallocate it, or pass it to a subroutine.
+    logical function changes_dummy(fn, dn) result(yes)
+        integer, value :: fn
+        character(*), intent(in) :: dn
+        logical, allocatable :: seen(:)
+        allocate (seen(size(nodes)))
+        seen = .false.
+        yes = walk(fn)
+    contains
+        recursive logical function walk(n) result(found)
+            integer, value :: n
+            integer :: q
+            found = .false.
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            select case (nodes(n)%kind)
+            case (N_ASSIGN, N_PTR_ASSIGN)
+                found = base_is(nodes(n)%a)
+            case (N_DO)
+                found = base_is(nodes(n)%a)
+            case (N_READ, N_ALLOCATE, N_DEALLOCATE, N_CALL_STMT, N_NULLIFY)
+                do q = 1, nkids(n)
+                    if (base_is(kid(n, q))) found = .true.
+                end do
+            case (N_FUNCTION)
+                ! (An internal procedure's own dummy of that name is not it.)
+                if (n /= fn) return
+            end select
+            if (found) return
+            found = walk(nodes(n)%a) .or. walk(nodes(n)%b) .or. walk(nodes(n)%d)
+            ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type.)
+            if (.not. found .and. nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) &
+                found = walk(nodes(n)%c)
+            if (found) return
+            do q = 1, nkids(n)
+                if (walk(kid(n, q))) then
+                    found = .true.
+                    return
+                end if
+            end do
+        end function walk
+
+        recursive logical function base_is(x) result(same)
+            integer, value :: x
+            same = .false.
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_NAME, N_CALL)
+                same = nodes(x)%name == dn
+            case (N_COMPONENT, N_SUBSTR)
+                same = base_is(nodes(x)%a)
+            case (N_KWARG)
+                same = base_is(nodes(x)%a)
+            end select
+        end function base_is
+    end function changes_dummy
+
     ! Collect the signature of function f: the types and ranks of its dummy
     ! arguments and result, and their storage. Checks the restrictions on
     ! pure functions that concern declarations.
@@ -1562,14 +1633,14 @@ contains
             case (N_ENUM_TYPE)
                 ! Its type and enumerators, for the arguments' declarations.
                 call compile_enum_type(s)
-            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_NAMELIST); cycle
+            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_NAMELIST, N_EQUIV); cycle
             case default; exit
             end select
         end do
         do k = 1, nkids(f)
             s = kid(f, k)
             if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
-                nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE) cycle
+                nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE .or. nodes(s)%kind == N_EQUIV) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -1676,8 +1747,14 @@ contains
                         procs(pid)%dintent(j) /= 0 .and. (procs(pid)%pure .or. procs(pid)%elemental)) &
                         call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN), '// &
                                    'since it is PURE or ELEMENTAL')
-                    ! Without INTENT, a function argument is INTENT(IN).
-                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) procs(pid)%dintent(j) = INTENT_IN
+                    ! Without INTENT, a function argument is INTENT(IN), unless the
+                    ! function (not a pure one) may change it: then, as a
+                    ! subroutine's, it is passed in and back out when the actual
+                    ! argument is a variable.
+                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) then
+                        if (procs(pid)%pure .or. procs(pid)%elemental .or. .not. changes_dummy(f, nm)) &
+                            procs(pid)%dintent(j) = INTENT_IN
+                    end if
                     if (iand(attrs, DECL_OPTIONAL) /= 0) then
                         procs(pid)%dopt(j) = .true.
                     end if

@@ -2132,8 +2132,10 @@ contains
             call error_here('teams (FORM TEAM, CHANGE TEAM) are not supported yet')
         case ('fail', 'failimage')
             call error_here('FAIL IMAGE is not supported yet')
+        case ('equivalence')
+            s = parse_equivalence()
         case ('contains', &
-              'common', 'equivalence', &
+              'common', &
               'entry')
             call error_here(upper_kw(kw)//' statements are not supported yet')
         case ('forall')
@@ -2695,6 +2697,30 @@ contains
         call expect_eos()
     end function parse_enum
 
+    ! EQUIVALENCE (a, b [, ...]) [, (...)] ...: N_EQUIV, a kid (N_ARGLIST) for
+    ! each group of objects.
+    integer function parse_equivalence() result(s)
+        integer :: g, e
+        s = new_node(N_EQUIV, cur_line(), cur_col())
+        p = p + 1
+        do
+            g = new_node(N_ARGLIST, cur_line(), cur_col())
+            call expect_op('(')
+            do
+                e = parse_primary()
+                call add_kid(g, e)
+                if (.not. is_op(0, ',')) exit
+                p = p + 1
+            end do
+            call expect_op(')')
+            if (nkids(g) < 2) call error_at_node(g, 'an EQUIVALENCE group needs at least two objects')
+            call add_kid(s, g)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_eos()
+    end function parse_equivalence
+
     ! DATA objects /values/ [[,] objects /values/] ... A value is [r*]c with c
     ! an optionally signed constant (a literal, a named constant or (re, im)).
     integer function parse_data() result(s)
@@ -2834,7 +2860,7 @@ contains
         spec_end = n + 1
         do i = 1, n
             select case (nodes(kid(unit, i))%kind)
-            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, N_EQUIV)
             case default
                 spec_end = i
                 exit
