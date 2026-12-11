@@ -18,6 +18,8 @@ cannot build, or whose output varies from run to run, are not counted.
 | [amiller-polynomial-zeros](https://github.com/Beliavsky/amiller-polynomial-zeros) | 4 | 0 (0%): REAL kind 16 | | 2026-12-11 |
 | [Calc](https://github.com/Beliavsky/Calc) | 4 | 4 (100%) | | 2026-12-11 |
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
+| [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
+| [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 20 of 26 (76.9%): deferred-length CHARACTER array components | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -164,6 +166,50 @@ INTENT(OUT) but read them on entry ("variable "k" is used before it is
 defined"), and overwrote them in its permutation loop. With them INTENT(IN)
 and the loop given variables of its own (`c0b0c89`), sfort's output equals
 gfortran's.
+
+## Changepoint-Library
+
+[Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library)
+(commit `bb54cb1`, which has the fixes below) implements changepoint detection methods from R and
+Python packages (PELT, binary segmentation, CROPS, BOCPD, CLaSP, RuLSIF,
+strucchange and others): 238 files, 35,800 lines, with 206 programs. A
+manifest per program was made from its USE statements.
+
+All 206 compile with sfort after four fixes to sfort: parenthesized
+structures `(x)` as values; an element of a variable passed to an
+INTENT(IN) dummy beside the whole variable; ELEMENTAL type-bound
+procedures called on arrays of objects (`d%to_str()`), with CLASS dummies;
+and MATMUL with TRANSPOSE of a variable as an argument, which gfortran's
+library gets as a view and sums in another order.
+
+sfort then stopped with run-time errors in 9 programs, errors gfortran does
+not report (its `-fcheck=all` reports those that are out-of-bounds
+references). They were fixed in the library: MERGE and `.or.`/`.and.`
+expressions that evaluate an element 0 or -1 (Fortran evaluates all their
+operands, and does not short-circuit), arrays one element short, a dummy
+`sz(:)` given an array `sz(0:n)` (so every element was read one place
+off), and simulations given 1-based regime starts that the simulation
+routines take as 0-based, which left elements undefined. With the fixes,
+all 206 programs give gfortran's output. Seven of them take long under
+sfort and were run with smaller sizes (`n`, segment lengths, replications
+or intervals); `xcosts_mean_variance` differs only in lines reporting
+elapsed time.
+
+## DataFrame
+
+[DataFrame](https://github.com/Beliavsky/DataFrame) (commit `f03b08e`) is
+a data frame library: a table of REAL values with CHARACTER or date row
+labels, CSV input and output, indexing, alignment, missing values and
+statistics. It has 27 programs in 38 files (8,100 lines). A manifest per
+program was made from its USE statements; `xdataframe_all.f90` holds its
+own modules, so its manifest is that file alone. The 12 lists in the repo's
+`src_lists` agree.
+
+`tests/xread_csv_eof.f90` cannot be built from the repo, which lacks two
+modules it needs (`date_mod` and `df_index_date_ops_mod`), so 26 programs
+are compared, and 20 pass. The other 6 use `table.f90`, whose type `Table`
+has a component sfort does not support yet,
+`character(len=:), allocatable :: columns(:)`.
 
 ## Adding a code
 
