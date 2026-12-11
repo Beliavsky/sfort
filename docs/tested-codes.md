@@ -13,6 +13,7 @@ cannot build, or whose output varies from run to run, are not counted.
 |---|---:|---:|---:|---|
 | Numerical Recipes in Fortran 77 | 255 | 235 (92.2%) | 241 (94.5%) with `-fwrapv --complex-as-real` | 2026-12-10 |
 | Numerical Recipes in Fortran 90 | 182 | 139 (76.4%) | 162 (89.0%) with `-fwrapv` (for gfortran too) | 2026-12-10 |
+| [amiller-statistics](https://github.com/Beliavsky/amiller-statistics) | 11 | 11 (100%) | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -57,6 +58,23 @@ objects of different types or of arrays with each other, which sfort does
 not support. In Fortran 90 they are mostly calls without the explicit
 interface that an assumed-shape dummy requires, and actual arguments passed
 twice where the procedure can change one of them.
+
+## amiller-statistics
+
+[amiller-statistics](https://github.com/Beliavsky/amiller-statistics) (commit
+`b3ae8b3`) is an fpm package of Alan Miller's statistical routines: updating
+least squares (`lsq`), subset selection, logistic and ridge regression,
+nonnegative least squares, and running means, variances and medians. The
+programs tested are its 10 tests (`test/`, which check their results and
+print `PASS`) and its example (`example/simple_regression.f90`). Each
+program's manifest lists `src/lsq.f90`, the other module of `src/` it uses,
+if any, and the program; for example `test_subset_files.txt`:
+
+```
+amiller-statistics/src/lsq.f90
+amiller-statistics/src/find_sub.f90
+amiller-statistics/test/test_subset.f90
+```
 
 ## Adding a code
 
