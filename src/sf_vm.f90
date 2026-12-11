@@ -1923,7 +1923,7 @@ contains
         case (OP_REDUCE_DIM)
             call reduce_dim(d, a, b, c)
         case (OP_MATMUL)
-            call matmul_op(d, a, b)
+            call matmul_op(d, a, b, c)
         case (OP_TRANSPOSE)
             call transpose_op(d, a)
         case (OP_RESHAPE)
@@ -3740,8 +3740,8 @@ contains
     end function round_kind
 
     ! MATMUL of arrays a and b of the same type and kind.
-    subroutine matmul_op(d, a, b)
-        integer, intent(in) :: d, a, b
+    subroutine matmul_op(d, a, b, tflags)
+        integer, intent(in) :: d, a, b, tflags
         integer(i8) :: n, m, p, i, j, l, one(MAX_RANK), ext(MAX_RANK), iacc
         real(dp) :: racc
         complex(dp) :: zacc
@@ -3751,12 +3751,19 @@ contains
         call require_defined(a)
         call require_defined(b)
         ! View both as matrices: a is n x m, b is m x p.
-        if (arrs(a)%rank == 2) then
+        if (btest(tflags, 0)) then
+            ! (a holds the transpose of the first argument, m x n.)
+            n = arrs(a)%ext(2); m = arrs(a)%ext(1)
+        else if (arrs(a)%rank == 2) then
             n = arrs(a)%ext(1); m = arrs(a)%ext(2)
         else
             n = 1; m = arrs(a)%ext(1)
         end if
-        if (arrs(b)%rank == 2) then
+        if (btest(tflags, 1)) then
+            ! (b holds the transpose of the second argument, p x m.)
+            if (arrs(b)%ext(2) /= m) call bad_shapes()
+            p = arrs(b)%ext(1)
+        else if (arrs(b)%rank == 2) then
             if (arrs(b)%ext(1) /= m) call bad_shapes()
             p = arrs(b)%ext(2)
         else
@@ -3774,6 +3781,17 @@ contains
         end if
         call arr_allocate(d, one, ext, .false.)
         k = arrs(a)%kind
+        if (tflags /= 0) then
+            ! MATMUL(TRANSPOSE(x), ...) or MATMUL(..., TRANSPOSE(y)), REAL(4) or
+            ! REAL(8): TRANSPOSE in the call, as compiled code has it, so that
+            ! gfortran's library gets the same view of x and sums alike.
+            if (k == 8) then
+                call matmul_t8()
+            else
+                call matmul_t4()
+            end if
+            return
+        end if
         if (arrs(a)%bank == BANK_REAL .and. (k == 4 .or. k == 8)) then
             ! gfortran's own MATMUL, called with the ranks compiled code gives
             ! it: its library sums in blocks, and on some processors with
@@ -3836,6 +3854,73 @@ contains
             end do
         end do
     contains
+        ! (The ranks of the arguments: a matrix transposed, or as it is.)
+        subroutine matmul_t8()
+            select case (tflags)
+            case (1)
+                if (arrs(b)%rank == 2) then
+                    associate (r => matmul(transpose(reshape(arrs(a)%rv(1:m*n), [m, n])), &
+                                           reshape(arrs(b)%rv(1:m*p), [m, p])))
+                        arrs(d)%rv(1:n*p) = reshape(r, [n*p])
+                    end associate
+                else
+                    associate (r => matmul(transpose(reshape(arrs(a)%rv(1:m*n), [m, n])), arrs(b)%rv(1:m)))
+                        arrs(d)%rv(1:n) = r
+                    end associate
+                end if
+            case (2)
+                if (arrs(a)%rank == 2) then
+                    associate (r => matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), &
+                                           transpose(reshape(arrs(b)%rv(1:p*m), [p, m]))))
+                        arrs(d)%rv(1:n*p) = reshape(r, [n*p])
+                    end associate
+                else
+                    associate (r => matmul(arrs(a)%rv(1:m), transpose(reshape(arrs(b)%rv(1:p*m), [p, m]))))
+                        arrs(d)%rv(1:p) = r
+                    end associate
+                end if
+            case default
+                associate (r => matmul(transpose(reshape(arrs(a)%rv(1:m*n), [m, n])), &
+                                       transpose(reshape(arrs(b)%rv(1:p*m), [p, m]))))
+                    arrs(d)%rv(1:n*p) = reshape(r, [n*p])
+                end associate
+            end select
+        end subroutine matmul_t8
+
+        subroutine matmul_t4()
+            select case (tflags)
+            case (1)
+                if (arrs(b)%rank == 2) then
+                    associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), sp), [m, n])), &
+                                           reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])))
+                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                    end associate
+                else
+                    associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), sp), [m, n])), &
+                                           real(arrs(b)%rv(1:m), sp)))
+                        arrs(d)%rv(1:n) = real(r, dp)
+                    end associate
+                end if
+            case (2)
+                if (arrs(a)%rank == 2) then
+                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
+                                           transpose(reshape(real(arrs(b)%rv(1:p*m), sp), [p, m]))))
+                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                    end associate
+                else
+                    associate (r => matmul(real(arrs(a)%rv(1:m), sp), &
+                                           transpose(reshape(real(arrs(b)%rv(1:p*m), sp), [p, m]))))
+                        arrs(d)%rv(1:p) = real(r, dp)
+                    end associate
+                end if
+            case default
+                associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), sp), [m, n])), &
+                                       transpose(reshape(real(arrs(b)%rv(1:p*m), sp), [p, m]))))
+                    arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                end associate
+            end select
+        end subroutine matmul_t4
+
         subroutine bad_shapes()
             call fail('MATMUL arguments have shapes '//shape_str(a)//' and '//shape_str(b)//', which do not match')
         end subroutine bad_shapes

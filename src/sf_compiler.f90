@@ -2892,6 +2892,9 @@ module sf_compiler
             type(val_t) :: av
         end function spread_scalar
 
+        module integer function transpose_of(n) result(m)
+            integer, value :: n
+        end function transpose_of
         module recursive function gen_array_intrinsic_array(n) result(av)
             integer, value :: n
             type(val_t) :: av

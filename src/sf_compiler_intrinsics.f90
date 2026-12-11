@@ -763,10 +763,34 @@ contains
     end function spread_scalar
 
     ! Array intrinsics whose result is an array.
+    ! If n is a reference to the intrinsic TRANSPOSE of a rank-2 array
+    ! variable, that variable's node; else 0.
+    module integer function transpose_of(n) result(m)
+        integer, value :: n
+        m = 0
+        if (nodes(n)%kind /= N_CALL) return
+        if (nodes(n)%name /= 'transpose' .or. nkids(n) /= 1) return
+        if (lookup('transpose') /= 0) return
+        m = kid(n, 1)
+        if (nodes(m)%kind == N_KWARG) then
+            if (nodes(m)%name /= 'matrix') then
+                m = 0
+                return
+            end if
+            m = nodes(m)%a
+        end if
+        if (rank_of(m) /= 2) m = 0
+        ! (Of a whole array variable only: gfortran computes TRANSPOSE of an
+        ! expression into a temporary, which its library gets as it is.)
+        if (m /= 0) then
+            if (nodes(m)%kind /= N_NAME) m = 0
+        end if
+    end function transpose_of
+
     module recursive function gen_array_intrinsic_array(n) result(av)
         integer, value :: n
         type(val_t) :: av
-        integer :: actual(6), pc, a, t, which, rt, first, ct, id, sarr, barr
+        integer :: actual(6), pc, a, t, which, rt, first, ct, id, sarr, barr, tflags, xa, ya
         type(val_t) :: src, dv, bi, x, y, shp, padv, ordv
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -881,15 +905,35 @@ contains
             pc = emit(OP_LIN_TO_SUB, t, bi%slot, first, 0, 0, at_line, at_col)
             av = val_t(t, TY_I4)
         case ('matmul')
-            x = gen_array(actual(1), TY_NONE)
-            y = gen_array(actual(2), TY_NONE)
+            ! MATMUL(TRANSPOSE(a), b) and MATMUL(a, TRANSPOSE(b)) of REAL(4) or
+            ! REAL(8): a and b as they are, with bits of c saying which the VM
+            ! transposes. gfortran passes TRANSPOSE(a) to its library as a view
+            ! of a, without a copy, and the library then sums in another order.
+            xa = actual(1)
+            ya = actual(2)
+            tflags = 0
+            ct = common_type(value_type(xa), value_type(ya))
+            if (ct == TY_R4 .or. ct == TY_R8) then
+                ! (Not one converted to the other's kind, which gfortran puts in
+                ! a temporary.)
+                if (transpose_of(xa) /= 0 .and. value_type(xa) == ct) then
+                    xa = transpose_of(xa)
+                    tflags = 1
+                end if
+                if (transpose_of(ya) /= 0 .and. value_type(ya) == ct) then
+                    ya = transpose_of(ya)
+                    tflags = tflags + 2
+                end if
+            end if
+            x = gen_array(xa, TY_NONE)
+            y = gen_array(ya, TY_NONE)
             call locate(n)
             if (is_logical(x%ty) .or. is_logical(y%ty)) call error('MATMUL of LOGICAL arrays is not supported yet')
             ct = common_type(x%ty, y%ty)
             if (x%ty /= ct) x = convert_array(x, ct)
             if (y%ty /= ct) y = convert_array(y, ct)
             t = new_temp_array(rank_of(n), ct)
-            pc = emit(OP_MATMUL, t, x%slot, y%slot, 0, 0, at_line, at_col)
+            pc = emit(OP_MATMUL, t, x%slot, y%slot, tflags, 0, at_line, at_col)
             av = val_t(t, ct)
         case ('pack')
             av = gen_pack(n, actual(1), actual(2), actual(3))
