@@ -280,7 +280,7 @@ revisions; **N/A** is compiler behavior rather than language.
 |---|---|---|---|---|
 | Elemental math: `SQRT`, `EXP`, `LOG`, `LOG10`, trigonometric and hyperbolic functions | F77 or earlier | ✅ |  | real_ops |
 | Inverse hyperbolic functions `ASINH`, `ACOSH`, `ATANH` | F2008 | 🟡 | REAL arguments; not COMPLEX | intrinsics_math2008, asinh_complex |
-| Degree and half-revolution trigonometry (`SIND`, `ACOSD`, `ATAN2D`, `SINPI`, `ATAN2PI`, ...) and `ATAN(Y, X)` | Mixed | ✅ | All fourteen (F2023), with `ATAND(Y, X)` and `ATANPI(Y, X)`, elemental, REAL of both kinds; values correctly rounded, at run time too (computed in quadruple precision, where gfortran's run-time values can differ in the last bit), and constant arguments folded as gfortran folds them; `-DSFORT_LIBM_PI` builds sfort with gfortran's intrinsics instead | real_ops, trig_degrees_pi, sind_complex |
+| Degree and half-revolution trigonometry (`SIND`, `ACOSD`, `ATAN2D`, `SINPI`, `ATAN2PI`, ...) and `ATAN(Y, X)` | Mixed | ✅ | All fourteen (F2023), with `ATAND(Y, X)` and `ATANPI(Y, X)`, elemental, REAL of both kinds; values correctly rounded, at run time too (computed in extended precision, quadruple near ties, where gfortran's run-time values can differ in the last bit), and constant arguments folded as gfortran folds them; `-DSFORT_LIBM_PI` builds sfort with gfortran's intrinsics instead | real_ops, trig_degrees_pi, sind_complex |
 | `ABS`, `MOD`, `MODULO`, `MIN`, `MAX`, `INT`, `NINT`, `REAL`, `DBLE`, `FLOOR`, `CEILING` | Mixed | ✅ |  | integer_ops, real_ops |
 | `AINT`, `ANINT`, and `INT` with a KIND argument | Mixed | ✅ |  | feature_aint_int_kind |
 | `SIGN`, `DIM`, `DPROD` | F77 or earlier | ✅ |  | real_ops, feature_sign_dim_dprod, intrinsics_model, dprod_kind |

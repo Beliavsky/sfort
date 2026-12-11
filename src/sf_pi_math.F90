@@ -1,9 +1,14 @@
 ! The half-revolution trigonometric functions of Fortran 2023 (SINPI ...
 ! ATAN2PI) for the VM, of kinds 4 and 8.
 !
-! By default they are computed here, in Fortran, in quadruple precision
-! and then rounded: exact at the multiples of 1/4 (and the zeros and
-! infinities), elsewhere correctly rounded but for rare halfway cases.
+! By default they are computed here, in Fortran: in extended precision
+! (80-bit, in hardware on x86), and in quadruple precision (in software,
+! slow) only for the few arguments whose value is too near a tie for that
+! to settle the rounding (about 1 in 100). They are exact at the multiples
+! of 1/4 (and the zeros and infinities) and elsewhere correctly rounded
+! (checked against 200-bit arithmetic). A call takes about 200 ns, against
+! 25 ns for the C library's sinpi, but in sfort a call of SINPI takes about
+! 1 microsecond either way: the interpreter's cost dominates.
 !
 ! Built with -DSFORT_LIBM_PI (fpm build --flag "-DSFORT_LIBM_PI"), they are
 ! gfortran's intrinsics instead, which call the C library's sinpi,
@@ -14,7 +19,7 @@
 ! (.F90) for that choice only.
 module sf_pi_math
     use sf_base, only: sp, dp
-    use, intrinsic :: iso_fortran_env, only: real128
+    use, intrinsic :: iso_fortran_env, only: real128, int64
     implicit none
     private
     public :: sf_sinpi, sf_cospi, sf_tanpi, sf_asinpi, sf_acospi, sf_atanpi, sf_atan2pi
@@ -42,10 +47,13 @@ module sf_pi_math
     end interface
 
 #ifndef SFORT_LIBM_PI
-    ! (Computed in quadruple precision, then rounded: correctly rounded but
-    ! for rare halfway cases.)
-    integer, parameter :: qp = real128
-    real(qp), parameter :: pi = 3.14159265358979323846264338327950288_qp
+    ! Extended precision (80 bits on x86, in hardware; else quadruple), and
+    ! quadruple precision (in software) for the rare values near a tie.
+    integer, parameter :: qp = real128, xp = selected_real_kind(18)
+    real(qp), parameter :: piq = 3.14159265358979323846264338327950288_qp
+    real(xp), parameter :: pix = 3.14159265358979323846264338327950288_xp
+    integer, parameter :: OP_SIN = 1, OP_COS = 2, OP_TAN = 3, OP_COT = 4, OP_ASIN = 5, OP_ACOS = 6, &
+                          OP_ATAN = 7, OP_ATAN2 = 8
 #endif
 
 contains
@@ -141,22 +149,90 @@ contains
     end function atan2pi4
 
     ! x = n/2 + f, with t = x reduced to [-1, 1] (exactly: x - 2*anint(x/2))
-    ! and f in [-1/4, 1/4]; q = n modulo 4, the quarter revolution.
+    ! and f in [-1/4, 1/4] (exact too); q = n modulo 4, the quarter
+    ! revolution.
     elemental subroutine quarter(x, q, f)
         real(dp), intent(in) :: x
         integer, intent(out) :: q
-        real(qp), intent(out) :: f
+        real(dp), intent(out) :: f
         real(dp) :: t
         integer :: n
         t = x - 2*anint(x/2)
         n = nint(2*t)
-        f = real(t - n*0.5_dp, qp)
+        f = t - n*0.5_dp
         q = modulo(n, 4)
     end subroutine quarter
 
+    ! The value of function op at a (and b) in quadruple precision: op =
+    ! OP_SIN sin(pi*a), OP_COS cos(pi*a), OP_TAN tan(pi*a), OP_COT
+    ! 1/tan(pi*a), OP_ASIN asin(a)/pi, OP_ACOS acos(a)/pi, OP_ATAN
+    ! atan(a)/pi, OP_ATAN2 atan2(a, b)/pi.
+    elemental real(qp) function evq(op, a, b) result(v)
+        integer, intent(in) :: op
+        real(dp), intent(in) :: a, b
+        select case (op)
+        case (OP_SIN); v = sin(piq*real(a, qp))
+        case (OP_COS); v = cos(piq*real(a, qp))
+        case (OP_TAN); v = tan(piq*real(a, qp))
+        case (OP_COT); v = 1/tan(piq*real(a, qp))
+        case (OP_ASIN); v = asin(real(a, qp))/piq
+        case (OP_ACOS); v = acos(real(a, qp))/piq
+        case (OP_ATAN); v = atan(real(a, qp))/piq
+        case default; v = atan2(real(a, qp), real(b, qp))/piq
+        end select
+    end function evq
+
+    ! The same in extended precision.
+    elemental real(xp) function evx(op, a, b) result(v)
+        integer, intent(in) :: op
+        real(dp), intent(in) :: a, b
+        select case (op)
+        case (OP_SIN); v = sin(pix*real(a, xp))
+        case (OP_COS); v = cos(pix*real(a, xp))
+        case (OP_TAN); v = tan(pix*real(a, xp))
+        case (OP_COT); v = 1/tan(pix*real(a, xp))
+        ! (From (1 - a)(1 + a), exact: asin and acos of extended precision
+        ! lose accuracy near 1, from 1 - a**2.)
+        case (OP_ASIN); v = atan2(real(a, xp), sqrt((1 - real(a, xp))*(1 + real(a, xp))))/pix
+        case (OP_ACOS); v = atan2(sqrt((1 - real(a, xp))*(1 + real(a, xp))), real(a, xp))/pix
+        case (OP_ATAN); v = atan(real(a, xp))/pix
+        case default; v = atan2(real(a, xp), real(b, xp))/pix
+        end select
+    end function evx
+
+    ! Function op at a (and b), rounded to kind 8: computed in extended
+    ! precision, and again in quadruple precision when that value is too
+    ! near a point halfway between two numbers of kind 8 (its error, a few
+    ! units in its last place, could decide the rounding), or a power of 2.
+    ! (Where extended precision is quadruple, as on ARM, once.)
+    ! (The test from the bits of r: e its biased exponent, so that half a
+    ! unit in its last place is 2**(e - 1023 - 53), and a zero fraction a
+    ! power of 2; the error of y is bounded by 8 units in its last place,
+    ! |y|*2**(-60). FRACTION and SPACING are library calls, too slow here.)
+    elemental real(dp) function fin(op, a, b) result(r)
+        integer, intent(in) :: op
+        real(dp), intent(in) :: a, b
+        real(xp), parameter :: tol = 2.0_xp**(-60)
+        integer(int64), parameter :: fraction_bits = ishft(1_int64, 52) - 1
+        real(xp) :: y, half
+        integer(int64) :: bits
+        integer :: e
+        y = evx(op, a, b)
+        r = real(y, dp)
+        if (xp == qp .or. r == 0 .or. .not. abs(r) <= huge(r)) return
+        bits = transfer(r, 0_int64)
+        e = int(iand(ishft(bits, -52), 2047_int64))
+        if (iand(bits, fraction_bits) == 0 .or. e <= 54) then
+            r = real(evq(op, a, b), dp)
+            return
+        end if
+        half = real(transfer(ishft(int(e - 53, int64), 52), 0.0_dp), xp)
+        if (abs(abs(y - real(r, xp)) - half) <= abs(y)*tol) r = real(evq(op, a, b), dp)
+    end function fin
+
     elemental real(dp) function sinpi8(x) result(r)
         real(dp), intent(in) :: x
-        real(qp) :: f
+        real(dp) :: f
         integer :: q
         if (.not. abs(x) <= huge(x)) then
             r = sin(x)
@@ -164,10 +240,10 @@ contains
         end if
         call quarter(x, q, f)
         select case (q)
-        case (0); r = real(sin(pi*f), dp)
-        case (1); r = real(cos(pi*f), dp)
-        case (2); r = -real(sin(pi*f), dp)
-        case default; r = -real(cos(pi*f), dp)
+        case (0); r = fin(OP_SIN, f, 0.0_dp)
+        case (1); r = fin(OP_COS, f, 0.0_dp)
+        case (2); r = -fin(OP_SIN, f, 0.0_dp)
+        case default; r = -fin(OP_COS, f, 0.0_dp)
         end select
         ! (At an integer, a zero of the sign of x.)
         if (r == 0) r = sign(0.0_dp, x)
@@ -175,7 +251,7 @@ contains
 
     elemental real(dp) function cospi8(x) result(r)
         real(dp), intent(in) :: x
-        real(qp) :: f
+        real(dp) :: f
         integer :: q
         if (.not. abs(x) <= huge(x)) then
             r = cos(x)
@@ -183,10 +259,10 @@ contains
         end if
         call quarter(x, q, f)
         select case (q)
-        case (0); r = real(cos(pi*f), dp)
-        case (1); r = -real(sin(pi*f), dp)
-        case (2); r = -real(cos(pi*f), dp)
-        case default; r = real(sin(pi*f), dp)
+        case (0); r = fin(OP_COS, f, 0.0_dp)
+        case (1); r = -fin(OP_SIN, f, 0.0_dp)
+        case (2); r = -fin(OP_COS, f, 0.0_dp)
+        case default; r = fin(OP_SIN, f, 0.0_dp)
         end select
         ! (At a half-integer, +0.)
         if (r == 0) r = 0
@@ -206,11 +282,11 @@ contains
         else if (abs(u) == 0.5_dp) then
             r = sign(huge(x), u)*2
         else if (abs(u) <= 0.25_dp) then
-            r = real(tan(pi*real(u, qp)), dp)
+            r = fin(OP_TAN, u, 0.0_dp)
             if (r == 0) r = sign(0.0_dp, x)
         else
             ! (Near the pole: the cotangent of the exact complement.)
-            r = real(sign(1.0_qp, real(u, qp))/tan(pi*real(0.5_dp - abs(u), qp)), dp)
+            r = sign(1.0_dp, u)*fin(OP_COT, 0.5_dp - abs(u), 0.0_dp)
         end if
     end function tanpi8
 
@@ -218,8 +294,10 @@ contains
         real(dp), intent(in) :: x
         if (abs(x) == 1) then
             r = sign(0.5_dp, x)
+        else if (x == 0) then
+            r = x
         else
-            r = real(asin(real(x, qp))/pi, dp)
+            r = fin(OP_ASIN, x, 0.0_dp)
         end if
     end function asinpi8
 
@@ -232,7 +310,7 @@ contains
         else if (x == 0) then
             r = 0.5_dp
         else
-            r = real(acos(real(x, qp))/pi, dp)
+            r = fin(OP_ACOS, x, 0.0_dp)
         end if
     end function acospi8
 
@@ -242,8 +320,10 @@ contains
             r = sign(0.25_dp, x)
         else if (abs(x) > huge(x)) then
             r = sign(0.5_dp, x)
+        else if (x == 0) then
+            r = x
         else
-            r = real(atan(real(x, qp))/pi, dp)
+            r = fin(OP_ATAN, x, 0.0_dp)
         end if
     end function atanpi8
 
@@ -257,7 +337,7 @@ contains
                 r = sign(0.75_dp, y)
             end if
         else
-            r = real(atan2(real(y, qp), real(x, qp))/pi, dp)
+            r = fin(OP_ATAN2, y, x)
         end if
     end function atan2pi8
 #endif

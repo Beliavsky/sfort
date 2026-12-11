@@ -1026,9 +1026,9 @@ Fortran 2023's other intrinsics: the degree and half-revolution
 trigonometric functions (`sind`, `acosd`, `atan2d`, `sinpi`, `atan2pi`, ...;
 constant arguments are folded correctly rounded, as gfortran folds them,
 and the half-revolution ones are correctly rounded at run time too,
-computed in quadruple precision without the C library's `sinpi` and the
-like; `fpm build --flag "-DSFORT_LIBM_PI"` uses gfortran's intrinsics,
-which call them, instead),
+computed in extended precision (quadruple near ties) without the C
+library's `sinpi` and the like; `fpm build --flag "-DSFORT_LIBM_PI"` uses
+gfortran's intrinsics, which call them, instead),
 `selected_logical_kind` and ISO_FORTRAN_ENV's `logical8` ... `logical64`
 and `real16`, and the subroutines `split` and `tokenize`
 (`call tokenize(line, ',;', tokens, separators)` or
