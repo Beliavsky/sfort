@@ -1235,6 +1235,10 @@ python tests/run_tests.py -k loops   # only tests whose name contains "loops"
 
 CI runs the suite on Linux, Windows and macOS.
 
+Published codes sfort has been compared with gfortran on, such as the
+programs of Numerical Recipes in Fortran 77 and 90, are listed with their
+pass rates in [docs/tested-codes.md](docs/tested-codes.md).
+
 Bugs that this testing turned up in gfortran, ifx and rfortran are listed,
 with minimal reproducers, in [docs/compiler-bugs.md](docs/compiler-bugs.md).
 
