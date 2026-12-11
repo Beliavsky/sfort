@@ -2047,6 +2047,10 @@ contains
         integer, allocatable :: actual(:)
         character(len=63), allocatable :: cn(:)
         type(val_t) :: mk
+        ! (x), the value of a structure, as is_struct takes it.
+        do while (nodes(src)%kind == N_UNARY .and. nodes(src)%ival == 1)
+            src = nodes(src)%a
+        end do
         call locate(src)
         if (struct_merge(src)) then
             ! MERGE(tsource, fsource, mask) of structures: one or the other.
@@ -3409,10 +3413,15 @@ contains
         ! FORTRAN 77 (with INTENT, the aliasing the standard forbids is an
         ! error): j is passed in only, so not copied back over it, or both
         ! are whole arrays, bound to the same storage as compiled code
-        ! passes them.
+        ! passes them. With INTENT too, j may be an element or section of
+        ! it, given to an INTENT(IN) dummy: its value is taken at the call,
+        ! and the standard forbids the call only if that part is changed
+        ! through dummy i, which is known only at run time (a queue push,
+        ! push(q, q(k))).
         logical function harmless_alias(j) result(ok)
             integer, value :: j
-            ok = .false.
+            ok = nodes(actual(j))%kind == N_CALL .and. procs(pid)%dintent(j) == INTENT_IN
+            if (ok) return
             if (procs(pid)%dintent(i) /= 0 .or. procs(pid)%dintent(j) /= 0) return
             ok = .not. definable_actual(actual(j)) .or. dummy_unchanged(pid, j)
             if (ok) return
@@ -3487,6 +3496,28 @@ contains
 
     ! Variable id may be changed here: not an INTENT(IN) argument, not a
     ! module variable in a pure procedure, not a PROTECTED one outside its module.
+    ! The object of heap reference t ($heap#dt%leaf(handle)) may be changed
+    ! here: checked through the CLASS variable holding the handle, not
+    ! through a pointer, whose target is another object.
+    module subroutine check_heap_target(t)
+        integer, value :: t
+        integer :: h, id
+        character(:), allocatable :: nm
+        if (nodes(t)%kind /= N_CALL .or. nkids(t) < 1) return
+        if (index(nodes(t)%name, '$heap#') /= 1) return
+        h = kid(t, 1)
+        if (nodes(h)%kind /= N_NAME .and. nodes(h)%kind /= N_CALL) return
+        nm = nodes(h)%name
+        if (len(nm) > 2) then
+            if (nm(len(nm) - 1:) == '$h') nm = nm(:len(nm) - 2)
+        end if
+        id = lookup(nm)
+        if (id == 0) return
+        if (.not. syms(id)%is_class .or. syms(id)%is_pointer) return
+        call locate(h)
+        call check_not_intent_in(id)
+    end subroutine check_heap_target
+
     module subroutine check_not_intent_in(id)
         integer, value :: id
         if (syms(id)%intent_in) call error('cannot assign to INTENT(IN) argument "'//syms(id)%name//'"')
@@ -3494,7 +3525,9 @@ contains
                                              '": its selector is an expression or cannot be changed')
         if (syms(id)%is_protected) &
             call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
-        if (syms(id)%is_global .and. in_pure()) &
+        ! (Not the hidden heap of CLASS objects and pointer targets: an
+        ! object there is checked through the variable holding its handle.)
+        if (syms(id)%is_global .and. in_pure() .and. index(syms(id)%name, '$heap#') /= 1) &
             call error(unit_name()//' cannot change the module variable "'//syms(id)%name//'"')
         if (in_pure() .and. cur_proc > 0) then
             if (procs(cur_proc)%host >= 0 .and. syms(id)%scope /= procs(cur_proc)%body_scope .and. &

@@ -1352,8 +1352,6 @@ contains
             deallocate (args)
         end if
         call locate(comp)
-        if (struct_rank(parent) > 0) &
-            call error('type-bound procedures of arrays of objects are not supported yet; call it for each element')
         id = find_in_scope(dtypes(dt)%binds(b)%scope, dtypes(dt)%binds(b)%proc)
         if (dtypes(dt)%binds(b)%scope == 0) id = find_in_scope(dtypes(dt)%scope, dtypes(dt)%binds(b)%proc)
         pid = 0
@@ -1361,6 +1359,11 @@ contains
 
         if (pid == 0) call error('procedure "'//dtypes(dt)%binds(b)%proc//'", bound to "'//nodes(comp)%name// &
                                  '" of '//dt_name(dt)//', is not a procedure of the module that defines the type')
+        ! Of an array of objects: an elemental reference, with an element as the
+        ! PASS argument each time.
+        if (struct_rank(parent) > 0 .and. .not. (procs(pid)%elemental .and. .not. dtypes(dt)%binds(b)%nopass)) &
+            call error('type-bound procedures of arrays of objects are not supported yet, unless ELEMENTAL; '// &
+                       'call it for each element')
         alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
         if (find_in_scope(cur_scope, alias) == 0) then
             aid = add_symbol(alias, syms(id)%ty, 0, .false.)

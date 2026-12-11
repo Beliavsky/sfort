@@ -604,6 +604,7 @@ contains
                                                 'statement function, those are not supported yet)')
             if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
             call check_not_intent_in(id)
+            call check_heap_target(t)
             if (rank_of(t) == 0) then
                 call store_element(t, id, nodes(s)%b)
             else

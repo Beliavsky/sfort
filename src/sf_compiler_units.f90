@@ -3108,6 +3108,11 @@ contains
                 end if
                 if (procs(pid)%dptr_dt(e) > 0 .and. oact(j) /= 0) then
                     ! A pointer to a derived type, or a CLASS dummy: a handle.
+                    ! (In an element loop, an array of structures gives its element.)
+                    if (procs(pid)%dcls(e) .and. procs(pid)%elemental .and. cur_loop /= 0 .and. &
+                        procs(pid)%orank(j) == 0) then
+                        if (rank_of(oact(j)) > 0) oact(j) = loop_element(oact(j))
+                    end if
                     k = dt_handle(oact(j), dt)
                     call locate(oact(j))
                     if (k == 0 .and. procs(pid)%dcls(e)) then

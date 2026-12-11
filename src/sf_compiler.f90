@@ -2319,6 +2319,9 @@ module sf_compiler
             integer, value :: s, pid
         end subroutine gen_sub_call
 
+        module subroutine check_heap_target(t)
+            integer, value :: t
+        end subroutine check_heap_target
         module subroutine check_not_intent_in(id)
             integer, value :: id
         end subroutine check_not_intent_in

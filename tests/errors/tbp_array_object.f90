@@ -18,4 +18,4 @@ program p
     print *, x%get()
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: tbp_array_object.f90:18:16: error: type-bound procedures of arrays of objects are not supported yet; call it for each element
+! EXPECT-STDERR: tbp_array_object.f90:18:16: error: type-bound procedures of arrays of objects are not supported yet, unless ELEMENTAL; call it for each element
