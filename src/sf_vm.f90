@@ -3675,15 +3675,39 @@ contains
     ! gfortran computes it: a sum of squares scaled by the largest magnitude
     ! so far (starting from 1), each operation rounded to kind k. When the
     ! scale grows, the code gfortran generates inline for a whole array
-    ! (whole) computes r*(v*v), while libgfortran's DIM= form computes
-    ! (r*v)*v; the last bit can differ.
+    ! (whole) computes r*(v*v). The DIM= form (not whole) is libgfortran's
+    ! own, called here: it computes (r*v)*v, and on ARM, where the library
+    ! is compiled with fused multiply-adds, rounds differently again.
     real(dp) function norm2_of(x, first, stride, n, k, whole) result(r)
         real(dp), intent(in) :: x(:)
         integer(i8), intent(in) :: first, stride, n
         integer, intent(in) :: k
         logical, intent(in) :: whole
         real(dp) :: scale, absx, val
+        real(sp), allocatable :: t4(:, :)
+        real(dp), allocatable :: t8(:, :)
         integer(i8) :: i
+        if (.not. whole .and. (k == 4 .or. k == 8)) then
+            ! (In an ASSOCIATE, so that gfortran calls the library.)
+            if (k == 4) then
+                allocate (t4(n, 1))
+                do i = 0, n - 1
+                    t4(i + 1, 1) = real(x(first + i*stride), sp)
+                end do
+                associate (v => norm2(t4, dim=1))
+                    r = real(v(1), dp)
+                end associate
+            else
+                allocate (t8(n, 1))
+                do i = 0, n - 1
+                    t8(i + 1, 1) = x(first + i*stride)
+                end do
+                associate (v => norm2(t8, dim=1))
+                    r = v(1)
+                end associate
+            end if
+            return
+        end if
         r = 0
         scale = 1
         do i = 0, n - 1
