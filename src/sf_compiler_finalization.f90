@@ -1825,7 +1825,11 @@ contains
             if (nodes(e)%a /= 0) then
                 if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('an ALLOCATABLE variable cannot have an initial value')
                 if (shape /= 0) then
-                    call initial_struct_array(name, dt, nodes(e)%a)
+                    call initial_by_run(name, dt, nodes(e)%a)
+                else if (run_needed(dt)) then
+                    ! (A constructor checked, then run: see initial_by_run.)
+                    call check_constructor(name, dt, nodes(e)%a)
+                    call initial_by_run(name, dt, nodes(e)%a)
                 else
                     call initial_struct(name, dt, nodes(e)%a)
                 end if
@@ -1842,21 +1846,18 @@ contains
             call register_local(name, dt, .false., attrs)
         end do
     contains
-        ! The initial value of array of structures prefix: the assignment
-        ! of ex (a structure constructor for every element, or an array
-        ! constructor of them), run now, its leaves' values becoming their
-        ! static data.
-        subroutine initial_struct_array(prefix, t, ex)
+        ! The initial value of structure prefix (an array of them, or a
+        ! scalar of an extended type or with array components): the
+        ! assignment of ex (a structure constructor, for an array one for
+        ! every element or an array constructor of them), run now, its
+        ! leaves' values becoming their static data. ALLOCATABLE and
+        ! POINTER components (given NULL()) start unallocated, disassociated.
+        subroutine initial_by_run(prefix, t, ex)
             character(*), intent(in) :: prefix
             integer, value :: t, ex
-            integer :: saved, saved_loop, asg, tn, pc, m, a
+            integer :: saved, saved_loop, asg, tn, pc, m, a, sl
             integer(i8) :: n
             logical :: saved_mode
-            do m = 1, dtypes(t)%nleaf
-                if (dtypes(t)%leaves(m)%alloc .or. dtypes(t)%leaves(m)%pointer .or. dtypes(t)%leaves(m)%deferred) &
-                    call error_at(ex, 'an initial value of an array of a type with ALLOCATABLE or POINTER '// &
-                                  'components is not supported yet')
-            end do
             saved = prog%nc
             saved_mode = const_mode
             saved_loop = cur_loop
@@ -1865,7 +1866,9 @@ contains
             const_mode = .false.
             ! (So that the run allocates the leaves' static arrays.)
             do m = 1, dtypes(t)%nleaf
-                prog%arrays(syms(lookup(prefix//'%'//dtypes(t)%leaves(m)%path))%arr)%has_init = .true.
+                if (skip_leaf(t, m)) cycle
+                a = syms(lookup(prefix//'%'//dtypes(t)%leaves(m)%path))%arr
+                if (a > 0) prog%arrays(a)%has_init = .true.
             end do
             tn = new_node(N_NAME, nodes(ex)%line, nodes(ex)%col)
             nodes(tn)%name = prefix
@@ -1877,7 +1880,21 @@ contains
             pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
             call vm_run(saved + 1, .true.)
             do m = 1, dtypes(t)%nleaf
+                if (skip_leaf(t, m)) cycle
                 a = syms(lookup(prefix//'%'//dtypes(t)%leaves(m)%path))%arr
+                if (a <= 0) then
+                    ! (A scalar leaf: its slot.)
+                    sl = syms(lookup(prefix//'%'//dtypes(t)%leaves(m)%path))%slot
+                    if (sl <= 0) cycle
+                    select case (bank_of(dtypes(t)%leaves(m)%ty))
+                    case (BANK_INT); prog%iinit(sl) = ib(sl); prog%idef(sl) = .true.
+                    case (BANK_REAL); prog%rinit(sl) = rb(sl); prog%rdef(sl) = .true.
+                    case (BANK_COMPLEX); prog%zinit(sl) = zb(sl); prog%zdef(sl) = .true.
+                    case (BANK_CHAR); prog%cinit(sl)%s = cb(sl)%s; prog%cdef(sl) = .true.
+                    case default; prog%linit(sl) = lb(sl); prog%ldef(sl) = .true.
+                    end select
+                    cycle
+                end if
                 if (.not. arrs(a)%alloc) cycle
                 n = arrs(a)%n
                 prog%arrays(a)%has_init = .true.
@@ -1892,7 +1909,57 @@ contains
             call truncate_code(saved)
             const_mode = saved_mode
             cur_loop = saved_loop
-        end subroutine initial_struct_array
+        end subroutine initial_by_run
+
+        ! (ALLOCATABLE, POINTER and deferred-length leaves of type t: as
+        ! declared.)
+        logical function skip_leaf(t, q)
+            integer, value :: t, q
+            skip_leaf = dtypes(t)%leaves(q)%alloc .or. dtypes(t)%leaves(q)%pointer .or. &
+                        dtypes(t)%leaves(q)%deferred
+        end function skip_leaf
+
+        ! Whether an initial value of a scalar of type t is run (see
+        ! initial_by_run) rather than evaluated component by component: t is
+        ! an extended type or has array components, or a component of such a
+        ! type.
+        recursive logical function run_needed(t) result(yes)
+            integer, value :: t
+            integer :: c
+            yes = dtypes(t)%parent /= 0
+            do c = 1, dtypes(t)%ncomp
+                if (yes) return
+                ! (Array components, not ALLOCATABLE or POINTER ones.)
+                if (dtypes(t)%comps(c)%rank > 0 .and. .not. (dtypes(t)%leaves(dtypes(t)%comps(c)%leaf0)%alloc .or. &
+                    dtypes(t)%leaves(dtypes(t)%comps(c)%leaf0)%pointer)) yes = .true.
+                if (dtypes(t)%comps(c)%dt /= 0 .and. dtypes(t)%comps(c)%dt /= t) yes = run_needed(dtypes(t)%comps(c)%dt)
+            end do
+        end function run_needed
+
+        ! Whether x is a reference to NULL().
+        logical function is_null_ref(x)
+            integer, value :: x
+            is_null_ref = .false.
+            if (x <= 0) return
+            is_null_ref = nodes(x)%kind == N_CALL .and. nodes(x)%name == 'null'
+        end function is_null_ref
+
+        ! Initial value ex of prefix, of type t: a structure constructor of
+        ! t or a named constant of it.
+        subroutine check_constructor(prefix, t, ex)
+            character(*), intent(in) :: prefix
+            integer, value :: t, ex
+            integer :: sid
+            logical :: ok
+            call locate(ex)
+            sid = 0
+            if (nodes(ex)%kind == N_CALL .or. nodes(ex)%kind == N_NAME) sid = lookup(nodes(ex)%name)
+            ok = sid > 0
+            if (ok) ok = (syms(sid)%is_type .or. syms(sid)%is_param) .and. syms(sid)%dt == t
+            if (.not. ok) &
+                call error('the initial value of "'//prefix//'" must be a structure constructor, such as '// &
+                           dtypes(t)%name//'(...)')
+        end subroutine check_constructor
 
         ! The initial value of variable prefix of type t: structure
         ! constructor ex, whose components are constant expressions (or
@@ -1954,11 +2021,16 @@ contains
                     cycle
                 end if
                 lf = dtypes(t)%comps(c)%leaf0
-                if (dtypes(t)%leaves(lf)%alloc .or. dtypes(t)%leaves(lf)%deferred .or. &
-                    dtypes(t)%leaves(lf)%pointer .or. dtypes(t)%comps(c)%rank > 0 .or. &
-                    dtypes(t)%comps(c)%ptr_dt /= 0) &
+                if (dtypes(t)%leaves(lf)%alloc .or. dtypes(t)%leaves(lf)%pointer .or. &
+                    dtypes(t)%comps(c)%ptr_dt /= 0) then
+                    ! (Unallocated, disassociated: as declared.)
+                    if (is_null_ref(actual(c))) cycle
+                    call error_at(actual(c), 'the initial value of ALLOCATABLE or POINTER component "'// &
+                                  dtypes(t)%comps(c)%name//'" must be NULL()')
+                end if
+                if (dtypes(t)%leaves(lf)%deferred .or. dtypes(t)%comps(c)%rank > 0) &
                     call error_at(actual(c), 'an initial value for component "'//dtypes(t)%comps(c)%name// &
-                                  '" (an array, ALLOCATABLE or POINTER component) is not supported yet')
+                                  '" (an array component) is not supported yet')
                 ty = dtypes(t)%leaves(lf)%ty
                 slot = const_value(actual(c), ty, dtypes(t)%comps(c)%name)
                 if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, dtypes(t)%leaves(lf)%clen)

@@ -613,6 +613,13 @@ module sf_compiler
     ! and position): a slot, and its type.
     integer :: npend_common = 0
     integer, allocatable :: pend_commons(:)
+    ! Pointers initialized with a target (p => t, F2008): their entity
+    ! nodes and scopes. Those of modules are associated at the start of the
+    ! main program; the others at the end of their unit's specification part
+    ! (in a procedure, on its first call: they are SAVEd). pinit_done: done.
+    integer, allocatable :: pinit_e(:), pinit_sc(:)
+    logical, allocatable :: pinit_mod(:), pinit_done(:)
+    integer :: npinit = 0
     integer :: ncommon_obj = 0
     type(name_t), allocatable :: common_key(:)
     integer, allocatable :: common_slot(:), common_ty(:)
@@ -2614,6 +2621,17 @@ module sf_compiler
 
         module subroutine apply_commons()
         end subroutine apply_commons
+
+        module subroutine note_ptr_inits(s, is_mod)
+            integer, value :: s
+            logical, intent(in) :: is_mod
+        end subroutine note_ptr_inits
+
+        module subroutine flush_ptr_inits()
+        end subroutine flush_ptr_inits
+
+        module subroutine module_ptr_inits()
+        end subroutine module_ptr_inits
 
         module subroutine gen_equivalence(s)
             integer, value :: s

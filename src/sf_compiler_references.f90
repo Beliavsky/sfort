@@ -2140,6 +2140,11 @@ contains
                     else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%pointer) then
                         ! A pointer component of a constructor is pointer-assigned.
                         call gen_ptr_assign(leaf_node(sub, 0), v)
+                    else if (null_for_alloc(v, dt, c)) then
+                        ! NULL() for an ALLOCATABLE component: unallocated.
+                        do m = dtypes(dt)%comps(c)%leaf0, dtypes(dt)%comps(c)%leaf0 + dtypes(dt)%comps(c)%nleaf - 1
+                            call clear_leaf(leaf_node(tr, m), dtypes(dt)%leaves(m))
+                        end do
                     else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%owned) then
                         call owned_from(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
                     else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc_scalar) then
@@ -2169,6 +2174,20 @@ contains
             call assign_leaf(leaf_node(tr, m), leaf_node(sr, m), dtypes(dt)%leaves(m))
         end do
     end subroutine assign_struct
+
+    ! Whether actual v of component c of type dt in a structure constructor
+    ! is NULL() given to an ALLOCATABLE component (of an intrinsic type).
+    logical function null_for_alloc(v, dt, c) result(yes)
+        integer, value :: v, dt, c
+        integer :: lf
+        yes = .false.
+        if (v <= 0) return
+        if (nodes(v)%kind /= N_CALL .or. nodes(v)%name /= 'null' .or. nkids(v) /= 0) return
+        if (dtypes(dt)%comps(c)%dt /= 0) return
+        lf = dtypes(dt)%comps(c)%leaf0
+        yes = dtypes(dt)%leaves(lf)%alloc .or. dtypes(dt)%leaves(lf)%deferred .or. &
+              dtypes(dt)%leaves(lf)%owned .or. dtypes(dt)%leaves(lf)%alloc_scalar
+    end function null_for_alloc
 
     ! tr = PACK(array, mask [, vector]) for structures with array, ALLOCATABLE
     ! or POINTER components, which are not packed leaf by leaf: the indices of
@@ -2473,6 +2492,11 @@ contains
                 end do
             else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%pointer) then
                 call gen_ptr_assign(leaf_node(sub, 0), v)
+            else if (null_for_alloc(v, dt, c)) then
+                ! NULL() for an ALLOCATABLE component: unallocated.
+                do m = dtypes(dt)%comps(c)%leaf0, dtypes(dt)%comps(c)%leaf0 + dtypes(dt)%comps(c)%nleaf - 1
+                    call clear_leaf(leaf_node(tr, m), dtypes(dt)%leaves(m))
+                end do
             else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%owned) then
                 call owned_from(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
             else if (sub%dt == 0 .and. dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%alloc_scalar) then

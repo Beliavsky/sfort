@@ -185,6 +185,8 @@ contains
         jskip = 0
         cur_proc = 0
         call begin_labels()
+        ! (Pointers of modules initialized with targets.)
+        call module_ptr_inits()
         in_spec = .true.
         npend_common = 0
         seen_decl = .false.
@@ -211,6 +213,7 @@ contains
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 seen_decl = .true.
                 call declare(s)
+                call note_ptr_inits(s, .false.)
             case (N_TYPEDEF)
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 seen_decl = .true.
@@ -242,6 +245,7 @@ contains
                 msc = cur_scope
                 if (in_spec) call declare_internals(root, msc)
                 if (in_spec) call apply_commons()
+                if (in_spec) call flush_ptr_inits()
                 in_spec = .false.
                 if (repl_skip_line > 0) then
                     if (nodes(s)%line < repl_skip_line .and. jskip == 0) then
@@ -257,6 +261,7 @@ contains
         msc = cur_scope
         if (in_spec) call declare_internals(root, msc)
         if (in_spec) call apply_commons()
+        if (in_spec) call flush_ptr_inits()
         call locate(root)
         if (jskip > 0) call patch_target(jskip, prog%nc + 1)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
@@ -309,6 +314,120 @@ contains
     ! ------------------------------------------------------------ modules
     ! A module: with bodies false its specification part and the signatures of
     ! its procedures; with bodies true, the bodies of its procedures.
+    ! The pointers of declaration s initialized with targets (=> t): noted,
+    ! to be associated (see flush_ptr_inits, module_ptr_inits).
+    module subroutine note_ptr_inits(s, is_mod)
+        integer, value :: s
+        logical, intent(in) :: is_mod
+        integer :: j, e
+        if (.not. allocated(pinit_e)) allocate (pinit_e(0), pinit_sc(0), pinit_mod(0), pinit_done(0))
+        do j = 1, nkids(s)
+            e = kid(s, j)
+            if (nodes(e)%ival /= 1 .or. nodes(e)%a == 0) cycle
+            if (nodes(nodes(e)%a)%kind == N_CALL .and. nodes(nodes(e)%a)%name == 'null') cycle
+            pinit_e = [pinit_e, e]
+            pinit_sc = [pinit_sc, cur_scope]
+            pinit_mod = [pinit_mod, is_mod]
+            pinit_done = [pinit_done, .false.]
+            npinit = size(pinit_e)
+        end do
+    end subroutine note_ptr_inits
+
+    ! The pointers of the unit being compiled initialized with targets,
+    ! associated here, at the end of its specification part: in a procedure,
+    ! on its first call only (they are SAVEd), as a hidden SAVEd flag
+    ! records.
+    module subroutine flush_ptr_inits()
+        integer :: k, ifn, arm, cond, flag, asg, tru
+        do k = 1, npinit
+            if (pinit_done(k) .or. pinit_mod(k)) cycle
+            pinit_done(k) = .true.
+            if (cur_proc == 0) then
+                call gen_stmt(ptr_init_stmt(pinit_e(k)))
+                cycle
+            end if
+            call check_saved_target(pinit_e(k))
+            nhidden = nhidden + 1
+            flag = add_symbol('$pinit'//int_str(int(nhidden, i8)), TY_L, &
+                              new_slot(BANK_LOGICAL, '', .true., lval=.false.), .false.)
+            ifn = new_node(N_IF, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            arm = new_node(N_ARM, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            cond = new_node(N_UNARY, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            nodes(cond)%op = OP_NOT
+            nodes(cond)%a = new_node(N_NAME, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            nodes(nodes(cond)%a)%name = syms(flag)%name
+            nodes(arm)%a = cond
+            call add_kid(arm, ptr_init_stmt(pinit_e(k)))
+            asg = new_node(N_ASSIGN, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            nodes(asg)%a = new_node(N_NAME, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            nodes(nodes(asg)%a)%name = syms(flag)%name
+            tru = new_node(N_LOGIC, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            nodes(tru)%ival = 1
+            nodes(tru)%name = ''
+            nodes(asg)%b = tru
+            call add_kid(arm, asg)
+            call add_kid(ifn, arm)
+            call gen_stmt(ifn)
+        end do
+    end subroutine flush_ptr_inits
+
+    ! The pointers of modules initialized with targets: associated at the
+    ! start of the main program, each in its module's scope.
+    module subroutine module_ptr_inits()
+        integer :: k, saved
+        saved = cur_scope
+        do k = 1, npinit
+            if (pinit_done(k) .or. .not. pinit_mod(k)) cycle
+            pinit_done(k) = .true.
+            cur_scope = pinit_sc(k)
+            call gen_stmt(ptr_init_stmt(pinit_e(k)))
+        end do
+        cur_scope = saved
+    end subroutine module_ptr_inits
+
+    ! The target of pointer entity e, initialized in a procedure: a variable
+    ! of the procedure must be SAVEd (by SAVE, or an initial value).
+    subroutine check_saved_target(e)
+        integer, value :: e
+        integer :: x, f, j, d, q
+        x = nodes(e)%a
+        do while (nodes(x)%kind == N_COMPONENT .or. (nodes(x)%kind == N_CALL .and. nodes(x)%a /= 0))
+            x = nodes(x)%a
+        end do
+        if (nodes(x)%kind /= N_NAME .and. nodes(x)%kind /= N_CALL) return
+        f = procs(cur_proc)%node
+        if (nodes(f)%a /= 0) then
+            ! (A dummy argument is not SAVEd.)
+            do j = 1, nkids(nodes(f)%a)
+                if (nodes(kid(nodes(f)%a, j))%name == nodes(x)%name) call bad()
+            end do
+        end if
+        do j = 1, nkids(f)
+            d = kid(f, j)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do q = 1, nkids(d)
+                if (nodes(kid(d, q))%name /= nodes(x)%name) cycle
+                if (iand(nodes(d)%ival, int(DECL_SAVE + DECL_PARAMETER, i8)) /= 0) return
+                if (nodes(kid(d, q))%a /= 0) return
+                call bad()
+            end do
+        end do
+    contains
+        subroutine bad()
+            call error_at(nodes(e)%a, 'the target "'//nodes(x)%name//'" of the initial value of pointer "'// &
+                          nodes(e)%name//'" must be SAVEd')
+        end subroutine bad
+    end subroutine check_saved_target
+
+    ! p => t, for entity e (p) declared with initializer => t.
+    integer function ptr_init_stmt(e) result(pa)
+        integer, value :: e
+        pa = new_node(N_PTR_ASSIGN, nodes(e)%line, nodes(e)%col)
+        nodes(pa)%a = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+        nodes(nodes(pa)%a)%name = nodes(e)%name
+        nodes(pa)%b = nodes(e)%a
+    end function ptr_init_stmt
+
     module subroutine compile_module(m, bodies)
         integer, value :: m
         logical, intent(in) :: bodies
@@ -385,6 +504,7 @@ contains
             case (N_DECL)
                 seen_decl = .true.
                 call declare(s)
+                call note_ptr_inits(s, .true.)
             case (N_DATA)
                 call gen_data(s)
             case (N_EQUIV)

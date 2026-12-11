@@ -3614,8 +3614,10 @@ contains
                 if (iand(attrs, DECL_POINTER) == 0) call error_here('only a POINTER can be initialized with =>')
                 p = p + 1
                 init = parse_expr()
-                if (nodes(init)%kind /= N_CALL .or. nodes(init)%name /= 'null' .or. nkids(init) /= 0) &
-                    call error_here('initializing a pointer with a target is not supported yet; use => null()')
+                ! (=> null(), or => t: a target, F2008, or for a procedure
+                ! pointer a procedure.)
+                if (nodes(init)%kind == N_CALL .and. nodes(init)%name == 'null' .and. nkids(init) > 0) &
+                    call error_here('a pointer is initialized with "=> null()" or a target')
                 nodes(e)%a = init
                 nodes(e)%ival = 1
             else if (is_op(0, '=')) then

@@ -283,6 +283,7 @@ contains
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 call declare(s)
+                call note_ptr_inits(s, .false.)
             case (N_TYPEDEF)
                 if (.not. in_spec) call error('type definitions must come before executable statements')
                 call compile_typedef(s)
@@ -314,6 +315,7 @@ contains
                     call allocate_result(pid)
                     call apply_commons()
                     call late_rebounds()
+                    call flush_ptr_inits()
                 end if
                 in_spec = .false.
                 call gen_stmt(s)
@@ -328,6 +330,7 @@ contains
             call allocate_result(pid)
             call apply_commons()
             call late_rebounds()
+            call flush_ptr_inits()
         end if
         call locate(f)
         call emit_return()
