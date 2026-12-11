@@ -15,7 +15,7 @@ module sf_emit_fortran
     use sf_typing
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused
+    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics
 
     ! Modules of gfortran module files: their stubs are not written, since
     ! gfortran uses the real modules.
@@ -77,6 +77,21 @@ module sf_emit_fortran
     integer :: cmt_last = 0, trail_line = 0
     logical, allocatable :: pruned(:)
     type(str_t), allocatable :: pruned_names(:)
+    ! --specifics: references to generic procedures and operators of the
+    ! translated modules are written as references to the specific
+    ! procedures they resolve to (spec_ok, by node), where the referencing
+    ! unit has the module (is in it, or USEs it, or its module does). A
+    ! generic interface left with no reference is then left out (replaced,
+    ! by node; replaced_keys, "module:generic"); the specifics referenced
+    ! from outside their module are made PUBLIC there (pub_keys,
+    ! "module:specific") and added to the ONLY lists of USE statements of
+    ! the module (only_use, the N_USE node, only_name).
+    logical :: use_specifics = .false.
+    logical, allocatable :: spec_ok(:), replaced(:)
+    type(str_t), allocatable :: replaced_keys(:), pub_keys(:), only_name(:)
+    integer, allocatable :: only_use(:)
+    ! The module being written (for its PUBLIC and PRIVATE lists), or 0.
+    integer :: access_mod = 0
     ! (--complex-as-real) While a CALL converting its arguments is written:
     ! names of converted arrays as written, not converted in place.
     logical :: zarg_plain = .false.
@@ -376,6 +391,33 @@ contains
         end if
     end subroutine emit_program
 
+    ! (--specifics) PUBLIC for the specific procedures of module m referenced
+    ! from outside it, but those in a PUBLIC list already.
+    subroutine specifics_public(m)
+        integer, value :: m
+        character(:), allocatable :: s, pre
+        integer :: q, z, y, x
+        logical :: listed
+        if (.not. allocated(pub_keys)) return
+        pre = nodes(m)%name//':'
+        s = ''
+        do q = 1, size(pub_keys)
+            if (index(pub_keys(q)%s, pre) /= 1) cycle
+            listed = .false.
+            do z = 1, nkids(m)
+                x = kid(m, z)
+                if (nodes(x)%kind /= N_ACCESS .or. nodes(x)%ival == 1) cycle
+                do y = 1, nkids(x)
+                    if (pre//nodes(kid(x, y))%name == pub_keys(q)%s) listed = .true.
+                end do
+            end do
+            if (listed) cycle
+            if (len(s) > 0) s = s//', '
+            s = s//pub_keys(q)%s(len(pre) + 1:)
+        end do
+        if (len(s) > 0) call put('public :: '//s)
+    end subroutine specifics_public
+
     subroutine emit_module(m)
         integer, value :: m
         integer :: j, f, at
@@ -388,6 +430,7 @@ contains
         any_proc = .false.
         in_module = .true.
         enum_public_done = .false.
+        access_mod = m
         call emit_uses(m)
         do j = 1, nkids(m)
             if (nodes(kid(m, j))%kind == N_FUNCTION) then
@@ -396,6 +439,8 @@ contains
                 call emit_stmt(kid(m, j))
             end if
         end do
+        call specifics_public(m)
+        access_mod = 0
         in_module = .false.
         depth = depth - 1
         call note_unit(m, 'module '//nodes(m)%name)
@@ -765,9 +810,9 @@ contains
                 if (ann(st)%helper) then
                     call emit_call('sfort_tokenize', kws, vals, lb)
                 else if (any_zarg(vals)) then
-                    call emit_zarg_call(nodes(st)%name, kws, vals, lb)
+                    call emit_zarg_call(called_name(st), kws, vals, lb)
                 else
-                    call emit_call(nodes(st)%name, kws, vals, lb)
+                    call emit_call(called_name(st), kws, vals, lb)
                 end if
             end block
         case (N_SELECT)
@@ -839,6 +884,13 @@ contains
             call put(lb//'nullify ('//list_text(st)//')')
         case (N_INTERFACE)
             ! (Left out, or without the specifics left out: prune_units.)
+            if (allocated(replaced)) then
+                if (replaced(st)) then
+                    call put_comment('! sfort: interface '//nodes(st)%name// &
+                                     ' omitted, references are to its specific procedures (--specifics)')
+                    return
+                end if
+            end if
             if (allocated(pruned)) then
                 if (pruned(st)) then
                     call put_comment('! sfort: omitted, never referenced: interface '//nodes(st)%name)
@@ -1178,11 +1230,72 @@ contains
             end if
             ! (A PUBLIC or PRIVATE list: not module procedures left out.)
             if (.not. renames .and. is_pruned_name(nodes(k)%name)) cycle
+            ! (--specifics: not generics left out; a PRIVATE list, not
+            ! specifics made PUBLIC.)
+            if (renames) then
+                if (nodes(k)%a /= 0) then
+                    if (has_key(replaced_keys, nodes(st)%name//':'//nodes(nodes(k)%a)%name)) cycle
+                else
+                    if (has_key(replaced_keys, nodes(st)%name//':'//nodes(k)%name)) cycle
+                end if
+            else if (access_mod > 0) then
+                if (has_key(replaced_keys, nodes(access_mod)%name//':'//nodes(k)%name)) cycle
+                if (nodes(st)%ival == 1 .and. has_key(pub_keys, nodes(access_mod)%name//':'//nodes(k)%name)) cycle
+            end if
             if (len(s) > 0) s = s//', '
             s = s//nodes(k)%name
             if (renames .and. nodes(k)%a /= 0) s = s//' => '//nodes(nodes(k)%a)%name
         end do
+        ! (--specifics: the specifics a unit references, in its ONLY list.)
+        if (renames .and. allocated(only_use)) then
+            do j = 1, size(only_use)
+                if (only_use(j) /= st) cycle
+                if (any([(nodes(kid(st, i))%name == only_name(j)%s .and. nodes(kid(st, i))%a == 0, &
+                          i=1, nkids(st))])) cycle
+                if (len(s) > 0) s = s//', '
+                s = s//only_name(j)%s
+            end do
+        end if
     end function names_text
+
+    ! Whether key is in list.
+    logical function has_key(list, key) result(yes)
+        type(str_t), allocatable, intent(in) :: list(:)
+        character(*), intent(in) :: key
+        integer :: q
+        yes = .false.
+        if (.not. allocated(list)) return
+        do q = 1, size(list)
+            if (list(q)%s == key) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function has_key
+
+    subroutine add_key(list, key)
+        type(str_t), allocatable, intent(inout) :: list(:)
+        character(*), intent(in) :: key
+        if (has_key(list, key)) return
+        list = [list, str_t(key)]
+    end subroutine add_key
+
+    ! (--specifics) Whether reference e is written as one to its specific.
+    logical function is_specific(e) result(yes)
+        integer, value :: e
+        yes = .false.
+        if (.not. allocated(spec_ok)) return
+        if (e <= 0 .or. e > size(spec_ok)) return
+        yes = spec_ok(e)
+    end function is_specific
+
+    ! The procedure CALL st calls, as written: its specific (--specifics).
+    function called_name(st) result(s)
+        integer, value :: st
+        character(:), allocatable :: s
+        s = nodes(st)%name
+        if (is_specific(st)) s = ann(st)%specific
+    end function called_name
 
     logical function is_pruned_name(name) result(yes)
         character(*), intent(in) :: name
@@ -1215,13 +1328,24 @@ contains
         type(str_t), allocatable :: refs(:)
         integer, allocatable :: cand(:), host(:), gens(:), ghost(:)
         logical, allocatable :: kept(:), seen(:), gall(:), gdone(:)
-        integer :: nrefs, ncand, i, j, u, f, g, q
+        integer :: nrefs, ncand, i, j, u, f, g, q, cur_u, cur_host
         logical :: changed, any_copied, copied_now
+        logical, allocatable :: gelig(:), gkeep(:)
         if (allocated(pruned)) deallocate (pruned)
         allocate (pruned(size(nodes)))
         pruned = .false.
         pruned_names = [str_t ::]
-        if (keep_unused) return
+        if (allocated(spec_ok)) deallocate (spec_ok, replaced)
+        allocate (spec_ok(size(nodes)), replaced(size(nodes)))
+        spec_ok = .false.
+        replaced = .false.
+        replaced_keys = [str_t ::]
+        pub_keys = [str_t ::]
+        only_name = [str_t ::]
+        only_use = [integer ::]
+        cur_u = 0
+        cur_host = 0
+        if (keep_unused .and. .not. use_specifics) return
         allocate (refs(64), seen(size(nodes)))
         nrefs = 0
         seen = .false.
@@ -1257,14 +1381,34 @@ contains
                 end do
             end select
         end do
-        allocate (gall(size(gens)), gdone(size(gens)))
+        allocate (gall(size(gens)), gdone(size(gens)), gelig(size(gens)), gkeep(size(gens)))
         gall = .false.
         gdone = .false.
+        gkeep = .false.
+        ! (--specifics: generics of specifics of their own module only, not
+        ! of defined assignment.)
+        do g = 1, size(gens)
+            gelig(g) = use_specifics .and. index(nodes(gens(g))%name, 'assignment(') /= 1
+            do q = 1, nkids(gens(g))
+                if (.not. own_procedure(cand(ghost(g)), nodes(kid(gens(g), q))%name)) gelig(g) = .false.
+            end do
+        end do
         ncand = size(cand)
         allocate (kept(ncand))
         kept = .false.
+        if (keep_unused) then
+            ! (--specifics with --keep-unused: everything kept, for the
+            ! references.)
+            kept = .true.
+            do i = 1, ncand
+                cur_host = 0
+                if (host(i) > 0) cur_host = cand(host(i))
+                call collect(cand(i), nodes(cand(i))%kind == N_MODULE)
+            end do
+        end if
         do i = 1, nkids(root)
             u = kid(root, i)
+            cur_host = 0
             if (nodes(u)%kind == N_PROGRAM) call collect(u, .false.)
             ! (BLOCK DATA, named with a blank.)
             if (nodes(u)%kind == N_FUNCTION .and. index(nodes(u)%name, ' ') > 0) call collect(u, .false.)
@@ -1296,6 +1440,8 @@ contains
                 end if
                 kept(i) = .true.
                 changed = .true.
+                cur_host = 0
+                if (host(i) > 0) cur_host = cand(host(i))
                 call collect(cand(i), nodes(cand(i))%kind == N_MODULE)
             end do
         end do
@@ -1304,14 +1450,126 @@ contains
             pruned(cand(i)) = .true.
             if (host(i) > 0) pruned_names = [pruned_names, str_t(nodes(cand(i))%name)]
         end do
+        ! --specifics: generic interfaces every reference to which is to a
+        ! specific procedure are left out.
+        do g = 1, size(gens)
+            if (.not. gelig(g) .or. gall(g) .or. gkeep(g) .or. any_copied) cycle
+            if (.not. kept(ghost(g))) cycle
+            replaced(gens(g)) = .true.
+            replaced_keys = [replaced_keys, str_t(nodes(cand(ghost(g)))%name//':'//nodes(gens(g))%name)]
+        end do
+        if (keep_unused) return
         ! Generic interfaces left with no specific: left out too.
         do g = 1, size(gens)
             if (.not. kept(ghost(g))) cycle
+            if (replaced(gens(g))) cycle
             if (any([(.not. is_pruned_name(nodes(kid(gens(g), q))%name), q=1, nkids(gens(g)))])) cycle
             pruned(gens(g)) = .true.
             pruned_names = [pruned_names, str_t(nodes(gens(g))%name)]
         end do
     contains
+        ! (--specifics) Reference n, to specific sp of a generic: written as a
+        ! reference to sp where its generic interface is eligible and the
+        ! unit has its module, which then makes sp PUBLIC if needed (and
+        ! the unit's USE ONLY lists of it name it); otherwise the generic
+        ! interface stays.
+        subroutine to_specific(n, sp)
+            integer, value :: n
+            character(*), intent(in) :: sp
+            integer :: w, m, z
+            select case (nodes(n)%kind)
+            case (N_CALL, N_CALL_STMT, N_BINARY)
+            case (N_UNARY)
+                if (nodes(n)%ival == 1) return
+            case default
+                return
+            end select
+            do w = 1, size(gens)
+                if (.not. any([(nodes(kid(gens(w), z))%name == sp, z=1, nkids(gens(w)))])) cycle
+                m = cand(ghost(w))
+                if (.not. gelig(w) .or. spec_ok(n)) then
+                    gkeep(w) = .true.
+                    cycle
+                end if
+                if (.not. has_module(m, sp)) then
+                    gkeep(w) = .true.
+                    cycle
+                end if
+                spec_ok(n) = .true.
+                if (cur_u == m .or. cur_host == m) cycle
+                call add_key(pub_keys, nodes(m)%name//':'//sp)
+                call note_only(cur_u, m, sp)
+                if (cur_host /= 0) call note_only(cur_host, m, sp)
+            end do
+        end subroutine to_specific
+
+        ! Whether the unit being walked has module m, its specific sp by
+        ! that name: it is m or in m, or it or its module USEs m (not
+        ! renaming sp).
+        logical function has_module(m, sp) result(yes)
+            integer, value :: m
+            character(*), intent(in) :: sp
+            yes = cur_u == m .or. cur_host == m
+            if (yes) return
+            if (uses_of(cur_u, m, sp) < 0) return
+            if (cur_host /= 0) then
+                if (uses_of(cur_host, m, sp) < 0) return
+            end if
+            yes = uses_of(cur_u, m, sp) > 0
+            if (cur_host /= 0) yes = yes .or. uses_of(cur_host, m, sp) > 0
+        end function has_module
+
+        ! The USE statements of module m in unit u: their number, or -1 when
+        ! one renames sp.
+        integer function uses_of(u, m, sp) result(k)
+            integer, value :: u, m
+            character(*), intent(in) :: sp
+            integer :: z, y, x
+            k = 0
+            do z = 1, nkids(u)
+                x = kid(u, z)
+                if (nodes(x)%kind /= N_USE) cycle
+                if (nodes(x)%name /= nodes(m)%name) cycle
+                do y = 1, nkids(x)
+                    if (nodes(kid(x, y))%a == 0) cycle
+                    if (nodes(nodes(kid(x, y))%a)%name == sp) then
+                        k = -1
+                        return
+                    end if
+                end do
+                k = k + 1
+            end do
+        end function uses_of
+
+        ! The USE ONLY statements of module m in unit u: also naming sp.
+        subroutine note_only(u, m, sp)
+            integer, value :: u, m
+            character(*), intent(in) :: sp
+            integer :: z, x, y
+            do z = 1, nkids(u)
+                x = kid(u, z)
+                if (nodes(x)%kind /= N_USE) cycle
+                if (nodes(x)%name /= nodes(m)%name .or. nodes(x)%ival /= 1) cycle
+                do y = 1, size(only_use)
+                    if (only_use(y) == x .and. only_name(y)%s == sp) exit
+                end do
+                if (y <= size(only_use)) cycle
+                only_use = [only_use, x]
+                only_name = [only_name, str_t(sp)]
+            end do
+        end subroutine note_only
+
+        ! Whether module m contains a procedure named name.
+        logical function own_procedure(m, name) result(yes)
+            integer, value :: m
+            character(*), intent(in) :: name
+            integer :: z
+            yes = .false.
+            do z = 1, nkids(m)
+                if (nodes(kid(m, z))%kind == N_FUNCTION .and. nodes(kid(m, z))%name == name) yes = .true.
+            end do
+        end function own_procedure
+
         ! Whether interface block x is a list of specific procedures (MODULE
         ! PROCEDURE names only).
         logical function generic_list(x) result(yes)
@@ -1359,6 +1617,7 @@ contains
             ! generics keep all their specifics.)
             copied_now = .not. unit_ok(u)
             if (copied_now) any_copied = .true.
+            cur_u = u
             do q = 1, nkids(u)
                 x = kid(u, q)
                 if (spec_only .and. nodes(x)%kind == N_FUNCTION) cycle
@@ -1380,7 +1639,10 @@ contains
             if (allocated(nodes(n)%name)) call add_ref(nodes(n)%name)
             ! A reference to a generic: the specific it resolves to, or all.
             if (n <= size(ann)) then
-                if (allocated(ann(n)%specific) .and. .not. copied_now) call add_ref(ann(n)%specific)
+                if (allocated(ann(n)%specific) .and. .not. copied_now) then
+                    call add_ref(ann(n)%specific)
+                    if (use_specifics) call to_specific(n, ann(n)%specific)
+                end if
             end if
             if (allocated(nodes(n)%name) .and. size(gens) > 0) then
                 if (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_CALL_STMT) then
@@ -1665,6 +1927,7 @@ contains
     integer function prec(e)
         integer, value :: e
         prec = P_PRIMARY
+        if (is_specific(e)) return
         select case (nodes(e)%kind)
         case (N_BINARY)
             select case (nodes(e)%op)
@@ -1762,6 +2025,10 @@ contains
         case (N_UNARY)
             if (nodes(e)%ival == 1) then
                 s = '('//expr_text(nodes(e)%a)//')'
+            else if (is_specific(e)) then
+                ! (In steps: see N_CALL.)
+                args = expr_text(nodes(e)%a)
+                s = ann(e)%specific//'('//args//')'
             else
                 p = prec(e)
                 s = op_text(nodes(e)%op, nodes(e)%name)
@@ -1773,6 +2040,14 @@ contains
                 end if
             end if
         case (N_BINARY)
+            if (is_specific(e)) then
+                ! (In steps: see N_CALL.)
+                args = expr_text(nodes(e)%a)
+                nm = expr_text(nodes(e)%b)
+                args = args//', '//nm
+                s = ann(e)%specific//'('//args//')'
+                return
+            end if
             p = prec(e)
             if (prec(nodes(e)%a) < p .or. (prec(nodes(e)%a) == p .and. (nodes(e)%op == OP_POW .or. p == P_REL))) then
                 s = '('//expr_text(nodes(e)%a)//')'
@@ -1797,6 +2072,7 @@ contains
                 ! (In steps: gfortran garbles a deferred-length function
                 ! result concatenated with a recursive call's.)
                 nm = renamed(nodes(e)%name)
+                if (is_specific(e)) nm = ann(e)%specific
                 ! (A constructor of a parameterized type: of its instance,
                 ! or with its type parameters as written.)
                 if (lower_pdts .and. decl_inst(e) > 0) then

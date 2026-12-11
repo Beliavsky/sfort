@@ -11,7 +11,7 @@ module sf_driver
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
                          build_libraries
     use sf_typing, only: type_file, typing_implicit
-    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused
+    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -215,6 +215,8 @@ contains
                 complex_as_real = .true.
             case ('--keep-unused')
                 keep_unused = .true.
+            case ('--specifics')
+                use_specifics = .true.
             case ('-ffixed-form')
                 form_mode = 1
             case ('-ffree-form')
@@ -855,6 +857,9 @@ contains
         write (output_unit, '(a)') '  --keep-generated   with --compile, keep the generated source as name.sfort.f90'
         write (output_unit, '(a)') '  --keep-unused      with --emit-fortran or --compile, keep procedures and modules that'
         write (output_unit, '(a)') '                     nothing refers to (by default they are left out)'
+        write (output_unit, '(a)') '  --specifics        with --emit-fortran or --compile, write references to generic procedures'
+        write (output_unit, '(a)') '                     and operators of modules as calls of the specific procedures they resolve'
+        write (output_unit, '(a)') '                     to, leaving out generic interfaces no longer used'
         write (output_unit, '(a)') '  --dump-types       write the type of each expression to standard error (for developing sfort)'
         write (output_unit, '(a)') '  --version          print the version'
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'

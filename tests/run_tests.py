@@ -205,7 +205,8 @@ def backend_tests(args, sfort, workdir):
         # (Built as the original is, without optimization: results of the
         # math library can differ in the last bit between -O0 and -O2.)
         os.environ["SFORT_FC_FLAGS"] = "-O0"
-        rc, out, err = run([sfort] + sfort_options(path) + ["--compile", "--verbose", name, "-o", bexe],
+        rc, out, err = run([sfort] + sfort_options(path) + args.backend_flags.split() +
+                           ["--compile", "--verbose", name, "-o", bexe],
                            os.path.dirname(path))
         for line in normalize(err).decode(errors="replace").splitlines():
             word = line.split(" ", 1)[0]
@@ -400,6 +401,8 @@ def main():
     parser.add_argument("-v", action="store_true", help="list passing tests too")
     parser.add_argument("--backend", choices=["fortran"],
                         help="build the program tests with this backend (sfort --compile) instead")
+    parser.add_argument("--backend-flags", default="",
+                        help='more sfort options for --backend, as one string (say "--specifics")')
     args = parser.parse_args()
     start = time.time()
     sfort = os.path.abspath(args.sfort) if args.sfort else find_sfort()

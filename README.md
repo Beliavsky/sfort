@@ -301,6 +301,17 @@ regenerates the page from `examples/showcase`, checking every claim on it.
   its interface, and an interface left with none goes too. Where the
   specific is not known (an ASSIGNMENT(=) interface, a unit copied as
   written), every specific is kept. `--keep-unused` keeps everything.
+- `--specifics` writes each reference to a generic procedure or operator of a
+  module as a reference to the specific procedure it resolves to:
+  `halve(7)` becomes `half_int(7)`, `.twice. 4` becomes `twice_int(4)`,
+  `a + b` becomes `add_vec(a, b)`. The specifics referenced from outside
+  their module are made PUBLIC there and added to USE ONLY lists, and a
+  generic interface with no reference left is omitted. A reference stays
+  generic where the unit reaches the generic only through another module,
+  the generic has specifics of another module, or the specific is not known
+  (ASSIGNMENT(=), units copied as written); its interface is then kept. A
+  specific made PUBLIC can clash with a name of a unit that USEs its module
+  without ONLY.
 - The comments of the source are kept: whole-line comments (and directives
   such as `!$omp`) before the statement they precede, trailing comments at the
   end of their statement's first line. A comment between continuation lines

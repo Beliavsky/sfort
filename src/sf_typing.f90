@@ -158,6 +158,8 @@ module sf_typing
     integer :: nlabels = 0
     ! The file's root node (its units).
     integer :: file_root = 0
+    ! The last reference to a generic resolved (see store_ann).
+    integer :: spec_src = 0
 
 contains
 
@@ -2084,16 +2086,16 @@ contains
                 t%ty = TT_LOGICAL
                 t%kind = 4
                 t%rank = max(ta%rank, tb%rank)
-                ann(e) = t
+                call store_ann(e, t)
                 return
             end if
             if (ta%ty == TT_DERIVED .or. tb%ty == TT_DERIVED .or. nodes(e)%op == OP_DEFINED) then
                 t = generic_operator(e, ta, tb, 2)
-                ann(e) = t
+                call store_ann(e, t)
                 return
             end if
             if (defined_intrinsic_op(e, ta, tb, 2, t)) then
-                ann(e) = t
+                call store_ann(e, t)
                 return
             end if
             select case (nodes(e)%op)
@@ -2180,8 +2182,18 @@ contains
         case default
             call fail(e, 'this expression is not translated yet')
         end select
-        ann(e) = t
+        call store_ann(e, t)
     end function type_expr
+
+    ! ann(e) = t, with the specific procedure of a generic only on the
+    ! reference that resolved it (spec_src), not on the expressions that
+    ! contain it (or are its value, as parentheses are).
+    subroutine store_ann(e, t)
+        integer, value :: e
+        type(tinfo_t), intent(inout) :: t
+        if (allocated(t%specific) .and. spec_src /= e) deallocate (t%specific)
+        ann(e) = t
+    end subroutine store_ann
 
     recursive integer function literal_kind(text, default, e) result(k)
         character(*), intent(in) :: text
@@ -2460,6 +2472,7 @@ contains
         if (syms(p)%elemental .and. t%rank == 0) t%rank = r
         if (t%ty == TT_NONE) call fail(e, 'the type of function "'//syms(p)%name//'" is not known')
         t%specific = syms(p)%name
+        spec_src = e
     end function generic_call
 
     ! CALL st of generic subroutine g: the specific its arguments select,
@@ -2512,6 +2525,7 @@ contains
         t = syms(p)%t
         if (syms(p)%elemental .and. t%rank == 0) t%rank = max(ta%rank, tb%rank)
         t%specific = syms(p)%name
+        spec_src = e
     end function generic_operator
 
     ! An intrinsic operator applied to operands of intrinsic types, which an
@@ -2543,6 +2557,7 @@ contains
         t = syms(p)%t
         if (syms(p)%elemental .and. t%rank == 0) t%rank = max(ta%rank, tb%rank)
         t%specific = syms(p)%name
+        spec_src = e
     end function defined_intrinsic_op
 
     ! The spellings of an operator in OPERATOR(...): its symbol, and the
