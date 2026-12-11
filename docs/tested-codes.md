@@ -16,6 +16,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [amiller-statistics](https://github.com/Beliavsky/amiller-statistics) | 11 | 11 (100%) | | 2026-12-11 |
 | [amiller-geometry](https://github.com/Beliavsky/amiller-geometry) | 3 | 3 (100%) | | 2026-12-11 |
 | [amiller-polynomial-zeros](https://github.com/Beliavsky/amiller-polynomial-zeros) | 4 | 0 (0%): REAL kind 16 | | 2026-12-11 |
+| [Calc](https://github.com/Beliavsky/Calc) | 4 | 4 (100%) | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -114,6 +115,33 @@ amiller-polynomial-zeros/test/test_quadratic.f90
 (the program last). gfortran builds and runs all 4. sfort rejects all 4:
 `quadruple_precision` declares its numbers `REAL(real128)`, and sfort has
 REAL kinds 4 and 8 only.
+
+## Calc
+
+[Calc](https://github.com/Beliavsky/Calc) (commit `56694c9`) is an
+interactive statistics interpreter, with probability distributions,
+time-series models and GARCH fitting: 32,000 lines in 15 files. The programs
+tested are the four its Makefiles build: `tests` (`Makefile_tests`),
+`xgarch_sim`, `xgarch_sim_nonnormal` and the interpreter `xinterpret`
+(`Makefile`), which with empty standard input reads no commands and writes
+the empty session to `code.fi`. Each manifest lists the sources in the
+Makefile's order, for example `xgarch_sim_files.txt`:
+
+```
+Calc/kind.f90
+Calc/util.f90
+Calc/gnuplot.f90
+Calc/constants.f90
+Calc/qsort.f90
+Calc/random.f90
+Calc/stats.f90
+Calc/garch.f90
+Calc/xgarch_sim.f90
+```
+
+`xgarch_sim` was run with `n = 2500` in place of 25000 observations, to keep
+sfort's run short. sfort is slow to compile Calc: `sfort --check` of
+`xinterpret` takes 145 seconds (see [ROADMAP.md](ROADMAP.md)).
 
 ## Adding a code
 

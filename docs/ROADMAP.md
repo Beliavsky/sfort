@@ -317,7 +317,11 @@ To do:
   section targets, bounds remapping, pointer results (and procedure pointer
   results).
 - Compile time: a 28,000-line program takes about 40 seconds to check;
-  find and remove what grows faster than linearly.
+  find and remove what grows faster than linearly. Worse on Calc
+  (https://github.com/Beliavsky/Calc, see docs/tested-codes.md):
+  `sfort --check` of its interpreter (`xinterpret`, 32,000 lines, 13,900 in
+  `interpret.f90`) takes 145 seconds, against 42 for gfortran to build it;
+  its `tests` program (without `interpret.f90`) checks in 6 seconds.
 - FORMAT statements (deferred: a format string does the same job, and the
   compile-time error already suggests one).
 - A code generator from the same bytecode or IR, making sfort a compiler.
