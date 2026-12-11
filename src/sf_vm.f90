@@ -24,6 +24,7 @@ module sf_vm
     use sf_bytecode
     use sf_listfmt
     use sf_native, only: native_call
+    use sf_pi_math
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
                          fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
@@ -7001,7 +7002,7 @@ contains
         case (OP_RMOD); r = mod(x, y)
         case (OP_RMODULO); r = modulo(x, y)
         case (OP_RATAN2D); r = atan2d(x, y)
-        case (OP_RATAN2PI); r = atan2pi(x, y)
+        case (OP_RATAN2PI); r = sf_atan2pi(x, y)
         case default; r = atan2(x, y)
         end select
     end function real_binary4
@@ -7017,7 +7018,7 @@ contains
         case (OP_RMOD); r = mod(x, y)
         case (OP_RMODULO); r = modulo(x, y)
         case (OP_RATAN2D); r = atan2d(x, y)
-        case (OP_RATAN2PI); r = atan2pi(x, y)
+        case (OP_RATAN2PI); r = sf_atan2pi(x, y)
         case default; r = atan2(x, y)
         end select
     end function real_binary8
@@ -7124,12 +7125,12 @@ contains
         case (F_ASIND); r = asind(x)
         case (F_ACOSD); r = acosd(x)
         case (F_ATAND); r = atand(x)
-        case (F_SINPI); r = sinpi(x)
-        case (F_COSPI); r = cospi(x)
-        case (F_TANPI); r = tanpi(x)
-        case (F_ASINPI); r = asinpi(x)
-        case (F_ACOSPI); r = acospi(x)
-        case (F_ATANPI); r = atanpi(x)
+        case (F_SINPI); r = sf_sinpi(x)
+        case (F_COSPI); r = sf_cospi(x)
+        case (F_TANPI); r = sf_tanpi(x)
+        case (F_ASINPI); r = sf_asinpi(x)
+        case (F_ACOSPI); r = sf_acospi(x)
+        case (F_ATANPI); r = sf_atanpi(x)
         case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, qp)), sp)
         case default; r = anint(x)
         end select
@@ -7171,12 +7172,12 @@ contains
         case (F_ASIND); r = asind(x)
         case (F_ACOSD); r = acosd(x)
         case (F_ATAND); r = atand(x)
-        case (F_SINPI); r = sinpi(x)
-        case (F_COSPI); r = cospi(x)
-        case (F_TANPI); r = tanpi(x)
-        case (F_ASINPI); r = asinpi(x)
-        case (F_ACOSPI); r = acospi(x)
-        case (F_ATANPI); r = atanpi(x)
+        case (F_SINPI); r = sf_sinpi(x)
+        case (F_COSPI); r = sf_cospi(x)
+        case (F_TANPI); r = sf_tanpi(x)
+        case (F_ASINPI); r = sf_asinpi(x)
+        case (F_ACOSPI); r = sf_acospi(x)
+        case (F_ATANPI); r = sf_atanpi(x)
         case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, qp)), dp)
         case default; r = anint(x)
         end select

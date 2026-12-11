@@ -1,8 +1,12 @@
 ! The degree and half-revolution trigonometric functions (F2023), SIND ...
 ! ATAN2D and SINPI ... ATAN2PI, of both kinds, elemental, and of constant
-! arguments, which gfortran folds correctly rounded (its run-time values
-! may differ in the last bit); SELECTED_LOGICAL_KIND and the LOGICAL8 ...
-! REAL16 constants of ISO_FORTRAN_ENV.
+! arguments; SELECTED_LOGICAL_KIND and the LOGICAL8 ... REAL16 constants of
+! ISO_FORTRAN_ENV. The expected output is trig_degrees_pi.out: sfort's
+! SINPI ... ATAN2PI are correctly rounded (checked with 200-bit arithmetic),
+! gfortran's run-time ones are not always (tanpi(0.25d0) is
+! 0.99999999999999989, cospi(0.5d0) 6.1e-17 with gfortran 17 on Windows),
+! and gfortran built with a C library without sinpi (C23) cannot link it.
+! BACKEND-SKIP: the generated code calls gfortran's SINPI ... ATAN2PI, which are not correctly rounded
 program trig_degrees_pi
 use, intrinsic :: iso_fortran_env, only: logical8, logical16, logical32, logical64, real16
 implicit none
