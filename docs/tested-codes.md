@@ -17,6 +17,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [amiller-geometry](https://github.com/Beliavsky/amiller-geometry) | 3 | 3 (100%) | | 2026-12-11 |
 | [amiller-polynomial-zeros](https://github.com/Beliavsky/amiller-polynomial-zeros) | 4 | 0 (0%): REAL kind 16 | | 2026-12-11 |
 | [Calc](https://github.com/Beliavsky/Calc) | 4 | 4 (100%) | | 2026-12-11 |
+| [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -142,6 +143,27 @@ Calc/xgarch_sim.f90
 `xgarch_sim` was run with `n = 2500` in place of 25000 observations, to keep
 sfort's run short. sfort is slow to compile Calc: `sfort --check` of
 `xinterpret` takes 145 seconds (see [ROADMAP.md](ROADMAP.md)).
+
+## ChangePoint
+
+[ChangePoint](https://github.com/Beliavsky/ChangePoint) (commit `c0b0c89`)
+finds the split of a series into two parts with different means and tests
+it with a permutation test. Its one program, `xsplit_data.f90`, has the
+manifest of `compile.bat`:
+
+```
+ChangePoint/kind.f90
+ChangePoint/random.f90
+ChangePoint/split_data.f90
+ChangePoint/xsplit_data.f90
+```
+
+sfort found an error in the previous commit (`9e3cf6f`) that gfortran does
+not report: `compute_test_stats` declared `k`, `xmeans` and `mse`
+INTENT(OUT) but read them on entry ("variable "k" is used before it is
+defined"), and overwrote them in its permutation loop. With them INTENT(IN)
+and the loop given variables of its own (`c0b0c89`), sfort's output equals
+gfortran's.
 
 ## Adding a code
 
