@@ -16,6 +16,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [amiller-statistics](https://github.com/Beliavsky/amiller-statistics) | 11 | 11 (100%) | | 2026-12-11 |
 | [amiller-geometry](https://github.com/Beliavsky/amiller-geometry) | 3 | 3 (100%) | | 2026-12-11 |
 | [amiller-polynomial-zeros](https://github.com/Beliavsky/amiller-polynomial-zeros) | 4 | 0 (0%): REAL kind 16 | | 2026-12-11 |
+| [AutoregressiveStochasticVolatility](https://github.com/Beliavsky/AutoregressiveStochasticVolatility) | 1 | 1 (100%) | | 2026-12-11 |
 | [Calc](https://github.com/Beliavsky/Calc) | 4 | 4 (100%) | | 2026-12-11 |
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
@@ -118,6 +119,29 @@ amiller-polynomial-zeros/test/test_quadratic.f90
 (the program last). gfortran builds and runs all 4. sfort rejects all 4:
 `quadruple_precision` declares its numbers `REAL(real128)`, and sfort has
 REAL kinds 4 and 8 only.
+
+## AutoregressiveStochasticVolatility
+
+[AutoregressiveStochasticVolatility](https://github.com/Beliavsky/AutoregressiveStochasticVolatility)
+(commit `ef163fc`) simulates returns from an autoregressive log stochastic
+volatility model with correlated innovations, fits the model ignoring the
+correlation, and estimates the log volatility with a Kalman smoother. Its
+Fortran is one program, `fortran/xarsv_smooth.f90` (754 lines in 7 files),
+with the manifest of `fortran/compile.bat`:
+
+```
+fortran/kind.f90
+fortran/constants.f90
+fortran/random.f90
+fortran/statistics.f90
+fortran/arsv.f90
+fortran/arsv_smooth.f90
+fortran/xarsv_smooth.f90
+```
+
+It was run at full size, 2 sets of 10⁶ returns, with its seeds fixed by
+`compare_manifests.py`. sfort's output equals gfortran's; sfort took 116 s,
+the gfortran build 1.6 s.
 
 ## Calc
 
