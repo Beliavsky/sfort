@@ -3167,6 +3167,25 @@ contains
                 vals(i) = val_t(target(i), procs(pid)%dty(i))
                 cycle
             end if
+            ! (Not a deferred-length component of a structure, passed as a leaf.)
+            if (procs(pid)%ddefer(i) .and. procs(pid)%drank(i) == 0 .and. index(dname, '%') == 0) then
+                ! An ALLOCATABLE CHARACTER scalar (deferred length): the actual
+                ! argument must be one too.
+                id = 0
+                if (nodes(k)%kind == N_NAME) id = lookup(nodes(k)%name)
+                if (id > 0) then
+                    if (.not. syms(id)%cdeferred .or. syms(id)%rank /= 0 .or. syms(id)%proc /= 0) id = 0
+                end if
+                if (id == 0) call error('argument "'//dname//'" of "'//sname//'" is an ALLOCATABLE CHARACTER '// &
+                                        'scalar of deferred length, so it must be such a variable')
+                if (procs(pid)%dintent(i) == INTENT_IN) then
+                    ! (Its value and whether it is allocated, as below.)
+                    how(i) = 9
+                    target(i) = syms(id)%slot
+                    vals(i) = val_t(syms(id)%slot, syms(id)%ty)
+                    cycle
+                end if
+            end if
             ! An argument without INTENT is passed in and out when the actual
             ! argument is a variable, and only in otherwise.
             in_only = procs(pid)%dintent(i) == INTENT_IN

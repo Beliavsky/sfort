@@ -1117,6 +1117,8 @@ contains
             e = -1
             call skip_blanks()
             if (is_digit()) w = read_int()
+            ! (L without a width is L1, as gfortran takes it.)
+            if (w < 0 .and. c == 'L') w = 1
             if (w < 0 .and. c /= 'A') then
                 call fail_at(name//' needs a width, as in '//name//trim(merge('8.3', '10 ', &
                              index('FEDG', c) > 0)))

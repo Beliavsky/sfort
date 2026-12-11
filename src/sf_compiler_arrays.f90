@@ -939,7 +939,8 @@ contains
         integer, value :: n
         type(val_t) :: av
         integer :: t, ty, pc
-        logical :: typed
+        logical :: typed, run_len
+        type(val_t) :: lv
         t = new_temp_array(1, TY_NONE)
         ty = TY_NONE
         typed = nodes(n)%op /= 0
@@ -953,10 +954,22 @@ contains
         if (typed .and. ty == TY_STR) then
             ! [character(len=n) :: ...]: elements padded or truncated to n.
             prog%arrays(t)%clen = 1
-            if (nodes(n)%b /= 0) prog%arrays(t)%clen = int(max(const_int(nodes(n)%b), 0_i8))
+            ! (A length that is not a constant, as len(v): set at run time.)
+            run_len = .false.
+            if (nodes(n)%b /= 0) run_len = .not. is_const_scalar(nodes(n)%b)
+            if (run_len) then
+                lv = gen_expr(nodes(n)%b)
+                call locate(n)
+                if (.not. is_int(lv%ty)) call error('a CHARACTER length must be INTEGER')
+            else if (nodes(n)%b /= 0) then
+                prog%arrays(t)%clen = int(max(const_int(nodes(n)%b), 0_i8))
+            end if
+        else
+            run_len = .false.
         end if
         call locate(n)
         pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
+        if (run_len) pc = emit(OP_ACLEN, t, lv%slot, 0, 0, 0, at_line, at_col)
         call cons_items(n, t, ty, typed)
         call locate(n)
         pc = emit(OP_ACON_END, t, 0, 0, 0, 0, at_line, at_col)

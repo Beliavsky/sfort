@@ -131,7 +131,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Array element actuals for array dummies (sequence association) | F77 or earlier | ✅ |  | external_procedures, f77_style, feature_assumed_size |
 | TRANSFER | F90 | 🟡 | INTEGER, REAL, COMPLEX, LOGICAL and CHARACTER sources and molds of every kind sfort has, scalar and array, with SIZE; the bytes are those of compiled code (gfortran's layout). Not derived types | transfer, transfer_negative_size, unsupported_transfer_derived |
 | Automatic arrays `w(n)` | F90 | ✅ | Of derived type too | functions_more, derived_explicit_shape_dummy |
-| Array constructors and implied-DO | F90 | ✅ |  | arrays_constructors |
+| Array constructors and implied-DO | F90 | ✅ | A CHARACTER type-spec's length may be any INTEGER expression, `[character(len=len(v)) :: v, '']` | arrays_constructors, constructor_char_len_runtime |
 | Typed and empty constructors | F2003 | ✅ |  | arrays_constructors |
 | Sections with constant bounds | F90 | ✅ |  | arrays_basic |
 | Sections with runtime bounds | F90 | ✅ |  | arrays_basic |
@@ -168,7 +168,7 @@ revisions; **N/A** is compiler behavior rather than language.
 |---|---|---|---|---|
 | Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
 | Substrings | F77 or earlier | ✅ |  | character_basics, substring_constant |
-| Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ |  | character_basics |
+| Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ | Also as dummy arguments (INTENT(OUT) deallocates on entry; the actual argument must be such a variable) | character_basics, alloc_char_scalar_dummy, alloc_char_scalar_dummy_fixed |
 | Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec | feature_deferred_char_arr2, alloc_typed |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
 | Lengths of entities, `character a*2, b(3)*5` | F77 or earlier | ✅ | Different lengths in one declaration, also for components; not mixed with `*(*)` or `:` | char_entity_lengths |

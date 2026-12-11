@@ -2016,11 +2016,15 @@ contains
                             procs(pid)%dpointer(j) = .true.
                         end if
                     end if
-                    if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                    if (iand(attrs, DECL_ALLOCATABLE) /= 0 .and. shape == 0 .and. ty == TY_STR) then
+                        ! A deferred-length CHARACTER scalar: passed as a CHARACTER
+                        ! scalar of deferred length, its allocation status that of
+                        ! its value (defined or not), as for such a variable.
+                        if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures cannot be ALLOCATABLE')
+                        procs(pid)%ddefer(j) = .true.
+                    else if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         if (shape == 0 .and. sdt /= 0) &
                             call error('ALLOCATABLE scalar arguments of derived type are not supported yet')
-                        if (shape == 0 .and. ty == TY_STR) call error('ALLOCATABLE CHARACTER scalar arguments are not '// &
-                                                                      'supported yet')
                         if (shape == 0) then
                             ! An ALLOCATABLE scalar: an array of one element.
                             procs(pid)%drank(j) = 1

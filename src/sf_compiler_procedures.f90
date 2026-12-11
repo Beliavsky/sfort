@@ -922,6 +922,19 @@ contains
                     if (.not. procs(pid)%elemental .and. rank_of(k) > 0) &
                         call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be a scalar')
                     t = plain_scalar_actual(k, procs(pid)%dty(i))
+                    ! (Not a deferred-length component of a structure, passed as a leaf.)
+                    if (procs(pid)%ddefer(i) .and. index(dname, '%') == 0) then
+                        ! An ALLOCATABLE CHARACTER scalar (deferred length): the
+                        ! actual argument must be one too.
+                        t = 0
+                        if (nodes(k)%kind == N_NAME) t = lookup(nodes(k)%name)
+                        if (t > 0) then
+                            if (.not. syms(t)%cdeferred .or. syms(t)%rank /= 0 .or. syms(t)%proc /= 0) t = 0
+                        end if
+                        if (t == 0) call error_at(k, 'argument "'//dname//'" of "'//fname//'" is an '// &
+                                                  'ALLOCATABLE CHARACTER scalar of deferred length, so it must '// &
+                                                  'be such a variable')
+                    end if
                     if (t > 0) then
                         ! Its value and whether it is defined: an undefined
                         ! one is an error only where the function uses it.
