@@ -255,7 +255,7 @@ module sf_bytecode
     integer, parameter, public :: CF_LEN = 1, CF_LEN_TRIM = 2, CF_TRIM = 3, CF_ADJUSTL = 4, CF_ADJUSTR = 5, &
                                   CF_INDEX = 6, CF_SCAN = 7, CF_VERIFY = 8, CF_REPEAT = 9, CF_ACHAR = 10, &
                                   CF_IACHAR = 11, CF_LGE = 12, CF_LGT = 13, CF_LLE = 14, CF_LLT = 15, &
-                                  CF_CHAR = 16, CF_SPLIT = 17
+                                  CF_CHAR = 16, CF_SPLIT = 17, CF_FIT = 18
     ! OP_BOUNDS_ARRAY selects LBOUND, UBOUND or SHAPE with field c.
     integer, parameter, public :: B_LBOUND = 1, B_UBOUND = 2, B_SHAPE = 3
 

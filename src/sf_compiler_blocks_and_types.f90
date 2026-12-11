@@ -1429,7 +1429,6 @@ contains
                     if (is_alloc .and. ndef /= nkids(shape)) &
                         call error('ALLOCATABLE component "'//cname//'" must have a deferred shape, such as (:)')
                     if (.not. is_alloc .and. ndef > 0) call error('component "'//cname//'" needs constant bounds')
-                    if (deferred) call error('arrays of deferred-length CHARACTER components are not supported yet')
                 else if (is_alloc .and. .not. deferred) then
                     ! An ALLOCATABLE scalar: an ALLOCATABLE array of one element.
                     if (nodes(e)%a /= 0) call error('an ALLOCATABLE component cannot have a default value')
@@ -1458,6 +1457,13 @@ contains
                         slot = const_value(nodes(e)%a, ty, cname)
                         if (ty == TY_STR) prog%cinit(slot)%s = fit_text(prog%cinit(slot)%s, clen)
                     end if
+                end if
+                if (deferred .and. shape /= 0) then
+                    ! An array of deferred length: an ALLOCATABLE array whose length
+                    ! assignment and ALLOCATE give, as for such a variable.
+                    call add_component(dt, cname, ty, cdt, nkids_or_zero(shape), lo, ext, -1, slot, &
+                                       .true., .false., .false., .false.)
+                    cycle
                 end if
                 call add_component(dt, cname, ty, cdt, nkids_or_zero(shape), lo, ext, clen, slot, &
                                    is_alloc .and. .not. deferred, deferred, .false., .false.)

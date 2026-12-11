@@ -19,7 +19,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [Calc](https://github.com/Beliavsky/Calc) | 4 | 4 (100%) | | 2026-12-11 |
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
-| [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 20 (74.1%): deferred-length CHARACTER array components | | 2026-12-11 |
+| [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -205,9 +205,12 @@ program was made from its USE statements; `xdataframe_all.f90` holds its
 own modules, so its manifest is that file alone. The 12 lists in the repo's
 `src_lists` agree.
 
-20 pass. The other 7 use `table.f90`, whose type `Table` has a component
-sfort does not support yet,
-`character(len=:), allocatable :: columns(:)`.
+26 pass. Seven use `table.f90`, whose type `Table` has a deferred-length
+CHARACTER array component, `character(len=:), allocatable :: columns(:)`;
+since sfort supports those, 6 of them pass. The seventh,
+`xdataframe_stats`, is rejected: `df_ret**[1,2]` applies an ELEMENTAL
+operator with a structure result to an array, which sfort does not support
+yet.
 
 ## Adding a code
 

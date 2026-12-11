@@ -754,6 +754,31 @@ contains
         cur_idx = saved_idx
     end subroutine assign_whole_array
 
+    ! CHARACTER value v, to be stored in an element of array variable id: for
+    ! one of deferred length, padded or cut to the length of its elements.
+    module function fit_to_array(v, id) result(r)
+        type(val_t), intent(in) :: v
+        integer, value :: id
+        type(val_t) :: r
+        integer :: n, pc
+        r = v
+        if (.not. fitted_elements(id)) return
+        n = new_slot(BANK_INT, '', .false.)
+        pc = emit(OP_ALEN, n, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        r = temp(TY_STR)
+        pc = emit(OP_CFUNC, r%slot, v%slot, n, CF_FIT, 0, at_line, at_col)
+    end function fit_to_array
+
+    ! Whether array variable id is CHARACTER of deferred length, its elements
+    ! all of one length, which a value assigned to one of them is fitted to.
+    module logical function fitted_elements(id) result(yes)
+        integer, value :: id
+        yes = .false.
+        if (syms(id)%ty /= TY_STR .or. syms(id)%rank == 0 .or. syms(id)%arr <= 0) return
+        if (prog%arrays(syms(id)%arr)%clen >= 0 .or. syms(id)%own_lengths) return
+        yes = .true.
+    end function fitted_elements
+
     module recursive subroutine store_element(t, id, rhs)
         integer, value :: t, id, rhs
         integer :: idx, pc
@@ -763,6 +788,7 @@ contains
         call locate(t)
         call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
         v = convert(v, syms(id)%ty)
+        v = fit_to_array(v, id)
         idx = gen_index(t, id)
         pc = emit(OP_ASTORE, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
     end subroutine store_element
@@ -779,6 +805,7 @@ contains
             call locate(t)
             call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
             v = convert(v, syms(id)%ty)
+            v = fit_to_array(v, id)
             ss = eval_subscripts(t, id)
             call emit_section(syms(id)%arr, ss)
             pc = emit(OP_SEC_SET, 0, 0, v%slot, 0, 0, at_line, at_col)
@@ -799,7 +826,8 @@ contains
         end if
         ss = eval_subscripts(t, id)
         call emit_section(syms(id)%arr, ss)
-        pc = emit(OP_SEC_SET, 0, v%slot, 0, 0, 0, at_line, at_col)
+        ! (c = 1: elements of a deferred-length array take its length.)
+        pc = emit(OP_SEC_SET, 0, v%slot, 0, merge(1, 0, fitted_elements(id)), 0, at_line, at_col)
     end subroutine store_section
 
     ! ------------------------------------------------------------ arrays: subscripts

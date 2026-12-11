@@ -1888,7 +1888,7 @@ contains
         case (OP_SEC_GET)
             call sec_get(d)
         case (OP_SEC_SET)
-            call sec_set(a, b)
+            call sec_set(a, b, c == 1)
         case (OP_SEC_GETX)
             call sec_getx(d)
         case (OP_SEC_SETX)
@@ -3444,8 +3444,10 @@ contains
     end subroutine sec_get
 
     ! Store array src (or, when src == 0, the scalar in slot s) into the section.
-    subroutine sec_set(src, s)
+    subroutine sec_set(src, s, fit_len)
         integer, intent(in) :: src, s
+        ! (Values fitted to the length of the elements they replace.)
+        logical, intent(in) :: fit_len
         integer(i8) :: pos(MAX_RANK), t, n, off, ext(MAX_RANK), iv
         real(dp) :: rv
         complex(dp) :: zv
@@ -3485,7 +3487,11 @@ contains
                 arrs(dst)%zv(off) = zv
             case (BANK_CHAR)
                 if (src /= 0) sv = arrs(src)%sv(t)%s
-                arrs(dst)%sv(off)%s = fit(sv, arrs(dst)%clen)
+                if (fit_len) then
+                    arrs(dst)%sv(off)%s = fit_element(sv, dst, off)
+                else
+                    arrs(dst)%sv(off)%s = fit(sv, arrs(dst)%clen)
+                end if
             case default
                 if (src /= 0) lv = arrs(src)%lv(t)
                 arrs(dst)%lv(off) = lv
@@ -5926,7 +5932,9 @@ contains
             if (n < 0) n = len(arrs(a)%sv(i)%s)
             call read_text(n, arrs(a)%clen < 0, text)
             if (rd_failed .or. .not. allocated(text)) return
-            arrs(a)%sv(i)%s = fit(text, arrs(a)%clen)
+            ! (An element of deferred length keeps its length, as READ does not
+            ! allocate: its value is padded or cut to it.)
+            arrs(a)%sv(i)%s = fit_element(text, a, i)
         end select
         if (arrs(a)%tracked) call mark_defined(a, i)
     end subroutine read_element
@@ -6099,6 +6107,21 @@ contains
     ! ------------------------------------------------------------ CHARACTER
     ! Value s made exactly n characters long (padded with blanks or
     ! truncated), or s itself when n < 0.
+    ! s fitted to element off of CHARACTER array a, which it replaces in a
+    ! section: to the array's length, or for one of deferred length, whose
+    ! elements all have one length, to that of the element.
+    function fit_element(s, a, off) result(r)
+        character(*), intent(in) :: s
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: off
+        character(:), allocatable :: r
+        if (arrs(a)%clen < 0 .and. allocated(arrs(a)%sv(off)%s)) then
+            r = fit(s, len(arrs(a)%sv(off)%s))
+        else
+            r = fit(s, arrs(a)%clen)
+        end if
+    end function fit_element
+
     function fit(s, n) result(r)
         character(*), intent(in) :: s
         integer, intent(in) :: n
@@ -6288,6 +6311,11 @@ contains
         case (CF_VERIFY)
             t = getc(b)
             call seti(d, int(verify(s, t, back), i8))
+        case (CF_FIT)
+            ! s padded or cut to the length in slot b (of a deferred-length
+            ! array, an element of which is assigned).
+            cb(d)%s = fit(s, int(geti(b)))
+            cdf(d) = .true.
         case (CF_REPEAT)
             x = geti(b)
             if (x < 0) call fail('the NCOPIES argument of REPEAT is negative')

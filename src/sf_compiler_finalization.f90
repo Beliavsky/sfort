@@ -2287,6 +2287,7 @@ contains
         syms(id)%is_class = lf%is_class
         syms(id)%is_any = lf%is_any
         syms(id)%ppc_iface = lf%pproc
+        syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR
     end subroutine make_leaf
 
     module subroutine copy_initial(slot, from, ty)

@@ -143,6 +143,10 @@ module sf_compiler
         ! A CHARACTER scalar of deferred length (len=:), which takes the length
         ! of each value assigned; otherwise values are padded or truncated.
         logical :: cdeferred = .false.
+        ! A CHARACTER array whose elements keep lengths of their own: a
+        ! deferred-length scalar component of an array of structures (not
+        ! fitted to one length, as elements of a deferred-length array are).
+        logical :: own_lengths = .false.
         ! A variable of derived type dt (ty = TY_DT), or the name of a type.
         integer :: dt = 0
         ! A NAMELIST group: its N_ARGLIST of objects, and the scope their
@@ -2751,6 +2755,14 @@ module sf_compiler
             character(*), intent(in) :: name
         end subroutine assign_whole_array
 
+        module function fit_to_array(v, id) result(r)
+            type(val_t), intent(in) :: v
+            integer, value :: id
+            type(val_t) :: r
+        end function fit_to_array
+        module logical function fitted_elements(id) result(yes)
+            integer, value :: id
+        end function fitted_elements
         module recursive subroutine store_element(t, id, rhs)
             integer, value :: t, id, rhs
         end subroutine store_element

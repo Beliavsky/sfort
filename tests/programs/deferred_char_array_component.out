@@ -1,0 +1,53 @@
+ unallocated
+           3           5  none    
+[x    ]
+[yy   ]
+[zzz  ]
+           2           7  none    
+[q      ]
+[hij    ]
+           2           7  none    
+[abcdefg]
+[hij    ]
+           3           4  none    
+[col1]
+[rena]
+[col3]
+           3           4  none    
+[col1]
+[zz  ]
+[zz  ]
+           3           4  none    
+[long]
+[s   ]
+[zz  ]
+           4           3 [longs   abcd]
+           3           4  none    
+[long]
+[s   ]
+[abcd]
+ unallocated
+           2           6  none    
+[one   ]
+[two   ]
+ unallocated
+           2           1  none    
+[p]
+[q]
+           2           7  none    
+[abcdefg]
+[hij    ]
+           2           7  none    
+[abcdefg]
+[X      ]
+           2           3  ctor    
+[n1 ]
+[n22]
+           3           3  ctor    
+[n1 ]
+[n22]
+[n3 ]
+           3           3  ctor    
+[alp]
+[bet]
+[n3 ]

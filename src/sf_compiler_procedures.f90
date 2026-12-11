@@ -48,6 +48,9 @@ contains
             syms(id)%pres = procs(pid)%dpres(i)
             syms(id)%is_alloc = procs(pid)%dalloc(i)
             syms(id)%cdeferred = procs(pid)%ddefer(i)
+            ! (A deferred-length scalar component of a dummy array of structures.)
+            syms(id)%own_lengths = procs(pid)%ddefer(i) .and. procs(pid)%drank(i) > 0 .and. &
+                                   index(procs(pid)%dname(i)%s, '%') > 0
             syms(id)%is_pointer = procs(pid)%dpointer(i)
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
             syms(id)%alloc_scalar = procs(pid)%dalloc_scalar(i)
@@ -571,6 +574,7 @@ contains
                 syms(id)%rank = lf%rank + procs(pid)%rrank
                 syms(id)%arr = procs(pid)%rl_store(m)
                 syms(id)%is_alloc = .true.
+                syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR
                 pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
             end do
             return

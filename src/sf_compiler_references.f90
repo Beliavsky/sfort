@@ -3043,7 +3043,8 @@ contains
             else
                 if (rank_of(t) > 0) call error('cannot assign a scalar to an array section here')
                 idx = gen_index(t, id)
-                pc = emit(OP_ASTORE, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
+                e = fit_to_array(v, id)
+                pc = emit(OP_ASTORE, 0, syms(id)%arr, idx, e%slot, 0, at_line, at_col)
             end if
         case default
             ! a(k)(i:j): read the element (defined or not), change it, store it.

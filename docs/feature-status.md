@@ -169,7 +169,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
 | Substrings | F77 or earlier | ✅ |  | character_basics, substring_constant |
 | Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ | Also as dummy arguments (INTENT(OUT) deallocates on entry; the actual argument must be such a variable) | character_basics, alloc_char_scalar_dummy, alloc_char_scalar_dummy_fixed |
-| Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec | feature_deferred_char_arr2, alloc_typed |
+| Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec; an element or section assigned takes the array's length (padded or cut). Also as components, `character(len=:), allocatable :: columns(:)` | feature_deferred_char_arr2, alloc_typed, deferred_char_array_elements, deferred_char_array_component |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
 | Lengths of entities, `character a*2, b(3)*5` | F77 or earlier | ✅ | Different lengths in one declaration, also for components; not mixed with `*(*)` or `:` | char_entity_lengths |
 | Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |
