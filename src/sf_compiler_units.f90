@@ -1260,6 +1260,9 @@ contains
     ! C_LOC and the other parts of C pointers are there, to give a clear
     ! error where they are used.
     module integer function intrinsic_cbind() result(sc)
+        ! (The fast kinds as the C library of this system has them: 8, 8 for
+        ! int_fast16_t and int_fast32_t on Linux, 2, 4 on Windows.)
+        use, intrinsic :: iso_c_binding, only: host_fast16 => c_int_fast16_t, host_fast32 => c_int_fast32_t
         integer :: saved, k, sid
         if (cbind_scope == 0) then
             saved = cur_scope
@@ -1275,8 +1278,8 @@ contains
             call constant('c_int_least8_t', 1); call constant('c_int_least16_t', 2)
             call constant('c_int_least32_t', 4); call constant('c_int_least64_t', 8)
             call constant('c_int_least128_t', 16)
-            call constant('c_int_fast8_t', 1); call constant('c_int_fast16_t', 2)
-            call constant('c_int_fast32_t', 4); call constant('c_int_fast64_t', 8)
+            call constant('c_int_fast8_t', 1); call constant('c_int_fast16_t', host_fast16)
+            call constant('c_int_fast32_t', host_fast32); call constant('c_int_fast64_t', 8)
             call constant('c_int_fast128_t', 16)
             call constant('c_float', 4); call constant('c_double', 8)
             call constant('c_long_double', 10); call constant('c_float128', 16)

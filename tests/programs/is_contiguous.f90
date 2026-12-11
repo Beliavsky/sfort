@@ -39,7 +39,8 @@ integer :: k
 allocate(al(3,4)); a = 1; m = 2; c = 3; al = 4; tg = 5
 print *, 'a', is_contiguous(a), is_contiguous(a(2:5)), is_contiguous(a(::2)), is_contiguous(a(::1))
 print *, 'neg', is_contiguous(a(5:1:-1)), is_contiguous(a(5:5:-1)), is_contiguous(a(1:9:9)), is_contiguous(a(3:2))
-print *, 'zero', is_contiguous(a(5:4:2)), is_contiguous(a(1:1:3)), is_contiguous(a([1,2,3]))
+! (Not a vector subscript, a([1,2,3]): gfortran 16 calls it contiguous, 17 not.)
+print *, 'zero', is_contiguous(a(5:4:2)), is_contiguous(a(1:1:3))
 print *, 'm', is_contiguous(m), is_contiguous(m(:,2:3)), is_contiguous(m(1:2,:)), is_contiguous(m(2,:)), is_contiguous(m(:,2))
 print *, 'm1', is_contiguous(m(1:1,:)), is_contiguous(m(2:2,2:3)), is_contiguous(m(1:3,2:2)), is_contiguous(m(2:3,2:2))
 print *, 'm2', is_contiguous(m(:,::2)), is_contiguous(m(:,1:3:2)), is_contiguous(m(1:2,1:1)), is_contiguous(m(::2, 1:1))

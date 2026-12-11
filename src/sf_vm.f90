@@ -899,6 +899,10 @@ contains
             arrs(a)%strided = .false.
         case (S_EXEC_EXIT)
             call seti(s, int(exec_exit, i8))
+        case (S_EXEC_WAIT)
+            ! (SYSTEM's STATUS outside Windows: what the C library's system
+            ! returns, a wait status, the exit status times 256.)
+            call seti(s, merge(256*int(exec_exit, i8), int(exec_exit, i8), exec_exit >= 0 .and. exec_exit <= 255))
         case (S_EXEC_CMDSTAT)
             call seti(s, int(exec_cmdstat, i8))
         case (S_EXEC_MSG)
@@ -3749,26 +3753,37 @@ contains
         if (arrs(a)%bank == BANK_REAL .and. (k == 4 .or. k == 8)) then
             ! gfortran's own MATMUL, called with the ranks compiled code gives
             ! it: its library sums in blocks, and on some processors with
-            ! fused multiply-adds, so only it agrees to the last bit.
+            ! fused multiply-adds, so only it agrees to the last bit. (Each in
+            ! an ASSOCIATE, which keeps gfortran from inlining it with -O, as
+            ! fpm's release profile has it: inlined, it sums in another order.)
             if (k == 8) then
                 if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
-                    arrs(d)%rv(1:n*p) = reshape(matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), &
-                                                       reshape(arrs(b)%rv(1:m*p), [m, p])), [n*p])
+                    associate (r => matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), reshape(arrs(b)%rv(1:m*p), [m, p])))
+                        arrs(d)%rv(1:n*p) = reshape(r, [n*p])
+                    end associate
                 else if (arrs(a)%rank == 2) then
-                    arrs(d)%rv(1:n) = matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), arrs(b)%rv(1:m))
+                    associate (r => matmul(reshape(arrs(a)%rv(1:n*m), [n, m]), arrs(b)%rv(1:m)))
+                        arrs(d)%rv(1:n) = r
+                    end associate
                 else
-                    arrs(d)%rv(1:p) = matmul(arrs(a)%rv(1:m), reshape(arrs(b)%rv(1:m*p), [m, p]))
+                    associate (r => matmul(arrs(a)%rv(1:m), reshape(arrs(b)%rv(1:m*p), [m, p])))
+                        arrs(d)%rv(1:p) = r
+                    end associate
                 end if
             else
                 if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
-                    arrs(d)%rv(1:n*p) = real(reshape(matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
-                                                            reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])), [n*p]), dp)
+                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
+                                           reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])))
+                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                    end associate
                 else if (arrs(a)%rank == 2) then
-                    arrs(d)%rv(1:n) = real(matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
-                                                  real(arrs(b)%rv(1:m), sp)), dp)
+                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), real(arrs(b)%rv(1:m), sp)))
+                        arrs(d)%rv(1:n) = real(r, dp)
+                    end associate
                 else
-                    arrs(d)%rv(1:p) = real(matmul(real(arrs(a)%rv(1:m), sp), &
-                                                  reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])), dp)
+                    associate (r => matmul(real(arrs(a)%rv(1:m), sp), reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])))
+                        arrs(d)%rv(1:p) = real(r, dp)
+                    end associate
                 end if
             end if
             return
@@ -7119,12 +7134,15 @@ contains
         case (F_BESSEL_J1); r = bessel_j1(x)
         case (F_BESSEL_Y0); r = bessel_y0(x)
         case (F_BESSEL_Y1); r = bessel_y1(x)
-        case (F_SIND); r = sind(x)
-        case (F_COSD); r = cosd(x)
-        case (F_TAND); r = tand(x)
-        case (F_ASIND); r = asind(x)
-        case (F_ACOSD); r = acosd(x)
-        case (F_ATAND); r = atand(x)
+        ! (The degree functions of kind 4 computed in kind 8 and rounded:
+        ! correctly rounded but for very rare cases; gfortran's of kind 4 on
+        ! Linux are not always, tand(30.0) 0.577350318.)
+        case (F_SIND); r = real(sind(real(x, dp)), sp)
+        case (F_COSD); r = real(cosd(real(x, dp)), sp)
+        case (F_TAND); r = real(tand(real(x, dp)), sp)
+        case (F_ASIND); r = real(asind(real(x, dp)), sp)
+        case (F_ACOSD); r = real(acosd(real(x, dp)), sp)
+        case (F_ATAND); r = real(atand(real(x, dp)), sp)
         case (F_SINPI); r = sf_sinpi(x)
         case (F_COSPI); r = sf_cospi(x)
         case (F_TANPI); r = sf_tanpi(x)

@@ -3536,6 +3536,7 @@ contains
         character(len=10) :: dummies(5)
         integer :: ndummy, nrequired
         type(val_t) :: v, v2, b, p, r
+        character(len=16) :: os_name
         name = nodes(s)%name
         if (is_ieee_call(name)) then
             call locate(s)
@@ -3703,13 +3704,16 @@ contains
             call give(actual(4), TY_I8, S_EXEC_CMDSTAT, 0)
             call give(actual(5), TY_STR, S_EXEC_MSG, 0)
         case ('system')
-            ! As EXECUTE_COMMAND_LINE, STATUS its exit status.
+            ! As EXECUTE_COMMAND_LINE, STATUS its exit status (as gfortran
+            ! gives it: outside Windows, the C library's wait status, the exit
+            ! status times 256).
             v = gen_expr(actual(1))
             call locate(actual(1))
             if (v%ty /= TY_STR) call error('the COMMAND argument of SYSTEM must be CHARACTER')
             call locate(s)
             pc = emit(OP_CALL_INTRINSIC, 0, v%slot, 0, S_EXEC_RUN, 1, at_line, at_col)
-            call give(actual(2), TY_I8, S_EXEC_EXIT, 0)
+            call get_environment_variable('OS', os_name)
+            call give(actual(2), TY_I8, merge(S_EXEC_EXIT, S_EXEC_WAIT, os_name(1:7) == 'Windows'), 0)
         case ('mvbits')
             ! to = $mvbits(from, frompos, len, to, topos), an elemental function
             ! of the five arguments, assigned like any other value.

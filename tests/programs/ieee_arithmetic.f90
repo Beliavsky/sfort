@@ -35,7 +35,8 @@ print *, ieee_signaling_eq(1.0,2.0), ieee_signaling_lt(1.0,2.0), ieee_signaling_
 print *, ieee_support_divide(), ieee_support_inf(x), ieee_support_nan(), ieee_support_sqrt(1d0), ieee_support_datatype()
 print *, storage_size(r)
 print *, ieee_rint(-2.5d0), ieee_logb(0.0), ieee_logb(n), ieee_scalb(1.0, 200), ieee_copy_sign(n, -1.0)
-print *, ieee_max_num(n, n), ieee_max_num(-0.0, 0.0), ieee_min_num(-0.0, 0.0), ieee_next_after(1.0, 1.0d0+1d-12)
+! (Not ieee_min_num(-0.0, 0.0): -0.0 with gfortran 16, 0.0 with 17.)
+print *, ieee_max_num(n, n), ieee_max_num(-0.0, 0.0), ieee_min_num(-1.0, 0.0), ieee_next_after(1.0, 1.0d0+1d-12)
 print *, ieee_rem(4.0d0, 2.0), ieee_rem(1.0, 0.0), ieee_logb(-ieee_value(x, ieee_positive_inf))
 print *, ieee_support_rounding(ieee_to_zero), ieee_support_rounding(ieee_up, 1d0), ieee_support_rounding(ieee_down)
 end program ieee_arith
