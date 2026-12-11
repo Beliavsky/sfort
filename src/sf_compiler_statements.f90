@@ -1,14 +1,14 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): statements.
+!> Part of the compiler (see sf_compiler.f90): statements.
 submodule (sf_compiler) sf_compiler_statements
     implicit none
 
 contains
 
     ! ------------------------------------------------------------ declarations
-    ! TYPEOF(x) or CLASSOF(x) (F2023) that the parser left (x declared
-    ! elsewhere, as by USE): declaration d gets x's type from its symbol, a
-    ! CHARACTER one the length LEN(x) (or deferred, if x's is).
+    !> TYPEOF(x) or CLASSOF(x) (F2023) that the parser left (x declared
+    !> elsewhere, as by USE): declaration d gets x's type from its symbol, a
+    !> CHARACTER one the length LEN(x) (or deferred, if x's is).
     module subroutine typeof_from_symbol(d)
         integer, value :: d
         integer :: id, ty, k
@@ -61,7 +61,7 @@ contains
         nodes(k)%name = int_str(int(kind_of(ty), i8))
         nodes(d)%a = k
     contains
-        ! A fixed CHARACTER length of x, or -1.
+        !> A fixed CHARACTER length of x, or -1.
         integer function known_len() result(n)
             n = -1
             if (syms(id)%rank > 0) then
@@ -278,9 +278,9 @@ contains
         end subroutine mark_targets
     end subroutine declare
 
-    ! The CHARACTER length of declaration s, into decl_clen and friends. A
-    ! constant length is evaluated now; in a procedure a length that depends
-    ! on the arguments is computed on entry (decl_len_node).
+    !> The CHARACTER length of declaration s, into decl_clen and friends. A
+    !> constant length is evaluated now; in a procedure a length that depends
+    !> on the arguments is computed on entry (decl_len_node).
     module subroutine char_length(s, is_param, is_alloc)
         integer, value :: s
         logical, intent(in) :: is_param, is_alloc
@@ -310,10 +310,10 @@ contains
         end if
     end subroutine char_length
 
-    ! On entry to a procedure, CHARACTER slot gets the length given by
-    ! expression len_node, as blanks (still undefined).
-    ! A COMMON statement of the unit being compiled, applied at the end of its
-    ! specification part (its objects may be declared after it).
+    !> On entry to a procedure, CHARACTER slot gets the length given by
+    !> expression len_node, as blanks (still undefined).
+    !> A COMMON statement of the unit being compiled, applied at the end of its
+    !> specification part (its objects may be declared after it).
     module subroutine pend_common(s)
         integer, value :: s
         integer, allocatable :: tmp(:)
@@ -327,10 +327,10 @@ contains
         pend_commons(npend_common) = s
     end subroutine pend_common
 
-    ! The COMMON objects of the unit: each the variable of that name, now
-    ! the storage of its block's object in that position, which every unit
-    ! with the block shares (created the first time). Scalars of one type in
-    ! every unit; not arrays yet.
+    !> The COMMON objects of the unit: each the variable of that name, now
+    !> the storage of its block's object in that position, which every unit
+    !> with the block shares (created the first time). Scalars of one type in
+    !> every unit; not arrays yet.
     module subroutine apply_commons()
         integer :: i, g, j, x, id, k, slot
         character(:), allocatable :: key
@@ -374,9 +374,9 @@ contains
         end do
         npend_common = 0
     contains
-        ! Array id in a COMMON block (its object key): every unit's array of
-        ! that object is one static array (entered as -its number), of the
-        ! same type and shape in each.
+        !> Array id in a COMMON block (its object key): every unit's array of
+        !> that object is one static array (entered as -its number), of the
+        !> same type and shape in each.
         subroutine common_array(x, id, key)
             integer, value :: x, id
             character(*), intent(in) :: key
@@ -456,13 +456,13 @@ contains
         end subroutine add_common
     end subroutine apply_commons
 
-    ! EQUIVALENCE (a, b, ...) ...: in each group, one object (an element of an
-    ! array with constant subscripts, an array, which is its first element,
-    ! or a scalar) keeps its storage, and the others, scalar variables of the
-    ! same type and kind, become names of that storage: pointers to it,
-    ! associated here (on entry, or at the start of the program). sfort's
-    ! values are typed, so objects of different types (storage of one read
-    ! as another) cannot share storage; nor can arrays yet.
+    !> EQUIVALENCE (a, b, ...) ...: in each group, one object (an element of an
+    !> array with constant subscripts, an array, which is its first element,
+    !> or a scalar) keeps its storage, and the others, scalar variables of the
+    !> same type and kind, become names of that storage: pointers to it,
+    !> associated here (on entry, or at the start of the program). sfort's
+    !> values are typed, so objects of different types (storage of one read
+    !> as another) cannot share storage; nor can arrays yet.
     module subroutine gen_equivalence(s)
         integer, value :: s
         integer :: g, j, x, anchor, aid, id, arr, pc, idx
@@ -521,8 +521,8 @@ contains
             end do
         end do
     contains
-        ! The variable of EQUIVALENCE object x (a name, or an array element
-        ! with constant subscripts).
+        !> The variable of EQUIVALENCE object x (a name, or an array element
+        !> with constant subscripts).
         integer function equiv_symbol(x) result(id)
             integer, value :: x
             integer :: k
@@ -555,10 +555,10 @@ contains
         pc = emit(OP_CINIT, slot, v%slot, 0, 0, 0, at_line, at_col)
     end subroutine init_length
 
-    ! Why kind k of type what (INTEGER, REAL, COMPLEX, LOGICAL) cannot be
-    ! used: sfort has kinds 4 and 8 (gfortran also has INTEGER kinds 1, 2
-    ! and 16, REAL kinds 10 and 16); a negative kind is what
-    ! SELECTED_REAL_KIND or SELECTED_INT_KIND gives when no kind fits.
+    !> Why kind k of type what (INTEGER, REAL, COMPLEX, LOGICAL) cannot be
+    !> used: sfort has kinds 4 and 8 (gfortran also has INTEGER kinds 1, 2
+    !> and 16, REAL kinds 10 and 16); a negative kind is what
+    !> SELECTED_REAL_KIND or SELECTED_INT_KIND gives when no kind fits.
     module function kind_message(what, k) result(msg)
         character(*), intent(in) :: what
         integer, value :: k
@@ -604,11 +604,11 @@ contains
         end if
     end function fit_text
 
-    ! A PROTECTED attribute: the variable (and, for a structure, its
-    ! components) cannot be changed outside its module.
-    ! VOLATILE and CONTIGUOUS are checked; neither changes what sfort does:
-    ! the VM reads every variable from its storage, and how an array is
-    ! stored is not visible except through pointers to sections.
+    !> A PROTECTED attribute: the variable (and, for a structure, its
+    !> components) cannot be changed outside its module.
+    !> VOLATILE and CONTIGUOUS are checked; neither changes what sfort does:
+    !> the VM reads every variable from its storage, and how an array is
+    !> stored is not visible except through pointers to sections.
     module subroutine check_volatile_contiguous(attrs, shape, nm, dummy, pure_unit)
         integer, value :: attrs, shape
         character(*), intent(in) :: nm
@@ -645,8 +645,8 @@ contains
         end if
     end subroutine set_protected
 
-    ! A SAVE variable (bank, slot; or 0, array) of the recursive procedure being
-    ! compiled: its frame keeps it when an activation returns.
+    !> A SAVE variable (bank, slot; or 0, array) of the recursive procedure being
+    !> compiled: its frame keeps it when an activation returns.
     module subroutine frame_keep(bank, at)
         integer, value :: bank, at
         integer :: f
@@ -657,7 +657,7 @@ contains
         prog%frames(f)%keep_bank = [prog%frames(f)%keep_bank, bank]
     end subroutine frame_keep
 
-    ! A PUBLIC or PRIVATE attribute, valid only in a module.
+    !> A PUBLIC or PRIVATE attribute, valid only in a module.
     module subroutine set_access(name, attrs)
         character(*), intent(in) :: name
         integer, value :: attrs
@@ -766,7 +766,7 @@ contains
         pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
     end subroutine emit_afree
 
-    ! Evaluate the initializer of an array at compile time and keep its values.
+    !> Evaluate the initializer of an array at compile time and keep its values.
     module subroutine init_array(arr, ty, r, rhs, name, implied)
         integer, value :: arr, ty, r, rhs
         character(*), intent(in) :: name
@@ -810,8 +810,8 @@ contains
     end subroutine init_array
 
     ! ------------------------------------------------------------ constant evaluation
-    ! Compile expression n converted to type ty, run it, and return a new
-    ! defined slot holding the result. The generated code is discarded.
+    !> Compile expression n converted to type ty, run it, and return a new
+    !> defined slot holding the result. The generated code is discarded.
     module recursive integer function const_value(n, ty, name) result(slot)
         integer, value :: n, ty
         character(*), intent(in) :: name
@@ -892,7 +892,7 @@ contains
     end function constant_real
 
     ! ------------------------------------------------------------ statements
-    ! A statement; afterwards the function results it made are finalized.
+    !> A statement; afterwards the function results it made are finalized.
     module recursive subroutine gen_stmt(s)
         integer, value :: s
         integer :: mark
@@ -1039,8 +1039,8 @@ contains
         call locate(s)
         if (nbound > wmark) call unbind_windows(wmark)
     contains
-        ! A named IF, SELECT CASE or SELECT TYPE construct can be left with
-        ! EXIT name: it is on the construct stack while its body is compiled.
+        !> A named IF, SELECT CASE or SELECT TYPE construct can be left with
+        !> EXIT name: it is on the construct stack while its body is compiled.
         subroutine named_construct(start)
             logical, intent(in) :: start
             if (nodes(s)%name == '') return
@@ -1071,10 +1071,10 @@ contains
     ! CLASS DEFAULT. In the block the associate name (or the selector's
     ! name) is the object, with the guard's type.
     ! ------------------------------------------------------------ conditional expressions
-    ! (c1 ? e1 : c2 ? e2 : ... : e), a scalar: the conditions in turn until
-    ! one is true, then only its alternative is evaluated (or the last). The
-    ! alternatives must have the same type and kind (CHARACTER lengths may
-    ! differ: the result has the chosen one's).
+    !> (c1 ? e1 : c2 ? e2 : ... : e), a scalar: the conditions in turn until
+    !> one is true, then only its alternative is evaluated (or the last). The
+    !> alternatives must have the same type and kind (CHARACTER lengths may
+    !> differ: the result has the chosen one's).
     module recursive function gen_conditional(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -1123,8 +1123,8 @@ contains
         end subroutine take
     end function gen_conditional
 
-    ! An array-valued conditional expression: the chosen alternative assigned
-    ! to a hidden ALLOCATABLE array (the alternatives may differ in shape).
+    !> An array-valued conditional expression: the chosen alternative assigned
+    !> to a hidden ALLOCATABLE array (the alternatives may differ in shape).
     module recursive function gen_conditional_array(n) result(av)
         integer, value :: n
         type(val_t) :: av
@@ -1176,11 +1176,11 @@ contains
         end subroutine take
     end function gen_conditional_array
 
-    ! CALL with a conditional argument (F2023) whose alternatives are all
-    ! variables, or include .NIL. (absent): an IF construct with the call for
-    ! each alternative, so that a variable is passed as such (it may be
-    ! defined) and .NIL. leaves its argument out. (Other conditional
-    ! arguments are values.)
+    !> CALL with a conditional argument (F2023) whose alternatives are all
+    !> variables, or include .NIL. (absent): an IF construct with the call for
+    !> each alternative, so that a variable is passed as such (it may be
+    !> defined) and .NIL. leaves its argument out. (Other conditional
+    !> arguments are values.)
     module recursive logical function lower_conditional_call(s) result(done)
         integer, value :: s
         integer :: j, k, arg, ifn, arm, i, nk
@@ -1226,8 +1226,8 @@ contains
             yes = yes .or. all_vars
         end function needs_calls
 
-        ! A copy of the call with argument j given by v (.NIL.: left out; a
-        ! positional argument after it then needs its keyword).
+        !> A copy of the call with argument j given by v (.NIL.: left out; a
+        !> positional argument after it then needs its keyword).
         integer function call_with(j0, v) result(c)
             integer, value :: j0, v
             integer :: q, a, pid, npos, id, kw
@@ -1272,9 +1272,9 @@ contains
     end function lower_conditional_call
 
     ! ------------------------------------------------------------ assumed rank
-    ! A scalar or array actual argument for an assumed-rank dummy: an array
-    ! is passed as it is (a section, copied); a scalar in a temporary array
-    ! of rank 0.
+    !> A scalar or array actual argument for an assumed-rank dummy: an array
+    !> is passed as it is (a section, copied); a scalar in a temporary array
+    !> of rank 0.
     module recursive function assumed_rank_actual(k) result(v)
         integer, value :: k
         type(val_t) :: v
@@ -1305,11 +1305,11 @@ contains
         yes = syms(id)%assumed_rank
     end function is_assumed_rank_name
 
-    ! Procedure f has assumed-rank dummies: each may only be the argument of
-    ! an inquiry (RANK, SIZE, SHAPE, LBOUND, UBOUND, KIND, PRESENT, LEN,
-    ! IS_CONTIGUOUS, STORAGE_SIZE), an actual argument (to an assumed-rank
-    ! dummy: checked at the call), or the selector of SELECT RANK, in whose
-    ! blocks its name (if not given another) has a known rank.
+    !> Procedure f has assumed-rank dummies: each may only be the argument of
+    !> an inquiry (RANK, SIZE, SHAPE, LBOUND, UBOUND, KIND, PRESENT, LEN,
+    !> IS_CONTIGUOUS, STORAGE_SIZE), an actual argument (to an assumed-rank
+    !> dummy: checked at the call), or the selector of SELECT RANK, in whose
+    !> blocks its name (if not given another) has a known rank.
     module subroutine check_assumed_rank_uses(f)
         integer, value :: f
         integer :: j
@@ -1404,13 +1404,13 @@ contains
         end function allowed
     end subroutine check_assumed_rank_uses
 
-    ! SELECT RANK: the selector's rank at run time, and the block of the
-    ! RANK (n) that matches it (or RANK DEFAULT), in which the selector (or
-    ! the associate name) is the same storage as an array of rank n (n = 0:
-    ! a scalar, a one-element view used as ALLOCATABLE scalars are); in RANK
-    ! DEFAULT it stays assumed-rank. RANK (*) is for assumed-size actual
-    ! arguments, which sfort does not pass to assumed-rank dummies: it never
-    ! matches.
+    !> SELECT RANK: the selector's rank at run time, and the block of the
+    !> RANK (n) that matches it (or RANK DEFAULT), in which the selector (or
+    !> the associate name) is the same storage as an array of rank n (n = 0:
+    !> a scalar, a one-element view used as ALLOCATABLE scalars are); in RANK
+    !> DEFAULT it stays assumed-rank. RANK (*) is for assumed-size actual
+    !> arguments, which sfort does not pass to assumed-rank dummies: it never
+    !> matches.
     module recursive subroutine gen_select_rank(s)
         integer, value :: s
         integer :: sel, xid, i, g, n, pc, jskip, nend, ends(MAX_RANK + 3), dflt
@@ -1464,7 +1464,7 @@ contains
             call patch_target(ends(i), prog%nc + 1)
         end do
     contains
-        ! The block of guard g, with the name an of rank rk (-1: assumed).
+        !> The block of guard g, with the name an of rank rk (-1: assumed).
         recursive subroutine rank_block(g, rk)
             integer, value :: g, rk
             integer :: saved, arr, id, x
@@ -1641,7 +1641,7 @@ contains
             call patch_target(ends(i), prog%nc + 1)
         end do
     contains
-        ! The type of guard gg (a wrapper type for an intrinsic type).
+        !> The type of guard gg (a wrapper type for an intrinsic type).
         integer function guard_type(gg) result(gty)
             integer, value :: gg
             integer :: bt, ity
@@ -1665,8 +1665,8 @@ contains
             gty = wrapper(ity)
         end function guard_type
 
-        ! In TYPE IS (an intrinsic type): the name is the value itself, a
-        ! scalar pointer to the wrapper object's component.
+        !> In TYPE IS (an intrinsic type): the name is the value itself, a
+        !> scalar pointer to the wrapper object's component.
         subroutine intrinsic_guard_name(name, w, hsym)
             character(*), intent(in) :: name
             integer, value :: w, hsym
@@ -1704,8 +1704,8 @@ contains
     end subroutine gen_select_type
 
     ! ------------------------------------------------------------ pointers
-    ! A POINTER entity: an array entry with no storage of its own until it is
-    ! associated (a scalar pointer is an array of one element).
+    !> A POINTER entity: an array entry with no storage of its own until it is
+    !> associated (a scalar pointer is an array of one element).
     module subroutine declare_pointer(e, name, ty, shape, clen, attrs)
         integer, value :: e, ty, shape, clen, attrs
         character(*), intent(in) :: name
@@ -1743,8 +1743,8 @@ contains
         if (id > 0) call check_not_intent_in(id)
     end subroutine check_pure_pointer
 
-    ! t => v: v is null(), a pointer, or a variable (or element, contiguous
-    ! section or component) with the TARGET attribute.
+    !> t => v: v is null(), a pointer, or a variable (or element, contiguous
+    !> section or component) with the TARGET attribute.
     module recursive subroutine gen_ptr_assign(t, v)
         integer, value :: t, v
         integer :: id, vid, pc, idx, r, hd, hdt
@@ -1884,9 +1884,9 @@ contains
             pc = emit(OP_PASSOC_SEC, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
         end if
     contains
-        ! Pointer id with bounds t: lower bounds alone (the target's shape),
-        ! or lower and upper bounds for each dimension, remapping the
-        ! elements of a contiguous target of any rank.
+        !> Pointer id with bounds t: lower bounds alone (the target's shape),
+        !> or lower and upper bounds for each dimension, remapping the
+        !> elements of a contiguous target of any rank.
         recursive subroutine ptr_with_bounds(id)
             integer, value :: id
             integer :: q, sub, pn, nr, nlo, tid
@@ -1962,8 +1962,8 @@ contains
             pc = emit(OP_REBOUND, syms(id)%arr, 0, 0, 0, 2, at_line, at_col)
         end subroutine ptr_with_bounds
 
-        ! A CONTIGUOUS pointer cannot point to a section whose stride is a
-        ! constant other than 1 (as gfortran checks at compile time).
+        !> A CONTIGUOUS pointer cannot point to a section whose stride is a
+        !> constant other than 1 (as gfortran checks at compile time).
         subroutine check_contiguous_target()
             integer :: q, sub
             do q = 1, nkids(v)
@@ -2019,7 +2019,7 @@ contains
         end do
     end subroutine gen_nullify
 
-    ! ASSOCIATED(pointer [, target]).
+    !> ASSOCIATED(pointer [, target]).
     module recursive function gen_associated(n) result(v)
         integer, value :: n
         type(val_t) :: v

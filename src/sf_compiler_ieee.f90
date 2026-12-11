@@ -1,14 +1,14 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): the intrinsic module
-! IEEE_ARITHMETIC (Fortran 2003, with the functions added in Fortran 2018).
-!
-! The module is a scope created on first USE. Its procedures are symbols
-! marked with their number in IEEE_NAMES; a call through any local name
-! (after ONLY or a rename) is rewritten to the hidden name '$ieee_...', which
-! the compiler handles as an intrinsic. IEEE_CLASS_TYPE and IEEE_ROUND_TYPE
-! are opaque enumeration types: their values can be assigned and compared
-! with == and /=, nothing else. The VM computes the values with the host's
-! IEEE_ARITHMETIC, so they are gfortran's.
+!> Part of the compiler (see sf_compiler.f90): the intrinsic module
+!> IEEE_ARITHMETIC (Fortran 2003, with the functions added in Fortran 2018).
+!>
+!> The module is a scope created on first USE. Its procedures are symbols
+!> marked with their number in IEEE_NAMES; a call through any local name
+!> (after ONLY or a rename) is rewritten to the hidden name '$ieee_...', which
+!> the compiler handles as an intrinsic. IEEE_CLASS_TYPE and IEEE_ROUND_TYPE
+!> are opaque enumeration types: their values can be assigned and compared
+!> with == and /=, nothing else. The VM computes the values with the host's
+!> IEEE_ARITHMETIC, so they are gfortran's.
 submodule (sf_compiler) sf_compiler_ieee
     implicit none
 
@@ -31,10 +31,10 @@ submodule (sf_compiler) sf_compiler_ieee
         'ieee_set_halting_mode', 'ieee_get_status', 'ieee_set_status', 'ieee_get_modes', 'ieee_set_modes', &
         'ieee_support_flag', 'ieee_support_halting', &
         'operator(==)', 'operator(/=)']
-    ! The first name that is not supported yet.
+    !> The first name that is not supported yet.
     integer, parameter :: IEEE_FIRST_UNSUPPORTED = findloc(IEEE_NAMES, 'ieee_get_rounding_mode', 1)
-    ! Enumerators of IEEE_CLASS_TYPE (ordinals 1 to 11; the SUBNORMAL names
-    ! of Fortran 2018 are the DENORMAL ones) and of IEEE_ROUND_TYPE (1 to 6).
+    !> Enumerators of IEEE_CLASS_TYPE (ordinals 1 to 11; the SUBNORMAL names
+    !> of Fortran 2018 are the DENORMAL ones) and of IEEE_ROUND_TYPE (1 to 6).
     character(len=*), parameter :: CLASS_NAMES(*) = [character(len=24) :: &
         'ieee_signaling_nan', 'ieee_quiet_nan', 'ieee_negative_inf', 'ieee_negative_normal', &
         'ieee_negative_denormal', 'ieee_negative_zero', 'ieee_positive_zero', 'ieee_positive_denormal', &
@@ -46,7 +46,7 @@ submodule (sf_compiler) sf_compiler_ieee
 
 contains
 
-    ! The intrinsic module IEEE_ARITHMETIC, created on first use.
+    !> The intrinsic module IEEE_ARITHMETIC, created on first use.
     module integer function intrinsic_ieee() result(sc)
         integer :: saved, k, sid
         if (ieee_scope == 0) then
@@ -94,8 +94,8 @@ contains
         end function enumerator
     end function intrinsic_ieee
 
-    ! A call of an IEEE_ARITHMETIC procedure, by whatever local name: its
-    ! hidden name, '$ieee_...'.
+    !> A call of an IEEE_ARITHMETIC procedure, by whatever local name: its
+    !> hidden name, '$ieee_...'.
     module subroutine ieee_resolve(n)
         integer, value :: n
         integer :: id
@@ -136,8 +136,8 @@ contains
         if (len(name) > 6) is_ieee_call = name(1:6) == '$ieee_'
     end function is_ieee_call
 
-    ! A value of an opaque type (IEEE_CLASS_TYPE, IEEE_ROUND_TYPE) used
-    ! where only assignment and == and /= are allowed.
+    !> A value of an opaque type (IEEE_CLASS_TYPE, IEEE_ROUND_TYPE) used
+    !> where only assignment and == and /= are allowed.
     module subroutine check_opaque(ty, what)
         integer, value :: ty
         character(*), intent(in) :: what
@@ -307,7 +307,7 @@ contains
             v%slot = new_slot(BANK_LOGICAL, '', .true., lval=.true.)
         end select
     contains
-        ! One argument, named d1 (required unless it is the optional X of an inquiry).
+        !> One argument, named d1 (required unless it is the optional X of an inquiry).
         subroutine args1(d1)
             character(*), intent(in) :: d1
             actual = 0
@@ -344,7 +344,7 @@ contains
             if (.not. is_real(r%ty)) call error('the arguments of '//uname//' must be REAL, not '//type_name(r%ty))
         end function real_arg
 
-        ! The X of an inquiry: only its type matters.
+        !> The X of an inquiry: only its type matters.
         subroutine real_inquiry(i)
             integer, value :: i
             integer :: t
@@ -353,7 +353,7 @@ contains
             if (.not. is_real(t)) call error('the X argument of '//uname//' must be REAL, not '//type_name(t))
         end subroutine real_inquiry
 
-        ! IEEE_SELECTED_REAL_KIND([P, R, RADIX]): as SELECTED_REAL_KIND.
+        !> IEEE_SELECTED_REAL_KIND([P, R, RADIX]): as SELECTED_REAL_KIND.
         function selected_kind() result(r)
             type(val_t) :: r
             integer(i8) :: prec, rng, radix

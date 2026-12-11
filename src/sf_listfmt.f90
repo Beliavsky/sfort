@@ -1,24 +1,24 @@
 ! SPDX-License-Identifier: MIT
-! List-directed output fields laid out exactly as gfortran writes them.
-!
-! Measured gfortran rules (see docs/DESIGN.md):
-!   INTEGER(4): right-justified in 11 columns; INTEGER(8): 20 columns.
-!   REAL(4): 9 significant digits; REAL(8): 17. Fixed form when the value,
-!   rounded to that many digits, satisfies 0.1 <= |x| < 10**digits, padded to
-!   12 (REAL(4)) or 20 (REAL(8)) columns plus 4 or 5 trailing blanks. Otherwise
-!   1P E form with a 2-digit (REAL(4)) or 3-digit (REAL(8)) exponent in 16 or
-!   25 columns. Zero prints as "0." followed by digits-1 zeros. Infinity and
-!   NaN are right-justified in 16 or 25 columns without trailing blanks.
-!   LOGICAL: "T" or "F".
-! The caller adds the one-blank separator before each item.
+!> List-directed output fields laid out exactly as gfortran writes them.
+!>
+!> Measured gfortran rules (see docs/DESIGN.md):
+!>   INTEGER(4): right-justified in 11 columns; INTEGER(8): 20 columns.
+!>   REAL(4): 9 significant digits; REAL(8): 17. Fixed form when the value,
+!>   rounded to that many digits, satisfies 0.1 <= |x| < 10**digits, padded to
+!>   12 (REAL(4)) or 20 (REAL(8)) columns plus 4 or 5 trailing blanks. Otherwise
+!>   1P E form with a 2-digit (REAL(4)) or 3-digit (REAL(8)) exponent in 16 or
+!>   25 columns. Zero prints as "0." followed by digits-1 zeros. Infinity and
+!>   NaN are right-justified in 16 or 25 columns without trailing blanks.
+!>   LOGICAL: "T" or "F".
+!> The caller adds the one-blank separator before each item.
 module sf_listfmt
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
     use sf_base, only: i8, dp
     implicit none
     private
     public :: ld_integer, ld_real, ld_logical, ld_complex, ld_modes
-    ! A statement's modes (F2003): DECIMAL='COMMA', SIGN='PLUS', and a
-    ! ROUND= mode as an edit descriptor (RU, RD, ...) or ''.
+    !> A statement's modes (F2003): DECIMAL='COMMA', SIGN='PLUS', and a
+    !> ROUND= mode as an edit descriptor (RU, RD, ...) or ''.
     logical :: ld_comma = .false., ld_plus = .false.
     character(len=2) :: ld_round = ''
 
@@ -58,8 +58,8 @@ contains
         end if
     end function ld_logical
 
-    ! A COMPLEX value: (re,im) with each part as a REAL item without blanks,
-    ! right-justified in 35 (kind 4) or 53 (kind 8) columns.
+    !> A COMPLEX value: (re,im) with each part as a REAL item without blanks,
+    !> right-justified in 35 (kind 4) or 53 (kind 8) columns.
     function ld_complex(v, kind) result(s)
         complex(dp), intent(in) :: v
         integer, intent(in) :: kind
@@ -69,7 +69,7 @@ contains
         s = repeat(' ', max(0, merge(53, 35, kind == 8) - len(s)))//s
     end function ld_complex
 
-    ! With the statement's modes: a decimal comma, a plus sign.
+    !> With the statement's modes: a decimal comma, a plus sign.
     function ld_real(v, kind, complex_part) result(s)
         real(dp), intent(in) :: v
         integer, intent(in) :: kind
@@ -178,7 +178,7 @@ contains
         end if
     end function ld_real_point
 
-    ! The ROUND= mode, as the start of a host format.
+    !> The ROUND= mode, as the start of a host format.
     function rnd() result(s)
         character(:), allocatable :: s
         s = ''

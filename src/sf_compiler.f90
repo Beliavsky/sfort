@@ -1,31 +1,31 @@
 ! SPDX-License-Identifier: MIT
-! Semantic analysis and bytecode generation.
-!
-! Every expression is compiled to instructions whose result lands in a typed
-! slot. Constant expressions (PARAMETER values, initializers, kind selectors)
-! are compiled the same way, executed immediately on the VM and then
-! discarded, so compile-time and run-time arithmetic cannot disagree.
-!
-! Array expressions are scalarized. An elemental expression such as
-! 2*x + sqrt(y) becomes one loop over a linear element index whose body is the
-! ordinary scalar code for one element. Before the loop, "leaves" that are not
-! elemental (array sections, constructors, transformational intrinsics) are
-! evaluated into temporary arrays, and scalar subexpressions are evaluated
-! once. All leaves then have the same shape and contiguous element order, so
-! the loop index addresses each of them directly. Reductions such as SUM use
-! the same loop with an accumulator, so they reuse the scalar operations and
-! their checks.
-!
-! Functions are PURE or ELEMENTAL, live in modules and take INTENT(IN)
-! arguments; subroutines may also have INTENT(OUT) and INTENT(INOUT)
-! arguments, which are copied back after the call (or, for whole arrays,
-! share the caller's storage). Procedures are not recursive, so each has fixed storage for
-! its arguments, result and locals, like FORTRAN 77. A call copies scalar
-! arguments into the function's argument slots, lets array arguments share the
-! caller's storage, jumps to the function, and copies the scalar result or
-! takes over the array result. Locals are undefined again on every entry.
-! Function signatures are collected before any body is compiled, so functions
-! may call each other in any order; recursion is reported at compile time.
+!> Semantic analysis and bytecode generation.
+!>
+!> Every expression is compiled to instructions whose result lands in a typed
+!> slot. Constant expressions (PARAMETER values, initializers, kind selectors)
+!> are compiled the same way, executed immediately on the VM and then
+!> discarded, so compile-time and run-time arithmetic cannot disagree.
+!>
+!> Array expressions are scalarized. An elemental expression such as
+!> 2*x + sqrt(y) becomes one loop over a linear element index whose body is the
+!> ordinary scalar code for one element. Before the loop, "leaves" that are not
+!> elemental (array sections, constructors, transformational intrinsics) are
+!> evaluated into temporary arrays, and scalar subexpressions are evaluated
+!> once. All leaves then have the same shape and contiguous element order, so
+!> the loop index addresses each of them directly. Reductions such as SUM use
+!> the same loop with an accumulator, so they reuse the scalar operations and
+!> their checks.
+!>
+!> Functions are PURE or ELEMENTAL, live in modules and take INTENT(IN)
+!> arguments; subroutines may also have INTENT(OUT) and INTENT(INOUT)
+!> arguments, which are copied back after the call (or, for whole arrays,
+!> share the caller's storage). Procedures are not recursive, so each has fixed storage for
+!> its arguments, result and locals, like FORTRAN 77. A call copies scalar
+!> arguments into the function's argument slots, lets array arguments share the
+!> caller's storage, jumps to the function, and copies the scalar result or
+!> takes over the array result. Locals are undefined again on every entry.
+!> Function signatures are collected before any body is compiled, so functions
+!> may call each other in any order; recursion is reported at compile time.
 module sf_compiler
     use sf_base
     use sf_std, only: std_level, intrinsic_year, std_require, std_intrinsic, std_extension, std_deleted, std_obsolescent, std_format
@@ -38,44 +38,44 @@ module sf_compiler
     public :: compile_program, implicit_typing, complex_as_real, repl_skip_line, repl_storage, add_native_module, native_probe, &
               native_external, name_t, probe_name, probe_decl
 
-    ! The REPL's LET and CONST (its step mode "type"): the associate name
-    ! probe_name of an ASSOCIATE the program ends with gets the type of its
-    ! selector, which probe_decl gives as the start of a declaration (type,
-    ! kind, attributes; then "|" and the rank). Empty if not found.
+    !> The REPL's LET and CONST (its step mode "type"): the associate name
+    !> probe_name of an ASSOCIATE the program ends with gets the type of its
+    !> selector, which probe_decl gives as the start of a declaration (type,
+    !> kind, attributes; then "|" and the rank). Empty if not found.
     character(:), allocatable :: probe_name, probe_decl
 
-    ! Implicit typing is off unless --implicit-typing is given: every scope
-    ! starts as if it said IMPLICIT NONE.
+    !> Implicit typing is off unless --implicit-typing is given: every scope
+    !> starts as if it said IMPLICIT NONE.
     logical :: implicit_typing = .false.
-    ! --complex-as-real: a COMPLEX array passed to a REAL dummy array of its
-    ! kind (explicit-shape or assumed-size) as twice as many REALs, real
-    ! and imaginary parts in turn, and a REAL one to a COMPLEX dummy as half
-    ! as many COMPLEX values, as old programs pass them (Numerical Recipes'
-    ! realft, four1, fourn): converted into a temporary, and back after the
-    ! call.
+    !> `--complex-as-real`: a COMPLEX array passed to a REAL dummy array of its
+    !> kind (explicit-shape or assumed-size) as twice as many REALs, real
+    !> and imaginary parts in turn, and a REAL one to a COMPLEX dummy as half
+    !> as many COMPLEX values, as old programs pass them (Numerical Recipes'
+    !> realft, four1, fourn): converted into a temporary, and back after the
+    !> call.
     logical :: complex_as_real = .false.
 
-    ! --native-probe (the REPL's background builds): whether the program's
-    ! native modules can stand in for interpreted code with nothing lost; a
-    ! procedure sfort cannot call natively, one with SAVE variables (which
-    ! the library, outside the REPL's kept values, would hold) and a module
-    ! with variables (of which the library would have its own copy) are
-    ! errors rather than run-time ones.
+    !> --native-probe (the REPL's background builds): whether the program's
+    !> native modules can stand in for interpreted code with nothing lost; a
+    !> procedure sfort cannot call natively, one with SAVE variables (which
+    !> the library, outside the REPL's kept values, would hold) and a module
+    !> with variables (of which the library would have its own copy) are
+    !> errors rather than run-time ones.
     logical :: native_probe = .false.
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9
-    ! LOGICAL of kinds 1, 2 and 8 (TY_L is LOGICAL(4)): stored as LOGICAL(4)
-    ! is, the kind mattering to KIND, STORAGE_SIZE, TRANSFER, unformatted
-    ! records and the matching of arguments.
+    !> LOGICAL of kinds 1, 2 and 8 (TY_L is LOGICAL(4)): stored as LOGICAL(4)
+    !> is, the kind mattering to KIND, STORAGE_SIZE, TRANSFER, unformatted
+    !> records and the matching of arguments.
     integer, parameter :: TY_L1 = 10, TY_L2 = 11, TY_L8 = 12
-    ! An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
-    ! are INTEGER(4) ordinals, from 1.
+    !> An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
+    !> are INTEGER(4) ordinals, from 1.
     integer, parameter :: TY_ENUM0 = 100
-    ! An IS_CONTIGUOUS call (its ival) whose argument is a component of an
-    ! array of structures, which is not contiguous.
+    !> An IS_CONTIGUOUS call (its ival) whose argument is a component of an
+    !> array of structures, which is not contiguous.
     integer, parameter :: IS_CONTIG_NO = -71
-    ! Where a BOZ literal constant may appear, for error messages.
+    !> Where a BOZ literal constant may appear, for error messages.
     character(*), parameter :: BOZ_PLACES = 'a BOZ literal constant can only be a DATA value, the value '// &
         'assigned to or initializing an INTEGER or REAL entity, an item of an INTEGER or REAL array '// &
         'constructor, or an argument of INT, REAL, DBLE, CMPLX, IAND, IOR, IEOR, BGE, BGT, BLE, BLT, DSHIFTL, '// &
@@ -85,104 +85,142 @@ module sf_compiler
         integer :: slot = 0, ty = TY_NONE
     end type val_t
 
+    !> A symbol: a variable, constant, procedure or type name, in its scope.
+    !>
+    !> Besides the program's own names, the compiler makes symbols whose
+    !> names contain "$" or "%", which no Fortran name can, so they never
+    !> clash with the program's:
+    !>
+    !> - `x%a%b`: a component of a structure variable x. A derived-type
+    !>   variable is split into these leaves, one variable per component
+    !>   path (`add_component`, `make_leaf`); x itself holds no storage.
+    !> - `$heap#dt`: the heap of the CLASS objects of type dt (a structure
+    !>   array, one element per object), with `$tid#dt`, the dynamic type
+    !>   of each object (for a root type).
+    !> - `name$h`: the handle of CLASS (or POINTER to derived type) object
+    !>   name: its element number in its type's heap. A reference to a
+    !>   component through it is an N_CALL named `$heap#dt%comp` whose first
+    !>   kid is the handle.
+    !> - `name$pv`: the value of dummy procedure name (a procedure number).
+    !> - `name$v`: a VALUE array dummy as passed; name is the procedure's
+    !>   own copy.
+    !> - `$o_name`: in DO CONCURRENT with LOCAL_INIT, the outer variable
+    !>   name, whose value initializes the local one.
+    !> - `$winN(...)`, `$woN`: windows, array views bound for one statement
+    !>   to the storage of an ALLOCATABLE component of an element (a box);
+    !>   see DESIGN.md, Derived types.
+    !> - `$fsN`, with `$fsN$sp` and `$fsN$g`: a stack of objects waiting to
+    !>   be finalized, its top and its guard (`make_finalizer`).
+    !> - `$ifcN`: an interface made from the arguments of a call through a
+    !>   dummy procedure with an implicit interface (`implicit_call`).
+    !> - `$empty`: the one component of a derived type with none, so every
+    !>   type has storage.
+    !> - Syntax-tree names that are not symbols: `$elem` (an element of an
+    !>   array given by vector subscripts), `$nil` (.NIL. in a conditional
+    !>   argument), and `$ieee_...`, `$mvbits` and the like (intrinsics the
+    !>   parser or compiler renames).
+    !> - Other names `$` + letters + a number (`$kN`, `$aN`, `$sN`, `$ixN`,
+    !>   `$tokN`, `$stN`, `$lcN`, `$kaN`, `$fN`, `$gN`, `$pinitN`):
+    !>   temporaries of one construct, numbered by `nhidden`; the procedure
+    !>   that makes each says what it holds.
     type :: sym_t
         character(:), allocatable :: name
         integer :: ty = TY_NONE, slot = 0, scope = 0
-        ! A leaf of an array of structures that is an ALLOCATABLE array of
-        ! each element: its array holds box numbers (INTEGER, of the shape of
-        ! the structures), each box an array of box_rank, box_ty, box_clen.
+        !> A leaf of an array of structures that is an ALLOCATABLE array of
+        !> each element: its array holds box numbers (INTEGER, of the shape of
+        !> the structures), each box an array of box_rank, box_ty, box_clen.
         logical :: ragged = .false.
         integer :: box_rank = 0, box_ty = 0, box_clen = -1
-        ! (Each box an ALLOCATABLE scalar component: one element, rank 1.)
+        !> (Each box an ALLOCATABLE scalar component: one element, rank 1.)
         logical :: box_scalar = .false.
-        ! A parameterized derived type (as written, not an instance): its
-        ! TYPE definition, and the scope it is defined in.
+        !> A parameterized derived type (as written, not an instance): its
+        !> TYPE definition, and the scope it is defined in.
         integer :: pdt_node = 0, pdt_scope = 0
-        ! An assumed-rank dummy array, x(..) (or RANK DEFAULT's name for it).
+        !> An assumed-rank dummy array, x(..) (or RANK DEFAULT's name for it).
         logical :: assumed_rank = .false.
-        ! A window (on the box of one element, which win_idx, a reference to
-        ! that element of ragged array win_h, gives); bound for each
-        ! statement that uses it.
+        !> A window (on the box of one element, which win_idx, a reference to
+        !> that element of ragged array win_h, gives); bound for each
+        !> statement that uses it.
         integer :: win_h = 0, win_idx = 0
         logical :: is_param = .false.
-        ! A CONTIGUOUS pointer, which cannot point to a section with strides.
+        !> A CONTIGUOUS pointer, which cannot point to a section with strides.
         logical :: contiguous = .false.
-        ! The name of an enumeration type: its number.
+        !> The name of an enumeration type: its number.
         integer :: enum = 0
-        ! An ALLOCATABLE scalar of intrinsic type: an ALLOCATABLE array of one
-        ! element (rank 1), each use of which becomes a use of that element.
+        !> An ALLOCATABLE scalar of intrinsic type: an ALLOCATABLE array of one
+        !> element (rank 1), each use of which becomes a use of that element.
         logical :: alloc_scalar = .false.
-        ! A procedure or operator of the intrinsic module IEEE_ARITHMETIC:
-        ! its number in IEEE_NAMES.
+        !> A procedure or operator of the intrinsic module IEEE_ARITHMETIC:
+        !> its number in IEEE_NAMES.
         integer :: ieee = 0
-        ! An assumed-shape dummy (not CONTIGUOUS): it may be a section with strides.
+        !> An assumed-shape dummy (not CONTIGUOUS): it may be a section with strides.
         logical :: assumed_shape = .false.
         logical :: active_do = .false.
-        ! Arrays: rank > 0, arr = array number.
+        !> `Arrays`: rank > 0, arr = array number.
         integer :: rank = 0, arr = 0
         logical :: is_alloc = .false.
-        ! Implied-DO variable of an array constructor (a construct entity).
+        !> Implied-DO variable of an array constructor (a construct entity).
         logical :: is_implied = .false.
-        ! A function (index into procs), or an INTENT(IN) dummy argument.
+        !> A function (index into procs), or an INTENT(IN) dummy argument.
         integer :: proc = 0
         logical :: intent_in = .false.
-        ! An OPTIONAL dummy argument: the logical slot telling whether it is present.
+        !> An OPTIONAL dummy argument: the logical slot telling whether it is present.
         integer :: pres = 0
-        ! The handle (p$h) of a pointer to a derived type without a heap: the
-        ! rank-1 array of the type whose elements it points to (the handle is
-        ! the subscript), 0 while it has not pointed to one.
+        !> The handle (p$h) of a pointer to a derived type without a heap: the
+        !> rank-1 array of the type whose elements it points to (the handle is
+        !> the subscript), 0 while it has not pointed to one.
         integer :: alias_of = 0
-        ! A rank-1 array of constant bounds: its size (for RESHAPE's SHAPE),
-        ! also when it is allocated on entry; -1 otherwise.
+        !> A rank-1 array of constant bounds: its size (for RESHAPE's SHAPE),
+        !> also when it is allocated on entry; -1 otherwise.
         integer :: const_size = -1
-        ! An array declared with a shape (an N_SHAPE): it, for COMMON.
+        !> An array declared with a shape (an N_SHAPE): it, for COMMON.
         integer :: decl_shape = 0
-        ! A name typed in its unit that stays an intrinsic function, hiding
-        ! an external procedure of that name: lookup does not find it.
+        !> A name typed in its unit that stays an intrinsic function, hiding
+        !> an external procedure of that name: lookup does not find it.
         logical :: intrinsic_name = .false.
-        ! A CHARACTER scalar of deferred length (len=:), which takes the length
-        ! of each value assigned; otherwise values are padded or truncated.
+        !> A CHARACTER scalar of deferred length (len=:), which takes the length
+        !> of each value assigned; otherwise values are padded or truncated.
         logical :: cdeferred = .false.
-        ! A CHARACTER array whose elements keep lengths of their own: a
-        ! deferred-length scalar component of an array of structures (not
-        ! fitted to one length, as elements of a deferred-length array are).
+        !> A CHARACTER array whose elements keep lengths of their own: a
+        !> deferred-length scalar component of an array of structures (not
+        !> fitted to one length, as elements of a deferred-length array are).
         logical :: own_lengths = .false.
-        ! A variable of derived type dt (ty = TY_DT), or the name of a type.
+        !> A variable of derived type dt (ty = TY_DT), or the name of a type.
         integer :: dt = 0
-        ! A NAMELIST group: its N_ARGLIST of objects, and the scope their
-        ! names are looked up in.
+        !> A NAMELIST group: its N_ARGLIST of objects, and the scope their
+        !> names are looked up in.
         integer :: nml = 0, nml_scope = 0
-        ! A coarray: its coshape (an N_SHAPE; see N_ENTITY), or 0.
+        !> A coarray: its coshape (an N_SHAPE; see N_ENTITY), or 0.
         integer :: coshape = 0
         logical :: is_type = .false.
-        ! An external procedure with an explicit interface (block) in this scope.
+        !> An external procedure with an explicit interface (block) in this scope.
         logical :: iface = .false.
-        ! An associate name for an expression (or an unchangeable variable).
+        !> An associate name for an expression (or an unchangeable variable).
         logical :: assoc_value = .false.
-        ! A generic name (index into generics), possibly also a specific one.
+        !> A generic name (index into generics), possibly also a specific one.
         integer :: gen = 0
-        ! A POINTER (a scalar one is held as an array of one element, and its
-        ! uses are rewritten to that element), and a TARGET.
+        !> A POINTER (a scalar one is held as an array of one element, and its
+        !> uses are rewritten to that element), and a TARGET.
         logical :: is_pointer = .false., ptr_scalar = .false., is_target = .false.
-        ! An array of pointers to a derived type: each leaf is a POINTER array.
+        !> An array of pointers to a derived type: each leaf is a POINTER array.
         logical :: ptr_leaves = .false.
-        ! A pointer to derived type ptr_dt: the pointer itself (ty = TY_DT, its
-        ! slot the handle), or a handle (INTEGER leaf of a pointer component).
+        !> A pointer to derived type ptr_dt: the pointer itself (ty = TY_DT, its
+        !> slot the handle), or a handle (INTEGER leaf of a pointer component).
         integer :: ptr_dt = 0
-        ! A polymorphic (CLASS) entity, which is a handle too; is_any for
-        ! CLASS(*), whose value is its dynamic type * ANY_SHIFT + its object.
+        !> A polymorphic (CLASS) entity, which is a handle too; is_any for
+        !> CLASS(*), whose value is its dynamic type * ANY_SHIFT + its object.
         logical :: is_class = .false., is_any = .false.
-        ! A procedure dummy or pointer: the slot with the number of the
-        ! procedure (0 for none); proc is the procedure giving its interface.
+        !> A procedure dummy or pointer: the slot with the number of the
+        !> procedure (0 for none); proc is the procedure giving its interface.
         integer :: pslot = 0
-        ! The leaf of a procedure pointer component: its entry in the table of
-        ! their interfaces.
+        !> The leaf of a procedure pointer component: its entry in the table of
+        !> their interfaces.
         integer :: ppc_iface = 0
-        ! A module variable (global); PROTECTED in its module, or an imported
-        ! PROTECTED variable (which cannot be changed here).
+        !> A module variable (global); PROTECTED in its module, or an imported
+        !> PROTECTED variable (which cannot be changed here).
         logical :: is_global = .false., protected_decl = .false., is_protected = .false.
-        ! In a module: access given by an attribute (1 public, 2 private,
-        ! 0 none), and the result once the module is complete.
+        !> In a module: access given by an attribute (1 public, 2 private,
+        !> 0 none), and the result once the module is complete.
         integer :: access = 0
         logical :: is_private = .false.
     end type sym_t
@@ -191,27 +229,37 @@ module sf_compiler
         character(:), allocatable :: s
     end type name_t
 
-    ! A function: its dummy arguments and result. dstore and rstore are a
-    ! slot for a scalar or an array number for an array.
+    !> INTENT of a dummy argument (0 for none).
     integer, parameter :: INTENT_IN = 1, INTENT_OUT = 2, INTENT_INOUT = 3
 
+    !> A procedure (subroutine or function): its dummy arguments and result.
+    !> dstore and rstore are a slot for a scalar or an array number for an
+    !> array. Arrays d...(nd) describe the dummies after expansion (a
+    !> derived-type dummy becomes one dummy per leaf, named `x%leaf`); arrays
+    !> o...(ono) the dummies as declared.
     type :: proc_t
+        !> The procedure's name, and its result variable's ('' for a subroutine).
         character(:), allocatable :: name, rname
+        !> Its N_FUNCTION node, and the scope of its name.
         integer :: node = 0, scope = 0
         logical :: elemental = .false., is_sub = .false., pure = .true.
-        ! SIMPLE (F2023): pure, calling only simple procedures, and using
-        ! no variables of its host or a module.
+        !> SIMPLE (F2023): pure, calling only simple procedures, and using
+        !> no variables of its host or a module.
         logical :: simple = .false.
+        !> Dummies (expanded): count, names, TY_ codes, ranks, storage
+        !> (slot or array number), INTENT_ codes (0 for none).
         integer :: nd = 0
         type(name_t), allocatable :: dname(:)
         integer, allocatable :: dty(:), drank(:), dstore(:), dintent(:)
-        ! OPTIONAL dummies, and the slot each one's presence is passed in.
+        !> OPTIONAL dummies, and the slot each one's presence is passed in.
         logical, allocatable :: dopt(:)
         integer, allocatable :: dpres(:)
+        !> The result: TY_ code, rank, storage (slot or array number), and
+        !> the N_SHAPE of an explicit-shape array result (else 0).
         integer :: rty = 0, rrank = 0, rstore = 0, rshape = 0
-        ! Dummies as declared (a derived-type dummy is expanded above into one
-        ! dummy per leaf): names, types (0 or a derived type), ranks, intents,
-        ! and the first expanded dummy of each.
+        !> Dummies as declared (a derived-type dummy is expanded above into one
+        !> dummy per leaf): names, types (0 or a derived type), ranks, intents,
+        !> and the first expanded dummy of each.
         integer :: ono = 0
         type(name_t), allocatable :: oname(:)
         ! Dummies with the VALUE attribute, as declared: INTENT(IN) to callers
@@ -220,135 +268,148 @@ module sf_compiler
         ! Dummies with the CONTIGUOUS attribute.
         type(name_t), allocatable :: contig_names(:)
         integer, allocatable :: odt(:), orank(:), ointent(:), ofirst(:)
-        ! A dummy (as declared) that is an array of pointers to a derived type.
+        !> A dummy (as declared) that is an array of pointers to a derived type.
         logical, allocatable :: opointer(:)
-        ! A derived-type result: its type and the storage of its leaves.
+        !> A derived-type result: its type and the storage of its leaves.
         integer :: rdt = 0
         integer, allocatable :: rl_store(:)
-        ! Storage that callers use: arguments, presence flags and result. For a
-        ! recursive procedure it is separate from the storage of the body
-        ! (dstore, dpres, rstore, rl_store), which belongs to its frame.
+        !> Storage that callers use: arguments, presence flags and result. For a
+        !> recursive procedure it is separate from the storage of the body
+        !> (dstore, dpres, rstore, rl_store), which belongs to its frame.
         integer, allocatable :: xstore(:), xpres(:), xrl(:)
         integer :: xrstore = 0
+        !> RECURSIVE, as declared or because it is on a cycle of calls with
+        !> other procedures (found by Tarjan's algorithm): it has a frame.
         logical :: recursive = .false.
-        ! A POINTER array result (of intrinsic type): compiled as an
-        ! ALLOCATABLE one, whose storage p => f(...) takes over.
+        !> A POINTER array result (of intrinsic type): compiled as an
+        !> ALLOCATABLE one, whose storage p => f(...) takes over.
         logical :: rpointer = .false.
-        ! Declared from an interface body (in a module) for an external
-        ! procedure not declared yet: replaced by the procedure when it is
-        ! (fix_forward_interfaces); missing, when the program lacks it.
+        !> Declared from an interface body (in a module) for an external
+        !> procedure not declared yet: replaced by the procedure when it is
+        !> (fix_forward_interfaces); missing, when the program lacks it.
         logical :: fwd_iface = .false., missing = .false.
+        !> Its frame (`open_frame`): the slots and arrays saved and restored
+        !> around a recursive call; 0 when not recursive.
         integer :: frame = 0
-        ! Dummies that are ALLOCATABLE arrays, and deferred-length CHARACTER.
+        !> Dummies that are ALLOCATABLE arrays, and deferred-length CHARACTER.
         logical, allocatable :: dalloc(:), ddefer(:)
-        ! POINTER dummies (a scalar one is held as an array of one element).
+        !> POINTER dummies (a scalar one is held as an array of one element).
         logical, allocatable :: dpointer(:), dptr_scalar(:)
-        ! ALLOCATABLE scalar dummies of intrinsic type: arrays of one element.
+        !> ALLOCATABLE scalar dummies of intrinsic type: arrays of one element.
         logical, allocatable :: dalloc_scalar(:)
-        ! An assumed-rank dummy array, x(..): its storage takes the rank of
-        ! the actual argument (rank 0 for a scalar, passed in a temporary).
+        !> An assumed-rank dummy array, x(..): its storage takes the rank of
+        !> the actual argument (rank 0 for a scalar, passed in a temporary).
         logical, allocatable :: dassumed_rank(:)
-        ! Pointers to derived type dptr_dt: the dummy is the handle; dcls for
-        ! CLASS(t) dummies, which are handles as well.
+        !> Pointers to derived type dptr_dt: the dummy is the handle; dcls for
+        !> CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
         logical, allocatable :: dcls(:), dany(:)
-        ! A dummy procedure: the procedure giving its interface (0 for other
-        ! dummies), and whether it is a procedure pointer.
+        !> A dummy procedure: the procedure giving its interface (0 for other
+        !> dummies), and whether it is a procedure pointer.
         integer, allocatable :: dproc(:)
         logical, allocatable :: dprocptr(:)
-        ! The result type of a dummy procedure with an implicit interface
-        ! (TY_NONE for a subroutine, or not known).
+        !> The result type of a dummy procedure with an implicit interface
+        !> (TY_NONE for a subroutine, or not known).
         integer, allocatable :: dprocty(:)
-        ! The placeholder interface of dummy procedures with implicit
-        ! interfaces; or one made from a call through such a dummy.
+        !> The placeholder interface of dummy procedures with implicit
+        !> interfaces; or one made from a call through such a dummy.
         logical :: implicit_iface = .false., made_iface = .false.
-        ! Dummies as declared that are CLASS(t).
+        !> Dummies as declared that are CLASS(t).
         logical, allocatable :: oclass(:)
-        ! Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
+        !> Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
         integer, allocatable :: dshape(:)
-        ! An abstract interface (no body).
+        !> An abstract interface (no body).
         logical :: abstract_iface = .false.
-        ! The scope of the body, and for an internal procedure its host (0 for
-        ! the main program).
+        !> The scope of the body, and for an internal procedure its host (0 for
+        !> the main program).
         integer :: body_scope = 0, host = -1
-        ! A CHARACTER result: deferred length, or a length expression
-        ! evaluated on entry (0 when the length is constant).
+        !> A CHARACTER result: deferred length, or a length expression
+        !> evaluated on entry (0 when the length is constant).
         logical :: rcdeferred = .false.
         integer :: rlen_node = 0
+        !> An ALLOCATABLE (or POINTER) result.
         logical :: ralloc = .false.
-        ! An ALLOCATABLE scalar result of intrinsic type: inside the function an
-        ! array of one element (ralloc_arr), whose element is returned.
+        !> An ALLOCATABLE scalar result of intrinsic type: inside the function an
+        !> array of one element (ralloc_arr), whose element is returned.
         logical :: ralloc_scalar = .false.
         integer :: ralloc_arr = 0
+        !> The address of its first instruction (0 until compiled).
         integer :: entry = 0
-        ! Calls emitted before the entry was known, to patch.
+        !> Calls emitted before the entry was known, to patch.
         integer, allocatable :: pending(:)
         integer :: npending = 0
     end type proc_t
 
-    ! A leaf of a derived type: an intrinsic-type component, with nested
-    ! types expanded; its dimensions are its own followed by those of the
-    ! enclosing components.
+    !> A leaf of a derived type: an intrinsic-type component, with nested
+    !> types expanded; its dimensions are its own followed by those of the
+    !> enclosing components.
     type :: leaf_t
         character(:), allocatable :: path
         integer :: ty = 0, clen = -1, rank = 0
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
-        ! A constant slot with the default value, or 0; for an array
-        ! component given an array default, a static array of its values
-        ! (init_arr), copied into each object's elements in turn.
+        !> A constant slot with the default value, or 0; for an array
+        !> component given an array default, a static array of its values
+        !> (init_arr), copied into each object's elements in turn.
         integer :: init_slot = 0, init_arr = 0
-        ! An ALLOCATABLE array component, or a deferred-length CHARACTER one.
+        !> An ALLOCATABLE array component, or a deferred-length CHARACTER one.
         logical :: alloc = .false., deferred = .false.
-        ! Ragged: an ALLOCATABLE array component of the elements of an array
-        ! component; its first box_rank dimensions are those of each element's
-        ! array, the others those of the array component (ALLOCATABLE when
-        ! alloc is).
+        !> `Ragged`: an ALLOCATABLE array component of the elements of an array
+        !> component; its first box_rank dimensions are those of each element's
+        !> array, the others those of the array component (ALLOCATABLE when
+        !> alloc is).
         logical :: ragged = .false.
         integer :: box_rank = 0
-        ! A POINTER component (a scalar one has rank 1, of one element).
+        !> A POINTER component (a scalar one has rank 1, of one element).
         logical :: pointer = .false., ptr_scalar = .false.
-        ! An ALLOCATABLE scalar component of intrinsic type: an ALLOCATABLE
-        ! array of one element (rank 1), like an ALLOCATABLE scalar variable.
+        !> An ALLOCATABLE scalar component of intrinsic type: an ALLOCATABLE
+        !> array of one element (rank 1), like an ALLOCATABLE scalar variable.
         logical :: alloc_scalar = .false.
-        ! A pointer to derived type ptr_dt (the leaf is its handle), CLASS or not;
-        ! owned for an ALLOCATABLE component, which assignment copies deeply.
+        !> A pointer to derived type ptr_dt (the leaf is its handle), CLASS or not;
+        !> owned for an ALLOCATABLE component, which assignment copies deeply.
         integer :: ptr_dt = 0
         logical :: is_class = .false., owned = .false., is_any = .false.
-        ! A procedure pointer component: its entry in the table of their
-        ! interfaces, and whether the object is not passed (NOPASS).
+        !> A procedure pointer component: its entry in the table of their
+        !> interfaces, and whether the object is not passed (NOPASS).
         integer :: pproc = 0
         logical :: nopass = .false.
     end type leaf_t
 
+    !> A component of a derived type, as declared.
     type :: comp_t
+        !> Its name, TY_ code, derived type (for TY_DT), rank, and its leaves
+        !> in the type's leaves: nleaf of them, from leaf0.
         character(:), allocatable :: name
         integer :: ty = 0, dt = 0, rank = 0, leaf0 = 0, nleaf = 0
-        ! PRIVATE: usable only in the module that defines the type.
+        !> `PRIVATE`: usable only in the module that defines the type.
         logical :: private = .false.
-        ! An ALLOCATABLE array of a derived type: each of its leaves is an
-        ! ALLOCATABLE array, and an object has a symbol for it (path%name).
+        !> An ALLOCATABLE array of a derived type: each of its leaves is an
+        !> ALLOCATABLE array, and an object has a symbol for it (path%name).
         logical :: alloc = .false.
-        ! A pointer to derived type ptr_dt (its one leaf is the handle).
+        !> A pointer to derived type ptr_dt (its one leaf is the handle).
         integer :: ptr_dt = 0
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
     end type comp_t
 
-    ! A type-bound procedure: the binding, the procedure's name (looked up in
-    ! the scope of the type's definition), the PASS argument ('' for the first).
+    !> A type-bound procedure: the binding, the procedure's name (looked up in
+    !> the scope of the type's definition), the PASS argument ('' for the first).
     type :: binding_t
         character(:), allocatable :: name, proc, pass_arg
         logical :: nopass = .false.
-        ! Inherited from the parent type (until overridden), DEFERRED; scope
-        ! is that of the type whose definition gave the procedure.
+        !> Inherited from the parent type (until overridden), DEFERRED; scope
+        !> is that of the type whose definition gave the procedure.
         logical :: inherited = .false., deferred = .false.
         integer :: scope = 0
     end type binding_t
 
+    !> A GENERIC type-bound binding: the generic name (or operator) and the
+    !> names of its specific bindings.
     type :: tgen_t
         character(:), allocatable :: name
         type(name_t), allocatable :: names(:)
     end type tgen_t
 
+    !> A derived type: its components as declared, its leaves (see leaf_t),
+    !> its type-bound procedures, and how its objects are stored.
     type :: dtype_t
         character(:), allocatable :: name
         type(comp_t), allocatable :: comps(:)
@@ -359,15 +420,15 @@ module sf_compiler
         ! GENERIC bindings: a generic name (or operator) and its bindings.
         type(tgen_t), allocatable :: tgens(:)
         integer :: ntgen = 0
-        ! Objects allocated through pointers: a hidden array of this type
-        ! (symbol heap, in scope) with heap_count objects (an INTEGER slot).
+        !> Objects allocated through pointers: a hidden array of this type
+        !> (symbol heap, in scope) with heap_count objects (an INTEGER slot).
         integer :: heap = 0, heap_count = 0
-        ! Type extension: the parent type (its component is comps(1)), the
-        ! root of the hierarchy, and ABSTRACT.
+        !> Type extension: the parent type (its component is comps(1)), the
+        !> root of the hierarchy, and ABSTRACT.
         integer :: parent = 0, root = 0
         logical :: abstract = .false.
-        ! The root's heap: every leaf array of the hierarchy (which all grow
-        ! together) and the dynamic type of each object.
+        !> The root's heap: every leaf array of the hierarchy (which all grow
+        !> together) and the dynamic type of each object.
         integer, allocatable :: cols(:)
         integer :: ncols = 0, tid_arr = 0
         ! FINAL subroutines (not inherited), the node naming them (for
@@ -375,28 +436,32 @@ module sf_compiler
         ! 1 being found, 2 yes, 3 no).
         type(name_t), allocatable :: finals(:)
         integer :: fin_node = 0, fin_state = 0
-        ! Finalization of an object nested in one of the same type (a
-        ! recursive type) is compiled once, out of line: its entry, the slot
-        ! of the handle passed to it, and how deep it is being expanded inline.
+        !> Finalization of an object nested in one of the same type (a
+        !> recursive type) is compiled once, out of line: its entry, the slot
+        !> of the handle passed to it, and how deep it is being expanded inline.
         integer :: fin_entry = 0, fin_g = 0, fin_busy = 0
         ! An instance of a parameterized derived type: its type parameters'
         ! names, values and types (for inquiries such as x%n).
         type(name_t), allocatable :: tpnames(:)
         integer(i8), allocatable :: tpvals(:)
         integer, allocatable :: tptys(:)
-        ! Which parameters are assumed (*): an instance for dummy arguments,
-        ! whose array components take their shapes, and CHARACTER ones
-        ! their lengths, from the actual argument; the TYPE definition of a
-        ! parameterized type's instances (to match a dummy's instance).
+        !> Which parameters are assumed (*): an instance for dummy arguments,
+        !> whose array components take their shapes, and CHARACTER ones
+        !> their lengths, from the actual argument; the TYPE definition of a
+        !> parameterized type's instances (to match a dummy's instance).
         logical, allocatable :: tpassumed(:)
         integer :: pdt_def = 0
     end type dtype_t
 
-    ! A designator of derived type or of a leaf: the hidden variable's path,
-    ! and per level (variable, component, component, ...) the node with its
-    ! subscripts (0 for none) and its rank.
+    !> A designator of derived type or of a leaf: the hidden variable's path,
+    !> and per level (variable, component, component, ...) the node with its
+    !> subscripts (0 for none) and its rank.
     type :: sref_t
         character(:), allocatable :: path
+        !> The derived type designated, dt (0 for a leaf); nlev, the levels;
+        !> base, the variable's symbol; leaf_ty, the last component's TY_ code;
+        !> substring, for a CHARACTER component written p%name(i:j), the range
+        !> node (and that level has no subscripts).
         integer :: dt = 0, nlev = 0, base = 0, leaf_ty = 0, substring = 0
         integer :: lev_node(16) = 0, lev_rank(16) = 0
     end type sref_t
@@ -406,15 +471,18 @@ module sf_compiler
         integer :: scope = 0
     end type module_t
 
-    ! Evaluated subscripts of an array reference. kind: 1 scalar (s1 = slot),
-    ! 2 triplet (s1, s2, s3 = lower, upper, stride slots or 0), 3 vector
-    ! subscript (s1 = array).
+    !> Evaluated subscripts of an array reference. kind: 1 scalar (s1 = slot),
+    !> 2 triplet (s1, s2, s3 = lower, upper, stride slots or 0), 3 vector
+    !> subscript (s1 = array).
     type :: subs_t
         integer :: nd = 0
         integer :: kind(MAX_RANK) = 0, s1(MAX_RANK) = 0, s2(MAX_RANK) = 0, s3(MAX_RANK) = 0
     end type subs_t
 
-    ! An element loop being generated.
+    !> An element loop being generated (`loop_open`, `loop_close`): the slots
+    !> of its index and count, the address of its OP_ALOOP_INIT and of the
+    !> body's first instruction, and the enclosing loop's cur_loop and
+    !> cur_idx, restored when it closes.
     type :: loop_t
         integer :: idx = 0, cnt = 0, init = 0, body = 0, saved_loop = 0, saved_idx = 0
     end type loop_t
@@ -422,69 +490,69 @@ module sf_compiler
     type :: scope_t
         integer :: parent = 0
         logical :: implicit_none = .false.
-        ! Whether the source says IMPLICIT NONE (rather than sfort's default).
+        !> Whether the source says IMPLICIT NONE (rather than sfort's default).
         logical :: none_stated = .false.
-        ! IMPLICIT NONE (EXTERNAL): an external procedure must be declared
-        ! (EXTERNAL, a type declaration or an interface) before it is called.
+        !> IMPLICIT NONE (EXTERNAL): an external procedure must be declared
+        !> (EXTERNAL, a type declaration or an interface) before it is called.
         logical :: external_none = .false.
-        ! IMPLICIT statements (F77): the type of names beginning with each
-        ! letter (0 for the default rule), and whether this scope gave it.
+        !> IMPLICIT statements (F77): the type of names beginning with each
+        !> letter (0 for the default rule), and whether this scope gave it.
         integer :: imp(26) = 0
         logical :: imp_own(26) = .false.
     end type scope_t
 
-    ! Enclosing DO constructs, for EXIT and CYCLE.
+    !> Enclosing DO constructs, for EXIT and CYCLE.
     type :: construct_t
         character(:), allocatable :: name
         integer :: exits(256) = 0, cycles(256) = 0
         integer :: nexit = 0, ncycle = 0
-        ! A DO loop, or a BLOCK or ASSOCIATE construct (left only by a named EXIT).
+        !> A DO loop, or a BLOCK or ASSOCIATE construct (left only by a named EXIT).
         logical :: loop = .true.
     end type construct_t
 
     type(sym_t), allocatable :: syms(:)
     integer :: nsyms = 0
 
-    ! Instances of parameterized derived types made so far: the TYPE
-    ! definition, the instance's name (with the parameter values) and type.
+    !> Instances of parameterized derived types made so far: the TYPE
+    !> definition, the instance's name (with the parameter values) and type.
     integer, allocatable :: pdt_inst_node(:), pdt_inst_dt(:)
     type(name_t), allocatable :: pdt_inst_key(:)
     integer :: npdt_inst = 0
-    ! While an instance is compiled (in a scope of its own, where its type
-    ! parameters are named constants): the scope its type is defined in, and
-    ! its LEN parameters, which each object carries as a hidden INTEGER
-    ! component "$name" (its value as the default, unless assumed).
+    !> While an instance is compiled (in a scope of its own, where its type
+    !> parameters are named constants): the scope its type is defined in, and
+    !> its LEN parameters, which each object carries as a hidden INTEGER
+    !> component "$name" (its value as the default, unless assumed).
     integer :: pdt_home = 0
     type(name_t), allocatable :: pdt_len_names(:)
     integer, allocatable :: pdt_len_tys(:)
     integer(i8), allocatable :: pdt_len_vals(:)
     logical, allocatable :: pdt_len_assumed(:)
-    ! Declarations of local variables whose LEN parameters are known only at
-    ! run time (their type is the instance with "*" for those): the
-    ! declaration, and an N_ARGLIST of the parameters' value expressions.
+    !> Declarations of local variables whose LEN parameters are known only at
+    !> run time (their type is the instance with "*" for those): the
+    !> declaration, and an N_ARGLIST of the parameters' value expressions.
     integer, allocatable :: pdt_rt_decl(:), pdt_rt_list(:)
     integer :: npdt_rt = 0
-    ! Resolving the declarations of a procedure's dummy arguments (before its
-    ! body, when cur_proc is not yet set).
+    !> Resolving the declarations of a procedure's dummy arguments (before its
+    !> body, when cur_proc is not yet set).
     logical :: pdt_in_signature = .false.
     type(scope_t), allocatable :: scopes(:)
     integer :: nscopes = 0, cur_scope = 0
     type(construct_t), allocatable :: cstack(:)
     integer :: depth = 0
     logical :: const_mode = .false.
-    ! The I/O statement being compiled is list-directed (format *), in which
-    ! values of an enumeration type cannot be items (F2023).
+    !> The I/O statement being compiled is list-directed (format *), in which
+    !> values of an enumeration type cannot be items (F2023).
     logical :: io_list_directed = .false.
-    ! Source position of the statement or expression being compiled.
+    !> Source position of the statement or expression being compiled.
     integer :: at_line = 0, at_col = 0
 
-    ! Element loop whose body is being generated (0 = none) and the slot of its
-    ! linear index. Nodes prepared for that loop have prep_loop(n) == cur_loop:
-    ! prep_kind 1 = scalar evaluated before the loop (prep_slot, prep_ty),
-    ! 2 = array leaf (prep_slot = array number).
+    !> Element loop whose body is being generated (0 = none) and the slot of its
+    !> linear index. Nodes prepared for that loop have prep_loop(n) == cur_loop:
+    !> prep_kind 1 = scalar evaluated before the loop (prep_slot, prep_ty),
+    !> 2 = array leaf (prep_slot = array number).
     integer :: cur_loop = 0, cur_idx = 0, nloops = 0
     integer, allocatable :: prep_loop(:), prep_kind(:), prep_slot(:), prep_ty(:)
-    ! Leaves of the loops being prepared, as a stack of array numbers.
+    !> Leaves of the loops being prepared, as a stack of array numbers.
     integer, allocatable :: leaves(:)
     integer :: nleaves = 0
 
@@ -492,24 +560,24 @@ module sf_compiler
     integer :: nprocs = 0
     type(module_t), allocatable :: mods(:)
     integer :: nmods = 0
-    ! Function being compiled (0 = the main program) and the scope of the
-    ! current program unit, which receives implicitly typed variables.
+    !> Function being compiled (0 = the main program) and the scope of the
+    !> current program unit, which receives implicitly typed variables.
     integer :: cur_proc = 0, unit_scope = 0
-    ! The scope of the external procedures, the parent of every program unit's.
+    !> The scope of the external procedures, the parent of every program unit's.
     integer :: ext_scope = 0
 
-    ! Statement labels of the program unit being compiled, and GO TOs waiting
-    ! for them. path is the nesting of blocks (gen_block calls) where the
-    ! label or branch is: a branch may go only to its own block or an
-    ! enclosing one.
+    !> Statement labels of the program unit being compiled, and GO TOs waiting
+    !> for them. path is the nesting of blocks (gen_block calls) where the
+    !> label or branch is: a branch may go only to its own block or an
+    !> enclosing one.
     type :: label_t
         integer :: num = 0, pc = 0, depth = 0, line = 0, col = 0
         integer, allocatable :: path(:)
     end type label_t
     type(label_t), allocatable :: labels(:), branches(:)
 
-    ! Generic interfaces: the specific procedures, by name until resolved in
-    ! the generic's scope, then by procedure number.
+    !> Generic interfaces: the specific procedures, by name until resolved in
+    !> the generic's scope, then by procedure number.
     type :: generic_t
         character(:), allocatable :: name
         integer :: scope = 0, nspec = 0, line = 0, col = 0
@@ -519,56 +587,56 @@ module sf_compiler
     end type generic_t
     type(generic_t), allocatable :: generics(:)
     integer :: ngenerics = 0
-    ! GENERIC type-bound bindings anywhere (for operators and assignment).
+    !> GENERIC type-bound bindings anywhere (for operators and assignment).
     integer :: ntgens_total = 0
 
-    ! Calls through dispatch tables: the declared type, the binding, the
-    ! procedure of the declared type (whose arguments the call sets) and the
-    ! index of the passed-object argument.
+    !> Calls through dispatch tables: the declared type, the binding, the
+    !> procedure of the declared type (whose arguments the call sets) and the
+    !> index of the passed-object argument.
     type :: dispatch_t
         integer :: table = 0, dt = 0, base = 0, pass = 0
         character(:), allocatable :: binding
     end type dispatch_t
     type(dispatch_t), allocatable :: dispatches(:)
     integer :: ndispatch = 0
-    ! Stubs that call an overriding procedure for its base: base, override, pc.
+    !> Stubs that call an overriding procedure for its base: base, override, pc.
     integer, allocatable :: stubs(:, :)
     integer :: nstubs = 0
-    ! Structures copied into the heap for a CLASS dummy, to copy back after
-    ! the call: the handle's symbol, the actual argument, its type, and
-    ! whether to copy back.
+    !> Structures copied into the heap for a CLASS dummy, to copy back after
+    !> the call: the handle's symbol, the actual argument, its type, and
+    !> whether to copy back.
     type :: copyback_t
         integer :: hsym = 0, actual = 0, dt = 0
         logical :: back = .false.
-        ! For a CLASS(*) dummy: hsym holds the value, row the object.
+        !> For a CLASS(*) dummy: hsym holds the value, row the object.
         logical :: any = .false.
         integer :: row = 0
-        ! For a CLASS array dummy: hsym is the array of handles.
+        !> For a CLASS array dummy: hsym is the array of handles.
         logical :: arr = .false.
     end type copyback_t
     type(copyback_t) :: copybacks(256)
     integer :: ncopyback = 0
 
-    ! The types that hold intrinsic values in CLASS(*), by TY_ code.
+    !> The types that hold intrinsic values in CLASS(*), by TY_ code.
     integer :: wrapper(0:TY_L8) = 0
-    ! REPL: the statements of the main program before this line are compiled
-    ! but jumped over (they ran in earlier steps); 0 for none. The scope of
-    ! the main program.
+    !> `REPL`: the statements of the main program before this line are compiled
+    !> but jumped over (they ran in earlier steps); 0 for none. The scope of
+    !> the main program.
     integer :: repl_skip_line = 0, main_scope = 0
-    ! (The node of the main program being compiled.)
+    !> (The node of the main program being compiled.)
     integer :: main_node = 0
-    ! (The root of the program's tree: its units.)
+    !> (The root of the program's tree: its units.)
     integer :: root_node = 0
 
-    ! Native modules (see sf_native): the name of each, the source text of
-    ! its library around the wrappers (the modules before it and its own text;
-    ! its END MODULE line), and the wrappers written so far. native_cur is the
-    ! library of the module whose procedures are being compiled, or 0.
+    !> Native modules (see sf_native): the name of each, the source text of
+    !> its library around the wrappers (the modules before it and its own text;
+    !> its END MODULE line), and the wrappers written so far. native_cur is the
+    !> library of the module whose procedures are being compiled, or 0.
     type :: native_mod_t
         character(:), allocatable :: name, head, tail, wrappers
-        ! A module of a gfortran module file: the name of the module in the
-        ! library's source (which uses the real one), the options for
-        ! building it, and by procedure the name its wrapper calls.
+        !> A module of a gfortran module file: the name of the module in the
+        !> library's source (which uses the real one), the options for
+        !> building it, and by procedure the name its wrapper calls.
         character(:), allocatable :: libmod, flags
         type(name_t), allocatable :: specs(:), calls(:)
         ! (Its wrappers, one by procedure (wpid), of which the library gets
@@ -580,14 +648,14 @@ module sf_compiler
     type(native_mod_t), allocatable :: native_mods(:)
     integer :: native_cur = 0
 
-    ! While set, an assignment to a CLASS(*) entity stores the value itself.
+    !> While set, an assignment to a CLASS(*) entity stores the value itself.
     logical :: raw_any = .false.
-    ! Calls through procedure dummies and pointers: the interface of each
-    ! table, and the procedures that may be called through them.
+    !> Calls through procedure dummies and pointers: the interface of each
+    !> table, and the procedures that may be called through them.
     integer :: nptab = 0, nptarget = 0
     integer, allocatable :: ptab_iface(:), ptargets(:)
-    ! The placeholder interface of dummy procedures with implicit interfaces,
-    ! and the interfaces made from calls through them (by signature).
+    !> The placeholder interface of dummy procedures with implicit interfaces,
+    !> and the interfaces made from calls through them (by signature).
     integer :: implicit_pid = 0
     type(name_t), allocatable :: made_keys(:)
     integer, allocatable :: made_pids(:)
@@ -595,32 +663,32 @@ module sf_compiler
     type(name_t), allocatable :: ppc_names(:)
     integer, allocatable :: ppc_scopes(:), ppc_pids(:)
 
-    ! Set for one assignment into an object (not a new allocation).
+    !> Set for one assignment into an object (not a new allocation).
     logical :: into_object = .false.
 
-    ! Finalization: whether any type has FINAL subroutines; the local
-    ! variables to finalize on leaving (names, in order of declaration); the
-    ! function results to finalize after the statement; nesting of BLOCKs;
-    ! the user's assignment statement being compiled (its target is
-    ! finalized first).
+    !> `Finalization`: whether any type has FINAL subroutines; the local
+    !> variables to finalize on leaving (names, in order of declaration); the
+    !> function results to finalize after the statement; nesting of BLOCKs;
+    !> the user's assignment statement being compiled (its target is
+    !> finalized first).
     integer :: nfinals_total = 0, nfinloc = 0, npend_fin = 0, fin_blocks = 0, fin_depth = 0
     type(name_t), allocatable :: finloc(:), pend_fin(:)
     integer, allocatable :: pend_fin_dt(:)
-    ! Explicit-shape dummy arrays of derived type, which are passed as
-    ! assumed-shape ones: the procedure, the declared shape (node) and the
-    ! dummy's name, whose extents are checked on entry.
+    !> Explicit-shape dummy arrays of derived type, which are passed as
+    !> assumed-shape ones: the procedure, the declared shape (node) and the
+    !> dummy's name, whose extents are checked on entry.
     integer :: ndt_shape = 0
-    ! Array constructors (nodes) with implied DOs over ALLOCATABLE components
-    ! of elements of arrays of structures, to be built before their statements.
-    ! The COMMON statements of the unit being compiled, applied at the end of
-    ! its specification part; the storage of each COMMON object (by block
-    ! and position): a slot, and its type.
+    !> Array constructors (nodes) with implied DOs over ALLOCATABLE components
+    !> of elements of arrays of structures, to be built before their statements.
+    !> The COMMON statements of the unit being compiled, applied at the end of
+    !> its specification part; the storage of each COMMON object (by block
+    !> and position): a slot, and its type.
     integer :: npend_common = 0
     integer, allocatable :: pend_commons(:)
-    ! Pointers initialized with a target (p => t, F2008): their entity
-    ! nodes and scopes. Those of modules are associated at the start of the
-    ! main program; the others at the end of their unit's specification part
-    ! (in a procedure, on its first call: they are SAVEd). pinit_done: done.
+    !> Pointers initialized with a target (p => t, F2008): their entity
+    !> nodes and scopes. Those of modules are associated at the start of the
+    !> main program; the others at the end of their unit's specification part
+    !> (in a procedure, on its first call: they are SAVEd). pinit_done: done.
     integer, allocatable :: pinit_e(:), pinit_sc(:)
     logical, allocatable :: pinit_mod(:), pinit_done(:)
     integer :: npinit = 0
@@ -633,87 +701,87 @@ module sf_compiler
     type(name_t), allocatable :: dt_shape_name(:)
     logical :: user_assign = .false., assign_user = .false.
 
-    ! While set, scalar pointers are not rewritten to their element (in
-    ! pointer assignment, NULLIFY, ASSOCIATED, ALLOCATE and DEALLOCATE).
+    !> While set, scalar pointers are not rewritten to their element (in
+    !> pointer assignment, NULLIFY, ASSOCIATED, ALLOCATE and DEALLOCATE).
     logical :: keep_pointers = .false.
-    ! Windows on boxes: whether the statement is being canonicalized (its
-    ! windows are bound when it is compiled); the windows bound so far by the
-    ! statements being compiled (and the slot of each one's element); a raw
-    ! leaf_node, without windows.
-    ! Set while the leaves of an array of pointers to a derived type are
-    ! associated: the target's TARGET attribute was checked on the structure.
+    !> Windows on boxes: whether the statement is being canonicalized (its
+    !> windows are bound when it is compiled); the windows bound so far by the
+    !> statements being compiled (and the slot of each one's element); a raw
+    !> leaf_node, without windows.
+    !> Set while the leaves of an array of pointers to a derived type are
+    !> associated: the target's TARGET attribute was checked on the structure.
     logical :: leaf_ptr_assign = .false.
     logical :: canonicalizing = .false., raw_leaf = .false.
     integer, allocatable :: bound_win(:), bound_idx(:)
     integer :: nbound = 0, nwindows = 0
-    ! The scope an interface body declared ahead of its external procedure
-    ! sits in (a module's), whose names (an abstract interface, a kind) its
-    ! declarations refer to; 0 otherwise (see forward_external).
+    !> The scope an interface body declared ahead of its external procedure
+    !> sits in (a module's), whose names (an abstract interface, a kind) its
+    !> declarations refer to; 0 otherwise (see forward_external).
     integer :: iface_host = 0
     integer :: nlabels = 0, nbranches = 0
     integer :: blk_stack(512), blk_depth = 0, blk_count = 0
-    ! Calls between functions: caller, callee and the source position.
+    !> Calls between functions: caller, callee and the source position.
     integer, allocatable :: edges(:, :)
     integer :: nedges = 0
     integer :: env_scope = 0, ieee_scope = 0, cbind_scope = 0
 
-    ! Statement functions (F77), f(x, y) = expr: the scope, the definition
-    ! (an N_ASSIGN: a = f(dummies), b = expr), and the types of the result
-    ! and of each dummy. A reference is expanded into the expression.
+    !> Statement functions (F77), f(x, y) = expr: the scope, the definition
+    !> (an N_ASSIGN: a = f(dummies), b = expr), and the types of the result
+    !> and of each dummy. A reference is expanded into the expression.
     type :: stmt_fn_t
         character(:), allocatable :: name
         integer :: scope = 0, def = 0, ty = 0
         integer, allocatable :: dty(:)
     end type stmt_fn_t
     type(stmt_fn_t), allocatable :: stmt_fns(:)
-    ! (While the expression of statement function k is expanded, only those
-    ! defined before it are: stmt_fn_limit = k - 1.)
+    !> (While the expression of statement function k is expanded, only those
+    !> defined before it are: stmt_fn_limit = k - 1.)
     integer :: nstmt_fns = 0, stmt_fn_limit = huge(1)
-    ! The procedures and types of ISO_C_BINDING (syms%ieee = -k): C_SIZEOF,
-    ! which sfort has, then those of C pointers, which it has not yet.
+    !> The procedures and types of ISO_C_BINDING (syms%ieee = -k): C_SIZEOF,
+    !> which sfort has, then those of C pointers, which it has not yet.
     character(len=*), parameter :: CBIND_NAMES(*) = [character(len=16) :: 'c_sizeof', 'c_loc', 'c_f_pointer', &
         'c_associated', 'c_funloc', 'c_f_procpointer', 'c_f_strpointer', 'c_ptr', 'c_funptr', 'c_null_ptr', &
         'c_null_funptr']
-    ! DO CONCURRENT constructs being compiled (their statements cannot call impure procedures).
+    !> DO CONCURRENT constructs being compiled (their statements cannot call impure procedures).
     integer :: concurrent_depth = 0
-    ! Compiling the specification part of a module.
+    !> Compiling the specification part of a module.
     logical :: in_module = .false.
-    ! The entity being declared has static storage: in a module or the main
-    ! program, or a SAVE local of a procedure (kept from call to call).
+    !> The entity being declared has static storage: in a module or the main
+    !> program, or a SAVE local of a procedure (kept from call to call).
     logical :: static_decl = .false.
     type(dtype_t), allocatable :: dtypes(:)
     integer :: ndtypes = 0
-    ! Coshapes of coarrays declared but whose symbols are not made yet
-    ! (scope, name, coshape node), taken by add_symbol.
+    !> Coshapes of coarrays declared but whose symbols are not made yet
+    !> (scope, name, coshape node), taken by add_symbol.
     integer, allocatable :: pend_co_scope(:), pend_co_shape(:)
     type(name_t), allocatable :: pend_co_name(:)
     integer :: npend_co = 0
 
-    ! Enumeration types: name and number of enumerators.
+    !> Enumeration types: name and number of enumerators.
     type :: enum_t
         character(:), allocatable :: name
         integer :: n = 0
-        ! IEEE_CLASS_TYPE and IEEE_ROUND_TYPE: values that can only be
-        ! assigned and compared with == and /=.
+        !> IEEE_CLASS_TYPE and IEEE_ROUND_TYPE: values that can only be
+        !> assigned and compared with == and /=.
         logical :: opaque = .false.
     end type enum_t
     type(enum_t), allocatable :: enums(:)
     integer :: nenums = 0
-    ! Hidden variables (structure temporaries, constants) and the last
-    ! structure function result fetched.
+    !> Hidden variables (structure temporaries, constants) and the last
+    !> structure function result fetched.
     integer :: nhidden = 0
     character(:), allocatable :: last_hidden
-    ! Length of the CHARACTER entities of the declaration being processed:
-    ! a constant (>= 0), or -1 (deferred, assumed or computed on entry).
+    !> Length of the CHARACTER entities of the declaration being processed:
+    !> a constant (>= 0), or -1 (deferred, assumed or computed on entry).
     integer :: decl_clen = 1
     integer :: decl_len_node = 0
     logical :: len_is_star = .false., len_is_colon = .false.
-    ! Whether the components being added are PRIVATE.
+    !> Whether the components being added are PRIVATE.
     logical :: comp_private = .false.
 
-    ! The standard's intrinsic procedures (and the specific names of older
-    ! code), so that one sfort lacks is reported as not supported yet rather
-    ! than as unknown. Those sfort has never reach that message.
+    !> The standard's intrinsic procedures (and the specific names of older
+    !> code), so that one sfort lacks is reported as not supported yet rather
+    !> than as unknown. Those sfort has never reach that message.
     character(*), parameter :: STANDARD_FUNCTIONS = ' abs achar acos acosd acosh acospi adjustl adjustr aimag' // &
         ' aint all allocated anint any asin asind asinh asinpi associated atan atan2 atan2d atan2pi atand atanh' // &
         ' atanpi bessel_j0 bessel_j1 bessel_jn bessel_y0 bessel_y1 bessel_yn bge bgt bit_size ble blt btest' // &
@@ -736,7 +804,7 @@ module sf_compiler
         ' random_number random_seed system_clock co_broadcast co_max co_min co_reduce co_sum event_query '
 
 
-    ! The procedures, defined in the submodules sf_compiler_*.
+    !> The procedures, defined in the submodules sf_compiler_*.
     interface
         module subroutine compile_program(root)
             integer, value :: root

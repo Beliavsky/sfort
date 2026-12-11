@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Kinds, diagnostics and process exit shared by every sfort component.
+!> Kinds, diagnostics and process exit shared by every sfort component.
 module sf_base
     use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64, output_unit, error_unit
     use, intrinsic :: iso_c_binding, only: c_int
@@ -7,7 +7,7 @@ module sf_base
     private
     public :: add_fixed_range, fixed_line, SFORT_VERSION
 
-    ! sfort's version (--version, and COMPILER_VERSION of ISO_FORTRAN_ENV).
+    !> sfort's version (--version, and COMPILER_VERSION of ISO_FORTRAN_ENV).
     character(*), parameter :: SFORT_VERSION = '0.1.0'
     public :: i4, i8, sp, dp, lower, int_str, object_of, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
@@ -17,19 +17,19 @@ module sf_base
 
     character(:), allocatable :: source_name
 
-    ! A program of several source files is compiled as one text: the name of
-    ! each file and the line of that text where it starts.
-    ! A run of lines of the program text from one file: its first line in the
-    ! text is line local of the file. A file has several runs when it
-    ! INCLUDEs others, or is resumed after them.
+    !> A program of several source files is compiled as one text: the name of
+    !> each file and the line of that text where it starts.
+    !> A run of lines of the program text from one file: its first line in the
+    !> text is line local of the file. A file has several runs when it
+    !> INCLUDEs others, or is resumed after them.
     type :: source_file_t
         character(:), allocatable :: name
         integer :: first = 1, local = 1
     end type source_file_t
     type(source_file_t), allocatable :: source_files(:)
 
-    ! Called (once) when the process ends normally, as by STOP; not after an
-    ! error, which sets failing. The REPL saves its state here.
+    !> Called (once) when the process ends normally, as by STOP; not after an
+    !> error, which sets failing. The REPL saves its state here.
     abstract interface
         subroutine hook_proc()
         end subroutine hook_proc
@@ -44,8 +44,8 @@ module sf_base
         end subroutine c_exit
     end interface
 
-    ! The lines of the source that came from files in fixed form, whose
-    ! program units have implicit typing by default (old code relies on it).
+    !> The lines of the source that came from files in fixed form, whose
+    !> program units have implicit typing by default (old code relies on it).
     integer, allocatable :: fixed_first(:), fixed_last(:)
 
 contains
@@ -89,7 +89,7 @@ contains
         call move_alloc(tmp, source_files)
     end subroutine add_source_file
 
-    ! The object of a component name such as "x%a%b": "x".
+    !> The object of a component name such as "x%a%b": "x".
     pure function object_of(name) result(r)
         character(*), intent(in) :: name
         character(:), allocatable :: r
@@ -115,8 +115,8 @@ contains
         s = trim(buf)
     end function int_str
 
-    ! Leave the process with an exit status, flushing Fortran output first.
-    ! C exit() avoids the STOP message that a nonzero Fortran STOP code prints.
+    !> Leave the process with an exit status, flushing Fortran output first.
+    !> C exit() avoids the STOP message that a nonzero Fortran STOP code prints.
     subroutine quit(code)
         integer, intent(in) :: code
         procedure(hook_proc), pointer :: h
@@ -130,8 +130,8 @@ contains
         call c_exit(int(code, c_int))
     end subroutine quit
 
-    ! Report "file:line:col: error: message" on standard error and exit.
-    ! A warning at line, col of the source (as die writes an error).
+    !> Report "file:line:col: error: message" on standard error and exit.
+    !> A warning at line, col of the source (as die writes an error).
     subroutine warn(line, col, msg)
         integer, intent(in) :: line, col
         character(*), intent(in) :: msg
@@ -143,7 +143,7 @@ contains
             int_str(int(col, i8))//': warning: '//msg
     end subroutine warn
 
-    ! The file holding line of the source, and the line in that file.
+    !> The file holding line of the source, and the line in that file.
     subroutine place(line, where, at)
         integer, intent(in) :: line
         character(:), allocatable, intent(out) :: where

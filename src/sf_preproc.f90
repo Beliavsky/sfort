@@ -1,12 +1,12 @@
 ! SPDX-License-Identifier: MIT
-! The C preprocessor, as gfortran runs it (cpp in traditional mode) for .F90
-! files and with -cpp: #define and #undef (object-like and function-like
-! macros), #if, #ifdef, #ifndef, #elif, #elifdef, #elifndef, #else and
-! #endif, #include, #error and #warning. The driver gives it one line at a
-! time; a directive, and a line that is not compiled, become blank lines, so
-! that line numbers stay those of the file. Macros are replaced outside
-! strings (in comments too, as cpp does; a quote in a comment starts a
-! string that runs to the end of the line).
+!> The C preprocessor, as gfortran runs it (cpp in traditional mode) for .F90
+!> files and with -cpp: #define and #undef (object-like and function-like
+!> macros), #if, #ifdef, #ifndef, #elif, #elifdef, #elifndef, #else and
+!> #endif, #include, #error and #warning. The driver gives it one line at a
+!> time; a directive, and a line that is not compiled, become blank lines, so
+!> that line numbers stay those of the file. Macros are replaced outside
+!> strings (in comments too, as cpp does; a quote in a comment starts a
+!> string that runs to the end of the line).
 module sf_preproc
     use sf_base
     implicit none
@@ -15,8 +15,8 @@ module sf_preproc
 
     type :: macro_t
         character(:), allocatable :: name, body
-        ! The parameters (np of them; -1 for an object-like macro), and
-        ! whether the last is ... (__VA_ARGS__).
+        !> The parameters (np of them; -1 for an object-like macro), and
+        !> whether the last is ... (__VA_ARGS__).
         integer :: np = -1
         type(string_t), allocatable :: params(:)
         logical :: variadic = .false.
@@ -29,26 +29,26 @@ module sf_preproc
     type(macro_t), allocatable :: macros(:)
     integer :: nmacros = 0
 
-    ! The open conditionals: state 1 compiling this branch, 0 looking for
-    ! the branch to compile, 2 a branch was compiled (or the enclosing one
-    ! is skipped); whether #else was seen; where each began, and its kind.
+    !> The open conditionals: state 1 compiling this branch, 0 looking for
+    !> the branch to compile, 2 a branch was compiled (or the enclosing one
+    !> is skipped); whether #else was seen; where each began, and its kind.
     integer, parameter :: MAX_DEPTH = 256
     integer :: depth = 0
     integer :: cond_state(MAX_DEPTH), cond_line(MAX_DEPTH), cond_col(MAX_DEPTH)
     logical :: cond_else(MAX_DEPTH)
     character(8) :: cond_kind(MAX_DEPTH)
 
-    ! A directive continued with a backslash: the text so far.
+    !> A directive continued with a backslash: the text so far.
     character(:), allocatable :: pending
 
-    ! For __LINE__ and __FILE__, and error messages.
+    !> For __LINE__ and __FILE__, and error messages.
     integer :: cur_line = 0, cur_local = 0
     character(:), allocatable :: cur_file
 
 contains
 
-    ! Forget the macros (each file given to sfort starts afresh, as gfortran
-    ! compiles each file by itself) and define the predefined ones.
+    !> Forget the macros (each file given to sfort starts afresh, as gfortran
+    !> compiles each file by itself) and define the predefined ones.
     subroutine cpp_reset()
         nmacros = 0
         depth = 0
@@ -59,7 +59,7 @@ contains
         call cpp_define('__SFORT__')
     end subroutine cpp_reset
 
-    ! -D: "NAME" (defined as 1), "NAME=VALUE" or "NAME(a,b)=BODY".
+    !> `-D`: "NAME" (defined as 1), "NAME=VALUE" or "NAME(a,b)=BODY".
     subroutine cpp_define(spec)
         character(*), intent(in) :: spec
         integer :: k
@@ -80,8 +80,8 @@ contains
         nmacros = nmacros - 1
     end subroutine cpp_undef
 
-    ! Where the conditionals of a file start: cpp_end_file checks that all
-    ! that the file opened are closed.
+    !> Where the conditionals of a file start: cpp_end_file checks that all
+    !> that the file opened are closed.
     integer function cpp_begin_file() result(d)
         d = depth
     end function cpp_begin_file
@@ -93,9 +93,9 @@ contains
                                 EXIT_SOURCE_ERROR)
     end subroutine cpp_end_file
 
-    ! Line s, line local of file fname (line of the whole source, for
-    ! errors): out is what is compiled; inc the file a #include names ('' for
-    ! none), which the driver reads in its place.
+    !> Line s, line local of file fname (line of the whole source, for
+    !> errors): out is what is compiled; inc the file a #include names ('' for
+    !> none), which the driver reads in its place.
     subroutine cpp_line(s, line, local, fname, out, inc)
         character(*), intent(in) :: s, fname
         integer, intent(in) :: line, local
@@ -134,7 +134,7 @@ contains
         if (depth > 0) skipping = cond_state(depth) /= 1
     end function skipping
 
-    ! The directive in t, whose name starts at or after column p.
+    !> The directive in t, whose name starts at or after column p.
     subroutine directive(t, p, inc)
         character(*), intent(in) :: t
         integer, intent(in) :: p
@@ -217,7 +217,7 @@ contains
         end select
     end subroutine directive
 
-    ! The condition of #if (kind 'if'), #ifdef ('ifdef') or #ifndef.
+    !> The condition of #if (kind 'if'), #ifdef ('ifdef') or #ifndef.
     logical function test(kind, rest, col) result(yes)
         character(*), intent(in) :: kind, rest
         integer, intent(in) :: col
@@ -236,7 +236,7 @@ contains
         end select
     end function test
 
-    ! The identifier at the start of t.
+    !> The identifier at the start of t.
     function macro_name(t, col) result(name)
         character(*), intent(in) :: t
         integer, intent(in) :: col
@@ -260,7 +260,7 @@ contains
                                            name == '__DATE__' .or. name == '__TIME__'
     end function is_defined
 
-    ! #include "name" (or <name>).
+    !> #include "name" (or <name>).
     function include_name(rest, col) result(name)
         character(*), intent(in) :: rest
         integer, intent(in) :: col
@@ -278,7 +278,7 @@ contains
         if (len(name) == 0) call die(cur_line, col, '#include expects "FILENAME" or <FILENAME>', EXIT_SOURCE_ERROR)
     end function include_name
 
-    ! #define t: NAME BODY, or NAME(params) BODY (no space before the "(").
+    !> #define t: NAME BODY, or NAME(params) BODY (no space before the "(").
     subroutine define_text(t, line, col)
         character(*), intent(in) :: t
         integer, intent(in) :: line, col
@@ -349,8 +349,8 @@ contains
                      c == '_'
     end function ident_char
 
-    ! t with its macros replaced; guard holds the names being replaced
-    ! (" A B "), which are not replaced again.
+    !> t with its macros replaced; guard holds the names being replaced
+    !> (" A B "), which are not replaced again.
     recursive function expand(t, guard) result(r)
         character(*), intent(in) :: t, guard
         character(:), allocatable :: r, name
@@ -439,8 +439,8 @@ contains
         end do
     end function expand
 
-    ! The arguments of a macro call whose "(" is t(k:k); close is where its
-    ! ")" is.
+    !> The arguments of a macro call whose "(" is t(k:k); close is where its
+    !> ")" is.
     subroutine split_args(t, k, name, args, close)
         character(*), intent(in) :: t, name
         integer, intent(in) :: k
@@ -480,7 +480,7 @@ contains
                  'on one line)', EXIT_SOURCE_ERROR)
     end subroutine split_args
 
-    ! The body of macro m with its parameters replaced by args (as written).
+    !> The body of macro m with its parameters replaced by args (as written).
     function substitute(m, args) result(r)
         type(macro_t), intent(in) :: m
         type(string_t), intent(in) :: args(:)
@@ -535,7 +535,7 @@ contains
         end do
     end function substitute
 
-    ! The value of the expression of #if or #elif.
+    !> The value of the expression of #if or #elif.
     integer(i8) function eval_if(text, col) result(v)
         character(*), intent(in) :: text
         integer, intent(in) :: col
@@ -548,8 +548,8 @@ contains
         call blanks()
         if (pos <= len(s)) call die(cur_line, col, 'unexpected "'//s(pos:)//'" in #if expression', EXIT_SOURCE_ERROR)
     contains
-        ! "defined NAME" and "defined(NAME)" become 1 or 0, before the
-        ! macros are replaced.
+        !> "defined NAME" and "defined(NAME)" become 1 or 0, before the
+        !> macros are replaced.
         function resolve_defined(t) result(r)
             character(*), intent(in) :: t
             character(:), allocatable :: r, name
@@ -634,7 +634,7 @@ contains
             x = merge(a, b, x /= 0)
         end function cond
 
-        ! The operator of precedence level lev (1 ||, ..., 10 * / %) at pos.
+        !> The operator of precedence level lev (1 ||, ..., 10 * / %) at pos.
         function op_at(lev) result(op)
             integer, intent(in) :: lev
             character(:), allocatable :: op

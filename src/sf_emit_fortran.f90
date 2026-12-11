@@ -1,14 +1,14 @@
 ! SPDX-License-Identifier: MIT
-! The Fortran backend: Fortran source from the typed tree (see sf_typing),
-! for an external compiler (gfortran by default) to build an executable.
-!
-! Each unit the typing pass accepts (the main program, an external or module
-! procedure, a module's specification part) is printed from the tree; any
-! other unit is copied from the source text as written, so every program
-! sfort accepts can be compiled while the translated subset grows. The
-! emitter only prints: semantic decisions belong to the typing pass (and,
-! for later backends, to lowering passes), so that another backend can
-! replace this one.
+!> The Fortran backend: Fortran source from the typed tree (see sf_typing),
+!> for an external compiler (gfortran by default) to build an executable.
+!>
+!> Each unit the typing pass accepts (the main program, an external or module
+!> procedure, a module's specification part) is printed from the tree; any
+!> other unit is copied from the source text as written, so every program
+!> sfort accepts can be compiled while the translated subset grows. The
+!> emitter only prints: semantic decisions belong to the typing pass (and,
+!> for later backends, to lowering passes), so that another backend can
+!> replace this one.
 module sf_emit_fortran
     use sf_base, only: i8, int_str
     use sf_ast
@@ -17,83 +17,83 @@ module sf_emit_fortran
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics
 
-    ! Modules of gfortran module files: their stubs are not written, since
-    ! gfortran uses the real modules.
+    !> Modules of gfortran module files: their stubs are not written, since
+    !> gfortran uses the real modules.
     character(len=63), allocatable :: external_modules(:)
 
     character(:), allocatable :: out, src_text
     integer, allocatable :: line_start(:)
     integer :: nlines = 0, depth = 0
-    ! For --verbose: what was translated and what copied, and why.
+    !> For --verbose: what was translated and what copied, and why.
     character(:), allocatable :: report
-    ! Submodules of modules copied as written, copied at the end (a
-    ! submodule may use a module that comes after its ancestor).
+    !> Submodules of modules copied as written, copied at the end (a
+    !> submodule may use a module that comes after its ancestor).
     integer, allocatable :: pending_subs(:)
 
-    ! Operator precedences, lowest first (see prec).
+    !> Operator precedences, lowest first (see prec).
     integer, parameter :: P_DEFINED = 0, P_EQV = 1, P_OR = 2, P_AND = 3, P_NOT = 4, P_REL = 5, &
                           P_CONCAT = 6, P_ADD = 7, P_MUL = 8, P_POW = 9, P_UDEF = 10, P_PRIMARY = 11
 
-    ! Statements are wrapped with "&" continuations to stay within the
-    ! standard's 132 columns.
+    !> Statements are wrapped with "&" continuations to stay within the
+    !> standard's 132 columns.
     integer, parameter :: WRAP = 100
 
-    ! Lowerings of features that gfortran lacks (or gets wrong) into ones it
-    ! has:
-    ! - An enumeration type (F2023) becomes a derived type with one INTEGER
-    !   component, in a generated module (enum_mod) used where it was
-    !   declared; INT, HUGE, NEXT, PREVIOUS and the relational operators
-    !   become generic interfaces of elemental procedures there, and SELECT
-    !   CASE on one selects by ordinal.
-    ! - A VALUE array dummy (F2008) becomes an INTENT(IN) one and a local
-    !   copy, "sfort_" and its name, which the executable part uses.
-    ! - x = t(..., m, ...) with m an unallocated ALLOCATABLE variable for an
-    !   ALLOCATABLE component: m is assigned after, if allocated (moved).
+    !> Lowerings of features that gfortran lacks (or gets wrong) into ones it
+    !> has:
+    !> - An enumeration type (F2023) becomes a derived type with one INTEGER
+    !>   component, in a generated module (enum_mod) used where it was
+    !>   declared; INT, HUGE, NEXT, PREVIOUS and the relational operators
+    !>   become generic interfaces of elemental procedures there, and SELECT
+    !>   CASE on one selects by ordinal.
+    !> - A VALUE array dummy (F2008) becomes an INTENT(IN) one and a local
+    !>   copy, "sfort_" and its name, which the executable part uses.
+    !> - x = t(..., m, ...) with m an unallocated ALLOCATABLE variable for an
+    !>   ALLOCATABLE component: m is assigned after, if allocated (moved).
     type :: str_t
         character(:), allocatable :: s
     end type str_t
     integer, allocatable :: enum_node(:), enum_host(:)
     type(str_t), allocatable :: enum_mod(:)
-    ! (copy_unit: the lines of TYPEOF and CLASSOF declarations, rewritten.)
+    !> (copy_unit: the lines of TYPEOF and CLASSOF declarations, rewritten.)
     integer, allocatable :: typeof_line(:)
     type(str_t), allocatable :: typeof_text(:)
     integer :: nenum = 0
-    ! In a module's specification part; its generic names made PUBLIC.
+    !> In a module's specification part; its generic names made PUBLIC.
     logical :: in_module = .false., enum_public_done = .false.
-    ! VALUE arrays of the procedures being emitted (innermost last): the
-    ! dummy's N_DECL and entity; renamed once active (the executable part).
+    !> VALUE arrays of the procedures being emitted (innermost last): the
+    !> dummy's N_DECL and entity; renamed once active (the executable part).
     integer, allocatable :: val_decl(:), val_ent(:)
     logical, allocatable :: val_active(:)
     integer :: nval = 0
     logical :: no_rename = .false.
-    ! Units left out of the output because nothing kept refers to them
-    ! (external procedures, modules and module procedures), unless
-    ! --keep-unused; pruned_names: the names of such module procedures, for
-    ! the PUBLIC and PRIVATE lists.
+    !> Units left out of the output because nothing kept refers to them
+    !> (external procedures, modules and module procedures), unless
+    !> --keep-unused; pruned_names: the names of such module procedures, for
+    !> the PUBLIC and PRIVATE lists.
     logical :: keep_unused = .false.
-    ! The comments of the source are kept: cmt_last is the last source line
-    ! whose comments are written (or dropped), trail_line the last whose
-    ! trailing comment is.
+    !> The comments of the source are kept: cmt_last is the last source line
+    !> whose comments are written (or dropped), trail_line the last whose
+    !> trailing comment is.
     integer :: cmt_last = 0, trail_line = 0
     logical, allocatable :: pruned(:)
     type(str_t), allocatable :: pruned_names(:)
-    ! --specifics: references to generic procedures and operators of the
-    ! translated modules are written as references to the specific
-    ! procedures they resolve to (spec_ok, by node), where the referencing
-    ! unit has the module (is in it, or USEs it, or its module does). A
-    ! generic interface left with no reference is then left out (replaced,
-    ! by node; replaced_keys, "module:generic"); the specifics referenced
-    ! from outside their module are made PUBLIC there (pub_keys,
-    ! "module:specific") and added to the ONLY lists of USE statements of
-    ! the module (only_use, the N_USE node, only_name).
+    !> `--specifics`: references to generic procedures and operators of the
+    !> translated modules are written as references to the specific
+    !> procedures they resolve to (spec_ok, by node), where the referencing
+    !> unit has the module (is in it, or USEs it, or its module does). A
+    !> generic interface left with no reference is then left out (replaced,
+    !> by node; replaced_keys, "module:generic"); the specifics referenced
+    !> from outside their module are made PUBLIC there (pub_keys,
+    !> "module:specific") and added to the ONLY lists of USE statements of
+    !> the module (only_use, the N_USE node, only_name).
     logical :: use_specifics = .false.
     logical, allocatable :: spec_ok(:), replaced(:)
     type(str_t), allocatable :: replaced_keys(:), pub_keys(:), only_name(:)
     integer, allocatable :: only_use(:)
-    ! The module being written (for its PUBLIC and PRIVATE lists), or 0.
+    !> The module being written (for its PUBLIC and PRIVATE lists), or 0.
     integer :: access_mod = 0
-    ! (--complex-as-real) While a CALL converting its arguments is written:
-    ! names of converted arrays as written, not converted in place.
+    !> (--complex-as-real) While a CALL converting its arguments is written:
+    !> names of converted arrays as written, not converted in place.
     logical :: zarg_plain = .false.
     ! - An instance of a parameterized derived type (insts, from the typing
     !   pass) becomes a derived type of its own, written where its type is
@@ -103,28 +103,28 @@ module sf_emit_fortran
     type(str_t), allocatable :: sub_names(:)
     integer(i8), allocatable :: sub_vals(:)
     integer :: nsub = 0
-    !   Only when every unit is translated (lower_pdts): a unit copied as
-    !   written uses the parameterized type itself, which is then written as
-    !   it was (its definition, and TYPE(t(...)) in declarations).
+    !>   Only when every unit is translated (lower_pdts): a unit copied as
+    !>   written uses the parameterized type itself, which is then written as
+    !>   it was (its definition, and TYPE(t(...)) in declarations).
     logical :: lower_pdts = .false.
-    ! - A conditional expression (F2023) in an assignment, CALL or PRINT is
-    !   computed before its statement, by an IF construct, into a temporary,
-    !   sfort_c<k> (hoist_no, by node; ALLOCATABLE for arrays, which
-    !   gfortran 17 does not have, and CHARACTER), declared where the
-    !   executable part starts. Elsewhere (a condition, an initializer) it
-    !   is written as it is. A CALL with a conditional argument whose
-    !   alternatives are variables or .NIL. becomes an IF construct with a
-    !   call for each alternative, as sfort compiles it.
+    !> - A conditional expression (F2023) in an assignment, CALL or PRINT is
+    !>   computed before its statement, by an IF construct, into a temporary,
+    !>   sfort_c<k> (hoist_no, by node; ALLOCATABLE for arrays, which
+    !>   gfortran 17 does not have, and CHARACTER), declared where the
+    !>   executable part starts. Elsewhere (a condition, an initializer) it
+    !>   is written as it is. A CALL with a conditional argument whose
+    !>   alternatives are variables or .NIL. becomes an IF construct with a
+    !>   call for each alternative, as sfort compiles it.
     integer, allocatable :: hoist_no(:)
     integer :: nhoist = 0
-    ! An array item of a PRINT or WRITE with AT edits (ann%at_lower): its
-    ! temporary, sfort_c<k> (packed to rank 1), indexed by sfort_k.
+    !> An array item of a PRINT or WRITE with AT edits (ann%at_lower): its
+    !> temporary, sfort_c<k> (packed to rank 1), indexed by sfort_k.
     integer, allocatable :: at_no(:)
 
 contains
 
-    ! The program root (as parsed, then typed by type_file) as Fortran
-    ! source; src is the program's text, whose lines copied units come from.
+    !> The program root (as parsed, then typed by type_file) as Fortran
+    !> source; src is the program's text, whose lines copied units come from.
     subroutine emit_fortran(root, src, srcname, text, summary)
         integer, value :: root
         character(*), intent(in) :: src, srcname
@@ -244,9 +244,9 @@ contains
         out = out//repeat(' ', 4*depth)//s//achar(10)
     end subroutine put_comment
 
-    ! A statement, indented, split with "&" when long: a continuation line
-    ! starting with "&" continues the statement right after it, even inside
-    ! a token or a character literal.
+    !> A statement, indented, split with "&" when long: a continuation line
+    !> starting with "&" continues the statement right after it, even inside
+    !> a token or a character literal.
     subroutine put(s)
         character(*), intent(in) :: s
         character(:), allocatable :: ind
@@ -317,9 +317,9 @@ contains
         end if
     end subroutine copy_unit
 
-    ! The declarations of TYPEOF or CLASSOF in (copied) unit n and the units
-    ! and constructs in it, their lines rewritten with the types: into
-    ! typeof_line and typeof_text.
+    !> The declarations of TYPEOF or CLASSOF in (copied) unit n and the units
+    !> and constructs in it, their lines rewritten with the types: into
+    !> typeof_line and typeof_text.
     recursive subroutine typeof_lines(n)
         integer, value :: n
         integer :: j, d, p, q, depthp
@@ -391,8 +391,8 @@ contains
         end if
     end subroutine emit_program
 
-    ! (--specifics) PUBLIC for the specific procedures of module m referenced
-    ! from outside it, but those in a PUBLIC list already.
+    !> (--specifics) PUBLIC for the specific procedures of module m referenced
+    !> from outside it, but those in a PUBLIC list already.
     subroutine specifics_public(m)
         integer, value :: m
         character(:), allocatable :: s, pre
@@ -522,9 +522,9 @@ contains
         call put('end '//what//' '//nodes(f)%name)
     end subroutine emit_procedure
 
-    ! The statements of a unit, then its internal procedures. USE statements
-    ! come first (with those of the unit's enumeration types); the copies of
-    ! VALUE arrays are made where the executable part starts.
+    !> The statements of a unit, then its internal procedures. USE statements
+    !> come first (with those of the unit's enumeration types); the copies of
+    !> VALUE arrays are made where the executable part starts.
     recursive subroutine emit_body(u)
         integer, value :: u
         integer :: j, c, k
@@ -568,7 +568,7 @@ contains
         end select
     end function is_spec
 
-    ! The unit's USE statements, then the modules of its enumeration types.
+    !> The unit's USE statements, then the modules of its enumeration types.
     subroutine emit_uses(u)
         integer, value :: u
         integer :: j
@@ -582,8 +582,8 @@ contains
         call emit_implicit(u)
     end subroutine emit_uses
 
-    ! Where implicit typing applied: IMPLICIT NONE (in a program, external
-    ! procedure or module), and declarations of the names it typed.
+    !> Where implicit typing applied: IMPLICIT NONE (in a program, external
+    !> procedure or module), and declarations of the names it typed.
     subroutine emit_implicit(u)
         integer, value :: u
         type(why_t), allocatable :: lines(:)
@@ -596,8 +596,8 @@ contains
     end subroutine emit_implicit
 
     ! ------------------------------------------------------------------ statements
-    ! Statement st, with the comments of the source before it and the
-    ! trailing comment of its line.
+    !> Statement st, with the comments of the source before it and the
+    !> trailing comment of its line.
     recursive subroutine emit_stmt(st)
         integer, value :: st
         integer :: at
@@ -611,9 +611,9 @@ contains
         call trailing_comment(nodes(st)%line, at)
     end subroutine emit_stmt
 
-    ! The comment lines of the source after those written, up to line k
-    ! (not included), indented as the code: whole-line comments, and
-    ! directives (!$omp ...) as written.
+    !> The comment lines of the source after those written, up to line k
+    !> (not included), indented as the code: whole-line comments, and
+    !> directives (!$omp ...) as written.
     subroutine comments_before(k)
         integer, value :: k
         integer :: q
@@ -627,9 +627,9 @@ contains
         cmt_last = max(cmt_last, k - 1)
     end subroutine comments_before
 
-    ! The comment at the end of source line k (code, then "! text"), at the
-    ! end of the first line written since position at of the output (on a
-    ! line of its own before it when that line would be too long).
+    !> The comment at the end of source line k (code, then "! text"), at the
+    !> end of the first line written since position at of the output (on a
+    !> line of its own before it when that line would be too long).
     subroutine trailing_comment(k, at)
         integer, value :: k, at
         character(:), allocatable :: s, c
@@ -966,7 +966,7 @@ contains
         end do
     end function data_values
 
-    ! The header of DO CONCURRENT or FORALL: [type ::] indices [, mask].
+    !> The header of DO CONCURRENT or FORALL: [type ::] indices [, mask].
     recursive function header_text(st) result(s)
         integer, value :: st
         character(:), allocatable :: s
@@ -987,7 +987,7 @@ contains
         if (nodes(st)%b /= 0) s = s//', '//expr_text(nodes(st)%b)
     end function header_text
 
-    ! The locality specifiers of DO CONCURRENT, one per variable.
+    !> The locality specifiers of DO CONCURRENT, one per variable.
     function locality_text(loc) result(s)
         integer, value :: loc
         character(:), allocatable :: s
@@ -1125,8 +1125,8 @@ contains
         end if
     end function use_text
 
-    ! The declaration st, or with only, only its entity only (a VALUE array
-    ! among them is then declared INTENT(IN), not VALUE: see value copies).
+    !> The declaration st, or with only, only its entity only (a VALUE array
+    !> among them is then declared INTENT(IN), not VALUE: see value copies).
     recursive function decl_text(st, only) result(s)
         integer, value :: st
         integer, intent(in), optional :: only
@@ -1197,8 +1197,8 @@ contains
         end function has
     end function decl_text
 
-    ! The derived type that declaration st names: an instance's own name for
-    ! a parameterized type.
+    !> The derived type that declaration st names: an instance's own name for
+    !> a parameterized type.
     function type_name_in(st) result(s)
         integer, value :: st
         character(:), allocatable :: s
@@ -1210,8 +1210,8 @@ contains
         end if
     end function type_name_in
 
-    ! The names in N_ACCESS or N_USE list st, an instance's for a
-    ! parameterized type (none if it has none); for USE, renames as "a => b".
+    !> The names in N_ACCESS or N_USE list st, an instance's for a
+    !> parameterized type (none if it has none); for USE, renames as "a => b".
     function names_text(st, renames) result(s)
         integer, value :: st
         logical, intent(in) :: renames
@@ -1258,7 +1258,7 @@ contains
         end if
     end function names_text
 
-    ! Whether key is in list.
+    !> Whether key is in list.
     logical function has_key(list, key) result(yes)
         type(str_t), allocatable, intent(in) :: list(:)
         character(*), intent(in) :: key
@@ -1280,7 +1280,7 @@ contains
         list = [list, str_t(key)]
     end subroutine add_key
 
-    ! (--specifics) Whether reference e is written as one to its specific.
+    !> (--specifics) Whether reference e is written as one to its specific.
     logical function is_specific(e) result(yes)
         integer, value :: e
         yes = .false.
@@ -1289,7 +1289,7 @@ contains
         yes = spec_ok(e)
     end function is_specific
 
-    ! The procedure CALL st calls, as written: its specific (--specifics).
+    !> The procedure CALL st calls, as written: its specific (--specifics).
     function called_name(st) result(s)
         integer, value :: st
         character(:), allocatable :: s
@@ -1310,19 +1310,19 @@ contains
         end do
     end function is_pruned_name
 
-    ! The units to leave out (pruned): external procedures, modules and
-    ! module procedures that nothing kept refers to by name, starting from
-    ! the main program. Kept code refers to every name in it: a module's
-    ! specification part (type-bound procedures and USE lists keep the
-    ! procedures they name; PUBLIC and PRIVATE lists do not), the whole of
-    ! a procedure. A generic interface of a module (translated, not copied)
-    ! keeps only the specifics that references to it resolve to (the
-    ! typing's ann%specific), or all of them where that is not known: a
-    ! reference without it, one from a unit copied as written, any
-    ! ASSIGNMENT(=), or, with a copied unit kept, any OPERATOR. Modules
-    ! copied as written keep all their procedures; BLOCK DATA is always
-    ! kept. (By name, so a variable named like a procedure keeps it: never
-    ! too little.)
+    !> The units to leave out (pruned): external procedures, modules and
+    !> module procedures that nothing kept refers to by name, starting from
+    !> the main program. Kept code refers to every name in it: a module's
+    !> specification part (type-bound procedures and USE lists keep the
+    !> procedures they name; PUBLIC and PRIVATE lists do not), the whole of
+    !> a procedure. A generic interface of a module (translated, not copied)
+    !> keeps only the specifics that references to it resolve to (the
+    !> typing's ann%specific), or all of them where that is not known: a
+    !> reference without it, one from a unit copied as written, any
+    !> ASSIGNMENT(=), or, with a copied unit kept, any OPERATOR. Modules
+    !> copied as written keep all their procedures; BLOCK DATA is always
+    !> kept. (By name, so a variable named like a procedure keeps it: never
+    !> too little.)
     subroutine prune_units(root)
         integer, value :: root
         type(str_t), allocatable :: refs(:)
@@ -1468,11 +1468,11 @@ contains
             pruned_names = [pruned_names, str_t(nodes(gens(g))%name)]
         end do
     contains
-        ! (--specifics) Reference n, to specific sp of a generic: written as a
-        ! reference to sp where its generic interface is eligible and the
-        ! unit has its module, which then makes sp PUBLIC if needed (and
-        ! the unit's USE ONLY lists of it name it); otherwise the generic
-        ! interface stays.
+        !> (--specifics) Reference n, to specific sp of a generic: written as a
+        !> reference to sp where its generic interface is eligible and the
+        !> unit has its module, which then makes sp PUBLIC if needed (and
+        !> the unit's USE ONLY lists of it name it); otherwise the generic
+        !> interface stays.
         subroutine to_specific(n, sp)
             integer, value :: n
             character(*), intent(in) :: sp
@@ -1503,9 +1503,9 @@ contains
             end do
         end subroutine to_specific
 
-        ! Whether the unit being walked has module m, its specific sp by
-        ! that name: it is m or in m, or it or its module USEs m (not
-        ! renaming sp).
+        !> Whether the unit being walked has module m, its specific sp by
+        !> that name: it is m or in m, or it or its module USEs m (not
+        !> renaming sp).
         logical function has_module(m, sp) result(yes)
             integer, value :: m
             character(*), intent(in) :: sp
@@ -1519,8 +1519,8 @@ contains
             if (cur_host /= 0) yes = yes .or. uses_of(cur_host, m, sp) > 0
         end function has_module
 
-        ! The USE statements of module m in unit u: their number, or -1 when
-        ! one renames sp.
+        !> The USE statements of module m in unit u: their number, or -1 when
+        !> one renames sp.
         integer function uses_of(u, m, sp) result(k)
             integer, value :: u, m
             character(*), intent(in) :: sp
@@ -1541,7 +1541,7 @@ contains
             end do
         end function uses_of
 
-        ! The USE ONLY statements of module m in unit u: also naming sp.
+        !> The USE ONLY statements of module m in unit u: also naming sp.
         subroutine note_only(u, m, sp)
             integer, value :: u, m
             character(*), intent(in) :: sp
@@ -1559,7 +1559,7 @@ contains
             end do
         end subroutine note_only
 
-        ! Whether module m contains a procedure named name.
+        !> Whether module m contains a procedure named name.
         logical function own_procedure(m, name) result(yes)
             integer, value :: m
             character(*), intent(in) :: name
@@ -1570,8 +1570,8 @@ contains
             end do
         end function own_procedure
 
-        ! Whether interface block x is a list of specific procedures (MODULE
-        ! PROCEDURE names only).
+        !> Whether interface block x is a list of specific procedures (MODULE
+        !> PROCEDURE names only).
         logical function generic_list(x) result(yes)
             integer, value :: x
             integer :: w
@@ -1607,8 +1607,8 @@ contains
             refs(nrefs)%s = name
         end subroutine add_ref
 
-        ! The names in unit u: for a module (spec_only), in its
-        ! specification part.
+        !> The names in unit u: for a module (spec_only), in its
+        !> specification part.
         subroutine collect(u, spec_only)
             integer, value :: u
             logical, intent(in) :: spec_only
@@ -1670,8 +1670,8 @@ contains
         end subroutine walk
     end subroutine prune_units
 
-    ! An intrinsic or derived type: base, kind expression, CHARACTER length
-    ! expression (with DECL_LEN_STAR or DECL_LEN_COLON in flags), type name.
+    !> An intrinsic or derived type: base, kind expression, CHARACTER length
+    !> expression (with DECL_LEN_STAR or DECL_LEN_COLON in flags), type name.
     recursive function type_spec(base, kexpr, lexpr, flags, tname) result(s)
         integer, value :: base, kexpr, lexpr, flags
         character(*), intent(in) :: tname
@@ -1731,9 +1731,9 @@ contains
         end do
     end function shape_text
 
-    ! The kids of n (arguments, objects, specifiers), separated by commas.
-    ! Element p of the rank-1 array v of a multiple subscript: an item of
-    ! an array constructor, or v(lbound(v, 1) + p - 1).
+    !> The kids of n (arguments, objects, specifiers), separated by commas.
+    !> Element p of the rank-1 array v of a multiple subscript: an item of
+    !> an array constructor, or v(lbound(v, 1) + p - 1).
     recursive function part_text(v, p) result(s)
         integer, value :: v, p
         character(:), allocatable :: s
@@ -1756,7 +1756,7 @@ contains
         end do
     end function list_text
 
-    ! Whether format node f is NML=group.
+    !> Whether format node f is NML=group.
     logical function nml_format(f)
         integer, value :: f
         nml_format = .false.
@@ -1776,7 +1776,7 @@ contains
         end if
     end function format_text
 
-    ! PRINT, or WRITE when there is more than a format.
+    !> PRINT, or WRITE when there is more than a format.
     recursive function write_text(st) result(s)
         integer, value :: st
         character(:), allocatable :: s
@@ -1809,7 +1809,7 @@ contains
         if (nkids(st) > 0) s = s//' '//items
     end function write_text
 
-    ! Format text with each AT edit descriptor as A (outside strings).
+    !> Format text with each AT edit descriptor as A (outside strings).
     function at_as_a(f) result(s)
         character(*), intent(in) :: f
         character(:), allocatable :: s
@@ -1850,8 +1850,8 @@ contains
         end do
     end function at_as_a
 
-    ! The items of a PRINT or WRITE with AT edits: CHARACTER scalars as
-    ! trim(x), CHARACTER arrays as their temporary's elements, trimmed.
+    !> The items of a PRINT or WRITE with AT edits: CHARACTER scalars as
+    !> trim(x), CHARACTER arrays as their temporary's elements, trimmed.
     recursive function at_items(n) result(s)
         integer, value :: n
         character(:), allocatable :: s, nm
@@ -1900,7 +1900,7 @@ contains
         if (nkids(st) > 0) s = s//' '//list_text(st)
     end function read_text
 
-    ! IOSTAT=, ADVANCE=, IOMSG= and the branch specifiers (END=, ERR=, EOR=).
+    !> IOSTAT=, ADVANCE=, IOMSG= and the branch specifiers (END=, ERR=, EOR=).
     recursive function control_specs(st) result(s)
         integer, value :: st
         character(:), allocatable :: s
@@ -2186,8 +2186,8 @@ contains
         end do
     end function all_translated
 
-    ! The type parameter values of TYPE(t(...)) or a constructor t(...)(...),
-    ! as written: "*" assumed, ":" deferred.
+    !> The type parameter values of TYPE(t(...)) or a constructor t(...)(...),
+    !> as written: "*" assumed, ":" deferred.
     recursive function params_text(list) result(s)
         integer, value :: list
         character(:), allocatable :: s
@@ -2210,8 +2210,8 @@ contains
     end function params_text
 
     ! ------------------------------------------------------------------ conditional expressions
-    ! Whether conditional argument c needs a call for each alternative: its
-    ! alternatives are all variables, or include .NIL.
+    !> Whether conditional argument c needs a call for each alternative: its
+    !> alternatives are all variables, or include .NIL.
     logical function needs_calls(c) result(yes)
         integer, value :: c
         integer :: q, x
@@ -2230,8 +2230,8 @@ contains
         yes = yes .or. all_vars
     end function needs_calls
 
-    ! The conditional expressions of arrays in the assignments, CALLs and
-    ! PRINTs of unit u (not its internal procedures): each a temporary.
+    !> The conditional expressions of arrays in the assignments, CALLs and
+    !> PRINTs of unit u (not its internal procedures): each a temporary.
     recursive subroutine declare_hoists(u)
         integer, value :: u
         integer :: j
@@ -2340,10 +2340,10 @@ contains
         end select
     end function type_text
 
-    ! Before statement st: its conditional expressions of arrays, innermost
-    ! first, each into its temporary.
-    ! (--complex-as-real) Whether an actual argument of a call was passed
-    ! as an array of the other type.
+    !> Before statement st: its conditional expressions of arrays, innermost
+    !> first, each into its temporary.
+    !> (--complex-as-real) Whether an actual argument of a call was passed
+    !> as an array of the other type.
     logical function any_zarg(vals) result(yes)
         integer, intent(in) :: vals(:)
         integer :: q
@@ -2354,11 +2354,11 @@ contains
         end do
     end function any_zarg
 
-    ! (--complex-as-real) CALL name(args) where COMPLEX arrays are passed
-    ! as REAL ones (or the reverse), as standard Fortran: in a BLOCK, each
-    ! such array copied into a temporary of the dummy's type (real and
-    ! imaginary parts in turn, in array element order), passed, and
-    ! copied back.
+    !> (--complex-as-real) CALL name(args) where COMPLEX arrays are passed
+    !> as REAL ones (or the reverse), as standard Fortran: in a BLOCK, each
+    !> such array copied into a temporary of the dummy's type (real and
+    !> imaginary parts in turn, in array element order), passed, and
+    !> copied back.
     recursive subroutine emit_zarg_call(name, kws, vals, lb)
         character(*), intent(in) :: name, lb
         type(str_t), intent(in) :: kws(:)
@@ -2483,9 +2483,9 @@ contains
         end function label
     end subroutine emit_hoists
 
-    ! CALL name(args) (keywords kws, '' for positional): a conditional
-    ! argument that needs it gives an IF construct with a call for each
-    ! alternative (.NIL.: the argument left out).
+    !> CALL name(args) (keywords kws, '' for positional): a conditional
+    !> argument that needs it gives an IF construct with a call for each
+    !> alternative (.NIL.: the argument left out).
     recursive subroutine emit_call(name, kws, vals, lb)
         character(*), intent(in) :: name
         type(str_t), intent(in) :: kws(:)
@@ -2532,8 +2532,8 @@ contains
     end subroutine emit_call
 
     ! ------------------------------------------------------------------ F2023 intrinsics
-    ! Whether node n's subtree has a CALL of an intrinsic that the backend
-    ! supplies (TOKENIZE, which gfortran does not have yet).
+    !> Whether node n's subtree has a CALL of an intrinsic that the backend
+    !> supplies (TOKENIZE, which gfortran does not have yet).
     recursive logical function helper_calls(n) result(yes)
         integer, value :: n
         integer :: j
@@ -2551,10 +2551,10 @@ contains
         end do
     end function helper_calls
 
-    ! The module of TOKENIZE (F2023), as sfort runs it: a generic
-    ! sfort_tokenize for its two forms, the positions found with SCAN (each
-    ! character of SET delimits a token, so n delimiters give n + 1 tokens,
-    ! empty ones included).
+    !> The module of TOKENIZE (F2023), as sfort runs it: a generic
+    !> sfort_tokenize for its two forms, the positions found with SCAN (each
+    !> character of SET delimits a token, so n delimiters give n + 1 tokens,
+    !> empty ones included).
     subroutine emit_helper_module()
         integer :: k
         character(1) :: kc
@@ -2634,8 +2634,8 @@ contains
     end subroutine emit_helper_module
 
     ! ------------------------------------------------------------------ enumeration types
-    ! The enumeration types of the translated units, each with its module's
-    ! name and the unit that declares it (where the module is used).
+    !> The enumeration types of the translated units, each with its module's
+    !> name and the unit that declares it (where the module is used).
     subroutine find_enums(root)
         integer, value :: root
         integer :: i, u, j
@@ -2692,9 +2692,9 @@ contains
         end subroutine grow
     end subroutine find_enums
 
-    ! The module of enumeration type k: a derived type of one INTEGER
-    ! component (the ordinal), its enumerators as constants, and generic
-    ! INT, HUGE, NEXT, PREVIOUS and relational operators.
+    !> The module of enumeration type k: a derived type of one INTEGER
+    !> component (the ordinal), its enumerators as constants, and generic
+    !> INT, HUGE, NEXT, PREVIOUS and relational operators.
     subroutine emit_enum_module(k)
         integer, value :: k
         integer :: e, j, n
@@ -2763,9 +2763,9 @@ contains
         depth = depth - 1
         call put('end module '//enum_mod(k)%s)
     contains
-        ! NEXT or PREVIOUS: the neighbour, or at the end an error, or with
-        ! STAT the same enumerator and STAT=1, as in sfort. (The form with
-        ! STAT is impure, since it defines an argument; the other stays pure.)
+        !> NEXT or PREVIOUS: the neighbour, or at the end an error, or with
+        !> STAT the same enumerator and STAT=1, as in sfort. (The form with
+        !> STAT is impure, since it defines an argument; the other stays pure.)
         subroutine step(what, cmp, limit, sign, which)
             character(*), intent(in) :: what, cmp, limit, sign, which
             call put('elemental type('//t//') function sfort_'//what//'(a)')
@@ -2799,7 +2799,7 @@ contains
         end do
     end function upper_word
 
-    ! CASE values of an enumeration: the enumerators' ordinals.
+    !> CASE values of an enumeration: the enumerators' ordinals.
     function ordinals_text(list) result(s)
         integer, value :: list
         character(:), allocatable :: s
@@ -2839,8 +2839,8 @@ contains
         end do
     end function has_value_array
 
-    ! The VALUE array dummies of procedure f, pushed (inactive until its
-    ! executable part starts).
+    !> The VALUE array dummies of procedure f, pushed (inactive until its
+    !> executable part starts).
     subroutine find_value_arrays(f)
         integer, value :: f
         integer :: j, k, st
@@ -2869,9 +2869,9 @@ contains
         end do
     end subroutine find_value_arrays
 
-    ! Where the executable part starts: the local copies of the VALUE arrays
-    ! pushed but not yet active (those of this procedure), which its
-    ! statements then use.
+    !> Where the executable part starts: the local copies of the VALUE arrays
+    !> pushed but not yet active (those of this procedure), which its
+    !> statements then use.
     subroutine start_execution()
         integer :: i, st, e, sh, j
         character(:), allocatable :: nm, ts, shp, cp
@@ -2923,7 +2923,7 @@ contains
         end do
     end subroutine start_execution
 
-    ! A name in the executable part: a VALUE array's copy for the dummy.
+    !> A name in the executable part: a VALUE array's copy for the dummy.
     function renamed(nm) result(s)
         character(*), intent(in) :: nm
         character(:), allocatable :: s
@@ -2957,8 +2957,8 @@ contains
         end do
     end function has_moves
 
-    ! x = t(..., m, ...): the constructor without the moved arguments (by
-    ! keyword), then each moved one assigned if allocated.
+    !> x = t(..., m, ...): the constructor without the moved arguments (by
+    !> keyword), then each moved one assigned if allocated.
     subroutine emit_moves(st, lb)
         integer, value :: st
         character(*), intent(in) :: lb
@@ -2993,7 +2993,7 @@ contains
     end subroutine emit_moves
 
     ! ------------------------------------------------------------------ --dump-types
-    ! Each typed expression, by line and column (for developing sfort).
+    !> Each typed expression, by line and column (for developing sfort).
     subroutine dump_types(unit)
         integer, value :: unit
         integer :: n

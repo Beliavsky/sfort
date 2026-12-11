@@ -1,16 +1,16 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): references.
+!> Part of the compiler (see sf_compiler.f90): references.
 submodule (sf_compiler) sf_compiler_references
     implicit none
-    ! The IS_CONTIGUOUS call whose keyword argument is being canonicalized.
+    !> The IS_CONTIGUOUS call whose keyword argument is being canonicalized.
     integer :: contig_call = 0
 
 contains
 
     ! ------------------------------------------------------------ derived types: references
-    ! Resolve designator n (a variable of derived type, an element of one, or
-    ! a component reference) into sr. On return sr%dt is the type when the
-    ! designator is a structure, or 0 when it is a leaf (sr%leaf_ty etc.).
+    !> Resolve designator n (a variable of derived type, an element of one, or
+    !> a component reference) into sr. On return sr%dt is the type when the
+    !> designator is a structure, or 0 when it is a leaf (sr%leaf_ty etc.).
     module recursive subroutine resolve(n, sr, found)
         integer, value :: n
         type(sref_t), intent(out) :: sr
@@ -80,8 +80,8 @@ contains
         end select
     end subroutine resolve
 
-    ! Reference to leaf m of structure sr (or, with m = 0, to the leaf sr
-    ! itself): the hidden variable with subscripts for every dimension.
+    !> Reference to leaf m of structure sr (or, with m = 0, to the leaf sr
+    !> itself): the hidden variable with subscripts for every dimension.
     module function leaf_node(sr, m) result(e)
         type(sref_t), intent(in) :: sr
         integer, value :: m
@@ -150,8 +150,8 @@ contains
         end if
     end function leaf_node
 
-    ! Expression e of a declaration (a bound or a length) canonicalized, as
-    ! statements are, so that generic calls in it are resolved: its node.
+    !> Expression e of a declaration (a bound or a length) canonicalized, as
+    !> statements are, so that generic calls in it are resolved: its node.
     module recursive integer function canon_expr(e) result(r)
         integer, value :: e
         logical :: keep
@@ -165,17 +165,17 @@ contains
     end function canon_expr
 
     ! ------------------------------------------------------------ implied DOs over boxes
-    ! An array constructor whose implied DO uses an ALLOCATABLE component of
-    ! an element of an array of structures, [(a(i)%c, i = 1, n)], which a
-    ! window (bound once for a statement) cannot follow, is built before its
-    ! statement in a hidden array h, item by item: h = [h, item], the implied
-    ! DO a DO loop. Before a statement is canonicalized (which also turns the
-    ! components in the statements inside it into windows), mark = .true.
-    ! marks such constructors in it and its statements and renames each
-    ! implied-DO variable to a hidden one (the loop's, so that the program's
-    ! variable of that name is untouched and the windows index with it);
-    ! afterwards, mark = .false. builds those of the statement itself and
-    ! replaces them by h.
+    !> An array constructor whose implied DO uses an ALLOCATABLE component of
+    !> an element of an array of structures, [(a(i)%c, i = 1, n)], which a
+    !> window (bound once for a statement) cannot follow, is built before its
+    !> statement in a hidden array h, item by item: h = [h, item], the implied
+    !> DO a DO loop. Before a statement is canonicalized (which also turns the
+    !> components in the statements inside it into windows), mark = .true.
+    !> marks such constructors in it and its statements and renames each
+    !> implied-DO variable to a hidden one (the loop's, so that the program's
+    !> variable of that name is untouched and the windows index with it);
+    !> afterwards, mark = .false. builds those of the statement itself and
+    !> replaces them by h.
     module recursive subroutine lower_box_implied_dos(s, mark)
         integer, value :: s
         logical, intent(in) :: mark
@@ -199,11 +199,11 @@ contains
             end if
         end do
     contains
-        ! Sections x(lo:hi:st) of a rank-1 array of structures with ALLOCATABLE
-        ! components (each element's own arrays, in boxes), where they are
-        ! values (not targets, nor arguments that may be changed), become
-        ! [(x($k), $k = lo, hi, st)]: the elements, which the array
-        ! constructors of structures take.
+        !> Sections x(lo:hi:st) of a rank-1 array of structures with ALLOCATABLE
+        !> components (each element's own arrays, in boxes), where they are
+        !> values (not targets, nor arguments that may be changed), become
+        !> [(x($k), $k = lo, hi, st)]: the elements, which the array
+        !> constructors of structures take.
         recursive subroutine sec_walk(n, allowed)
             integer, value :: n
             logical, intent(in) :: allowed
@@ -277,8 +277,8 @@ contains
             end do
         end subroutine sec_kids
 
-        ! Whether argument j of CALL c is an INTENT(IN) dummy of the
-        ! subroutine (a specific one, not a generic: then not known yet).
+        !> Whether argument j of CALL c is an INTENT(IN) dummy of the
+        !> subroutine (a specific one, not a generic: then not known yet).
         logical function intent_in_arg(c, j) result(yes)
             integer, value :: c, j
             integer :: id, pid, a, e, pos, q
@@ -302,8 +302,8 @@ contains
             if (pos >= 1 .and. pos <= procs(pid)%ono) yes = procs(pid)%ointent(pos) == INTENT_IN
         end function intent_in_arg
 
-        ! Whether n is a section x(lo:hi:st) of a rank-1 array of structures
-        ! whose type has ALLOCATABLE components of intrinsic type.
+        !> Whether n is a section x(lo:hi:st) of a rank-1 array of structures
+        !> whose type has ALLOCATABLE components of intrinsic type.
         logical function box_section(n) result(yes)
             integer, value :: n
             integer :: id, m, dt
@@ -320,7 +320,7 @@ contains
             end do
         end function box_section
 
-        ! Section n becomes [(x($k), $k = lo, hi, st)].
+        !> Section n becomes [(x($k), $k = lo, hi, st)].
         subroutine section_elements(n)
             integer, value :: n
             integer :: r, v, ido, el, x, lo, hi, one
@@ -369,9 +369,9 @@ contains
             call add_kid(e, one)
         end function bound_of
 
-        ! The constructors in the tree at n: those of the statement itself
-        ! (nested = .false.) built now, before it is canonicalized (generic
-        ! calls are resolved then), those of the statements in it marked.
+        !> The constructors in the tree at n: those of the statement itself
+        !> (nested = .false.) built now, before it is canonicalized (generic
+        !> calls are resolved then), those of the statements in it marked.
         recursive subroutine walk_all(n, nested)
             integer, value :: n
             logical, intent(in) :: nested
@@ -417,10 +417,10 @@ contains
             end do
         end subroutine walk_all
 
-        ! p => x(i), for a pointer p to a type without a heap (with ALLOCATABLE
-        ! components) and x a rank-1 array of the type: p points into x, known
-        ! before the statements around it are canonicalized (which
-        ! dereference p). gen_dt_ptr_assign checks the assignment itself.
+        !> p => x(i), for a pointer p to a type without a heap (with ALLOCATABLE
+        !> components) and x a rank-1 array of the type: p points into x, known
+        !> before the statements around it are canonicalized (which
+        !> dereference p). gen_dt_ptr_assign checks the assignment itself.
         subroutine early_alias(n)
             integer, value :: n
             integer :: t, v, hid, aid, dt
@@ -448,7 +448,7 @@ contains
             call move_alloc(tmp, marked_cons)
         end subroutine grow_marked
 
-        ! Build the marked constructors among the expressions at n.
+        !> Build the marked constructors among the expressions at n.
         recursive subroutine walk(n)
             integer, value :: n
             integer :: j
@@ -473,8 +473,8 @@ contains
             end do
         end subroutine walk
 
-        ! Whether n refers to an ALLOCATABLE component of an element of an
-        ! array of structures, as in a(i)%c.
+        !> Whether n refers to an ALLOCATABLE component of an element of an
+        !> array of structures, as in a(i)%c.
         recursive logical function uses_box(n) result(yes)
             integer, value :: n
             integer :: j, base, id, c
@@ -513,8 +513,8 @@ contains
             end do
         end function uses_box
 
-        ! Build constructor cons in a hidden array, which then replaces it;
-        ! raw: cons is not canonicalized yet.
+        !> Build constructor cons in a hidden array, which then replaces it;
+        !> raw: cons is not canonicalized yet.
         recursive subroutine lower_cons(cons, raw)
             integer, value :: cons
             logical, intent(in) :: raw
@@ -626,7 +626,7 @@ contains
             nodes(e)%name = nm
         end function name_nd
 
-        ! A copy of the tree at n.
+        !> A copy of the tree at n.
         recursive integer function copy_tree(n) result(c)
             integer, value :: n
             integer :: j, x
@@ -648,7 +648,7 @@ contains
             end do
         end function copy_tree
 
-        ! Names old in tree n become new (an implied-DO variable).
+        !> Names old in tree n become new (an implied-DO variable).
         recursive subroutine rename(n, old, new)
             integer, value :: n
             character(*), intent(in) :: old, new
@@ -682,9 +682,9 @@ contains
     end subroutine lower_box_implied_dos
 
     ! ------------------------------------------------------------ windows on boxes
-    ! Reference e (built by leaf_node) to ragged leaf sid: an element's box
-    ! seen through a window, a new array whose subscripts are those of e
-    ! that index the box; the others pick the element (they must be scalars).
+    !> Reference e (built by leaf_node) to ragged leaf sid: an element's box
+    !> seen through a window, a new array whose subscripts are those of e
+    !> that index the box; the others pick the element (they must be scalars).
     module recursive integer function ragged_ref(e, sid) result(r)
         integer, value :: e, sid
         integer :: nb, no, j, idx, w, k
@@ -748,9 +748,9 @@ contains
         end function new_window
     end function ragged_ref
 
-    ! Component sr of an element of an array of structures, an ALLOCATABLE
-    ! array of derived type: a window object, a variable of that type whose
-    ! leaves are windows on the element's boxes.
+    !> Component sr of an element of an array of structures, an ALLOCATABLE
+    !> array of derived type: a window object, a variable of that type whose
+    !> leaves are windows on the element's boxes.
     module recursive integer function window_object(sr) result(r)
         type(sref_t), intent(in) :: sr
         integer :: e1, dt, m, nb1, inner1, no, j, k, idx, wo, w, arr, cr
@@ -816,8 +816,8 @@ contains
         end if
     end function window_object
 
-    ! Bind window w (a symbol) to the box of its element, until the end of
-    ! the statement being compiled.
+    !> Bind window w (a symbol) to the box of its element, until the end of
+    !> the statement being compiled.
     module recursive subroutine bind_window(w)
         integer, value :: w
         integer :: i, h, pc, sid
@@ -842,7 +842,7 @@ contains
         bound_idx(nbound) = h
     end subroutine bind_window
 
-    ! Write back the windows bound since mark (the latest first).
+    !> Write back the windows bound since mark (the latest first).
     module subroutine unbind_windows(mark)
         integer, value :: mark
         integer :: i, w, pc
@@ -853,8 +853,8 @@ contains
         nbound = mark
     end subroutine unbind_windows
 
-    ! Bind the windows that statement s itself uses (not those of the
-    ! statements inside it, which bind their own).
+    !> Bind the windows that statement s itself uses (not those of the
+    !> statements inside it, which bind their own).
     module recursive subroutine bind_statement_windows(s)
         integer, value :: s
         integer :: i, k
@@ -942,7 +942,7 @@ contains
         end function is_statement
     end subroutine bind_statement_windows
 
-    ! Rank of the structure designated by sr (its outer, non-component dimensions).
+    !> Rank of the structure designated by sr (its outer, non-component dimensions).
     module integer function struct_rank(sr) result(r)
         type(sref_t), intent(in) :: sr
         integer :: lev, j, k
@@ -963,8 +963,8 @@ contains
         end do
     end function struct_rank
 
-    ! Rewrite component references in the tree of statement s into references
-    ! to leaf variables; references to whole structures are left as they are.
+    !> Rewrite component references in the tree of statement s into references
+    !> to leaf variables; references to whole structures are left as they are.
     module recursive subroutine canon_tree(n)
         integer, value :: n
         integer :: i, k, r, comp
@@ -1144,9 +1144,9 @@ contains
         if (ngenerics > 0 .or. ntgens_total > 0) call resolve_generic_use(n)
     end subroutine canon_tree
 
-    ! IS_CONTIGUOUS of a component taken across an array of structures,
-    ! as in a%x for an array a: never contiguous in gfortran (its stride is
-    ! the size of the type). Marked on the call (ival = IS_CONTIG_NO).
+    !> IS_CONTIGUOUS of a component taken across an array of structures,
+    !> as in a%x for an array a: never contiguous in gfortran (its stride is
+    !> the size of the type). Marked on the call (ival = IS_CONTIG_NO).
     subroutine component_contiguity(call, arg)
         integer, value :: call, arg
         type(sref_t) :: sr
@@ -1192,8 +1192,8 @@ contains
         end do
     end subroutine canon_fields
 
-    ! A structure component such as a%k may have at most one part of nonzero
-    ! rank (a whole array, or one with a section or vector subscript).
+    !> A structure component such as a%k may have at most one part of nonzero
+    !> rank (a whole array, or one with a section or vector subscript).
     subroutine check_one_ranked_part(n, sr)
         integer, value :: n
         type(sref_t), intent(in) :: sr
@@ -1269,8 +1269,8 @@ contains
         end if
     end function canon_leaf
 
-    ! The parent of a component reference: a pointer to a derived type (or a
-    ! pointer component) becomes the object it points to.
+    !> The parent of a component reference: a pointer to a derived type (or a
+    !> pointer component) becomes the object it points to.
     module recursive integer function struct_parent(a) result(r)
         integer, value :: a
         type(sref_t) :: sr
@@ -1290,8 +1290,8 @@ contains
         if (nodes(r)%kind /= N_CALL .or. nodes(r)%ival > -2) r = a
     end function struct_parent
 
-    ! A use of scalar pointer n becomes a reference to its element, marked
-    ! (ival = -1) so that the pointer itself can be recovered.
+    !> A use of scalar pointer n becomes a reference to its element, marked
+    !> (ival = -1) so that the pointer itself can be recovered.
     module recursive integer function deref(n) result(r)
         integer, value :: n
         integer :: id, one
@@ -1325,7 +1325,7 @@ contains
         call add_kid(r, one)
     end function deref
 
-    ! The pointer symbol named by n (a pointer, or a dereferenced scalar one), or 0.
+    !> The pointer symbol named by n (a pointer, or a dereferenced scalar one), or 0.
     module integer function pointer_of(n) result(id)
         integer, value :: n
         id = 0
@@ -1336,16 +1336,16 @@ contains
         end if
     end function pointer_of
 
-    ! Node n is a value of derived type: a variable, element, component,
-    ! constructor or function result. dt is its type.
-    ! Whether n is the intrinsic MERGE with a structure as its first argument.
+    !> Node n is a value of derived type: a variable, element, component,
+    !> constructor or function result. dt is its type.
+    !> Whether n is the intrinsic MERGE with a structure as its first argument.
     module recursive logical function struct_merge(n) result(yes)
         integer, value :: n
         yes = struct_intrinsic(n, 'merge')
     end function struct_merge
 
-    ! Whether n is a call of intrinsic fn (such as PACK) with a structure as
-    ! its first argument.
+    !> Whether n is a call of intrinsic fn (such as PACK) with a structure as
+    !> its first argument.
     module recursive logical function struct_intrinsic(n, fn) result(yes)
         integer, value :: n
         character(*), intent(in) :: fn
@@ -1356,7 +1356,7 @@ contains
         yes = is_struct(kid_value(kid(n, 1)), d)
     end function struct_intrinsic
 
-    ! An argument node without its keyword.
+    !> An argument node without its keyword.
     module integer function kid_value(k) result(v)
         integer, value :: k
         v = k
@@ -1427,8 +1427,8 @@ contains
         end select
     end function is_struct
 
-    ! A designator for the structure value n: n itself when it is a variable
-    ! or part of one, otherwise a hidden variable holding the value.
+    !> A designator for the structure value n: n itself when it is a variable
+    !> or part of one, otherwise a hidden variable holding the value.
     module recursive subroutine struct_ref(n, sr)
         integer, value :: n
         type(sref_t), intent(out) :: sr
@@ -1499,9 +1499,9 @@ contains
         call assign_struct(sr, n)
     end subroutine struct_ref
 
-    ! Call n of elemental function pid, of derived type, with array arguments
-    ! (whole arrays of rank 1): a hidden array of the results, filled by
-    ! h(k) = f(x(lbound(x, 1) + k - 1), ...) for each k.
+    !> Call n of elemental function pid, of derived type, with array arguments
+    !> (whole arrays of rank 1): a hidden array of the results, filled by
+    !> h(k) = f(x(lbound(x, 1) + k - 1), ...) for each k.
     module recursive function elemental_results(n, pid) result(name)
         integer, value :: n, pid
         character(:), allocatable :: name
@@ -1595,7 +1595,7 @@ contains
         call add_kid(loop, asg)
         call gen_stmt(loop)
     contains
-        ! A name for the value of array expression x, held in a hidden array.
+        !> A name for the value of array expression x, held in a hidden array.
         recursive integer function hidden_value(x) result(nm)
             integer, value :: x
             integer :: d, m, hid, hs_node
@@ -1627,7 +1627,7 @@ contains
             end if
         end function hidden_value
 
-        ! x(lbound(x, 1) + k - 1)
+        !> x(lbound(x, 1) + k - 1)
         integer function element_of(x) result(r)
             integer, value :: x
             integer :: lb, plus, minus
@@ -1692,8 +1692,8 @@ contains
         call gen_assign(a)
     end subroutine emit_assignment
 
-    ! x = v for a CLASS allocatable x (t, its dereferenced object): x gets a new
-    ! object of v's type. False when x is not such a variable.
+    !> x = v for a CLASS allocatable x (t, its dereferenced object): x gets a new
+    !> object of v's type. False when x is not such a variable.
     module recursive logical function assign_polymorphic(t, v) result(done)
         integer, value :: t, v
         integer :: h, id, vdt, pc, hd, ddt
@@ -1742,9 +1742,9 @@ contains
         done = .true.
     end function assign_polymorphic
 
-    ! t = [s1, s2, (s(i), i = 1, n), ...] for a rank-1 array t of derived
-    ! type: element by element, after allocating t to the right size when it
-    ! is allocatable.
+    !> t = [s1, s2, (s(i), i = 1, n), ...] for a rank-1 array t of derived
+    !> type: element by element, after allocating t to the right size when it
+    !> is allocatable.
     module recursive subroutine assign_struct_constructor(t, cons, dt)
         integer, value :: t, cons, dt
         integer :: id, i, j, item, nplain, cnt, idx, al, loop, k, idt, saved_scope, vty
@@ -1997,7 +1997,7 @@ contains
             nodes(e)%b = y
         end function mul_node
 
-        ! max((hi - lo + st) / st, 0) for an implied DO.
+        !> max((hi - lo + st) / st, 0) for an implied DO.
         integer function trips_node(it) result(e)
             integer, value :: it
             integer :: st, d, m
@@ -2036,7 +2036,7 @@ contains
         end function step_assign
     end subroutine assign_struct_constructor
 
-    ! Assign structure value src to the structure designated by tr.
+    !> Assign structure value src to the structure designated by tr.
     module recursive subroutine assign_struct(tr, src)
         type(sref_t), intent(in) :: tr
         integer, value :: src
@@ -2179,8 +2179,8 @@ contains
         end do
     end subroutine assign_struct
 
-    ! Whether actual v of component c of type dt in a structure constructor
-    ! is NULL() given to an ALLOCATABLE component (of an intrinsic type).
+    !> Whether actual v of component c of type dt in a structure constructor
+    !> is NULL() given to an ALLOCATABLE component (of an intrinsic type).
     logical function null_for_alloc(v, dt, c) result(yes)
         integer, value :: v, dt, c
         integer :: lf
@@ -2193,11 +2193,11 @@ contains
               dtypes(dt)%leaves(lf)%owned .or. dtypes(dt)%leaves(lf)%alloc_scalar
     end function null_for_alloc
 
-    ! tr = PACK(array, mask [, vector]) for structures with array, ALLOCATABLE
-    ! or POINTER components, which are not packed leaf by leaf: the indices of
-    ! the selected elements are packed first (so the mask is evaluated once,
-    ! before tr changes), then the elements are copied one by one into a
-    ! hidden array, which is assigned to tr.
+    !> tr = PACK(array, mask [, vector]) for structures with array, ALLOCATABLE
+    !> or POINTER components, which are not packed leaf by leaf: the indices of
+    !> the selected elements are packed first (so the mask is evaluated once,
+    !> before tr changes), then the elements are copied one by one into a
+    !> hidden array, which is assigned to tr.
     recursive subroutine pack_structs_by_element(tr, src, actual3, dt)
         type(sref_t), intent(in) :: tr
         integer, value :: src, dt
@@ -2276,8 +2276,8 @@ contains
         sav = sz
         call assign_struct(tr, sav)
     contains
-        ! A name for structure array x: its own when it is a whole variable,
-        ! otherwise a hidden array holding its value.
+        !> A name for structure array x: its own when it is a whole variable,
+        !> otherwise a hidden array holding its value.
         recursive function named_struct(x) result(nm)
             integer, value :: x
             character(:), allocatable :: nm
@@ -2339,10 +2339,10 @@ contains
         end function binary_nd
     end subroutine pack_structs_by_element
 
-    ! t(...) for an extended type t: the components in order are those of the
-    ! parent type (given by position or keyword, or all at once by the
-    ! parent's name as a keyword) and then t's own; this assigns the parent
-    ! component from a constructor of the parent and the rest as usual.
+    !> t(...) for an extended type t: the components in order are those of the
+    !> parent type (given by position or keyword, or all at once by the
+    !> parent's name as a keyword) and then t's own; this assigns the parent
+    !> component from a constructor of the parent and the rest as usual.
     module recursive subroutine assign_extended_constructor(tr, src, dt)
         type(sref_t), intent(in) :: tr
         integer, value :: src, dt
@@ -2403,8 +2403,8 @@ contains
         end function in_ctor
     end subroutine assign_extended_constructor
 
-    ! Whether component c of type dt is PRIVATE and the code being compiled
-    ! is outside the module that defines the type.
+    !> Whether component c of type dt is PRIVATE and the code being compiled
+    !> is outside the module that defines the type.
     module logical function hidden_component(dt, c) result(hidden)
         integer, value :: dt, c
         integer :: sc
@@ -2418,8 +2418,8 @@ contains
         hidden = .true.
     end function hidden_component
 
-    ! A structure constructor of dt outside its module cannot give a PRIVATE
-    ! component: actual(i) is the argument for component first + i - 1.
+    !> A structure constructor of dt outside its module cannot give a PRIVATE
+    !> component: actual(i) is the argument for component first + i - 1.
     module subroutine check_ctor_access(dt, actual, first, n)
         integer, intent(in) :: dt, actual(:), first, n
         integer :: i, c
@@ -2443,7 +2443,7 @@ contains
         end do
     end subroutine check_ctor_access
 
-    ! The number of components in the constructor order of type t.
+    !> The number of components in the constructor order of type t.
     module recursive integer function ctor_count(t) result(n)
         integer, value :: t
         integer :: c
@@ -2455,8 +2455,8 @@ contains
         if (dtypes(t)%parent /= 0) n = n - 1 + ctor_count(dtypes(t)%parent)
     end function ctor_count
 
-    ! The components of t other than its parent component, from the
-    ! arguments of constructor node own (by position from the first own one).
+    !> The components of t other than its parent component, from the
+    !> arguments of constructor node own (by position from the first own one).
     module recursive subroutine own_components(tr, own, dt)
         type(sref_t), intent(in) :: tr
         integer, value :: own, dt
@@ -2515,8 +2515,8 @@ contains
         end do
     end subroutine own_components
 
-    ! An ALLOCATABLE component (handle t) given by value v in a constructor:
-    ! a new object of v's type (a copy of v's object, if polymorphic).
+    !> An ALLOCATABLE component (handle t) given by value v in a constructor:
+    !> a new object of v's type (a copy of v's object, if polymorphic).
     module recursive subroutine owned_from(t, v, lf)
         integer, value :: t, v
         type(leaf_t), intent(in) :: lf
@@ -2540,8 +2540,8 @@ contains
         call emit_assignment(t, name_node_of(hid))
     end subroutine owned_from
 
-    ! Assign one leaf of a structure. An ALLOCATABLE component takes the
-    ! allocation status of the source (and a deferred-length one its length).
+    !> Assign one leaf of a structure. An ALLOCATABLE component takes the
+    !> allocation status of the source (and a deferred-length one its length).
     module recursive subroutine assign_leaf(t, v, lf)
         integer, value :: t, v
         type(leaf_t), intent(in) :: lf
@@ -2613,10 +2613,10 @@ contains
         call emit_assignment(t, v)
     end subroutine assign_leaf
 
-    ! Whether constructor argument v, for a component of leaf lf, is an
-    ! ALLOCATABLE array or deferred-length CHARACTER variable for an
-    ! ALLOCATABLE (or deferred-length) component, which then gets its
-    ! allocation status too (F2008 4.5.10: unallocated gives unallocated).
+    !> Whether constructor argument v, for a component of leaf lf, is an
+    !> ALLOCATABLE array or deferred-length CHARACTER variable for an
+    !> ALLOCATABLE (or deferred-length) component, which then gets its
+    !> allocation status too (F2008 4.5.10: unallocated gives unallocated).
     module logical function alloc_variable_for(v, lf) result(yes)
         integer, value :: v
         type(leaf_t), intent(in) :: lf
@@ -2635,8 +2635,8 @@ contains
         end if
     end function alloc_variable_for
 
-    ! An omitted ALLOCATABLE component of a constructor: unallocated, or for
-    ! deferred-length CHARACTER undefined.
+    !> An omitted ALLOCATABLE component of a constructor: unallocated, or for
+    !> deferred-length CHARACTER undefined.
     module subroutine clear_leaf(t, lf)
         integer, value :: t
         type(leaf_t), intent(in) :: lf
@@ -2661,7 +2661,7 @@ contains
         end if
     end subroutine clear_leaf
 
-    ! A reference to the default value of leaf lf, as a hidden named constant.
+    !> A reference to the default value of leaf lf, as a hidden named constant.
     module function constant_node(lf) result(e)
         type(leaf_t), intent(in) :: lf
         integer :: e, id
@@ -2681,9 +2681,9 @@ contains
         has_default = lf%init_slot /= 0 .or. lf%init_arr /= 0
     end function has_default
 
-    ! The elements of leaf array arr take the default value of leaf lf (a
-    ! scalar one in each, or an array one in turn for each object): in the
-    ! static data, or by code.
+    !> The elements of leaf array arr take the default value of leaf lf (a
+    !> scalar one in each, or an array one in turn for each object): in the
+    !> static data, or by code.
     module subroutine fill_default(arr, lf, static)
         integer, value :: arr
         type(leaf_t), intent(in) :: lf
@@ -2722,8 +2722,8 @@ contains
         end select
     end subroutine fill_default
 
-    ! A leaf of a scalar component of array variable id, to stand for it in
-    ! SIZE, LBOUND, UBOUND, SHAPE and ALLOCATED.
+    !> A leaf of a scalar component of array variable id, to stand for it in
+    !> SIZE, LBOUND, UBOUND, SHAPE and ALLOCATED.
     module integer function proxy_leaf(id) result(lid)
         integer, value :: id
         integer :: m, dt
@@ -2744,9 +2744,9 @@ contains
         call error('inquiries about an array of a type whose components are all arrays are not supported yet')
     end function proxy_leaf
 
-    ! PRINT or READ of a structure: its leaves, in order.
-    ! A whole array of derived type as an I/O item: its elements in array
-    ! element order, as the implied DO ((a(i, j), i = ...), j = ...).
+    !> PRINT or READ of a structure: its leaves, in order.
+    !> A whole array of derived type as an I/O item: its elements in array
+    !> element order, as the implied DO ((a(i, j), i = ...), j = ...).
     module recursive subroutine struct_array_items(n, reading)
         integer, value :: n
         logical, intent(in) :: reading
@@ -2792,8 +2792,8 @@ contains
         end function bound_call
     end subroutine struct_array_items
 
-    ! A section a(..., lo:hi:st, ...) of an array of derived type as an I/O
-    ! item: its elements, as the implied DO ((a(..., i, ..., j, ...), i = lo, hi, st), j = ...).
+    !> A section a(..., lo:hi:st, ...) of an array of derived type as an I/O
+    !> item: its elements, as the implied DO ((a(..., i, ..., j, ...), i = lo, hi, st), j = ...).
     module recursive subroutine struct_section_items(n, reading)
         integer, value :: n
         logical, intent(in) :: reading
@@ -2900,8 +2900,8 @@ contains
         if (m < 0 .or. e < 0) continue
     end subroutine struct_items
 
-    ! The components of structure sr in order; a component that is an array
-    ! of structures is taken element by element, as Fortran requires.
+    !> The components of structure sr in order; a component that is an array
+    !> of structures is taken element by element, as Fortran requires.
     module recursive subroutine struct_items_ref(sr, reading)
         type(sref_t), intent(in) :: sr
         logical, intent(in) :: reading
@@ -2956,7 +2956,7 @@ contains
         end do
     end subroutine struct_items_ref
 
-    ! A node with the INTEGER constant v.
+    !> A node with the INTEGER constant v.
     module integer function int_node(v) result(e)
         integer(i8), intent(in) :: v
         integer :: lit
@@ -2970,7 +2970,7 @@ contains
         end if
     end function int_node
 
-    ! A structure that is a variable (for READ and INTENT(OUT) arguments).
+    !> A structure that is a variable (for READ and INTENT(OUT) arguments).
     module recursive subroutine struct_ref_var(n, sr)
         integer, value :: n
         type(sref_t), intent(out) :: sr
@@ -2979,7 +2979,7 @@ contains
         if (.not. found .or. sr%dt == 0) call error_at(n, 'a variable of derived type is required here')
     end subroutine struct_ref_var
 
-    ! The preparation table covers every node, including those made while compiling.
+    !> The preparation table covers every node, including those made while compiling.
     module subroutine grow_prep()
         integer, allocatable :: t1(:), t2(:), t3(:), t4(:)
         integer :: n
@@ -3000,7 +3000,7 @@ contains
         call move_alloc(t4, prep_ty)
     end subroutine grow_prep
 
-    ! Node t (N_CALL) is a substring of a CHARACTER scalar, as in s(i:j).
+    !> Node t (N_CALL) is a substring of a CHARACTER scalar, as in s(i:j).
     module logical function is_char_scalar(t)
         integer, value :: t
         integer :: id
@@ -3011,8 +3011,8 @@ contains
         is_char_scalar = syms(id)%ty == TY_STR
     end function is_char_scalar
 
-    ! Store CHARACTER value v into designator t: a scalar variable, a
-    ! substring s(i:j), an array element a(k) or a substring a(k)(i:j).
+    !> Store CHARACTER value v into designator t: a scalar variable, a
+    !> substring s(i:j), an array element a(k) or a substring a(k)(i:j).
     module recursive subroutine store_char(t, v, record)
         integer, value :: t
         type(val_t), intent(in) :: v
@@ -3059,7 +3059,7 @@ contains
         end select
     end subroutine store_char
 
-    ! The range of substring reference t = s(i:j): slots of i and j (0 when absent).
+    !> The range of substring reference t = s(i:j): slots of i and j (0 when absent).
     module recursive subroutine substring_range(t, lo, hi)
         integer, value :: t
         integer, intent(out) :: lo, hi
@@ -3076,7 +3076,7 @@ contains
         hi = optional_subscript(nodes(r)%b)
     end subroutine substring_range_node
 
-    ! Inside a pure procedure (every function, and PURE subroutines).
+    !> Inside a pure procedure (every function, and PURE subroutines).
     module logical function in_pure()
         in_pure = .false.
         if (cur_proc > 0) in_pure = procs(cur_proc)%pure
@@ -3087,8 +3087,8 @@ contains
         if (cur_proc > 0) in_simple = procs(cur_proc)%simple
     end function in_simple
 
-    ! In a SIMPLE procedure (F2023), name node n may not be a variable of
-    ! its host or of a module (named constants are fine).
+    !> In a SIMPLE procedure (F2023), name node n may not be a variable of
+    !> its host or of a module (named constants are fine).
     module subroutine check_simple_ref(n)
         integer, value :: n
         integer :: id
@@ -3115,11 +3115,11 @@ contains
         end if
     end function unit_name
 
-    ! CALL of subroutine pid. INTENT(IN) arguments are passed as for
-    ! functions. An INTENT(OUT) or INTENT(INOUT) argument must be a variable:
-    ! a scalar is copied in (INOUT) and back out, with whether it is defined;
-    ! a whole array shares its storage; an array section is copied into a
-    ! temporary and back.
+    !> CALL of subroutine pid. INTENT(IN) arguments are passed as for
+    !> functions. An INTENT(OUT) or INTENT(INOUT) argument must be a variable:
+    !> a scalar is copied in (INOUT) and back out, with whether it is defined;
+    !> a whole array shares its storage; an array section is copied into a
+    !> temporary and back.
     module recursive subroutine gen_sub_call(s, pid)
         integer, value :: s, pid
         integer :: nd, i, j, k, id, pc, t, mark
@@ -3144,6 +3144,27 @@ contains
         allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))
         mark = ncopyback
         call expand_actuals(s, pid, actual)
+        ! How argument i is passed (before the call) and passed back (after):
+        !  -2  an OPTIONAL dummy of the caller, passed on present or not
+        !  -1  absent (an OPTIONAL dummy)
+        !   0  a value only: copied in (scalar) or bound (array), nothing back
+        !   1  a scalar variable, target = its slot: copied in and back
+        !   2  an array element, target = the array, idx = its index slot:
+        !      copied in and back
+        !   3  a whole array, target = the array: bound, unbound after
+        !   4  an array section, target = the array, ss = its subscripts:
+        !      copied into temporary vals(i)%slot, and back into the section
+        !   5  an ALLOCATABLE or POINTER dummy, target = the actual's array:
+        !      moved in and back
+        !   6  an array element starting a dummy array (sequence association),
+        !      target and idx from element_start: bound from it, unbound after
+        !   7  a scalar variable given to an assumed-rank dummy, target = its
+        !      slot: in a temporary, element 0 copied back
+        !   8  an array element given to an assumed-rank dummy, target = the
+        !      array, idx = its index: in a temporary, copied back
+        !   9  a scalar passed in only, with whether it is defined (MOVX)
+        !  10  (--complex-as-real) a COMPLEX array as REAL or the reverse: a
+        !      converted temporary, converted back into target (idx = mode)
         how = 0
         target = 0
         idx = 0
@@ -3409,16 +3430,16 @@ contains
         call finish_copies(mark)
     contains
 
-        ! Whether actual j, naming the variable that actual i (which may
-        ! change it) names, is harmless, for dummies without INTENT, as in
-        ! FORTRAN 77 (with INTENT, the aliasing the standard forbids is an
-        ! error): j is passed in only, so not copied back over it, or both
-        ! are whole arrays, bound to the same storage as compiled code
-        ! passes them. With INTENT too, j may be an element or section of
-        ! it, given to an INTENT(IN) dummy: its value is taken at the call,
-        ! and the standard forbids the call only if that part is changed
-        ! through dummy i, which is known only at run time (a queue push,
-        ! push(q, q(k))).
+        !> Whether actual j, naming the variable that actual i (which may
+        !> change it) names, is harmless, for dummies without INTENT, as in
+        !> FORTRAN 77 (with INTENT, the aliasing the standard forbids is an
+        !> error): j is passed in only, so not copied back over it, or both
+        !> are whole arrays, bound to the same storage as compiled code
+        !> passes them. With INTENT too, j may be an element or section of
+        !> it, given to an INTENT(IN) dummy: its value is taken at the call,
+        !> and the standard forbids the call only if that part is changed
+        !> through dummy i, which is known only at run time (a queue push,
+        !> push(q, q(k))).
         logical function harmless_alias(j) result(ok)
             integer, value :: j
             ok = nodes(actual(j))%kind == N_CALL .and. procs(pid)%dintent(j) == INTENT_IN
@@ -3442,9 +3463,9 @@ contains
         end function intent_word
     end subroutine gen_sub_call
 
-    ! (--complex-as-real) The symbol of actual k when it is a whole COMPLEX
-    ! array and dummy j of procedure pid a REAL array of its kind
-    ! (explicit-shape or assumed-size), or the reverse; otherwise 0.
+    !> (--complex-as-real) The symbol of actual k when it is a whole COMPLEX
+    !> array and dummy j of procedure pid a REAL array of its kind
+    !> (explicit-shape or assumed-size), or the reverse; otherwise 0.
     module integer function complex_real_actual(k, pid, j) result(aid)
         integer, value :: k, pid, j
         integer :: dty, aty
@@ -3465,9 +3486,9 @@ contains
                    (aty == TY_R4 .and. dty == TY_C4) .or. (aty == TY_R8 .and. dty == TY_C8))) aid = 0
     end function complex_real_actual
 
-    ! The array temporary for actual k (symbol aid, from
-    ! complex_real_actual) passed to dummy j of pid: aid's array converted
-    ! to the dummy's type, recorded for the Fortran backend.
+    !> The array temporary for actual k (symbol aid, from
+    !> complex_real_actual) passed to dummy j of pid: aid's array converted
+    !> to the dummy's type, recorded for the Fortran backend.
     module integer function complex_real_temp(k, aid, pid, j, back) result(t)
         integer, value :: k, aid, pid, j
         logical, intent(in) :: back
@@ -3478,10 +3499,10 @@ contains
         call add_zarg(nodes(k)%line, nodes(k)%col, nodes(k)%name, merge(1, 2, is_complex(syms(aid)%ty)), back)
     end function complex_real_temp
 
-    ! The symbol of actual argument k when it is a plain scalar variable of
-    ! type ty (not a pointer, an OPTIONAL dummy, a coarray, ...) whose slot
-    ! can be copied to an INTENT(IN) dummy with whether it is defined;
-    ! otherwise 0.
+    !> The symbol of actual argument k when it is a plain scalar variable of
+    !> type ty (not a pointer, an OPTIONAL dummy, a coarray, ...) whose slot
+    !> can be copied to an INTENT(IN) dummy with whether it is defined;
+    !> otherwise 0.
     module integer function plain_scalar_actual(k, ty) result(id)
         integer, value :: k, ty
         id = 0
@@ -3495,11 +3516,11 @@ contains
             syms(id)%is_type .or. syms(id)%iface .or. syms(id)%gen /= 0) id = 0
     end function plain_scalar_actual
 
-    ! Variable id may be changed here: not an INTENT(IN) argument, not a
-    ! module variable in a pure procedure, not a PROTECTED one outside its module.
-    ! The object of heap reference t ($heap#dt%leaf(handle)) may be changed
-    ! here: checked through the CLASS variable holding the handle, not
-    ! through a pointer, whose target is another object.
+    !> Variable id may be changed here: not an INTENT(IN) argument, not a
+    !> module variable in a pure procedure, not a PROTECTED one outside its module.
+    !> The object of heap reference t ($heap#dt%leaf(handle)) may be changed
+    !> here: checked through the CLASS variable holding the handle, not
+    !> through a pointer, whose target is another object.
     module subroutine check_heap_target(t)
         integer, value :: t
         integer :: h, id
@@ -3537,8 +3558,8 @@ contains
         end if
     end subroutine check_not_intent_in
 
-    ! MOVE_ALLOC(FROM, TO): TO takes over the allocation of FROM, which becomes
-    ! unallocated.
+    !> MOVE_ALLOC(FROM, TO): TO takes over the allocation of FROM, which becomes
+    !> unallocated.
     module subroutine gen_move_alloc(s)
         integer, value :: s
         integer :: actual(4), ids(2), j, pc, sid
@@ -3579,8 +3600,8 @@ contains
         end if
     end subroutine gen_move_alloc
 
-    ! CALL of an intrinsic subroutine. Arguments are matched to dummy names by
-    ! position or keyword; each present argument is a variable the call sets.
+    !> CALL of an intrinsic subroutine. Arguments are matched to dummy names by
+    !> position or keyword; each present argument is a variable the call sets.
     module recursive subroutine gen_call_stmt(s)
         integer, value :: s
         character(:), allocatable :: name
@@ -3815,8 +3836,8 @@ contains
             if (actual(3) /= 0) call set_by_call(actual(3), S_CLOCK_MAX, .false.)
         end select
     contains
-        ! A collective subroutine on one image: A keeps its value (and the
-        ! image of CO_BROADCAST must be 1); STAT= becomes 0.
+        !> A collective subroutine on one image: A keeps its value (and the
+        !> image of CO_BROADCAST must be 1); STAT= becomes 0.
         subroutine gen_collective()
             integer :: q, npos, a, st, img, z, stat_pos
             stat_pos = merge(4, 3, name == 'co_reduce')
@@ -3860,7 +3881,7 @@ contains
             end if
         end subroutine gen_collective
 
-        ! EVENT_QUERY(EVENT, COUNT [, STAT]): COUNT becomes the event's count.
+        !> EVENT_QUERY(EVENT, COUNT [, STAT]): COUNT becomes the event's count.
         subroutine gen_event_query()
             integer :: q, npos, ev, cnt, st, c, z, edt
             ev = 0
@@ -3917,9 +3938,9 @@ contains
         end subroutine give
     end subroutine gen_call_stmt
 
-    ! TOKENIZE(STRING, SET, TOKENS [, SEPARATOR]) or TOKENIZE(STRING, SET,
-    ! FIRST, LAST) (F2023): each result made in a hidden array, then
-    ! assigned to the ALLOCATABLE argument.
+    !> TOKENIZE(STRING, SET, TOKENS [, SEPARATOR]) or TOKENIZE(STRING, SET,
+    !> FIRST, LAST) (F2023): each result made in a hidden array, then
+    !> assigned to the ALLOCATABLE argument.
     module recursive subroutine gen_tokenize(s)
         integer, value :: s
         integer :: actual(4), i, j, arg, pos, form, pc
@@ -4020,8 +4041,8 @@ contains
         end subroutine result_to
     end subroutine gen_tokenize
 
-    ! The array of a whole rank-1 INTEGER array variable n, which an
-    ! intrinsic subroutine sets: of default kind unless any_kind.
+    !> The array of a whole rank-1 INTEGER array variable n, which an
+    !> intrinsic subroutine sets: of default kind unless any_kind.
     module integer function whole_int_array(n, what, any_kind) result(arr)
         integer, value :: n
         character(*), intent(in) :: what
@@ -4037,8 +4058,8 @@ contains
         arr = syms(id)%arr
     end function whole_int_array
 
-    ! Emit an intrinsic subroutine call that sets the variable named by node n.
-    ! RANDOM_NUMBER also accepts an array, an element or a section.
+    !> Emit an intrinsic subroutine call that sets the variable named by node n.
+    !> RANDOM_NUMBER also accepts an array, an element or a section.
     module recursive subroutine set_by_call(n, which, want_real)
         integer, value :: n, which
         logical, intent(in) :: want_real
@@ -4137,9 +4158,9 @@ contains
         pc = 0
     end subroutine gen_if
 
-    ! SELECT CASE: the selector is evaluated once, then every case value is
-    ! tested (they are constants that do not overlap, so order does not
-    ! matter); control goes to the matching block, else to CASE DEFAULT.
+    !> SELECT CASE: the selector is evaluated once, then every case value is
+    !> tested (they are constants that do not overlap, so order does not
+    !> matter); control goes to the matching block, else to CASE DEFAULT.
     module recursive subroutine gen_select(s)
         integer, value :: s
         integer :: i, j, c, items, item, pc, ndefault, def_case, nc, njump, nend, kind_sel
@@ -4265,8 +4286,8 @@ contains
             shi(k) = slo(k)
         end subroutine copy_bound
 
-        ! A constant case value of the selector's type; lower tells which
-        ! bound of entry k of the seen list it is.
+        !> A constant case value of the selector's type; lower tells which
+        !> bound of entry k of the seen list it is.
         recursive function case_value(e, k, lower) result(v)
             integer, value :: e, k
             logical, intent(in) :: lower
@@ -4310,7 +4331,7 @@ contains
             end select
         end function case_value
 
-        ! A case value must have the selector's type (any INTEGER kind).
+        !> A case value must have the selector's type (any INTEGER kind).
         subroutine check_case_type(e)
             integer, value :: e
             integer :: saved, saved_loop
@@ -4373,7 +4394,7 @@ contains
             jump_case(njump) = case_index
         end subroutine jump_if_true
 
-        ! The value or range k must not overlap an earlier one.
+        !> The value or range k must not overlap an earlier one.
         subroutine check_overlap(k)
             integer, value :: k
             integer :: m

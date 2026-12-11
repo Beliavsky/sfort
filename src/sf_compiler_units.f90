@@ -1,12 +1,12 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): units.
+!> Part of the compiler (see sf_compiler.f90): units.
 submodule (sf_compiler) sf_compiler_units
     implicit none
 
 contains
 
-    ! Compile a file: its modules (with their functions), then the main
-    ! program. The code starts with a jump over the functions to the program.
+    !> Compile a file: its modules (with their functions), then the main
+    !> program. The code starts with a jump over the functions to the program.
     module subroutine compile_program(root)
         integer, value :: root
         integer :: i, u, pc, main, start
@@ -63,9 +63,9 @@ contains
         call finish_native()
     end subroutine compile_program
 
-    ! REPL: the storage to keep from one step to the next, after compiling: the
-    ! variables of the main program, of modules and of procedures (by
-    ! qualified name), the heaps of derived types and their object counts.
+    !> `REPL`: the storage to keep from one step to the next, after compiling: the
+    !> variables of the main program, of modules and of procedures (by
+    !> qualified name), the heaps of derived types and their object counts.
     module subroutine repl_storage(names, isarr, banks, ids, kinds)
         type(string_t), allocatable, intent(out) :: names(:)
         logical, allocatable, intent(out) :: isarr(:)
@@ -271,9 +271,9 @@ contains
         unit_scope = msc
     end subroutine compile_main
 
-    ! The internal procedures of host (a program or procedure) whose scope is
-    ! sc: their signatures, declared in the host's scope when its executable
-    ! part begins, and later their bodies, which see the host's entities.
+    !> The internal procedures of host (a program or procedure) whose scope is
+    !> sc: their signatures, declared in the host's scope when its executable
+    !> part begins, and later their bodies, which see the host's entities.
     module subroutine declare_internals(host, sc)
         integer, value :: host, sc
         integer :: c, i, saved_proc
@@ -312,10 +312,10 @@ contains
     end function internal_part
 
     ! ------------------------------------------------------------ modules
-    ! A module: with bodies false its specification part and the signatures of
-    ! its procedures; with bodies true, the bodies of its procedures.
-    ! The pointers of declaration s initialized with targets (=> t): noted,
-    ! to be associated (see flush_ptr_inits, module_ptr_inits).
+    !> A module: with bodies false its specification part and the signatures of
+    !> its procedures; with bodies true, the bodies of its procedures.
+    !> The pointers of declaration s initialized with targets (=> t): noted,
+    !> to be associated (see flush_ptr_inits, module_ptr_inits).
     module subroutine note_ptr_inits(s, is_mod)
         integer, value :: s
         logical, intent(in) :: is_mod
@@ -333,10 +333,10 @@ contains
         end do
     end subroutine note_ptr_inits
 
-    ! The pointers of the unit being compiled initialized with targets,
-    ! associated here, at the end of its specification part: in a procedure,
-    ! on its first call only (they are SAVEd), as a hidden SAVEd flag
-    ! records.
+    !> The pointers of the unit being compiled initialized with targets,
+    !> associated here, at the end of its specification part: in a procedure,
+    !> on its first call only (they are SAVEd), as a hidden SAVEd flag
+    !> records.
     module subroutine flush_ptr_inits()
         integer :: k, ifn, arm, cond, flag, asg, tru
         do k = 1, npinit
@@ -371,8 +371,8 @@ contains
         end do
     end subroutine flush_ptr_inits
 
-    ! The pointers of modules initialized with targets: associated at the
-    ! start of the main program, each in its module's scope.
+    !> The pointers of modules initialized with targets: associated at the
+    !> start of the main program, each in its module's scope.
     module subroutine module_ptr_inits()
         integer :: k, saved
         saved = cur_scope
@@ -385,8 +385,8 @@ contains
         cur_scope = saved
     end subroutine module_ptr_inits
 
-    ! The target of pointer entity e, initialized in a procedure: a variable
-    ! of the procedure must be SAVEd (by SAVE, or an initial value).
+    !> The target of pointer entity e, initialized in a procedure: a variable
+    !> of the procedure must be SAVEd (by SAVE, or an initial value).
     subroutine check_saved_target(e)
         integer, value :: e
         integer :: x, f, j, d, q
@@ -419,7 +419,7 @@ contains
         end subroutine bad
     end subroutine check_saved_target
 
-    ! p => t, for entity e (p) declared with initializer => t.
+    !> p => t, for entity e (p) declared with initializer => t.
     integer function ptr_init_stmt(e) result(pa)
         integer, value :: e
         pa = new_node(N_PTR_ASSIGN, nodes(e)%line, nodes(e)%col)
@@ -540,8 +540,8 @@ contains
     end subroutine compile_module
 
     ! ------------------------------------------------------------ native modules
-    ! Called before compiling: module name is native, with the text of its
-    ! library before and after the wrappers.
+    !> Called before compiling: module name is native, with the text of its
+    !> library before and after the wrappers.
     module subroutine add_native_module(name, head, tail)
         character(*), intent(in) :: name, head, tail
         type(native_mod_t), allocatable :: tmp(:)
@@ -560,9 +560,9 @@ contains
         call move_alloc(tmp, native_mods)
     end subroutine add_native_module
 
-    ! Native module name stands for a module of a gfortran module file: its
-    ! library's source is a module that uses the real one and holds the
-    ! wrappers, which call each procedure (specs) by its name there (calls).
+    !> Native module name stands for a module of a gfortran module file: its
+    !> library's source is a module that uses the real one and holds the
+    !> wrappers, which call each procedure (specs) by its name there (calls).
     module subroutine native_external(name, flags, specs, calls)
         character(*), intent(in) :: name, flags
         type(name_t), intent(in) :: specs(:), calls(:)
@@ -589,7 +589,7 @@ contains
         k = 0
     end function native_index
 
-    ! A native module may not have variables: the library would have its own.
+    !> A native module may not have variables: the library would have its own.
     module subroutine check_native_module(m, sc)
         integer, value :: m, sc
         integer :: id
@@ -603,9 +603,9 @@ contains
         end do
     end subroutine check_native_module
 
-    ! --native-probe: a module that is not native may not have variables
-    ! either, since a native procedure using it would see the library's own
-    ! copy of them.
+    !> `--native-probe`: a module that is not native may not have variables
+    !> either, since a native procedure using it would see the library's own
+    !> copy of them.
     module subroutine check_probe_module(m, sc)
         integer, value :: m, sc
         integer :: id
@@ -619,7 +619,7 @@ contains
         end do
     end subroutine check_probe_module
 
-    ! The libraries' sources, once every procedure has its wrapper.
+    !> The libraries' sources, once every procedure has its wrapper.
     module subroutine finish_native()
         integer :: k, i, j
         logical, allocatable :: called(:), keep(:)
@@ -654,11 +654,11 @@ contains
             prog%libs(k)%flags = native_mods(k)%flags
         end do
     contains
-        ! The wrappers must be PUBLIC: in a module whose default is PRIVATE,
-        ! gfortran gives private procedures hidden visibility on ELF systems,
-        ! so the library would not export them even with BIND(C). So a PUBLIC
-        ! statement naming them goes before the native module's CONTAINS
-        ! (the module's own, not that of a type definition).
+        !> The wrappers must be PUBLIC: in a module whose default is PRIVATE,
+        !> gfortran gives private procedures hidden visibility on ELF systems,
+        !> so the library would not export them even with BIND(C). So a PUBLIC
+        !> statement naming them goes before the native module's CONTAINS
+        !> (the module's own, not that of a type definition).
         function with_public(text, lib) result(r)
             character(*), intent(in) :: text
             integer, value :: lib
@@ -721,7 +721,7 @@ contains
             end if
         end function first_word
 
-        ! The first two words of s, separated by one blank.
+        !> The first two words of s, separated by one blank.
         function first_two(s) result(w)
             character(*), intent(in) :: s
             character(:), allocatable :: w, rest
@@ -737,7 +737,7 @@ contains
         end function starts_with
     end subroutine finish_native
 
-    ! Why procedure pid cannot be called natively, or ''.
+    !> Why procedure pid cannot be called natively, or ''.
     module function native_unsupported(pid) result(why)
         integer, value :: pid
         character(:), allocatable :: why
@@ -773,8 +773,8 @@ contains
         end if
     end function native_unsupported
 
-    ! The body of procedure pid of native module lib: a call of its wrapper,
-    ! which is added to the library's source.
+    !> The body of procedure pid of native module lib: a call of its wrapper,
+    !> which is added to the library's source.
     module subroutine gen_native(pid, lib)
         integer, value :: pid, lib
         character(:), allocatable :: why, name
@@ -842,8 +842,8 @@ contains
         native_cur = i
     end subroutine gen_native
 
-    ! Whether procedure f (or one inside it) declares a SAVE variable, by the
-    ! attribute or an initial value.
+    !> Whether procedure f (or one inside it) declares a SAVE variable, by the
+    !> attribute or an initial value.
     recursive logical function has_saved(f) result(yes)
         integer, value :: f
         integer :: j, k, d
@@ -865,12 +865,12 @@ contains
         end do
     end function has_saved
 
-    ! The wrapper of procedure pid: a BIND(C) subroutine taking the addresses
-    ! of sfort's storage of the arguments and result (8-byte INTEGER, REAL and
-    ! COMPLEX, default LOGICAL) and the extents of the arrays, converting to
-    ! and from the dummies' kinds where they differ. An absent OPTIONAL
-    ! argument has a null address, which gives a disassociated pointer or an
-    ! unallocated variable, so it is absent in the call too.
+    !> The wrapper of procedure pid: a BIND(C) subroutine taking the addresses
+    !> of sfort's storage of the arguments and result (8-byte INTEGER, REAL and
+    !> COMPLEX, default LOGICAL) and the extents of the arrays, converting to
+    !> and from the dummies' kinds where they differ. An absent OPTIONAL
+    !> argument has a null address, which gives a disassociated pointer or an
+    !> unallocated variable, so it is absent in the call too.
     module function native_wrapper(pid) result(w)
         integer, value :: pid
         character(:), allocatable :: w, call_args, decl, setup, back, p, v, shp, name, nl, callee
@@ -983,8 +983,8 @@ contains
     end function convert_to
 
 
-    ! Apply the PUBLIC and PRIVATE statements among the first nspec
-    ! statements of module m to the entities of its scope sc.
+    !> Apply the PUBLIC and PRIVATE statements among the first nspec
+    !> statements of module m to the entities of its scope sc.
     module subroutine resolve_access(m, sc, nspec, default_private)
         integer, value :: m, sc, nspec
         logical, intent(in) :: default_private
@@ -1052,8 +1052,8 @@ contains
         id = 0
     end function find_in_scope
 
-    ! USE: make the module's entities (or those listed in ONLY) visible in the
-    ! current scope, under their local names.
+    !> `USE`: make the module's entities (or those listed in ONLY) visible in the
+    !> current scope, under their local names.
     module subroutine import_use(u)
         integer, value :: u
         integer :: msc, i, j, k, id
@@ -1193,7 +1193,7 @@ contains
         end if
     end subroutine import_symbol
 
-    ! The intrinsic module ISO_FORTRAN_ENV, created on first use.
+    !> The intrinsic module ISO_FORTRAN_ENV, created on first use.
     module integer function intrinsic_env() result(sc)
         integer :: saved, cid
         if (env_scope == 0) then
@@ -1254,11 +1254,11 @@ contains
         end subroutine constant
     end function intrinsic_env
 
-    ! The intrinsic module ISO_C_BINDING, created on first use: the kinds of
-    ! the C types and the special characters, with gfortran's values (on this
-    ! system: C_LONG is 4 on Windows, 8 elsewhere), and C_SIZEOF; C_PTR,
-    ! C_LOC and the other parts of C pointers are there, to give a clear
-    ! error where they are used.
+    !> The intrinsic module ISO_C_BINDING, created on first use: the kinds of
+    !> the C types and the special characters, with gfortran's values (on this
+    !> system: C_LONG is 4 on Windows, 8 elsewhere), and C_SIZEOF; C_PTR,
+    !> C_LOC and the other parts of C pointers are there, to give a clear
+    !> error where they are used.
     module integer function intrinsic_cbind() result(sc)
         ! (The fast kinds as the C library of this system has them: 8, 8 for
         ! int_fast16_t and int_fast32_t on Linux, 2, 4 on Windows; long double
@@ -1324,9 +1324,9 @@ contains
     end function intrinsic_cbind
 
     ! ------------------------------------------------------------ statement functions
-    ! Statement s, at the end of the declarations: whether it defines a
-    ! statement function, f(x, y) = expr, f not an array and the arguments
-    ! distinct names; if so it is recorded.
+    !> Statement s, at the end of the declarations: whether it defines a
+    !> statement function, f(x, y) = expr, f not an array and the arguments
+    !> distinct names; if so it is recorded.
     module logical function stmt_function_def(s) result(yes)
         integer, value :: s
         integer :: t, j, id, k, ty
@@ -1402,8 +1402,8 @@ contains
         end function refers_to
     end function stmt_function_def
 
-    ! A reference n of a statement function: n becomes its expression, with
-    ! the arguments for the dummies, converted to the function's type.
+    !> A reference n of a statement function: n becomes its expression, with
+    !> the arguments for the dummies, converted to the function's type.
     module recursive subroutine stmt_function_expand(n)
         integer, value :: n
         integer :: k, sc, id, j, e, r, kw, kn, a, at
@@ -1465,7 +1465,7 @@ contains
         call expand_all(e)
         stmt_fn_limit = j
     contains
-        ! A copy of the tree at x, with the arguments (copies) for the dummies.
+        !> A copy of the tree at x, with the arguments (copies) for the dummies.
         recursive integer function copy_subst(x) result(c)
             integer, value :: x
             integer :: q, y, lhs
@@ -1499,7 +1499,7 @@ contains
             end if
         end function copy_subst
 
-        ! A copy of an argument, in parentheses (a value, not a variable).
+        !> A copy of an argument, in parentheses (a value, not a variable).
         recursive integer function copy_subst_arg(x) result(c)
             integer, value :: x
             integer :: y
@@ -1565,9 +1565,9 @@ contains
         end do
     end function is_dummy_or_result
 
-    ! Whether the body of procedure fn may change its dummy argument dn:
-    ! assign to it (or to an element or component), read it, use it as a DO
-    ! variable, allocate or deallocate it, or pass it to a subroutine.
+    !> Whether the body of procedure fn may change its dummy argument dn:
+    !> assign to it (or to an element or component), read it, use it as a DO
+    !> variable, allocate or deallocate it, or pass it to a subroutine.
     module logical function changes_dummy(fn, dn) result(yes)
         integer, value :: fn
         character(*), intent(in) :: dn
@@ -1622,7 +1622,7 @@ contains
             end do
         end function walk
 
-        ! Whether the program has an external function named nm.
+        !> Whether the program has an external function named nm.
         logical function external_named(nm) result(has)
             character(*), intent(in) :: nm
             integer :: q
@@ -1650,11 +1650,11 @@ contains
         end function base_is
     end function changes_dummy
 
-    ! Whether dummy i (without INTENT) of procedure pid is never changed by
-    ! its body, so that it is passed in only: known when the procedure has a
-    ! body (not an interface's), its executable statements.
-    ! Whether procedure node f has executable statements (a body), not
-    ! only a specification part, as an interface body has.
+    !> Whether dummy i (without INTENT) of procedure pid is never changed by
+    !> its body, so that it is passed in only: known when the procedure has a
+    !> body (not an interface's), its executable statements.
+    !> Whether procedure node f has executable statements (a body), not
+    !> only a specification part, as an interface body has.
     module logical function has_body(f) result(yes)
         integer, value :: f
         integer :: q
@@ -1694,9 +1694,9 @@ contains
         end do
     end function dummy_unchanged
 
-    ! Collect the signature of function f: the types and ranks of its dummy
-    ! arguments and result, and their storage. Checks the restrictions on
-    ! pure functions that concern declarations.
+    !> Collect the signature of function f: the types and ranks of its dummy
+    !> arguments and result, and their storage. Checks the restrictions on
+    !> pure functions that concern declarations.
     module subroutine declare_function(f, msc)
         integer, value :: f, msc
         integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep, host
@@ -2269,7 +2269,7 @@ contains
         syms(id)%rank = procs(pid)%rrank
     contains
 
-        ! Whether the values in PARAMETER declaration d use a dummy argument.
+        !> Whether the values in PARAMETER declaration d use a dummy argument.
         logical function uses_dummies(d) result(yes)
             integer, value :: d
             integer :: q, r
@@ -2293,11 +2293,11 @@ contains
                        '(:), or all given, as in '//nm//'(n) or '//nm//'(*)')
         end subroutine assumed_only
 
-        ! Explicit-shape dummy array nm (dummy j) of derived type, with
-        ! declared shape shp: received as an assumed-shape array with the
-        ! declared (constant) lower bounds; on entry its extents are checked
-        ! against the declared ones (sequence association, as with an
-        ! array element or an actual of another shape, is not supported).
+        !> Explicit-shape dummy array nm (dummy j) of derived type, with
+        !> declared shape shp: received as an assumed-shape array with the
+        !> declared (constant) lower bounds; on entry its extents are checked
+        !> against the declared ones (sequence association, as with an
+        !> array element or an actual of another shape, is not supported).
         subroutine dt_explicit_shape(shp)
             integer, value :: shp
             integer :: d, sp
@@ -2333,7 +2333,7 @@ contains
             dt_shape_name(ndt_shape)%s = nm
         end subroutine dt_explicit_shape
 
-        ! PROCEDURE(iface) declarations of dummies.
+        !> PROCEDURE(iface) declarations of dummies.
         subroutine procedure_dummies(d)
             integer, value :: d
             integer :: ii, jj, ee, ipid, at
@@ -2378,7 +2378,7 @@ contains
         end function module_compiled
     end subroutine declare_function
 
-    ! The procedure whose interface PROCEDURE(name) gives.
+    !> The procedure whose interface PROCEDURE(name) gives.
     module integer function interface_proc(name) result(ipid)
         character(*), intent(in) :: name
         integer :: id
@@ -2389,9 +2389,9 @@ contains
         if (ipid == 0) call error('"'//name//'" is not an interface or a procedure with an explicit interface')
     end function interface_proc
 
-    ! A procedure node without a body: name, subroutine or function, its
-    ! dummies (names x1, x2, ...) declared by type ty(k), derived type
-    ! dt(k) and rank r(k), and its result type rty (for a function).
+    !> A procedure node without a body: name, subroutine or function, its
+    !> dummies (names x1, x2, ...) declared by type ty(k), derived type
+    !> dt(k) and rank r(k), and its result type rty (for a function).
     module recursive integer function made_proc(name, is_sub, ty, dt, r, rty) result(pid)
         character(*), intent(in) :: name
         logical, intent(in) :: is_sub
@@ -2476,7 +2476,7 @@ contains
         end function made_decl
     end function made_proc
 
-    ! The placeholder interface of dummy procedures with implicit interfaces.
+    !> The placeholder interface of dummy procedures with implicit interfaces.
     module recursive integer function implicit_proc() result(pid)
         integer, allocatable :: none(:)
         integer :: keep_l, keep_c
@@ -2492,8 +2492,8 @@ contains
         pid = implicit_pid
     end function implicit_proc
 
-    ! Whether name is called in the statements of procedure f: with CALL
-    ! (calls), or as a function (otherwise).
+    !> Whether name is called in the statements of procedure f: with CALL
+    !> (calls), or as a function (otherwise).
     module recursive logical function called_in(f, name, calls) result(yes)
         integer, value :: f
         character(*), intent(in) :: name
@@ -2529,9 +2529,9 @@ contains
         end function walk
     end function called_in
 
-    ! A call n (function or CALL) through dummy procedure id with an implicit
-    ! interface: an interface is made from its arguments, and n becomes a
-    ! call of it through the dummy's value.
+    !> A call n (function or CALL) through dummy procedure id with an implicit
+    !> interface: an interface is made from its arguments, and n becomes a
+    !> call of it through the dummy's value.
     module recursive subroutine implicit_call(n, id)
         integer, value :: n, id
         integer :: k, a, sdt, ipid, i, v
@@ -2606,10 +2606,10 @@ contains
         if (len(what) < 0) continue
     end subroutine implicit_call
 
-    ! The interface blocks of procedure f that describe its dummy procedures:
-    ! each becomes a procedure without a body (in a scope of its own), and
-    ! its node is marked with it, so that it is not taken as describing an
-    ! external procedure.
+    !> The interface blocks of procedure f that describe its dummy procedures:
+    !> each becomes a procedure without a body (in a scope of its own), and
+    !> its node is marked with it, so that it is not taken as describing an
+    !> external procedure.
     module recursive subroutine declare_dummy_interfaces(f, msc)
         integer, value :: f, msc
         integer :: k, s, i, e, j, args, sc, saved, usaved
@@ -2640,7 +2640,7 @@ contains
         end do
     end subroutine declare_dummy_interfaces
 
-    ! Whether the interfaces of procedures a and b agree (arguments and result).
+    !> Whether the interfaces of procedures a and b agree (arguments and result).
     module logical function same_interface(a, b) result(yes)
         integer, value :: a, b
         integer :: i
@@ -2661,7 +2661,7 @@ contains
         yes = .true.
     end function same_interface
 
-    ! The table of interface pid, for calls through dummies and pointers.
+    !> The table of interface pid, for calls through dummies and pointers.
     module integer function ptab_of(pid) result(t)
         integer, value :: pid
         integer, allocatable :: tmp(:)
@@ -2679,7 +2679,7 @@ contains
         t = nptab
     end function ptab_of
 
-    ! Procedure pid may be called through dummies and pointers.
+    !> Procedure pid may be called through dummies and pointers.
     module subroutine add_ptarget(pid)
         integer, value :: pid
         integer, allocatable :: tmp(:)
@@ -2696,9 +2696,9 @@ contains
         ptargets(nptarget) = pid
     end subroutine add_ptarget
 
-    ! The value of procedure k (a name, a procedure dummy or pointer, or
-    ! null()) given where the interface of ipid is expected: a node of the
-    ! procedure's number (or of the variable holding it).
+    !> The value of procedure k (a name, a procedure dummy or pointer, or
+    !> null()) given where the interface of ipid is expected: a node of the
+    !> procedure's number (or of the variable holding it).
     module recursive integer function proc_value(k, ipid, what) result(v)
         integer, value :: k, ipid
         character(*), intent(in) :: what
@@ -2733,7 +2733,7 @@ contains
         call add_ptarget(t)
         v = i8_value(t)
     contains
-        ! A hidden INTEGER(8) variable holding n.
+        !> A hidden INTEGER(8) variable holding n.
         integer function i8_value(nv) result(r)
             integer, value :: nv
             integer :: hid, pc
@@ -2745,7 +2745,7 @@ contains
         end function i8_value
     end function proc_value
 
-    ! PROCEDURE(iface), POINTER :: names [=> null()]: procedure pointers.
+    !> PROCEDURE(iface), POINTER :: names [=> null()]: procedure pointers.
     module subroutine declare_procvar(s)
         integer, value :: s
         integer :: i, e, ipid, attrs, slot, id, k, pc
@@ -2780,7 +2780,7 @@ contains
         end do
     end subroutine declare_procvar
 
-    ! Whether a shape is assumed, as (:, :) or (0:).
+    !> Whether a shape is assumed, as (:, :) or (0:).
     module logical function is_assumed_shape(shape) result(yes)
         integer, value :: shape
         integer :: dm, spec
@@ -2795,9 +2795,9 @@ contains
         end do
     end function is_assumed_shape
 
-    ! Replace the dummies of pid by expanded ones: a derived-type dummy
-    ! becomes one dummy per leaf, named p%x. The dummies as declared are kept
-    ! for matching actual arguments.
+    !> Replace the dummies of pid by expanded ones: a derived-type dummy
+    !> becomes one dummy per leaf, named p%x. The dummies as declared are kept
+    !> for matching actual arguments.
     module subroutine expand_dummies(pid, ddt, dlo)
         integer, value :: pid
         integer, intent(in) :: ddt(:)
@@ -2927,7 +2927,7 @@ contains
         procs(pid)%nd = ne
     end subroutine expand_dummies
 
-    ! Storage for a leaf of a function result: a slot, or an array allocated on entry.
+    !> Storage for a leaf of a function result: a slot, or an array allocated on entry.
     module integer function leaf_storage(full, lf, extra) result(st)
         character(*), intent(in) :: full
         type(leaf_t), intent(in) :: lf
@@ -2962,11 +2962,11 @@ contains
         end if
     end function leaf_storage
 
-    ! Matched actual arguments of a call of pid, expanded like its dummies:
-    ! a structure argument gives a reference to each of its leaves.
-    ! Structure k of type dt copied into a new object, for a CLASS dummy: the
-    ! node of its handle. It is copied back (if back and k is a variable) and
-    ! freed after the call.
+    !> Matched actual arguments of a call of pid, expanded like its dummies:
+    !> a structure argument gives a reference to each of its leaves.
+    !> Structure k of type dt copied into a new object, for a CLASS dummy: the
+    !> node of its handle. It is copied back (if back and k is a variable) and
+    !> freed after the call.
     module recursive integer function heap_copy(k, dt, back) result(h)
         integer, value :: k, dt
         logical, intent(in) :: back
@@ -2985,8 +2985,8 @@ contains
         h = name_node_of(hid)
     end function heap_copy
 
-    ! Value k passed to a CLASS(*) dummy: the node of a CLASS(*) copy of it,
-    ! copied back (if back and k is a variable) and freed after the call.
+    !> Value k passed to a CLASS(*) dummy: the node of a CLASS(*) copy of it,
+    !> copied back (if back and k is a variable) and freed after the call.
     module recursive integer function any_copy(k, back) result(h)
         integer, value :: k
         logical, intent(in) :: back
@@ -3004,7 +3004,7 @@ contains
         h = name_node_of(hid)
     end function any_copy
 
-    ! After a call: copy back and free the objects made by heap_copy since mark.
+    !> After a call: copy back and free the objects made by heap_copy since mark.
     module recursive subroutine finish_copies(mark)
         integer, value :: mark
         integer :: i, pc
@@ -3033,7 +3033,7 @@ contains
         ncopyback = mark
     end subroutine finish_copies
 
-    ! Whether structure designator k is a variable (not a constructor or result).
+    !> Whether structure designator k is a variable (not a constructor or result).
     module logical function struct_variable(k) result(yes)
         integer, value :: k
         integer :: id
@@ -3167,8 +3167,8 @@ contains
         end do
     end subroutine expand_actuals
 
-    ! The element, in the current element loop, of array of structures k: a
-    ! whole array variable of rank 1, as k(lbound(k, 1) + index).
+    !> The element, in the current element loop, of array of structures k: a
+    !> whole array variable of rank 1, as k(lbound(k, 1) + index).
     module recursive integer function loop_element(k) result(e)
         integer, value :: k
         integer :: id, ix, lb, one, add, i, a, kw, dim
@@ -3299,14 +3299,14 @@ contains
         call add_kid(e, add)
     end function loop_element
 
-    ! Before compiling: a procedure that may call itself, directly or through
-    ! others, is compiled as RECURSIVE (as Fortran 2018 makes procedures by
-    ! default, and as gfortran runs them). The calls are found by name in the
-    ! syntax tree, generously: a name, a component name or an operator may
-    ! refer to every procedure, generic or binding of that name. (An ELEMENTAL
-    ! procedure cannot be RECURSIVE; a cycle through one is still reported.)
-    ! Whether dummy name (or a leaf of it, name%...) of procedure pid has the
-    ! VALUE attribute.
+    !> Before compiling: a procedure that may call itself, directly or through
+    !> others, is compiled as RECURSIVE (as Fortran 2018 makes procedures by
+    !> default, and as gfortran runs them). The calls are found by name in the
+    !> syntax tree, generously: a name, a component name or an operator may
+    !> refer to every procedure, generic or binding of that name. (An ELEMENTAL
+    !> procedure cannot be RECURSIVE; a cycle through one is still reported.)
+    !> Whether dummy name (or a leaf of it, name%...) of procedure pid has the
+    !> VALUE attribute.
     module logical function is_value_dummy(pid, name) result(yes)
         integer, value :: pid
         character(*), intent(in) :: name
@@ -3322,7 +3322,7 @@ contains
         end do
     end function is_value_dummy
 
-    ! IMPLICIT NONE statement s in scope sc: (TYPE), (EXTERNAL) or both.
+    !> IMPLICIT NONE statement s in scope sc: (TYPE), (EXTERNAL) or both.
     module subroutine implicit_none_stmt(s, sc)
         integer, value :: s, sc
         integer :: j, r, ty, k, l
@@ -3517,7 +3517,7 @@ contains
             head(a) = ne
         end subroutine add_edge
 
-        ! Generic names, bindings and operators: name -> the names it stands for.
+        !> Generic names, bindings and operators: name -> the names it stands for.
         recursive subroutine walk(n)
             integer, value :: n
             integer :: k, g, c
@@ -3553,8 +3553,8 @@ contains
             end do
         end subroutine walk
 
-        ! The names procedure cur may call: in its statements, not in those of
-        ! its internal procedures (procedures of their own).
+        !> The names procedure cur may call: in its statements, not in those of
+        !> its internal procedures (procedures of their own).
         recursive subroutine walk_body(n)
             integer, value :: n
             integer :: k
@@ -3602,10 +3602,10 @@ contains
             end do
         end subroutine refs
 
-        ! Strongly connected components (Tarjan, without recursion): a
-        ! procedure in one with other procedures is on a cycle through them.
-        ! (A procedure that calls only itself is not made RECURSIVE: gfortran
-        ! rejects that too.)
+        !> Strongly connected components (Tarjan, without recursion): a
+        !> procedure in one with other procedures is on a cycle through them.
+        !> (A procedure that calls only itself is not made RECURSIVE: gfortran
+        !> rejects that too.)
         subroutine mark()
             integer, allocatable :: idx(:), low(:), stk(:), comp(:), csize(:), cs(:), ce(:)
             logical, allocatable :: on(:)

@@ -1,12 +1,12 @@
 ! SPDX-License-Identifier: MIT
-! A reader for fpm.toml, the manifest of an fpm package: the TOML that fpm
-! manifests use (tables, arrays of tables, dotted keys, strings, booleans,
-! numbers, arrays and inline tables). Each value becomes an entry: its table
-! ("" for the top, "executable", "preprocess.cpp", ...), the number of the
-! table in an array of tables ([[test]]: 1, 2, ...; 0 otherwise), its key
-! relative to the table, with the keys of inline tables joined by dots
-! ("minpack.git"), and its value: a string, or for an array its elements
-! separated by achar(1).
+!> A reader for fpm.toml, the manifest of an fpm package: the TOML that fpm
+!> manifests use (tables, arrays of tables, dotted keys, strings, booleans,
+!> numbers, arrays and inline tables). Each value becomes an entry: its table
+!> ("" for the top, "executable", "preprocess.cpp", ...), the number of the
+!> table in an array of tables ([[test]]: 1, 2, ...; 0 otherwise), its key
+!> relative to the table, with the keys of inline tables joined by dots
+!> ("minpack.git"), and its value: a string, or for an array its elements
+!> separated by achar(1).
 module sf_fpm
     use sf_base
     implicit none
@@ -26,7 +26,7 @@ module sf_fpm
 
 contains
 
-    ! The entries of the manifest at path (n of them).
+    !> The entries of the manifest at path (n of them).
     subroutine toml_read(path, e, n)
         character(*), intent(in) :: path
         type(toml_entry_t), allocatable, intent(out) :: e(:)
@@ -133,8 +133,8 @@ contains
             e(n)%value = v
         end subroutine add
 
-        ! The value v of key: an inline table adds an entry for each of its
-        ! keys.
+        !> The value v of key: an inline table adds an entry for each of its
+        !> keys.
         recursive subroutine value(v, key)
             character(*), intent(in) :: v, key
             character(:), allocatable :: s, items, part
@@ -176,7 +176,7 @@ contains
             end select
         end subroutine value
 
-        ! A string (its text), or a boolean or number (as written).
+        !> A string (its text), or a boolean or number (as written).
         function scalar(t) result(r)
             character(*), intent(in) :: t
             character(:), allocatable :: r
@@ -224,8 +224,8 @@ contains
         u = 0
     end function error_unit_
 
-    ! Where the item of a list (array or inline table) starting at p ends:
-    ! at its top-level comma, or past the end.
+    !> Where the item of a list (array or inline table) starting at p ends:
+    !> at its top-level comma, or past the end.
     integer function item_end(s, p) result(q)
         character(*), intent(in) :: s
         integer, intent(in) :: p
@@ -253,7 +253,7 @@ contains
         end do
     end function item_end
 
-    ! Whether statement s has a value not finished yet.
+    !> Whether statement s has a value not finished yet.
     logical function open_value(s)
         character(*), intent(in) :: s
         integer :: k, lev, eq
@@ -289,7 +289,7 @@ contains
         open_value = lev > 0
     end function open_value
 
-    ! Line s without its comment (# outside strings).
+    !> Line s without its comment (# outside strings).
     function strip_comment(s) result(r)
         character(*), intent(in) :: s
         character(:), allocatable :: r
@@ -309,7 +309,7 @@ contains
         r = s
     end function strip_comment
 
-    ! A key as written (a.b, "a".b) with its parts unquoted.
+    !> A key as written (a.b, "a".b) with its parts unquoted.
     function unquote_key(t) result(r)
         character(*), intent(in) :: t
         character(:), allocatable :: r
@@ -321,7 +321,7 @@ contains
         end do
     end function unquote_key
 
-    ! The value of key in table (array element idx), or default.
+    !> The value of key in table (array element idx), or default.
     function toml_get(e, n, table, idx, key, default) result(v)
         type(toml_entry_t), intent(in) :: e(:)
         integer, intent(in) :: n, idx
@@ -334,7 +334,7 @@ contains
         end do
     end function toml_get
 
-    ! The number of tables of the array of tables [[table]].
+    !> The number of tables of the array of tables [[table]].
     integer function toml_count(e, n, table) result(c)
         type(toml_entry_t), intent(in) :: e(:)
         integer, intent(in) :: n
@@ -346,8 +346,8 @@ contains
         end do
     end function toml_count
 
-    ! Whether there is a table [table] (or a key of the form table.x at the
-    ! top, or in a table that table is inside).
+    !> Whether there is a table [table] (or a key of the form table.x at the
+    !> top, or in a table that table is inside).
     logical function toml_has_table(e, n, table) result(yes)
         type(toml_entry_t), intent(in) :: e(:)
         integer, intent(in) :: n
@@ -361,8 +361,8 @@ contains
         end do
     end function toml_has_table
 
-    ! The first parts of the keys of [table], each once (the names of the
-    ! dependencies in [dependencies]).
+    !> The first parts of the keys of [table], each once (the names of the
+    !> dependencies in [dependencies]).
     subroutine toml_keys(e, n, table, names, count)
         type(toml_entry_t), intent(in) :: e(:)
         integer, intent(in) :: n

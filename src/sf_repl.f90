@@ -1,15 +1,15 @@
 ! SPDX-License-Identifier: MIT
-! The interactive REPL, started by sfort without a source file.
-!
-! The session is a buffer of Fortran source in five sections: modules, USE
-! and IMPLICIT statements, declarations, executable statements and contained
-! procedures, which make up "program repl_session". Each step (a statement,
-! a completed construct, a declaration, a procedure, a module, or a bare
-! expression to show) runs in a child sfort process, which compiles the whole
-! buffer, so that an error rejects the entry and leaves the session as it
-! was. The child restores the values kept from the earlier steps, runs only
-! the new statements (the earlier ones are compiled but jumped over), and
-! saves the values again; so earlier output is not repeated.
+!> The interactive REPL, started by sfort without a source file.
+!>
+!> The session is a buffer of Fortran source in five sections: modules, USE
+!> and IMPLICIT statements, declarations, executable statements and contained
+!> procedures, which make up "program repl_session". Each step (a statement,
+!> a completed construct, a declaration, a procedure, a module, or a bare
+!> expression to show) runs in a child sfort process, which compiles the whole
+!> buffer, so that an error rejects the entry and leaves the session as it
+!> was. The child restores the values kept from the earlier steps, runs only
+!> the new statements (the earlier ones are compiled but jumped over), and
+!> saves the values again; so earlier output is not repeated.
 module sf_repl
     use, intrinsic :: iso_fortran_env, only: input_unit, output_unit, error_unit
     use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
@@ -30,29 +30,29 @@ module sf_repl
         end subroutine c_setenv
     end interface
 
-    ! Background compilation (.compile on, or --background-compile): after
-    ! each entry the program of the buffer is built in the background by
-    ! "sfort --compile" (with bounds checking), one build at a time; .run
-    ! runs the executable when the values kept are those of the buffer, and
-    ! .time also times it. Each build is named by the hash of its program:
-    ! files bg_base_<hash>.f90, .exe, .log and the marker .ok or .fail.
+    !> Background compilation (.compile on, or --background-compile): after
+    !> each entry the program of the buffer is built in the background by
+    !> "sfort --compile" (with bounds checking), one build at a time; .run
+    !> runs the executable when the values kept are those of the buffer, and
+    !> .time also times it. Each build is named by the hash of its program:
+    !> files bg_base_<hash>.f90, .exe, .log and the marker .ok or .fail.
     logical :: bg_on = .false.
     character(:), allocatable :: bg_busy
-    ! Options for the child sforts (-I, -L, -l, library files).
+    !> Options for the child sforts (-I, -L, -l, library files).
     character(:), allocatable :: child_opts
-    ! Native procedures: the procedures entered (with the USE and IMPLICIT
-    ! lines) are also tried as a native module, repl_native, which the
-    ! program uses, by "sfort --native-probe" in the background (files
-    ! bg_base_n<key>..., key the hash of the modules, USE lines and
-    ! procedures). Once that succeeds, every step and expression runs with
-    ! the procedures compiled, while the values kept stay in the session.
+    !> Native procedures: the procedures entered (with the USE and IMPLICIT
+    !> lines) are also tried as a native module, repl_native, which the
+    !> program uses, by "sfort --native-probe" in the background (files
+    !> bg_base_n<key>..., key the hash of the modules, USE lines and
+    !> procedures). Once that succeeds, every step and expression runs with
+    !> the procedures compiled, while the values kept stay in the session.
     character(:), allocatable :: bg_nbusy
 
     type :: line_t
         character(:), allocatable :: s
     end type line_t
 
-    ! Sections of the buffer.
+    !> Sections of the buffer.
     integer, parameter :: S_MOD = 1, S_USE = 2, S_SPEC = 3, S_EXEC = 4, S_PROC = 5
     type :: section_t
         type(line_t), allocatable :: l(:)
@@ -60,12 +60,12 @@ module sf_repl
     end type section_t
     type(section_t) :: sec(5)
 
-    ! Executable lines already run; whether the buffer must run again from
-    ! the start (after an edit or a load).
+    !> Executable lines already run; whether the buffer must run again from
+    !> the start (after an edit or a load).
     integer :: ndone = 0
     logical :: needs_run = .false.
-    ! Files of the session: the state kept, the next state, the program for
-    ! the child, its error output.
+    !> Files of the session: the state kept, the next state, the program for
+    !> the child, its error output.
     character(:), allocatable :: st_cur, st_new, src_file, err_file, exe, prompt, time_file, probe_file
     logical :: have_state = .false., implicit_mode = .false.
 
@@ -77,17 +77,17 @@ module sf_repl
     ! Notes about declarations replaced by the entry being added.
     type(line_t), allocatable :: notes(:)
     integer :: nnotes = 0
-    ! The number of lines of the entry being added (its messages are shown
-    ! without a line number).
+    !> The number of lines of the entry being added (its messages are shown
+    !> without a line number).
     integer :: nnew = huge(1)
 
-    ! .time: the next step is timed (and its times reported unless quiet,
-    ! when its output is discarded); the times of the last timed step.
+    !> .time: the next step is timed (and its times reported unless quiet,
+    !> when its output is discarded); the times of the last timed step.
     logical :: timing = .false., quiet = .false., report_each = .true.
     real(dp) :: last_compile = 0, last_run = 0
 
-    ! The generated program: for each of its lines, the buffer line shown by
-    ! .list (0 for the wrapper), and the first line of the new entry.
+    !> The generated program: for each of its lines, the buffer line shown by
+    !> .list (0 for the wrapper), and the first line of the new entry.
     integer, allocatable :: gen_map(:)
 
 contains
@@ -189,7 +189,7 @@ contains
         end if
     end function is_command
 
-    ! A new entry, or the first line of a construct.
+    !> A new entry, or the first line of a construct.
     subroutine enter(line)
         character(*), intent(in) :: line
         integer :: sct
@@ -229,7 +229,7 @@ contains
         pend(npend)%s = line
     end subroutine push_pending
 
-    ! A complete entry (one or more lines) for section sct.
+    !> A complete entry (one or more lines) for section sct.
     subroutine entry_done(lines, sct, accepted)
         type(line_t), intent(in) :: lines(:)
         integer, intent(in) :: sct
@@ -279,17 +279,17 @@ contains
                 'no longer fits is now undefined); "." runs the buffer again'
     end subroutine entry_done
 
-    ! The shorthands of the prompt (as in ofort), stored as standard Fortran:
-    !   let x = expr        a declaration of x with the type, kind and rank of
-    !                       expr (an array ALLOCATABLE, a CHARACTER value not a
-    !                       literal of deferred length), then x = expr
-    !   const n = expr      a named constant: type, PARAMETER :: n = expr (an
-    !                       array of implied shape, a CHARACTER one len=*)
-    !   reconst n = expr    the same, replacing the declaration of the named
-    !                       constant n, in its place
-    ! x(3) or n(2,2) gives the shape. The type is the compiler's, of an
-    ! ASSOCIATE of expr (a child step of mode "type"). False if line is not
-    ! one of these.
+    !> The shorthands of the prompt (as in ofort), stored as standard Fortran:
+    !>   let x = expr        a declaration of x with the type, kind and rank of
+    !>                       expr (an array ALLOCATABLE, a CHARACTER value not a
+    !>                       literal of deferred length), then x = expr
+    !>   const n = expr      a named constant: type, PARAMETER :: n = expr (an
+    !>                       array of implied shape, a CHARACTER one len=*)
+    !>   reconst n = expr    the same, replacing the declaration of the named
+    !>                       constant n, in its place
+    !> x(3) or n(2,2) gives the shape. The type is the compiler's, of an
+    !> ASSOCIATE of expr (a child step of mode "type"). False if line is not
+    !> one of these.
     logical function shorthand(line) result(yes)
         character(*), intent(in) :: line
         character(:), allocatable :: t, kw, nm, shape, rhs, decl, ty, text, dims, low
@@ -417,7 +417,7 @@ contains
             call entry_done([line_t(ty//', parameter :: '//nm//dims//' = '//rhs)], S_SPEC)
         end if
     contains
-        ! Whether name n is declared (found), and as a named constant.
+        !> Whether name n is declared (found), and as a named constant.
         subroutine find_declared(n, found, param)
             character(*), intent(in) :: n
             logical, intent(out) :: found, param
@@ -442,7 +442,7 @@ contains
         end subroutine find_declared
     end function shorthand
 
-    ! Text t up to a comment (! outside quotes).
+    !> Text t up to a comment (! outside quotes).
     function without_comment(t) result(r)
         character(*), intent(in) :: t
         character(:), allocatable :: r
@@ -463,7 +463,7 @@ contains
         end do
     end function without_comment
 
-    ! The length of the value of t if it is one character literal, or -1.
+    !> The length of the value of t if it is one character literal, or -1.
     integer function literal_length(t) result(n)
         character(*), intent(in) :: t
         integer :: i
@@ -489,7 +489,7 @@ contains
         end do
     end function literal_length
 
-    ! Lines inserted into section sct before line pos.
+    !> Lines inserted into section sct before line pos.
     subroutine insert_at(sct, pos, lines)
         integer, intent(in) :: sct, pos
         type(line_t), intent(in) :: lines(:)
@@ -504,12 +504,12 @@ contains
         end do
     end subroutine insert_at
 
-    ! Removes from section sct what the new entry declares again: entities
-    ! of a declaration (from the lines declaring them, or those lines), or a
-    ! type definition, procedure or module of the same name; pos is where
-    ! the entry goes (the first line it replaced, or before the first line
-    ! it took names from; 0 for the end). Notes are kept to show if the
-    ! entry is accepted.
+    !> Removes from section sct what the new entry declares again: entities
+    !> of a declaration (from the lines declaring them, or those lines), or a
+    !> type definition, procedure or module of the same name; pos is where
+    !> the entry goes (the first line it replaced, or before the first line
+    !> it took names from; 0 for the end). Notes are kept to show if the
+    !> entry is accepted.
     subroutine replace_earlier(lines, sct, pos)
         type(line_t), intent(in) :: lines(:)
         integer, intent(in) :: sct
@@ -573,7 +573,7 @@ contains
         end do
     end subroutine replace_earlier
 
-    ! The first display line number of section sct, less one.
+    !> The first display line number of section sct, less one.
     integer function offset(sct) result(n)
         integer, intent(in) :: sct
         integer :: k
@@ -596,7 +596,7 @@ contains
         notes(nnotes)%s = text
     end subroutine add_note
 
-    ! The entity of list ents named nm.
+    !> The entity of list ents named nm.
     function matching(ents, nm) result(e)
         type(line_t), intent(in) :: ents(:)
         character(*), intent(in) :: nm
@@ -608,8 +608,8 @@ contains
         end do
     end function matching
 
-    ! How entity e is declared by line: its value for a named constant (as
-    ! "10"), otherwise the type and the entity (as "real :: x(3)").
+    !> How entity e is declared by line: its value for a named constant (as
+    !> "10"), otherwise the type and the entity (as "real :: x(3)").
     function declared_as(line, e) result(s)
         character(*), intent(in) :: line, e
         character(:), allocatable :: s, t
@@ -627,8 +627,8 @@ contains
         s = s//' '//t
     end function declared_as
 
-    ! The entities declared by a type declaration line (as written, one per
-    ! element), and where they start; none for other lines.
+    !> The entities declared by a type declaration line (as written, one per
+    !> element), and where they start; none for other lines.
     subroutine decl_entities(line, ents, start)
         character(*), intent(in) :: line
         type(line_t), allocatable, intent(out) :: ents(:)
@@ -721,7 +721,7 @@ contains
         end do
     end function top_level_colons
 
-    ! The name of an entity as written ("x(3) = 0" gives "x").
+    !> The name of an entity as written ("x(3) = 0" gives "x").
     function entity_name(e) result(nm)
         character(*), intent(in) :: e
         character(:), allocatable :: nm, t
@@ -735,8 +735,8 @@ contains
         nm = t(1:i)
     end function entity_name
 
-    ! The name defined by a block entry: a type definition (in the
-    ! declarations), a procedure or a module; '' otherwise.
+    !> The name defined by a block entry: a type definition (in the
+    !> declarations), a procedure or a module; '' otherwise.
     function block_name(line, sct) result(nm)
         character(*), intent(in) :: line
         integer, intent(in) :: sct
@@ -771,7 +771,7 @@ contains
         end select
     end function block_name
 
-    ! The lines first:last of the block of section sct named name (0 if none).
+    !> The lines first:last of the block of section sct named name (0 if none).
     subroutine find_block(sct, name, first, last)
         integer, intent(in) :: sct
         character(*), intent(in) :: name
@@ -816,7 +816,7 @@ contains
     end subroutine append
 
     ! ---------------------------------------------------------------- classifying lines
-    ! The section for the first line of an entry.
+    !> The section for the first line of an entry.
     integer function classify(line) result(sct)
         character(*), intent(in) :: line
         character(:), allocatable :: t, w1, w2
@@ -855,8 +855,8 @@ contains
         end select
     end function is_spec_start
 
-    ! FUNCTION or SUBROUTINE after prefixes and a type, as in
-    ! "pure real(8) function f(x)".
+    !> FUNCTION or SUBROUTINE after prefixes and a type, as in
+    !> "pure real(8) function f(x)".
     logical function is_procedure_start(t) result(yes)
         character(*), intent(in) :: t
         integer :: p, q
@@ -874,9 +874,9 @@ contains
         yes = .true.
     end function is_procedure_start
 
-    ! Change of construct depth made by a line (and labeled DO loops ended
-    ! by their labels).
-    ! Change of construct depth made by a line: by each of its statements.
+    !> Change of construct depth made by a line (and labeled DO loops ended
+    !> by their labels).
+    !> Change of construct depth made by a line: by each of its statements.
     subroutine block_delta(line, d)
         character(*), intent(in) :: line
         integer, intent(inout) :: d
@@ -969,8 +969,8 @@ contains
         end select
     end subroutine stmt_delta
 
-    ! Whether a single executable line is an expression to show, rather than
-    ! a statement.
+    !> Whether a single executable line is an expression to show, rather than
+    !> a statement.
     logical function is_query(line) result(yes)
         character(*), intent(in) :: line
         character(:), allocatable :: t, w1, w2
@@ -994,7 +994,7 @@ contains
         yes = .true.
     end function is_query
 
-    ! An "=" at the top level that is not part of ==, /=, <=, >= or =>.
+    !> An "=" at the top level that is not part of ==, /=, <=, >= or =>.
     logical function has_assignment(t) result(yes)
         character(*), intent(in) :: t
         integer :: i, d
@@ -1068,7 +1068,7 @@ contains
         w2 = t(j + 1:i)
     end subroutine words
 
-    ! Position of word w in t (as a whole word), or 0.
+    !> Position of word w in t (as a whole word), or 0.
     integer function word_pos(t, w) result(p)
         character(*), intent(in) :: t, w
         integer :: start, k
@@ -1113,7 +1113,7 @@ contains
         end if
     end function ends_with_word
 
-    ! The first nonblank character of s (blank if none).
+    !> The first nonblank character of s (blank if none).
     character function first_char(s) result(c)
         character(*), intent(in) :: s
         integer :: i
@@ -1161,9 +1161,9 @@ contains
     end function is_name
 
     ! ---------------------------------------------------------------- running
-    ! The program of the buffer (with an expression to show, if given):
-    ! returns its text, and the generated line of executable line first_new
-    ! (or of the expression).
+    !> The program of the buffer (with an expression to show, if given):
+    !> returns its text, and the generated line of executable line first_new
+    !> (or of the expression).
     function program_text(first_new, extra, skip_at, native) result(text)
         integer, intent(in) :: first_new
         character(*), intent(in) :: extra
@@ -1241,9 +1241,9 @@ contains
         end subroutine add_line
     end function program_text
 
-    ! The lines of the declarations that the native module takes from the
-    ! program: declarations with the PARAMETER attribute, and derived type
-    ! definitions (TYPE ... END TYPE). Their procedures may then be native.
+    !> The lines of the declarations that the native module takes from the
+    !> program: declarations with the PARAMETER attribute, and derived type
+    !> definitions (TYPE ... END TYPE). Their procedures may then be native.
     function moved_spec() result(mv)
         logical, allocatable :: mv(:)
         character(:), allocatable :: t, attrs
@@ -1273,7 +1273,7 @@ contains
         ! (An unfinished type definition stays: the buffer is not complete.)
         if (in_type) mv = .false.
     contains
-        ! TYPE [, attributes] [::] name, not TYPE(name) :: entities.
+        !> TYPE [, attributes] [::] name, not TYPE(name) :: entities.
         logical function is_type_start(s) result(yes)
             character(*), intent(in) :: s
             character(:), allocatable :: rest
@@ -1303,7 +1303,7 @@ contains
         end function has_word
     end function moved_spec
 
-    ! Whether the USE section has an IMPLICIT statement.
+    !> Whether the USE section has an IMPLICIT statement.
     logical function has_implicit() result(yes)
         integer :: j
         yes = .false.
@@ -1320,9 +1320,9 @@ contains
         end do
     end function total_lines
 
-    ! A step: the buffer is compiled; if exec, the executable lines after
-    ! ndone run (all of them, from a fresh state, when needs_run). n0 lines
-    ! of section sct were there before the entry. True if it succeeded.
+    !> A step: the buffer is compiled; if exec, the executable lines after
+    !> ndone run (all of them, from a fresh state, when needs_run). n0 lines
+    !> of section sct were there before the entry. True if it succeeded.
     logical function run_step(exec, n0, sct) result(ok)
         logical, intent(in) :: exec
         integer, intent(in) :: n0, sct
@@ -1358,8 +1358,8 @@ contains
         end if
     end function run_step
 
-    ! The times of a timed step, read from the child's file (and shown for
-    ! a single step).
+    !> The times of a timed step, read from the child's file (and shown for
+    !> a single step).
     subroutine took()
         integer :: u, ios
         if (.not. timing) return
@@ -1374,7 +1374,7 @@ contains
             ', run '//secs(last_run)
     end subroutine took
 
-    ! Seconds, to a microsecond.
+    !> Seconds, to a microsecond.
     function secs(t) result(s)
         real(dp), intent(in) :: t
         character(:), allocatable :: s
@@ -1401,7 +1401,7 @@ contains
         if (exists(time_file)) call took()
     end subroutine query
 
-    ! Runs the child sfort on the program file.
+    !> Runs the child sfort on the program file.
     subroutine run_child(mode, skip, fresh, rc, names)
         character(*), intent(in) :: mode
         integer, intent(in) :: skip
@@ -1431,8 +1431,8 @@ contains
         call execute_command_line(cmd, exitstat=rc)
     end subroutine run_child
 
-    ! The child's messages, with their lines given as lines of the buffer
-    ! (none for the entry being added: sct, from line n0 + 1 of it).
+    !> The child's messages, with their lines given as lines of the buffer
+    !> (none for the entry being added: sct, from line n0 + 1 of it).
     subroutine report_errors(sct, n0)
         integer, intent(in) :: sct, n0
         integer :: u, ios, p1, p2, gl, ln, first_new
@@ -1504,7 +1504,7 @@ contains
     end subroutine adopt_state
 
     ! ---------------------------------------------------------------- commands
-    ! Runs a dot command; false to leave the REPL.
+    !> Runs a dot command; false to leave the REPL.
     logical function command(line) result(more)
         character(*), intent(in) :: line
         character(:), allocatable :: cmd, arg
@@ -1585,8 +1585,8 @@ contains
         write (output_unit, '(a)') '  .quit           save to an unused main*.f90 and leave; .quit! leaves'
     end subroutine help
 
-    ! .time: the whole buffer from the start (n times: output shown for the
-    ! first run only), or one statement or expression.
+    !> .time: the whole buffer from the start (n times: output shown for the
+    !> first run only), or one statement or expression.
     subroutine time_command(arg)
         character(*), intent(in) :: arg
         integer :: n, ios, k, d
@@ -1664,7 +1664,7 @@ contains
     end subroutine run_all
 
     ! ------------------------------------------------------- background builds
-    ! The program of the buffer, and its hash.
+    !> The program of the buffer, and its hash.
     subroutine bg_program(text, h)
         character(:), allocatable, intent(out) :: text, h
         integer :: skip
@@ -1678,9 +1678,9 @@ contains
         f = src_file(1:len(src_file) - 4)//'_bg_'//h//ext
     end function bg_file
 
-    ! Starts a build of the buffer's program, unless it is built (or failed)
-    ! already, or another build is running (the next prompt or .run starts
-    ! it then).
+    !> Starts a build of the buffer's program, unless it is built (or failed)
+    !> already, or another build is running (the next prompt or .run starts
+    !> it then).
     subroutine bg_kick()
         character(:), allocatable :: text, h, flags
         if (.not. bg_on) return
@@ -1699,8 +1699,8 @@ contains
         bg_busy = h
     end subroutine bg_kick
 
-    ! The key of the native module of the buffer: the hash of its modules,
-    ! USE lines, the declarations it takes (see moved_spec) and procedures.
+    !> The key of the native module of the buffer: the hash of its modules,
+    !> USE lines, the declarations it takes (see moved_spec) and procedures.
     function native_key() result(h)
         character(:), allocatable :: h, t
         integer :: k, j
@@ -1720,15 +1720,15 @@ contains
         h = 'n'//hash_hex(t)
     end function native_key
 
-    ! Whether the steps can use the procedures as a native module.
+    !> Whether the steps can use the procedures as a native module.
     logical function native_ready()
         native_ready = .false.
         if (.not. bg_on .or. sec(S_PROC)%n == 0 .or. implicit_mode) return
         native_ready = exists(bg_file(native_key(), '.ok'))
     end function native_ready
 
-    ! Starts the probe of the native module of the buffer, if it has
-    ! procedures and none has been tried with them (one probe at a time).
+    !> Starts the probe of the native module of the buffer, if it has
+    !> procedures and none has been tried with them (one probe at a time).
     subroutine native_kick()
         character(:), allocatable :: text, h, flags
         integer :: skip
@@ -1749,9 +1749,9 @@ contains
         bg_nbusy = h
     end subroutine native_kick
 
-    ! Runs command in the background: its output to the build's log, then the
-    ! marker .ok or .fail; its standard input is not the REPL's, which it
-    ! would read from.
+    !> Runs command in the background: its output to the build's log, then the
+    !> marker .ok or .fail; its standard input is not the REPL's, which it
+    !> would read from.
     subroutine start_script(h, command)
         character(*), intent(in) :: h, command
         character(:), allocatable :: script, cmd
@@ -1772,9 +1772,9 @@ contains
         call execute_command_line(cmd, exitstat=rc)
     end subroutine start_script
 
-    ! The options of the native libraries, the same for the probes and the
-    ! steps, since they are part of the libraries' names in the cache: with
-    ! bounds checking, unless SFORT_NATIVE_FLAGS is set.
+    !> The options of the native libraries, the same for the probes and the
+    !> steps, since they are part of the libraries' names in the cache: with
+    !> bounds checking, unless SFORT_NATIVE_FLAGS is set.
     subroutine bg_environment()
         character(256) :: buf
         integer :: n, st
@@ -1790,9 +1790,9 @@ contains
         end if
     end subroutine bg_environment
 
-    ! Whether .run can run the compiled program: background builds are on,
-    ! the values kept are those of the buffer, and its build succeeds
-    ! (waited for, if it is running).
+    !> Whether .run can run the compiled program: background builds are on,
+    !> the values kept are those of the buffer, and its build succeeds
+    !> (waited for, if it is running).
     logical function bg_ready() result(ok)
         character(:), allocatable :: text, h
         integer :: k
@@ -1810,8 +1810,8 @@ contains
         ok = exists(bg_file(h, '.ok')) .and. exists(bg_file(h, '.exe'))
     end function bg_ready
 
-    ! Runs the compiled program (with its output discarded if quiet), and
-    ! returns the wall-clock time, process start included.
+    !> Runs the compiled program (with its output discarded if quiet), and
+    !> returns the wall-clock time, process start included.
     subroutine run_compiled(quiet_run, t)
         logical, intent(in) :: quiet_run
         real(dp), intent(out), optional :: t
@@ -1835,7 +1835,7 @@ contains
         if (present(t)) t = real(c1 - c0, dp)/real(rate, dp)
     end subroutine run_compiled
 
-    ! .compile on / off, or the state of the build of the buffer.
+    !> .compile on / off, or the state of the build of the buffer.
     subroutine compile_command(arg)
         character(*), intent(in) :: arg
         character(:), allocatable :: text, h, line
@@ -1924,8 +1924,8 @@ contains
         end function bg_program_key
     end subroutine compile_command
 
-    ! A message of a build without its file, line and column (those of a
-    ! temporary file).
+    !> A message of a build without its file, line and column (those of a
+    !> temporary file).
     function without_place(line) result(r)
         character(*), intent(in) :: line
         character(:), allocatable :: r
@@ -1939,7 +1939,7 @@ contains
         if (k > 0) r = line(k + 2:)
     end function without_place
 
-    ! The files of the background builds.
+    !> The files of the background builds.
     subroutine bg_cleanup()
         character(:), allocatable :: cmd
         integer :: rc, k
@@ -1981,7 +1981,7 @@ contains
         end do
     end subroutine list
 
-    ! Display line number n: its section and index.
+    !> Display line number n: its section and index.
     subroutine locate_line(n, sct, j)
         integer, intent(in) :: n
         integer, intent(out) :: sct, j
@@ -2073,8 +2073,8 @@ contains
         write (output_unit, '(a)') '(the buffer was edited; "." runs it from the start)'
     end subroutine edited
 
-    ! .save [file]: the program, to an unused main*.f90 by default; an
-    ! existing file is not replaced.
+    !> .save [file]: the program, to an unused main*.f90 by default; an
+    !> existing file is not replaced.
     subroutine save(arg)
         character(*), intent(in) :: arg
         character(:), allocatable :: name, text
@@ -2098,8 +2098,8 @@ contains
         write (output_unit, '(a)') 'saved '//name
     end subroutine save
 
-    ! .load file: a program (its parts go to their sections) or a list of
-    ! REPL lines; it is run with ".".
+    !> .load file: a program (its parts go to their sections) or a list of
+    !> REPL lines; it is run with ".".
     subroutine load(arg)
         character(*), intent(in) :: arg
         integer :: u, ios, sct, d, k

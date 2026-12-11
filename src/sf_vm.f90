@@ -1,20 +1,20 @@
 ! SPDX-License-Identifier: MIT
-! Bytecode interpreter.
-!
-! INTEGER arithmetic is checked: overflow, division by zero and conversions out
-! of range are runtime errors. REAL arithmetic follows IEEE rules, as compiled
-! code does. REAL(4) results are rounded to REAL(4) after each operation; for
-! + - * / and sqrt, rounding the REAL(8) result gives the correctly rounded
-! REAL(4) result. Reading a variable that has not been defined is an error.
-!
-! Arrays live in a table indexed by array number. Elements are addressed by
-! a 0-based linear index in array element order (column major). Every
-! variable array tracks which elements are defined; temporaries are always
-! completely written before they are read, so they do not.
-!
-! Array storage is held by pointer so that a dummy argument can share the
-! storage of its actual argument (owner = .false.); functions are pure and
-! arguments INTENT(IN), so the actual cannot change during the call.
+!> Bytecode interpreter.
+!>
+!> INTEGER arithmetic is checked: overflow, division by zero and conversions out
+!> of range are runtime errors. REAL arithmetic follows IEEE rules, as compiled
+!> code does. REAL(4) results are rounded to REAL(4) after each operation; for
+!> + - * / and sqrt, rounding the REAL(8) result gives the correctly rounded
+!> REAL(4) result. Reading a variable that has not been defined is an error.
+!>
+!> Arrays live in a table indexed by array number. Elements are addressed by
+!> a 0-based linear index in array element order (column major). Every
+!> variable array tracks which elements are defined; temporaries are always
+!> completely written before they are read, so they do not.
+!>
+!> Array storage is held by pointer so that a dummy argument can share the
+!> storage of its actual argument (owner = .false.); functions are pure and
+!> arguments INTENT(IN), so the actual cannot change during the call.
 module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, int8, int16, int32, int64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_positive_inf, ieee_negative_inf
@@ -32,12 +32,12 @@ module sf_vm
                          fmt_set_modes, ld_set_comma, in_pad_no, nml_find_group, nml_designator, nml_value_ahead, &
                          in_forget
     implicit none
-    ! (For folding constants correctly rounded.)
+    !> (For folding constants correctly rounded.)
     integer, parameter :: qp = real128
     private
     public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t, program_name, program_args, wrap_ints
-    ! -fwrapv: INTEGER overflow wraps around (two's complement) rather than
-    ! being an error.
+    !> `-fwrapv`: INTEGER overflow wraps around (two's complement) rather than
+    !> being an error.
     logical :: wrap_ints = .false.
     integer, parameter :: i16 = selected_int_kind(30)
     public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show
@@ -52,15 +52,15 @@ module sf_vm
         logical, pointer, contiguous :: lv(:) => null()
         type(string_t), pointer, contiguous :: sv(:) => null()
         complex(dp), pointer, contiguous :: zv(:) => null()
-        ! CHARACTER: the length of every element, or -1 when each keeps its own.
+        !> `CHARACTER`: the length of every element, or -1 when each keeps its own.
         integer :: clen = -1
-        ! def(i) for element i while some element is undefined (ndef < n).
+        !> def(i) for element i while some element is undefined (ndef < n).
         logical, pointer, contiguous :: def(:) => null()
-        ! A box: how often it was written back. A window: the box it is bound
-        ! to and that count when it was bound.
+        !> A box: how often it was written back. A window: the box it is bound
+        !> to and that count when it was bound.
         integer :: ver = 0, box = 0
-        ! A copy of a section bound to an assumed-shape dummy: the section's
-        ! memory strides in its array, for IS_CONTIGUOUS (otherwise mult).
+        !> A copy of a section bound to an assumed-shape dummy: the section's
+        !> memory strides in its array, for IS_CONTIGUOUS (otherwise mult).
         logical :: strided = .false.
         integer(i8) :: mstride(MAX_RANK) = 0
     end type arr_t
@@ -73,7 +73,7 @@ module sf_vm
     integer, allocatable :: box_free(:)
     integer :: nbox = 0, nbox_free = 0
 
-    ! The banks are targets: a scalar pointer refers to a slot.
+    !> The banks are targets: a scalar pointer refers to a slot.
     integer(i8), allocatable, target :: ib(:)
     real(dp), allocatable, target :: rb(:)
     logical, allocatable, target :: lb(:)
@@ -81,42 +81,42 @@ module sf_vm
     complex(dp), allocatable, target :: zb(:)
     logical, allocatable :: idf(:), rdf(:), ldf(:), cdf(:), zdf(:)
 
-    ! The command line of the program: its name (argument 0) and the
-    ! arguments given to sfort after "--".
+    !> The command line of the program: its name (argument 0) and the
+    !> arguments given to sfort after "--".
     character(:), allocatable :: program_name
     type(string_t), allocatable :: program_args(:)
 
-    ! The results of the last EXECUTE_COMMAND_LINE.
+    !> The results of the last EXECUTE_COMMAND_LINE.
     integer :: exec_exit = 0, exec_cmdstat = 0
     character(512) :: exec_msg = ''
 
-    ! The clock read by the last DATE_AND_TIME, for its arguments.
+    !> The clock read by the last DATE_AND_TIME, for its arguments.
     character(10) :: dt_date = '', dt_time = '', dt_zone = ''
     integer :: dt_values(8) = 0
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
     integer(i8), parameter :: MAX8 = huge(1_i8), MIN8 = -huge(1_i8) - 1_i8
 
-    ! In constant mode (compile-time evaluation), errors are source errors.
+    !> In constant mode (compile-time evaluation), errors are source errors.
     logical :: constant_mode = .false.
     integer :: pc
 
-    ! Output record being built.
+    !> Output record being built.
     character(:), allocatable :: rec
     integer :: rlen = 0
     logical :: first_item, prev_string
-    ! The output statement being executed uses a format (not list-directed).
+    !> The output statement being executed uses a format (not list-directed).
     logical :: formatted = .false.
-    ! An output statement is in progress (output is not recursive).
+    !> An output statement is in progress (output is not recursive).
     logical :: printing = .false.
-    ! Destination of the output statement: a unit (6 or 0), or, for an
-    ! internal WRITE, capture of the record into a CHARACTER slot.
+    !> Destination of the output statement: a unit (6 or 0), or, for an
+    !> internal WRITE, capture of the record into a CHARACTER slot.
     integer :: out_unit = 6, wr_iostat = 0
     logical :: out_advance = .true.
     logical :: capture = .false.
     ! A format given at run time by a CHARACTER value.
     type(format_t), target :: run_format
 
-    ! Output statements interrupted by an internal WRITE in a function.
+    !> Output statements interrupted by an internal WRITE in a function.
     type :: print_state_t
         character(:), allocatable :: rec, ubuf
         integer :: rlen = 0, out_unit = 6, wr_iostat = 0, wr_iomsg = 0
@@ -128,34 +128,34 @@ module sf_vm
     type(print_state_t) :: print_stack(16)
     integer :: nprint = 0
 
-    ! The READ statement being executed: formatted or list-directed, the
-    ! IOSTAT= slot (0 if none), the status so far, and the item number.
-    ! An unformatted WRITE: the bytes of its items so far (ulen of ubuf).
+    !> The READ statement being executed: formatted or list-directed, the
+    !> IOSTAT= slot (0 if none), the status so far, and the item number.
+    !> An unformatted WRITE: the bytes of its items so far (ulen of ubuf).
     logical :: unformatted = .false.
     character(:), allocatable :: ubuf
     integer(i8) :: ulen = 0
-    ! An unformatted READ: from a stream (item by item), or from the record
-    ! rd_rec of a sequential file, of which rd_rpos bytes are used.
+    !> An unformatted READ: from a stream (item by item), or from the record
+    !> rd_rec of a sequential file, of which rd_rpos bytes are used.
     logical :: rd_unf = .false., rd_stream = .false.
     character(:), allocatable :: rd_rec
     integer(i8) :: rd_rpos = 0
-    ! Units of sequential unformatted files: opened as streams, with the
-    ! records and their length markers written and read by sfort, as
-    ! gfortran lays them out (a 4-byte length before and after each record).
+    !> Units of sequential unformatted files: opened as streams, with the
+    !> records and their length markers written and read by sfort, as
+    !> gfortran lays them out (a 4-byte length before and after each record).
     integer, allocatable :: seq_units(:)
 
     logical :: reading = .false., rd_formatted = .false., rd_failed = .false.
     integer :: rd_iostat = 0, rd_code = 0, rd_item = 0, rd_unit = 5
     logical :: rd_nested = .false.
-    ! Set by OP_READ_OPTS for the next READ: ADVANCE='NO' and the SIZE= slot.
+    !> Set by OP_READ_OPTS for the next READ: ADVANCE='NO' and the SIZE= slot.
     logical :: rd_noadv = .false., rd_eor = .false.
     integer :: rd_size = 0, rd_iomsg = 0, wr_iomsg = 0, next_wr_iomsg = 0
-    ! An ADVANCE= given by an expression: the slot of its value, for the next
-    ! output statement.
+    !> An ADVANCE= given by an expression: the slot of its value, for the next
+    !> output statement.
     integer :: next_wr_advance = 0
-    ! Connection modes (F2003): DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=,
-    ! BLANK=, LEADING_ZERO=, in upper case: those of the next READ or WRITE
-    ! statement ('' when not given), and those of each unit OPEN gave them.
+    !> Connection modes (F2003): DECIMAL=, SIGN=, ROUND=, DELIM=, PAD=,
+    !> BLANK=, LEADING_ZERO=, in upper case: those of the next READ or WRITE
+    !> statement ('' when not given), and those of each unit OPEN gave them.
     character(len=20) :: pend_mode(IO_MODE1:IO_MODE2) = ''
     type :: umode_t
         integer :: unit = 0
@@ -163,40 +163,40 @@ module sf_vm
     end type umode_t
     type(umode_t), allocatable :: umodes(:)
     integer :: numodes = 0
-    ! DELIM= of the list-directed output statement in progress, and of a
-    ! namelist one (QUOTE unless given); whether its DECIMAL= is COMMA.
+    !> DELIM= of the list-directed output statement in progress, and of a
+    !> namelist one (QUOTE unless given); whether its DECIMAL= is COMMA.
     character(len=20) :: cur_delim = 'NONE', nml_delim = 'QUOTE'
     logical :: cur_comma = .false.
-    ! The objects of the namelist group of the next READ or WRITE (see
-    ! OP_NML_ITEM).
+    !> The objects of the namelist group of the next READ or WRITE (see
+    !> OP_NML_ITEM).
     type :: nml_ent_t
         character(:), allocatable :: name
         integer :: store = 0, flags = 0, bank = 0, kind = 0
     end type nml_ent_t
     type(nml_ent_t), allocatable :: nml_ents(:)
     integer :: nnml = 0
-    ! The options of the next OP_LOC_DIM (see OP_LOC_OPTS).
+    !> The options of the next OP_LOC_DIM (see OP_LOC_OPTS).
     integer :: loc_mask = 0, loc_value = 0, loc_mask_scalar = 0
     logical :: loc_back = .false.
-    ! The array SHIFT and BOUNDARY of the next CSHIFT or EOSHIFT, or 0.
+    !> The array SHIFT and BOUNDARY of the next CSHIFT or EOSHIFT, or 0.
     integer :: shift_arr = 0, bound_arr = 0
     character(:), allocatable :: rd_gmsg, rd_msg
     integer, parameter :: IOSTAT_BAD_VALUE = 5010
 
-    ! Return addresses of active function calls. Functions are not recursive,
-    ! so the depth is at most the number of functions.
+    !> Return addresses of active function calls. Functions are not recursive,
+    !> so the depth is at most the number of functions.
     integer, allocatable :: call_stack(:)
     integer :: csp = 0
 
-    ! Freed objects of each hierarchy of types (by root type), to be reused.
+    !> Freed objects of each hierarchy of types (by root type), to be reused.
     type :: free_t
         integer(i8), allocatable :: h(:)
         integer :: n = 0
     end type free_t
     type(free_t), allocatable :: free_lists(:)
 
-    ! Saved frames of recursive procedures, and how many activations of each
-    ! frame are in progress.
+    !> Saved frames of recursive procedures, and how many activations of each
+    !> frame are in progress.
     type :: saved_frame_t
         logical :: saved = .false.
         integer(i8), allocatable :: iv(:)
@@ -211,8 +211,8 @@ module sf_vm
     integer :: nfs = 0
     integer, allocatable :: fdepth(:)
 
-    ! Specifiers given by OP_IOSPEC for the next OP_IOCTL: slots (0 = absent),
-    ! and for IOMSG= and NAME= whether the variable has deferred length.
+    !> Specifiers given by OP_IOSPEC for the next OP_IOCTL: slots (0 = absent),
+    !> and for IOMSG= and NAME= whether the variable has deferred length.
     integer :: io_slot(IO_NSPEC) = 0, io_flag(IO_NSPEC) = 0
 
     ! The REPL: the storage kept from one step to the next (names, whether an
@@ -223,38 +223,38 @@ module sf_vm
     integer, allocatable :: repl_bank(:), repl_id(:), repl_kind(:)
     character(:), allocatable :: repl_restore_file
 
-    ! Bounds given by OP_ADIM for the next OP_ALLOC.
+    !> Bounds given by OP_ADIM for the next OP_ALLOC.
     integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
 
-    ! Section being described by OP_SEC_BEGIN and the per-dimension ops.
-    ! sec_kind: 1 = scalar subscript, 2 = triplet, 3 = vector subscript.
+    !> Section being described by OP_SEC_BEGIN and the per-dimension ops.
+    !> sec_kind: 1 = scalar subscript, 2 = triplet, 3 = vector subscript.
     integer :: sec_arr = 0
     integer :: sec_kind(MAX_RANK), sec_vec(MAX_RANK)
     integer(i8) :: sec_first(MAX_RANK), sec_step(MAX_RANK), sec_cnt(MAX_RANK)
 
-    ! Vector loops: an element loop (OP_ALOOP_INIT ... OP_ALOOP_NEXT) whose body
-    ! is REAL arithmetic on the elements is run a block of elements at a time,
-    ! each operation over the whole block, when every array it reads is
-    ! completely defined. The operations and their order of rounding are those
-    ! of the bytecode, so the results are the same. vplan_of(pc) is the plan
-    ! of the loop starting at pc: 0 not yet made, -1 none.
+    !> Vector loops: an element loop (OP_ALOOP_INIT ... OP_ALOOP_NEXT) whose body
+    !> is REAL arithmetic on the elements is run a block of elements at a time,
+    !> each operation over the whole block, when every array it reads is
+    !> completely defined. The operations and their order of rounding are those
+    !> of the bytecode, so the results are the same. vplan_of(pc) is the plan
+    !> of the loop starting at pc: 0 not yet made, -1 none.
     integer, parameter :: VCH = 512, VEC_MIN = 16
     integer, parameter :: V_LOAD = 1, V_STORE = 2, V_BIN = 3, V_POWI = 4, V_UN = 5, V_CVTI = 6, V_RAND = 7, &
                           V_ACC = 8, V_MINMAX = 9, V_MOV = 10
-    ! An operation: what (V_*), the opcode, kind and field c of the bytecode,
-    ! and its operands: columns of the work block, or an array (V_LOAD,
-    ! V_STORE), an INTEGER slot (b of V_POWI, a of V_CVTI) or a REAL slot
-    ! (the accumulator d of V_ACC and V_MINMAX).
+    !> An operation: what (V_*), the opcode, kind and field c of the bytecode,
+    !> and its operands: columns of the work block, or an array (V_LOAD,
+    !> V_STORE), an INTEGER slot (b of V_POWI, a of V_CVTI) or a REAL slot
+    !> (the accumulator d of V_ACC and V_MINMAX).
     type :: vins_t
         integer :: what = 0, op = 0, k = 0, c = 0, d = 0, a = 0, b = 0
     end type vins_t
     type :: vplan_t
         type(vins_t), allocatable :: ins(:)
-        ! The REAL slot of each column; whether it is an input (read, never
-        ! written, so the same for every element).
+        !> The REAL slot of each column; whether it is an input (read, never
+        !> written, so the same for every element).
         integer, allocatable :: col_slot(:)
         logical, allocatable :: col_in(:)
-        ! INTEGER slots read, accumulators and LOGICAL temporaries.
+        !> INTEGER slots read, accumulators and LOGICAL temporaries.
         integer, allocatable :: ints(:), accs(:), logs(:)
     end type vplan_t
     integer, allocatable :: vplan_of(:)
@@ -262,7 +262,7 @@ module sf_vm
     integer :: nvplans = 0
     real(dp), allocatable :: vwork(:, :)
 
-    ! The address passed for a zero-size array argument of a native procedure.
+    !> The address passed for a zero-size array argument of a native procedure.
     real(dp), target :: empty_target(1) = 0
 
 contains
@@ -811,9 +811,9 @@ contains
     end subroutine vm_run
 
     ! ------------------------------------------------------------ intrinsic subroutines
-    ! The host compiler's own routines are called with arguments of the
-    ! program's kinds, so results (and the random number sequence) are the same
-    ! as in a program compiled by that compiler.
+    !> The host compiler's own routines are called with arguments of the
+    !> program's kinds, so results (and the random number sequence) are the same
+    !> as in a program compiled by that compiler.
     subroutine call_intrinsic(which, s, k, a, b)
         !GCC$ ATTRIBUTES NOINLINE :: call_intrinsic
         ! a: the slot of an input (an argument number, a variable's name);
@@ -949,10 +949,10 @@ contains
         end select
     end subroutine call_intrinsic
 
-    ! A function of IEEE_ARITHMETIC, computed by the host's, of REAL slots a
-    ! and b of kind k. A REAL(4) is kept as a REAL(8), whose class is its
-    ! own except for subnormals; a signaling NaN of kind 4 is kept as one of
-    ! kind 8, which converting would make quiet.
+    !> A function of IEEE_ARITHMETIC, computed by the host's, of REAL slots a
+    !> and b of kind k. A REAL(4) is kept as a REAL(8), whose class is its
+    !> own except for subnormals; a signaling NaN of kind 4 is kept as one of
+    !> kind 8, which converting would make quiet.
     subroutine ieee_op(which, s, k, a, b)
         use, intrinsic :: ieee_arithmetic
         integer, intent(in) :: which, s, k, a, b
@@ -1091,7 +1091,7 @@ contains
         end function class_of
     end subroutine ieee_op
 
-    ! Whether the ADVANCE= value in slot s is 'NO' (it must be 'YES' or 'NO').
+    !> Whether the ADVANCE= value in slot s is 'NO' (it must be 'YES' or 'NO').
     logical function advance_no(s)
         integer, intent(in) :: s
         character(:), allocatable :: v
@@ -1100,8 +1100,8 @@ contains
         advance_no = v == 'no'
     end function advance_no
 
-    ! GETCWD, the command line and environment variables: slot s gets the
-    ! value, length or status asked for; a is the argument number or name.
+    !> GETCWD, the command line and environment variables: slot s gets the
+    !> value, length or status asked for; a is the argument number or name.
     subroutine command_line_op(which, s, a)
         integer, intent(in) :: which, s, a
         character(4096) :: buf
@@ -1173,8 +1173,8 @@ contains
         end select
     end subroutine command_line_op
 
-    ! RANDOM_SEED(PUT=) and RANDOM_SEED(GET=) with array a, of default
-    ! INTEGER, which must have at least the seed's size.
+    !> RANDOM_SEED(PUT=) and RANDOM_SEED(GET=) with array a, of default
+    !> INTEGER, which must have at least the seed's size.
     subroutine seed_array(which, a)
         integer, intent(in) :: which, a
         integer :: n
@@ -1204,8 +1204,8 @@ contains
     end subroutine seed_array
 
     ! ------------------------------------------------------------ unformatted I/O
-    ! Item of an unformatted WRITE: its bytes as gfortran writes them, at the
-    ! kind of the item (a LOGICAL is kind bytes, 1 or 0).
+    !> Item of an unformatted WRITE: its bytes as gfortran writes them, at the
+    !> kind of the item (a LOGICAL is kind bytes, 1 or 0).
     subroutine unf_item(op, a, k)
         integer, intent(in) :: op, a, k
         integer(i8) :: n
@@ -1264,7 +1264,7 @@ contains
             end select
         end select
     contains
-        ! (Little-endian, as gfortran writes on the systems sfort runs on.)
+        !> (Little-endian, as gfortran writes on the systems sfort runs on.)
         subroutine add_int(x, kk)
             integer(i8), intent(in) :: x
             integer, intent(in) :: kk
@@ -1286,14 +1286,14 @@ contains
         end subroutine add_real
     end subroutine unf_item
 
-    ! The kind of a LOGICAL item or array: k, or 4 for 0 (none recorded).
+    !> The kind of a LOGICAL item or array: k, or 4 for 0 (none recorded).
     pure integer function lkind(k)
         integer, intent(in) :: k
         lkind = k
         if (k /= 1 .and. k /= 2 .and. k /= 8) lkind = 4
     end function lkind
 
-    ! Append s to the bytes of the unformatted WRITE, growing the buffer.
+    !> Append s to the bytes of the unformatted WRITE, growing the buffer.
     subroutine ub_add(s)
         character(*), intent(in) :: s
         character(:), allocatable :: big
@@ -1309,8 +1309,8 @@ contains
         ulen = need
     end subroutine ub_add
 
-    ! Write the bytes of the unformatted WRITE to unit u: as one record, with
-    ! its length markers, for a sequential file; as they are on a stream.
+    !> Write the bytes of the unformatted WRITE to unit u: as one record, with
+    !> its length markers, for a sequential file; as they are on a stream.
     subroutine unf_write(u)
         integer, intent(in) :: u
         integer(i4) :: m
@@ -1333,8 +1333,8 @@ contains
         if (out_ios /= 0) out_msg = trim(msg)
     end subroutine unf_write
 
-    ! The start of an unformatted READ: the record of a sequential file is
-    ! read whole; a stream is read item by item.
+    !> The start of an unformatted READ: the record of a sequential file is
+    !> read whole; a stream is read item by item.
     subroutine unf_read_begin()
         integer(i4) :: m, m2
         integer :: ios
@@ -1357,7 +1357,7 @@ contains
         end if
     end subroutine unf_read_begin
 
-    ! The next n bytes of the unformatted READ, or .false. after an error.
+    !> The next n bytes of the unformatted READ, or .false. after an error.
     logical function unf_bytes(n, b) result(ok)
         integer(i8), intent(in) :: n
         character(:), allocatable, intent(out) :: b
@@ -1387,7 +1387,7 @@ contains
         ok = .true.
     end function unf_bytes
 
-    ! An item of an unformatted READ, or its end.
+    !> An item of an unformatted READ, or its end.
     subroutine unf_read_op(op, d, a, k)
         integer, intent(in) :: op, d, a, k
         character(:), allocatable :: b
@@ -1514,8 +1514,8 @@ contains
         if (allocated(seq_units)) seq_units = pack(seq_units, seq_units /= u)
     end subroutine seq_unit_remove
 
-    ! BACKSPACE of a sequential unformatted file: back over the record that
-    ! ends here, by its trailing length.
+    !> BACKSPACE of a sequential unformatted file: back over the record that
+    !> ends here, by its trailing length.
     subroutine seq_backspace(u, ios, msg)
         integer, intent(in) :: u
         integer, intent(out) :: ios
@@ -1530,7 +1530,7 @@ contains
         read (u, pos=p - 8 - m, iostat=ios, iomsg=msg)
     end subroutine seq_backspace
 
-    ! Output instructions other than PRINT_END, kept out of the dispatch loop.
+    !> Output instructions other than PRINT_END, kept out of the dispatch loop.
     subroutine print_end(d)
         !GCC$ ATTRIBUTES NOINLINE :: print_end
         integer, intent(in) :: d
@@ -1573,8 +1573,8 @@ contains
         if (nprint > 0) call pop_print()
     end subroutine print_end
 
-    ! An output statement interrupted by another I/O statement (an internal
-    ! WRITE, or I/O on another unit, done by a function in its list): save it.
+    !> An output statement interrupted by another I/O statement (an internal
+    !> WRITE, or I/O on another unit, done by a function in its list): save it.
     subroutine push_print(unit, internal)
         integer, intent(in) :: unit
         logical, intent(in) :: internal
@@ -1617,7 +1617,7 @@ contains
         end subroutine busy
     end subroutine push_print
 
-    ! Resume the output statement that push_print saved.
+    !> Resume the output statement that push_print saved.
     subroutine pop_print()
         rlen = print_stack(nprint)%rlen
         rec(1:rlen) = print_stack(nprint)%rec
@@ -2006,8 +2006,8 @@ contains
     end subroutine print_array
 
     ! ------------------------------------------------------------ array storage
-    ! Create the array table. Static arrays get storage and initial values; in
-    ! constant mode only those with initial values (or being initialized) do.
+    !> Create the array table. Static arrays get storage and initial values; in
+    !> constant mode only those with initial values (or being initialized) do.
     subroutine init_arrays(const_eval)
         !GCC$ ATTRIBUTES NOINLINE :: init_arrays
         logical, intent(in) :: const_eval
@@ -2057,9 +2057,9 @@ contains
         end do
     end subroutine init_arrays
 
-    ! Give array id the bounds lo and extents ext (its rank is fixed). Storage
-    ! is reused when large enough. stat_slot /= 0 receives the status instead
-    ! of an allocation failure stopping the program.
+    !> Give array id the bounds lo and extents ext (its rank is fixed). Storage
+    !> is reused when large enough. stat_slot /= 0 receives the status instead
+    !> of an allocation failure stopping the program.
     subroutine arr_allocate(id, lo, ext, tracked, stat_slot)
         integer, intent(in) :: id
         integer(i8), intent(in) :: lo(:), ext(:)
@@ -2137,8 +2137,8 @@ contains
         end if
     end subroutine arr_allocate
 
-    ! Dummy array d shares the storage of actual argument a. Its lower bounds
-    ! are those declared for the dummy (1 unless given, as in x(0:)).
+    !> Dummy array d shares the storage of actual argument a. Its lower bounds
+    !> are those declared for the dummy (1 unless given, as in x(0:)).
     subroutine bind(d, a)
         integer, intent(in) :: d, a
         integer :: r
@@ -2174,8 +2174,8 @@ contains
     end subroutine bind
 
     ! ------------------------------------------------------------ boxes
-    ! Window d shows the box of element i of array a (unallocated when the
-    ! element has none). It shares the box's storage, as a bound dummy does.
+    !> Window d shows the box of element i of array a (unallocated when the
+    !> element has none). It shares the box's storage, as a bound dummy does.
     subroutine box_bind(d, a, i)
         integer, intent(in) :: d, a
         integer(i8), intent(in) :: i
@@ -2189,9 +2189,9 @@ contains
         arrs(d)%ver = boxes(b)%ver
     end subroutine box_bind
 
-    ! Window d back to its box: kept if it changed (allocated, deallocated,
-    ! reallocated or newly defined elements) and no other window wrote the
-    ! box since d was bound.
+    !> Window d back to its box: kept if it changed (allocated, deallocated,
+    !> reallocated or newly defined elements) and no other window wrote the
+    !> box since d was bound.
     subroutine box_unbind(d, a, i)
         integer, intent(in) :: d, a
         integer(i8), intent(in) :: i
@@ -2237,7 +2237,7 @@ contains
         call window_release(d)
     end subroutine box_unbind
 
-    ! Array d becomes a deep copy of the boxes of array a, of its shape.
+    !> Array d becomes a deep copy of the boxes of array a, of its shape.
     subroutine box_copy(d, a)
         integer, intent(in) :: d, a
         integer(i8) :: i
@@ -2253,7 +2253,7 @@ contains
         end do
     end subroutine box_copy
 
-    ! Every box of array a released: each element's component unallocated.
+    !> Every box of array a released: each element's component unallocated.
     subroutine box_clear(a)
         integer, intent(in) :: a
         integer(i8) :: i
@@ -2319,7 +2319,7 @@ contains
         box_free(nbox_free) = b
     end subroutine box_release
 
-    ! x takes the shape and storage of y (not its bank, kind or rank).
+    !> x takes the shape and storage of y (not its bank, kind or rank).
     subroutine share(x, y)
         type(arr_t), intent(inout) :: x
         type(arr_t), intent(in) :: y
@@ -2354,8 +2354,8 @@ contains
         x%alloc = .false.
     end subroutine storage_free
 
-    ! A window lets go of what it shows (its own storage, if it made some,
-    ! having been written back, is not its to free).
+    !> A window lets go of what it shows (its own storage, if it made some,
+    !> having been written back, is not its to free).
     subroutine window_release(d)
         integer, intent(in) :: d
         if (arrs(d)%owner .and. arrs(d)%alloc) call storage_free(arrs(d))
@@ -2368,8 +2368,8 @@ contains
         arrs(d)%box = 0
     end subroutine window_release
 
-    ! Temporary d takes over the storage of array result a, which must be
-    ! completely defined.
+    !> Temporary d takes over the storage of array result a, which must be
+    !> completely defined.
     subroutine take(d, a, keep_def)
         integer, intent(in) :: d, a
         ! (A POINTER result: its elements' record of being defined is kept.)
@@ -2564,7 +2564,7 @@ contains
             if (b /= 0) call seti(b, 0_i8)
         end select
     contains
-        ! Pointer d, of n elements, shares a(lo:hi) of the storage of array a.
+        !> Pointer d, of n elements, shares a(lo:hi) of the storage of array a.
         subroutine slice(dd, aa, lo, hi)
             integer, intent(in) :: dd, aa
             integer(i8), intent(in) :: lo, hi
@@ -2590,7 +2590,7 @@ contains
             arrs(dd)%alloc = .true.
         end subroutine one_element
 
-        ! Whether pointer pa's storage starts at element first of array pb's.
+        !> Whether pointer pa's storage starts at element first of array pb's.
         logical function same_storage(pa, pb, first) result(same)
             integer, intent(in) :: pa, pb
             integer(i8), intent(in) :: first
@@ -2606,8 +2606,8 @@ contains
         end function same_storage
     end subroutine pointer_op
 
-    ! OP_HALLOC: slot d gets a new object of the hierarchy of root type a, a
-    ! freed one or the next (count slot b); OP_HFREE: object ib(b) is freed.
+    !> `OP_HALLOC`: slot d gets a new object of the hierarchy of root type a, a
+    !> freed one or the next (count slot b); OP_HFREE: object ib(b) is freed.
     subroutine heap_alloc(op, d, a, b)
         !GCC$ ATTRIBUTES NOINLINE :: heap_alloc
         integer, intent(in) :: op, d, a, b
@@ -2638,7 +2638,7 @@ contains
         free_lists(a)%h(free_lists(a)%n) = h
     end subroutine push_free
 
-    ! A freed object of root type a, or the next one (count slot b).
+    !> A freed object of root type a, or the next one (count slot b).
     subroutine take_object(a, b, h)
         integer, intent(in) :: a, b
         integer(i8), intent(out) :: h
@@ -2667,8 +2667,8 @@ contains
         end if
     end subroutine ensure_free_lists
 
-    ! CLASS(*) values: free the object of the value in slot a, or copy it
-    ! into a new object (slot d gets the new value; 0 stays 0).
+    !> CLASS(*) values: free the object of the value in slot a, or copy it
+    !> into a new object (slot d gets the new value; 0 stays 0).
     subroutine any_op(op, d, a)
         !GCC$ ATTRIBUTES NOINLINE :: any_op
         integer, intent(in) :: op, d, a
@@ -2693,8 +2693,8 @@ contains
         call seti(d, t*ANY_SHIFT + nh)
     end subroutine any_op
 
-    ! Object src of the hierarchy of root type a is copied into object dst:
-    ! every column (each object uses only those of its type).
+    !> Object src of the hierarchy of root type a is copied into object dst:
+    !> every column (each object uses only those of its type).
     subroutine row_copy(a, dst, src)
         !GCC$ ATTRIBUTES NOINLINE :: row_copy
         integer, intent(in) :: a
@@ -2723,9 +2723,9 @@ contains
         end do
     end subroutine row_copy
 
-    ! Leaf array a of a heap of objects grows to hold count objects (its last
-    ! dimension), keeping their values and defined flags; storage grows by
-    ! doubling.
+    !> Leaf array a of a heap of objects grows to hold count objects (its last
+    !> dimension), keeping their values and defined flags; storage grows by
+    !> doubling.
     subroutine heap_grow(a, count)
         !GCC$ ATTRIBUTES NOINLINE :: heap_grow
         integer, intent(in) :: a
@@ -2822,8 +2822,8 @@ contains
         end do
     end subroutine heap_grow
 
-    ! A pointer target stops tracking undefined elements, so that its shared
-    ! storage has no flags to keep consistent.
+    !> A pointer target stops tracking undefined elements, so that its shared
+    !> storage has no flags to keep consistent.
     subroutine untrack(a)
         integer, intent(in) :: a
         if (.not. arrs(a)%tracked) return
@@ -2831,9 +2831,9 @@ contains
         arrs(a)%tracked = .false.
     end subroutine untrack
 
-    ! Dummy d shares the storage of array a from element ib(s) + 1 (0-based
-    ! index ib(s)) on: an array element passed to an explicit-shape or
-    ! assumed-size dummy array. It is rank 1 until OP_REBOUND.
+    !> Dummy d shares the storage of array a from element ib(s) + 1 (0-based
+    !> index ib(s)) on: an array element passed to an explicit-shape or
+    !> assumed-size dummy array. It is rank 1 until OP_REBOUND.
     subroutine bind_at(d, a, s)
         !GCC$ ATTRIBUTES NOINLINE :: bind_at
         integer, intent(in) :: d, a, s
@@ -2877,10 +2877,10 @@ contains
         arrs(d)%ndef = 0
     end subroutine unbind_at
 
-    ! An explicit-shape or assumed-size dummy d, bound to its actual argument,
-    ! takes the bounds given by OP_ADIM (the last extent being the rest of
-    ! the actual's elements when k = 1), which may not need more elements
-    ! than the actual has.
+    !> An explicit-shape or assumed-size dummy d, bound to its actual argument,
+    !> takes the bounds given by OP_ADIM (the last extent being the rest of
+    !> the actual's elements when k = 1), which may not need more elements
+    !> than the actual has.
     subroutine rebound(d, k)
         !GCC$ ATTRIBUTES NOINLINE :: rebound
         integer, intent(in) :: d, k
@@ -2922,8 +2922,8 @@ contains
         end if
     end subroutine rebound
 
-    ! After a call: actual a takes back the defined flags of dummy d, which
-    ! shared its storage and may have defined or undefined elements.
+    !> After a call: actual a takes back the defined flags of dummy d, which
+    !> shared its storage and may have defined or undefined elements.
     subroutine unbind(d, a)
         integer, intent(in) :: d, a
         arrs(a)%def => arrs(d)%def
@@ -2971,7 +2971,7 @@ contains
         ok = arrs(id)%def(i)
     end function element_defined
 
-    ! Slot d receives element i of array a, defined or not.
+    !> Slot d receives element i of array a, defined or not.
     subroutine load_with_def(d, a, i)
         integer, intent(in) :: d, a
         integer(i8), intent(in) :: i
@@ -2986,7 +2986,7 @@ contains
         end select
     end subroutine load_with_def
 
-    ! Element i of array a receives slot s, defined or not.
+    !> Element i of array a receives slot s, defined or not.
     subroutine store_with_def(a, i, s)
         integer, intent(in) :: a, s
         integer(i8), intent(in) :: i
@@ -3005,7 +3005,7 @@ contains
         end if
     end subroutine store_with_def
 
-    ! Copy the current section into tracked temporary d, with defined flags.
+    !> Copy the current section into tracked temporary d, with defined flags.
     subroutine sec_getx(d)
         integer, intent(in) :: d
         integer(i8) :: pos(MAX_RANK), t, n, off
@@ -3029,7 +3029,7 @@ contains
         end do
     end subroutine sec_getx
 
-    ! Copy temporary src back into the current section, with defined flags.
+    !> Copy temporary src back into the current section, with defined flags.
     subroutine sec_setx(src)
         integer, intent(in) :: src
         integer(i8) :: pos(MAX_RANK), t, n, off
@@ -3069,7 +3069,7 @@ contains
         if (.not. ok) call fail(prog%strings(msg)%s)
     end subroutine check_result
 
-    ! Elements of a CHARACTER array of fixed length start as blanks.
+    !> Elements of a CHARACTER array of fixed length start as blanks.
     subroutine blank_elements(id, n)
         integer, intent(in) :: id
         integer(i8), intent(in) :: n
@@ -3130,7 +3130,7 @@ contains
         end if
     end subroutine mark_all_defined
 
-    ! Stop if any element of array id is undefined.
+    !> Stop if any element of array id is undefined.
     subroutine require_defined(id)
         integer, intent(in) :: id
         integer(i8) :: i
@@ -3152,7 +3152,7 @@ contains
         end if
     end subroutine conform
 
-    ! Set every element of array a to the scalar in slot s.
+    !> Set every element of array a to the scalar in slot s.
     subroutine fill(a, s)
         integer, intent(in) :: a, s
         integer(i8) :: n
@@ -3249,7 +3249,7 @@ contains
         call fail('array element "'//s//')" is used before it is defined')
     end subroutine undefined_element
 
-    ! Value of a DIM= argument in slot s, checked against the rank of array a.
+    !> Value of a DIM= argument in slot s, checked against the rank of array a.
     integer function dim_arg(a, s) result(dm)
         integer, intent(in) :: a, s
         integer(i8) :: x
@@ -3259,7 +3259,7 @@ contains
         dm = int(x)
     end function dim_arg
 
-    ! LBOUND or UBOUND of dimension dm; a zero-extent dimension has bounds 1:0.
+    !> LBOUND or UBOUND of dimension dm; a zero-extent dimension has bounds 1:0.
     integer(i8) function bound(a, dm, upper) result(r)
         integer, intent(in) :: a, dm
         logical, intent(in) :: upper
@@ -3310,7 +3310,7 @@ contains
         sec_kind(dm) = 3; sec_vec(dm) = v; sec_cnt(dm) = arrs(v)%n
     end subroutine sec_vector
 
-    ! Extents of the section's non-scalar dimensions.
+    !> Extents of the section's non-scalar dimensions.
     function sec_shape() result(ext)
         integer(i8) :: ext(MAX_RANK)
         integer :: dm, r
@@ -3332,8 +3332,8 @@ contains
         end do
     end function sec_size
 
-    ! 0-based offset in the section's array of the element at position pos
-    ! (0-based counters per dimension).
+    !> 0-based offset in the section's array of the element at position pos
+    !> (0-based counters per dimension).
     integer(i8) function sec_offset(pos) result(off)
         integer(i8), intent(in) :: pos(:)
         integer :: dm
@@ -3359,8 +3359,8 @@ contains
         end do
     end subroutine sec_advance
 
-    ! Copy d of the current section remembers the section's memory strides
-    ! (none for a vector subscript, whose copy is like an expression's).
+    !> Copy d of the current section remembers the section's memory strides
+    !> (none for a vector subscript, whose copy is like an expression's).
     subroutine sec_strides(d)
         integer, intent(in) :: d
         integer :: dm, r
@@ -3377,7 +3377,7 @@ contains
         arrs(d)%strided = .true.
     end subroutine sec_strides
 
-    ! The memory stride of dimension dm of array a.
+    !> The memory stride of dimension dm of array a.
     integer(i8) function mem_stride(a, dm) result(st)
         integer, intent(in) :: a, dm
         if (arrs(a)%strided) then
@@ -3387,9 +3387,9 @@ contains
         end if
     end function mem_stride
 
-    ! IS_CONTIGUOUS as gfortran's run-time test: each dimension's memory
-    ! stride is the product of the extents before it. For array a, or (a = 0)
-    ! the current section.
+    !> IS_CONTIGUOUS as gfortran's run-time test: each dimension's memory
+    !> stride is the product of the extents before it. For array a, or (a = 0)
+    !> the current section.
     logical function contiguous_now(a) result(yes)
         integer, intent(in) :: a
         integer(i8) :: cum
@@ -3443,7 +3443,7 @@ contains
         end do
     end subroutine sec_get
 
-    ! Store array src (or, when src == 0, the scalar in slot s) into the section.
+    !> Store array src (or, when src == 0, the scalar in slot s) into the section.
     subroutine sec_set(src, s, fit_len)
         integer, intent(in) :: src, s
         ! (Values fitted to the length of the elements they replace.)
@@ -3535,8 +3535,8 @@ contains
         end do
     end subroutine bounds_array
 
-    ! Subscripts (counted from 1) of linear index in slot s of array a, or
-    ! zeros when the index is negative (nothing was found).
+    !> Subscripts (counted from 1) of linear index in slot s of array a, or
+    !> zeros when the index is negative (nothing was found).
     subroutine lin_to_sub(d, s, a)
         integer, intent(in) :: d, s, a
         integer :: dm
@@ -3555,7 +3555,7 @@ contains
         end do
     end subroutine lin_to_sub
 
-    ! Reduction of array a along the dimension in slot sdim.
+    !> Reduction of array a along the dimension in slot sdim.
     subroutine reduce_dim(d, a, sdim, which)
         integer, intent(in) :: d, a, sdim, which
         integer :: dm, j, r, k
@@ -3677,13 +3677,13 @@ contains
         end if
     end function huge_real
 
-    ! NORM2 of the n elements x(first), x(first + stride), ... of kind k, as
-    ! gfortran computes it: a sum of squares scaled by the largest magnitude
-    ! so far (starting from 1), each operation rounded to kind k. When the
-    ! scale grows, the code gfortran generates inline for a whole array
-    ! (whole) computes r*(v*v). The DIM= form (not whole) is libgfortran's
-    ! own, called here: it computes (r*v)*v, and on ARM, where the library
-    ! is compiled with fused multiply-adds, rounds differently again.
+    !> NORM2 of the n elements x(first), x(first + stride), ... of kind k, as
+    !> gfortran computes it: a sum of squares scaled by the largest magnitude
+    !> so far (starting from 1), each operation rounded to kind k. When the
+    !> scale grows, the code gfortran generates inline for a whole array
+    !> (whole) computes r*(v*v). The DIM= form (not whole) is libgfortran's
+    !> own, called here: it computes (r*v)*v, and on ARM, where the library
+    !> is compiled with fused multiply-adds, rounds differently again.
     real(dp) function norm2_of(x, first, stride, n, k, whole) result(r)
         real(dp), intent(in) :: x(:)
         integer(i8), intent(in) :: first, stride, n
@@ -3745,7 +3745,7 @@ contains
         end if
     end function round_kind
 
-    ! MATMUL of arrays a and b of the same type and kind.
+    !> MATMUL of arrays a and b of the same type and kind.
     subroutine matmul_op(d, a, b, tflags)
         integer, intent(in) :: d, a, b, tflags
         integer(i8) :: n, m, p, i, j, l, one(MAX_RANK), ext(MAX_RANK), iacc
@@ -3860,7 +3860,7 @@ contains
             end do
         end do
     contains
-        ! (The ranks of the arguments: a matrix transposed, or as it is.)
+        !> (The ranks of the arguments: a matrix transposed, or as it is.)
         subroutine matmul_t8()
             select case (tflags)
             case (1)
@@ -4009,9 +4009,9 @@ contains
         case default; arrs(d)%lv(1:n) = arrs(a)%lv(1:n)
         end select
     contains
-        ! The elements of SOURCE then PAD (repeated), into the result in
-        ! the subscript order ORDER(1), ORDER(2), ... (the first varying
-        ! fastest).
+        !> The elements of SOURCE then PAD (repeated), into the result in
+        !> the subscript order ORDER(1), ORDER(2), ... (the first varying
+        !> fastest).
         subroutine reshape_general()
             integer :: perm(MAX_RANK), r, q, w
             integer(i8) :: idx(MAX_RANK), kk, di, si
@@ -4056,7 +4056,7 @@ contains
         end subroutine reshape_general
     end subroutine reshape_op
 
-    ! Element di of array d becomes element si of array s (1-based).
+    !> Element di of array d becomes element si of array s (1-based).
     subroutine copy_one(d, di, s, si)
         integer, intent(in) :: d, s
         integer(i8), intent(in) :: di, si
@@ -4069,7 +4069,7 @@ contains
         end select
     end subroutine copy_one
 
-    ! PACK with VECTOR: the result is padded with the remaining elements of v.
+    !> PACK with VECTOR: the result is padded with the remaining elements of v.
     subroutine acon_pad(d, v)
         integer, intent(in) :: d, v
         integer(i8) :: n, i
@@ -4087,7 +4087,7 @@ contains
         arrs(d)%ext(1) = arrs(v)%n
     end subroutine acon_pad
 
-    ! SPREAD(a, dim, ncopies): a new dimension dim of extent ncopies.
+    !> SPREAD(a, dim, ncopies): a new dimension dim of extent ncopies.
     subroutine spread_op(d, a, sdim, scopies)
         integer, intent(in) :: d, a, sdim, scopies
         integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lstride, nouter, ncop, il, ih, j, x
@@ -4129,9 +4129,9 @@ contains
         end do
     end subroutine spread_op
 
-    ! CSHIFT or EOSHIFT of array a by the scalar shift in slot ss along the
-    ! dimension in slot sd (0 = 1); EOSHIFT fills with slot sb (0 = zero,
-    ! blanks or .false.).
+    !> CSHIFT or EOSHIFT of array a by the scalar shift in slot ss along the
+    !> dimension in slot sd (0 = 1); EOSHIFT fills with slot sb (0 = zero,
+    !> blanks or .false.).
     subroutine shift_op(op, d, a, ss, sd, sb)
         integer, intent(in) :: op, d, a, ss, sd, sb
         integer(i8) :: one(MAX_RANK), lstride, e, nouter, il, ih, j, src, dst, sh, t, line
@@ -4316,8 +4316,8 @@ contains
         call move_alloc(tmp, call_stack)
     end subroutine grow_call_stack
 
-    ! On entry to a recursive procedure: if it is already active, save its
-    ! frame and give its arrays fresh, empty entries.
+    !> On entry to a recursive procedure: if it is already active, save its
+    !> frame and give its arrays fresh, empty entries.
     subroutine frame_save(f)
         !GCC$ ATTRIBUTES NOINLINE :: frame_save
         integer, intent(in) :: f
@@ -4353,8 +4353,8 @@ contains
         fdepth(f) = fdepth(f) + 1
     end subroutine frame_save
 
-    ! On return: free the arrays of the finished activation and restore the
-    ! frame saved on entry, if any.
+    !> On return: free the arrays of the finished activation and restore the
+    !> frame saved on entry, if any.
     subroutine frame_restore(f)
         !GCC$ ATTRIBUTES NOINLINE :: frame_restore
         integer, intent(in) :: f
@@ -4394,8 +4394,8 @@ contains
         kept_array = any(fr%keep_bank == 0 .and. fr%keep_at == i)
     end function kept_array
 
-    ! The SAVE variables of a frame being restored keep their current
-    ! values: taken before the restore (take) and put back after it.
+    !> The SAVE variables of a frame being restored keep their current
+    !> values: taken before the restore (take) and put back after it.
     subroutine keep_values(fr, take)
         type(frame_t), intent(in) :: fr
         logical, intent(in) :: take
@@ -4448,7 +4448,7 @@ contains
         if (allocated(a%zdf)) call move_alloc(a%zdf, b%zdf)
     end subroutine move_frame
 
-    ! Array entry i becomes empty (its storage is kept elsewhere).
+    !> Array entry i becomes empty (its storage is kept elsewhere).
     subroutine reset_entry(i)
         integer, intent(in) :: i
         nullify (arrs(i)%iv, arrs(i)%rv, arrs(i)%lv, arrs(i)%sv, arrs(i)%zv, arrs(i)%def)
@@ -4461,13 +4461,13 @@ contains
     end subroutine reset_entry
 
     ! ------------------------------------------------------------ TRANSFER
-    ! The bytes of array a (each element as stored by compiled code: of its
-    ! kind, LOGICAL as gfortran's 0 and 1, CHARACTER its characters) as the
-    ! elements of rank-1 array d, of d's type: size_slot elements, or with
-    ! one = 1 a single one, or enough to hold them all. Bytes beyond the
-    ! source's are zero.
-    ! OUT_OF_RANGE: the value in slot a (xk: kind, + 100 if REAL) for type
-    ! mk (kind, + 100 if REAL); rs = ROUND slot or 0.
+    !> The bytes of array a (each element as stored by compiled code: of its
+    !> kind, LOGICAL as gfortran's 0 and 1, CHARACTER its characters) as the
+    !> elements of rank-1 array d, of d's type: size_slot elements, or with
+    !> one = 1 a single one, or enough to hold them all. Bytes beyond the
+    !> source's are zero.
+    !> OUT_OF_RANGE: the value in slot a (xk: kind, + 100 if REAL) for type
+    !> mk (kind, + 100 if REAL); rs = ROUND slot or 0.
     logical function out_of_range_op(a, rs, xk, mk) result(oor)
         integer, intent(in) :: a, rs, xk, mk
         real(qp) :: v, hi
@@ -4509,10 +4509,10 @@ contains
         end if
     end function out_of_range_op
 
-    ! BESSEL_JN(N1, N2, X) or BESSEL_YN of constant arguments, as gfortran
-    ! folds them: the two orders a recurrence starts from (N2 and N2-1 for
-    ! JN, going down; N1 and N1+1 for YN, going up) correctly rounded, then
-    ! the recurrence in the result's precision, (2/X)*k*last1 - last2.
+    !> BESSEL_JN(N1, N2, X) or BESSEL_YN of constant arguments, as gfortran
+    !> folds them: the two orders a recurrence starts from (N2 and N2-1 for
+    !> JN, going down; N1 and N1+1 for YN, going up) correctly rounded, then
+    !> the recurrence in the result's precision, (2/X)*k*last1 - last2.
     subroutine bessel_fold(d, n1, n2, x, kk)
         integer, intent(in) :: d, n1, n2, kk
         real(dp), intent(in) :: x
@@ -4582,11 +4582,11 @@ contains
     end subroutine bessel_fold
 
     ! ------------------------------------------------------------ MAXLOC, MINLOC, FINDLOC with DIM=
-    ! Along dimension dm of array a: for each line, the position (from 1) of
-    ! the first largest (which = 1) or smallest (2) element, or of the first
-    ! equal to the value (3), among those the mask keeps; the last one with
-    ! BACK=.true.; 0 if none. A REAL line of NaNs only gives its first kept
-    ! position, as gfortran does.
+    !> Along dimension dm of array a: for each line, the position (from 1) of
+    !> the first largest (which = 1) or smallest (2) element, or of the first
+    !> equal to the value (3), among those the mask keeps; the last one with
+    !> BACK=.true.; 0 if none. A REAL line of NaNs only gives its first kept
+    !> position, as gfortran does.
     subroutine loc_dim(d, a, dm, which)
         integer, intent(in) :: d, a, dm, which
         integer(i8) :: one(MAX_RANK), ext(MAX_RANK), lstride, e, nouter, ih, il, jj, src, best, first
@@ -4652,8 +4652,8 @@ contains
             if (arrs(a)%bank == BANK_REAL) is_nan_at = ieee_is_nan(arrs(a)%rv(i))
         end function is_nan_at
 
-        ! Element i is larger (MAXLOC) or smaller (MINLOC) than element b, or
-        ! equal with BACK=.true.
+        !> Element i is larger (MAXLOC) or smaller (MINLOC) than element b, or
+        !> equal with BACK=.true.
         logical function beats(i, b)
             integer(i8), intent(in) :: i, b
             select case (arrs(a)%bank)
@@ -4691,7 +4691,7 @@ contains
     end subroutine loc_dim
 
     ! ------------------------------------------------------------ connection modes
-    ! The value of mode specifier code, upper case, checked (in what).
+    !> The value of mode specifier code, upper case, checked (in what).
     function mode_value(code, text, what) result(v)
         integer, intent(in) :: code
         character(*), intent(in) :: text, what
@@ -4747,7 +4747,7 @@ contains
         end select
     end function mode_default
 
-    ! Mode code of unit u: from its OPEN, or the default.
+    !> Mode code of unit u: from its OPEN, or the default.
     function unit_mode(u, code) result(s)
         integer, intent(in) :: u, code
         character(len=20) :: s
@@ -4770,12 +4770,12 @@ contains
     end function unit_mode_given
 
     ! ------------------------------------------------------------ NAMELIST
-    ! WRITE of namelist group grp (its objects in nml_ents), as gfortran lays
-    ! it out: "&GRP", each object as " NAME=" and its values, each value
-    ! followed by "," (";" with DECIMAL="COMMA"; none after an undelimited
-    ! string), equal neighbors as r*value, a new line after the fifth value
-    ! group and then after every sixth, and " /". All records but the last
-    ! go to the unit here; the last is the statement's.
+    !> WRITE of namelist group grp (its objects in nml_ents), as gfortran lays
+    !> it out: "&GRP", each object as " NAME=" and its values, each value
+    !> followed by "," (";" with DECIMAL="COMMA"; none after an undelimited
+    !> string), equal neighbors as r*value, a new line after the fifth value
+    !> group and then after every sixth, and " /". All records but the last
+    !> go to the unit here; the last is the statement's.
     subroutine nml_write(grp)
         character(*), intent(in) :: grp
         character(:), allocatable :: line, t, prev, sep
@@ -4890,10 +4890,10 @@ contains
         end function value_text
     end subroutine nml_write
 
-    ! READ of namelist group grp: find "&GRP", then "name = values" for its
-    ! objects (an element or a section by subscripts; a component as p%c)
-    ! until "/"; values as in list-directed input, filling elements in
-    ! array element order; null values leave them unchanged.
+    !> READ of namelist group grp: find "&GRP", then "name = values" for its
+    !> objects (an element or a section by subscripts; a component as p%c)
+    !> until "/"; values as in list-directed input, filling elements in
+    !> array element order; null values leave them unchanged.
     subroutine nml_read(grp)
         character(*), intent(in) :: grp
         character(:), allocatable :: d, base, subs
@@ -4947,8 +4947,8 @@ contains
             end if
         end do
     contains
-        ! The elements (1-based, in storage) that d's subscripts name: all
-        ! of an array without them; 0 for a scalar.
+        !> The elements (1-based, in storage) that d's subscripts name: all
+        !> of an array without them; 0 for a scalar.
         subroutine positions(e, subs, pos)
             integer, intent(in) :: e
             character(*), intent(in) :: subs
@@ -5026,7 +5026,7 @@ contains
             if (c1 < 0) continue
         end subroutine positions
 
-        ! A subscript "i" or a triplet "lo:hi:st" (parts may be left out).
+        !> A subscript "i" or a triplet "lo:hi:st" (parts may be left out).
         subroutine bound_part(part, l, h, s)
             character(*), intent(in) :: part
             integer(i8), intent(inout) :: l, h, s
@@ -5049,7 +5049,7 @@ contains
             if (ios /= 0) call read_error(IOSTAT_BAD_VALUE, 'bad subscript "'//part//'" in namelist input')
         end subroutine bound_part
 
-        ! One value into element p of object e (0: the scalar).
+        !> One value into element p of object e (0: the scalar).
         subroutine read_one(e, p)
             integer, intent(in) :: e
             integer(i8), intent(in) :: p
@@ -5086,7 +5086,7 @@ contains
         end subroutine read_one
     end subroutine nml_read
 
-    ! OPEN of unit u: the modes it gives (others as by default).
+    !> OPEN of unit u: the modes it gives (others as by default).
     subroutine set_unit_modes(u)
         integer, intent(in) :: u
         integer :: j, code
@@ -5118,9 +5118,9 @@ contains
         end do
     end subroutine drop_unit_modes
 
-    ! A READ or WRITE starts on unit u (internal: an internal file): its
-    ! modes, the statement's specifiers over the unit's, to the format engine
-    ! and the list-directed routines.
+    !> A READ or WRITE starts on unit u (internal: an internal file): its
+    !> modes, the statement's specifiers over the unit's, to the format engine
+    !> and the list-directed routines.
     subroutine start_modes(u, internal)
         integer, intent(in) :: u
         logical, intent(in) :: internal
@@ -5153,7 +5153,7 @@ contains
         cur_delim = m(IO_DELIM)
         in_pad_no = m(IO_PAD) == 'NO'
     contains
-        ! The edit descriptor for value v in pairs "VALUE CODE ...", or ''.
+        !> The edit descriptor for value v in pairs "VALUE CODE ...", or ''.
         function pick(v, pairs) result(s)
             character(*), intent(in) :: v, pairs
             character(:), allocatable :: s
@@ -5166,8 +5166,8 @@ contains
         end function pick
     end subroutine start_modes
 
-    ! A CHARACTER value written with DELIM=: in quotes or apostrophes, the
-    ! delimiter doubled inside.
+    !> A CHARACTER value written with DELIM=: in quotes or apostrophes, the
+    !> delimiter doubled inside.
     function delimited(t) result(s)
         character(*), intent(in) :: t
         character(:), allocatable :: s
@@ -5182,9 +5182,9 @@ contains
         s = s//q
     end function delimited
 
-    ! TOKENIZE: array d becomes the tokens of s (what = 1, padded to the
-    ! longest), its separators (2), or the tokens' first (3) or last (4)
-    ! positions; each character of set delimits a token.
+    !> `TOKENIZE`: array d becomes the tokens of s (what = 1, padded to the
+    !> longest), its separators (2), or the tokens' first (3) or last (4)
+    !> positions; each character of set delimits a token.
     subroutine tokenize_op(d, s, set, what)
         integer, intent(in) :: d, what
         character(*), intent(in) :: s, set
@@ -5363,12 +5363,12 @@ contains
         end subroutine store_bytes
     end subroutine transfer_op
 
-    ! Array entry d takes over entry a (storage, bounds and defined flags);
-    ! a becomes empty.
-    ! A window (on the box of an element of an array of structures) keeps
-    ! its box and version, so that unbinding it writes the result back. For
-    ! MOVE_ALLOC (take), storage taken from a window's box is no longer the
-    ! box's to free; an argument passed this way comes back, or is only lent.
+    !> Array entry d takes over entry a (storage, bounds and defined flags);
+    !> a becomes empty.
+    !> A window (on the box of an element of an array of structures) keeps
+    !> its box and version, so that unbinding it writes the result back. For
+    !> MOVE_ALLOC (take), storage taken from a window's box is no longer the
+    !> box's to free; an argument passed this way comes back, or is only lent.
     subroutine amove(d, a, take)
         integer, intent(in) :: d, a
         logical, intent(in) :: take
@@ -5390,8 +5390,8 @@ contains
         arrs(a)%ver = aver
     end subroutine amove
 
-    ! An IOMSG= variable gets a message, fitted to its length (as in gfortran,
-    ! even a deferred-length variable keeps its length).
+    !> An IOMSG= variable gets a message, fitted to its length (as in gfortran,
+    !> even a deferred-length variable keeps its length).
     subroutine set_message(sl, text)
         integer, intent(in) :: sl
         character(*), intent(in) :: text
@@ -5401,9 +5401,9 @@ contains
     end subroutine set_message
 
     ! ------------------------------------------------------------ files
-    ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH, with the
-    ! specifiers given by OP_IOSPEC. Units are the host's, so IOSTAT= values
-    ! and messages are those of the host's runtime library.
+    !> OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH, with the
+    !> specifiers given by OP_IOSPEC. Units are the host's, so IOSTAT= values
+    !> and messages are those of the host's runtime library.
     subroutine io_control(what)
         !GCC$ ATTRIBUTES NOINLINE :: io_control
         integer, intent(in) :: what
@@ -5558,8 +5558,8 @@ contains
             if (u == 0 .or. u == 5 .or. u == 6) &
                 call fail('cannot '//what//' unit '//int_str(int(u, i8))//', which is preconnected')
         end subroutine check_preconnected
-        ! The other INQUIRE specifiers, as the host's INQUIRE gives them (a
-        ! sequential unformatted file, opened as a stream, is sequential).
+        !> The other INQUIRE specifiers, as the host's INQUIRE gives them (a
+        !> sequential unformatted file, opened as a stream, is sequential).
         subroutine inquire_more()
             character(32) :: c(IO_ACTION:IO_STREAM)
             integer(i8) :: sz, ps, rl
@@ -5623,9 +5623,9 @@ contains
         end subroutine set_text
     end subroutine io_control
 
-    ! Intrinsic assignment d = a of allocatable arrays (components): d becomes
-    ! unallocated if a is, and otherwise takes a's shape (and bounds, unless
-    ! the shapes already agree), values and defined flags.
+    !> Intrinsic assignment d = a of allocatable arrays (components): d becomes
+    !> unallocated if a is, and otherwise takes a's shape (and bounds, unless
+    !> the shapes already agree), values and defined flags.
     subroutine assign_alloc(d, a)
         !GCC$ ATTRIBUTES NOINLINE :: assign_alloc
         integer, intent(in) :: d, a
@@ -5783,8 +5783,8 @@ contains
         end select
     end subroutine read_op
 
-    ! A host conversion message, with the item number of a list-directed READ
-    ! (the host read a single item).
+    !> A host conversion message, with the item number of a list-directed READ
+    !> (the host read a single item).
     function host_message(hm, list) result(r)
         character(*), intent(in) :: hm
         logical, intent(in) :: list
@@ -5796,9 +5796,9 @@ contains
         if (at > 0) r = r(1:at + 4)//int_str(int(rd_item, i8))//r(at + 6:)
     end function host_message
 
-    ! A field of the previous item ran past the end of the record (of a
-    ! non-advancing READ): the end-of-record condition, after that item was
-    ! stored, ends the statement.
+    !> A field of the previous item ran past the end of the record (of a
+    !> non-advancing READ): the end-of-record condition, after that item was
+    !> stored, ends the statement.
     subroutine check_eor()
         if (.not. rd_eor) return
         rd_eor = .false.
@@ -5810,8 +5810,8 @@ contains
         end if
     end subroutine check_eor
 
-    ! An input error: with IOSTAT= the statement stops and reports code;
-    ! otherwise the program stops.
+    !> An input error: with IOSTAT= the statement stops and reports code;
+    !> otherwise the program stops.
     subroutine read_error(code, msg, gmsg)
         integer, intent(in) :: code
         character(*), intent(in) :: msg
@@ -5831,9 +5831,9 @@ contains
         rd_code = code
     end subroutine read_error
 
-    ! The text of the next value, for an item of kind what ('I', 'R', 'L'
-    ! or 'C' of length clen). text is unallocated for a null value, which
-    ! leaves the item unchanged; hfmt is the format to convert it with.
+    !> The text of the next value, for an item of kind what ('I', 'R', 'L'
+    !> or 'C' of length clen). text is unallocated for a null value, which
+    !> leaves the item unchanged; hfmt is the format to convert it with.
     subroutine next_input(what, clen, text, hfmt, quoted)
         character, intent(in) :: what
         integer, intent(in) :: clen
@@ -5939,8 +5939,8 @@ contains
         if (arrs(a)%tracked) call mark_defined(a, i)
     end subroutine read_element
 
-    ! CHARACTER input for a variable of length n: a list-directed value is
-    ! the string itself; a field of width w > n gives its last n characters.
+    !> CHARACTER input for a variable of length n: a list-directed value is
+    !> the string itself; a field of width w > n gives its last n characters.
     subroutine read_text(n, deferred, text)
         integer, intent(in) :: n
         logical, intent(in) :: deferred
@@ -5956,8 +5956,8 @@ contains
         end if
     end subroutine read_text
 
-    ! One COMPLEX item: list-directed, the value (re, im); formatted, two REAL
-    ! fields. False for a null value or an error (v is then unchanged).
+    !> One COMPLEX item: list-directed, the value (re, im); formatted, two REAL
+    !> fields. False for a null value or an error (v is then unchanged).
     logical function read_complex(k, v) result(ok)
         integer, intent(in) :: k
         complex(dp), intent(inout) :: v
@@ -6105,11 +6105,11 @@ contains
     end function convert_logical
 
     ! ------------------------------------------------------------ CHARACTER
-    ! Value s made exactly n characters long (padded with blanks or
-    ! truncated), or s itself when n < 0.
-    ! s fitted to element off of CHARACTER array a, which it replaces in a
-    ! section: to the array's length, or for one of deferred length, whose
-    ! elements all have one length, to that of the element.
+    !> Value s made exactly n characters long (padded with blanks or
+    !> truncated), or s itself when n < 0.
+    !> s fitted to element off of CHARACTER array a, which it replaces in a
+    !> section: to the array's length, or for one of deferred length, whose
+    !> elements all have one length, to that of the element.
     function fit_element(s, a, off) result(r)
         character(*), intent(in) :: s
         integer, intent(in) :: a
@@ -6143,8 +6143,8 @@ contains
         if (len(nm) == 0) nm = '(value)'
     end function cname_of
 
-    ! Substring bounds i:j of a string of length n: an empty substring has any
-    ! bounds; otherwise 1 <= i <= j <= n.
+    !> Substring bounds i:j of a string of length n: an empty substring has any
+    !> bounds; otherwise 1 <= i <= j <= n.
     subroutine substring_bounds(si, sj, n, s, i, j)
         integer, intent(in) :: si, sj, n, s
         integer, intent(out) :: i, j
@@ -6249,8 +6249,8 @@ contains
         end select
     end subroutine char_op
 
-    ! CHARACTER intrinsic f with arguments in slots a and b (and the BACK
-    ! logical in slot e, or 0); the result goes to slot d.
+    !> CHARACTER intrinsic f with arguments in slots a and b (and the BACK
+    !> logical in slot e, or 0); the result goes to slot d.
     subroutine char_function(f, d, a, b, e)
         integer, intent(in) :: f, d, a, b, e
         character(:), allocatable :: s, t
@@ -6411,8 +6411,8 @@ contains
         end if
     end function zround
 
-    ! COMPLEX instructions. Kind 4 values are computed in single precision,
-    ! as compiled code does.
+    !> COMPLEX instructions. Kind 4 values are computed in single precision,
+    !> as compiled code does.
     subroutine complex_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: complex_op
         integer, intent(in) :: op, d, a, b, c, k
@@ -6531,9 +6531,9 @@ contains
 
     ! ------------------------------------------------------------ errors
     ! ---------------------------------------------------------------- REPL state
-    ! The kept storage is written to file path: for each entry its name, then
-    ! a scalar's definition and value, or an array's allocation, bounds,
-    ! values and definition; then the state of the random number generator.
+    !> The kept storage is written to file path: for each entry its name, then
+    !> a scalar's definition and value, or an array's allocation, bounds,
+    !> values and definition; then the state of the random number generator.
     subroutine repl_save(path)
         character(*), intent(in) :: path
         integer :: u, k, id, r, nseed
@@ -6583,8 +6583,8 @@ contains
         call rename(path//'.part', path, k)
     end subroutine repl_save
 
-    ! The kept storage is restored from file path, by name: an entry whose
-    ! name is gone, or whose kind changed, is dropped.
+    !> The kept storage is restored from file path, by name: an entry whose
+    !> name is gone, or whose kind changed, is dropped.
     subroutine repl_restore(path)
         character(*), intent(in) :: path
         integer :: u, ios, k, n, ln, j, id, bank, r, nseed, clen
@@ -6726,8 +6726,8 @@ contains
         close (u)
     end subroutine repl_restore
 
-    ! .vars: each kept variable named in names (all when names is empty) is
-    ! shown, as "name = value", from the restored state.
+    !> .vars: each kept variable named in names (all when names is empty) is
+    !> shown, as "name = value", from the restored state.
     subroutine repl_show(shown, what)
         type(string_t), intent(in) :: shown(:)
         integer, intent(in) :: what
@@ -6886,7 +6886,7 @@ contains
         call die(prog%line(pc), prog%col(pc), msg, EXIT_RUNTIME_ERROR)
     end subroutine fail
 
-    ! Kept out of line so that the slot accessors stay small enough to inline.
+    !> Kept out of line so that the slot accessors stay small enough to inline.
     subroutine undefined_slot(bank, s)
         !GCC$ ATTRIBUTES NOINLINE :: undefined_slot
         integer, intent(in) :: bank, s
@@ -6900,7 +6900,7 @@ contains
         end select
     end subroutine undefined_slot
 
-    ! Report use of an absent OPTIONAL argument as such.
+    !> Report use of an absent OPTIONAL argument as such.
     subroutine check_absent(bank, s)
         integer, intent(in) :: bank, s
         integer :: i
@@ -6936,10 +6936,10 @@ contains
         call fail('INTEGER overflow')
     end subroutine overflow
 
-    ! --complex-as-real (see OP_ZASREAL): the elements of COMPLEX array and
-    ! REAL array, two REALs for each COMPLEX, in array element order. A
-    ! new array is a rank-1 temporary; an element is defined when its
-    ! parts are.
+    !> --complex-as-real (see OP_ZASREAL): the elements of COMPLEX array and
+    !> REAL array, two REALs for each COMPLEX, in array element order. A
+    !> new array is a rank-1 temporary; an element is defined when its
+    !> parts are.
     subroutine complex_as_real(d, a, k)
         integer, intent(in) :: d, a, k
         integer(i8) :: j, n
@@ -7013,9 +7013,9 @@ contains
         end select
     end subroutine complex_as_real
 
-    ! The value r, outside the range of INTEGER(k): an error, or with
-    ! -fwrapv, r wrapped around to that range (two's complement), as
-    ! gfortran -fwrapv computes it.
+    !> The value r, outside the range of INTEGER(k): an error, or with
+    !> -fwrapv, r wrapped around to that range (two's complement), as
+    !> gfortran -fwrapv computes it.
     integer(i8) function wrapped(r, k) result(w)
         integer(i16), intent(in) :: r
         integer, intent(in) :: k
@@ -7081,7 +7081,7 @@ contains
         end if
     end function checked_mul
 
-    ! Fortran INTEGER exponentiation: a negative power gives 1/(x**-n) truncated.
+    !> Fortran INTEGER exponentiation: a negative power gives 1/(x**-n) truncated.
     integer(i8) function int_power(x, n, k) result(r)
         integer(i8), intent(in) :: x, n
         integer, intent(in) :: k
@@ -7127,7 +7127,7 @@ contains
         end if
     end function trip_count
 
-    ! Convert an integral REAL value to INTEGER(k), diagnosing NaN and range.
+    !> Convert an integral REAL value to INTEGER(k), diagnosing NaN and range.
     integer(i8) function real_to_int(v, k) result(r)
         real(dp), intent(in) :: v
         integer, intent(in) :: k
@@ -7175,10 +7175,10 @@ contains
         end select
     end function real_binary8
 
-    ! The degree and half-revolution functions (and the elementary ones) of
-    ! constant arguments, correctly rounded as gfortran folds them (with
-    ! MPFR): by real(16)
-    ! arithmetic, exact at multiples of a quarter turn.
+    !> The degree and half-revolution functions (and the elementary ones) of
+    !> constant arguments, correctly rounded as gfortran folds them (with
+    !> MPFR): by real(16)
+    !> arithmetic, exact at multiples of a quarter turn.
     real(qp) function fold_trig(f, x) result(r)
         integer, intent(in) :: f
         real(qp), intent(in) :: x
@@ -7359,9 +7359,9 @@ contains
         end select
     end function real_func8
 
-    ! OP_IBIT with an INTEGER result: the bit intrinsics on INTEGER(k) x and
-    ! y, computed in the kind's own width. Arguments out of range, which the
-    ! standard does not allow and compiled code does not check, are errors.
+    !> OP_IBIT with an INTEGER result: the bit intrinsics on INTEGER(k) x and
+    !> y, computed in the kind's own width. Arguments out of range, which the
+    !> standard does not allow and compiled code does not check, are errors.
     integer(i8) function bit_op(sel, x, y, k) result(r)
         integer, intent(in) :: sel, k
         integer(i8), intent(in) :: x, y
@@ -7452,7 +7452,7 @@ contains
         end function shift_name
     end function bit_op
 
-    ! OP_IBIT with a LOGICAL result: BTEST, and the unsigned comparisons.
+    !> OP_IBIT with a LOGICAL result: BTEST, and the unsigned comparisons.
     logical function bit_test(sel, x, y, k) result(r)
         integer, intent(in) :: sel, k
         integer(i8), intent(in) :: x, y
@@ -7479,8 +7479,8 @@ contains
         end if
     end function bit_test
 
-    ! IBITS(x, pos, len) of INTEGER(kind) x; kind + 100 or + 200 when MVBITS
-    ! uses it for its FROMPOS or TOPOS.
+    !> IBITS(x, pos, len) of INTEGER(kind) x; kind + 100 or + 200 when MVBITS
+    !> uses it for its FROMPOS or TOPOS.
     integer(i8) function bits_of(x, pos, len, kind) result(r)
         integer(i8), intent(in) :: x, pos, len
         integer, intent(in) :: kind
@@ -7502,7 +7502,7 @@ contains
         end if
     end function bits_of
 
-    ! ISHFTC(x, shift, size) of INTEGER(k) x.
+    !> ISHFTC(x, shift, size) of INTEGER(k) x.
     integer(i8) function circular_shift(x, shift, size, k) result(r)
         integer(i8), intent(in) :: x, shift, size
         integer, intent(in) :: k
@@ -7517,7 +7517,7 @@ contains
         end if
     end function circular_shift
 
-    ! EXPONENT of REAL(k) x.
+    !> EXPONENT of REAL(k) x.
     integer(i8) function model_exponent(x, k) result(r)
         real(dp), intent(in) :: x
         integer, intent(in) :: k
@@ -7528,8 +7528,8 @@ contains
         end if
     end function model_exponent
 
-    ! OP_RMODEL with a REAL result (see the MD_ selectors): x and y are REAL
-    ! arguments, i an INTEGER one; computed in kind k.
+    !> OP_RMODEL with a REAL result (see the MD_ selectors): x and y are REAL
+    !> arguments, i an INTEGER one; computed in kind k.
     real(dp) function model_op(sel, x, y, i, k) result(r)
         integer, intent(in) :: sel, k
         real(dp), intent(in) :: x, y
@@ -7571,10 +7571,10 @@ contains
     end function model_op
 
     ! ------------------------------------------------------------ native procedures
-    ! The body of native procedure idx (0: one that cannot be called, with
-    ! message msg): pass the addresses of its arguments' storage, and of its
-    ! result, to its wrapper. Arguments of INTENT(IN) must be defined;
-    ! afterwards the others are.
+    !> The body of native procedure idx (0: one that cannot be called, with
+    !> message msg): pass the addresses of its arguments' storage, and of its
+    !> result, to its wrapper. Arguments of INTENT(IN) must be defined;
+    !> afterwards the others are.
     subroutine native_op(idx, msg)
         !GCC$ ATTRIBUTES NOINLINE :: native_op
         integer, intent(in) :: idx, msg
@@ -7661,9 +7661,9 @@ contains
     end function slot_defined
 
     ! ------------------------------------------------------------ vector loops
-    ! Run the element loop starting at p (index slot idx, count slot cnt,
-    ! exit target c, n elements) as a vector loop if it has a plan and its
-    ! arrays and inputs are defined; false to run it element by element.
+    !> Run the element loop starting at p (index slot idx, count slot cnt,
+    !> exit target c, n elements) as a vector loop if it has a plan and its
+    !> arrays and inputs are defined; false to run it element by element.
     logical function vector_loop(p, idx, cnt, c, n) result(done)
         !GCC$ ATTRIBUTES NOINLINE :: vector_loop
         integer, intent(in) :: p, idx, cnt, c
@@ -7908,8 +7908,8 @@ contains
         end do
     end subroutine round4
 
-    ! The plan of the element loop starting at p, or -1 if its body is not
-    ! REAL arithmetic on the elements.
+    !> The plan of the element loop starting at p, or -1 if its body is not
+    !> REAL arithmetic on the elements.
     integer function make_vplan(p, idx, c) result(id)
         integer, intent(in) :: p, idx, c
         integer, parameter :: MAXB = 200
@@ -8040,7 +8040,7 @@ contains
         vplans(id)%accs = accs(1:nacc)
         vplans(id)%logs = logs(1:nlog)
     contains
-        ! The column of REAL slot s, which the operation reads or writes.
+        !> The column of REAL slot s, which the operation reads or writes.
         integer function rcol(s, reading) result(col)
             integer, intent(in) :: s
             logical, intent(in) :: reading
@@ -8104,9 +8104,9 @@ contains
         call quit(code)
     end subroutine do_stop
 
-    ! PAUSE, as gfortran: the code and a prompt on standard error, then a
-    ! line of standard input; "go" resumes, anything else (or the end of
-    ! the input) ends the program, with status 0 and no message.
+    !> PAUSE, as gfortran: the code and a prompt on standard error, then a
+    !> line of standard input; "go" resumes, anything else (or the end of
+    !> the input) ends the program, with status 0 and no message.
     subroutine do_pause(how, a)
         !GCC$ ATTRIBUTES NOINLINE :: do_pause
         integer, intent(in) :: how, a

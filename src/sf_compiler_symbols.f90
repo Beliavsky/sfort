@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): symbols.
+!> Part of the compiler (see sf_compiler.f90): symbols.
 submodule (sf_compiler) sf_compiler_symbols
     implicit none
 
@@ -50,7 +50,7 @@ contains
         is_enum = ty > TY_ENUM0
     end function is_enum
 
-    ! The type of TYPE(name) when name is an enumeration type, or 0.
+    !> The type of TYPE(name) when name is an enumeration type, or 0.
     module integer function enum_decl_type(name) result(ty)
         character(*), intent(in) :: name
         integer :: id
@@ -82,7 +82,7 @@ contains
         is_logical = ty == TY_L .or. ty == TY_L1 .or. ty == TY_L2 .or. ty == TY_L8
     end function is_logical
 
-    ! LOGICAL(k), for k = 1, 2, 4 or 8.
+    !> LOGICAL(k), for k = 1, 2, 4 or 8.
     module integer function logical_type(k)
         integer, value :: k
         select case (k)
@@ -148,10 +148,10 @@ contains
         real_type = merge(TY_R8, TY_R4, k == 8)
     end function real_type
 
-    ! Fortran's result type for mixed numeric operands: the "higher" of the two
-    ! in the order INTEGER(4) < INTEGER(8) < REAL(4) < REAL(8).
-    ! With a COMPLEX operand the result is COMPLEX, of the larger kind of the
-    ! REAL or COMPLEX operands.
+    !> Fortran's result type for mixed numeric operands: the "higher" of the two
+    !> in the order INTEGER(4) < INTEGER(8) < REAL(4) < REAL(8).
+    !> With a COMPLEX operand the result is COMPLEX, of the larger kind of the
+    !> REAL or COMPLEX operands.
     module integer function common_type(t1, t2)
         integer, value :: t1, t2
         integer :: k
@@ -282,7 +282,7 @@ contains
         end block
     end function add_symbol
 
-    ! For an undeclared name when IMPLICIT NONE is only sfort's default.
+    !> For an undeclared name when IMPLICIT NONE is only sfort's default.
     module function implicit_hint() result(s)
         character(:), allocatable :: s
         s = ''
@@ -290,7 +290,7 @@ contains
             s = ' (sfort assumes IMPLICIT NONE; run with --implicit-typing to allow implicit typing)'
     end function implicit_hint
 
-    ! Resolve a variable reference, applying implicit typing when allowed.
+    !> Resolve a variable reference, applying implicit typing when allowed.
     module integer function variable(name) result(id)
         character(*), intent(in) :: name
         integer :: ty, saved
@@ -306,7 +306,7 @@ contains
         cur_scope = saved
     end function variable
 
-    ! When name is a PRIVATE entity of some module, say so.
+    !> When name is a PRIVATE entity of some module, say so.
     module function private_hint(name) result(s)
         character(*), intent(in) :: name
         character(:), allocatable :: s
@@ -344,8 +344,8 @@ contains
         end if
     end function implicit_type
 
-    ! An interface block, generic (with a name, operator or assignment) or
-    ! not. Interface bodies describe external procedures.
+    !> An interface block, generic (with a name, operator or assignment) or
+    !> not. Interface bodies describe external procedures.
     module subroutine declare_interface(s)
         integer, value :: s
         integer :: i, k, gid, id, j, saved, imported
@@ -444,7 +444,7 @@ contains
         end do
     end subroutine declare_interface
 
-    ! A generic in the current scope with the specifics of generics g1 and g2.
+    !> A generic in the current scope with the specifics of generics g1 and g2.
     module integer function merged_generic(g1, g2, name) result(gid)
         integer, value :: g1, g2
         character(*), intent(in) :: name
@@ -472,8 +472,8 @@ contains
         end do
     end function merged_generic
 
-    ! Look up the specific names of generic gid (once its scope's procedures
-    ! are declared).
+    !> Look up the specific names of generic gid (once its scope's procedures
+    !> are declared).
     module subroutine resolve_generic(gid)
         integer, value :: gid
         integer :: i, id, saved, pid
@@ -514,8 +514,8 @@ contains
         end do
     end subroutine resolve_generic
 
-    ! The specific procedure of generic gid matching actual arguments args
-    ! (by type, kind and rank, as the standard requires), or 0.
+    !> The specific procedure of generic gid matching actual arguments args
+    !> (by type, kind and rank, as the standard requires), or 0.
     module recursive integer function choose_specific(gid, args) result(pid)
         integer, value :: gid
         integer, intent(in) :: args(:)
@@ -594,8 +594,8 @@ contains
         ok = .true.
     end function specific_matches
 
-    ! A hidden name of procedure pid in the current scope (which may not see
-    ! the procedure itself, if it is PRIVATE to its module).
+    !> A hidden name of procedure pid in the current scope (which may not see
+    !> the procedure itself, if it is PRIVATE to its module).
     module function proc_alias(pid) result(alias)
         integer, value :: pid
         character(:), allocatable :: alias
@@ -613,8 +613,8 @@ contains
         syms(aid)%iface = .true.
     end function proc_alias
 
-    ! Calls of generic names, defined operators and defined assignment become
-    ! calls of the matching specific procedure (n is rewritten in place).
+    !> Calls of generic names, defined operators and defined assignment become
+    !> calls of the matching specific procedure (n is rewritten in place).
     module recursive subroutine resolve_generic_use(n)
         integer, value :: n
         integer :: id, pid, dt, a, b, i
@@ -729,10 +729,10 @@ contains
         end select
     end subroutine resolve_generic_use
 
-    ! An operator or assignment n given by a GENERIC binding of the type of
-    ! one of its operands: n becomes the call of that binding, with that
-    ! operand as the object (so that the call is dispatched if it is
-    ! polymorphic). False if no such binding fits.
+    !> An operator or assignment n given by a GENERIC binding of the type of
+    !> one of its operands: n becomes the call of that binding, with that
+    !> operand as the object (so that the call is dispatched if it is
+    !> polymorphic). False if no such binding fits.
     module recursive logical function type_bound_use(n, gname, args) result(done)
         integer, value :: n
         character(*), intent(in) :: gname
@@ -782,7 +782,7 @@ contains
         end do
     end function type_bound_use
 
-    ! The symbol of operator op as written in an OPERATOR(...) interface.
+    !> The symbol of operator op as written in an OPERATOR(...) interface.
     module function op_symbol_of(op, unary) result(t)
         integer, value :: op
         logical, intent(in) :: unary
@@ -801,8 +801,8 @@ contains
         if (unary .and. op == OP_NEG) t = '-'
     end function op_symbol_of
 
-    ! The external procedure of interface body f, declared from it (without a
-    ! body) in the scope of external procedures.
+    !> The external procedure of interface body f, declared from it (without a
+    !> body) in the scope of external procedures.
     subroutine forward_external(f)
         integer, value :: f
         integer :: saved_scope, saved_unit, saved_proc, id
@@ -828,9 +828,9 @@ contains
         procs(syms(id)%proc)%missing = .true.
     end subroutine forward_external
 
-    ! References to procedures declared from interface bodies become
-    ! references to the external procedures declared since; one the program
-    ! lacks is missing (calling it is an error).
+    !> References to procedures declared from interface bodies become
+    !> references to the external procedures declared since; one the program
+    !> lacks is missing (calling it is an error).
     module subroutine fix_forward_interfaces()
         integer :: p, e, np, i, g
         do p = 1, nprocs
@@ -852,8 +852,8 @@ contains
         end do
     end subroutine fix_forward_interfaces
 
-    ! An interface block: each body must describe an external procedure
-    ! defined in this file, which is what calls use.
+    !> An interface block: each body must describe an external procedure
+    !> defined in this file, which is what calls use.
     module subroutine check_interface(s)
         integer, value :: s
         integer :: i, f, id, pid
@@ -887,8 +887,8 @@ contains
         end do
     end subroutine check_interface
 
-    ! DATA: initial values of variables, array elements (constant subscripts)
-    ! and implied-DO lists of them, set in the static storage at compile time.
+    !> `DATA`: initial values of variables, array elements (constant subscripts)
+    !> and implied-DO lists of them, set in the static storage at compile time.
     module subroutine gen_data(s)
         integer, value :: s
         integer :: i, j, objs, vals, nv, iv, left
@@ -918,7 +918,7 @@ contains
             deallocate (vnode, vrep)
         end do
     contains
-        ! The next value, as a constant slot of type ty.
+        !> The next value, as a constant slot of type ty.
         integer function next_value(ty, name, at) result(slot)
             integer, value :: ty, at
             character(*), intent(in) :: name
@@ -1087,9 +1087,9 @@ contains
         end subroutine set_element
     end subroutine gen_data
 
-    ! Whether entity e of declaration s (of type ty) declares the type of an
-    ! external function, as in "real :: f" or "real, external :: f", rather
-    ! than a variable. The type must agree with the function's.
+    !> Whether entity e of declaration s (of type ty) declares the type of an
+    !> external function, as in "real :: f" or "real, external :: f", rather
+    !> than a variable. The type must agree with the function's.
     module logical function external_type_decl(s, e, ty) result(yes)
         integer, value :: s, e, ty
         integer :: id, pid, u
@@ -1133,13 +1133,13 @@ contains
         yes = .true.
     end function external_type_decl
 
-    ! Whether entity e of declaration s gives the type of an elemental
-    ! intrinsic function the unit calls (and does not define), as in
-    ! "LOGICAL btest" in FORTRAN 77 programs: it stays the intrinsic, as
-    ! the standard has it, also when the program has an external function
-    ! of that name (as Numerical Recipes' erf): only EXTERNAL makes the name
-    ! that function's. (Unless the intrinsic is of a later standard than
-    ! the one asked for.)
+    !> Whether entity e of declaration s gives the type of an elemental
+    !> intrinsic function the unit calls (and does not define), as in
+    !> "LOGICAL btest" in FORTRAN 77 programs: it stays the intrinsic, as
+    !> the standard has it, also when the program has an external function
+    !> of that name (as Numerical Recipes' erf): only EXTERNAL makes the name
+    !> that function's. (Unless the intrinsic is of a later standard than
+    !> the one asked for.)
     module logical function intrinsic_type_decl(s, e) result(yes)
         integer, value :: s, e
         integer :: u, id, y
@@ -1174,8 +1174,8 @@ contains
         end if
     end function intrinsic_type_decl
 
-    ! The external procedure of symbol id is declared in the current scope
-    ! (by a type declaration or an interface), which gives a function its type.
+    !> The external procedure of symbol id is declared in the current scope
+    !> (by a type declaration or an interface), which gives a function its type.
     module subroutine declare_external_here(id, iface)
         integer, value :: id
         logical, intent(in) :: iface
@@ -1190,9 +1190,9 @@ contains
         if (iface) syms(aid)%iface = .true.
     end subroutine declare_external_here
 
-    ! A call of an external procedure that needs an explicit interface
-    ! (assumed-shape, ALLOCATABLE or OPTIONAL arguments, an array or
-    ! deferred-length result, keyword arguments) without one in scope.
+    !> A call of an external procedure that needs an explicit interface
+    !> (assumed-shape, ALLOCATABLE or OPTIONAL arguments, an array or
+    !> deferred-length result, keyword arguments) without one in scope.
     module subroutine check_external_interface(n, pid)
         integer, value :: n, pid
         integer :: id, i
@@ -1221,9 +1221,9 @@ contains
                                         '" needs an interface block, since '//why)
     end subroutine check_external_interface
 
-    ! A call of external function pid where only the external scope declares
-    ! it: as in Fortran, its type must be known here, so it must be declared
-    ! (or have its implicit type).
+    !> A call of external function pid where only the external scope declares
+    !> it: as in Fortran, its type must be known here, so it must be declared
+    !> (or have its implicit type).
     module subroutine check_external_type(n, pid)
         integer, value :: n, pid
         integer :: id
@@ -1238,8 +1238,8 @@ contains
                           ', but its implicit type here is '//type_name(implicit_type(procs(pid)%name)))
     end subroutine check_external_type
 
-    ! A name given attributes (DIMENSION, PARAMETER, ...) but no type: the
-    ! implicit type, unless IMPLICIT NONE is in effect.
+    !> A name given attributes (DIMENSION, PARAMETER, ...) but no type: the
+    !> implicit type, unless IMPLICIT NONE is in effect.
     module subroutine implicit_decl(s, base, k)
         integer, value :: s
         integer, intent(out) :: base, k

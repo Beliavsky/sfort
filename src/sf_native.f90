@@ -1,15 +1,15 @@
 ! SPDX-License-Identifier: MIT
-! Native modules: a module marked with a "!$sfort native" comment is compiled
-! by gfortran into a shared library, which sfort loads and calls instead of
-! interpreting the module's procedures.
-!
-! The source of each library is the native module, preceded by the modules
-! the file defines before it (which it may use), with a wrapper procedure
-! for each module procedure inserted before END MODULE. The compiler writes
-! the wrappers; this module finds the directives, builds the library (cached
-! by a hash of its source and the compile command) and calls the wrappers.
-!
-! Loading a library is done by sf_dl.c (LoadLibrary or dlopen).
+!> Native modules: a module marked with a "!$sfort native" comment is compiled
+!> by gfortran into a shared library, which sfort loads and calls instead of
+!> interpreting the module's procedures.
+!>
+!> The source of each library is the native module, preceded by the modules
+!> the file defines before it (which it may use), with a wrapper procedure
+!> for each module procedure inserted before END MODULE. The compiler writes
+!> the wrappers; this module finds the directives, builds the library (cached
+!> by a hash of its source and the compile command) and calls the wrappers.
+!>
+!> Loading a library is done by sf_dl.c (LoadLibrary or dlopen).
 module sf_native
     use, intrinsic :: iso_c_binding, only: c_ptr, c_funptr, c_null_ptr, c_null_funptr, c_associated, &
                                            c_f_procpointer, c_char, c_null_char, c_int, c_int64_t
@@ -22,11 +22,11 @@ module sf_native
     ! (Also used by the Fortran backend's --compile.)
     public :: make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex
 
-    ! --verbose: report the compile commands run and the libraries loaded.
+    !> `--verbose`: report the compile commands run and the libraries loaded.
     logical :: native_verbose = .false.
 
-    ! The entry of a wrapper: the addresses of the arguments' storage, and
-    ! the extents of the array arguments.
+    !> The entry of a wrapper: the addresses of the arguments' storage, and
+    !> the extents of the array arguments.
     abstract interface
         subroutine entry_proc(argv, dims) bind(c)
             import :: c_ptr, c_int64_t
@@ -61,10 +61,10 @@ module sf_native
 
 contains
 
-    ! Find the "!$sfort native" directives of source src: each must come right
-    ! before a MODULE statement. For each native module: its name, the text
-    ! of the modules before it, its own text up to its END MODULE line, and
-    ! that line.
+    !> Find the "!$sfort native" directives of source src: each must come right
+    !> before a MODULE statement. For each native module: its name, the text
+    !> of the modules before it, its own text up to its END MODULE line, and
+    !> that line.
     subroutine scan_native(src, names, prefixes, bodies, tails)
         character(*), intent(in) :: src
         type(string_t), allocatable, intent(out) :: names(:), prefixes(:), bodies(:), tails(:)
@@ -170,7 +170,7 @@ contains
         end function strip_cr
     end subroutine split_lines
 
-    ! The first two words of t (letters, digits and underscores).
+    !> The first two words of t (letters, digits and underscores).
     subroutine words(t, w1, w2)
         character(*), intent(in) :: t
         character(:), allocatable, intent(out) :: w1, w2
@@ -199,8 +199,8 @@ contains
         end function is_alnum
     end subroutine words
 
-    ! Call native procedure idx with the given arguments, loading (and if
-    ! need be building) its library first.
+    !> Call native procedure idx with the given arguments, loading (and if
+    !> need be building) its library first.
     subroutine native_call(idx, argv, dims)
         integer, intent(in) :: idx
         type(c_ptr), intent(in) :: argv(*)
@@ -223,8 +223,8 @@ contains
         call f(argv, dims)
     end subroutine native_call
 
-    ! Every native library loaded, built first if not in the cache
-    ! (--native-probe, which builds them for the REPL ahead of its steps).
+    !> Every native library loaded, built first if not in the cache
+    !> (--native-probe, which builds them for the REPL ahead of its steps).
     subroutine build_libraries()
         integer :: lib
         if (.not. allocated(entries)) then
@@ -272,8 +272,8 @@ contains
         end do
     end subroutine load_library
 
-    ! Compile the library with fc into dir: to a temporary name, then renamed,
-    ! so that an interrupted or concurrent build leaves no partial library.
+    !> Compile the library with fc into dir: to a temporary name, then renamed,
+    !> so that an interrupted or concurrent build leaves no partial library.
     subroutine build(lib, dir, base, fc, flags, extra)
         integer, intent(in) :: lib
         character(*), intent(in) :: dir, base, fc, flags, extra
@@ -307,7 +307,7 @@ contains
         call note('built '//dir//sep()//base//lib_ext())
     end subroutine build
 
-    ! A --verbose message on standard error.
+    !> A --verbose message on standard error.
     subroutine note(msg)
         character(*), intent(in) :: msg
         if (.not. native_verbose) return
@@ -355,8 +355,8 @@ contains
         end if
     end subroutine make_dir
 
-    ! The directory for built libraries: SFORT_CACHE, or sfort_native in the
-    ! system's temporary directory.
+    !> The directory for built libraries: SFORT_CACHE, or sfort_native in the
+    !> system's temporary directory.
     function cache_dir() result(dir)
         character(:), allocatable :: dir, t
         call get_env('SFORT_CACHE', '', dir)
@@ -386,7 +386,7 @@ contains
         call get_environment_variable(name, value)
     end subroutine get_env
 
-    ! A 64-bit hash of s (two 32-bit FNV-1a hashes), as 16 hexadecimal digits.
+    !> A 64-bit hash of s (two 32-bit FNV-1a hashes), as 16 hexadecimal digits.
     function hash_hex(s) result(h)
         character(*), intent(in) :: s
         character(:), allocatable :: h

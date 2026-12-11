@@ -1,16 +1,16 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): finalization.
+!> Part of the compiler (see sf_compiler.f90): finalization.
 submodule (sf_compiler) sf_compiler_finalization
     implicit none
-    ! The OPTIONAL array arguments (their nodes) of the elemental calls being
-    ! generated that are known to be present.
+    !> The OPTIONAL array arguments (their nodes) of the elemental calls being
+    !> generated that are known to be present.
     integer :: known_present(32) = 0, nknown_present = 0
 
 contains
 
     ! ------------------------------------------------------------ finalization
-    ! Whether an object of (dynamic) type dt needs finalization: FINAL
-    ! subroutines of its own, or of its parent or components.
+    !> Whether an object of (dynamic) type dt needs finalization: FINAL
+    !> subroutines of its own, or of its parent or components.
     module recursive logical function fin_static(dt) result(yes)
         integer, value :: dt
         integer :: c, c0, lf
@@ -41,7 +41,7 @@ contains
         dtypes(dt)%fin_state = merge(2, 3, yes)
     end function fin_static
 
-    ! Whether an object of declared type dt (polymorphic or not) needs it.
+    !> Whether an object of declared type dt (polymorphic or not) needs it.
     module recursive logical function needs_final(dt, poly) result(yes)
         integer, value :: dt
         logical, intent(in) :: poly
@@ -59,8 +59,8 @@ contains
         end do
     end function needs_final
 
-    ! The FINAL subroutine of dt for objects of rank r (elemental ones too,
-    ! if elem), or 0; each is checked when first used.
+    !> The FINAL subroutine of dt for objects of rank r (elemental ones too,
+    !> if elem), or 0; each is checked when first used.
     module integer function final_proc(dt, r, elem) result(pid)
         integer, value :: dt, r
         logical, intent(in) :: elem
@@ -103,7 +103,7 @@ contains
         end do
     end function checked_final
 
-    ! Every FINAL subroutine is checked, whether used or not.
+    !> Every FINAL subroutine is checked, whether used or not.
     module subroutine check_finals()
         integer :: dt, k, pid
         if (nfinals_total == 0) return
@@ -115,7 +115,7 @@ contains
         end do
     end subroutine check_finals
 
-    ! CALL final subroutine pid (object n).
+    !> CALL final subroutine pid (object n).
     module recursive subroutine call_final(pid, n)
         integer, value :: pid, n
         integer :: s
@@ -134,9 +134,9 @@ contains
         nodes(c)%a = n
     end function comp_node
 
-    ! Finalization of structure n (a scalar) of type dt: its FINAL subroutine
-    ! (mode 0; mode 1: only an elemental one; mode 2: none), its components
-    ! and then its parent.
+    !> Finalization of structure n (a scalar) of type dt: its FINAL subroutine
+    !> (mode 0; mode 1: only an elemental one; mode 2: none), its components
+    !> and then its parent.
     module recursive subroutine finalize_obj(n, dt, mode)
         integer, value :: n, dt, mode
         integer :: pid, c, c0, lf, cn, hn
@@ -187,8 +187,8 @@ contains
         fin_depth = fin_depth - 1
     end subroutine finalize_obj
 
-    ! Finalization of the object of type t with handle h: inline, or (in the
-    ! finalization of an object of type t) by a call of the out-of-line one.
+    !> Finalization of the object of type t with handle h: inline, or (in the
+    !> finalization of an object of type t) by a call of the out-of-line one.
     module recursive subroutine finalize_row(h, t)
         integer, value :: h, t
         integer :: pc
@@ -204,9 +204,9 @@ contains
         pc = emit(OP_CALL, 0, dtypes(t)%fin_entry, 0, 0, 0, at_line, at_col)
     end subroutine finalize_row
 
-    ! The out-of-line finalization of an object of type t (jumped over
-    ! here): the handle in slot fin_g is pushed on a stack of its own, so
-    ! that it can call itself.
+    !> The out-of-line finalization of an object of type t (jumped over
+    !> here): the handle in slot fin_g is pushed on a stack of its own, so
+    !> that it can call itself.
     module recursive subroutine make_finalizer(t)
         integer, value :: t
         integer :: j, pc, e, shape, r, sid, spid, gid
@@ -240,9 +240,9 @@ contains
         call patch_target(j, prog%nc + 1)
     end subroutine make_finalizer
 
-    ! Finalization of array of structures n (type dt): the FINAL subroutine
-    ! of its rank, else an elemental one for each element; and the
-    ! components and parents of each element.
+    !> Finalization of array of structures n (type dt): the FINAL subroutine
+    !> of its rank, else an elemental one for each element; and the
+    !> components and parents of each element.
     module recursive subroutine finalize_arr(n, dt)
         integer, value :: n, dt
         integer :: r, pid, pe, iv, top, jexit, c, c0
@@ -276,8 +276,8 @@ contains
         call loop_end(iv, top, jexit)
     end subroutine finalize_arr
 
-    ! Finalization of the object with handle h (none when h is 0), by its
-    ! dynamic type if poly.
+    !> Finalization of the object with handle h (none when h is 0), by its
+    !> dynamic type if poly.
     module recursive subroutine finalize_handle(h, dt, poly, mode)
         integer, value :: h, dt
         logical, intent(in) :: poly
@@ -328,8 +328,8 @@ contains
         call patch_target(j, prog%nc + 1)
     end subroutine finalize_handle
 
-    ! Finalization of variable name (a structure, an array of them, an
-    ! ALLOCATABLE or CLASS one, or a CLASS array), if allocated.
+    !> Finalization of variable name (a structure, an array of them, an
+    !> ALLOCATABLE or CLASS one, or a CLASS array), if allocated.
     module recursive subroutine finalize_entity(name)
         character(*), intent(in) :: name
         integer :: id, iv, top, jexit, pc, j, c
@@ -374,7 +374,7 @@ contains
         call add_kid(c, a)
     end function alloc_call
 
-    ! The target t (type dt) of the user's assignment is finalized first.
+    !> The target t (type dt) of the user's assignment is finalized first.
     module recursive subroutine finalize_target(t, dt)
         integer, value :: t, dt
         integer :: id, j
@@ -395,8 +395,8 @@ contains
         if (j /= 0) call patch_target(j, prog%nc + 1)
     end subroutine finalize_target
 
-    ! Local variable name of type dt is finalized on leaving its procedure
-    ! (or BLOCK), unless it is saved.
+    !> Local variable name of type dt is finalized on leaving its procedure
+    !> (or BLOCK), unless it is saved.
     module subroutine register_local(name, dt, poly, attrs)
         character(*), intent(in) :: name
         integer, value :: dt, attrs
@@ -416,7 +416,7 @@ contains
         finloc(nfinloc)%s = name
     end subroutine register_local
 
-    ! The local variables after mark are finalized, the last declared first.
+    !> The local variables after mark are finalized, the last declared first.
     module recursive subroutine finalize_locals(mark)
         integer, value :: mark
         integer :: k
@@ -425,8 +425,8 @@ contains
         end do
     end subroutine finalize_locals
 
-    ! A function result (hidden structure name, type dt) to finalize after
-    ! the statement.
+    !> A function result (hidden structure name, type dt) to finalize after
+    !> the statement.
     module subroutine pend_result(name, dt)
         character(*), intent(in) :: name
         integer, value :: dt
@@ -461,8 +461,8 @@ contains
         npend_fin = mark
     end subroutine flush_results
 
-    ! Whether dummy i (a leaf) of pid belongs to an INTENT(OUT) structure
-    ! that is finalized on entry (and made undefined after that).
+    !> Whether dummy i (a leaf) of pid belongs to an INTENT(OUT) structure
+    !> that is finalized on entry (and made undefined after that).
     module logical function final_out(pid, i) result(yes)
         integer, value :: pid, i
         integer :: j
@@ -475,9 +475,9 @@ contains
         end do
     end function final_out
 
-    ! Whether dummy i (a leaf) of pid holds box numbers: an ALLOCATABLE
-    ! component of each element of an array of structures (or of an array
-    ! component of a structure).
+    !> Whether dummy i (a leaf) of pid holds box numbers: an ALLOCATABLE
+    !> component of each element of an array of structures (or of an array
+    !> component of a structure).
     module logical function box_dummy(pid, i) result(yes)
         integer, value :: pid, i
         integer :: j, k
@@ -496,7 +496,7 @@ contains
         end do
     end function box_dummy
 
-    ! Whether call statement s has an array argument.
+    !> Whether call statement s has an array argument.
     module logical function has_array_arg(s) result(yes)
         integer, value :: s
         integer :: i, k
@@ -508,8 +508,8 @@ contains
         end do
     end function has_array_arg
 
-    ! CALL of an elemental subroutine with array arguments (whole arrays of
-    ! rank 1): a call for each element, in order.
+    !> CALL of an elemental subroutine with array arguments (whole arrays of
+    !> rank 1): a call for each element, in order.
     module recursive subroutine gen_elemental_call(s)
         integer, value :: s
         integer :: i, k, a1, iv, top, jexit, s2, e, off, x, kw
@@ -588,11 +588,11 @@ contains
         call loop_end(iv, top, jexit)
     end subroutine gen_elemental_call
 
-    ! An array argument of an elemental call that is an OPTIONAL dummy
-    ! argument of the caller may be absent (when another argument is an
-    ! array): if it is present, the call is made element by element as usual;
-    ! otherwise without it, the arguments after it given by keyword. True
-    ! when s had such an argument (and its code is generated).
+    !> An array argument of an elemental call that is an OPTIONAL dummy
+    !> argument of the caller may be absent (when another argument is an
+    !> array): if it is present, the call is made element by element as usual;
+    !> otherwise without it, the arguments after it given by keyword. True
+    !> when s had such an argument (and its code is generated).
     recursive logical function absent_array_split(s) result(split)
         integer, value :: s
         integer :: i, k, id, pid, s2, a, x, pc, jf, je, p, pnode, arg
@@ -665,7 +665,7 @@ contains
         pc = 0
     end function absent_array_split
 
-    ! A hidden ALLOCATABLE array of rank 1 holding the value of expression k.
+    !> A hidden ALLOCATABLE array of rank 1 holding the value of expression k.
     module recursive function array_temp(k) result(tname)
         integer, value :: k
         character(:), allocatable :: tname
@@ -698,8 +698,8 @@ contains
         call emit_assignment(e, k)
     end function array_temp
 
-    ! Whether declaration s (ALLOCATABLE) declares only scalars, which are
-    ! handles like pointers.
+    !> Whether declaration s (ALLOCATABLE) declares only scalars, which are
+    !> handles like pointers.
     module logical function alloc_scalars(s) result(yes)
         integer, value :: s
         integer :: i
@@ -709,7 +709,7 @@ contains
         end do
     end function alloc_scalars
 
-    ! The declared type of CLASS array n (a whole array), or 0.
+    !> The declared type of CLASS array n (a whole array), or 0.
     module integer function class_array_dt(n) result(dt)
         integer, value :: n
         integer :: id
@@ -721,7 +721,7 @@ contains
         dt = syms(id)%ptr_dt
     end function class_array_dt
 
-    ! Whether symbol id is a CLASS array (an array of handles with an alias).
+    !> Whether symbol id is a CLASS array (an array of handles with an alias).
     module logical function is_class_array(id) result(yes)
         integer, value :: id
         yes = .false.
@@ -729,8 +729,8 @@ contains
         yes = lookup(syms(id)%name//'$h') > 0
     end function is_class_array
 
-    ! CLASS(t), ALLOCATABLE :: name(:): an array of handles, and its alias
-    ! name$h for the handles themselves.
+    !> CLASS(t), ALLOCATABLE :: name(:): an array of handles, and its alias
+    !> name$h for the handles themselves.
     module subroutine declare_class_array(e, s, dt, attrs)
         integer, value :: e, s, dt, attrs
         integer :: shape, id, k
@@ -752,7 +752,7 @@ contains
         call set_access(nodes(e)%name, attrs)
     end subroutine declare_class_array
 
-    ! A call of LBOUND or UBOUND (name) of array arr along dimension 1.
+    !> A call of LBOUND or UBOUND (name) of array arr along dimension 1.
     module integer function bound_call(name, arr) result(c)
         character(*), intent(in) :: name, arr
         integer :: a, d
@@ -767,7 +767,7 @@ contains
         call add_kid(c, d)
     end function bound_call
 
-    ! Element arr(i) for hidden index symbol iv.
+    !> Element arr(i) for hidden index symbol iv.
     module integer function element_of(arr, iv) result(c)
         character(*), intent(in) :: arr
         integer, value :: iv
@@ -776,7 +776,7 @@ contains
         call add_kid(c, name_node_of(iv))
     end function element_of
 
-    ! A loop over the elements of rank-1 array arr: iv is the index.
+    !> A loop over the elements of rank-1 array arr: iv is the index.
     module recursive subroutine loop_begin(arr, iv, top, jexit)
         character(*), intent(in) :: arr
         integer, intent(out) :: iv, top, jexit
@@ -803,7 +803,7 @@ contains
         call patch_target(jexit, prog%nc + 1)
     end subroutine loop_end
 
-    ! ALLOCATE or DEALLOCATE of the handles of CLASS array (alias) hname.
+    !> ALLOCATE or DEALLOCATE of the handles of CLASS array (alias) hname.
     module recursive subroutine alloc_handles(kind, hname, item)
         integer, value :: kind, item
         character(*), intent(in) :: hname
@@ -824,9 +824,9 @@ contains
         call gen_allocate(s2)
     end subroutine alloc_handles
 
-    ! A static array of structures k (of type dt) passed to a CLASS array
-    ! dummy: an array of handles to copies of its elements (returned), copied
-    ! back (if back) and freed after the call.
+    !> A static array of structures k (of type dt) passed to a CLASS array
+    !> dummy: an array of handles to copies of its elements (returned), copied
+    !> back (if back) and freed after the call.
     module recursive integer function array_heap_copy(k, dt, back) result(h)
         integer, value :: k, dt
         logical, intent(in) :: back
@@ -869,7 +869,7 @@ contains
         h = name_node_of(id)
     end function array_heap_copy
 
-    ! After the call: the elements copied back, the copies freed.
+    !> After the call: the elements copied back, the copies freed.
     module recursive subroutine finish_array_copy(cb)
         type(copyback_t), intent(in) :: cb
         integer :: iv, top, jexit, pc
@@ -885,8 +885,8 @@ contains
         call alloc_handles(N_DEALLOCATE, tname, 0)
     end subroutine finish_array_copy
 
-    ! CLASS(*), ALLOCATABLE or POINTER variables: their value, 0 when
-    ! unallocated (or null).
+    !> CLASS(*), ALLOCATABLE or POINTER variables: their value, 0 when
+    !> unallocated (or null).
     module subroutine declare_any(s)
         integer, value :: s
         integer :: i, e, attrs, id, pc, slot
@@ -910,9 +910,9 @@ contains
         end do
     end subroutine declare_any
 
-    ! TYPE(t), POINTER :: name(:, ...): the structure's symbol, whose leaves
-    ! are POINTER arrays of rank (component rank) + (declared rank); p => x
-    ! associates each with the same leaf of x.
+    !> TYPE(t), POINTER :: name(:, ...): the structure's symbol, whose leaves
+    !> are POINTER arrays of rank (component rank) + (declared rank); p => x
+    !> associates each with the same leaf of x.
     module subroutine declare_ptr_struct_array(e, name, dt, shape)
         integer, value :: e, dt, shape
         character(*), intent(in) :: name
@@ -949,8 +949,8 @@ contains
         syms(id)%is_pointer = .true.
     end subroutine declare_ptr_struct_array
 
-    ! For an array of pointers to a derived type t: t => v (what = 1),
-    ! NULLIFY (t) (what = 2). Returns .false. when t is not one.
+    !> For an array of pointers to a derived type t: t => v (what = 1),
+    !> NULLIFY (t) (what = 2). Returns .false. when t is not one.
     module recursive logical function ptr_struct_op(t, v, what) result(done)
         integer, value :: t, v, what
         integer :: id, m, tl, pc, dt, lid
@@ -992,8 +992,8 @@ contains
             leaf_ptr_assign = .false.
         end do
     contains
-        ! The variable at the base of the target must be a TARGET, a pointer
-        ! or a dummy argument.
+        !> The variable at the base of the target must be a TARGET, a pointer
+        !> or a dummy argument.
         subroutine check_struct_target(x)
             integer, value :: x
             integer :: b, bid, k
@@ -1016,7 +1016,7 @@ contains
         end subroutine check_struct_target
     end function ptr_struct_op
 
-    ! TYPE(t), POINTER variable: its handle, an INTEGER (0 when null).
+    !> TYPE(t), POINTER variable: its handle, an INTEGER (0 when null).
     module subroutine declare_dtptr(e, name, dt)
         integer, value :: e, dt
         character(*), intent(in) :: name
@@ -1041,7 +1041,7 @@ contains
         syms(id)%ptr_dt = dt
     end subroutine declare_dtptr
 
-    ! p => q for pointers to type dt: handles.
+    !> p => q for pointers to type dt: handles.
     module recursive subroutine gen_dt_ptr_assign(h, dt, v)
         integer, value :: h, dt, v
         integer :: hv, vdt, z, id, hid
@@ -1096,9 +1096,9 @@ contains
             end if
         end function pointer_name
 
-        ! p => x(i) for a type without a heap (with ALLOCATABLE components):
-        ! the handle is the subscript, and p points into x from now on.
-        ! False when v is not an element of a rank-1 array of the type.
+        !> p => x(i) for a type without a heap (with ALLOCATABLE components):
+        !> the handle is the subscript, and p points into x from now on.
+        !> False when v is not an element of a rank-1 array of the type.
         logical function alias_assign(k, pdt, x) result(done)
             integer, value :: k, pdt, x
             integer :: aid, sub, one, cond, jf, pc2
@@ -1138,8 +1138,8 @@ contains
         end function alias_assign
     end subroutine gen_dt_ptr_assign
 
-    ! ALLOCATE(p) for a pointer to type dt: a new object at the end of the
-    ! heap, with the type's default values.
+    !> ALLOCATE(p) for a pointer to type dt: a new object at the end of the
+    !> heap, with the type's default values.
     module recursive subroutine heap_new(h, dt)
         integer, value :: h, dt
         integer :: m, one, el
@@ -1235,8 +1235,8 @@ contains
         dtypes(dt)%binds(k)%scope = cur_scope
     end subroutine set_binding
 
-    ! Through how many parent components component name of type dt is
-    ! reached (1 for its own, 0 if it has none of that name).
+    !> Through how many parent components component name of type dt is
+    !> reached (1 for its own, 0 if it has none of that name).
     module recursive integer function component_path_len(dt, name) result(n)
         integer, value :: dt
         character(*), intent(in) :: name
@@ -1262,7 +1262,7 @@ contains
         k = 0
     end function find_tgen
 
-    ! The procedure of binding b of type dt (0 if it has none).
+    !> The procedure of binding b of type dt (0 if it has none).
     module integer function binding_proc(dt, b) result(pid)
         integer, value :: dt, b
         integer :: id
@@ -1271,8 +1271,8 @@ contains
         if (id > 0) pid = syms(id)%proc
     end function binding_proc
 
-    ! The binding of GENERIC binding g of type dt whose procedure takes
-    ! arguments args (with the object at its PASS position), or ''.
+    !> The binding of GENERIC binding g of type dt whose procedure takes
+    !> arguments args (with the object at its PASS position), or ''.
     module recursive function choose_tbinding(dt, g, obj, args) result(bname)
         integer, value :: dt, g, obj
         integer, intent(in) :: args(:)
@@ -1317,11 +1317,11 @@ contains
         k = 0
     end function find_binding
 
-    ! obj%b(args), with b a binding of obj's type, becomes a call of the bound
-    ! procedure with obj as its PASS argument. The procedure is called through
-    ! a hidden alias, since it may be PRIVATE to its module. n is rewritten in
-    ! place (as an N_CALL, or for CALL obj%b an N_CALL_STMT); obj is the
-    ! N_COMPONENT's parent designator.
+    !> obj%b(args), with b a binding of obj's type, becomes a call of the bound
+    !> procedure with obj as its PASS argument. The procedure is called through
+    !> a hidden alias, since it may be PRIVATE to its module. n is rewritten in
+    !> place (as an N_CALL, or for CALL obj%b an N_CALL_STMT); obj is the
+    !> N_COMPONENT's parent designator.
     module recursive subroutine rewrite_binding_call(n, comp, stmt)
         integer, value :: n, comp
         logical, intent(in) :: stmt
@@ -1452,8 +1452,8 @@ contains
             call error('"'//nodes(comp)%name//'" is a function binding; use it in an expression, not with CALL')
     end subroutine rewrite_binding_call
 
-    ! The type-bound call n on a polymorphic object of declared type dt goes
-    ! through a dispatch table (filled once every procedure is compiled).
+    !> The type-bound call n on a polymorphic object of declared type dt goes
+    !> through a dispatch table (filled once every procedure is compiled).
     module subroutine new_dispatch(n, dt, binding, base, pass)
         integer, value :: n, dt, base, pass
         character(*), intent(in) :: binding
@@ -1481,9 +1481,9 @@ contains
         nodes(n)%branches = ndispatch
     end subroutine new_dispatch
 
-    ! Whether N_COMPONENT n names a binding (not a component) of its parent's type.
-    ! The interfaces of procedure pointer components, found when first used
-    ! (an interface may come after the type, and refer to it).
+    !> Whether N_COMPONENT n names a binding (not a component) of its parent's type.
+    !> The interfaces of procedure pointer components, found when first used
+    !> (an interface may come after the type, and refer to it).
     module integer function new_ppc(name) result(k)
         character(*), intent(in) :: name
         type(name_t), allocatable :: ntmp(:)
@@ -1514,7 +1514,7 @@ contains
         pid = ppc_pids(k)
     end function ppc_proc
 
-    ! The leaf (of type dt) of procedure pointer component n, or 0.
+    !> The leaf (of type dt) of procedure pointer component n, or 0.
     module recursive integer function ppc_leaf(n, dt) result(m)
         integer, value :: n
         integer, intent(out) :: dt
@@ -1536,10 +1536,10 @@ contains
         end do
     end function ppc_leaf
 
-    ! A call obj%p(args) of procedure pointer component p (comp, a copy of
-    ! the reference): n becomes a call of p's interface, with obj as the
-    ! first argument unless p is NOPASS, made through p's value (c). False
-    ! if p is not such a component.
+    !> A call obj%p(args) of procedure pointer component p (comp, a copy of
+    !> the reference): n becomes a call of p's interface, with obj as the
+    !> first argument unless p is NOPASS, made through p's value (c). False
+    !> if p is not such a component.
     module recursive logical function ppc_call(n, comp) result(yes)
         integer, value :: n, comp
         integer :: m, dt, ipid, v, i, kind0, line, col
@@ -1688,7 +1688,7 @@ contains
         dtypes(dt)%leaves(dtypes(dt)%nleaf) = lf
     end subroutine push_leaf_def
 
-    ! TYPE(t) declarations of variables.
+    !> TYPE(t) declarations of variables.
     module recursive subroutine declare_dt(s)
         integer, value :: s
         integer :: dt, i, e, shape, attrs, id, pc, m, s1, s2
@@ -1849,12 +1849,12 @@ contains
             call register_local(name, dt, .false., attrs)
         end do
     contains
-        ! The initial value of structure prefix (an array of them, or a
-        ! scalar of an extended type or with array components): the
-        ! assignment of ex (a structure constructor, for an array one for
-        ! every element or an array constructor of them), run now, its
-        ! leaves' values becoming their static data. ALLOCATABLE and
-        ! POINTER components (given NULL()) start unallocated, disassociated.
+        !> The initial value of structure prefix (an array of them, or a
+        !> scalar of an extended type or with array components): the
+        !> assignment of ex (a structure constructor, for an array one for
+        !> every element or an array constructor of them), run now, its
+        !> leaves' values becoming their static data. ALLOCATABLE and
+        !> POINTER components (given NULL()) start unallocated, disassociated.
         subroutine initial_by_run(prefix, t, ex)
             character(*), intent(in) :: prefix
             integer, value :: t, ex
@@ -1914,18 +1914,18 @@ contains
             cur_loop = saved_loop
         end subroutine initial_by_run
 
-        ! (ALLOCATABLE, POINTER and deferred-length leaves of type t: as
-        ! declared.)
+        !> (ALLOCATABLE, POINTER and deferred-length leaves of type t: as
+        !> declared.)
         logical function skip_leaf(t, q)
             integer, value :: t, q
             skip_leaf = dtypes(t)%leaves(q)%alloc .or. dtypes(t)%leaves(q)%pointer .or. &
                         dtypes(t)%leaves(q)%deferred
         end function skip_leaf
 
-        ! Whether an initial value of a scalar of type t is run (see
-        ! initial_by_run) rather than evaluated component by component: t is
-        ! an extended type or has array components, or a component of such a
-        ! type.
+        !> Whether an initial value of a scalar of type t is run (see
+        !> initial_by_run) rather than evaluated component by component: t is
+        !> an extended type or has array components, or a component of such a
+        !> type.
         recursive logical function run_needed(t) result(yes)
             integer, value :: t
             integer :: c
@@ -1939,7 +1939,7 @@ contains
             end do
         end function run_needed
 
-        ! Whether x is a reference to NULL().
+        !> Whether x is a reference to NULL().
         logical function is_null_ref(x)
             integer, value :: x
             is_null_ref = .false.
@@ -1947,8 +1947,8 @@ contains
             is_null_ref = nodes(x)%kind == N_CALL .and. nodes(x)%name == 'null'
         end function is_null_ref
 
-        ! Initial value ex of prefix, of type t: a structure constructor of
-        ! t or a named constant of it.
+        !> Initial value ex of prefix, of type t: a structure constructor of
+        !> t or a named constant of it.
         subroutine check_constructor(prefix, t, ex)
             character(*), intent(in) :: prefix
             integer, value :: t, ex
@@ -1964,10 +1964,10 @@ contains
                            dtypes(t)%name//'(...)')
         end subroutine check_constructor
 
-        ! The initial value of variable prefix of type t: structure
-        ! constructor ex, whose components are constant expressions (or
-        ! constructors of nested types), evaluated now into the static storage
-        ! of the variable's components. Omitted ones keep their default values.
+        !> The initial value of variable prefix of type t: structure
+        !> constructor ex, whose components are constant expressions (or
+        !> constructors of nested types), evaluated now into the static storage
+        !> of the variable's components. Omitted ones keep their default values.
         recursive subroutine initial_struct(prefix, t, ex)
             character(*), intent(in) :: prefix
             integer, value :: t, ex
@@ -2043,7 +2043,7 @@ contains
         end subroutine initial_struct
     end subroutine declare_dt
 
-    ! A variable of type dt: its symbol and one hidden variable per leaf.
+    !> A variable of type dt: its symbol and one hidden variable per leaf.
     module recursive subroutine declare_dt_var(name, dt, shape, is_alloc)
         character(*), intent(in) :: name
         integer, value :: dt, shape
@@ -2106,9 +2106,9 @@ contains
         call add_subobjects(name, dt)
     end subroutine declare_dt_var
 
-    ! The symbols of the ALLOCATABLE array components of derived type of an
-    ! object prefix of type dt (also inside its components of derived type),
-    ! so that prefix%c can be allocated and used as an array of structures.
+    !> The symbols of the ALLOCATABLE array components of derived type of an
+    !> object prefix of type dt (also inside its components of derived type),
+    !> so that prefix%c can be allocated and used as an array of structures.
     module recursive subroutine add_subobjects(prefix, dt)
         character(*), intent(in) :: prefix
         integer, value :: dt
@@ -2126,8 +2126,8 @@ contains
         end do
     end subroutine add_subobjects
 
-    ! The hidden variable for leaf lf of a variable of rank r with bounds
-    ! olo, oext. Default values are set at startup (or on entry, in a procedure).
+    !> The hidden variable for leaf lf of a variable of rank r with bounds
+    !> olo, oext. Default values are set at startup (or on entry, in a procedure).
     module subroutine make_leaf(full, lf, r, olo, oext, is_alloc)
         character(*), intent(in) :: full
         type(leaf_t), intent(in) :: lf
@@ -2301,7 +2301,7 @@ contains
         end select
     end subroutine copy_initial
 
-    ! Allocate array arr with constant bounds, at this point in the code.
+    !> Allocate array arr with constant bounds, at this point in the code.
     module subroutine allocate_constant(arr, lo, ext, r)
         integer, value :: arr, r
         integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)

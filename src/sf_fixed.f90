@@ -1,19 +1,19 @@
 ! SPDX-License-Identifier: MIT
-! Fixed source form (FORTRAN 77 and older), turned into free form line for
-! line before the lexer sees it, so that line and column numbers stay those
-! of the file:
-!   - a C, c, *, D, d or ! in column 1, or a blank line, is a comment;
-!   - columns 1-5 hold a label, column 6 marks a continuation line (any
-!     character but a blank or 0), the statement is in columns 7 to 72
-!     (the line length; what follows is ignored, as gfortran ignores it);
-!   - a tab in the first six columns ends them: the statement follows it,
-!     and a digit 1-9 right after the tab marks a continuation line;
-!   - a continuation line becomes "     &" and its statement text, and the
-!     line it continues gets an "&" at its end, before any ! comment; when
-!     a character string is open there, after blanks up to column 72, which
-!     belong to the string.
-! Blanks are kept as they are: they are significant, as in free form, so
-! "DO 10 I = 1, N" works but "DO10I=1,N" does not.
+!> Fixed source form (FORTRAN 77 and older), turned into free form line for
+!> line before the lexer sees it, so that line and column numbers stay those
+!> of the file:
+!>   - a C, c, *, D, d or ! in column 1, or a blank line, is a comment;
+!>   - columns 1-5 hold a label, column 6 marks a continuation line (any
+!>     character but a blank or 0), the statement is in columns 7 to 72
+!>     (the line length; what follows is ignored, as gfortran ignores it);
+!>   - a tab in the first six columns ends them: the statement follows it,
+!>     and a digit 1-9 right after the tab marks a continuation line;
+!>   - a continuation line becomes "     &" and its statement text, and the
+!>     line it continues gets an "&" at its end, before any ! comment; when
+!>     a character string is open there, after blanks up to column 72, which
+!>     belong to the string.
+!> Blanks are kept as they are: they are significant, as in free form, so
+!> "DO 10 I = 1, N" works but "DO10I=1,N" does not.
 module sf_fixed
     implicit none
     private
@@ -183,7 +183,7 @@ contains
                     c == '_' .or. c == '.'
     end function word_char
 
-    ! The quote open at the end of t (' ' for none), starting with q open.
+    !> The quote open at the end of t (' ' for none), starting with q open.
     function end_quote(t, q0) result(q)
         character(*), intent(in) :: t
         character(1), intent(in) :: q0
@@ -201,8 +201,8 @@ contains
         end do
     end function end_quote
 
-    ! Where the ! comment of line t begins (0 for none), from column 7 (the
-    ! line starting with quote q0 open).
+    !> Where the ! comment of line t begins (0 for none), from column 7 (the
+    !> line starting with quote q0 open).
     integer function comment_start(t, q0) result(k)
         character(*), intent(in) :: t
         character(1), intent(in) :: q0

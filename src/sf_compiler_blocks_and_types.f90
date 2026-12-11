@@ -1,14 +1,14 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): blocks and types.
+!> Part of the compiler (see sf_compiler.f90): blocks and types.
 submodule (sf_compiler) sf_compiler_blocks_and_types
     implicit none
 
 contains
 
     ! ------------------------------------------------------------ BLOCK and ASSOCIATE
-    ! BLOCK: a scope inside the program unit. Its variables become undefined
-    ! (allocatable ones unallocated) on each entry, as declare() emits; an
-    ! allocatable one is deallocated on leaving.
+    !> `BLOCK`: a scope inside the program unit. Its variables become undefined
+    !> (allocatable ones unallocated) on each entry, as declare() emits; an
+    !> allocatable one is deallocated on leaving.
     module recursive subroutine gen_block_construct(s)
         integer, value :: s
         integer :: saved, sc, i, k, exit_target, pc, first, fmark
@@ -76,10 +76,10 @@ contains
         blk_stack(blk_depth) = blk_count
     end subroutine enter_block
 
-    ! ASSOCIATE: a name for a whole variable (or component) is an alias of it;
-    ! one for an array element, a section or a substring is a copy, made with
-    ! the subscripts evaluated on entry and copied back on leaving; one for
-    ! an expression is a value that cannot be changed.
+    !> `ASSOCIATE`: a name for a whole variable (or component) is an alias of it;
+    !> one for an array element, a section or a substring is a copy, made with
+    !> the subscripts evaluated on entry and copied back on leaving; one for
+    !> an expression is a value that cannot be changed.
     module recursive subroutine gen_associate(s)
         integer, value :: s
         integer :: saved, sc, i, j, k, sel, list, id, exit_target, nback, base, dt
@@ -160,7 +160,7 @@ contains
         cur_scope = saved
     end subroutine gen_associate
 
-    ! probe_decl for symbol id (see probe_name), at node at.
+    !> probe_decl for symbol id (see probe_name), at node at.
     subroutine probe_type(id, at)
         integer, value :: id, at
         character(:), allocatable :: t
@@ -193,7 +193,7 @@ contains
         probe_decl = t//'|'//int_str(int(syms(id)%rank, i8))
     end subroutine probe_type
 
-    ! An associate name for whole variable id (and, for a structure, its leaves).
+    !> An associate name for whole variable id (and, for a structure, its leaves).
     module subroutine alias_symbol(an, id)
         character(*), intent(in) :: an
         integer, value :: id
@@ -220,7 +220,7 @@ contains
         end do
     end subroutine alias_symbol
 
-    ! The variable of designator n (an element, section or substring of it), or 0.
+    !> The variable of designator n (an element, section or substring of it), or 0.
     module recursive integer function designator_base(n) result(id)
         integer, value :: n
         id = 0
@@ -238,8 +238,8 @@ contains
         end select
     end function designator_base
 
-    ! Replace the subscripts of designator n by hidden variables holding
-    ! their values now.
+    !> Replace the subscripts of designator n by hidden variables holding
+    !> their values now.
     module recursive subroutine freeze_subscripts(n)
         integer, value :: n
         integer :: i, k
@@ -285,8 +285,8 @@ contains
         nodes(h)%name = syms(id)%name
     end function frozen
 
-    ! Associate name an becomes a variable holding the value of sel now; it
-    ! cannot be changed if readonly.
+    !> Associate name an becomes a variable holding the value of sel now; it
+    !> cannot be changed if readonly.
     module recursive subroutine copy_into(an, sel, readonly)
         character(*), intent(in) :: an
         integer, value :: sel
@@ -359,7 +359,7 @@ contains
         l%col = nodes(n)%col
     end function here
 
-    ! The jump instruction at pc goes to label num (patched when the unit ends).
+    !> The jump instruction at pc goes to label num (patched when the unit ends).
     module subroutine branch_to(num, pc, n)
         integer, value :: num, pc, n
         type(label_t), allocatable :: tmp(:)
@@ -394,7 +394,7 @@ contains
         end subroutine into_block
     end subroutine resolve_labels
 
-    ! GO TO, computed GO TO and arithmetic IF.
+    !> GO TO, computed GO TO and arithmetic IF.
     module recursive subroutine gen_goto(s)
         integer, value :: s
         integer :: pc, i
@@ -437,9 +437,9 @@ contains
         end do
     end subroutine gen_goto
 
-    ! After a READ or WRITE with END=, ERR= or EOR=: branch on the status in
-    ! slot ios. Without IOSTAT= (user is false), a condition with no label
-    ! stops the program as it would have.
+    !> After a READ or WRITE with END=, ERR= or EOR=: branch on the status in
+    !> slot ios. Without IOSTAT= (user is false), a condition with no label
+    !> stops the program as it would have.
     module subroutine gen_io_branches(s, ios, user, reading)
         integer, value :: s, ios
         logical, intent(in) :: user, reading
@@ -480,10 +480,10 @@ contains
         end subroutine test
     end subroutine gen_io_branches
 
-    ! Whether the last instruction, emitted after pc0, computes temporary t
-    ! (INTEGER or REAL bank) with an operation that reads its operands before
-    ! writing its result, and nothing else since pc0 refers to t; if so, it
-    ! is changed to write slot dest instead, saving a move.
+    !> Whether the last instruction, emitted after pc0, computes temporary t
+    !> (INTEGER or REAL bank) with an operation that reads its operands before
+    !> writing its result, and nothing else since pc0 refers to t; if so, it
+    !> is changed to write slot dest instead, saving a move.
     module logical function retarget(pc0, t, dest, bank) result(ok)
         integer, value :: pc0, t, dest, bank
         integer :: i, n
@@ -517,7 +517,7 @@ contains
         ok = .true.
     end function retarget
 
-    ! ALLOCATABLE scalar id, allocated unless it is.
+    !> ALLOCATABLE scalar id, allocated unless it is.
     module subroutine allocate_scalar_if_needed(id)
         integer, value :: id
         integer :: pc, jt
@@ -665,9 +665,9 @@ contains
     end function find_type
 
     ! ------------------------------------------------------------ parameterized types
-    ! The TYPE definition n of a parameterized derived type: a symbol that
-    ! records it, from which each set of parameter values makes an instance
-    ! (resolve_pdt_decl). Each type parameter must be declared KIND or LEN.
+    !> The TYPE definition n of a parameterized derived type: a symbol that
+    !> records it, from which each set of parameter values makes an instance
+    !> (resolve_pdt_decl). Each type parameter must be declared KIND or LEN.
     subroutine declare_pdt(n)
         integer, value :: n
         integer :: sid, j, pl, d, k, e
@@ -715,7 +715,7 @@ contains
         end function uses_len_param
     end subroutine declare_pdt
 
-    ! The N_DECL declaring type parameter name in TYPE definition n, or 0.
+    !> The N_DECL declaring type parameter name in TYPE definition n, or 0.
     integer function tparam_decl(n, name) result(d)
         integer, value :: n
         character(*), intent(in) :: name
@@ -731,15 +731,15 @@ contains
         d = 0
     end function tparam_decl
 
-    ! TYPE(t(...)) or TYPE(t) of a parameterized type t in declaration s:
-    ! the instance for those values (made, or found if made before),
-    ! named t(v1,v2,...), and s rewritten to name it, so that the rest of
-    ! the compiler sees an ordinary derived type. KIND and LEN parameters
-    ! must be constants for now (an instance is a type of its own, with
-    ! constant kinds, bounds and lengths).
-    ! s may also be a structure constructor, t(...)(...) (the type parameters
-    ! in d, the components as kids) or t(...) of a type whose parameters all
-    ! have defaults: it is rewritten to name the instance the same way.
+    !> TYPE(t(...)) or TYPE(t) of a parameterized type t in declaration s:
+    !> the instance for those values (made, or found if made before),
+    !> named t(v1,v2,...), and s rewritten to name it, so that the rest of
+    !> the compiler sees an ordinary derived type. KIND and LEN parameters
+    !> must be constants for now (an instance is a type of its own, with
+    !> constant kinds, bounds and lengths).
+    !> s may also be a structure constructor, t(...)(...) (the type parameters
+    !> in d, the components as kids) or t(...) of a type whose parameters all
+    !> have defaults: it is rewritten to name the instance the same way.
     module recursive subroutine resolve_pdt_decl(s)
         integer, value :: s
         integer :: id, n, pl, j, k, a, d, ty, npos, saved, sid, dt, inst
@@ -975,8 +975,8 @@ contains
         end subroutine add_instance
     end subroutine resolve_pdt_decl
 
-    ! A type parameter inquiry x%p (x of an instance of a parameterized type
-    ! with type parameter p): its value, as a constant; 0 if n is not one.
+    !> A type parameter inquiry x%p (x of an instance of a parameterized type
+    !> with type parameter p): its value, as a constant; 0 if n is not one.
     module integer function tparam_inquiry(n) result(r)
         integer, value :: n
         integer :: dt, k
@@ -1006,8 +1006,8 @@ contains
         end do
     end function tparam_inquiry
 
-    ! The values of the LEN parameters known only at run time of the
-    ! variables of declaration s (see resolve_pdt_decl), or 0.
+    !> The values of the LEN parameters known only at run time of the
+    !> variables of declaration s (see resolve_pdt_decl), or 0.
     module integer function pdt_runtime_list(s) result(list)
         integer, value :: s
         integer :: j
@@ -1017,13 +1017,13 @@ contains
         end do
     end function pdt_runtime_list
 
-    ! On entry, local variable name of instance dt whose LEN parameters are
-    ! known only at run time (list: their value expressions, by parameter):
-    ! the values into its hidden components, then each component whose
-    ! bounds or length use them allocated, as an automatic array or
-    ! CHARACTER variable is, with the parameters referring to those values.
-    ! For an array of such structures (ashape: its shape), each component's
-    ! storage has the component's dimensions and then the array's.
+    !> On entry, local variable name of instance dt whose LEN parameters are
+    !> known only at run time (list: their value expressions, by parameter):
+    !> the values into its hidden components, then each component whose
+    !> bounds or length use them allocated, as an automatic array or
+    !> CHARACTER variable is, with the parameters referring to those values.
+    !> For an array of such structures (ashape: its shape), each component's
+    !> storage has the component's dimensions and then the array's.
     module recursive subroutine pdt_runtime_init(name, dt, list, ashape)
         character(*), intent(in) :: name
         integer, value :: dt, list, ashape
@@ -1112,9 +1112,9 @@ contains
         end function uses_runtime
     end subroutine pdt_runtime_init
 
-    ! Whether an argument of type adt can be passed to a dummy of type ddt:
-    ! the same type, or instances of the same parameterized type with the
-    ! same values except where the dummy's are assumed.
+    !> Whether an argument of type adt can be passed to a dummy of type ddt:
+    !> the same type, or instances of the same parameterized type with the
+    !> same values except where the dummy's are assumed.
     module logical function pdt_compatible(ddt, adt) result(yes)
         integer, value :: ddt, adt
         integer :: k
@@ -1135,8 +1135,8 @@ contains
         s = 'type('//dtypes(dt)%name//')'
     end function dt_name
 
-    ! Constant bounds of a shape node into lo and ext; deferred (:) when
-    ! allowed. ndef returns the number of deferred dimensions.
+    !> Constant bounds of a shape node into lo and ext; deferred (:) when
+    !> allowed. ndef returns the number of deferred dimensions.
     module subroutine constant_shape(shape, name, lo, ext, ndef)
         integer, value :: shape
         character(*), intent(in) :: name
@@ -1168,9 +1168,9 @@ contains
         call locate(shape)
     end subroutine constant_shape
 
-    ! ENUMERATION TYPE (F2023): the type's name, and its enumerators as named
-    ! constants of the type whose values are their ordinals. Compiled again
-    ! (as in the scratch scope of a procedure's signature), it is the same type.
+    !> ENUMERATION TYPE (F2023): the type's name, and its enumerators as named
+    !> constants of the type whose values are their ordinals. Compiled again
+    !> (as in the scratch scope of a procedure's signature), it is the same type.
     module subroutine compile_enum_type(n)
         integer, value :: n
         type(enum_t), allocatable :: tmp(:)
@@ -1502,7 +1502,7 @@ contains
             nkids_or_zero = 0
             if (sh /= 0) nkids_or_zero = nkids(sh)
         end function nkids_or_zero
-        ! Whether expression x uses an assumed LEN parameter of the instance.
+        !> Whether expression x uses an assumed LEN parameter of the instance.
         logical function uses_assumed(x) result(yes)
             integer, value :: x
             integer :: q
@@ -1516,9 +1516,9 @@ contains
         end function uses_assumed
     end subroutine compile_typedef
 
-    ! The heap for objects of type dt that are allocated through pointers: a
-    ! hidden array of the type, which grows (unless its components cannot be
-    ! in an array of structures: then pointers to the type are not supported).
+    !> The heap for objects of type dt that are allocated through pointers: a
+    !> hidden array of the type, which grows (unless its components cannot be
+    !> in an array of structures: then pointers to the type are not supported).
     module subroutine make_heap(dt)
         integer, value :: dt
         integer :: m, sh, rg, root, arr, id, lid, pid, plid, k
@@ -1592,8 +1592,8 @@ contains
         end subroutine add_col
     end subroutine make_heap
 
-    ! Types with one component v of each intrinsic type, whose objects hold
-    ! intrinsic values in CLASS(*).
+    !> Types with one component v of each intrinsic type, whose objects hold
+    !> intrinsic values in CLASS(*).
     module subroutine make_wrappers()
         integer :: ty, dt
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK)
@@ -1620,7 +1620,7 @@ contains
         end do
     end subroutine make_wrappers
 
-    ! Whether n designates a CLASS(*) entity (variable, dummy or component).
+    !> Whether n designates a CLASS(*) entity (variable, dummy or component).
     module logical function is_any_node(n) result(yes)
         integer, value :: n
         integer :: id
@@ -1631,7 +1631,7 @@ contains
         yes = syms(id)%is_any
     end function is_any_node
 
-    ! The component v of the wrapper object (type w) with handle node h.
+    !> The component v of the wrapper object (type w) with handle node h.
     module function wrapper_value(w, h) result(e)
         integer, value :: w, h
         integer :: e
@@ -1640,7 +1640,7 @@ contains
         call add_kid(e, h)
     end function wrapper_value
 
-    ! Symbol hsym gets type t * ANY_SHIFT + the object in symbol row.
+    !> Symbol hsym gets type t * ANY_SHIFT + the object in symbol row.
     module subroutine any_combine(hsym, t, row)
         integer, value :: hsym, row
         type(val_t), intent(in) :: t
@@ -1652,9 +1652,9 @@ contains
         pc = emit(OP_IADD, syms(hsym)%slot, m%slot, syms(row)%slot, 0, 8, at_line, at_col)
     end subroutine any_combine
 
-    ! A new CLASS(*) value holding a copy of e, in a new hidden variable
-    ! (returned); row gets the object's handle (0 for a copy of a CLASS(*)),
-    ! w its type when that is known (0 otherwise).
+    !> A new CLASS(*) value holding a copy of e, in a new hidden variable
+    !> (returned); row gets the object's handle (0 for a copy of a CLASS(*)),
+    !> w its type when that is known (0 otherwise).
     module recursive integer function any_value(e, row, w) result(hid)
         integer, value :: e
         integer, intent(out) :: row, w
@@ -1703,7 +1703,7 @@ contains
         call any_combine(hid, tv, row)
     end function any_value
 
-    ! t = e for a CLASS(*) entity t: a copy of e (the old object is freed).
+    !> t = e for a CLASS(*) entity t: a copy of e (the old object is freed).
     module recursive subroutine any_store(t, e)
         integer, value :: t, e
         integer :: hid, row, w, pc
@@ -1715,7 +1715,7 @@ contains
         call raw_store(t, name_node_of(hid))
     end subroutine any_store
 
-    ! t = v, storing the value v itself in CLASS(*) t.
+    !> t = v, storing the value v itself in CLASS(*) t.
     module recursive subroutine raw_store(t, v)
         integer, value :: t, v
         logical :: keep
@@ -1725,7 +1725,7 @@ contains
         raw_any = keep
     end subroutine raw_store
 
-    ! The dynamic-type array of the hierarchy of dt, visible in the current scope.
+    !> The dynamic-type array of the hierarchy of dt, visible in the current scope.
     module function tid_name(dt) result(nm)
         integer, value :: dt
         character(:), allocatable :: nm
@@ -1740,7 +1740,7 @@ contains
         syms(aid)%access = 0
     end function tid_name
 
-    ! Whether type t is type base or an extension of it.
+    !> Whether type t is type base or an extension of it.
     module logical function extends_type(t, base) result(yes)
         integer, value :: t, base
         integer :: u
@@ -1755,7 +1755,7 @@ contains
         end do
     end function extends_type
 
-    ! A new object of type dt: its handle goes to the variable of symbol hsym.
+    !> A new object of type dt: its handle goes to the variable of symbol hsym.
     module recursive subroutine new_object(hsym, dt)
         integer, value :: hsym, dt
         integer :: pc, c, root, t, z
@@ -1777,8 +1777,8 @@ contains
         call emit_assignment(t, z)
     end subroutine new_object
 
-    ! A copy of the object with handle node src (of hierarchy dt), whatever its
-    ! dynamic type: the handle of the new object is in symbol hsym.
+    !> A copy of the object with handle node src (of hierarchy dt), whatever its
+    !> dynamic type: the handle of the new object is in symbol hsym.
     module recursive subroutine clone_object(hsym, src, dt)
         integer, value :: hsym, src, dt
         integer :: pc, c, root
@@ -1793,8 +1793,8 @@ contains
         pc = emit(OP_HROW_COPY, 0, root, syms(hsym)%slot, sv%slot, 0, at_line, at_col)
     end subroutine clone_object
 
-    ! An ALLOCATABLE component (handle t) takes a copy of the object of handle
-    ! v, or none when v is 0; its old object is freed.
+    !> An ALLOCATABLE component (handle t) takes a copy of the object of handle
+    !> v, or none when v is 0; its old object is freed.
     module recursive subroutine copy_owned(t, v, dt)
         integer, value :: t, v, dt
         integer :: hid, pc, j
@@ -1815,7 +1815,7 @@ contains
         call emit_assignment(t, name_node_of(hid))
     end subroutine copy_owned
 
-    ! A hidden INTEGER(8) variable, for a handle.
+    !> A hidden INTEGER(8) variable, for a handle.
     module integer function hidden_handle() result(hid)
         nhidden = nhidden + 1
         hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
@@ -1828,7 +1828,7 @@ contains
         nodes(e)%name = syms(hid)%name
     end function name_node_of
 
-    ! The heap of dt, visible in the current scope under its hidden name.
+    !> The heap of dt, visible in the current scope under its hidden name.
     module function heap_name(dt) result(nm)
         integer, value :: dt
         character(:), allocatable :: nm
@@ -1838,7 +1838,7 @@ contains
         if (lookup(nm) == 0) call alias_heap(dt)
     end function heap_name
 
-    ! The heap of dt and its leaves, under their own names, in the current scope.
+    !> The heap of dt and its leaves, under their own names, in the current scope.
     module subroutine alias_heap(dt)
         integer, value :: dt
         integer :: hid, m, lid, aid, sc
@@ -1859,7 +1859,7 @@ contains
         end subroutine copy_sym
     end subroutine alias_heap
 
-    ! The object designated by pointer handle node h: the heap element.
+    !> The object designated by pointer handle node h: the heap element.
     module integer function heap_element(dt, h, poly) result(e)
         integer, value :: dt, h
         logical, intent(in), optional :: poly
@@ -1873,8 +1873,8 @@ contains
         call add_kid(e, h)
     end function heap_element
 
-    ! If n designates a pointer to a derived type (the pointer, a handle leaf
-    ! or a dereferenced pointer), the node of its handle; else 0. dt is its type.
+    !> If n designates a pointer to a derived type (the pointer, a handle leaf
+    !> or a dereferenced pointer), the node of its handle; else 0. dt is its type.
     module recursive integer function dt_handle(n, dt, poly) result(h)
         integer, value :: n
         integer, intent(out) :: dt
@@ -1914,7 +1914,7 @@ contains
         end if
     end function dt_handle
 
-    ! A pointer to a derived type used as a structure becomes its object.
+    !> A pointer to a derived type used as a structure becomes its object.
     module recursive integer function dt_deref(n) result(r)
         integer, value :: n
         integer :: h, dt

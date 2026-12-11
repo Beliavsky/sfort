@@ -1,20 +1,20 @@
 ! SPDX-License-Identifier: MIT
-! Module files written by gfortran (.mod, format version 16): read, so that
-! a program can use a module compiled by gfortran whose source sfort does not
-! have. A .mod file is gzip-compressed text: a header line, then S-expressions,
-! of which the program uses three: the generic interfaces (section 2), the
-! symbols (section 6, records of six items: id, name, module, binding label,
-! namespace and a list with the rest) and the public names (section 7).
-!
-! The module becomes the source of a stub module of the same name, which
-! sfort compiles as a native module: its named constants with their values,
-! its derived types (of intrinsic-type components), its generic interfaces,
-! and each of its procedures with the declarations of its dummies and result
-! and no body. Calls of them go through wrappers in a library that uses the
-! real module (see sf_native); the name a wrapper calls (callname) is the
-! specific's own when it is public, else that of a generic that has it.
-! Procedures that cannot be written so (a kind sfort lacks, a derived type of
-! another module, a bound it cannot read) are left out.
+!> Module files written by gfortran (.mod, format version 16): read, so that
+!> a program can use a module compiled by gfortran whose source sfort does not
+!> have. A .mod file is gzip-compressed text: a header line, then S-expressions,
+!> of which the program uses three: the generic interfaces (section 2), the
+!> symbols (section 6, records of six items: id, name, module, binding label,
+!> namespace and a list with the rest) and the public names (section 7).
+!>
+!> The module becomes the source of a stub module of the same name, which
+!> sfort compiles as a native module: its named constants with their values,
+!> its derived types (of intrinsic-type components), its generic interfaces,
+!> and each of its procedures with the declarations of its dummies and result
+!> and no body. Calls of them go through wrappers in a library that uses the
+!> real module (see sf_native); the name a wrapper calls (callname) is the
+!> specific's own when it is public, else that of a generic that has it.
+!> Procedures that cannot be written so (a kind sfort lacks, a derived type of
+!> another module, a bound it cannot read) are left out.
 module sf_modfile
     use, intrinsic :: iso_c_binding, only: c_long, c_char
     implicit none
@@ -39,9 +39,9 @@ module sf_modfile
         end function c_gunzip
     end interface
 
-    ! The S-expressions: by node, its kind (K_LIST, K_ATOM, K_STR), for an
-    ! atom or string its text (first, last in txt), for a list its first
-    ! child; and for each node its next sibling.
+    !> The S-expressions: by node, its kind (K_LIST, K_ATOM, K_STR), for an
+    !> atom or string its text (first, last in txt), for a list its first
+    !> child; and for each node its next sibling.
     integer, parameter :: K_LIST = 1, K_ATOM = 2, K_STR = 3
     character(:), allocatable :: txt
     integer, allocatable :: nkind(:), nfirst(:), nlast(:), nchild1(:), nnext(:)
@@ -50,16 +50,16 @@ module sf_modfile
     ! The derived types the stub defines (lower-case names).
     type(string_t), allocatable :: stub_types(:)
 
-    ! The symbol records, and by symbol id its record (0 for none).
+    !> The symbol records, and by symbol id its record (0 for none).
     integer, allocatable :: rec_of(:), rid(:), rrest(:), rns(:)
     type(string_t), allocatable :: rname(:), rmod(:)
     integer :: nrec = 0
 
 contains
 
-    ! The stub source of the module file at path (ok false, and why, if it
-    ! cannot be read), and for each procedure it has, its name and the name
-    ! a wrapper calls.
+    !> The stub source of the module file at path (ok false, and why, if it
+    !> cannot be read), and for each procedure it has, its name and the name
+    !> a wrapper calls.
     subroutine mod_stub(path, modname, src, specs, callnames, ok, why, only)
         character(*), intent(in) :: path, modname
         character(:), allocatable, intent(out) :: src, why
@@ -245,7 +245,7 @@ contains
             publics = add_public(publics, gname)
         end subroutine one_generic
 
-        ! A long line, broken after commas into continued lines.
+        !> A long line, broken after commas into continued lines.
         function wrapped(line) result(r)
             character(*), intent(in) :: line
             character(:), allocatable :: r
@@ -289,7 +289,7 @@ contains
             end do
         end function was_included
 
-        ! The symbol id of public name nm (0 if none).
+        !> The symbol id of public name nm (0 if none).
         integer function public_id(nm) result(r)
             character(*), intent(in) :: nm
             integer :: q2
@@ -372,7 +372,7 @@ contains
         ok = .true.
     end function gunzip
 
-    ! The S-expressions of txt from position start: root, a list of them.
+    !> The S-expressions of txt from position start: root, a list of them.
     subroutine parse(start, root)
         integer, intent(in) :: start
         integer, intent(out) :: root
@@ -469,7 +469,7 @@ contains
         end subroutine grow
     end function new_node
 
-    ! The text of an atom or string (a string's '' as ').
+    !> The text of an atom or string (a string's '' as ').
     function text_of(x) result(s)
         integer, intent(in) :: x
         character(:), allocatable :: s
@@ -499,7 +499,7 @@ contains
         if (ios /= 0) v = 0
     end function int_of
 
-    ! Child i (1-based) of list x, or 0.
+    !> Child i (1-based) of list x, or 0.
     integer function child(x, i) result(c)
         integer, intent(in) :: x, i
         integer :: k
@@ -526,7 +526,7 @@ contains
         end do
     end function nchildren
 
-    ! Whether list x has the atom a among its children.
+    !> Whether list x has the atom a among its children.
     logical function has_atom(x, a) result(yes)
         integer, intent(in) :: x
         character(*), intent(in) :: a
@@ -578,7 +578,7 @@ contains
         end do
     end subroutine index_records
 
-    ! The flavor of a symbol's rest list: PARAMETER, PROCEDURE, ...
+    !> The flavor of a symbol's rest list: PARAMETER, PROCEDURE, ...
     function flavor(rest) result(f)
         integer, intent(in) :: rest
         character(:), allocatable :: f
@@ -586,8 +586,8 @@ contains
     end function flavor
 
     ! ------------------------------------------------------------------ writing
-    ! A type spec (TYPE KIND ... CHARACTER (len)) as Fortran; '' if sfort
-    ! cannot have it.
+    !> A type spec (TYPE KIND ... CHARACTER (len)) as Fortran; '' if sfort
+    !> cannot have it.
     function type_text(ts, ns) result(s)
         integer, intent(in) :: ts, ns
         character(:), allocatable :: s, t, k, l
@@ -630,8 +630,8 @@ contains
         end select
     end function type_text
 
-    ! An expression of a bound or length, as Fortran ('' if not one sfort
-    ! writes): constants, dummies, + - * / and intrinsic calls.
+    !> An expression of a bound or length, as Fortran ('' if not one sfort
+    !> writes): constants, dummies, + - * / and intrinsic calls.
     recursive function expr_text(e, ns) result(s)
         integer, intent(in) :: e, ns
         character(:), allocatable :: s, a1, a2, op, fname, args
@@ -717,8 +717,8 @@ contains
         end select
     end function expr_text
 
-    ! The dimensions of an array spec ((rank corank kind lo hi ...)), as
-    ! "(:, :)" or "(n, 3)"; '' for a scalar; '?' if they cannot be written.
+    !> The dimensions of an array spec ((rank corank kind lo hi ...)), as
+    !> "(:, :)" or "(n, 3)"; '' for a scalar; '?' if they cannot be written.
     function dims_text(as, ns) result(s)
         integer, intent(in) :: as, ns
         character(:), allocatable :: s, kind, lo, hi
@@ -766,8 +766,8 @@ contains
         s = s//')'
     end function dims_text
 
-    ! A named constant: "integer(4), parameter :: dp = 8" ('' if not one of
-    ! a scalar of intrinsic type).
+    !> A named constant: "integer(4), parameter :: dp = 8" ('' if not one of
+    !> a scalar of intrinsic type).
     function constant_decl(k, nm) result(s)
         integer, intent(in) :: k
         character(*), intent(in) :: nm
@@ -806,9 +806,9 @@ contains
         s = t//', parameter :: '//lower(nm)//' = '//v
     end function constant_decl
 
-    ! A REAL constant of a module file, mantissa@exponent with the
-    ! mantissa a hexadecimal fraction ("0.10000000000000@1" is 1.0): as a
-    ! decimal literal.
+    !> A REAL constant of a module file, mantissa@exponent with the
+    !> mantissa a hexadecimal fraction ("0.10000000000000@1" is 1.0): as a
+    !> decimal literal.
     function real_value(v) result(s)
         character(*), intent(in) :: v
         character(:), allocatable :: s, m
@@ -851,7 +851,7 @@ contains
         if (i > 0) s = s(1:i - 1)//'e'//s(i + 1:)
     end function real_value
 
-    ! A constant (CONSTANT ts 0 value ...) as Fortran, '' if not one written.
+    !> A constant (CONSTANT ts 0 value ...) as Fortran, '' if not one written.
     function init_text(val) result(v)
         integer, intent(in) :: val
         character(:), allocatable :: v
@@ -884,8 +884,8 @@ contains
         end do
     end function replace_quotes
 
-    ! A derived type of intrinsic-type components: its definition ('' if it
-    ! has others, or type-bound procedures sfort could not call).
+    !> A derived type of intrinsic-type components: its definition ('' if it
+    !> has others, or type-bound procedures sfort could not call).
     function type_def(k, nm) result(s)
         integer, intent(in) :: k
         character(*), intent(in) :: nm
@@ -933,8 +933,8 @@ contains
         end do
     end function stub_has_type
 
-    ! A procedure with the declarations of its dummies and result and no
-    ! body ('' if one of them cannot be written).
+    !> A procedure with the declarations of its dummies and result and no
+    !> body ('' if one of them cannot be written).
     function procedure_text(k, nm) result(s)
         integer, intent(in) :: k
         character(*), intent(in) :: nm
@@ -995,7 +995,7 @@ contains
         s = trim(s)//' '//nm//nl
     end function procedure_text
 
-    ! The declaration of dummy or result record ar.
+    !> The declaration of dummy or result record ar.
     function dummy_decl(ar, is_result) result(s)
         integer, intent(in) :: ar
         logical, intent(in) :: is_result

@@ -1,23 +1,23 @@
-! The half-revolution trigonometric functions of Fortran 2023 (SINPI ...
-! ATAN2PI) for the VM, of kinds 4 and 8, and the degree ones (SIND ...
-! ATAND), computed the same way.
-!
-! By default they are computed here, in Fortran: in extended precision
-! (80-bit, in hardware on x86), and in quadruple precision (in software,
-! slow) only for the few arguments whose value is too near a tie for that
-! to settle the rounding (about 1 in 100). They are exact at the multiples
-! of 1/4 (and the zeros and infinities) and elsewhere correctly rounded
-! (checked against 200-bit arithmetic). A call takes about 200 ns, against
-! 25 ns for the C library's sinpi, but in sfort a call of SINPI takes about
-! 1 microsecond either way: the interpreter's cost dominates.
-!
-! Built with -DSFORT_LIBM_PI (fpm build --flag "-DSFORT_LIBM_PI"), they are
-! gfortran's intrinsics instead, which call the C library's sinpi,
-! sinpif, ... (C23). A C library without them, such as glibc 2.35 of Ubuntu
-! 22.04, cannot link that build; and gfortran's run-time values are not
-! always correctly rounded (tanpi(0.25d0) is 0.99999999999999989 with
-! gfortran 17 on Windows: docs/compiler-bugs.md). This file is preprocessed
-! (.F90) for that choice only.
+!> The half-revolution trigonometric functions of Fortran 2023 (SINPI ...
+!> ATAN2PI) for the VM, of kinds 4 and 8, and the degree ones (SIND ...
+!> ATAND), computed the same way.
+!>
+!> By default they are computed here, in Fortran: in extended precision
+!> (80-bit, in hardware on x86), and in quadruple precision (in software,
+!> slow) only for the few arguments whose value is too near a tie for that
+!> to settle the rounding (about 1 in 100). They are exact at the multiples
+!> of 1/4 (and the zeros and infinities) and elsewhere correctly rounded
+!> (checked against 200-bit arithmetic). A call takes about 200 ns, against
+!> 25 ns for the C library's sinpi, but in sfort a call of SINPI takes about
+!> 1 microsecond either way: the interpreter's cost dominates.
+!>
+!> Built with -DSFORT_LIBM_PI (fpm build --flag "-DSFORT_LIBM_PI"), they are
+!> gfortran's intrinsics instead, which call the C library's sinpi,
+!> sinpif, ... (C23). A C library without them, such as glibc 2.35 of Ubuntu
+!> 22.04, cannot link that build; and gfortran's run-time values are not
+!> always correctly rounded (tanpi(0.25d0) is 0.99999999999999989 with
+!> gfortran 17 on Windows: docs/compiler-bugs.md). This file is preprocessed
+!> (.F90) for that choice only.
 module sf_pi_math
     use sf_base, only: sp, dp
     use, intrinsic :: iso_fortran_env, only: real128, int64
@@ -67,12 +67,12 @@ module sf_pi_math
     end interface
 
 #ifndef SFORT_LIBM_PI
-    ! Extended precision (80 bits on x86, in hardware; else quadruple), and
-    ! quadruple precision (in software) for the rare values near a tie.
+    !> Extended precision (80 bits on x86, in hardware; else quadruple), and
+    !> quadruple precision (in software) for the rare values near a tie.
     integer, parameter :: qp = real128, xp = selected_real_kind(18)
     real(qp), parameter :: piq = 3.14159265358979323846264338327950288_qp
     real(xp), parameter :: pix = 3.14159265358979323846264338327950288_xp
-    ! (OP_DEG + one of these: the same in degrees.)
+    !> (OP_DEG + one of these: the same in degrees.)
     integer, parameter :: OP_SIN = 1, OP_COS = 2, OP_TAN = 3, OP_COT = 4, OP_ASIN = 5, OP_ACOS = 6, &
                           OP_ATAN = 7, OP_ATAN2 = 8, OP_DEG = 10
 #endif
@@ -187,7 +187,7 @@ contains
     end function atand8
 #else
     ! ------------------------------------------------------ in Fortran (default)
-    ! Kind 4: computed in kind 8, then rounded.
+    !> Kind 4: computed in kind 8, then rounded.
     elemental real(sp) function sinpi4(x) result(r)
         real(sp), intent(in) :: x
         r = real(sinpi8(real(x, dp)), sp)
@@ -241,9 +241,9 @@ contains
         r = real(atand8(real(x, dp)), sp)
     end function atand4
 
-    ! x = n/2 + f, with t = x reduced to [-1, 1] (exactly: x - 2*anint(x/2))
-    ! and f in [-1/4, 1/4] (exact too); q = n modulo 4, the quarter
-    ! revolution.
+    !> x = n/2 + f, with t = x reduced to [-1, 1] (exactly: x - 2*anint(x/2))
+    !> and f in [-1/4, 1/4] (exact too); q = n modulo 4, the quarter
+    !> revolution.
     elemental subroutine quarter(x, q, f)
         real(dp), intent(in) :: x
         integer, intent(out) :: q
@@ -256,11 +256,11 @@ contains
         q = modulo(n, 4)
     end subroutine quarter
 
-    ! The value of function op at a (and b) in quadruple precision: op =
-    ! OP_SIN sin(pi*a), OP_COS cos(pi*a), OP_TAN tan(pi*a), OP_COT
-    ! 1/tan(pi*a), OP_ASIN asin(a)/pi, OP_ACOS acos(a)/pi, OP_ATAN
-    ! atan(a)/pi, OP_ATAN2 atan2(a, b)/pi; OP_DEG + op the same with pi/180
-    ! for pi (a and the results in degrees).
+    !> The value of function op at a (and b) in quadruple precision: op =
+    !> OP_SIN sin(pi*a), OP_COS cos(pi*a), OP_TAN tan(pi*a), OP_COT
+    !> 1/tan(pi*a), OP_ASIN asin(a)/pi, OP_ACOS acos(a)/pi, OP_ATAN
+    !> atan(a)/pi, OP_ATAN2 atan2(a, b)/pi; OP_DEG + op the same with pi/180
+    !> for pi (a and the results in degrees).
     elemental real(qp) function evq(op, a, b) result(v)
         integer, intent(in) :: op
         real(dp), intent(in) :: a, b
@@ -278,7 +278,7 @@ contains
         end select
     end function evq
 
-    ! The same in extended precision.
+    !> The same in extended precision.
     elemental real(xp) function evx(op, a, b) result(v)
         integer, intent(in) :: op
         real(dp), intent(in) :: a, b
@@ -298,15 +298,15 @@ contains
         end select
     end function evx
 
-    ! Function op at a (and b), rounded to kind 8: computed in extended
-    ! precision, and again in quadruple precision when that value is too
-    ! near a point halfway between two numbers of kind 8 (its error, a few
-    ! units in its last place, could decide the rounding), or a power of 2.
-    ! (Where extended precision is quadruple, as on ARM, once.)
-    ! (The test from the bits of r: e its biased exponent, so that half a
-    ! unit in its last place is 2**(e - 1023 - 53), and a zero fraction a
-    ! power of 2; the error of y is bounded by 8 units in its last place,
-    ! |y|*2**(-60). FRACTION and SPACING are library calls, too slow here.)
+    !> Function op at a (and b), rounded to kind 8: computed in extended
+    !> precision, and again in quadruple precision when that value is too
+    !> near a point halfway between two numbers of kind 8 (its error, a few
+    !> units in its last place, could decide the rounding), or a power of 2.
+    !> (Where extended precision is quadruple, as on ARM, once.)
+    !> (The test from the bits of r: e its biased exponent, so that half a
+    !> unit in its last place is 2**(e - 1023 - 53), and a zero fraction a
+    !> power of 2; the error of y is bounded by 8 units in its last place,
+    !> |y|*2**(-60). FRACTION and SPACING are library calls, too slow here.)
     elemental real(dp) function fin(op, a, b) result(r)
         integer, intent(in) :: op
         real(dp), intent(in) :: a, b
@@ -440,9 +440,9 @@ contains
     end function atan2pi8
 
     ! ---------------------------------------------------------- degrees
-    ! x reduced exactly: t = mod(x, 360), in (-360, 360), = 90*n + f, f in
-    ! [-45, 45] (t - 90*n is exact: below 45 n is 0, above it the unit in
-    ! the last place of t is at least 2**(-47)); q = n modulo 4.
+    !> x reduced exactly: t = mod(x, 360), in (-360, 360), = 90*n + f, f in
+    !> [-45, 45] (t - 90*n is exact: below 45 n is 0, above it the unit in
+    !> the last place of t is at least 2**(-47)); q = n modulo 4.
     elemental real(dp) function sind8(x) result(r)
         real(dp), intent(in) :: x
         real(dp) :: t, f

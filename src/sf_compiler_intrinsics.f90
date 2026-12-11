@@ -1,13 +1,13 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): intrinsics.
+!> Part of the compiler (see sf_compiler.f90): intrinsics.
 submodule (sf_compiler) sf_compiler_intrinsics
     use, intrinsic :: iso_fortran_env, only: host_compiler_version => compiler_version
     implicit none
 
 contains
 
-    ! The options sfort was given (its arguments starting with "-", before
-    ! those of the program, after "--").
+    !> The options sfort was given (its arguments starting with "-", before
+    !> those of the program, after "--").
     function sfort_options() result(opts)
         character(:), allocatable :: opts, arg
         integer :: i, n
@@ -28,7 +28,7 @@ contains
     end function sfort_options
 
     ! ------------------------------------------------------------ arrays: intrinsics
-    ! Array intrinsics whose result is a scalar.
+    !> Array intrinsics whose result is a scalar.
     module recursive function gen_array_intrinsic_scalar(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -119,12 +119,12 @@ contains
         end subroutine check_dim_one
     end function gen_array_intrinsic_scalar
 
-    ! SIZE, LBOUND or UBOUND, with an optional DIM. For an explicit-shape
-    ! array the answer is a constant when DIM is absent or constant.
-    ! For an inquiry about section arg of a named array (SIZE, the bounds,
-    ! SHAPE, LEN): a temporary array of the section's shape (and element
-    ! length), its elements not copied, so that undefined elements are not
-    ! read; 0 when arg is not such a section.
+    !> SIZE, LBOUND or UBOUND, with an optional DIM. For an explicit-shape
+    !> array the answer is a constant when DIM is absent or constant.
+    !> For an inquiry about section arg of a named array (SIZE, the bounds,
+    !> SHAPE, LEN): a temporary array of the section's shape (and element
+    !> length), its elements not copied, so that undefined elements are not
+    !> read; 0 when arg is not such a section.
     module recursive integer function section_shape(arg) result(t)
         integer, value :: arg
         integer :: id, pc
@@ -142,9 +142,9 @@ contains
         call emit_section(syms(id)%arr, ss)
         pc = emit(OP_SEC_SHAPE, t, whole_component(), 0, 0, 0, at_line, at_col)
     contains
-        ! A whole array component of an element (a(2)%k): every range is one
-        ! leaf_node made for the component's own dimensions, which come
-        ! first. Its array, then, whose bounds the result takes.
+        !> A whole array component of an element (a(2)%k): every range is one
+        !> leaf_node made for the component's own dimensions, which come
+        !> first. Its array, then, whose bounds the result takes.
         integer function whole_component() result(src)
             integer :: j, nr
             src = 0
@@ -159,10 +159,10 @@ contains
         end function whole_component
     end function section_shape
 
-    ! An array constructor of structures n, or a function's array result of
-    ! derived type, as an argument of an inquiry (SIZE, SHAPE, the bounds):
-    ! assigned to a hidden array of structures,
-    ! whose name is returned (other nodes as they are).
+    !> An array constructor of structures n, or a function's array result of
+    !> derived type, as an argument of an inquiry (SIZE, SHAPE, the bounds):
+    !> assigned to a hidden array of structures,
+    !> whose name is returned (other nodes as they are).
     module recursive integer function struct_value(n) result(r)
         integer, value :: n
         integer :: dt
@@ -257,8 +257,8 @@ contains
         end select
     end function array_inquiry
 
-    ! SUM, PRODUCT, MAXVAL, MINVAL (optionally with MASK), COUNT, ANY or ALL
-    ! of a whole array expression, as an element loop with an accumulator.
+    !> SUM, PRODUCT, MAXVAL, MINVAL (optionally with MASK), COUNT, ANY or ALL
+    !> of a whole array expression, as an element loop with an accumulator.
     module recursive function gen_reduction(name, src, mask) result(acc)
         character(*), intent(in) :: name
         integer, value :: src, mask
@@ -358,8 +358,8 @@ contains
         cur_idx = saved_idx
     end function gen_reduction
 
-    ! Starting value of MAXVAL (lowest) or MINVAL (highest), which is also the
-    ! result for an empty array, as in gfortran.
+    !> Starting value of MAXVAL (lowest) or MINVAL (highest), which is also the
+    !> result for an empty array, as in gfortran.
     module function extreme(ty, lowest) result(v)
         integer, value :: ty
         logical, intent(in) :: lowest
@@ -372,10 +372,10 @@ contains
         end select
     end function extreme
 
-    ! Scan for MAXLOC or MINLOC: bi receives the 0-based linear index of the
-    ! first extreme element, or -1; first is the array giving the shape.
-    ! MAXLOC (which = 1), MINLOC (2) or FINDLOC (3) with DIM= of an array of
-    ! rank 2 or more: OP_LOC_DIM, an array of rank one less.
+    !> Scan for MAXLOC or MINLOC: bi receives the 0-based linear index of the
+    !> first extreme element, or -1; first is the array giving the shape.
+    !> MAXLOC (which = 1), MINLOC (2) or FINDLOC (3) with DIM= of an array of
+    !> rank 2 or more: OP_LOC_DIM, an array of rank one less.
     module recursive function loc_along_dim(which, src, dim, mask, value, back) result(av)
         integer, value :: which, src, dim, mask, value, back
         type(val_t) :: av
@@ -603,7 +603,7 @@ contains
         end if
     end function identity
 
-    ! MERGE(a, fill, mask) for array a (already evaluated) and constant fill.
+    !> MERGE(a, fill, mask) for array a (already evaluated) and constant fill.
     module recursive function masked_values(a, mask, fill) result(r)
         type(val_t), intent(in) :: a, fill
         integer, value :: mask
@@ -626,8 +626,8 @@ contains
         r = gen_array(e, TY_NONE)
     end function masked_values
 
-    ! PACK: the elements of array where mask is true, then (with vector) the
-    ! rest of vector.
+    !> `PACK`: the elements of array where mask is true, then (with vector) the
+    !> rest of vector.
     module recursive function gen_pack(n, src, mask, vector) result(av)
         integer, value :: n, src, mask, vector
         type(val_t) :: av
@@ -674,8 +674,8 @@ contains
         av = val_t(t, e%ty)
     end function gen_pack
 
-    ! UNPACK: an array of the shape of mask, taking the next element of
-    ! vector where mask is true and the element of field elsewhere.
+    !> `UNPACK`: an array of the shape of mask, taking the next element of
+    !> vector where mask is true and the element of field elsewhere.
     module recursive function gen_unpack(n, vector, mask, field) result(av)
         integer, value :: n, vector, mask, field
         type(val_t) :: av
@@ -733,7 +733,7 @@ contains
         av = val_t(t, vec%ty)
     end function gen_unpack
 
-    ! SPREAD of a scalar: a rank-1 array of ncopies copies.
+    !> SPREAD of a scalar: a rank-1 array of ncopies copies.
     module recursive function spread_scalar(n, source, dimn, ncopies) result(av)
         integer, value :: n, source, dimn, ncopies
         type(val_t) :: av
@@ -762,9 +762,9 @@ contains
         av = val_t(t, v%ty)
     end function spread_scalar
 
-    ! Array intrinsics whose result is an array.
-    ! If n is a reference to the intrinsic TRANSPOSE of a rank-2 array
-    ! variable, that variable's node; else 0.
+    !> Array intrinsics whose result is an array.
+    !> If n is a reference to the intrinsic TRANSPOSE of a rank-2 array
+    !> variable, that variable's node; else 0.
     module integer function transpose_of(n) result(m)
         integer, value :: n
         m = 0
@@ -1068,8 +1068,8 @@ contains
             call error('internal error: '//upper(name)//' has a scalar result')
         end select
     contains
-        ! A constant expression: a literal, a named constant, or a sign
-        ! and one of those.
+        !> A constant expression: a literal, a named constant, or a sign
+        !> and one of those.
         recursive logical function const_arg(x) result(yes)
             integer, value :: x
             integer :: cid
@@ -1086,10 +1086,10 @@ contains
         end function const_arg
     end function gen_array_intrinsic_array
 
-    ! TRANSFER(SOURCE, MOLD [, SIZE]): the bytes of SOURCE (a scalar is
-    ! passed as an array of rank 0) as a rank-1 array of MOLD's type: SIZE
-    ! elements, one (one = .true.: a scalar MOLD without SIZE), or as many as
-    ! the bytes fill. Only MOLD's type is used (its length for CHARACTER).
+    !> TRANSFER(SOURCE, MOLD [, SIZE]): the bytes of SOURCE (a scalar is
+    !> passed as an array of rank 0) as a rank-1 array of MOLD's type: SIZE
+    !> elements, one (one = .true.: a scalar MOLD without SIZE), or as many as
+    !> the bytes fill. Only MOLD's type is used (its length for CHARACTER).
     module recursive function transfer_array(n, actual, one) result(av)
         integer, intent(in) :: n, actual(:)
         logical, intent(in) :: one
@@ -1963,7 +1963,7 @@ contains
         if (spec_result /= TY_NONE) v = convert(v, spec_result)
 
     contains
-        ! name(x, kind=8)
+        !> name(x, kind=8)
         integer function call_node(nm, x) result(c)
             character(*), intent(in) :: nm
             integer, value :: x
@@ -1999,7 +1999,7 @@ contains
                 call error('the arguments of '//upper(name)//' must be numeric, not '//type_name(r%ty))
         end function numeric_arg
 
-        ! A numeric argument, or a BOZ literal constant as a REAL of kind kk.
+        !> A numeric argument, or a BOZ literal constant as a REAL of kind kk.
         recursive function boz_or_numeric(i, kk) result(r)
             integer, value :: i, kk
             type(val_t) :: r
@@ -2028,8 +2028,8 @@ contains
                 call error('the argument of '//upper(name)//' must be REAL, not '//type_name(r%ty))
         end function real_arg
 
-        ! The argument type of specific name s and, where it differs from the
-        ! generic's, its result type (TY_NONE if s is not a specific name).
+        !> The argument type of specific name s and, where it differs from the
+        !> generic's, its result type (TY_NONE if s is not a specific name).
         subroutine specific_name(s, arg, res)
             character(*), intent(in) :: s
             integer, intent(out) :: arg, res
@@ -2105,8 +2105,8 @@ contains
             ipc = emit(code, r%slot, p%slot, q%slot, c, kind_of(p%ty), at_line, at_col)
         end function real_pair
 
-        ! Whether the arguments are constant expressions, whose values
-        ! gfortran folds correctly rounded (F_FOLD).
+        !> Whether the arguments are constant expressions, whose values
+        !> gfortran folds correctly rounded (F_FOLD).
         logical function folds()
             integer :: j
             folds = const_mode
@@ -2179,7 +2179,7 @@ contains
 
     end function gen_call
 
-    ! MERGE(tsource, fsource, mask): both values are evaluated, then one is chosen.
+    !> MERGE(tsource, fsource, mask): both values are evaluated, then one is chosen.
     module recursive function gen_merge(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2330,14 +2330,14 @@ contains
         pc = emit(OP_CFUNC, v%slot, x%slot, y%slot, f, back, at_line, at_col)
     end function gen_char_intrinsic
 
-    ! Type of an expression without keeping its code (for inquiry functions,
-    ! whose argument is not evaluated and may be a variable even in a constant
-    ! expression).
-    ! The type of expression a, scalar or array, without keeping its code.
-    ! STORAGE_SIZE(a [, kind]): the size in bits of an element of a, which is
-    ! not evaluated. Derived types are laid out as gfortran lays them out:
-    ! components in order, each at a multiple of its alignment, the whole
-    ! padded to a multiple of the largest alignment.
+    !> Type of an expression without keeping its code (for inquiry functions,
+    !> whose argument is not evaluated and may be a variable even in a constant
+    !> expression).
+    !> The type of expression a, scalar or array, without keeping its code.
+    !> STORAGE_SIZE(a [, kind]): the size in bits of an element of a, which is
+    !> not evaluated. Derived types are laid out as gfortran lays them out:
+    !> components in order, each at a multiple of its alignment, the whole
+    !> padded to a multiple of the largest alignment.
     module recursive function gen_storage_size(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2396,8 +2396,8 @@ contains
         v = constant_int(8*bytes, rt)
     end function gen_storage_size
 
-    ! Size and alignment in bytes of an object of type ty (a CHARACTER of
-    ! length clen).
+    !> Size and alignment in bytes of an object of type ty (a CHARACTER of
+    !> length clen).
     module subroutine scalar_layout(ty, clen, bytes, align)
         integer, value :: ty, clen
         integer(i8), intent(out) :: bytes, align
@@ -2476,7 +2476,7 @@ contains
         t = v%ty
     end function value_type
 
-    ! Whether n is a variable or a part of one (not a function reference).
+    !> Whether n is a variable or a part of one (not a function reference).
     logical function inquired_variable(n) result(yes)
         integer, value :: n
         integer :: id
@@ -2575,8 +2575,8 @@ contains
     end function inquiry
 
     ! ------------------------------------------------------------ enumeration types
-    ! name(i) for enumeration type eid: the enumerator with ordinal i,
-    ! checked when the program runs (or when it is compiled, if constant).
+    !> name(i) for enumeration type eid: the enumerator with ordinal i,
+    !> checked when the program runs (or when it is compiled, if constant).
     module recursive function gen_enum_ctor(n, eid) result(v)
         integer, value :: n, eid
         type(val_t) :: v
@@ -2599,9 +2599,9 @@ contains
         pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, 0, S_ENUM_MAKE, enums(eid)%n, at_line, at_col)
     end function gen_enum_ctor
 
-    ! NEXT(A [, STAT]) and PREVIOUS(A [, STAT]) (F2023): the adjacent
-    ! enumerator. At the last (first) one the result is A and STAT is 1, or,
-    ! without STAT, the program stops with an error; STAT is 0 otherwise.
+    !> NEXT(A [, STAT]) and PREVIOUS(A [, STAT]) (F2023): the adjacent
+    !> enumerator. At the last (first) one the result is A and STAT is 1, or,
+    !> without STAT, the program stops with an error; STAT is 0 otherwise.
     module recursive function gen_enum_step(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2657,12 +2657,12 @@ contains
     end function gen_enum_step
 
     ! ------------------------------------------------------------ IS_CONTIGUOUS
-    ! As gfortran answers it: an expression, a vector-subscripted section, a
-    ! CONTIGUOUS object, or a section that is "simply contiguous" (strides of
-    ! 1, and after the first partial dimension only single elements) of an
-    ! array that is, is contiguous. Otherwise memory strides are checked at
-    ! run time; they differ from the dense ones only for an assumed-shape
-    ! dummy whose actual argument was a section.
+    !> As gfortran answers it: an expression, a vector-subscripted section, a
+    !> CONTIGUOUS object, or a section that is "simply contiguous" (strides of
+    !> 1, and after the first partial dimension only single elements) of an
+    !> array that is, is contiguous. Otherwise memory strides are checked at
+    !> run time; they differ from the dense ones only for an assumed-shape
+    !> dummy whose actual argument was a section.
     module recursive function gen_is_contiguous(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2748,7 +2748,7 @@ contains
         v%slot = new_slot(BANK_LOGICAL, '', .false.)
         pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 0, S_CONTIG_SEC, 0, at_line, at_col)
     contains
-        ! lo:hi with constant bounds that are equal.
+        !> `lo`:hi with constant bounds that are equal.
         logical function single_element(r) result(yes)
             integer, value :: r
             yes = .false.
@@ -2758,7 +2758,7 @@ contains
             call locate(n)
         end function single_element
 
-        ! An INTEGER expression of literals and named constants.
+        !> An INTEGER expression of literals and named constants.
         recursive logical function const_tree(e) result(yes)
             integer, value :: e
             select case (nodes(e)%kind)
@@ -2771,8 +2771,8 @@ contains
     end function gen_is_contiguous
 
     ! ------------------------------------------------------------ BOZ literal constants
-    ! The value of BOZ literal constant n as an INTEGER of kind k: its low 8*k
-    ! bits, as a two's complement number.
+    !> The value of BOZ literal constant n as an INTEGER of kind k: its low 8*k
+    !> bits, as a two's complement number.
     module integer(i8) function boz_int(n, k) result(value)
         integer, value :: n, k
         value = boz_bits(n)
@@ -2782,7 +2782,7 @@ contains
         end if
     end function boz_int
 
-    ! The value of BOZ literal constant n as a REAL of kind k: its low 8*k bits.
+    !> The value of BOZ literal constant n as a REAL of kind k: its low 8*k bits.
     module real(dp) function boz_real(n, k) result(value)
         integer, value :: n, k
         integer(i8) :: bits
@@ -2794,8 +2794,8 @@ contains
         end if
     end function boz_real
 
-    ! The order of BOZ literal constants a and b as unsigned numbers of 128 bits
-    ! (gfortran's largest INTEGER kind): -1, 0 or 1.
+    !> The order of BOZ literal constants a and b as unsigned numbers of 128 bits
+    !> (gfortran's largest INTEGER kind): -1, 0 or 1.
     module integer function boz_compare(a, b) result(c)
         integer, value :: a, b
         character(:), allocatable :: x, y
@@ -2810,8 +2810,8 @@ contains
         end if
     end function boz_compare
 
-    ! The bits of BOZ literal constant n as a string of 0s and 1s, at most 128
-    ! of them, without leading zeros.
+    !> The bits of BOZ literal constant n as a string of 0s and 1s, at most 128
+    !> of them, without leading zeros.
     function boz_binary(n) result(bits)
         integer, value :: n
         character(:), allocatable :: bits, text
@@ -2838,7 +2838,7 @@ contains
         end if
     end function boz_binary
 
-    ! The low 64 bits of BOZ literal constant n.
+    !> The low 64 bits of BOZ literal constant n.
     integer(i8) function boz_bits(n) result(value)
         integer, value :: n
         character(:), allocatable :: text

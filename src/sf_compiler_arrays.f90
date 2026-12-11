@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): arrays.
+!> Part of the compiler (see sf_compiler.f90): arrays.
 submodule (sf_compiler) sf_compiler_arrays
     implicit none
 
@@ -50,8 +50,8 @@ contains
         end select
     end function is_array_intrinsic
 
-    ! Match the arguments of call n to the dummy names, by position or keyword.
-    ! actual(i) is the expression node for dummies(i), or 0.
+    !> Match the arguments of call n to the dummy names, by position or keyword.
+    !> actual(i) is the expression node for dummies(i), or 0.
     module subroutine match_args(n, dummies, actual, user, constructor)
         integer, value :: n
         character(*), intent(in) :: dummies(:)
@@ -94,7 +94,7 @@ contains
         end if
     end subroutine match_args
 
-    ! Arguments of an array intrinsic, in the order of its dummy arguments.
+    !> Arguments of an array intrinsic, in the order of its dummy arguments.
     module recursive subroutine array_args(n, actual)
         integer, value :: n
         integer, intent(out) :: actual(6)
@@ -158,7 +158,7 @@ contains
     end subroutine array_args
 
     ! ------------------------------------------------------------ arrays: rank
-    ! Rank of expression n, known at compile time; 0 for a scalar.
+    !> Rank of expression n, known at compile time; 0 for a scalar.
     module recursive integer function rank_of(n) result(r)
         integer, value :: n
         integer :: id, i, k, rk
@@ -223,8 +223,8 @@ contains
         end select
     end function rank_of
 
-    ! Whether call n is of an intrinsic function that a generic of the same
-    ! name extends (a call that matched one of its specifics was rewritten).
+    !> Whether call n is of an intrinsic function that a generic of the same
+    !> name extends (a call that matched one of its specifics was rewritten).
     module logical function generic_intrinsic(n) result(yes)
         integer, value :: n
         integer :: id
@@ -304,8 +304,8 @@ contains
         end select
     end function intrinsic_rank
 
-    ! Number of elements of the SHAPE argument of RESHAPE, which must be
-    ! known at compile time because it gives the rank of the result.
+    !> Number of elements of the SHAPE argument of RESHAPE, which must be
+    !> known at compile time because it gives the rank of the result.
     module recursive integer function static_size(n) result(r)
         integer, value :: n
         integer :: i, id, actual(6)
@@ -336,8 +336,8 @@ contains
             call error_at(n, 'the SHAPE argument of RESHAPE must have a size from 1 to 15 known at compile time')
     end function static_size
 
-    ! An array-valued expression that is evaluated whole rather than element
-    ! by element: a variable, section, constructor or transformational call.
+    !> An array-valued expression that is evaluated whole rather than element
+    !> by element: a variable, section, constructor or transformational call.
     module logical function is_leaf(n)
         integer, value :: n
         select case (nodes(n)%kind)
@@ -381,8 +381,8 @@ contains
         prep_ty(n) = v%ty
     end subroutine record_prep
 
-    ! Evaluate, before element loop lid, everything in expression n that is
-    ! not computed element by element.
+    !> Evaluate, before element loop lid, everything in expression n that is
+    !> not computed element by element.
     module recursive subroutine prepare(n, lid)
         integer, value :: n, lid
         type(val_t) :: v
@@ -469,8 +469,8 @@ contains
             end do
         end select
     contains
-        ! Whether argument i of elemental call c is an OPTIONAL dummy array of
-        ! the caller and another argument is an array.
+        !> Whether argument i of elemental call c is an OPTIONAL dummy array of
+        !> the caller and another argument is an array.
         logical function optional_array_arg(c, i) result(yes)
             integer, value :: c, i
             integer :: a, id, j, b
@@ -493,9 +493,9 @@ contains
             end do
         end function optional_array_arg
 
-        ! An array constructor of structures, or a function's array result of
-        ! derived type, as argument i of elemental call c: assigned (before the
-        ! element loop) to a hidden array of structures, the argument then.
+        !> An array constructor of structures, or a function's array result of
+        !> derived type, as argument i of elemental call c: assigned (before the
+        !> element loop) to a hidden array of structures, the argument then.
         recursive subroutine struct_cons_arg(c, i)
             integer, value :: c, i
             integer :: a, kw, d, t, r, fid
@@ -530,7 +530,7 @@ contains
         end subroutine struct_cons_arg
     end subroutine prepare
 
-    ! Check at run time that the leaves above base all have one shape.
+    !> Check at run time that the leaves above base all have one shape.
     module subroutine emit_conforms(base)
         integer, value :: base
         integer :: i, pc
@@ -552,8 +552,8 @@ contains
         prog%arrays(t)%kind = kind_of(ty)
     end subroutine set_array_type
 
-    ! Start a loop over the elements of array src. Nodes prepared for loop lid
-    ! become visible to gen_expr; cur_idx is the 0-based element index.
+    !> Start a loop over the elements of array src. Nodes prepared for loop lid
+    !> become visible to gen_expr; cur_idx is the 0-based element index.
     module subroutine loop_open(src, lid, lp)
         integer, value :: src, lid
         type(loop_t), intent(out) :: lp
@@ -604,9 +604,9 @@ contains
     end subroutine check_assignable
 
     ! ------------------------------------------------------------ arrays: values
-    ! Evaluate array expression n into an array (a variable's own storage when
-    ! n is a whole variable) and return its number in slot. A wanted type other
-    ! than TY_NONE converts the elements.
+    !> Evaluate array expression n into an array (a variable's own storage when
+    !> n is a whole variable) and return its number in slot. A wanted type other
+    !> than TY_NONE converts the elements.
     module recursive function gen_array(n, want) result(av)
         integer, value :: n, want
         type(val_t) :: av
@@ -658,7 +658,7 @@ contains
         end select
     end function gen_leaf
 
-    ! An elemental expression, computed element by element into a temporary.
+    !> An elemental expression, computed element by element into a temporary.
     module recursive function gen_elemental(n) result(av)
         integer, value :: n
         type(val_t) :: av
@@ -705,9 +705,9 @@ contains
     end function convert_array
 
     ! ------------------------------------------------------------ arrays: assignment
-    ! Assign expression rhs to the whole array arr. A scalar is broadcast. An
-    ! allocatable array takes the shape of an array value, allocating or
-    ! reallocating as needed.
+    !> Assign expression rhs to the whole array arr. A scalar is broadcast. An
+    !> allocatable array takes the shape of an array value, allocating or
+    !> reallocating as needed.
     module recursive subroutine assign_whole_array(arr, ty, rank, is_alloc, rhs, name)
         integer, value :: arr, ty, rank, rhs
         logical, intent(in) :: is_alloc
@@ -754,8 +754,8 @@ contains
         cur_idx = saved_idx
     end subroutine assign_whole_array
 
-    ! CHARACTER value v, to be stored in an element of array variable id: for
-    ! one of deferred length, padded or cut to the length of its elements.
+    !> CHARACTER value v, to be stored in an element of array variable id: for
+    !> one of deferred length, padded or cut to the length of its elements.
     module function fit_to_array(v, id) result(r)
         type(val_t), intent(in) :: v
         integer, value :: id
@@ -769,8 +769,8 @@ contains
         pc = emit(OP_CFUNC, r%slot, v%slot, n, CF_FIT, 0, at_line, at_col)
     end function fit_to_array
 
-    ! Whether array variable id is CHARACTER of deferred length, its elements
-    ! all of one length, which a value assigned to one of them is fitted to.
+    !> Whether array variable id is CHARACTER of deferred length, its elements
+    !> all of one length, which a value assigned to one of them is fitted to.
     module logical function fitted_elements(id) result(yes)
         integer, value :: id
         yes = .false.
@@ -913,7 +913,7 @@ contains
         av = val_t(t, syms(id)%ty)
     end function gen_section_value
 
-    ! Linear index slot of the element n (all subscripts scalar) of array id.
+    !> Linear index slot of the element n (all subscripts scalar) of array id.
     module recursive integer function gen_index(n, id) result(idx)
         integer, value :: n, id
         integer :: dm, s, pc
@@ -1045,9 +1045,9 @@ contains
         end subroutine item_type
     end subroutine cons_items
 
-    ! Implied-DO in an output list (mode 1) or in array constructor t (mode 2).
-    ! In an output list the DO variable is the program's variable; in a
-    ! constructor it is a new variable whose scope is the implied-DO.
+    !> Implied-DO in an output list (mode 1) or in array constructor t (mode 2).
+    !> In an output list the DO variable is the program's variable; in a
+    !> constructor it is a new variable whose scope is the implied-DO.
     module recursive subroutine gen_implied_do(n, mode, t, ty, typed)
         integer, value :: n, mode, t
         integer, intent(inout) :: ty
@@ -1463,7 +1463,7 @@ contains
             call patch_target(jf, prog%nc + 1)
         end subroutine errmsg_for
 
-        ! The type of an intrinsic type-spec, as in ALLOCATE (REAL(8) :: x).
+        !> The type of an intrinsic type-spec, as in ALLOCATE (REAL(8) :: x).
         integer function typed_spec() result(t)
             integer :: kk
             kk = 0
@@ -1482,7 +1482,7 @@ contains
             end select
         end function typed_spec
 
-        ! The type-spec of a typed ALLOCATE must be the object's type.
+        !> The type-spec of a typed ALLOCATE must be the object's type.
         subroutine check_spec(obj)
             integer, value :: obj
             integer :: oid
@@ -1492,7 +1492,7 @@ contains
                                                     'the type of "'//nodes(obj)%name//'", '//type_name(syms(oid)%ty))
         end subroutine check_spec
 
-        ! REPEAT(' ', n): the value of a new deferred-length scalar.
+        !> REPEAT(' ', n): the value of a new deferred-length scalar.
         integer function blanks(n) result(r)
             integer, value :: n
             integer :: b
@@ -1512,7 +1512,7 @@ contains
             ipc = emit(OP_MOVI, stat, z%slot, 0, 0, 0, at_line, at_col)
         end subroutine stat_zero
 
-        ! SOURCE= of an ALLOCATABLE scalar: its value.
+        !> SOURCE= of an ALLOCATABLE scalar: its value.
         subroutine scalar_source(sid)
             integer, value :: sid
             integer :: nn
@@ -1539,8 +1539,8 @@ contains
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
         end function bound_value
 
-        ! ALLOCATE of an array of derived type: every leaf, with the leaf's own
-        ! dimensions first, then the bounds given.
+        !> ALLOCATE of an array of derived type: every leaf, with the leaf's own
+        !> dimensions first, then the bounds given.
         subroutine allocate_dt(k, id, stat)
             integer, value :: k, id, stat
             integer :: dm, spec, m, lid, ipc, r, nb
@@ -1586,10 +1586,10 @@ contains
                 call fill_default(syms(lid)%arr, lf, .false.)
             end do
         end subroutine allocate_dt
-        ! Handle sid gets a new object of the dynamic type of the object of
-        ! handle hm (declared type hdt; the target's declared type dm): for
-        ! each type that could be, a test of the type number and the
-        ! allocation of that type, with its default values.
+        !> Handle sid gets a new object of the dynamic type of the object of
+        !> handle hm (declared type hdt; the target's declared type dm): for
+        !> each type that could be, a test of the type number and the
+        !> allocation of that type, with its default values.
         subroutine new_like(sid, hm, hdt, dm)
             integer, value :: sid, hm, hdt, dm
             integer :: t, tn, jf, ipc, nend
@@ -1618,7 +1618,7 @@ contains
             end do
         end subroutine new_like
 
-        ! Whether MOLD node m is a structure of the type of object id.
+        !> Whether MOLD node m is a structure of the type of object id.
         logical function same_struct_type(id, m) result(yes)
             integer, value :: id, m
             integer :: mdt
@@ -1627,8 +1627,8 @@ contains
             yes = mdt == syms(id)%dt .or. mdt == syms(id)%ptr_dt
         end function same_struct_type
 
-        ! Item k (an array's name) with the bounds of m: name(lbound(m, 1):
-        ! ubound(m, 1), ...).
+        !> Item k (an array's name) with the bounds of m: name(lbound(m, 1):
+        !> ubound(m, 1), ...).
         integer function bounds_from(k, m, r) result(c)
             integer, value :: k, m, r
             integer :: j, rg
@@ -1653,9 +1653,9 @@ contains
             nodes(dn)%name = int_str(int(j, i8))
             call add_kid(q, dn)
         end function inquiry_node
-        ! For an ALLOCATABLE handle sh (of item ak): the check that it is not
-        ! allocated yet, and the jump over the allocation when it is (0 for a
-        ! pointer, which may be allocated again).
+        !> For an ALLOCATABLE handle sh (of item ak): the check that it is not
+        !> allocated yet, and the jump over the allocation when it is (0 for a
+        !> pointer, which may be allocated again).
         recursive integer function alloc_check(ak, sh) result(j)
             integer, value :: ak, sh
             integer :: aid, msg, ipc
@@ -1673,8 +1673,8 @@ contains
             j = emit(OP_JMPF, 0, ok%slot, 0, 0, 0, at_line, at_col)
         end function alloc_check
 
-        ! ALLOCATE or DEALLOCATE of CLASS array k (symbol cid): its handles,
-        ! and an object for each.
+        !> ALLOCATE or DEALLOCATE of CLASS array k (symbol cid): its handles,
+        !> and an object for each.
         recursive subroutine class_array_alloc(k, cid)
             integer, value :: k, cid
             integer :: cdm, cadt, sdt, hs, hdt, iv, top, jexit, hid, ipc

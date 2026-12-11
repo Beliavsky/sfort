@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): procedures.
+!> Part of the compiler (see sf_compiler.f90): procedures.
 submodule (sf_compiler) sf_compiler_procedures
     implicit none
 
@@ -344,16 +344,16 @@ contains
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
     contains
-        ! How INTENT(OUT) array dummy i becomes undefined: box numbers are
-        ! released (the components unallocated), other arrays undefined.
+        !> How INTENT(OUT) array dummy i becomes undefined: box numbers are
+        !> released (the components unallocated), other arrays undefined.
         integer function out_op(i) result(op)
             integer, value :: i
             op = OP_AUNDEF
             if (box_dummy(pid, i)) op = OP_BOX_CLEAR
         end function out_op
 
-        ! Dummy i: a local ALLOCATABLE array named as the dummy, assigned the
-        ! actual argument's values (when present).
+        !> Dummy i: a local ALLOCATABLE array named as the dummy, assigned the
+        !> actual argument's values (when present).
         logical function contig_dummy(nm) result(yes)
             character(*), intent(in) :: nm
             integer :: q
@@ -392,7 +392,7 @@ contains
             syms(lid)%is_alloc = .false.
         end subroutine value_array_copy
 
-        ! The bounds of dummies left until the specification part is done.
+        !> The bounds of dummies left until the specification part is done.
         subroutine late_rebounds()
             integer :: q
             do q = 1, procs(pid)%nd
@@ -403,7 +403,7 @@ contains
             end do
         end subroutine late_rebounds
 
-        ! Whether the names in expression (or shape) n are all declared.
+        !> Whether the names in expression (or shape) n are all declared.
         recursive logical function names_known(n) result(ok)
             integer, value :: n
             integer :: q
@@ -424,10 +424,10 @@ contains
         end function names_known
     end subroutine compile_function
 
-    ! On entry: an error unless explicit-shape dummy nm of derived type of
-    ! procedure pid (if present) has the extents of its declared shape shp,
-    ! measured on its first leaf (in which the structures' dimensions come
-    ! after the component's own).
+    !> On entry: an error unless explicit-shape dummy nm of derived type of
+    !> procedure pid (if present) has the extents of its declared shape shp,
+    !> measured on its first leaf (in which the structures' dimensions come
+    !> after the component's own).
     recursive subroutine check_dt_shape(pid, nm, shp)
         integer, value :: pid
         character(*), intent(in) :: nm
@@ -485,7 +485,7 @@ contains
         end do
         if (jp /= 0) call patch_target(jp, prog%nc + 1)
     contains
-        ! a op b (b = 0: 1, for a missing lower bound)
+        !> a op b (b = 0: 1, for a missing lower bound)
         integer function binary(op, a, b) result(e)
             integer, value :: op, a, b
             integer :: bb
@@ -538,8 +538,8 @@ contains
         end function bound_expr
     end subroutine emit_rebound
 
-    ! Symbols for a derived-type result and its leaves, which become undefined
-    ! (or take their default values) on entry.
+    !> Symbols for a derived-type result and its leaves, which become undefined
+    !> (or take their default values) on entry.
     module subroutine declare_result_leaves(pid)
         integer, value :: pid
         integer :: dt, m, id, st, pc
@@ -622,8 +622,8 @@ contains
         call add_subobjects(procs(pid)%rname, dt)
     end subroutine declare_result_leaves
 
-    ! An explicit-shape array result is allocated on entry, after the
-    ! declarations, since its bounds may use the arguments.
+    !> An explicit-shape array result is allocated on entry, after the
+    !> declarations, since its bounds may use the arguments.
     module subroutine allocate_result(pid)
         integer, value :: pid
         integer :: pc, al, k, i
@@ -654,7 +654,7 @@ contains
         call allocate_automatic(procs(pid)%rstore, procs(pid)%rshape, procs(pid)%rname)
     end subroutine allocate_result
 
-    ! Allocate the local array arr on entry, with bounds evaluated then.
+    !> Allocate the local array arr on entry, with bounds evaluated then.
     module subroutine allocate_automatic(arr, shape, name)
         integer, value :: arr, shape
         character(*), intent(in) :: name
@@ -723,10 +723,10 @@ contains
         pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
     end subroutine emit_return
 
-    ! A recursive procedure: its frame is all the slots and arrays created
-    ! from here to the end of its compilation, starting with storage for its
-    ! arguments and result separate from what callers use. On entry the frame
-    ! of an active call is saved and the arguments are moved in.
+    !> A recursive procedure: its frame is all the slots and arrays created
+    !> from here to the end of its compilation, starting with storage for its
+    !> arguments and result separate from what callers use. On entry the frame
+    !> of an active call is saved and the arguments are moved in.
     module subroutine open_frame(pid)
         integer, value :: pid
         integer :: fid, i, st, pc, a, m
@@ -794,8 +794,8 @@ contains
         end do
     end subroutine open_frame
 
-    ! Before returning from a recursive procedure: move the result and the
-    ! arguments back to the callers' storage, then restore the saved frame.
+    !> Before returning from a recursive procedure: move the result and the
+    !> arguments back to the callers' storage, then restore the saved frame.
     module subroutine frame_epilogue(pid)
         integer, value :: pid
         integer :: i, m, pc
@@ -839,8 +839,8 @@ contains
         prog%frames(fid)%ahi = prog%narr
     end subroutine close_frame
 
-    ! Rank of a reference to function pid: an elemental function has the rank
-    ! of its array arguments.
+    !> Rank of a reference to function pid: an elemental function has the rank
+    !> of its array arguments.
     module recursive integer function user_call_rank(n, pid) result(r)
         integer, value :: n, pid
         integer :: i, k
@@ -856,7 +856,7 @@ contains
         end do
     end function user_call_rank
 
-    ! Call of function pid at node n.
+    !> Call of function pid at node n.
     module recursive function gen_user_call(n, pid) result(v)
         integer, value :: n, pid
         type(val_t) :: v
@@ -1057,8 +1057,8 @@ contains
         end if
     end function gen_user_call
 
-    ! An array element k = a(i, j) passed to an explicit-shape or assumed-size
-    ! dummy: the array, with the element's 0-based index in slot idx.
+    !> An array element k = a(i, j) passed to an explicit-shape or assumed-size
+    !> dummy: the array, with the element's 0-based index in slot idx.
     module recursive integer function element_start(k, idx) result(arr)
         integer, value :: k
         integer, intent(out) :: idx
@@ -1073,7 +1073,7 @@ contains
         arr = syms(id)%arr
     end function element_start
 
-    ! Whether actual argument k is a variable that a call may define.
+    !> Whether actual argument k is a variable that a call may define.
     module logical function definable_actual(k) result(yes)
         integer, value :: k
         integer :: id
@@ -1091,9 +1091,9 @@ contains
         yes = .true.
     end function definable_actual
 
-    ! The array passed to ALLOCATABLE dummy i of pid: an ALLOCATABLE array
-    ! variable (or component) of the same type and rank. Its descriptor is
-    ! moved to the dummy for the call and back afterwards.
+    !> The array passed to ALLOCATABLE dummy i of pid: an ALLOCATABLE array
+    !> variable (or component) of the same type and rank. Its descriptor is
+    !> moved to the dummy for the call and back afterwards.
     module integer function alloc_actual(k, pid, i, what) result(arr)
         integer, value :: k, pid, i
         character(*), intent(in) :: what
@@ -1135,8 +1135,8 @@ contains
         end subroutine alloc_error
     end function alloc_actual
 
-    ! The CALL of pid for call node n (actual: the expanded actual arguments):
-    ! through a dispatch table for a type-bound call on a polymorphic object.
+    !> The CALL of pid for call node n (actual: the expanded actual arguments):
+    !> through a dispatch table for a type-bound call on a polymorphic object.
     module recursive subroutine emit_call(n, pid, actual)
         integer, value :: n, pid
         integer, intent(in) :: actual(:)
@@ -1183,9 +1183,9 @@ contains
         end if
     end subroutine emit_call
 
-    ! The dispatch tables, once every procedure is compiled: for each type
-    ! that extends the declared one, its procedure for the binding (through a
-    ! stub when that is not the declared type's procedure).
+    !> The dispatch tables, once every procedure is compiled: for each type
+    !> that extends the declared one, its procedure for the binding (through a
+    !> stub when that is not the declared type's procedure).
     module subroutine build_dispatch()
         integer :: d, t, b, id, pid, base
         type(dtab_t), allocatable :: tmp(:)
@@ -1235,9 +1235,9 @@ contains
         if (allocated(tmp)) continue
     end subroutine build_dispatch
 
-    ! The tables for calls through procedure dummies and pointers: for each
-    ! interface, the entry of each procedure that may be called through it
-    ! (its own, or a stub that moves the arguments).
+    !> The tables for calls through procedure dummies and pointers: for each
+    !> interface, the entry of each procedure that may be called through it
+    !> (its own, or a stub that moves the arguments).
     module subroutine build_ptabs()
         integer :: t, k, tp
         if (nptab == 0) return
@@ -1264,8 +1264,8 @@ contains
         end do
     end subroutine build_ptabs
 
-    ! Code that calls override pid with the arguments set for base (the
-    ! same interface): the arguments are moved in, and the results out.
+    !> Code that calls override pid with the arguments set for base (the
+    !> same interface): the arguments are moved in, and the results out.
     module integer function stub(base, pid) result(entry)
         integer, value :: base, pid
         integer :: i, pc, m
@@ -1327,8 +1327,8 @@ contains
         stubs(:, nstubs) = [base, pid, entry]
     end function stub
 
-    ! An absent OPTIONAL argument: its presence flag is false and the dummy
-    ! is undefined (a scalar) or unallocated (an array).
+    !> An absent OPTIONAL argument: its presence flag is false and the dummy
+    !> is undefined (a scalar) or unallocated (an array).
     module subroutine pass_absent(pid, i)
         integer, value :: pid, i
         integer :: pc
@@ -1351,9 +1351,9 @@ contains
         pc = emit(OP_MOVL, procs(pid)%xpres(i), t%slot, 0, 0, 0, at_line, at_col)
     end subroutine pass_present
 
-    ! Actual k, in an element loop, is an OPTIONAL dummy array of the current
-    ! procedure given to scalar OPTIONAL INTENT(IN) dummy i of elemental pid:
-    ! each element is passed, or the absence of the array.
+    !> Actual k, in an element loop, is an OPTIONAL dummy array of the current
+    !> procedure given to scalar OPTIONAL INTENT(IN) dummy i of elemental pid:
+    !> each element is passed, or the absence of the array.
     module logical function optional_element(k, pid, i) result(yes)
         integer, value :: k, pid, i
         integer :: id
@@ -1366,8 +1366,8 @@ contains
         yes = syms(id)%pres /= 0 .and. syms(id)%rank > 0
     end function optional_element
 
-    ! Actual k is an OPTIONAL dummy of the current procedure, passed on to
-    ! OPTIONAL INTENT(IN) dummy i of pid, so its absence is passed on too.
+    !> Actual k is an OPTIONAL dummy of the current procedure, passed on to
+    !> OPTIONAL INTENT(IN) dummy i of pid, so its absence is passed on too.
     module logical function passes_optional(k, pid, i) result(yes)
         integer, value :: k, pid, i
         integer :: id
@@ -1430,8 +1430,8 @@ contains
         edges(:, nedges) = [from, to, at_line, at_col]
     end subroutine add_edge
 
-    ! Drop code after instruction saved (code compiled only for its type or
-    ! value), forgetting calls in it that wait for an entry address.
+    !> Drop code after instruction saved (code compiled only for its type or
+    !> value), forgetting calls in it that wait for an entry address.
     module subroutine truncate_code(saved)
         integer, value :: saved
         integer :: pid, i, n
@@ -1448,7 +1448,7 @@ contains
         end do
     end subroutine truncate_code
 
-    ! Functions are not recursive: report a call that leads back to its caller.
+    !> Functions are not recursive: report a call that leads back to its caller.
     module subroutine check_recursion()
         integer :: e, p
         logical, allocatable :: seen(:)

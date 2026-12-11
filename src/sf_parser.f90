@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
-! Recursive-descent parser producing the sf_ast tree.
-! Note: helpers that create nodes may reallocate the node array, so results are
-! always stored in a local before being written into another node.
+!> Recursive-descent parser producing the sf_ast tree.
+!> Note: helpers that create nodes may reallocate the node array, so results are
+!> always stored in a local before being written into another node.
 module sf_parser
     use sf_base, only: die, EXIT_SOURCE_ERROR, i8
     use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
@@ -14,13 +14,13 @@ module sf_parser
 
     type(token_list_t) :: tl
     integer :: p
-    ! (-std: in the values of a DATA statement, where BOZ constants are F77.)
+    !> (-std: in the values of a DATA statement, where BOZ constants are F77.)
     logical :: in_data_values = .false.
-    ! Depth of (/ ... /) constructors, where "/)" ends the constructor rather
-    ! than continuing a division.
+    !> Depth of (/ ... /) constructors, where "/)" ends the constructor rather
+    !> than continuing a division.
     integer :: slash_depth = 0
 
-    ! Statement heads that end a block.
+    !> Statement heads that end a block.
     integer, parameter :: S_NONE = 0, S_END_PROGRAM = 1, S_END_DO = 2, S_END_IF = 3, &
                           S_ELSE = 4, S_ELSE_IF = 5, S_END = 6, S_END_FUNCTION = 7, &
                           S_END_MODULE = 8, S_CONTAINS = 9, S_END_SUBROUTINE = 10, S_CASE = 11, &
@@ -29,21 +29,21 @@ module sf_parser
                           S_END_FORALL = 20, S_END_PROCEDURE = 21, S_END_SUBMODULE = 22, S_RANK = 23, &
                           S_END_CRITICAL = 24
 
-    ! Inside the CONTAINS part of a program or procedure.
+    !> Inside the CONTAINS part of a program or procedure.
     integer :: internal_depth = 0
-    ! (The BLOCK DATA units seen, for the names of their subroutines.)
+    !> (The BLOCK DATA units seen, for the names of their subroutines.)
     integer :: nblock_data = 0
-    ! Inside SELECT RANK, where RANK (n) and RANK DEFAULT begin blocks.
+    !> Inside SELECT RANK, where RANK (n) and RANK DEFAULT begin blocks.
     integer :: rank_depth = 0
 
-    ! The label of an END IF or END SELECT just parsed, for a CONTINUE after
-    ! the construct; the label that ended a labeled DO, for loops sharing it.
+    !> The label of an END IF or END SELECT just parsed, for a CONTINUE after
+    !> the construct; the label that ended a labeled DO, for loops sharing it.
     integer :: block_end_label = 0, shared_end = 0
 
-    ! FORMAT statements, and the I/O statements that refer to them by label,
-    ! of the program units being parsed (a procedure's internal procedures
-    ! are above it). When a unit ends, each reference becomes an N_STR node
-    ! holding the format, so later stages see a format given as a string.
+    !> FORMAT statements, and the I/O statements that refer to them by label,
+    !> of the program units being parsed (a procedure's internal procedures
+    !> are above it). When a unit ends, each reference becomes an N_STR node
+    !> holding the format, so later stages see a format given as a string.
     type :: format_t
         integer :: label = 0, node = 0, line = 0, col = 0
         character(:), allocatable :: text
@@ -99,10 +99,10 @@ contains
         call resolve_typeofs(root, [integer ::])
     end function parse_source
 
-    ! TYPEOF(x) and CLASSOF(x) declarations (F2023) whose x is declared in
-    ! the same unit or BLOCK, or a host (chain, innermost last): x's type
-    ! spec, with its kind and length expressions, which name what is visible
-    ! there too. Others are left for the compiler, which uses x's symbol.
+    !> TYPEOF(x) and CLASSOF(x) declarations (F2023) whose x is declared in
+    !> the same unit or BLOCK, or a host (chain, innermost last): x's type
+    !> spec, with its kind and length expressions, which name what is visible
+    !> there too. Others are left for the compiler, which uses x's symbol.
     recursive subroutine resolve_typeofs(u, chain)
         integer, value :: u
         integer, intent(in) :: chain(:)
@@ -148,9 +148,9 @@ contains
         end subroutine find_blocks
     end subroutine resolve_typeofs
 
-    ! A RANK(n) clause's shape sh (N_SHAPE, ival = 2, a = n): with n an
-    ! INTEGER literal, n dimensions ":" (ival 0, or ival 3 for RANK(0), a
-    ! scalar); otherwise left for resolve_typeofs (chain: where to find n).
+    !> A RANK(n) clause's shape sh (N_SHAPE, ival = 2, a = n): with n an
+    !> INTEGER literal, n dimensions ":" (ival 0, or ival 3 for RANK(0), a
+    !> scalar); otherwise left for resolve_typeofs (chain: where to find n).
     subroutine rank_shape(sh, chain)
         integer, value :: sh
         integer, intent(in), optional :: chain(:)
@@ -194,7 +194,7 @@ contains
         end do
     end subroutine rank_shape
 
-    ! The value of INTEGER literal text, such as 3 or 3_8.
+    !> The value of INTEGER literal text, such as 3 or 3_8.
     integer(i8) function lit_int(text) result(v)
         character(*), intent(in) :: text
         integer :: k, ios
@@ -205,8 +205,8 @@ contains
     end function lit_int
 
     ! ------------------------------------------------------------ coarrays
-    ! [lo:hi, ..., lo:*] after a coarray's name: an N_SHAPE of N_RANGE (ival
-    ! 1 on one ending in "*"; a deferred coshape [:] has empty ranges).
+    !> [lo:hi, ..., lo:*] after a coarray's name: an N_SHAPE of N_RANGE (ival
+    !> 1 on one ending in "*"; a deferred coshape [:] has empty ranges).
     integer function parse_coshape() result(sh)
         integer :: spec, lo, l, c
         sh = new_node(N_SHAPE, cur_line(), cur_col())
@@ -241,7 +241,7 @@ contains
         call expect_op(']')
     end function parse_coshape
 
-    ! An image selector after designator d: d[i, j, STAT=s].
+    !> An image selector after designator d: d[i, j, STAT=s].
     integer function parse_image_selector(d) result(e)
         integer, value :: d
         integer :: x, kw
@@ -275,8 +275,8 @@ contains
         call expect_op(']')
     end function parse_image_selector
 
-    ! [name:] CRITICAL [(STAT=, ERRMSG=)] ... END CRITICAL [name]: an N_BLOCK
-    ! with ival = 2.
+    !> [name:] CRITICAL [(STAT=, ERRMSG=)] ... END CRITICAL [name]: an N_BLOCK
+    !> with ival = 2.
     recursive integer function parse_critical(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, stop_at
@@ -300,7 +300,7 @@ contains
         call end_construct('CRITICAL', cname)
     end function parse_critical
 
-    ! SYNC ALL [(...)], SYNC IMAGES (set [, ...]), SYNC MEMORY [(...)].
+    !> SYNC ALL [(...)], SYNC IMAGES (set [, ...]), SYNC MEMORY [(...)].
     integer function parse_sync() result(s)
         character(:), allocatable :: what
         integer :: k
@@ -351,7 +351,7 @@ contains
         call expect_eos()
     end function parse_sync
 
-    ! LOCK (lock-variable [, ACQUIRED_LOCK=, STAT=, ERRMSG=]) and UNLOCK.
+    !> LOCK (lock-variable [, ACQUIRED_LOCK=, STAT=, ERRMSG=]) and UNLOCK.
     integer function parse_lock() result(s)
         integer :: list
         s = new_node(N_LOCK, cur_line(), cur_col())
@@ -367,8 +367,8 @@ contains
         call expect_eos()
     end function parse_lock
 
-    ! EVENT POST (event-variable [, STAT=, ERRMSG=]) and EVENT WAIT (...,
-    ! UNTIL_COUNT=).
+    !> EVENT POST (event-variable [, STAT=, ERRMSG=]) and EVENT WAIT (...,
+    !> UNTIL_COUNT=).
     integer function parse_event() result(s)
         integer :: list
         s = new_node(N_EVENT, cur_line(), cur_col())
@@ -391,7 +391,7 @@ contains
         call expect_eos()
     end function parse_event
 
-    ! NAMELIST /group/ a, b [[,] /group2/ c, ...]
+    !> NAMELIST /group/ a, b [[,] /group2/ c, ...]
     integer function parse_namelist() result(s)
         integer :: g, n
         s = new_node(N_NAMELIST, cur_line(), cur_col())
@@ -418,7 +418,7 @@ contains
         call expect_eos()
     end function parse_namelist
 
-    ! A mode specifier (DECIMAL=, SIGN=, ...) of READ or WRITE s, at name =.
+    !> A mode specifier (DECIMAL=, SIGN=, ...) of READ or WRITE s, at name =.
     subroutine add_mode(s)
         integer, value :: s
         integer :: kw, v
@@ -475,8 +475,8 @@ contains
         end do
     end subroutine resolve_typeof
 
-    ! Whether the statement here starts a function or subroutine: prefixes
-    ! (types, PURE, RECURSIVE, ...) then FUNCTION or SUBROUTINE and a name.
+    !> Whether the statement here starts a function or subroutine: prefixes
+    !> (types, PURE, RECURSIVE, ...) then FUNCTION or SUBROUTINE and a name.
     logical function starts_procedure()
         integer :: j
         starts_procedure = .false.
@@ -499,7 +499,7 @@ contains
         end do
     end function starts_procedure
 
-    ! MODULE name, specification statements, [CONTAINS functions], END MODULE.
+    !> MODULE name, specification statements, [CONTAINS functions], END MODULE.
     integer function parse_module() result(m)
         integer :: stop_at, f
         character(:), allocatable :: mname
@@ -542,9 +542,9 @@ contains
         call expect_eos()
     end function parse_module
 
-    ! SUBMODULE (ancestor[:parent]) name, specification statements,
-    ! [CONTAINS procedures], END SUBMODULE: an N_MODULE with op = 1 (see
-    ! sf_ast), merged into its module by merge_submodules.
+    !> SUBMODULE (ancestor[:parent]) name, specification statements,
+    !> [CONTAINS procedures], END SUBMODULE: an N_MODULE with op = 1 (see
+    !> sf_ast), merged into its module by merge_submodules.
     integer function parse_submodule() result(m)
         integer :: stop_at, f, a, b
         character(:), allocatable :: mname
@@ -599,9 +599,9 @@ contains
         call expect_eos()
     end function parse_submodule
 
-    ! MODULE PROCEDURE name, body, END [PROCEDURE [name]]: a separate module
-    ! procedure whose interface (dummies, result, their declarations) is that
-    ! of its interface body (FN_MODPROC; merge_submodules completes it).
+    !> MODULE PROCEDURE name, body, END [PROCEDURE [name]]: a separate module
+    !> procedure whose interface (dummies, result, their declarations) is that
+    !> of its interface body (FN_MODPROC; merge_submodules completes it).
     recursive integer function parse_separate_procedure() result(f)
         integer :: stop_at, args, d0, r0, line, col
         character(:), allocatable :: fname
@@ -646,20 +646,20 @@ contains
     end function parse_separate_procedure
 
     ! ------------------------------------------------------------ submodules
-    ! Each submodule merged into its ancestor module (parents before their
-    ! children), and the separate module procedures (of submodules or of a
-    ! module itself) completed from their interface bodies, so that later
-    ! stages see ordinary modules and module procedures:
-    ! - MODULE PROCEDURE f gets the header (dummies, result, prefix) and the
-    !   declarations of its interface body, copied; a MODULE FUNCTION or
-    !   MODULE SUBROUTINE definition keeps its own. The interface body goes
-    !   (in a named generic interface, its name stays).
-    ! - A submodule's procedures join the module's, with the submodule's USE
-    !   statements at their start (a submodule may use a module that uses
-    !   its ancestor: procedure bodies are compiled after every module's
-    !   specification part). Its declarations join the module's, PRIVATE (and
-    !   its USE statements, if it has declarations); its other procedures
-    !   are PRIVATE too.
+    !> Each submodule merged into its ancestor module (parents before their
+    !> children), and the separate module procedures (of submodules or of a
+    !> module itself) completed from their interface bodies, so that later
+    !> stages see ordinary modules and module procedures:
+    !> - MODULE PROCEDURE f gets the header (dummies, result, prefix) and the
+    !>   declarations of its interface body, copied; a MODULE FUNCTION or
+    !>   MODULE SUBROUTINE definition keeps its own. The interface body goes
+    !>   (in a named generic interface, its name stays).
+    !> - A submodule's procedures join the module's, with the submodule's USE
+    !>   statements at their start (a submodule may use a module that uses
+    !>   its ancestor: procedure bodies are compiled after every module's
+    !>   specification part). Its declarations join the module's, PRIVATE (and
+    !>   its USE statements, if it has declarations); its other procedures
+    !>   are PRIVATE too.
     subroutine merge_submodules(root)
         integer, value :: root
         integer :: i, u, m, nsub, progress
@@ -741,7 +741,7 @@ contains
         end function parent_done
     end subroutine merge_submodules
 
-    ! Submodule s into module m.
+    !> Submodule s into module m.
     subroutine merge_one(s, m)
         integer, value :: s, m
         integer :: j, k, x, uses, acc, list
@@ -813,8 +813,8 @@ contains
         end subroutine add_name
     end subroutine merge_one
 
-    ! Statement x into the specification part of module m: a USE statement
-    ! after its USE statements, anything else before its first procedure.
+    !> Statement x into the specification part of module m: a USE statement
+    !> after its USE statements, anything else before its first procedure.
     subroutine insert_spec(m, x, is_use)
         integer, value :: m, x
         logical, intent(in) :: is_use
@@ -840,7 +840,7 @@ contains
         nodes(m)%nk = size(k)
     end subroutine insert_spec
 
-    ! Copies of the USE statements uses at the start of procedure f.
+    !> Copies of the USE statements uses at the start of procedure f.
     subroutine prepend_uses(f, uses)
         integer, value :: f, uses
         integer :: j, c
@@ -858,9 +858,9 @@ contains
         nodes(f)%nk = size(k)
     end subroutine prepend_uses
 
-    ! The separate module procedures among the procedures of module m (from
-    ! submodule s, or of m itself when s = m): each completed from its
-    ! interface body in m, which goes.
+    !> The separate module procedures among the procedures of module m (from
+    !> submodule s, or of m itself when s = m): each completed from its
+    !> interface body in m, which goes.
     subroutine complete_separate(m, s)
         integer, value :: m, s
         integer :: j, f, ib, blk
@@ -886,8 +886,8 @@ contains
         end do
     end subroutine complete_separate
 
-    ! The interface body named name (with the MODULE prefix) in module m:
-    ! its interface block and node, or 0.
+    !> The interface body named name (with the MODULE prefix) in module m:
+    !> its interface block and node, or 0.
     subroutine find_body(m, name, blk, ib)
         integer, value :: m
         character(*), intent(in) :: name
@@ -909,8 +909,8 @@ contains
         end do
     end subroutine find_body
 
-    ! MODULE PROCEDURE f: the header and declarations of interface body ib
-    ! (copied), then f's own statements.
+    !> MODULE PROCEDURE f: the header and declarations of interface body ib
+    !> (copied), then f's own statements.
     subroutine take_interface(f, ib)
         integer, value :: f, ib
         integer :: j, n, c, nu
@@ -959,9 +959,9 @@ contains
         nodes(f)%nk = nu
     end subroutine take_interface
 
-    ! Interface body ib leaves its block blk (in a named generic interface,
-    ! its name stays as a specific procedure; an unnamed block left empty
-    ! goes from module m).
+    !> Interface body ib leaves its block blk (in a named generic interface,
+    !> its name stays as a specific procedure; an unnamed block left empty
+    !> goes from module m).
     subroutine remove_body(blk, ib, m)
         integer, value :: blk, ib, m
         integer :: j, n, v
@@ -996,7 +996,7 @@ contains
         nodes(m)%nk = n
     end subroutine remove_body
 
-    ! A deep copy of the tree at n (0 for none).
+    !> A deep copy of the tree at n (0 for none).
     recursive integer function clone(n) result(c)
         integer, value :: n
         integer :: j, x
@@ -1023,7 +1023,7 @@ contains
         end do
     end function clone
 
-    ! [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
+    !> [PURE | ELEMENTAL] [type] FUNCTION name (dummies) [RESULT (r)], body, END [FUNCTION [name]].
     recursive integer function parse_function() result(f)
         integer :: flags, base, kexpr, args, d, r, stop_at, line, col, ka, la, lf, d0, r0
         character(:), allocatable :: fname, what
@@ -1273,7 +1273,7 @@ contains
         p = p + 1
     end function expect_name
 
-    ! -std: the standard of statement kw (the word after it at 1).
+    !> `-std`: the standard of statement kw (the word after it at 1).
     subroutine std_statement(kw)
         character(*), intent(in) :: kw
         integer :: l, c
@@ -1315,7 +1315,7 @@ contains
         end select
     end subroutine std_statement
 
-    ! -std: the standard of I/O specifier name.
+    !> `-std`: the standard of I/O specifier name.
     subroutine std_io_spec(name)
         character(*), intent(in) :: name
         integer :: l, c
@@ -1332,9 +1332,9 @@ contains
         end select
     end subroutine std_io_spec
 
-    ! IMPLICIT type (letters) [, type (letters)] ..., after "implicit":
-    ! INTEGER, REAL, DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL, with
-    ! a kind ((k), (kind=k) or *n), and CHARACTER.
+    !> IMPLICIT type (letters) [, type (letters)] ..., after "implicit":
+    !> INTEGER, REAL, DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL, with
+    !> a kind ((k), (kind=k) or *n), and CHARACTER.
     integer function parse_implicit(line, col) result(s)
         integer, value :: line, col
         integer :: base, kexpr, j, depth, la, lf, r
@@ -1420,7 +1420,7 @@ contains
         call expect_eos()
     end function parse_implicit
 
-    ! The kind of a type written TYPE*n (at "*"): an N_INT node.
+    !> The kind of a type written TYPE*n (at "*"): an N_INT node.
     integer function star_kind(base) result(k)
         integer, value :: base
         integer :: n
@@ -1439,8 +1439,8 @@ contains
         p = p + 1
     end function star_kind
 
-    ! BIND(C) or BIND(C, NAME=expr), at "bind". (The name matters only to C
-    ! code, which a program run by sfort does not have.)
+    !> BIND(C) or BIND(C, NAME=expr), at "bind". (The name matters only to C
+    !> code, which a program run by sfort does not have.)
     subroutine parse_bind_spec()
         integer :: e
         p = p + 1
@@ -1520,8 +1520,8 @@ contains
         call resolve_formats(d0, r0)
     end function parse_program
 
-    ! After CONTAINS in a program or procedure: its internal procedures, up to
-    ! the END of the host, as an N_CONTAINS kid of the host.
+    !> After CONTAINS in a program or procedure: its internal procedures, up to
+    !> the END of the host, as an N_CONTAINS kid of the host.
     recursive subroutine parse_internals(host)
         integer, value :: host
         integer :: c, f, b, lbl
@@ -1549,10 +1549,10 @@ contains
         call add_kid(host, c)
     end subroutine parse_internals
 
-    ! BLOCK DATA [name], specification statements, END [BLOCK DATA [name]]:
-    ! an external subroutine that is never called (named "block data" and
-    ! a number), whose DATA statements give COMMON objects their initial
-    ! values.
+    !> BLOCK DATA [name], specification statements, END [BLOCK DATA [name]]:
+    !> an external subroutine that is never called (named "block data" and
+    !> a number), whose DATA statements give COMMON objects their initial
+    !> values.
     integer function parse_block_data() result(f)
         integer :: line, col, args, stop_at, q
         character(:), allocatable :: bname
@@ -1700,9 +1700,9 @@ contains
         end select
     end function block_end
 
-    ! A block ended with a statement that closes something other than the
-    ! construct being parsed. Report a stray END/ELSE as such; otherwise report
-    ! the construct (at line, col) that is missing its END.
+    !> A block ended with a statement that closes something other than the
+    !> construct being parsed. Report a stray END/ELSE as such; otherwise report
+    !> the construct (at line, col) that is missing its END.
     subroutine stray_end(stop_at, construct, line, col)
         integer, value :: stop_at
         character(*), intent(in), optional :: construct
@@ -1737,7 +1737,7 @@ contains
         call error_here('unexpected END')
     end subroutine stray_end
 
-    ! Parse statements into parent until a block-ending statement; report which.
+    !> Parse statements into parent until a block-ending statement; report which.
     recursive subroutine parse_block(parent, stop_at)
         integer, value :: parent
         integer, intent(out) :: stop_at
@@ -1769,7 +1769,7 @@ contains
         end do
     end subroutine parse_block
 
-    ! A statement label at the start of a statement, or 0.
+    !> A statement label at the start of a statement, or 0.
     integer function read_label() result(lbl)
         integer :: ios
         lbl = 0
@@ -1781,8 +1781,8 @@ contains
         p = p + 1
     end function read_label
 
-    ! Add statement s (0 for a CONTINUE) with label lbl to parent; after an IF
-    ! or SELECT CASE construct whose END had a label, add a labeled CONTINUE.
+    !> Add statement s (0 for a CONTINUE) with label lbl to parent; after an IF
+    !> or SELECT CASE construct whose END had a label, add a labeled CONTINUE.
     subroutine add_stmt(parent, s, lbl)
         integer, value :: parent, s, lbl
         integer :: t, c
@@ -1799,8 +1799,8 @@ contains
         block_end_label = 0
     end subroutine add_stmt
 
-    ! The body of DO n ..., up to and including the statement labeled n (or
-    ! "n END DO"); loops may share that statement.
+    !> The body of DO n ..., up to and including the statement labeled n (or
+    !> "n END DO"); loops may share that statement.
     recursive subroutine parse_labeled_body(s, target, line, col)
         integer, value :: s, target, line, col
         integer :: lbl, st, b
@@ -1839,9 +1839,9 @@ contains
         end do
     end subroutine parse_labeled_body
 
-    ! FORMAT (...) with label lbl, the current token being FORMAT. Its text is
-    ! rebuilt from the tokens: blanks outside strings do not matter in a
-    ! format, and the tokens keep the characters of names and numbers.
+    !> FORMAT (...) with label lbl, the current token being FORMAT. Its text is
+    !> rebuilt from the tokens: blanks outside strings do not matter in a
+    !> format, and the tokens keep the characters of names and numbers.
     subroutine parse_format_stmt(lbl)
         integer, value :: lbl
         character(:), allocatable :: text, next_name
@@ -1911,8 +1911,8 @@ contains
         end if
     end subroutine add_format
 
-    ! At the end of a program unit whose FORMAT statements and references
-    ! start after d0 and r0: give each reference its format.
+    !> At the end of a program unit whose FORMAT statements and references
+    !> start after d0 and r0: give each reference its format.
     subroutine resolve_formats(d0, r0)
         integer, value :: d0, r0
         integer :: i, j, k
@@ -2251,7 +2251,7 @@ contains
         end do
     end function upper_kw
 
-    ! A name, or a generic spec OPERATOR(op) or ASSIGNMENT(=), as one name.
+    !> A name, or a generic spec OPERATOR(op) or ASSIGNMENT(=), as one name.
     function generic_name() result(nm)
         character(:), allocatable :: nm
         if ((is_word(0, 'operator') .or. is_word(0, 'assignment')) .and. is_op(1, '(')) then
@@ -2280,7 +2280,7 @@ contains
         end do
     end subroutine parse_name_list
 
-    ! USE [, INTRINSIC] [::] name [, ONLY: list | , rename-list]
+    !> USE [, INTRINSIC] [::] name [, ONLY: list | , rename-list]
     integer function parse_use() result(s)
         integer :: item, remote
         s = new_node(N_USE, cur_line(), cur_col())
@@ -2352,8 +2352,8 @@ contains
         call expect_eos()
     end function parse_call
 
-    ! Offset from p of the token after the parenthesized list that starts at
-    ! offset k.
+    !> Offset from p of the token after the parenthesized list that starts at
+    !> offset k.
     integer function after_brackets(k) result(j)
         integer, value :: k
         integer :: level
@@ -2392,8 +2392,8 @@ contains
         end do
     end function after_parens
 
-    ! Arguments or subscripts after "(", through the closing ")". Each is an
-    ! expression, a keyword argument (N_KWARG) or a subscript triplet (N_RANGE).
+    !> Arguments or subscripts after "(", through the closing ")". Each is an
+    !> expression, a keyword argument (N_KWARG) or a subscript triplet (N_RANGE).
     recursive subroutine parse_args(parent)
         integer, value :: parent
         integer :: arg, val
@@ -2418,7 +2418,7 @@ contains
         call expect_op(')')
     end subroutine parse_args
 
-    ! An expression, or a triplet [lo] : [hi] [: stride].
+    !> An expression, or a triplet [lo] : [hi] [: stride].
     recursive integer function parse_subscript() result(e)
         integer :: lo, hi, st, l, c
         l = cur_line(); c = cur_col()
@@ -2458,8 +2458,8 @@ contains
         nodes(e)%c = st
     end function parse_subscript
 
-    ! Array bounds in a declaration: (spec, ...) where spec is hi, lo:hi, ":",
-    ! "*" or lo:*.
+    !> Array bounds in a declaration: (spec, ...) where spec is hi, lo:hi, ":",
+    !> "*" or lo:*.
     integer function parse_shape() result(sh)
         integer :: spec, lo, hi, l, c
         sh = new_node(N_SHAPE, cur_line(), cur_col())
@@ -2545,7 +2545,7 @@ contains
         nodes(s)%b = value
     end function parse_assignment
 
-    ! [name:] BLOCK, specification part, executable statements, END BLOCK [name].
+    !> [name:] BLOCK, specification part, executable statements, END BLOCK [name].
     recursive integer function parse_block_construct(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, stop_at
@@ -2564,7 +2564,7 @@ contains
         call normalize_spec(s, 0)
     end function parse_block_construct
 
-    ! [name:] ASSOCIATE (a => selector, ...), statements, END ASSOCIATE [name].
+    !> [name:] ASSOCIATE (a => selector, ...), statements, END ASSOCIATE [name].
     recursive integer function parse_associate(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, stop_at, list, k, e
@@ -2596,7 +2596,7 @@ contains
         call end_construct('ASSOCIATE', cname)
     end function parse_associate
 
-    ! END word [name] (or ENDword [name]) closing a construct named cname.
+    !> END word [name] (or ENDword [name]) closing a construct named cname.
     subroutine end_construct(word, cname)
         character(*), intent(in) :: word, cname
         if (tk(0) == T_NAME .and. tx(0) == 'end') then
@@ -2613,7 +2613,7 @@ contains
         call expect_eos()
     end subroutine end_construct
 
-    ! GO TO label, or GO TO (l1, l2, ...) [,] expr.
+    !> GO TO label, or GO TO (l1, l2, ...) [,] expr.
     integer function parse_goto() result(s)
         integer :: e, l
         s = new_node(N_GOTO, cur_line(), cur_col())
@@ -2644,7 +2644,7 @@ contains
         call expect_eos()
     end function parse_goto
 
-    ! END=, ERR= or EOR= label of a READ or WRITE statement s.
+    !> END=, ERR= or EOR= label of a READ or WRITE statement s.
     subroutine add_branch(s)
         integer, value :: s
         integer :: k, b
@@ -2663,7 +2663,7 @@ contains
         call add_kid(nodes(s)%branches, k)
     end subroutine add_branch
 
-    ! A label in a GO TO, arithmetic IF or END=, ERR=, EOR= specifier.
+    !> A label in a GO TO, arithmetic IF or END=, ERR=, EOR= specifier.
     integer function label_value() result(lbl)
         integer :: ios
         if (tk(0) /= T_INT) call error_here('expected a statement label'//found())
@@ -2672,8 +2672,8 @@ contains
         p = p + 1
     end function label_value
 
-    ! INTERFACE, interface bodies (functions and subroutines with only their
-    ! specification part), END INTERFACE. Generic interfaces are not supported.
+    !> INTERFACE, interface bodies (functions and subroutines with only their
+    !> specification part), END INTERFACE. Generic interfaces are not supported.
     recursive integer function parse_interface() result(s)
         integer :: f
         s = new_node(N_INTERFACE, cur_line(), cur_col())
@@ -2710,9 +2710,9 @@ contains
         call expect_eos()
     end function parse_interface
 
-    ! ENUM, BIND(C) ... END ENUM (F2003): its enumerators are named INTEGER
-    ! constants of kind C_INT (4), as one declaration. An enumerator without a
-    ! value is the previous one plus 1, or 0 when it is the first.
+    !> ENUM, BIND(C) ... END ENUM (F2003): its enumerators are named INTEGER
+    !> constants of kind C_INT (4), as one declaration. An enumerator without a
+    !> value is the previous one plus 1, or 0 when it is the first.
     integer function parse_enum() result(s)
         integer :: e, init, prev, one, line, col
         logical :: has_colons
@@ -2781,8 +2781,8 @@ contains
         call expect_eos()
     end function parse_enum
 
-    ! COMMON [/name/] objects [[,] /name/ objects] ...: N_COMMON, a kid
-    ! (N_ARGLIST, name = the block's name, '' for blank common) for each block.
+    !> COMMON [/name/] objects [[,] /name/ objects] ...: N_COMMON, a kid
+    !> (N_ARGLIST, name = the block's name, '' for blank common) for each block.
     integer function parse_common() result(s)
         integer :: g, e
         s = new_node(N_COMMON, cur_line(), cur_col())
@@ -2820,8 +2820,8 @@ contains
         call expect_eos()
     end function parse_common
 
-    ! EQUIVALENCE (a, b [, ...]) [, (...)] ...: N_EQUIV, a kid (N_ARGLIST) for
-    ! each group of objects.
+    !> EQUIVALENCE (a, b [, ...]) [, (...)] ...: N_EQUIV, a kid (N_ARGLIST) for
+    !> each group of objects.
     integer function parse_equivalence() result(s)
         integer :: g, e
         s = new_node(N_EQUIV, cur_line(), cur_col())
@@ -2844,8 +2844,8 @@ contains
         call expect_eos()
     end function parse_equivalence
 
-    ! DATA objects /values/ [[,] objects /values/] ... A value is [r*]c with c
-    ! an optionally signed constant (a literal, a named constant or (re, im)).
+    !> DATA objects /values/ [[,] objects /values/] ... A value is [r*]c with c
+    !> an optionally signed constant (a literal, a named constant or (re, im)).
     integer function parse_data() result(s)
         integer :: set, objs, vals, e, v, r
         s = new_node(N_DATA, cur_line(), cur_col())
@@ -2901,8 +2901,8 @@ contains
         end function data_constant
     end function parse_data
 
-    ! DIMENSION, ALLOCATABLE, PARAMETER, SAVE, INTRINSIC, TARGET, OPTIONAL or
-    ! INTENT statement.
+    !> DIMENSION, ALLOCATABLE, PARAMETER, SAVE, INTRINSIC, TARGET, OPTIONAL or
+    !> INTENT statement.
     integer function parse_attr_stmt(kw) result(s)
         character(*), intent(in) :: kw
         integer :: e, v, sh, nblocks
@@ -2979,12 +2979,12 @@ contains
         if (nblocks > 0 .and. nkids(s) == 0) s = new_node(N_COMMON, nodes(s)%line, nodes(s)%col)
     end function parse_attr_stmt
 
-    ! Merge the attribute statements of the specification part of unit into
-    ! its type declarations: each declaration is split into one per entity,
-    ! attribute statements set the entity's attributes and move its
-    ! declaration to the statement (so that a PARAMETER value or a DIMENSION
-    ! may use constants defined before it). A name with no type
-    ! declaration gets a BASE_IMPLICIT one. nd dummies (from args) keep SAVE off.
+    !> Merge the attribute statements of the specification part of unit into
+    !> its type declarations: each declaration is split into one per entity,
+    !> attribute statements set the entity's attributes and move its
+    !> declaration to the statement (so that a PARAMETER value or a DIMENSION
+    !> may use constants defined before it). A name with no type
+    !> declaration gets a BASE_IMPLICIT one. nd dummies (from args) keep SAVE off.
     subroutine normalize_spec(unit, args)
         integer, value :: unit, args
         integer, allocatable :: list(:), out(:)
@@ -3147,7 +3147,7 @@ contains
         nodes(unit)%kids = out(1:no)
         nodes(unit)%nk = no
     contains
-        ! A variable given a value by DATA is SAVEd, as by an initializer.
+        !> A variable given a value by DATA is SAVEd, as by an initializer.
         subroutine data_saves()
             integer :: q, t, w, x
             ! DATA may also appear among the executable statements.
@@ -3186,7 +3186,7 @@ contains
             end do
         end subroutine save_object
 
-        ! Whether name is an object of a DATA statement of the unit.
+        !> Whether name is an object of a DATA statement of the unit.
         logical function data_object(name) result(yes)
             character(*), intent(in) :: name
             integer :: q, w, x
@@ -3231,7 +3231,7 @@ contains
             end do
         end function any_attr
 
-        ! Whether a declaration has CHARACTER entities of lengths of their own.
+        !> Whether a declaration has CHARACTER entities of lengths of their own.
         logical function own_lengths()
             integer :: q, w
             own_lengths = .false.
@@ -3243,7 +3243,7 @@ contains
             end do
         end function own_lengths
 
-        ! The shapes in COMMON statement s, COMMON /b/ x(n), as by DIMENSION.
+        !> The shapes in COMMON statement s, COMMON /b/ x(n), as by DIMENSION.
         subroutine common_shapes(s)
             integer, value :: s
             integer :: g, q, x, k, d, m
@@ -3302,7 +3302,7 @@ contains
             end do
         end subroutine remove
 
-        ! The single-entity declaration of name, among those seen or to come.
+        !> The single-entity declaration of name, among those seen or to come.
         integer function find_decl(name) result(dd)
             character(*), intent(in) :: name
             integer :: q
@@ -3337,8 +3337,8 @@ contains
         end function is_arg
     end subroutine normalize_spec
 
-    ! Whether lengths a and b (nodes; 0 for "*") are the same: the same node,
-    ! or the same INTEGER literal.
+    !> Whether lengths a and b (nodes; 0 for "*") are the same: the same node,
+    !> or the same INTEGER literal.
     logical function same_length(a, b)
         integer, value :: a, b
         same_length = a == b
@@ -3636,9 +3636,9 @@ contains
         call expect_eos()
     end function parse_declaration
 
-    ! The type parameter values of TYPE(t(...)), after t: an N_ARGLIST of
-    ! expressions, N_KWARG for keywords, and N_RANGE for "*" (ival = 1) and
-    ! ":" (ival = 0).
+    !> The type parameter values of TYPE(t(...)), after t: an N_ARGLIST of
+    !> expressions, N_KWARG for keywords, and N_RANGE for "*" (ival = 1) and
+    !> ":" (ival = 0).
     integer function parse_type_params() result(list)
         integer :: v, k
         list = new_node(N_ARGLIST, cur_line(), cur_col())
@@ -3668,8 +3668,8 @@ contains
         call expect_op(')')
     end function parse_type_params
 
-    ! After CHARACTER: *n, *(len), (len), (LEN=len), (len, KIND=k),
-    ! (KIND=k, LEN=len); len may be * or :.
+    !> After CHARACTER: *n, *(len), (len), (LEN=len), (len, KIND=k),
+    !> (KIND=k, LEN=len); len may be * or :.
     subroutine parse_char_selector(kind_expr, len_expr, flags)
         integer, intent(out) :: kind_expr, len_expr, flags
         integer :: n
@@ -3722,10 +3722,10 @@ contains
         end subroutine length_value
     end subroutine parse_char_selector
 
-    ! [name:] SELECT CASE (expr), then CASE (values) [name] or CASE DEFAULT
-    ! [name] blocks, then END SELECT [name].
-    ! SELECT TYPE ([name =>] selector), then TYPE IS (t), CLASS IS (t) and
-    ! CLASS DEFAULT blocks, then END SELECT.
+    !> [name:] SELECT CASE (expr), then CASE (values) [name] or CASE DEFAULT
+    !> [name] blocks, then END SELECT [name].
+    !> SELECT TYPE ([name =>] selector), then TYPE IS (t), CLASS IS (t) and
+    !> CLASS DEFAULT blocks, then END SELECT.
     recursive integer function parse_select_type(cname, line, col) result(s)
         character(*), intent(in) :: cname
         integer, value :: line, col
@@ -3900,9 +3900,9 @@ contains
         end subroutine construct_name_check
     end function parse_select
 
-    ! SELECT RANK ([name =>] selector), then RANK (n), RANK (*) and RANK
-    ! DEFAULT blocks, then END SELECT [name]. On entry the current token is
-    ! RANK (after SELECT).
+    !> SELECT RANK ([name =>] selector), then RANK (n), RANK (*) and RANK
+    !> DEFAULT blocks, then END SELECT [name]. On entry the current token is
+    !> RANK (after SELECT).
     recursive integer function parse_select_rank(cname, line, col) result(s)
         character(*), intent(in) :: cname
         integer, value :: line, col
@@ -3972,8 +3972,8 @@ contains
         call expect_eos()
     end function parse_select_rank
 
-    ! WHERE (mask) assignment, or the construct WHERE (mask) ... [ELSEWHERE
-    ! (mask) ...] [ELSEWHERE ...] END WHERE.
+    !> WHERE (mask) assignment, or the construct WHERE (mask) ... [ELSEWHERE
+    !> (mask) ...] [ELSEWHERE ...] END WHERE.
     integer function parse_where() result(s)
         integer :: line, col, mask, arm, stop_at, st
         line = cur_line()
@@ -4118,8 +4118,8 @@ contains
             end select
         end do
     contains
-        ! The optional construct name after ELSE, ELSE IF ... THEN or END IF,
-        ! which must be the IF construct's; END IF of a named IF needs it.
+        !> The optional construct name after ELSE, ELSE IF ... THEN or END IF,
+        !> which must be the IF construct's; END IF of a named IF needs it.
         subroutine construct_name_after(what, required)
             character(*), intent(in) :: what
             logical, intent(in) :: required
@@ -4133,8 +4133,8 @@ contains
         end subroutine construct_name_after
     end function parse_if
 
-    ! FORALL (i = lo:hi[:stride], ... [, mask]) assignment, or the construct
-    ! of that header, statements and END FORALL [name].
+    !> FORALL (i = lo:hi[:stride], ... [, mask]) assignment, or the construct
+    !> of that header, statements and END FORALL [name].
     recursive integer function parse_forall(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, stop_at, st
@@ -4172,8 +4172,8 @@ contains
         call expect_eos()
     end function parse_forall
 
-    ! The header of FORALL or DO CONCURRENT: ([integer [(kind)] ::] i = lo:hi
-    ! [:stride], ... [, mask]), into a and b of s.
+    !> The header of FORALL or DO CONCURRENT: ([integer [(kind)] ::] i = lo:hi
+    !> [:stride], ... [, mask]), into a and b of s.
     subroutine parse_concurrent_header(s, what)
         integer, value :: s
         character(*), intent(in) :: what
@@ -4223,9 +4223,9 @@ contains
         call expect_op(')')
     end subroutine parse_concurrent_header
 
-    ! The locality specifiers after the header of DO CONCURRENT (F2018, and
-    ! REDUCE F2023): LOCAL (list), LOCAL_INIT (list), SHARED (list),
-    ! DEFAULT (NONE) and REDUCE (op : list), in any order.
+    !> The locality specifiers after the header of DO CONCURRENT (F2018, and
+    !> REDUCE F2023): LOCAL (list), LOCAL_INIT (list), SHARED (list),
+    !> DEFAULT (NONE) and REDUCE (op : list), in any order.
     integer function parse_locality() result(loc)
         integer :: which, op, item
         character(:), allocatable :: word
@@ -4372,8 +4372,8 @@ contains
         call parse_items(s)
     end function parse_print
 
-    ! The format of PRINT or WRITE: "*" for list-directed output, or a
-    ! character literal.
+    !> The format of PRINT or WRITE: "*" for list-directed output, or a
+    !> character literal.
     subroutine parse_format_spec(s)
         integer, value :: s
         integer :: f, line, col
@@ -4399,8 +4399,8 @@ contains
         end if
     end subroutine parse_format_spec
 
-    ! READ fmt [, items] or READ (control list) [items]. The control list is
-    ! a unit, then a format, by position or keyword, and IOSTAT=.
+    !> READ fmt [, items] or READ (control list) [items]. The control list is
+    !> a unit, then a format, by position or keyword, and IOSTAT=.
     integer function parse_read() result(s)
         integer :: line, col, npos, u, v
         logical :: have_fmt
@@ -4498,9 +4498,9 @@ contains
         end subroutine parse_unit
     end function parse_read
 
-    ! WRITE (control list) [items]: a unit (*, a unit number or a CHARACTER
-    ! variable for an internal WRITE) and a format, by position or keyword,
-    ! then IOSTAT= and ADVANCE=.
+    !> WRITE (control list) [items]: a unit (*, a unit number or a CHARACTER
+    !> variable for an internal WRITE) and a format, by position or keyword,
+    !> then IOSTAT= and ADVANCE=.
     integer function parse_write() result(s)
         integer :: line, col, u, npos, v
         logical :: have_unit, have_fmt
@@ -4588,9 +4588,9 @@ contains
         end subroutine parse_wunit
     end function parse_write
 
-    ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: a list of
-    ! specifiers in parentheses, the first of which may be the unit without
-    ! UNIT=; the last four also take a bare unit, as in "rewind 10".
+    !> OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: a list of
+    !> specifiers in parentheses, the first of which may be the unit without
+    !> UNIT=; the last four also take a bare unit, as in "rewind 10".
     integer function parse_io_control(kw) result(s)
         character(*), intent(in) :: kw
         integer :: line, col, e, k, npos
@@ -4670,9 +4670,9 @@ contains
     end function parse_stop
 
     ! ---------------------------------------------------------------- expressions
-    ! Precedence, lowest first: .eqv./.neqv., .or., .and., .not., relational,
-    ! //, binary + -, * /, **.  Unary +/- applies to a whole term at the start
-    ! of an expression and, as a GNU extension, after another operator.
+    !> Precedence, lowest first: .eqv./.neqv., .or., .and., .not., relational,
+    !> //, binary + -, * /, **.  Unary +/- applies to a whole term at the start
+    !> of an expression and, as a GNU extension, after another operator.
     recursive integer function parse_expr() result(e)
         integer :: rhs, l, c
         character(:), allocatable :: nm
@@ -4688,7 +4688,7 @@ contains
         end do
     end function parse_expr
 
-    ! A .name. operator that is not intrinsic.
+    !> A .name. operator that is not intrinsic.
     logical function is_defined_op(k)
         integer, value :: k
         character(:), allocatable :: t
@@ -5025,9 +5025,9 @@ contains
         end select
     end function parse_primary
 
-    ! Whether the parentheses starting here hold a substring range (a ":" at
-    ! their own level), as in a(i)(2:3), rather than the components of a
-    ! structure constructor, as in t(8, 2)(x, y).
+    !> Whether the parentheses starting here hold a substring range (a ":" at
+    !> their own level), as in a(i)(2:3), rather than the components of a
+    !> structure constructor, as in t(8, 2)(x, y).
     logical function substring_ahead() result(yes)
         integer :: j, depth
         yes = .false.
@@ -5048,8 +5048,8 @@ contains
         end do
     end function substring_ahead
 
-    ! The rest of a conditional expression, after "(" and its first condition
-    ! cond: "? e1 [: c2 ? e2] ... : e )".
+    !> The rest of a conditional expression, after "(" and its first condition
+    !> cond: "? e1 [: c2 ? e2] ... : e )".
     recursive integer function parse_conditional(cond, l, c) result(e)
         integer, value :: cond, l, c
         integer :: x
@@ -5068,8 +5068,8 @@ contains
         call expect_op(')')
     end function parse_conditional
 
-    ! Component selectors after a designator: %name or %name(subscripts),
-    ! any number of times; e becomes the last N_COMPONENT.
+    !> Component selectors after a designator: %name or %name(subscripts),
+    !> any number of times; e becomes the last N_COMPONENT.
     recursive subroutine parse_components(e)
         integer, intent(inout) :: e
         integer :: cpt, sub, r
@@ -5100,8 +5100,8 @@ contains
         end do
     end subroutine parse_components
 
-    ! ENUMERATION TYPE [[, access] ::] name, ENUMERATOR [::] names, ...,
-    ! END ENUMERATION TYPE [name] (F2023).
+    !> ENUMERATION TYPE [[, access] ::] name, ENUMERATOR [::] names, ...,
+    !> END ENUMERATION TYPE [name] (F2023).
     integer function parse_enum_type() result(s)
         integer :: e
         character(:), allocatable :: attr
@@ -5159,7 +5159,7 @@ contains
         call expect_eos()
     end function parse_enum_type
 
-    ! TYPE [, attributes] [::] name, component declarations, END TYPE [name].
+    !> TYPE [, attributes] [::] name, component declarations, END TYPE [name].
     integer function parse_type_def() result(s)
         integer :: line, col, d, stop_at, pn, j, dd
         character(:), allocatable :: tname, attr
@@ -5264,8 +5264,8 @@ contains
         call expect_eos()
     end function parse_type_def
 
-    ! The type-bound procedures after CONTAINS in a type definition, up to END TYPE:
-    ! PROCEDURE [, PASS[(arg)] | NOPASS | PUBLIC | PRIVATE | NON_OVERRIDABLE] [::] b [=> p], ...
+    !> The type-bound procedures after CONTAINS in a type definition, up to END TYPE:
+    !> PROCEDURE [, PASS[(arg)] | NOPASS | PUBLIC | PRIVATE | NON_OVERRIDABLE] [::] b [=> p], ...
     subroutine parse_bindings(t)
         integer, value :: t
         integer :: b, nm, flags, pass_arg, iface
@@ -5383,7 +5383,7 @@ contains
         end do
     end subroutine parse_bindings
 
-    ! Array constructor after "[" or "(/"; closer is "]" or "/".
+    !> Array constructor after "[" or "(/"; closer is "]" or "/".
     recursive integer function parse_constructor(l, c, closer) result(e)
         integer, value :: l, c
         character(*), intent(in) :: closer
@@ -5423,9 +5423,9 @@ contains
         end function at_closer
     end function parse_constructor
 
-    ! An intrinsic type-spec followed by "::" (as in an array constructor or a
-    ! typed ALLOCATE): op of node e = its BASE_ type, a = kind expression, b =
-    ! CHARACTER length expression; false (consuming nothing) if there is none.
+    !> An intrinsic type-spec followed by "::" (as in an array constructor or a
+    !> typed ALLOCATE): op of node e = its BASE_ type, a = kind expression, b =
+    !> CHARACTER length expression; false (consuming nothing) if there is none.
     logical function parse_type_spec(e, where) result(found_spec)
         integer, value :: e
         character(*), intent(in) :: where
@@ -5475,7 +5475,7 @@ contains
         end if
     end function parse_type_spec
 
-    ! After "(" first "," : the rest of an implied-DO (items..., var = start, end [, step]).
+    !> After "(" first "," : the rest of an implied-DO (items..., var = start, end [, step]).
     recursive integer function parse_implied_do(first, l, c) result(e)
         integer, value :: first, l, c
         integer :: item, var, x

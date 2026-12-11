@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
-! Free-form Fortran tokenizer. It handles the full free-form token syntax
-! (continuation, comments, strings, dotted operators, kind suffixes), not just
-! the constructs the current milestone executes.
+!> Free-form Fortran tokenizer. It handles the full free-form token syntax
+!> (continuation, comments, strings, dotted operators, kind suffixes), not just
+!> the constructs the current milestone executes.
 module sf_lexer
     use sf_base, only: lower, die, EXIT_SOURCE_ERROR
     implicit none
@@ -11,7 +11,7 @@ module sf_lexer
     integer, parameter :: T_EOF = 0, T_EOS = 1, T_NAME = 2, T_INT = 3, T_REAL = 4, &
                           T_STR = 5, T_OP = 6, T_LOGIC = 7, T_BOZ = 8
 
-    ! Token texts live in one buffer; token i is text(first(i):last(i)).
+    !> Token texts live in one buffer; token i is text(first(i):last(i)).
     type :: token_list_t
         integer :: n = 0
         integer, allocatable :: kind(:), line(:), col(:), first(:), last(:)
@@ -95,8 +95,8 @@ contains
         end select
     end function is_dot_word
 
-    ! If src(i) is '.' starting a dotted operator or logical literal, return the
-    ! lower-case word between the dots and the index just past the closing dot.
+    !> If src(i) is '.' starting a dotted operator or logical literal, return the
+    !> lower-case word between the dots and the index just past the closing dot.
     subroutine dot_word(src, i, word, next)
         character(*), intent(in) :: src
         integer, intent(in) :: i
@@ -121,7 +121,7 @@ contains
         end if
     end subroutine dot_word
 
-    ! True when only blanks or a comment follow position i on its line.
+    !> True when only blanks or a comment follow position i on its line.
     logical function rest_blank(src, i)
         character(*), intent(in) :: src
         integer, intent(in) :: i
@@ -136,10 +136,10 @@ contains
         end do
     end function rest_blank
 
-    ! After a continuation '&' at index i, move to the first significant
-    ! character of the next noncomment line, skipping an optional leading '&'.
-    ! With in_string, blanks before the continued text belong to the string
-    ! unless a leading '&' is present.
+    !> After a continuation '&' at index i, move to the first significant
+    !> character of the next noncomment line, skipping an optional leading '&'.
+    !> With in_string, blanks before the continued text belong to the string
+    !> unless a leading '&' is present.
     subroutine continue_line(src, i, line, line_start, in_string)
         character(*), intent(in) :: src
         integer, intent(inout) :: i, line, line_start
@@ -365,8 +365,8 @@ contains
         call push(tl, T_EOS, '', line, i - line_start + 1)
         call push(tl, T_EOF, '', line, i - line_start + 1)
     contains
-        ! A BOZ literal constant, such as z'ff', b"101" or o'17': the token is the
-        ! letter followed by the digits, as in "zff".
+        !> A BOZ literal constant, such as z'ff', b"101" or o'17': the token is the
+        !> letter followed by the digits, as in "zff".
         subroutine boz_constant()
             character(:), allocatable :: digits, allowed
             character :: letter

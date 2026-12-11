@@ -1,16 +1,16 @@
 ! SPDX-License-Identifier: MIT
-! Register bytecode and typed storage layout.
-!
-! Values live in three banks of plain arrays: INTEGER values of every kind in
-! an int64 bank, REAL values of every kind in a real64 bank (REAL(4) values are
-! kept exactly representable as REAL(4)), and LOGICAL values in a logical bank.
-! Variables, constants and temporaries are slots in those banks; instructions
-! name slots directly. Each slot has a "defined" flag so that reads of undefined
-! variables are diagnosed.
-!
-! Arrays are numbered separately. The program records each array's bank, kind
-! and rank, and for an explicit-shape array its bounds and any initial values;
-! the VM holds the storage. Instructions name arrays by number.
+!> Register bytecode and typed storage layout.
+!>
+!> Values live in three banks of plain arrays: INTEGER values of every kind in
+!> an int64 bank, REAL values of every kind in a real64 bank (REAL(4) values are
+!> kept exactly representable as REAL(4)), and LOGICAL values in a logical bank.
+!> Variables, constants and temporaries are slots in those banks; instructions
+!> name slots directly. Each slot has a "defined" flag so that reads of undefined
+!> variables are diagnosed.
+!>
+!> Arrays are numbered separately. The program records each array's bank, kind
+!> and rank, and for an explicit-shape array its bounds and any initial values;
+!> the VM holds the storage. Instructions name arrays by number.
 module sf_bytecode
     use sf_base, only: i8, dp
     use sf_format, only: format_t
@@ -23,11 +23,11 @@ module sf_bytecode
 
     integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3, BANK_CHAR = 4, BANK_COMPLEX = 5
     integer, parameter :: MAX_RANK = 15
-    ! A CLASS(*) value is its dynamic type times ANY_SHIFT plus the object.
+    !> A CLASS(*) value is its dynamic type times ANY_SHIFT plus the object.
     integer(i8), parameter, public :: ANY_SHIFT = 4294967296_i8
 
-    ! Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
-    ! k = kind of the operation's type (4 or 8) where it matters.
+    !> Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
+    !> k = kind of the operation's type (4 or 8) where it matters.
     integer, parameter, public :: &
         OP_HALT = 0, OP_JMP = 1, OP_JMPF = 2, OP_JMPT = 3, OP_NOP = 4, &
         OP_MOVI = 10, OP_MOVR = 11, OP_MOVL = 12, OP_MOVX = 13, &
@@ -171,8 +171,8 @@ module sf_bytecode
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
-    ! Specifiers of OPEN, CLOSE, INQUIRE and the positioning statements (field
-    ! a of OP_IOSPEC; b is the slot), and the statements (field a of OP_IOCTL).
+    !> Specifiers of OPEN, CLOSE, INQUIRE and the positioning statements (field
+    !> a of OP_IOSPEC; b is the slot), and the statements (field a of OP_IOCTL).
     integer, parameter, public :: IO_UNIT = 1, IO_NEWUNIT = 2, IO_FILE = 3, IO_STATUS = 4, IO_ACTION = 5, &
                                   IO_POSITION = 6, IO_FORM = 7, IO_ACCESS = 8, IO_IOSTAT = 9, IO_IOMSG = 10, &
                                   IO_EXIST = 11, IO_OPENED = 12, IO_NUMBER = 13, IO_NAME = 14, &
@@ -181,18 +181,18 @@ module sf_bytecode
                                   IO_SIZE = 23, IO_POS = 24, IO_RECL = 25, &
                                   IO_DECIMAL = 26, IO_SIGN = 27, IO_ROUND = 28, IO_DELIM = 29, &
                                   IO_PAD = 30, IO_BLANK = 31, IO_LEADING_ZERO = 32, IO_NSPEC = 32
-    ! The connection modes, IO_DECIMAL to IO_LEADING_ZERO (OPEN, INQUIRE, and
-    ! for one statement, READ and WRITE with OP_IO_MODE).
+    !> The connection modes, IO_DECIMAL to IO_LEADING_ZERO (OPEN, INQUIRE, and
+    !> for one statement, READ and WRITE with OP_IO_MODE).
     integer, parameter, public :: IO_MODE1 = IO_DECIMAL, IO_MODE2 = IO_LEADING_ZERO
     integer, parameter, public :: IOC_OPEN = 1, IOC_CLOSE = 2, IOC_INQUIRE = 3, IOC_REWIND = 4, &
                                   IOC_BACKSPACE = 5, IOC_ENDFILE = 6, IOC_FLUSH = 7
-    ! Field c of OP_PRINT_BEGIN: bits for an internal WRITE, a unit given by
-    ! the slot in k (otherwise k is the unit), and ADVANCE='NO'.
-    ! PB_UNFORMATTED: an unformatted WRITE (an unformatted READ has format
-    ! number -1 in OP_READ_BEGIN).
+    !> Field c of OP_PRINT_BEGIN: bits for an internal WRITE, a unit given by
+    !> the slot in k (otherwise k is the unit), and ADVANCE='NO'.
+    !> PB_UNFORMATTED: an unformatted WRITE (an unformatted READ has format
+    !> number -1 in OP_READ_BEGIN).
     integer, parameter, public :: PB_INTERNAL = 1, PB_UNIT_SLOT = 2, PB_NO_ADVANCE = 4, PB_UNFORMATTED = 8
 
-    ! OP_RFUNC selects an elemental REAL function with field c.
+    !> OP_RFUNC selects an elemental REAL function with field c.
     integer, parameter, public :: F_SQRT = 1, F_EXP = 2, F_LOG = 3, F_LOG10 = 4, F_SIN = 5, &
                                   F_COS = 6, F_TAN = 7, F_ASIN = 8, F_ACOS = 9, F_ATAN = 10, &
                                   F_SINH = 11, F_COSH = 12, F_TANH = 13, F_AINT = 14, F_ANINT = 15, &
@@ -202,29 +202,29 @@ module sf_bytecode
                                   F_SIND = 28, F_COSD = 29, F_TAND = 30, F_ASIND = 31, F_ACOSD = 32, &
                                   F_ATAND = 33, F_SINPI = 34, F_COSPI = 35, F_TANPI = 36, F_ASINPI = 37, &
                                   F_ACOSPI = 38, F_ATANPI = 39
-    ! F_FOLD + one of F_SIND ... F_ATANPI, F_EXP ... F_TANH or F_ASINH ...
-    ! F_ERFC (or field c = 1 of OP_RATAN2D and OP_RATAN2PI): of constant
-    ! arguments, so correctly rounded, as gfortran folds them (its run-time
-    ! library's values often differ in the last bit).
+    !> F_FOLD + one of F_SIND ... F_ATANPI, F_EXP ... F_TANH or F_ASINH ...
+    !> F_ERFC (or field c = 1 of OP_RATAN2D and OP_RATAN2PI): of constant
+    !> arguments, so correctly rounded, as gfortran folds them (its run-time
+    !> library's values often differ in the last bit).
     integer, parameter, public :: F_FOLD = 100
-    ! OP_IBIT selects a bit intrinsic with field c; those from BI_BTEST on
-    ! give LOGICAL results.
+    !> OP_IBIT selects a bit intrinsic with field c; those from BI_BTEST on
+    !> give LOGICAL results.
     integer, parameter, public :: BI_IAND = 1, BI_IOR = 2, BI_IEOR = 3, BI_ISHFT = 4, BI_IBSET = 5, &
                                   BI_IBCLR = 6, BI_NOT = 7, BI_POPCNT = 8, BI_POPPAR = 9, BI_LEADZ = 10, &
                                   BI_TRAILZ = 11, BI_IDIM = 12, BI_SHIFTL = 13, BI_SHIFTR = 14, &
                                   BI_SHIFTA = 15, BI_MASKL = 16, BI_MASKR = 17, &
                                   BI_BTEST = 30, BI_BGE = 31, BI_BGT = 32, BI_BLE = 33, BI_BLT = 34
-    ! OP_RMODEL selects with field c: one REAL argument (FRACTION, SPACING,
-    ! RRSPACING; EXPONENT gives an INTEGER), a REAL and an INTEGER (SCALE,
-    ! SET_EXPONENT), two REALs (NEAREST, DIM, HYPOT), or an INTEGER order a
-    ! and a REAL b (BESSEL_JN, BESSEL_YN).
+    !> OP_RMODEL selects with field c: one REAL argument (FRACTION, SPACING,
+    !> RRSPACING; EXPONENT gives an INTEGER), a REAL and an INTEGER (SCALE,
+    !> SET_EXPONENT), two REALs (NEAREST, DIM, HYPOT), or an INTEGER order a
+    !> and a REAL b (BESSEL_JN, BESSEL_YN).
     integer, parameter, public :: MD_FRACTION = 1, MD_EXPONENT = 2, MD_SCALE = 3, MD_SET_EXPONENT = 4, &
                                   MD_NEAREST = 5, MD_SPACING = 6, MD_RRSPACING = 7, MD_DIM = 8, &
                                   MD_HYPOT = 9, MD_BESSEL_JN = 10, MD_BESSEL_YN = 11
-    ! OP_CALL_INTRINSIC selects an intrinsic subroutine with field c; d is the slot it sets.
-    ! RANDOM_SEED's SIZE, PUT and GET, and DATE_AND_TIME (S_DT_NOW reads the
-    ! clock once; the others give its parts) take d as a slot, or for PUT,
-    ! GET and VALUES as an array.
+    !> OP_CALL_INTRINSIC selects an intrinsic subroutine with field c; d is the slot it sets.
+    !> RANDOM_SEED's SIZE, PUT and GET, and DATE_AND_TIME (S_DT_NOW reads the
+    !> clock once; the others give its parts) take d as a slot, or for PUT,
+    !> GET and VALUES as an array.
     integer, parameter, public :: S_RANDOM_NUMBER = 1, S_RANDOM_SEED = 2, S_CPU_TIME = 3, &
                                   S_CLOCK_COUNT = 4, S_CLOCK_RATE = 5, S_CLOCK_MAX = 6, &
                                   S_SEED_SIZE = 7, S_SEED_PUT = 8, S_SEED_GET = 9, S_DT_NOW = 10, &
@@ -235,11 +235,11 @@ module sf_bytecode
                                   S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30, &
                                   S_NORM2 = 31, S_CONTIG_ARR = 32, S_CONTIG_SEC = 33, S_DENSE = 34, &
                                   S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37, S_EXEC_WAIT = 38
-    ! IEEE_ARITHMETIC: a (and b) are REAL arguments of kind k. Classes are
-    ! ordinals: 1 signaling NaN, 2 quiet NaN, 3 -Inf, 4 negative normal,
-    ! 5 negative subnormal, 6 -0, 7 +0, 8 positive subnormal, 9 positive
-    ! normal, 10 +Inf, 11 other. S_IEEE_FMA_C keeps the C of the IEEE_FMA
-    ! that follows it.
+    !> `IEEE_ARITHMETIC`: a (and b) are REAL arguments of kind k. Classes are
+    !> ordinals: 1 signaling NaN, 2 quiet NaN, 3 -Inf, 4 negative normal,
+    !> 5 negative subnormal, 6 -0, 7 +0, 8 positive subnormal, 9 positive
+    !> normal, 10 +Inf, 11 other. S_IEEE_FMA_C keeps the C of the IEEE_FMA
+    !> that follows it.
     integer, parameter, public :: S_IEEE_IS_NAN = 40, S_IEEE_IS_FINITE = 41, S_IEEE_IS_NEGATIVE = 42, &
                                   S_IEEE_IS_NORMAL = 43, S_IEEE_SIGNBIT = 44, S_IEEE_UNORDERED = 45, &
                                   S_IEEE_CLASS = 46, S_IEEE_VALUE = 47, S_IEEE_COPY_SIGN = 48, &
@@ -247,37 +247,37 @@ module sf_bytecode
                                   S_IEEE_RINT = 53, S_IEEE_FMA_C = 54, S_IEEE_FMA = 55, S_IEEE_MAX_NUM = 56, &
                                   S_IEEE_MIN_NUM = 57, S_IEEE_MAX_NUM_MAG = 58, S_IEEE_MIN_NUM_MAG = 59, &
                                   S_IEEE_MAX = 60, S_IEEE_MIN = 61, S_IEEE_MAX_MAG = 62, S_IEEE_MIN_MAG = 63
-    ! OP_REDUCE_DIM selects a reduction with field c.
+    !> OP_REDUCE_DIM selects a reduction with field c.
     integer, parameter, public :: R_SUM = 1, R_PRODUCT = 2, R_MAXVAL = 3, R_MINVAL = 4, &
                                   R_COUNT = 5, R_ANY = 6, R_ALL = 7, R_NORM2 = 8, &
                                   R_IANY = 9, R_IALL = 10, R_IPARITY = 11, R_PARITY = 12
-    ! OP_CFUNC selects a CHARACTER intrinsic with field c.
+    !> OP_CFUNC selects a CHARACTER intrinsic with field c.
     integer, parameter, public :: CF_LEN = 1, CF_LEN_TRIM = 2, CF_TRIM = 3, CF_ADJUSTL = 4, CF_ADJUSTR = 5, &
                                   CF_INDEX = 6, CF_SCAN = 7, CF_VERIFY = 8, CF_REPEAT = 9, CF_ACHAR = 10, &
                                   CF_IACHAR = 11, CF_LGE = 12, CF_LGT = 13, CF_LLE = 14, CF_LLT = 15, &
                                   CF_CHAR = 16, CF_SPLIT = 17, CF_FIT = 18
-    ! OP_BOUNDS_ARRAY selects LBOUND, UBOUND or SHAPE with field c.
+    !> OP_BOUNDS_ARRAY selects LBOUND, UBOUND or SHAPE with field c.
     integer, parameter, public :: B_LBOUND = 1, B_UBOUND = 2, B_SHAPE = 3
 
-    ! An array known to the compiler. Storage is created by the VM: at startup
-    ! for a static (explicit-shape) array, by ALLOCATE for an allocatable one,
-    ! and on demand for a temporary.
+    !> An array known to the compiler. Storage is created by the VM: at startup
+    !> for a static (explicit-shape) array, by ALLOCATE for an allocatable one,
+    !> and on demand for a temporary.
     type :: array_meta_t
-        character(:), allocatable :: name          ! '' for temporaries
+        character(:), allocatable :: name          !! '' for temporaries
         integer :: bank = 0, kind = 0, rank = 0
         logical :: is_allocatable = .false., is_static = .false., is_temp = .false.
         logical :: has_init = .false.
-        ! A POINTER: its storage belongs to its target (or to an ALLOCATE).
+        !> A POINTER: its storage belongs to its target (or to an ALLOCATE).
         logical :: is_pointer = .false.
-        ! An ALLOCATABLE scalar, kept as an array of one element.
+        !> An ALLOCATABLE scalar, kept as an array of one element.
         logical :: is_scalar = .false.
-        ! An assumed-rank dummy, x(..): bound with the rank of the actual.
+        !> An assumed-rank dummy, x(..): bound with the rank of the actual.
         logical :: assumed_rank = .false.
-        ! CHARACTER arrays: the length of each element, or -1 when elements
-        ! keep their own length (temporaries, deferred length).
+        !> CHARACTER arrays: the length of each element, or -1 when elements
+        !> keep their own length (temporaries, deferred length).
         integer :: clen = -1
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0
-        ! Initial values of an initialized or PARAMETER array, in array element order.
+        !> Initial values of an initialized or PARAMETER array, in array element order.
         integer(i8), allocatable :: iv(:)
         real(dp), allocatable :: rv(:)
         logical, allocatable :: lv(:)
@@ -289,14 +289,14 @@ module sf_bytecode
         character(:), allocatable :: s
     end type string_t
 
-    ! The frame of a recursive procedure: the slots of each bank and the arrays
-    ! it uses (index ranges lo:hi), saved and restored around a recursive call.
+    !> The frame of a recursive procedure: the slots of each bank and the arrays
+    !> it uses (index ranges lo:hi), saved and restored around a recursive call.
     type :: frame_t
         integer :: ilo = 1, ihi = 0, rlo = 1, rhi = 0, llo = 1, lhi = 0, clo = 1, chi = 0, alo = 1, ahi = 0
         integer :: zlo = 1, zhi = 0
-        ! SAVE variables in the frame, shared by all activations: kept as they
-        ! are when a frame is restored (keep_bank(k) is the bank of slot
-        ! keep_at(k), or 0 for array keep_at(k)).
+        !> SAVE variables in the frame, shared by all activations: kept as they
+        !> are when a frame is restored (keep_bank(k) is the bank of slot
+        !> keep_at(k), or 0 for array keep_at(k)).
         integer, allocatable :: keep_bank(:), keep_at(:)
     end type frame_t
 
@@ -304,19 +304,19 @@ module sf_bytecode
         integer, allocatable :: v(:)
     end type int_list_t
 
-    ! A dispatch table: the entry for each dynamic type (by type number; 0 for
-    ! none), and what it is for, for the error message.
+    !> A dispatch table: the entry for each dynamic type (by type number; 0 for
+    !> none), and what it is for, for the error message.
     type :: dtab_t
         integer, allocatable :: pc(:)
         character(:), allocatable :: what
     end type dtab_t
 
-    ! A procedure of a native module, compiled by gfortran into a library and
-    ! called through a wrapper "symbol" that takes an array of addresses (the
-    ! storage of each dummy argument, then of the result) and an array of the
-    ! extents of the array arguments. For each argument: its bank, its slot
-    ! or array number, rank, presence slot (OPTIONAL) or 0, and intent (1 in,
-    ! 2 out, 3 in out or none).
+    !> A procedure of a native module, compiled by gfortran into a library and
+    !> called through a wrapper "symbol" that takes an array of addresses (the
+    !> storage of each dummy argument, then of the result) and an array of the
+    !> extents of the array arguments. For each argument: its bank, its slot
+    !> or array number, rank, presence slot (OPTIONAL) or 0, and intent (1 in,
+    !> 2 out, 3 in out or none).
     type :: native_arg_t
         character(:), allocatable :: name
         integer :: bank = 0, store = 0, rank = 0, pres = 0, intent = 3
@@ -326,18 +326,18 @@ module sf_bytecode
         integer :: lib = 0
         type(native_arg_t), allocatable :: args(:)
     end type native_t
-    ! A library: the name of its native module and its complete source.
+    !> A library: the name of its native module and its complete source.
     type :: native_lib_t
-        ! The library's source; flags, options for building it (for a
-        ! module of a gfortran module file: -I its directory, the link
-        ! options).
+        !> The library's source; flags, options for building it (for a
+        !> module of a gfortran module file: -I its directory, the link
+        !> options).
         character(:), allocatable :: name, source, flags
     end type native_lib_t
 
     type :: program_t
         integer :: nc = 0
         integer, allocatable :: op(:), d(:), a(:), b(:), c(:), k(:), line(:), col(:)
-        ! Slot counts and initial state of each bank.
+        !> Slot counts and initial state of each bank.
         integer :: ni = 0, nr = 0, nl = 0, ncs = 0
         integer(i8), allocatable :: iinit(:)
         real(dp), allocatable :: rinit(:)
@@ -346,7 +346,7 @@ module sf_bytecode
         logical, allocatable :: idef(:), rdef(:), ldef(:), cdef(:)
         ! Variable name of each slot, '' for constants and temporaries.
         type(string_t), allocatable :: iname(:), rname(:), lname(:), cname(:)
-        ! The COMPLEX bank.
+        !> The COMPLEX bank.
         integer :: nz = 0
         complex(dp), allocatable :: zinit(:)
         logical, allocatable :: zdef(:)
@@ -358,8 +358,8 @@ module sf_bytecode
         ! Formats of formatted output statements, parsed at compile time.
         type(format_t), allocatable :: formats(:)
         integer :: nfmt = 0
-        ! OPTIONAL dummy arguments: bank (0 for an array), slot or array
-        ! number, and presence slot, for diagnosing use of an absent one.
+        !> OPTIONAL dummy arguments: bank (0 for an array), slot or array
+        !> number, and presence slot, for diagnosing use of an absent one.
         integer, allocatable :: opt_bank(:), opt_store(:), opt_pres(:)
         integer :: nopt = 0
         type(frame_t), allocatable :: frames(:)
@@ -373,7 +373,7 @@ module sf_bytecode
         type(string_t), allocatable :: type_names(:)
         ! The arrays of each hierarchy of types (by root type), for copies.
         type(int_list_t), allocatable :: hier(:)
-        ! The root type of each type, and the object count slot of each root.
+        !> The root type of each type, and the object count slot of each root.
         integer, allocatable :: type_root(:), root_count(:)
         ! Native procedures and the libraries holding them.
         type(native_t), allocatable :: natives(:)
@@ -409,7 +409,7 @@ contains
         prog%col(pc) = col
     end function emit
 
-    ! Replace instruction pc (emitted earlier as a placeholder).
+    !> Replace instruction pc (emitted earlier as a placeholder).
     subroutine set_instr(pc, op, d, a, b, c, k)
         integer, intent(in) :: pc, op, d, a, b, c, k
         prog%op(pc) = op
@@ -420,7 +420,7 @@ contains
         prog%k(pc) = k
     end subroutine set_instr
 
-    ! Set the jump target of instruction pc to target.
+    !> Set the jump target of instruction pc to target.
     subroutine patch_target(pc, target)
         integer, intent(in) :: pc, target
         select case (prog%op(pc))
@@ -480,7 +480,7 @@ contains
         prog%formats(id) = fmt
     end function new_format
 
-    ! Register an array; the caller fills in the rest of its description.
+    !> Register an array; the caller fills in the rest of its description.
     integer function new_array(name, rank) result(id)
         character(*), intent(in) :: name
         integer, intent(in) :: rank
@@ -498,7 +498,7 @@ contains
         prog%arrays(id)%is_temp = len(name) == 0
     end function new_array
 
-    ! Allocate a slot in a bank. Constants pass defined = .true. with a value.
+    !> Allocate a slot in a bank. Constants pass defined = .true. with a value.
     integer function new_slot(bank, name, defined, ival, rval, lval, sval, zval) result(slot)
         integer, intent(in) :: bank
         character(*), intent(in) :: name

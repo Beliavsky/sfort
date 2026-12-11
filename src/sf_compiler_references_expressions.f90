@@ -1,23 +1,23 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): references expressions.
+!> Part of the compiler (see sf_compiler.f90): references expressions.
 submodule (sf_compiler) sf_compiler_references_expressions
     implicit none
-    ! (While array bounds, not subscripts, are expanded: for messages.)
+    !> (While array bounds, not subscripts, are expanded: for messages.)
     logical :: bounds_context = .false.
 
 contains
 
-    ! WHERE: each mask is evaluated once into a LOGICAL array when its block is
-    ! reached; the block's assignments are then made only where the control
-    ! mask (this mask and not any earlier one) is true.
+    !> `WHERE`: each mask is evaluated once into a LOGICAL array when its block is
+    !> reached; the block's assignments are then made only where the control
+    !> mask (this mask and not any earlier one) is true.
     module recursive subroutine gen_where(s)
         integer, value :: s
         call where_under(s, 0, 0)
     end subroutine gen_where
 
-    ! WHERE construct s inside another whose control mask is outer (a
-    ! LOGICAL array of rank outer_r, or 0 at the outermost): its masks only
-    ! select among the elements outer selects.
+    !> WHERE construct s inside another whose control mask is outer (a
+    !> LOGICAL array of rank outer_r, or 0 at the outermost): its masks only
+    !> select among the elements outer selects.
     recursive subroutine where_under(s, outer, outer_r)
         integer, value :: s, outer, outer_r
         integer :: i, j, arm, st, rem, cur, mk, r
@@ -59,8 +59,8 @@ contains
         end do
     end subroutine where_under
 
-    ! A new LOGICAL array: rem .and. mk (rem = 0: just mk), with mk negated
-    ! when negate is true.
+    !> A new LOGICAL array: rem .and. mk (rem = 0: just mk), with mk negated
+    !> when negate is true.
     module integer function mask_combine(rem, mk, negate, r) result(t)
         integer, value :: rem, mk, r
         logical, intent(in) :: negate
@@ -93,7 +93,7 @@ contains
         call loop_close(lp)
     end function mask_combine
 
-    ! target = rhs where mask (a LOGICAL array) is true.
+    !> target = rhs where mask (a LOGICAL array) is true.
     module recursive subroutine masked_assign(st, mask, r)
         integer, value :: st, mask, r
         integer :: t, rhs, id, arr, lid, base, pc, j, i, saved_loop, saved_idx, tmp
@@ -180,15 +180,15 @@ contains
         depth = depth - 1
     end subroutine pop_construct
 
-    ! FORALL. Each statement of the body is done for all the index values in
-    ! turn. An assignment whose target array the right side, the mask and the
-    ! target's subscripts do not use gives the same result as nested DO loops,
-    ! so it is compiled as those (a DO for each index, an IF for the mask).
-    ! Otherwise every value and target element is computed first (pass one)
-    ! and the assignments follow (pass two), as the standard requires. The
-    ! index variables are local to the FORALL. Functions in a FORALL are pure,
-    ! so they cannot change the target; one reading it through host or module
-    ! association while it is assigned is not detected.
+    !> FORALL. Each statement of the body is done for all the index values in
+    !> turn. An assignment whose target array the right side, the mask and the
+    !> target's subscripts do not use gives the same result as nested DO loops,
+    !> so it is compiled as those (a DO for each index, an IF for the mask).
+    !> Otherwise every value and target element is computed first (pass one)
+    !> and the assignments follow (pass two), as the standard requires. The
+    !> index variables are local to the FORALL. Functions in a FORALL are pure,
+    !> so they cannot change the target; one reading it through host or module
+    !> association while it is assigned is not detected.
     module recursive subroutine gen_forall(s)
         integer, value :: s
         integer :: saved, sc, h, i, j, sp, id, st, t
@@ -285,8 +285,8 @@ contains
         end subroutine forall_assignment
     end subroutine gen_forall
 
-    ! Pass one of a FORALL assignment done in two passes: the value and the
-    ! element of the target, pushed onto arrays ival and op of node s.
+    !> Pass one of a FORALL assignment done in two passes: the value and the
+    !> element of the target, pushed onto arrays ival and op of node s.
     module recursive subroutine gen_forall_push(s)
         integer, value :: s
         integer :: id, idx, pc
@@ -302,8 +302,8 @@ contains
         pc = emit(OP_ACON_PUSH, nodes(s)%op, idx, 0, 0, 0, at_line, at_col)
     end subroutine gen_forall_push
 
-    ! Statement st inside nested DO loops over the indices of FORALL f (in
-    ! order, the first outermost), under an IF for its mask.
+    !> Statement st inside nested DO loops over the indices of FORALL f (in
+    !> order, the first outermost), under an IF for its mask.
     module recursive integer function loop_nest(f, st) result(top)
         integer, value :: f, st
         integer :: h, i, sp, d, v, arm
@@ -330,8 +330,8 @@ contains
         end do
     end function loop_nest
 
-    ! Whether assignment st in a FORALL with mask m uses its target array in
-    ! its value, the mask or the target's subscripts.
+    !> Whether assignment st in a FORALL with mask m uses its target array in
+    !> its value, the mask or the target's subscripts.
     module recursive logical function depends(st, m) result(yes)
         integer, value :: st, m
         integer :: lhs, i
@@ -346,10 +346,10 @@ contains
         if (nodes(lhs)%kind == N_COMPONENT) yes = yes .or. refers_to(nodes(lhs)%a, name, .true.)
     end function depends
 
-    ! Whether assignment st of FORALL f targets a(i, j, ...) (or a component
-    ! of it) with distinct FORALL indices as the subscripts, and its value
-    ! and mask use a only as that same element: then each index value reads
-    ! only the element it assigns, and nested DO loops give the same result.
+    !> Whether assignment st of FORALL f targets a(i, j, ...) (or a component
+    !> of it) with distinct FORALL indices as the subscripts, and its value
+    !> and mask use a only as that same element: then each index value reads
+    !> only the element it assigns, and nested DO loops give the same result.
     module recursive logical function own_element_only(st, f) result(yes)
         integer, value :: st, f
         integer :: base, i, j, h, nplain
@@ -426,7 +426,7 @@ contains
             end do
         end function other_use
 
-        ! Whether subscript e of the target is a FORALL index by itself.
+        !> Whether subscript e of the target is a FORALL index by itself.
         logical function plain(e)
             integer, value :: e
             integer :: q
@@ -438,7 +438,7 @@ contains
         end function plain
     end function own_element_only
 
-    ! Whether expressions a and b are written the same (node by node).
+    !> Whether expressions a and b are written the same (node by node).
     recursive logical function same_tree(a, b) result(yes)
         integer, value :: a, b
         integer :: k
@@ -459,8 +459,8 @@ contains
         yes = .true.
     end function same_tree
 
-    ! Whether WHERE construct w (in a FORALL with mask m) uses, in a mask or
-    ! a value, an array that one of its assignments assigns.
+    !> Whether WHERE construct w (in a FORALL with mask m) uses, in a mask or
+    !> a value, an array that one of its assignments assigns.
     module recursive logical function where_depends(w, m) result(yes)
         integer, value :: w, m
         integer :: i, j, arm, st, k
@@ -511,8 +511,8 @@ contains
         end function subscripts_use
     end function where_depends
 
-    ! Whether some assignment inside FORALL f (or one nested in it) depends
-    ! on its target.
+    !> Whether some assignment inside FORALL f (or one nested in it) depends
+    !> on its target.
     module recursive logical function depends_inside(f) result(yes)
         integer, value :: f
         integer :: i, st
@@ -527,7 +527,7 @@ contains
         end do
     end function depends_inside
 
-    ! The variable that reference n names: a for a, a(i), a(i)%b.
+    !> The variable that reference n names: a for a, a(i), a(i)%b.
     module recursive function base_name(n) result(name)
         integer, value :: n
         character(:), allocatable :: name
@@ -538,8 +538,8 @@ contains
         end if
     end function base_name
 
-    ! Whether expression n (0 for none) refers to variable name; with
-    ! subscripts_only, only in the subscripts of a reference to it.
+    !> Whether expression n (0 for none) refers to variable name; with
+    !> subscripts_only, only in the subscripts of a reference to it.
     module recursive logical function refers_to(n, name, subscripts_only) result(yes)
         integer, value :: n
         character(*), intent(in) :: name
@@ -667,8 +667,8 @@ contains
         end if
     end subroutine gen_exit_cycle
 
-    ! Output items are evaluated and written one at a time, so implied-DO
-    ! lists and arrays need no list of values.
+    !> Output items are evaluated and written one at a time, so implied-DO
+    !> lists and arrays need no list of values.
     module recursive subroutine gen_print(s)
         integer, value :: s
         integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl, adv, gid
@@ -914,19 +914,19 @@ contains
         if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .true.)
     end subroutine gen_read
 
-    ! A unit or similar value that is a constant: a literal or a named constant.
-    ! A BOZ literal constant n where F2023 allows one, given a type: the
-    ! expression of an intrinsic assignment, the initialization of an INTEGER
-    ! or REAL entity, an item of an INTEGER or REAL array constructor. Its
-    ! value is INT(n, KIND=k) or REAL(n, KIND=k) for that type, so this
-    ! gives that call (or n itself, for another type, whose error then
-    ! says where a BOZ constant may be).
-    ! Multiple subscripts (F2023) of array reference n, a(1, @v) or a(@lo:hi),
-    ! as ordinary subscripts: @v stands for v(1), ..., v(k), k its size, or
-    ! the items of an array constructor. With one @, k is the rank left by
-    ! the other subscripts; with more, each needs a size known here. An
-    ! expression other than a variable gives $elem(e, i) (element i, 0-based
-    ! from the first): it is evaluated for each subscript.
+    !> A unit or similar value that is a constant: a literal or a named constant.
+    !> A BOZ literal constant n where F2023 allows one, given a type: the
+    !> expression of an intrinsic assignment, the initialization of an INTEGER
+    !> or REAL entity, an item of an INTEGER or REAL array constructor. Its
+    !> value is INT(n, KIND=k) or REAL(n, KIND=k) for that type, so this
+    !> gives that call (or n itself, for another type, whose error then
+    !> says where a BOZ constant may be).
+    !> Multiple subscripts (F2023) of array reference n, a(1, @v) or a(@lo:hi),
+    !> as ordinary subscripts: @v stands for v(1), ..., v(k), k its size, or
+    !> the items of an array constructor. With one @, k is the rank left by
+    !> the other subscripts; with more, each needs a size known here. An
+    !> expression other than a variable gives $elem(e, i) (element i, 0-based
+    !> from the first): it is evaluated for each subscript.
     module recursive subroutine expand_multi(n)
         integer, value :: n
         integer :: i, j, id, nmulti, nother, rank, total, k, m, x, q
@@ -1019,7 +1019,7 @@ contains
         nodes(n)%kids = newkids
         nodes(n)%nk = total
     contains
-        ! The size of a multiple subscript's arrays, if known here (else -1).
+        !> The size of a multiple subscript's arrays, if known here (else -1).
         integer function known_size(mk) result(sz)
             integer, value :: mk
             integer :: e
@@ -1052,8 +1052,8 @@ contains
             end if
         end function size_of
 
-        ! Subscript jj of the rank-1 INTEGER array expression e (a scalar:
-        ! itself, for each).
+        !> Subscript jj of the rank-1 INTEGER array expression e (a scalar:
+        !> itself, for each).
         integer function part(e, jj) result(r)
             integer, value :: e, jj
             integer :: ix, vid, sm
@@ -1099,10 +1099,10 @@ contains
         end function int_node
     end subroutine expand_multi
 
-    ! Array bounds (F2023) in the shape list n (an N_SHAPE, or an object of
-    ! ALLOCATE): lo:hi with rank-1 INTEGER arrays lo and hi, or an array hi
-    ! alone (lower bounds 1), stand for size(hi) dimensions; as multiple
-    ! subscripts, then expanded.
+    !> Array bounds (F2023) in the shape list n (an N_SHAPE, or an object of
+    !> ALLOCATE): lo:hi with rank-1 INTEGER arrays lo and hi, or an array hi
+    !> alone (lower bounds 1), stand for size(hi) dimensions; as multiple
+    !> subscripts, then expanded.
     module recursive subroutine expand_bounds(n)
         integer, value :: n
         integer :: i, k, m, r
@@ -1184,7 +1184,7 @@ contains
         end select
     end function is_const_scalar
 
-    ! The value of a constant CHARACTER expression, for a specifier such as ADVANCE=.
+    !> The value of a constant CHARACTER expression, for a specifier such as ADVANCE=.
     module function const_text(n, what) result(text)
         integer, value :: n
         character(*), intent(in) :: what
@@ -1195,7 +1195,7 @@ contains
         text = prog%cinit(sl)%s
     end function const_text
 
-    ! The slot of the variable given to a specifier such as IOSTAT=.
+    !> The slot of the variable given to a specifier such as IOSTAT=.
     module integer function io_int_var(n, what) result(slot)
         integer, value :: n
         character(*), intent(in) :: what
@@ -1227,8 +1227,8 @@ contains
     ! OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE or FLUSH: evaluate the
     ! specifiers, pass them with OP_IOSPEC, then run the statement.
     ! ------------------------------------------------------------ NAMELIST
-    ! A NAMELIST statement: each group a symbol (a later statement in the
-    ! same scope adds objects to it).
+    !> A NAMELIST statement: each group a symbol (a later statement in the
+    !> same scope adds objects to it).
     module subroutine declare_namelist(s)
         integer, value :: s
         integer :: j, g, id, q
@@ -1250,8 +1250,8 @@ contains
         end do
     end subroutine declare_namelist
 
-    ! The namelist group that format node fn names (NML=, or a group name
-    ! given as the format), or 0.
+    !> The namelist group that format node fn names (NML=, or a group name
+    !> given as the format), or 0.
     module integer function namelist_of(fn) result(id)
         integer, value :: fn
         id = 0
@@ -1265,8 +1265,8 @@ contains
             call error_at(fn, '"'//nodes(fn)%name//'" is not a namelist group')
     end function namelist_of
 
-    ! The objects of namelist group gid, for the READ or WRITE that follows:
-    ! an OP_NML_ITEM each (a structure, each of its components by name).
+    !> The objects of namelist group gid, for the READ or WRITE that follows:
+    !> an OP_NML_ITEM each (a structure, each of its components by name).
     module subroutine gen_namelist_items(gid)
         integer, value :: gid
         integer :: j, id, saved, g
@@ -1311,8 +1311,8 @@ contains
             end if
         end subroutine item
 
-        ! The components of a structure path (of type dt), each by name; a
-        ! component of derived type, its components in turn.
+        !> The components of a structure path (of type dt), each by name; a
+        !> component of derived type, its components in turn.
         recursive subroutine components(path, shown, dt)
             character(*), intent(in) :: path, shown
             integer, value :: dt
@@ -1335,8 +1335,8 @@ contains
         end subroutine components
     end subroutine gen_namelist_items
 
-    ! The slot of mode specifier e (DECIMAL=, SIGN=, ...; code IO_DECIMAL ...),
-    ! a CHARACTER scalar; a constant must be one of the mode's values.
+    !> The slot of mode specifier e (DECIMAL=, SIGN=, ...; code IO_DECIMAL ...),
+    !> a CHARACTER scalar; a constant must be one of the mode's values.
     module recursive integer function mode_slot(e, code) result(slot)
         integer, value :: e, code
         character(:), allocatable :: nm, ok, v
@@ -1361,7 +1361,7 @@ contains
         slot = x%slot
     end function mode_slot
 
-    ! The mode specifiers of READ or WRITE s, for the statement that follows.
+    !> The mode specifiers of READ or WRITE s, for the statement that follows.
     module recursive subroutine gen_io_modes(s)
         integer, value :: s
         integer :: j, k, code, pc, sl
@@ -1572,7 +1572,7 @@ contains
         end do
     end subroutine read_items
 
-    ! Read one item into a variable, an array element, a whole array or a section.
+    !> Read one item into a variable, an array element, a whole array or a section.
     module recursive subroutine read_target(n)
         integer, value :: n
         integer :: id, pc, idx, t
@@ -1649,7 +1649,7 @@ contains
         end select
     end subroutine emit_read
 
-    ! Node n names a CHARACTER variable, element or substring (an internal file).
+    !> Node n names a CHARACTER variable, element or substring (an internal file).
     module logical function is_char_designator(n)
         integer, value :: n
         integer :: id, base
@@ -1897,7 +1897,7 @@ contains
         end select
     end function gen_expr
 
-    ! s(i:j) for CHARACTER scalar id at node n.
+    !> s(i:j) for CHARACTER scalar id at node n.
     module recursive function gen_substring(n, id) result(v)
         integer, value :: n, id
         type(val_t) :: v
@@ -1916,9 +1916,9 @@ contains
         pc = emit(OP_SUBSTR, v%slot, s%slot, lo, hi, 0, at_line, at_col)
     end function substring_of
 
-    ! Symbol of the variable or named constant named by node n (N_NAME or
-    ! N_CALL). In a constant expression only named constants and implied-DO
-    ! variables of array constructors may appear.
+    !> Symbol of the variable or named constant named by node n (N_NAME or
+    !> N_CALL). In a constant expression only named constants and implied-DO
+    !> variables of array constructors may appear.
     module integer function named(n) result(id)
         integer, value :: n
         if (const_mode) then
@@ -1961,7 +1961,7 @@ contains
         v = constant_int(value, int_type(k))
     end function int_literal
 
-    ! Kind from a literal suffix: digits or the name of an INTEGER PARAMETER.
+    !> Kind from a literal suffix: digits or the name of an INTEGER PARAMETER.
     module integer function literal_kind(suffix) result(k)
         character(*), intent(in) :: suffix
         integer :: id, ios
@@ -2157,7 +2157,7 @@ contains
         end select
     end function gen_binary
 
-    ! (re, im): the parts are INTEGER or REAL; the kind is the larger REAL kind.
+    !> (re, im): the parts are INTEGER or REAL; the kind is the larger REAL kind.
     module recursive function complex_literal(n) result(v)
         integer, value :: n
         type(val_t) :: v, x, y
@@ -2179,7 +2179,7 @@ contains
         pc = emit(OP_ZCMPLX, v%slot, x%slot, y%slot, 0, k, at_line, at_col)
     end function complex_literal
 
-    ! A literal or named constant, possibly signed.
+    !> A literal or named constant, possibly signed.
     module recursive logical function is_const_part(n) result(yes)
         integer, value :: n
         select case (nodes(n)%kind)
@@ -2192,7 +2192,7 @@ contains
         end select
     end function is_const_part
 
-    ! x op y for numeric values and op one of + - * /.
+    !> x op y for numeric values and op one of + - * /.
     module function arith_vals(op, x0, y0) result(v)
         integer, value :: op
         type(val_t), intent(in) :: x0, y0
@@ -2208,7 +2208,7 @@ contains
         pc = emit(arith_code(op, t), v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
     end function arith_vals
 
-    ! The instruction for x op y with operands of type t.
+    !> The instruction for x op y with operands of type t.
     module integer function arith_code(op, t) result(code)
         integer, value :: op, t
         if (is_complex(t)) then
@@ -2248,8 +2248,8 @@ contains
         end select
     end function arith_op
 
-    ! x ** y: INTEGER ** INTEGER stays INTEGER; REAL ** INTEGER uses repeated
-    ! multiplication like compiled code; otherwise both become REAL.
+    !> x ** y: INTEGER ** INTEGER stays INTEGER; REAL ** INTEGER uses repeated
+    !> multiplication like compiled code; otherwise both become REAL.
     module function gen_power(x0, y0) result(v)
         type(val_t), intent(in) :: x0, y0
         type(val_t) :: v, x, y

@@ -1,20 +1,20 @@
 ! SPDX-License-Identifier: MIT
-! Formatted output: parsing format specifications and applying them.
-!
-! A format is parsed once, at compile time, into a flat list of edits with
-! group markers. At run time the list is walked as items arrive: control
-! edits (strings, X, T, /, P, SP, ...) are applied, and each item consumes the
-! next data edit, with repeat counts, nested groups and format reversion as
-! the standard describes.
-!
-! Input uses the same walk: each item takes the next data edit, which selects
-! a field of the current record; control edits move within the record or to
-! the next one. List-directed input is split into values by ld_next.
-!
-! Each numeric or logical item is converted by an internal WRITE of the host
-! compiler with that single edit descriptor (preceded by the current sign,
-! scale and rounding modes) and the item's own kind. Output therefore matches
-! compiled code exactly, including field overflow, rounding and exponents.
+!> Formatted output: parsing format specifications and applying them.
+!>
+!> A format is parsed once, at compile time, into a flat list of edits with
+!> group markers. At run time the list is walked as items arrive: control
+!> edits (strings, X, T, /, P, SP, ...) are applied, and each item consumes the
+!> next data edit, with repeat counts, nested groups and format reversion as
+!> the standard describes.
+!>
+!> Input uses the same walk: each item takes the next data edit, which selects
+!> a field of the current record; control edits move within the record or to
+!> the next one. List-directed input is split into values by ld_next.
+!>
+!> Each numeric or logical item is converted by an internal WRITE of the host
+!> compiler with that single edit descriptor (preceded by the current sign,
+!> scale and rounding modes) and the item's own kind. Output therefore matches
+!> compiled code exactly, including field overflow, rounding and exponents.
 module sf_format
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, input_unit, iostat_eor, iostat_end
     use sf_base
@@ -33,28 +33,28 @@ module sf_format
 
     type :: edit_t
         integer :: kind = 0
-        ! Data edits: repeat count. Groups: repeat count (huge for "*").
-        ! X, T, TL, TR, /: the count. P: the scale factor.
+        !> Data edits: repeat count. Groups: repeat count (huge for "*").
+        !> X, T, TL, TR, /: the count. P: the scale factor.
         integer :: n = 1
-        ! Data edits: the class letter (I B O Z F E D G L A), the width
-        ! (-1 when absent, as for A) and the descriptor text, such as F8.4.
+        !> Data edits: the class letter (I B O Z F E D G L A), the width
+        !> (-1 when absent, as for A) and the descriptor text, such as F8.4.
         character :: letter = ' '
         integer :: w = -1
         character(:), allocatable :: text
-        ! ED_GEND: index of the matching ED_GSTART.
+        !> `ED_GEND`: index of the matching ED_GSTART.
         integer :: match = 0
     end type edit_t
 
     type :: format_t
         type(edit_t), allocatable :: e(:)
         integer :: ne = 0
-        ! Where format reversion restarts, and whether there is any data edit.
+        !> Where format reversion restarts, and whether there is any data edit.
         integer :: rev = 1
         logical :: has_data = .false.
         character(:), allocatable :: source
     end type format_t
 
-    ! Set when an output operation fails; the caller reports it.
+    !> Set when an output operation fails; the caller reports it.
     character(:), allocatable :: fmt_error
 
     ! State of the formatted output statement being executed.
@@ -64,28 +64,28 @@ module sf_format
     character(:), allocatable :: rec
     integer :: rlen = 0, col = 0
     character(:), allocatable :: sign_mode, round_mode, decimal_mode
-    ! LZS or LZP (F2023): the optional zero before the decimal symbol of
-    ! F, E, D and G output left out or written; '' or LZ: as gfortran does.
+    !> LZS or LZP (F2023): the optional zero before the decimal symbol of
+    !> F, E, D and G output left out or written; '' or LZ: as gfortran does.
     character(:), allocatable :: lz_mode
-    ! BN or BZ: whether blanks in an input field are ignored or zeros.
+    !> BN or BZ: whether blanks in an input field are ignored or zeros.
     character(:), allocatable :: blank_mode
     integer :: scale = 0
-    ! Destination: a unit, or capture of the one record of an internal WRITE;
-    ! whether the last record ends the line (ADVANCE='NO' leaves it open).
+    !> `Destination`: a unit, or capture of the one record of an internal WRITE;
+    !> whether the last record ends the line (ADVANCE='NO' leaves it open).
     integer :: dest_unit = 6
     logical :: capturing = .false., dest_advance = .true.
-    ! The first error writing a record: the host's IOSTAT and message.
+    !> The first error writing a record: the host's IOSTAT and message.
     integer, public :: out_ios = 0
-    ! REPL queries: records on standard output lose their leading blanks.
+    !> REPL queries: records on standard output lose their leading blanks.
     logical, public :: strip_output = .false.
-    ! REPL timing runs after the first: standard output is discarded.
+    !> REPL timing runs after the first: standard output is discarded.
     logical, public :: discard_output = .false.
     character(:), allocatable, public :: out_msg
     integer :: nrecords = 0
     character(:), allocatable :: fmt_record
 
-    ! Saved states, for an internal WRITE executed (by a function) while
-    ! another output statement is in progress.
+    !> Saved states, for an internal WRITE executed (by a function) while
+    !> another output statement is in progress.
     type :: fmt_state_t
         type(format_t), pointer :: f => null()
         integer :: pos = 1, rep_left = 0, nstack = 0, item = 0, rlen = 0, col = 0, scale = 0
@@ -97,23 +97,23 @@ module sf_format
     type(fmt_state_t) :: saved(16)
     integer :: nsaved = 0
 
-    ! Input. The current record is rec(1:rlen), read from col + 1. The source
-    ! is standard input, or the one record of an internal READ.
+    !> Input. The current record is rec(1:rlen), read from col + 1. The source
+    !> is standard input, or the one record of an internal READ.
     logical :: inputting = .false., internal_source = .false., in_eof = .false.
     integer :: in_records = 0, in_unit = 5
-    ! A host error reading a record (other than the end of the file).
+    !> A host error reading a record (other than the end of the file).
     integer, public :: in_ios = 0
     character(:), allocatable, public :: in_msg
-    ! Non-advancing input: whether the statement is non-advancing, whether a
-    ! field ran past the end of the record, and the characters transferred
-    ! (SIZE=). The rest of the record of a non-advancing READ is kept for the
-    ! next READ on its unit.
+    !> Non-advancing input: whether the statement is non-advancing, whether a
+    !> field ran past the end of the record, and the characters transferred
+    !> (SIZE=). The rest of the record of a non-advancing READ is kept for the
+    !> next READ on its unit.
     logical, public :: in_noadv = .false., in_eor = .false.
-    ! PAD='NO' (OPEN or READ): a field past the end of its record is the
-    ! end-of-record condition, as in non-advancing input.
+    !> PAD='NO' (OPEN or READ): a field past the end of its record is the
+    !> end-of-record condition, as in non-advancing input.
     logical, public :: in_pad_no = .false.
-    ! DECIMAL='COMMA' in list-directed input: values separated by ';', with
-    ! ',' their decimal symbol.
+    !> DECIMAL='COMMA' in list-directed input: values separated by ';', with
+    !> ',' their decimal symbol.
     character :: ld_sep = ','
     integer, public :: in_size = 0
     type :: pending_t
@@ -122,12 +122,12 @@ module sf_format
     end type pending_t
     type(pending_t) :: pending(64)
     integer :: npending = 0
-    ! Units whose end of file has been read: reading again is an error.
+    !> Units whose end of file has been read: reading again is an error.
     integer :: eof_units(64)
     integer :: neof = 0
     character(:), allocatable :: in_text
-    ! List-directed input: a repeat count in progress, and whether a "/" ended
-    ! the input or a value was just read (so that a comma is a separator).
+    !> List-directed input: a repeat count in progress, and whether a "/" ended
+    !> the input or a value was just read (so that a comma is a separator).
     integer, parameter :: LD_VALUE = 0, LD_NULL = 1, LD_STOP = 2, LD_EOF = 3
     integer :: ld_rep = 0, ld_rep_status = 0
     character(:), allocatable :: ld_rep_tok
@@ -136,8 +136,8 @@ module sf_format
 contains
 
     ! ------------------------------------------------------------ input
-    ! Start a READ from standard input, or from text (an internal READ). The
-    ! first record is read now, as each READ statement starts a new record.
+    !> Start a READ from standard input, or from text (an internal READ). The
+    !> first record is read now, as each READ statement starts a new record.
     subroutine in_begin(internal, text, unit)
         logical, intent(in) :: internal
         character(*), intent(in) :: text
@@ -183,7 +183,7 @@ contains
         end function resume_pending
     end subroutine in_begin
 
-    ! At the end of a non-advancing READ: keep the rest of the record.
+    !> At the end of a non-advancing READ: keep the rest of the record.
     subroutine in_keep()
         if (npending == size(pending)) return
         npending = npending + 1
@@ -192,8 +192,8 @@ contains
         pending(npending)%col = col
     end subroutine in_keep
 
-    ! After OPEN, CLOSE, REWIND, BACKSPACE or ENDFILE: forget the kept record
-    ! and the end of file of a unit.
+    !> After OPEN, CLOSE, REWIND, BACKSPACE or ENDFILE: forget the kept record
+    !> and the end of file of a unit.
     subroutine in_forget(unit)
         integer, intent(in) :: unit
         integer :: i
@@ -287,9 +287,9 @@ contains
         scale = 0
     end subroutine fmt_in_begin
 
-    ! At the end of the input list: the control edits up to the next data
-    ! edit, a colon or the end of the format, as '/' in "(15x,12a5/)",
-    ! which skips a record.
+    !> At the end of the input list: the control edits up to the next data
+    !> edit, a colon or the end of the format, as '/' in "(15x,12a5/)",
+    !> which skips a record.
     subroutine fmt_in_end()
         if (.not. associated(f)) return
         do
@@ -319,9 +319,9 @@ contains
         f => null()
     end subroutine fmt_in_end
 
-    ! The field for the next input item, whose type is what ('I' INTEGER, 'R'
-    ! REAL, 'L' LOGICAL, 'C' CHARACTER of length clen), and the host format
-    ! to convert it with. Errors go to fmt_error.
+    !> The field for the next input item, whose type is what ('I' INTEGER, 'R'
+    !> REAL, 'L' LOGICAL, 'C' CHARACTER of length clen), and the host format
+    !> to convert it with. Errors go to fmt_error.
     subroutine fmt_in_field(what, clen, field, hfmt)
         character, intent(in) :: what
         integer, intent(in) :: clen
@@ -363,8 +363,8 @@ contains
         end subroutine input_type_error
     end subroutine fmt_in_field
 
-    ! The modes a statement starts with (from its specifiers, or its unit's
-    ! connection), as edit descriptors: SP, RD, DC, BZ, LZS and the like, or ''.
+    !> The modes a statement starts with (from its specifiers, or its unit's
+    !> connection), as edit descriptors: SP, RD, DC, BZ, LZS and the like, or ''.
     subroutine fmt_set_modes(sgn, rnd, dec, blk, lz)
         character(*), intent(in) :: sgn, rnd, dec, blk, lz
         sign_mode = sgn
@@ -380,8 +380,8 @@ contains
     end subroutine ld_set_comma
 
     ! ------------------------------------------------------------ NAMELIST input
-    ! Skip to the start of group name, "&name" (or "$name") as the first
-    ! nonblank of a record; found is false at the end of the input.
+    !> Skip to the start of group name, "&name" (or "$name") as the first
+    !> nonblank of a record; found is false at the end of the input.
     subroutine nml_find_group(name, found)
         character(*), intent(in) :: name
         logical, intent(out) :: found
@@ -413,10 +413,10 @@ contains
         end do
     end subroutine nml_find_group
 
-    ! The next object designator, as "v(2:3)" or "p%r(1)" (lower case, no
-    ! blanks), up to and past its "=": status 1; 0 at the group's end ("/"
-    ! or "&end"); -1 at the end of the input; -2 for text that is not a
-    ! designator.
+    !> The next object designator, as "v(2:3)" or "p%r(1)" (lower case, no
+    !> blanks), up to and past its "=": status 1; 0 at the group's end ("/"
+    !> or "&end"); -1 at the end of the input; -2 for text that is not a
+    !> designator.
     subroutine nml_designator(text, status)
         character(:), allocatable, intent(out) :: text
         integer, intent(out) :: status
@@ -461,9 +461,9 @@ contains
         status = -2
     end subroutine nml_designator
 
-    ! Whether a value comes next for the current object (not another
-    ! object's "name =", or the group's end); a separator after a value is
-    ! passed over, comments and the ends of records too.
+    !> Whether a value comes next for the current object (not another
+    !> object's "name =", or the group's end); a separator after a value is
+    !> passed over, comments and the ends of records too.
     logical function nml_value_ahead() result(yes)
         character :: c
         integer :: j, depth
@@ -562,9 +562,9 @@ contains
         ld_after_value = .false.
     end subroutine ld_begin
 
-    ! The next list-directed value: status LD_VALUE with its text in tok
-    ! (quoted tells whether it was a quoted string), LD_NULL for a null value,
-    ! LD_STOP after "/", or LD_EOF at the end of the input.
+    !> The next list-directed value: status LD_VALUE with its text in tok
+    !> (quoted tells whether it was a quoted string), LD_NULL for a null value,
+    !> LD_STOP after "/", or LD_EOF at the end of the input.
     subroutine ld_next(tok, quoted, status)
         character(:), allocatable, intent(out) :: tok
         logical, intent(out) :: quoted
@@ -640,8 +640,8 @@ contains
         end if
     end subroutine ld_next
 
-    ! A value at col: a quoted string, or text up to a separator. After r*, a
-    ! separator right away is a null value.
+    !> A value at col: a quoted string, or text up to a separator. After r*, a
+    !> separator right away is a null value.
     subroutine read_value(tok, quoted, status)
         character(:), allocatable, intent(out) :: tok
         logical, intent(out) :: quoted
@@ -710,7 +710,7 @@ contains
         end do
         call comma_decimal()
     contains
-        ! (DECIMAL='COMMA': the value as with a decimal point, ';' as ',').
+        !> (DECIMAL='COMMA': the value as with a decimal point, ';' as ',').
         subroutine comma_decimal()
             integer :: j
             if (ld_sep /= ';') return
@@ -768,11 +768,11 @@ contains
     end subroutine fmt_pop
 
     ! ------------------------------------------------------------ parsing
-    ! Parse format text such as "(2F8.4, ' x', I0)". On error, msg is set and
-    ! at is the 1-based position in text.
-    ! The data edit descriptor (its text, as AT or F8.3) that each of n
-    ! output items meets with format fmt, reversion included; ok is false if
-    ! the format has no data edit.
+    !> Parse format text such as "(2F8.4, ' x', I0)". On error, msg is set and
+    !> at is the 1-based position in text.
+    !> The data edit descriptor (its text, as AT or F8.3) that each of n
+    !> output items meets with format fmt, reversion included; ok is false if
+    !> the format has no data edit.
     subroutine data_edits_for(fmt, n, texts, ok)
         type(format_t), intent(in) :: fmt
         integer, intent(in) :: n
@@ -1030,8 +1030,8 @@ contains
             end select
         end subroutine parse_item
 
-        ! S, SP, SS, BN, BZ, RU, RD, RZ, RN, RC, RP, DC, DP. Returns .false. if
-        ! the text at i is not one of them.
+        !> S, SP, SS, BN, BZ, RU, RD, RZ, RN, RC, RP, DC, DP. Returns .false. if
+        !> the text at i is not one of them.
         logical function mode_edit() result(ok)
             character(2) :: two
             ok = .true.
@@ -1078,7 +1078,7 @@ contains
             end select
         end function mode_edit
 
-        ! A data edit descriptor with repeat count r.
+        !> A data edit descriptor with repeat count r.
         subroutine parse_data(r, start)
             integer, intent(in) :: r, start
             character :: c
@@ -1302,8 +1302,8 @@ contains
         fmt_error = ''
     end subroutine fmt_begin
 
-    ! Advance to the next data edit, applying control edits on the way, and
-    ! return its index (0 on error).
+    !> Advance to the next data edit, applying control edits on the way, and
+    !> return its index (0 on error).
     integer function next_data() result(at)
         logical :: reverted
         at = 0
@@ -1351,8 +1351,8 @@ contains
         end do
     end function next_data
 
-    ! At the end of the output list: apply control edits up to the next data
-    ! edit, a colon or the end of the format, and write the record.
+    !> At the end of the output list: apply control edits up to the next data
+    !> edit, a colon or the end of the format, and write the record.
     subroutine fmt_end()
         do
             select case (f%e(pos)%kind)
@@ -1408,8 +1408,8 @@ contains
         end select
     end subroutine control
 
-    ! Write text at the current position of the record, extending it with
-    ! blanks if the position is past its end.
+    !> Write text at the current position of the record, extending it with
+    !> blanks if the position is past its end.
     subroutine put(s)
         character(*), intent(in) :: s
         character(:), allocatable :: tmp
@@ -1454,7 +1454,7 @@ contains
         col = 0
     end subroutine emit_record
 
-    ! Write one record to a host unit; a failure is kept in out_ios, out_msg.
+    !> Write one record to a host unit; a failure is kept in out_ios, out_msg.
     subroutine put_out(unit, text, advancing)
         integer, intent(in) :: unit
         character(*), intent(in) :: text
@@ -1476,7 +1476,7 @@ contains
         end if
     end subroutine put_out
 
-    ! The host format for one data edit: modes in effect, then the edit.
+    !> The host format for one data edit: modes in effect, then the edit.
     function host_format(e) result(s)
         type(edit_t), intent(in) :: e
         character(:), allocatable :: s
@@ -1499,8 +1499,8 @@ contains
         fmt_error = 'the format gives '//e%text//' for output item '//int_text(item)//', which is '//what
     end function type_error
 
-    ! Place converted text: a fixed width takes the field as written, a zero
-    ! width (I0, F0.d, G0) the minimal text.
+    !> Place converted text: a fixed width takes the field as written, a zero
+    !> width (I0, F0.d, G0) the minimal text.
     subroutine put_field(e, buf)
         type(edit_t), intent(in) :: e
         character(*), intent(in) :: buf
@@ -1562,10 +1562,10 @@ contains
         call put_field(f%e(at), buf)
     end subroutine fmt_real
 
-    ! LZS: no zero before the decimal symbol when it is the only digit there
-    ! (0.25 as .25, the field right-justified); LZP: that zero written (.25,
-    ! where gfortran leaves it out for want of room, as 0.25, or asterisks if
-    ! the field has no room).
+    !> `LZS`: no zero before the decimal symbol when it is the only digit there
+    !> (0.25 as .25, the field right-justified); LZP: that zero written (.25,
+    !> where gfortran leaves it out for want of room, as 0.25, or asterisks if
+    !> the field has no room).
     subroutine leading_zero(e, buf)
         type(edit_t), intent(in) :: e
         character(*), intent(inout) :: buf
@@ -1628,8 +1628,8 @@ contains
         call put_field(f%e(at), buf)
     end subroutine fmt_logical
 
-    ! A with no width writes the whole string; Aw right-justifies it in w
-    ! columns or keeps its first w characters. G treats it as A.
+    !> A with no width writes the whole string; Aw right-justifies it in w
+    !> columns or keeps its first w characters. G treats it as A.
     subroutine fmt_string(s)
         character(*), intent(in) :: s
         integer :: at, w

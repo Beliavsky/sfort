@@ -1,14 +1,14 @@
 ! SPDX-License-Identifier: MIT
-! Typing pass for backends. It runs on the tree as parsed, before the bytecode
-! compiler canonicalizes it (which splits structures into leaves), and
-! records for each expression node its type, kind and rank (ann). It also
-! decides which program units a backend can translate: a unit with a
-! construct or expression it cannot type yet is marked with the reason, and
-! the Fortran backend copies such a unit's source text instead.
-!
-! Units are tracked at the level a backend can replace one at a time: the
-! main program, each external procedure, each module procedure and each
-! module's specification part. An internal procedure belongs to its host.
+!> Typing pass for backends. It runs on the tree as parsed, before the bytecode
+!> compiler canonicalizes it (which splits structures into leaves), and
+!> records for each expression node its type, kind and rank (ann). It also
+!> decides which program units a backend can translate: a unit with a
+!> construct or expression it cannot type yet is marked with the reason, and
+!> the Fortran backend copies such a unit's source text instead.
+!>
+!> Units are tracked at the level a backend can replace one at a time: the
+!> main program, each external procedure, each module procedure and each
+!> module's specification part. An internal procedure belongs to its host.
 module sf_typing
     use sf_base, only: i8, int_str, fixed_line
     use sf_ast
@@ -24,48 +24,48 @@ module sf_typing
 
     type :: tinfo_t
         integer :: ty = TT_NONE, kind = 0, rank = 0
-        ! TT_DERIVED: the type's name, and its symbol (so that a structure
-        ! imported without its type still has one).
+        !> `TT_DERIVED`: the type's name, and its symbol (so that a structure
+        !> imported without its type still has one).
         character(:), allocatable :: dt
         integer :: dts = 0
-        ! An enumerator (a constant of an enumeration type): its ordinal.
+        !> An enumerator (a constant of an enumeration type): its ordinal.
         integer :: ord = 0
-        ! A type parameter inquiry (x%n): its value.
+        !> A type parameter inquiry (x%n): its value.
         logical :: inquiry = .false.
         integer(i8) :: pval = 0
-        ! A CALL of an intrinsic that gfortran does not have yet (TOKENIZE),
-        ! which the backend supplies (sfort_tokenize).
+        !> A CALL of an intrinsic that gfortran does not have yet (TOKENIZE),
+        !> which the backend supplies (sfort_tokenize).
         logical :: helper = .false.
-        ! A BOZ constant that takes the type of what it is assigned to (or
-        ! initializes, or is an item of a typed array constructor), F2023:
-        ! the backend writes INT(z'..', KIND=k) or REAL.
+        !> A BOZ constant that takes the type of what it is assigned to (or
+        !> initializes, or is an item of a typed array constructor), F2023:
+        !> the backend writes INT(z'..', KIND=k) or REAL.
         logical :: boz_wrap = .false.
-        ! A PRINT or WRITE whose constant format has AT edit descriptors
-        ! (F2023), which gfortran lacks: the backend writes A, and trims
-        ! each CHARACTER item (an array's elements through a temporary).
+        !> A PRINT or WRITE whose constant format has AT edit descriptors
+        !> (F2023), which gfortran lacks: the backend writes A, and trims
+        !> each CHARACTER item (an array's elements through a temporary).
         logical :: at_lower = .false.
-        ! (Such an item: written trimmed.)
+        !> (Such an item: written trimmed.)
         logical :: at_trim = .false.
-        ! A reference to a generic procedure (a function, a CALL, an
-        ! operator): the specific procedure it resolves to, for the
-        ! backend's pruning of unused procedures.
+        !> A reference to a generic procedure (a function, a CALL, an
+        !> operator): the specific procedure it resolves to, for the
+        !> backend's pruning of unused procedures.
         character(:), allocatable :: specific
     end type tinfo_t
 
-    ! An instance of a parameterized derived type (its TYPE definition node,
-    ! the parameters' values), which the Fortran backend writes as a derived
-    ! type of its own, named key, with the values in place of the parameters.
+    !> An instance of a parameterized derived type (its TYPE definition node,
+    !> the parameters' values), which the Fortran backend writes as a derived
+    !> type of its own, named key, with the values in place of the parameters.
     type :: inst_t
         integer :: node = 0
         character(:), allocatable :: key
         integer(i8), allocatable :: vals(:)
     end type inst_t
 
-    ! What a symbol is.
-    ! W_EXT: an EXTERNAL procedure of unknown kind (a function only when
-    ! typed); W_GENERIC: a generic name, operator or assignment, whose
-    ! interface block is pnode (specific procedures are its N_NAME kids,
-    ! found from scope inner).
+    !> What a symbol is.
+    !> W_EXT: an EXTERNAL procedure of unknown kind (a function only when
+    !> typed); W_GENERIC: a generic name, operator or assignment, whose
+    !> interface block is pnode (specific procedures are its N_NAME kids,
+    !> found from scope inner).
     integer, parameter :: W_VAR = 1, W_PARAM = 2, W_FUNC = 3, W_SUB = 4, W_TYPE = 5, W_MODULE = 6, &
                           W_GENERIC = 7, W_EXT = 8, W_NAMELIST = 9
 
@@ -73,53 +73,53 @@ module sf_typing
         character(:), allocatable :: name
         type(tinfo_t) :: t
         integer :: scope = 0, what = 0
-        ! A named INTEGER constant's value, for kind expressions.
+        !> A named INTEGER constant's value, for kind expressions.
         logical :: known = .false.
         integer(i8) :: value = 0
         logical :: elemental = .false.
-        ! W_TYPE: the scope of its components; W_MODULE: the module's scope;
-        ! W_FUNC, W_SUB: the procedure's scope; W_GENERIC: the scope it is
-        ! declared in.
+        !> `W_TYPE`: the scope of its components; W_MODULE: the module's scope;
+        !> W_FUNC, W_SUB: the procedure's scope; W_GENERIC: the scope it is
+        !> declared in.
         integer :: inner = 0
-        ! W_FUNC, W_SUB: the procedure's node (for its dummies); W_GENERIC:
-        ! the interface block.
+        !> W_FUNC, W_SUB: the procedure's node (for its dummies); W_GENERIC:
+        !> the interface block.
         integer :: pnode = 0
-        ! W_TYPE of an enumeration type (F2023): its number of enumerators.
+        !> W_TYPE of an enumeration type (F2023): its number of enumerators.
         integer :: enum_n = 0
-        ! An ALLOCATABLE variable or component.
+        !> An ALLOCATABLE variable or component.
         logical :: alloc = .false.
-        ! W_TYPE: a parameterized derived type (not an instance); for an
-        ! instance, the scope holding its type parameters as constants.
+        !> `W_TYPE`: a parameterized derived type (not an instance); for an
+        !> instance, the scope holding its type parameters as constants.
         logical :: pdt = .false.
         integer :: tpscope = 0
-        ! W_VAR, W_PARAM: the N_DECL declaring it (kept by USE association,
-        ! for TYPEOF of a CHARACTER entity of a module: its length).
+        !> W_VAR, W_PARAM: the N_DECL declaring it (kept by USE association,
+        !> for TYPEOF of a CHARACTER entity of a module: its length).
         integer :: dnode = 0
     end type tsym_t
 
     ! The annotations, by node.
     type(tinfo_t), allocatable :: ann(:)
-    ! By unit node: whether it can be translated, and if not why (the node
-    ! that could not be, for its line and column).
+    !> By unit node: whether it can be translated, and if not why (the node
+    !> that could not be, for its line and column).
     logical, allocatable :: unit_ok(:)
     type :: why_t
         character(:), allocatable :: s
     end type why_t
     type(why_t), allocatable :: whys(:)
     integer, allocatable :: unit_why_node(:)
-    ! A structure constructor assigned to a variable, with an unallocated
-    ! ALLOCATABLE variable possible for an ALLOCATABLE component (which
-    ! gfortran and ifx get wrong): by argument node, moved when the argument
-    ! is to be assigned after the constructor, only if allocated, and kwname
-    ! the component each positional argument is for (the constructor is then
-    ! written with keywords).
+    !> A structure constructor assigned to a variable, with an unallocated
+    !> ALLOCATABLE variable possible for an ALLOCATABLE component (which
+    !> gfortran and ifx get wrong): by argument node, moved when the argument
+    !> is to be assigned after the constructor, only if allocated, and kwname
+    !> the component each positional argument is for (the constructor is then
+    !> written with keywords).
     logical, allocatable :: moved(:)
     type(why_t), allocatable :: kwname(:)
     type(inst_t), allocatable :: insts(:)
     integer :: ninst = 0
-    ! By node: an N_DECL of a parameterized type, its instance (insts); a name
-    ! in an access statement or USE list that is a parameterized type, its
-    ! TYPE definition (to be replaced by the names of its instances).
+    !> By node: an N_DECL of a parameterized type, its instance (insts); a name
+    !> in an access statement or USE list that is a parameterized type, its
+    !> TYPE definition (to be replaced by the names of its instances).
     integer, allocatable :: decl_inst(:), pdt_ref(:)
 
     type(tsym_t), allocatable :: syms(:)
@@ -127,38 +127,38 @@ module sf_typing
     integer, allocatable :: parent_of(:)
     integer :: nscope = 0
 
-    ! Implicit typing, as the compiler applies it (--implicit-typing, given
-    ! by the driver; files in fixed form; IMPLICIT statements, and IMPLICIT
-    ! NONE): by scope, imp_state 0 to follow the host, 1 for none, 2 for
-    ! implicit typing, and the types IMPLICIT gave letters (TT_NONE for the
-    ! default rule); scope_node, the unit a scope is of (0 for others). The
-    ! names typed so are declared in the backend's output (implicit_decl,
-    ! symbols), each unit given IMPLICIT NONE.
+    !> Implicit typing, as the compiler applies it (--implicit-typing, given
+    !> by the driver; files in fixed form; IMPLICIT statements, and IMPLICIT
+    !> NONE): by scope, imp_state 0 to follow the host, 1 for none, 2 for
+    !> implicit typing, and the types IMPLICIT gave letters (TT_NONE for the
+    !> default rule); scope_node, the unit a scope is of (0 for others). The
+    !> names typed so are declared in the backend's output (implicit_decl,
+    !> symbols), each unit given IMPLICIT NONE.
     logical :: typing_implicit = .false.
     integer, allocatable :: imp_state(:), imp_ty(:, :), imp_kind(:, :), scope_node(:)
     integer, allocatable :: implicit_decl(:)
     integer :: nimplicit = 0
-    ! External functions referenced where implicit typing applies (the unit's
-    ! scope, the function's symbol): the output declares them, TYPE, EXTERNAL,
-    ! since its IMPLICIT NONE leaves them no type (gfortran finds the type
-    ! of one defined in the same file only without a type prefix).
+    !> External functions referenced where implicit typing applies (the unit's
+    !> scope, the function's symbol): the output declares them, TYPE, EXTERNAL,
+    !> since its IMPLICIT NONE leaves them no type (gfortran finds the type
+    !> of one defined in the same file only without a type prefix).
     integer, allocatable :: ext_ref_scope(:), ext_ref_id(:)
     integer, allocatable :: uscope(:)
-    ! The unit whose status failures change, and the scope being typed.
+    !> The unit whose status failures change, and the scope being typed.
     integer :: cur_top = 0, cur_scope = 0
-    ! While the expressions of an assignment, CALL or PRINT are typed: a
-    ! conditional expression with array alternatives can be computed before
-    ! the statement (see sf_emit_fortran), not elsewhere.
+    !> While the expressions of an assignment, CALL or PRINT are typed: a
+    !> conditional expression with array alternatives can be computed before
+    !> the statement (see sf_emit_fortran), not elsewhere.
     logical :: hoist_ok = .false.
-    ! Inside WHERE or FORALL, whose bodies hold only assignments: no.
+    !> Inside WHERE or FORALL, whose bodies hold only assignments: no.
     integer :: no_hoist = 0
-    ! Labels of the unit being checked (a repeated one cannot be re-emitted
-    ! from nested DO loops that shared it).
+    !> Labels of the unit being checked (a repeated one cannot be re-emitted
+    !> from nested DO loops that shared it).
     integer, allocatable :: labels(:)
     integer :: nlabels = 0
-    ! The file's root node (its units).
+    !> The file's root node (its units).
     integer :: file_root = 0
-    ! The last reference to a generic resolved (see store_ann).
+    !> The last reference to a generic resolved (see store_ann).
     integer :: spec_src = 0
 
 contains
@@ -259,7 +259,7 @@ contains
         end do
         deallocate (labels)
     contains
-        ! Whether module name is defined after unit number i of the file.
+        !> Whether module name is defined after unit number i of the file.
         logical function later_module(name, i) result(yes)
             character(*), intent(in) :: name
             integer, value :: i
@@ -343,7 +343,7 @@ contains
         call move_alloc(t4, scope_node)
     end subroutine grow_scope_arrays
 
-    ! Whether implicit typing applies in scope s.
+    !> Whether implicit typing applies in scope s.
     logical function implicit_on(s) result(yes)
         integer, value :: s
         integer :: sc
@@ -358,8 +358,8 @@ contains
         end do
     end function implicit_on
 
-    ! The implicit type of name in scope s: given by IMPLICIT there or in a
-    ! host, else the default rule.
+    !> The implicit type of name in scope s: given by IMPLICIT there or in a
+    !> host, else the default rule.
     function implicit_tinfo(name, s) result(t)
         character(*), intent(in) :: name
         integer, value :: s
@@ -383,8 +383,8 @@ contains
         t%kind = 4
     end function implicit_tinfo
 
-    ! A name used with no declaration where implicit typing applies: a
-    ! variable of the unit, of its implicit type, declared in the output.
+    !> A name used with no declaration where implicit typing applies: a
+    !> variable of the unit, of its implicit type, declared in the output.
     integer function add_implicit(name, s, what) result(id)
         character(*), intent(in) :: name
         integer, value :: s, what
@@ -414,8 +414,8 @@ contains
         implicit_decl(nimplicit) = id
     end subroutine record_implicit
 
-    ! A reference to external function id from the current scope: recorded
-    ! when implicit typing applies there (see ext_ref_scope).
+    !> A reference to external function id from the current scope: recorded
+    !> when implicit typing applies there (see ext_ref_scope).
     subroutine note_external_ref(id)
         integer, value :: id
         integer :: u, k
@@ -433,8 +433,8 @@ contains
         ext_ref_id = [ext_ref_id, id]
     end subroutine note_external_ref
 
-    ! Whether the backend gives unit u IMPLICIT NONE: a program, external
-    ! procedure or module in which implicit typing applied.
+    !> Whether the backend gives unit u IMPLICIT NONE: a program, external
+    !> procedure or module in which implicit typing applied.
     logical function implicit_none_for(u) result(yes)
         integer, value :: u
         integer :: s
@@ -446,7 +446,7 @@ contains
         yes = implicit_on(s)
     end function implicit_none_for
 
-    ! The declarations of the names unit u typed implicitly.
+    !> The declarations of the names unit u typed implicitly.
     subroutine implicit_declarations(u, lines)
         integer, value :: u
         type(why_t), allocatable, intent(out) :: lines(:)
@@ -470,7 +470,7 @@ contains
         end do
     end subroutine implicit_declarations
 
-    ! The scope of a unit (program, module or procedure), by its node.
+    !> The scope of a unit (program, module or procedure), by its node.
     subroutine proc_scope_set(u, s)
         integer, value :: u, s
         uscope(u) = s
@@ -511,7 +511,7 @@ contains
         syms(id)%tpscope = 0
     end function add_sym
 
-    ! Name in scope s only.
+    !> Name in scope s only.
     integer function find_in(name, s) result(id)
         character(*), intent(in) :: name
         integer, value :: s
@@ -523,7 +523,7 @@ contains
         id = 0
     end function find_in
 
-    ! Name in scope s or its hosts.
+    !> Name in scope s or its hosts.
     integer function lookup(name, s) result(id)
         character(*), intent(in) :: name
         integer, value :: s
@@ -561,8 +561,8 @@ contains
         end do
     end subroutine setup_module
 
-    ! The scope of procedure f inside scope host: its declarations, and its
-    ! symbol in host with its result type.
+    !> The scope of procedure f inside scope host: its declarations, and its
+    !> symbol in host with its result type.
     recursive subroutine setup_procedure(f, host)
         integer, value :: f, host
         integer :: s, id, r
@@ -616,7 +616,7 @@ contains
         cur_scope = s
     end subroutine setup_internals
 
-    ! The type of a function from its prefix (INTEGER FUNCTION f, ...).
+    !> The type of a function from its prefix (INTEGER FUNCTION f, ...).
     recursive subroutine prefix_type(f, s, t)
         integer, value :: f, s
         type(tinfo_t), intent(out) :: t
@@ -641,7 +641,7 @@ contains
         end select
     end subroutine prefix_type
 
-    ! An intrinsic base type with kind expression kexpr (0 for the default).
+    !> An intrinsic base type with kind expression kexpr (0 for the default).
     recursive subroutine base_type(base, kexpr, s, at, t)
         integer, value :: base, kexpr, s, at
         type(tinfo_t), intent(inout) :: t
@@ -669,7 +669,7 @@ contains
         end if
     end subroutine base_type
 
-    ! The specification statements of unit u, into scope s.
+    !> The specification statements of unit u, into scope s.
     recursive subroutine declare_spec(u, s)
         integer, value :: u, s
         integer :: j, st
@@ -707,7 +707,7 @@ contains
         end do
     end subroutine declare_spec
 
-    ! IMPLICIT NONE, or IMPLICIT type (letters), in scope s.
+    !> IMPLICIT NONE, or IMPLICIT type (letters), in scope s.
     subroutine implicit_stmt(st, s)
         integer, value :: st, s
         integer :: j, r, l
@@ -733,8 +733,8 @@ contains
         end do
     end subroutine implicit_stmt
 
-    ! A generic interface of module procedures (named, an operator or
-    ! assignment); interface bodies are not translated yet.
+    !> A generic interface of module procedures (named, an operator or
+    !> assignment); interface bodies are not translated yet.
     subroutine declare_interface(st, s)
         integer, value :: st, s
         integer :: j, id
@@ -815,7 +815,7 @@ contains
         end function module_name_of
     end subroutine use_module
 
-    ! The constants of ISO_FORTRAN_ENV that kinds and units use.
+    !> The constants of ISO_FORTRAN_ENV that kinds and units use.
     subroutine intrinsic_module_env(st, s)
         integer, value :: st, s
         character(23), parameter :: names(23) = [character(23) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
@@ -861,7 +861,7 @@ contains
         end if
     end subroutine intrinsic_module_env
 
-    ! N_DECL st: its entities into scope s.
+    !> N_DECL st: its entities into scope s.
     recursive subroutine declare(st, s)
         integer, value :: st, s
         integer :: j, e, id, r, what
@@ -977,8 +977,8 @@ contains
         end do
     end subroutine declare
 
-    ! TYPEOF(x) or CLASSOF(x) declaration st, x USE-associated: given x's type
-    ! (st's base, kind and type name), or left with a failure.
+    !> TYPEOF(x) or CLASSOF(x) declaration st, x USE-associated: given x's type
+    !> (st's base, kind and type name), or left with a failure.
     subroutine typeof_used(st, s)
         integer, value :: st, s
         integer :: id, tid, k, d0
@@ -1055,8 +1055,8 @@ contains
         nodes(st)%a = k
     end subroutine typeof_used
 
-    ! An enumeration type (F2023): a type of its own, with its enumerators as
-    ! named constants of it (ordinals 1, 2, ...).
+    !> An enumeration type (F2023): a type of its own, with its enumerators as
+    !> named constants of it (ordinals 1, 2, ...).
     subroutine declare_enum(st, s)
         integer, value :: st, s
         integer :: id, j, e
@@ -1077,7 +1077,7 @@ contains
         end do
     end subroutine declare_enum
 
-    ! Whether scope s is that of a unit (not of a BLOCK or DO CONCURRENT).
+    !> Whether scope s is that of a unit (not of a BLOCK or DO CONCURRENT).
     integer function uscope_of_unit(s) result(r)
         integer, value :: s
         integer :: u
@@ -1090,7 +1090,7 @@ contains
         end do
     end function uscope_of_unit
 
-    ! The number of enumerators of t's type if it is an enumeration type, else 0.
+    !> The number of enumerators of t's type if it is an enumeration type, else 0.
     integer function enum_count(t) result(n)
         type(tinfo_t), intent(in) :: t
         n = 0
@@ -1098,11 +1098,11 @@ contains
         n = syms(t%dts)%enum_n
     end function enum_count
 
-    ! The instance of parameterized type g (a W_TYPE symbol) that
-    ! declaration st asks for (TYPE(t(...)), or TYPE(t) with every parameter
-    ! defaulted), declared if new: a type in g's scope named after the
-    ! values, whose components are declared with the parameters as named
-    ! constants (in a scope of their own, tpscope). 0 when it cannot be.
+    !> The instance of parameterized type g (a W_TYPE symbol) that
+    !> declaration st asks for (TYPE(t(...)), or TYPE(t) with every parameter
+    !> defaulted), declared if new: a type in g's scope named after the
+    !> values, whose components are declared with the parameters as named
+    !> constants (in a scope of their own, tpscope). 0 when it cannot be.
     recursive integer function instance(g, st, s) result(id)
         integer, value :: g, st, s
         integer :: n, pl, j, k, a, npos, ps, cs, c, d, i
@@ -1210,7 +1210,7 @@ contains
         end subroutine grow_insts
     end function instance
 
-    ! The N_DECL declaring type parameter name in TYPE definition n, or 0.
+    !> The N_DECL declaring type parameter name in TYPE definition n, or 0.
     integer function param_decl(n, name) result(d)
         integer, value :: n
         character(*), intent(in) :: name
@@ -1226,8 +1226,8 @@ contains
         d = 0
     end function param_decl
 
-    ! EXTERNAL procedures: functions when typed, otherwise of unknown kind
-    ! (callable, and passable as arguments).
+    !> EXTERNAL procedures: functions when typed, otherwise of unknown kind
+    !> (callable, and passable as arguments).
     recursive subroutine declare_external(st, s)
         integer, value :: st, s
         integer :: j, id
@@ -1258,7 +1258,7 @@ contains
         end do
     end subroutine declare_external
 
-    ! Whether the file defines an external function named name.
+    !> Whether the file defines an external function named name.
     logical function file_function(name) result(yes)
         character(*), intent(in) :: name
         integer :: i, u
@@ -1388,9 +1388,9 @@ contains
             end select
         end function spec_stmt
 
-        ! Whether st defines a statement function, f(x, y) = expr, f not an
-        ! array: f becomes a function of its type, and the dummies are
-        ! variables of the unit (declared in the output if typed implicitly).
+        !> Whether st defines a statement function, f(x, y) = expr, f not an
+        !> array: f becomes a function of its type, and the dummies are
+        !> variables of the unit (declared in the output if typed implicitly).
         logical function stmt_function(st) result(yes)
             integer, value :: st
             integer :: t, q, id, d
@@ -1624,7 +1624,7 @@ contains
         end select
     end subroutine type_stmt
 
-    ! BLOCK: a scope of its own.
+    !> `BLOCK`: a scope of its own.
     recursive subroutine type_construct_block(st)
         integer, value :: st
         integer :: s, saved
@@ -1636,9 +1636,9 @@ contains
         cur_scope = saved
     end subroutine type_construct_block
 
-    ! DO CONCURRENT or FORALL: its indices are INTEGER variables of the
-    ! construct (of the header's kind, or else of the variable of that name
-    ! outside).
+    !> DO CONCURRENT or FORALL: its indices are INTEGER variables of the
+    !> construct (of the header's kind, or else of the variable of that name
+    !> outside).
     recursive subroutine type_concurrent(st)
         integer, value :: st
         integer :: s, saved, h, j, sp, id, outer
@@ -1690,10 +1690,10 @@ contains
                                        'is not translated yet')
     end subroutine check_enum_case
 
-    ! x = t(..., m, ...), with m an ALLOCATABLE variable for an ALLOCATABLE
-    ! component: m is assigned after the constructor, if allocated (see
-    ! moved). Only for a scalar target the constructor does not refer to,
-    ! and a type that extends none.
+    !> x = t(..., m, ...), with m an ALLOCATABLE variable for an ALLOCATABLE
+    !> component: m is assigned after the constructor, if allocated (see
+    !> moved). Only for a scalar target the constructor does not refer to,
+    !> and a type that extends none.
     subroutine constructor_moves(st)
         integer, value :: st
         integer :: c, ty, j, k, npos, comp, v, i
@@ -1798,10 +1798,10 @@ contains
         end do
     end function refers_to
 
-    ! A PRINT or WRITE with AT edit descriptors (F2023) in its constant
-    ! format: translatable when every CHARACTER edit is AT (so each CHARACTER
-    ! item meets one, whatever the sizes of arrays) and each item is a
-    ! scalar, a whole array or an implied DO of scalars.
+    !> A PRINT or WRITE with AT edit descriptors (F2023) in its constant
+    !> format: translatable when every CHARACTER edit is AT (so each CHARACTER
+    !> item meets one, whatever the sizes of arrays) and each item is a
+    !> scalar, a whole array or an implied DO of scalars.
     subroutine check_at_format(st)
         integer, value :: st
         type(format_t) :: fmt
@@ -1880,7 +1880,7 @@ contains
         end function lower_text
     end subroutine check_at_format
 
-    ! Whether format node f names a namelist group (NML=g, or g).
+    !> Whether format node f names a namelist group (NML=g, or g).
     logical function is_namelist_ref(f) result(yes)
         integer, value :: f
         integer :: id
@@ -1894,7 +1894,7 @@ contains
         if (id > 0) yes = syms(id)%what == W_NAMELIST
     end function is_namelist_ref
 
-    ! BOZ constant x (F2023) takes type t, if INTEGER or REAL.
+    !> BOZ constant x (F2023) takes type t, if INTEGER or REAL.
     recursive subroutine mark_boz(x, t)
         integer, value :: x
         type(tinfo_t), intent(in) :: t
@@ -1914,8 +1914,8 @@ contains
         ann(x)%kind = t%kind
     end subroutine mark_boz
 
-    ! A conditional argument with .NIL. leaves its argument out: a positional
-    ! one followed by other positional arguments would need their keywords.
+    !> A conditional argument with .NIL. leaves its argument out: a positional
+    !> one followed by other positional arguments would need their keywords.
     subroutine check_nil_arg(st, j)
         integer, value :: st, j
         integer :: a, q, x
@@ -2185,9 +2185,9 @@ contains
         call store_ann(e, t)
     end function type_expr
 
-    ! ann(e) = t, with the specific procedure of a generic only on the
-    ! reference that resolved it (spec_src), not on the expressions that
-    ! contain it (or are its value, as parentheses are).
+    !> ann(e) = t, with the specific procedure of a generic only on the
+    !> reference that resolved it (spec_src), not on the expressions that
+    !> contain it (or are its value, as parentheses are).
     subroutine store_ann(e, t)
         integer, value :: e
         type(tinfo_t), intent(inout) :: t
@@ -2288,9 +2288,9 @@ contains
         t%rank = t%rank + tp%rank
     end function type_component
 
-    ! The multiple subscripts (F2023) of array reference e, of rank rank:
-    ! each N_MULTI gets the number of subscripts it stands for (ann%pval),
-    ! which the emitter writes out; a variable or an array constructor.
+    !> The multiple subscripts (F2023) of array reference e, of rank rank:
+    !> each N_MULTI gets the number of subscripts it stands for (ann%pval),
+    !> which the emitter writes out; a variable or an array constructor.
     subroutine count_multi(e, rank)
         integer, value :: e, rank
         integer :: j, k, nother, nmulti, x
@@ -2330,7 +2330,7 @@ contains
             if (nodes(kid(e, j))%kind == N_MULTI) ann(kid(e, j))%pval = sz(j)
         end do
     contains
-        ! -1 unknown, -2 not translatable, -3 absent.
+        !> -1 unknown, -2 not translatable, -3 absent.
         integer function part_size(p) result(n)
             integer, value :: p
             integer :: q
@@ -2347,7 +2347,7 @@ contains
         end function part_size
     end subroutine count_multi
 
-    ! name(args): an array element or section, a substring, a function call.
+    !> name(args): an array element or section, a substring, a function call.
     recursive function type_call(e) result(t)
         integer, value :: e
         type(tinfo_t) :: t
@@ -2445,8 +2445,8 @@ contains
     end function type_call
 
     ! ------------------------------------------------------------------ generics
-    ! The result of reference e to generic g: that of the specific procedure
-    ! its arguments (already typed) select.
+    !> The result of reference e to generic g: that of the specific procedure
+    !> its arguments (already typed) select.
     recursive function generic_call(g, e) result(t)
         integer, value :: g, e
         type(tinfo_t) :: t
@@ -2475,8 +2475,8 @@ contains
         spec_src = e
     end function generic_call
 
-    ! CALL st of generic subroutine g: the specific its arguments select,
-    ! kept in ann(st)%specific.
+    !> CALL st of generic subroutine g: the specific its arguments select,
+    !> kept in ann(st)%specific.
     recursive subroutine call_specific(st, g)
         integer, value :: st, g
         type(tinfo_t) :: at(nkids(st))
@@ -2491,8 +2491,8 @@ contains
         if (p > 0) ann(st)%specific = syms(p)%name
     end subroutine call_specific
 
-    ! An operator applied to a structure, or a defined operator: the result
-    ! of the specific procedure of its OPERATOR interface that matches.
+    !> An operator applied to a structure, or a defined operator: the result
+    !> of the specific procedure of its OPERATOR interface that matches.
     recursive function generic_operator(e, ta, tb, nopnd) result(t)
         integer, value :: e, nopnd
         type(tinfo_t), intent(in) :: ta, tb
@@ -2528,11 +2528,11 @@ contains
         spec_src = e
     end function generic_operator
 
-    ! An intrinsic operator applied to operands of intrinsic types, which an
-    ! OPERATOR interface extends (as + of CHARACTER values): whether one of
-    ! its specifics matches them, and then its result t. (A specific may
-    ! not match operands the intrinsic operation accepts, so a match is the
-    ! defined operation.)
+    !> An intrinsic operator applied to operands of intrinsic types, which an
+    !> OPERATOR interface extends (as + of CHARACTER values): whether one of
+    !> its specifics matches them, and then its result t. (A specific may
+    !> not match operands the intrinsic operation accepts, so a match is the
+    !> defined operation.)
     recursive logical function defined_intrinsic_op(e, ta, tb, nopnd, t) result(yes)
         integer, value :: e, nopnd
         type(tinfo_t), intent(in) :: ta, tb
@@ -2560,8 +2560,8 @@ contains
         spec_src = e
     end function defined_intrinsic_op
 
-    ! The spellings of an operator in OPERATOR(...): its symbol, and the
-    ! other form of a relational one.
+    !> The spellings of an operator in OPERATOR(...): its symbol, and the
+    !> other form of a relational one.
     subroutine operator_names(op, unary, name, sym, alt)
         integer, value :: op
         logical, intent(in) :: unary
@@ -2591,9 +2591,9 @@ contains
         if (unary) continue
     end subroutine operator_names
 
-    ! The specific procedure of generic g that actual arguments of types at
-    ! (with keywords kw, '' for positional ones) select, or 0. A
-    ! nonelemental one is preferred to an elemental one.
+    !> The specific procedure of generic g that actual arguments of types at
+    !> (with keywords kw, '' for positional ones) select, or 0. A
+    !> nonelemental one is preferred to an elemental one.
     recursive integer function pick_specific(g, at, kw) result(p)
         integer, value :: g
         type(tinfo_t), intent(in) :: at(:)
@@ -2615,7 +2615,7 @@ contains
         p = 0
     end function pick_specific
 
-    ! Whether procedure q accepts actual arguments of types at.
+    !> Whether procedure q accepts actual arguments of types at.
     logical function matches(q, at, kw) result(yes)
         integer, value :: q
         type(tinfo_t), intent(in) :: at(:)
@@ -2663,8 +2663,8 @@ contains
         yes = .true.
     end function matches
 
-    ! The argument of intrinsic call e at position pos or with keyword kw (0
-    ! when absent).
+    !> The argument of intrinsic call e at position pos or with keyword kw (0
+    !> when absent).
     integer function arg(e, pos, kw) result(a)
         integer, value :: e, pos
         character(*), intent(in) :: kw
@@ -2946,7 +2946,7 @@ contains
     end function ann_of
 
     ! ------------------------------------------------------------------ constants
-    ! The value of INTEGER constant expression e in scope s, as kinds need.
+    !> The value of INTEGER constant expression e in scope s, as kinds need.
     recursive subroutine const_int(e, s, v, ok)
         integer, value :: e, s
         integer(i8), intent(out) :: v
@@ -3035,7 +3035,7 @@ contains
         if (nodes(k)%kind == N_KWARG) plain = nodes(k)%a
     end function plain
 
-    ! SELECTED_REAL_KIND(p, r), as gfortran's kinds 4, 8, 10 and 16.
+    !> SELECTED_REAL_KIND(p, r), as gfortran's kinds 4, 8, 10 and 16.
     recursive subroutine real_kind(e, s, v, ok)
         integer, value :: e, s
         integer(i8), intent(out) :: v

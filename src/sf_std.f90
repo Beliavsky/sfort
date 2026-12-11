@@ -1,8 +1,8 @@
 ! SPDX-License-Identifier: MIT
-! Standard conformance (-std=f90, f95, f2003, f2008, f2018, f2023): with a
-! standard chosen, a feature of a later standard, an extension, or a
-! feature deleted by then is an error, and an obsolescent one a warning.
-! Without -std (std_level 0, as for -std=legacy or gnu), nothing is checked.
+!> Standard conformance (-std=f90, f95, f2003, f2008, f2018, f2023): with a
+!> standard chosen, a feature of a later standard, an extension, or a
+!> feature deleted by then is an error, and an obsolescent one a warning.
+!> Without -std (std_level 0, as for -std=legacy or gnu), nothing is checked.
 module sf_std
     use sf_base, only: die, warn, EXIT_SOURCE_ERROR
     implicit none
@@ -10,13 +10,13 @@ module sf_std
     public :: std_level, intrinsic_year, std_set, std_require, std_extension, std_deleted, std_obsolescent, std_intrinsic, &
               std_name, std_format
 
-    ! The standard checked against, by its year (1990, 1995, 2003, 2008,
-    ! 2018, 2023), or 0 for none.
+    !> The standard checked against, by its year (1990, 1995, 2003, 2008,
+    !> 2018, 2023), or 0 for none.
     integer :: std_level = 0
 
 contains
 
-    ! -std=name: true if name is known.
+    !> -std=name: true if name is known.
     logical function std_set(name) result(ok)
         character(*), intent(in) :: name
         ok = .true.
@@ -32,7 +32,7 @@ contains
         end select
     end function std_set
 
-    ! "Fortran 2008", for a year.
+    !> "Fortran 2008", for a year.
     function std_name(year) result(s)
         integer, intent(in) :: year
         character(:), allocatable :: s
@@ -58,7 +58,7 @@ contains
         end select
     end function option_name
 
-    ! Feature what, of the standard of year: an error with an earlier one.
+    !> Feature what, of the standard of year: an error with an earlier one.
     subroutine std_require(year, what, line, col)
         integer, intent(in) :: year, line, col
         character(*), intent(in) :: what
@@ -66,7 +66,7 @@ contains
         call die(line, col, what//' is '//std_name(year)//', not allowed with '//option_name(), EXIT_SOURCE_ERROR)
     end subroutine std_require
 
-    ! An extension: an error with any standard.
+    !> An extension: an error with any standard.
     subroutine std_extension(what, line, col)
         character(*), intent(in) :: what
         integer, intent(in) :: line, col
@@ -74,7 +74,7 @@ contains
         call die(line, col, what//' is not standard Fortran, not allowed with '//option_name(), EXIT_SOURCE_ERROR)
     end subroutine std_extension
 
-    ! A feature deleted by the standard of year: an error from then on.
+    !> A feature deleted by the standard of year: an error from then on.
     subroutine std_deleted(year, what, line, col)
         integer, intent(in) :: year, line, col
         character(*), intent(in) :: what
@@ -83,7 +83,7 @@ contains
                  EXIT_SOURCE_ERROR)
     end subroutine std_deleted
 
-    ! A feature made obsolescent by the standard of year: a warning.
+    !> A feature made obsolescent by the standard of year: a warning.
     subroutine std_obsolescent(year, what, line, col)
         integer, intent(in) :: year, line, col
         character(*), intent(in) :: what
@@ -91,9 +91,9 @@ contains
         call warn(line, col, what//' is obsolescent in '//std_name(year))
     end subroutine std_obsolescent
 
-    ! A format (its text, at line and col), already found valid: its edit
-    ! descriptors of later standards (I0 and F0.d F95; DC, DP and RN.. F2003;
-    ! G0 and *( F2008; EX F2018; AT and LZ F2023).
+    !> A format (its text, at line and col), already found valid: its edit
+    !> descriptors of later standards (I0 and F0.d F95; DC, DP and RN.. F2003;
+    !> G0 and *( F2008; EX F2018; AT and LZ F2023).
     subroutine std_format(text, line, col)
         character(*), intent(in) :: text
         integer, intent(in) :: line, col
@@ -165,8 +165,8 @@ contains
         end subroutine zero_width
     end subroutine std_format
 
-    ! An intrinsic procedure name: an error if it is of a later standard,
-    ! or not standard.
+    !> An intrinsic procedure name: an error if it is of a later standard,
+    !> or not standard.
     subroutine std_intrinsic(name, line, col)
         character(*), intent(in) :: name
         integer, intent(in) :: line, col
@@ -180,8 +180,8 @@ contains
         end if
     end subroutine std_intrinsic
 
-    ! The standard an intrinsic procedure (or an intrinsic module's) came
-    ! in: 1990 for those of Fortran 90 and older, -1 for an extension.
+    !> The standard an intrinsic procedure (or an intrinsic module's) came
+    !> in: 1990 for those of Fortran 90 and older, -1 for an extension.
     integer function intrinsic_year(name) result(y)
         character(*), intent(in) :: name
         select case (name)

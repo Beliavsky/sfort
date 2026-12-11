@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-! Command-line driver: read a source file, compile it to bytecode and run it.
+!> Command-line driver: read a source file, compile it to bytecode and run it.
 module sf_driver
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
     use sf_base
@@ -25,41 +25,41 @@ module sf_driver
     private
     public :: run_command_line, SFORT_VERSION
 
-    ! --no-native: modules marked !$sfort native are interpreted.
+    !> `--no-native`: modules marked !$sfort native are interpreted.
     logical :: no_native = .false.
 
-    ! The Fortran backend: --emit-fortran writes the generated source (to -o
-    ! or standard output); --compile builds an executable from it with fc
-    ! (--fc, or SFORT_FC; gfortran by default).
+    !> The Fortran backend: --emit-fortran writes the generated source (to -o
+    !> or standard output); --compile builds an executable from it with fc
+    !> (--fc, or SFORT_FC; gfortran by default).
     logical :: emit_only = .false., compile_exe = .false., keep_generated = .false., want_types = .false.
     character(:), allocatable :: out_path, fc_name
 
-    ! A REPL step: where to save the state when the program stops; where to
-    ! write the compile and run times ('' for nowhere), and the clock.
+    !> A REPL step: where to save the state when the program stops; where to
+    !> write the compile and run times ('' for nowhere), and the clock.
     character(:), allocatable :: step_state_out, step_time_file
 
-    ! The preprocessor: cpp_mode 1 for -cpp, -1 for -nocpp, 0 to preprocess
-    ! the files gfortran preprocesses (.F90, .F, ...); the -D and -U options
-    ! in order ("D" or "U" then the text); the -I directories.
+    !> The preprocessor: cpp_mode 1 for -cpp, -1 for -nocpp, 0 to preprocess
+    !> the files gfortran preprocesses (.F90, .F, ...); the -D and -U options
+    !> in order ("D" or "U" then the text); the -I directories.
     integer :: cpp_mode = 0
     type(string_t), allocatable :: cpp_opts(:), inc_dirs(:)
 
-    ! Fixed source form: form_mode 1 for -ffixed-form, -1 for -ffree-form,
-    ! 0 by the suffix (.f, .for, .ftn, .f77, .fpp, any case); the line length
-    ! (-ffixed-line-length-n, 0 for none); whether the file being read is in
-    ! fixed form (INCLUDE files take the form of the file including them).
+    !> Fixed source form: form_mode 1 for -ffixed-form, -1 for -ffree-form,
+    !> 0 by the suffix (.f, .for, .ftn, .f77, .fpp, any case); the line length
+    !> (-ffixed-line-length-n, 0 for none); whether the file being read is in
+    !> fixed form (INCLUDE files take the form of the file including them).
     integer :: form_mode = 0, fixed_len = 72
-    ! -std: the first line longer than the standard allows (0 for none).
+    !> `-std`: the first line longer than the standard allows (0 for none).
     integer :: long_line = 0
 
-    ! Modules of gfortran module files (.mod, found in the -I directories,
-    ! read as stubs; see sf_modfile): their names, the directories of their
-    ! .mod files, and by procedure the name a wrapper calls. link_opts: the
-    ! -L, -l options and the object and library files given, for building
-    ! their wrappers.
+    !> Modules of gfortran module files (.mod, found in the -I directories,
+    !> read as stubs; see sf_modfile): their names, the directories of their
+    !> .mod files, and by procedure the name a wrapper calls. link_opts: the
+    !> -L, -l options and the object and library files given, for building
+    !> their wrappers.
     type :: ext_mod_t
-        ! (stub: the file of its stub in the cache; shown, the module file,
-        ! which messages about the stub name.)
+        !> (stub: the file of its stub in the cache; shown, the module file,
+        !> which messages about the stub name.)
         character(:), allocatable :: name, dir, stub, shown
         type(name_t), allocatable :: specs(:), calls(:)
     end type ext_mod_t
@@ -67,16 +67,16 @@ module sf_driver
     character(:), allocatable :: link_opts
     logical :: fixed_now = .false.
 
-    ! --dep: the files of the modules the program uses are found (in the
-    ! directory of the program, then the -I directories) and read before it;
-    ! --deps-list writes their order instead of running the program.
+    !> `--dep`: the files of the modules the program uses are found (in the
+    !> directory of the program, then the -I directories) and read before it;
+    !> --deps-list writes their order instead of running the program.
     logical :: want_dep = .false., deps_list = .false.
 
-    ! A file --dep may read: the modules and submodules it defines ("m",
-    ! "m:s"), those it needs (USEd modules; the parent of a submodule), the
-    ! parent keys of its submodules, whether it has a main program, the
-    ! search group it is in (0 a file given to sfort, k the k-th directory)
-    ! and its state (0 not seen, 1 being resolved, 2 placed).
+    !> A file --dep may read: the modules and submodules it defines ("m",
+    !> "m:s"), those it needs (USEd modules; the parent of a submodule), the
+    !> parent keys of its submodules, whether it has a main program, the
+    !> search group it is in (0 a file given to sfort, k the k-th directory)
+    !> and its state (0 not seen, 1 being resolved, 2 placed).
     type :: dep_file_t
         character(:), allocatable :: path
         type(string_t), allocatable :: provides(:), needs(:), parents(:)
@@ -91,8 +91,8 @@ module sf_driver
     type(string_t), allocatable :: dep_dirs(:)
     integer, allocatable :: dep_groups(:)
 
-    ! --fpm: the program of an fpm package (an executable, or with --test or
-    ! --example one of those), with what fpm.toml says.
+    !> `--fpm`: the program of an fpm package (an executable, or with --test or
+    !> --example one of those), with what fpm.toml says.
     logical :: want_fpm = .false.
     character(8) :: fpm_kind = 'exe'
     integer(i8) :: clock_rate = 1, clock_start = 0, clock_compiled = 0
@@ -348,9 +348,9 @@ contains
         call quit(0)
     end subroutine run_command_line
 
-    ! The Fortran backend. The program is first compiled to bytecode, which
-    ! reports any error as running it would; the tree the backend uses is a
-    ! second parse, since compiling rewrites the tree it compiles.
+    !> The Fortran backend. The program is first compiled to bytecode, which
+    !> reports any error as running it would; the tree the backend uses is a
+    !> second parse, since compiling rewrites the tree it compiles.
     subroutine backend(srcname, src)
         character(*), intent(in) :: srcname, src
         integer :: root, k
@@ -381,11 +381,11 @@ contains
         end if
     end subroutine backend
 
-    ! --compile: the generated source compiled with fc into the executable
-    ! (-o, or the source's name without its extension). The source and the
-    ! compiler's module files go to a build directory under the native
-    ! modules' cache, removed after a successful build; --keep-generated
-    ! writes the source beside the executable instead, as name.sfort.f90.
+    !> `--compile`: the generated source compiled with fc into the executable
+    !> (-o, or the source's name without its extension). The source and the
+    !> compiler's module files go to a build directory under the native
+    !> modules' cache, removed after a successful build; --keep-generated
+    !> writes the source beside the executable instead, as name.sfort.f90.
     subroutine build_executable(srcname, text)
         character(*), intent(in) :: srcname, text
         character(:), allocatable :: exe, dir, gen, log, cmd, flags
@@ -474,7 +474,7 @@ contains
         close (u)
     end subroutine write_text
 
-    ! Modules marked "!$sfort native" in the source (none with --no-native).
+    !> Modules marked "!$sfort native" in the source (none with --no-native).
     subroutine register_native(src)
         character(*), intent(in) :: src
         type(string_t), allocatable :: names(:), prefixes(:), bodies(:), tails(:)
@@ -493,8 +493,8 @@ contains
         end do
     end subroutine register_native
 
-    ! The name messages give file path: for the stub of a module file, the
-    ! module file.
+    !> The name messages give file path: for the stub of a module file, the
+    !> module file.
     function shown_name(path) result(s)
         character(*), intent(in) :: path
         character(:), allocatable :: s
@@ -506,7 +506,7 @@ contains
         end do
     end function shown_name
 
-    ! ",a,b" as the names a and b.
+    !> ",a,b" as the names a and b.
     subroutine split_names(s, list)
         character(*), intent(in) :: s
         type(mstring_t), allocatable, intent(out) :: list(:)
@@ -521,9 +521,9 @@ contains
         end do
     end subroutine split_names
 
-    ! The stubs of the modules of gfortran module files that the REPL's
-    ! program src uses, put before it; skip, the line from which statements
-    ! run, shifted with it.
+    !> The stubs of the modules of gfortran module files that the REPL's
+    !> program src uses, put before it; skip, the line from which statements
+    !> run, shifted with it.
     subroutine repl_stubs(src, skip)
         character(:), allocatable, intent(inout) :: src
         integer, intent(inout) :: skip
@@ -549,8 +549,8 @@ contains
         if (skip > 0 .and. skip < huge(1)/2) skip = skip + line - 1
     end subroutine repl_stubs
 
-    ! The options a REPL's child sforts need: the -I directories and the
-    ! link options (modules of gfortran module files, and their libraries).
+    !> The options a REPL's child sforts need: the -I directories and the
+    !> link options (modules of gfortran module files, and their libraries).
     function child_options() result(s)
         character(:), allocatable :: s
         integer :: k
@@ -565,8 +565,8 @@ contains
         end if
     end function child_options
 
-    ! (The build runs in its own directory: relative paths are made
-    ! relative to the current one by the shell's cd /d of the build dir.)
+    !> (The build runs in its own directory: relative paths are made
+    !> relative to the current one by the shell's cd /d of the build dir.)
     function absolute_dir(d) result(r)
         character(*), intent(in) :: d
         character(:), allocatable :: r
@@ -575,7 +575,7 @@ contains
         r = current_dir()//sep()//d
     end function absolute_dir
 
-    ! The link options, with relative paths of files and -L made absolute.
+    !> The link options, with relative paths of files and -L made absolute.
     function absolute_links(opts) result(r)
         character(*), intent(in) :: opts
         character(:), allocatable :: r, w, inner
@@ -616,7 +616,7 @@ contains
         if (len(p) >= 2) is_absolute = is_absolute .or. p(2:2) == ':'
     end function is_absolute
 
-    ! The current directory, by the shell.
+    !> The current directory, by the shell.
     function current_dir() result(d)
         character(:), allocatable :: d, tmp, text
         integer :: es, cs, k
@@ -656,10 +656,10 @@ contains
         link_opts = link_opts//s
     end subroutine add_link_opt
 
-    ! The modules src uses and does not define, that are not intrinsic, and
-    ! of which a gfortran module file is found (in the -I directories, then
-    ! the current one): their stubs, written to the cache, go before the
-    ! source files in paths. True if there are any.
+    !> The modules src uses and does not define, that are not intrinsic, and
+    !> of which a gfortran module file is found (in the -I directories, then
+    !> the current one): their stubs, written to the cache, go before the
+    !> source files in paths. True if there are any.
     logical function add_module_stubs(src, paths) result(any_added)
         character(*), intent(in) :: src
         type(string_t), allocatable, intent(inout) :: paths(:)
@@ -817,7 +817,7 @@ contains
         if (any_added) paths = [stubs, paths]
     end function add_module_stubs
 
-    ! --dump: the bytecode, one instruction a line (for developing sfort).
+    !> `--dump`: the bytecode, one instruction a line (for developing sfort).
     subroutine dump_bytecode()
         integer :: i
         do i = 1, prog%nc
@@ -870,10 +870,10 @@ contains
         write (output_unit, '(a)') 'Exit status: 0 success (or the STOP code), 1 source error, 2 runtime error.'
     end subroutine usage
 
-    ! A step of the REPL, in a child process: arguments k.. are the program
-    ! file, the state to restore and the state to save ('-' for none), the
-    ! line from which statements run, the mode (run, query, vars, shapes or
-    ! sizes) and, for vars, the names to show.
+    !> A step of the REPL, in a child process: arguments k.. are the program
+    !> file, the state to restore and the state to save ('-' for none), the
+    !> line from which statements run, the mode (run, query, vars, shapes or
+    !> sizes) and, for vars, the names to show.
     subroutine repl_step(k, n)
         integer, intent(in) :: k, n
         character(:), allocatable :: a(:), src, mode
@@ -935,7 +935,7 @@ contains
         call quit(0)
     end subroutine repl_step
 
-    ! At the end of a step (normal, or STOP): the times, then the state.
+    !> At the end of a step (normal, or STOP): the times, then the state.
     subroutine save_step()
         integer(i8) :: clock_end
         integer :: u
@@ -949,12 +949,12 @@ contains
         if (step_state_out /= '-') call repl_save(step_state_out)
     end subroutine save_step
 
-    ! @manifest: a file listing source files in compilation order, one a line,
-    ! appended to paths. Blank lines and lines starting with # or ! are
-    ! ignored; a relative path is relative to the manifest's directory.
-    ! --dep: paths, the files given, become the files the program needs in
-    ! the order they need: each after the files of the modules it uses and
-    ! before its submodules.
+    !> @manifest: a file listing source files in compilation order, one a line,
+    !> appended to paths. Blank lines and lines starting with # or ! are
+    !> ignored; a relative path is relative to the manifest's directory.
+    !> --dep: paths, the files given, become the files the program needs in
+    !> the order they need: each after the files of the modules it uses and
+    !> before its submodules.
     subroutine resolve_deps(paths)
         type(string_t), allocatable, intent(inout) :: paths(:)
         type(string_t), allocatable :: dirs(:), names(:), order(:)
@@ -1021,8 +1021,8 @@ contains
             end do
         end subroutine place
 
-        ! The file that defines module (or submodule) key, needed by file f:
-        ! a file given to sfort, else the first directory that has one.
+        !> The file that defines module (or submodule) key, needed by file f:
+        !> a file given to sfort, else the first directory that has one.
         integer function provider(key, f) result(h)
             character(*), intent(in) :: key
             integer, intent(in) :: f
@@ -1075,7 +1075,7 @@ contains
         end function where_searched
     end subroutine resolve_deps
 
-    ! d, ending with a separator unless empty.
+    !> d, ending with a separator unless empty.
     function with_sep(d) result(r)
         character(*), intent(in) :: d
         character(:), allocatable :: r
@@ -1084,8 +1084,8 @@ contains
         if (r(len(r):len(r)) /= '/' .and. r(len(r):len(r)) /= '\') r = r//sep()
     end function with_sep
 
-    ! The files (or with dirs, the subdirectories) in directory d ('' the
-    ! current one).
+    !> The files (or with dirs, the subdirectories) in directory d ('' the
+    !> current one).
     subroutine list_dir(d, names, dirs)
         character(*), intent(in) :: d
         type(string_t), allocatable, intent(out) :: names(:)
@@ -1127,7 +1127,7 @@ contains
         end do
     end subroutine list_dir
 
-    ! d and its subdirectories, at any depth.
+    !> d and its subdirectories, at any depth.
     recursive subroutine dir_tree(d, all)
         character(*), intent(in) :: d
         type(string_t), allocatable, intent(inout) :: all(:)
@@ -1157,9 +1157,9 @@ contains
         end if
     end function is_dir
 
-    ! --fpm: the program to run and where --dep looks for its modules, from
-    ! fpm.toml and those of the package's dependencies. paths holds the name
-    ! given, if any.
+    !> `--fpm`: the program to run and where --dep looks for its modules, from
+    !> fpm.toml and those of the package's dependencies. paths holds the name
+    !> given, if any.
     subroutine fpm_setup(paths)
         type(string_t), allocatable, intent(inout) :: paths(:)
         type(toml_entry_t), allocatable :: e(:)
@@ -1317,8 +1317,8 @@ contains
             end do
         end subroutine add_group
 
-        ! The library of the package in directory root (its manifest e):
-        ! search group g, and its include directories.
+        !> The library of the package in directory root (its manifest e):
+        !> search group g, and its include directories.
         subroutine add_library(root, e, n, g)
             character(*), intent(in) :: root
             type(toml_entry_t), intent(in) :: e(:)
@@ -1349,8 +1349,8 @@ contains
         end function joined
     end subroutine fpm_setup
 
-    ! --test or --example without a name: each program in turn, in a child
-    ! sfort; then the count of those that failed.
+    !> --test or --example without a name: each program in turn, in a child
+    !> sfort; then the count of those that failed.
     subroutine run_each(names)
         type(string_t), intent(in) :: names(:)
         character(:), allocatable :: self, cmd, failed
@@ -1401,7 +1401,7 @@ contains
         end do
     end function replace_all
 
-    ! Path p with one kind of separator and "d/.." and "./" taken out.
+    !> Path p with one kind of separator and "d/.." and "./" taken out.
     function tidy_path(p) result(r)
         character(*), intent(in) :: p
         character(:), allocatable :: r, part
@@ -1478,7 +1478,7 @@ contains
         k = 0
     end function dep_index
 
-    ! Record file path of search group g, with what it defines and needs.
+    !> Record file path of search group g, with what it defines and needs.
     subroutine add_dep_file(path, g)
         character(*), intent(in) :: path
         integer, intent(in) :: g
@@ -1494,7 +1494,7 @@ contains
         call scan_units(path, dfiles(ndfiles))
     end subroutine add_dep_file
 
-    ! The source files (by suffix) in directory dir ('' the current one).
+    !> The source files (by suffix) in directory dir ('' the current one).
     subroutine list_sources(dir, names)
         character(*), intent(in) :: dir
         type(string_t), allocatable, intent(out) :: names(:)
@@ -1512,8 +1512,8 @@ contains
         end do
     end subroutine list_sources
 
-    ! What file path defines and needs: its MODULE, SUBMODULE, PROGRAM and
-    ! USE statements, after preprocessing if it is preprocessed.
+    !> What file path defines and needs: its MODULE, SUBMODULE, PROGRAM and
+    !> USE statements, after preprocessing if it is preprocessed.
     subroutine scan_units(path, f)
         character(*), intent(in) :: path
         type(dep_file_t), intent(inout) :: f
@@ -1620,7 +1620,7 @@ contains
         end subroutine words
     end subroutine scan_units
 
-    ! The name at the start of s.
+    !> The name at the start of s.
     function name_at(s) result(nm)
         character(*), intent(in) :: s
         character(:), allocatable :: nm
@@ -1630,7 +1630,7 @@ contains
         nm = s(1:k - 1)
     end function name_at
 
-    ! Line s without its comment.
+    !> Line s without its comment.
     function strip_comment(s) result(r)
         character(*), intent(in) :: s
         character(:), allocatable :: r
@@ -1722,8 +1722,8 @@ contains
         end function absolute
     end subroutine read_manifest
 
-    ! The program is the source files in the order given, as one text; the
-    ! lines where each starts are recorded so that messages name the file.
+    !> The program is the source files in the order given, as one text; the
+    !> lines where each starts are recorded so that messages name the file.
     subroutine add_cpp_option(what, v)
         character(*), intent(in) :: what, v
         if (.not. allocated(cpp_opts)) allocate (cpp_opts(0), inc_dirs(0))
@@ -1734,8 +1734,8 @@ contains
         end if
     end subroutine add_cpp_option
 
-    ! Whether to preprocess file path: with -cpp, or for the suffixes
-    ! gfortran preprocesses.
+    !> Whether to preprocess file path: with -cpp, or for the suffixes
+    !> gfortran preprocesses.
     logical function preprocessed(path)
         character(*), intent(in) :: path
         integer :: k
@@ -1749,9 +1749,9 @@ contains
         end select
     end function preprocessed
 
-    ! -std: a line of n characters in free form, at most 132 (10000 from
-    ! Fortran 2023). The first one too long is reported once the program
-    ! is compiled, so that an error before it comes first.
+    !> `-std`: a line of n characters in free form, at most 132 (10000 from
+    !> Fortran 2023). The first one too long is reported once the program
+    !> is compiled, so that an error before it comes first.
     subroutine check_line_length(n, line)
         integer, intent(in) :: n, line
         if (long_line > 0) return
@@ -1766,8 +1766,8 @@ contains
                  'allowed by '//std_name(std_level), EXIT_SOURCE_ERROR)
     end subroutine report_long_line
 
-    ! Whether file path is in fixed form: by -ffixed-form or -ffree-form, or
-    ! by its suffix, as gfortran tells.
+    !> Whether file path is in fixed form: by -ffixed-form or -ffree-form, or
+    !> by its suffix, as gfortran tells.
     logical function fixed_form(path)
         character(*), intent(in) :: path
         integer :: k
@@ -1811,12 +1811,12 @@ contains
         end do
     end subroutine read_sources
 
-    ! Append the text of file path to src, line being the line of the text
-    ! where it starts; INCLUDE lines are replaced by the files they name.
-    ! stack holds the files being included, to catch one that includes itself.
-    ! mode: 1 preprocessed (#include lines are replaced too), 2 a file an
-    ! INCLUDE line of a preprocessed file names, which gfortran does not
-    ! preprocess, 0 neither.
+    !> Append the text of file path to src, line being the line of the text
+    !> where it starts; INCLUDE lines are replaced by the files they name.
+    !> stack holds the files being included, to catch one that includes itself.
+    !> mode: 1 preprocessed (#include lines are replaced too), 2 a file an
+    !> INCLUDE line of a preprocessed file names, which gfortran does not
+    !> preprocess, 0 neither.
     recursive subroutine add_file(path, src, line, stack, mode)
         character(*), intent(in) :: path
         character(:), allocatable, intent(inout) :: src
@@ -1881,8 +1881,8 @@ contains
         src = src//text(chunk:)
     end subroutine add_file
 
-    ! add_file for a preprocessed file, of text: each line through the
-    ! preprocessor, #include and INCLUDE lines replaced by their files.
+    !> add_file for a preprocessed file, of text: each line through the
+    !> preprocessor, #include and INCLUDE lines replaced by their files.
     recursive subroutine add_preprocessed(path, text, src, line, stack)
         character(*), intent(in) :: path, text
         character(:), allocatable, intent(inout) :: src
@@ -1925,8 +1925,8 @@ contains
         call cpp_end_file(d)
         call flush_buf()
     contains
-        ! (The lines so far, in free form if the file is fixed form: after the
-        ! preprocessor, as gfortran does.)
+        !> (The lines so far, in free form if the file is fixed form: after the
+        !> preprocessor, as gfortran does.)
         subroutine flush_buf()
             if (fixed_now) then
                 src = src//fixed_to_free(buf(1:nbuf), fixed_len)
@@ -1947,8 +1947,8 @@ contains
             nbuf = nbuf + len(s)
         end subroutine put
 
-        ! The file to read for an INCLUDE or #include of name: where an
-        ! INCLUDE looks, then in the -I directories.
+        !> The file to read for an INCLUDE or #include of name: where an
+        !> INCLUDE looks, then in the -I directories.
         function find_include(name, from, main, line, col) result(full)
             character(*), intent(in) :: name, from, main
             integer, intent(in) :: line, col
@@ -1975,8 +1975,8 @@ contains
         end function find_include
     end subroutine add_preprocessed
 
-    ! Whether s is an INCLUDE line, INCLUDE 'name' (or "name") alone on the
-    ! line, perhaps with a comment; col is the column of INCLUDE.
+    !> Whether s is an INCLUDE line, INCLUDE 'name' (or "name") alone on the
+    !> line, perhaps with a comment; col is the column of INCLUDE.
     logical function include_line(s, name, col) result(yes)
         character(*), intent(in) :: s
         character(:), allocatable, intent(out) :: name
@@ -2017,9 +2017,9 @@ contains
         yes = len(name) > 0
     end function include_line
 
-    ! The file an INCLUDE names: in the directory of the including file, then
-    ! in that of the source file given to sfort (where gfortran looks), then
-    ! as given (relative to the current directory).
+    !> The file an INCLUDE names: in the directory of the including file, then
+    !> in that of the source file given to sfort (where gfortran looks), then
+    !> as given (relative to the current directory).
     function included_path(name, from, main) result(p)
         character(*), intent(in) :: name, from, main
         character(:), allocatable :: p
@@ -2046,7 +2046,7 @@ contains
         end function in_dir_of
     end function included_path
 
-    ! Read the whole file, dropping a UTF-8 byte-order mark and CR characters.
+    !> Read the whole file, dropping a UTF-8 byte-order mark and CR characters.
     subroutine read_source(path, src)
         character(*), intent(in) :: path
         character(:), allocatable, intent(out) :: src

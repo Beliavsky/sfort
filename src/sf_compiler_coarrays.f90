@@ -1,17 +1,17 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): coarrays, run on one image, as
-! gfortran's -fcoarray=single runs them. A coarray is an ordinary variable
-! that also has a coshape; a coindexed object x[i] is x (an image index
-! other than 1, known at compile time, is an error); THIS_IMAGE, NUM_IMAGES,
-! the cobounds and the like are constants; SYNC statements, CRITICAL and
-! the collective subroutines change nothing but STAT=.
+!> Part of the compiler (see sf_compiler.f90): coarrays, run on one image, as
+!> gfortran's -fcoarray=single runs them. A coarray is an ordinary variable
+!> that also has a coshape; a coindexed object x[i] is x (an image index
+!> other than 1, known at compile time, is an error); THIS_IMAGE, NUM_IMAGES,
+!> the cobounds and the like are constants; SYNC statements, CRITICAL and
+!> the collective subroutines change nothing but STAT=.
 submodule (sf_compiler) sf_compiler_coarrays
     implicit none
 
 contains
 
-    ! Declaration s: the coshapes of its coarrays, for symbols that exist
-    ! (dummy arguments) or that add_symbol makes next.
+    !> Declaration s: the coshapes of its coarrays, for symbols that exist
+    !> (dummy arguments) or that add_symbol makes next.
     module subroutine note_coshapes(s)
         integer, value :: s
         integer :: i, e, id
@@ -47,9 +47,9 @@ contains
         end do
     end subroutine note_coshapes
 
-    ! Node n of a statement being compiled: its coindexed objects become the
-    ! objects (an ALLOCATE's give the coarray its coshape), and a coarray
-    ! inquiry becomes its value.
+    !> Node n of a statement being compiled: its coindexed objects become the
+    !> objects (an ALLOCATE's give the coarray its coshape), and a coarray
+    !> inquiry becomes its value.
     module recursive subroutine caf_rewrite(n)
         integer, value :: n
         integer :: j
@@ -96,8 +96,8 @@ contains
         end function stripped
     end subroutine caf_rewrite
 
-    ! Cosubscripts of x (of coarray id), all constants: the image they name
-    ! must be 1, the one image.
+    !> Cosubscripts of x (of coarray id), all constants: the image they name
+    !> must be 1, the one image.
     subroutine caf_check_image(x, id)
         integer, value :: x, id
         integer(i8) :: lo(15), hi(15), img, mult
@@ -121,8 +121,8 @@ contains
         if (img /= 1) call error_at(x, 'image '//int_str(img)//' does not exist: sfort runs one image')
     end subroutine caf_check_image
 
-    ! The cobounds of coarray id (lo, hi; the last upper one, "*", is its
-    ! lower one on one image) and its corank.
+    !> The cobounds of coarray id (lo, hi; the last upper one, "*", is its
+    !> lower one on one image) and its corank.
     subroutine caf_cobounds(id, at, lo, hi, rk)
         integer, value :: id, at
         integer(i8), intent(out) :: lo(15), hi(15)
@@ -148,9 +148,9 @@ contains
         call locate(at)
     end subroutine caf_cobounds
 
-    ! THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX, LCOBOUND, UCOBOUND, COSHAPE,
-    ! FAILED_IMAGES, STOPPED_IMAGES and IMAGE_STATUS on one image: node n
-    ! becomes their value.
+    !> THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX, LCOBOUND, UCOBOUND, COSHAPE,
+    !> FAILED_IMAGES, STOPPED_IMAGES and IMAGE_STATUS on one image: node n
+    !> becomes their value.
     subroutine caf_inquiry(n)
         integer, value :: n
         integer :: co, dm, id, r, k, q, sub
@@ -230,7 +230,7 @@ contains
             nodes(n) = nodes(r)
         end select
     contains
-        ! Argument number i, or by keyword kw, of n.
+        !> Argument number i, or by keyword kw, of n.
         integer function arg(i, kw) result(a)
             integer, value :: i
             character(*), intent(in) :: kw
@@ -295,9 +295,9 @@ contains
         end function array_node
     end subroutine caf_inquiry
 
-    ! SYNC ALL, SYNC IMAGES, SYNC MEMORY and CRITICAL on one image: STAT=
-    ! becomes 0 (and the images of SYNC IMAGES, if constant, must be 1).
-    ! LOCK, UNLOCK and EVENT statements are not supported yet.
+    !> SYNC ALL, SYNC IMAGES, SYNC MEMORY and CRITICAL on one image: STAT=
+    !> becomes 0 (and the images of SYNC IMAGES, if constant, must be 1).
+    !> LOCK, UNLOCK and EVENT statements are not supported yet.
     module subroutine gen_caf_stmt(s)
         integer, value :: s
         integer :: j, k, list, z
@@ -331,8 +331,8 @@ contains
             end select
         end do
     contains
-        ! The state of lock (or event) variable nodes(s)%a, which must be of
-        ! type want: its component.
+        !> The state of lock (or event) variable nodes(s)%a, which must be of
+        !> type want: its component.
         integer function state_of(want) result(c)
             character(*), intent(in) :: want
             integer :: dt
@@ -379,7 +379,7 @@ contains
             nodes(x)%b = b
         end function binary
 
-        ! The jump over the code that follows when condition c is false.
+        !> The jump over the code that follows when condition c is false.
         integer function jump_unless(c) result(j)
             integer, value :: c
             type(val_t) :: v
@@ -394,11 +394,11 @@ contains
             pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval=msg), 0, 0, 0, at_line, at_col)
         end subroutine fail_with
 
-        ! LOCK: an unlocked lock becomes locked (ACQUIRED_LOCK = true); one
-        ! this image holds already is the error condition STAT_LOCKED, with
-        ! or without ACQUIRED_LOCK (which is false only for a lock another
-        ! image holds, never on one image). UNLOCK: a locked one becomes
-        ! unlocked; an unlocked one is the error STAT_UNLOCKED.
+        !> `LOCK`: an unlocked lock becomes locked (ACQUIRED_LOCK = true); one
+        !> this image holds already is the error condition STAT_LOCKED, with
+        !> or without ACQUIRED_LOCK (which is false only for a lock another
+        !> image holds, never on one image). UNLOCK: a locked one becomes
+        !> unlocked; an unlocked one is the error STAT_UNLOCKED.
         subroutine gen_lock()
             integer :: st, acq, j1, j2
             st = spec('stat')
@@ -434,9 +434,9 @@ contains
             end if
         end subroutine gen_lock
 
-        ! EVENT POST adds 1 to the event's count; EVENT WAIT takes
-        ! UNTIL_COUNT (at least 1) from it, which must be there already: on
-        ! one image no other can post it.
+        !> EVENT POST adds 1 to the event's count; EVENT WAIT takes
+        !> UNTIL_COUNT (at least 1) from it, which must be there already: on
+        !> one image no other can post it.
         subroutine gen_event()
             integer :: st, n, j1
             st = spec('stat')

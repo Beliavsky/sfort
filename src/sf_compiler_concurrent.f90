@@ -1,34 +1,34 @@
 ! SPDX-License-Identifier: MIT
-! Part of the compiler (see sf_compiler.f90): DO CONCURRENT (F2008), with
-! locality specifiers (F2018) and REDUCE (F2023).
-!
-! The iterations run in order, as gfortran runs them without OpenMP, so
-! results agree with it. The construct becomes nested DO loops over hidden
-! copies of the bounds (evaluated once, before any iteration), in a scope
-! holding the indices, with the mask as an IF. Variables that are LOCAL or
-! LOCAL_INIT are declared again in a BLOCK around each iteration's
-! statements: a BLOCK's variables are new (undefined) on every entry, and a
-! LOCAL_INIT one is then assigned the outer variable's value. SHARED and
-! REDUCE variables are the outer ones (a reduction accumulates directly in
-! iteration order, as gfortran's does). The standard's restrictions on
-! branches, impure references and DEFAULT (NONE) are checked first.
+!> Part of the compiler (see sf_compiler.f90): DO CONCURRENT (F2008), with
+!> locality specifiers (F2018) and REDUCE (F2023).
+!>
+!> The iterations run in order, as gfortran runs them without OpenMP, so
+!> results agree with it. The construct becomes nested DO loops over hidden
+!> copies of the bounds (evaluated once, before any iteration), in a scope
+!> holding the indices, with the mask as an IF. Variables that are LOCAL or
+!> LOCAL_INIT are declared again in a BLOCK around each iteration's
+!> statements: a BLOCK's variables are new (undefined) on every entry, and a
+!> LOCAL_INIT one is then assigned the outer variable's value. SHARED and
+!> REDUCE variables are the outer ones (a reduction accumulates directly in
+!> iteration order, as gfortran's does). The standard's restrictions on
+!> branches, impure references and DEFAULT (NONE) are checked first.
 submodule (sf_compiler) sf_compiler_concurrent
     implicit none
 
-    ! check_body: the construct, the dc_labels of its statements and the names of
-    ! the constructs enclosing the statement being checked.
+    !> `check_body`: the construct, the dc_labels of its statements and the names of
+    !> the constructs enclosing the statement being checked.
     integer :: dc_cons = 0, nl = 0, ni = 0
     integer, allocatable :: dc_labels(:)
     character(len=64), allocatable :: inner(:)
-    ! check_default_none: the names that need no locality.
+    !> `check_default_none`: the names that need no locality.
     character(len=64), allocatable :: dc_own(:)
     integer :: no = 0
 
 contains
 
-    ! The type of index sp of FORALL or DO CONCURRENT header h: the header's
-    ! INTEGER kind, or else that of the variable of the same name in the
-    ! enclosing scope (cur_scope), which must be a scalar INTEGER.
+    !> The type of index sp of FORALL or DO CONCURRENT header h: the header's
+    !> INTEGER kind, or else that of the variable of the same name in the
+    !> enclosing scope (cur_scope), which must be a scalar INTEGER.
     module integer function concurrent_index_type(h, sp, what) result(ty)
         integer, value :: h, sp
         character(*), intent(in) :: what
@@ -239,7 +239,7 @@ contains
                                        'operation, not '//type_name(ty))
         end subroutine check_reduce
 
-        ! A hidden variable of type ty holding the value of bound expression e.
+        !> A hidden variable of type ty holding the value of bound expression e.
         integer function hidden_bound(e, ty) result(id)
             integer, value :: e, ty
             integer :: asg, t
@@ -282,8 +282,8 @@ contains
                       syms(id)%ty /= TY_NONE
     end function is_variable
 
-    ! The declaration of LOCAL variable it, like the outer variable id: of
-    ! its type, and of the bounds and length the outer one has.
+    !> The declaration of LOCAL variable it, like the outer variable id: of
+    !> its type, and of the bounds and length the outer one has.
     integer function local_decl(it, id) result(dn)
         integer, value :: it, id
         integer :: ty, e, shp, r, rg, l, c, clen, arr
@@ -377,7 +377,7 @@ contains
         nodes(n)%name = nm
     end function dc_name
 
-    ! LBOUND or UBOUND (fn) of array alias in dimension dim.
+    !> LBOUND or UBOUND (fn) of array alias in dimension dim.
     integer function dc_bound(fn, alias, dim, l, c) result(n)
         character(*), intent(in) :: fn, alias
         integer, value :: dim, l, c
@@ -387,7 +387,7 @@ contains
         call add_kid(n, dc_const(int(dim, i8), l, c))
     end function dc_bound
 
-    ! An INTEGER constant, which may be negative.
+    !> An INTEGER constant, which may be negative.
     integer function dc_const(v, l, c) result(n)
         integer(i8), intent(in) :: v
         integer, value :: l, c
@@ -403,7 +403,7 @@ contains
         end if
     end function dc_const
 
-    ! Branches out of the construct, RETURN and STOP are not allowed.
+    !> Branches out of the construct, RETURN and STOP are not allowed.
     subroutine check_body(s)
         integer, value :: s
         integer :: q
@@ -506,9 +506,9 @@ contains
                        int_str(int(lbl, i8))//')')
     end subroutine check_label
 
-    ! DEFAULT (NONE): every variable used in the statements has a locality,
-    ! except the indices and the variables of the construct's own BLOCKs,
-    ! DO CONCURRENT headers and implied DOs.
+    !> DEFAULT (NONE): every variable used in the statements has a locality,
+    !> except the indices and the variables of the construct's own BLOCKs,
+    !> DO CONCURRENT headers and implied DOs.
     subroutine check_default_none(s)
         integer, value :: s
         integer :: q
