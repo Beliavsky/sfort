@@ -14,6 +14,8 @@ cannot build, or whose output varies from run to run, are not counted.
 | Numerical Recipes in Fortran 77 | 255 | 235 (92.2%) | 241 (94.5%) with `-fwrapv --complex-as-real` | 2026-12-10 |
 | Numerical Recipes in Fortran 90 | 182 | 139 (76.4%) | 162 (89.0%) with `-fwrapv` (for gfortran too) | 2026-12-10 |
 | [amiller-statistics](https://github.com/Beliavsky/amiller-statistics) | 11 | 11 (100%) | | 2026-12-11 |
+| [amiller-geometry](https://github.com/Beliavsky/amiller-geometry) | 3 | 3 (100%) | | 2026-12-11 |
+| [amiller-polynomial-zeros](https://github.com/Beliavsky/amiller-polynomial-zeros) | 4 | 0 (0%): REAL kind 16 | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -75,6 +77,43 @@ amiller-statistics/src/lsq.f90
 amiller-statistics/src/find_sub.f90
 amiller-statistics/test/test_subset.f90
 ```
+
+## amiller-geometry
+
+[amiller-geometry](https://github.com/Beliavsky/amiller-geometry) (commit
+`2cfac7f`) packages Alan Miller's 2-D convex hull routine: the external
+subroutine `envelope` (`src/envelope.f90`) and a module with its interface
+and a wrapper, `convex_hull` (`src/amiller_geometry.f90`). The programs
+tested are its 2 tests (`test/`, which check their results and print
+`PASS`) and its example (`example/convex_hull_example.f90`). Each
+program's manifest lists the two sources of `src/` and the program; for
+example `test_envelope_files.txt`:
+
+```
+amiller-geometry/src/envelope.f90
+amiller-geometry/src/amiller_geometry.f90
+amiller-geometry/test/test_envelope.f90
+```
+
+## amiller-polynomial-zeros
+
+[amiller-polynomial-zeros](https://github.com/Beliavsky/amiller-polynomial-zeros)
+(commit `b5521b3`) is Dario Bini's Aberth method for the zeros of a
+polynomial, in Alan Miller's quadruple-precision adaptation. It depends on
+[amiller-quad-precision](https://github.com/Beliavsky/amiller-quad-precision)
+(commit `4bc2b1f`). The programs tested are its 3 tests (`test/`) and its
+example (`example/poly20.f90`), each with the manifest
+
+```
+amiller-quad-precision/src/quadruple_precision.f90
+amiller-quad-precision/src/quad_prec_complex.f90
+amiller-polynomial-zeros/src/poly_zeroes.f90
+amiller-polynomial-zeros/test/test_quadratic.f90
+```
+
+(the program last). gfortran builds and runs all 4. sfort rejects all 4:
+`quadruple_precision` declares its numbers `REAL(real128)`, and sfort has
+REAL kinds 4 and 8 only.
 
 ## Adding a code
 
