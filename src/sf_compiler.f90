@@ -642,6 +642,10 @@ module sf_compiler
     logical :: canonicalizing = .false., raw_leaf = .false.
     integer, allocatable :: bound_win(:), bound_idx(:)
     integer :: nbound = 0, nwindows = 0
+    ! The scope an interface body declared ahead of its external procedure
+    ! sits in (a module's), whose names (an abstract interface, a kind) its
+    ! declarations refer to; 0 otherwise (see forward_external).
+    integer :: iface_host = 0
     integer :: nlabels = 0, nbranches = 0
     integer :: blk_stack(512), blk_depth = 0, blk_count = 0
     ! Calls between functions: caller, callee and the source position.

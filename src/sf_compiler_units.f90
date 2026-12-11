@@ -1699,7 +1699,7 @@ contains
     ! pure functions that concern declarations.
     module subroutine declare_function(f, msc)
         integer, value :: f, msc
-        integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep
+        integer :: pid, args, nd, i, j, k, e, s, shape, ty, attrs, dm, spec, sc, a, id, gen_keep, host
         logical :: use_handle, any_decl, is_ar
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
@@ -1709,6 +1709,9 @@ contains
         integer, allocatable :: pproc(:), pty(:)
         logical, allocatable :: pptr(:)
         call locate(f)
+        ! (For this body only, not those of its dummy procedures.)
+        host = merge(iface_host, msc, iface_host > 0)
+        iface_host = 0
         call declare_dummy_interfaces(f, msc)
         fname = nodes(f)%name
         gen_keep = 0
@@ -1839,7 +1842,7 @@ contains
         ! A scratch scope holding the function's own PARAMETERs and USEs, which
         ! kind and bound expressions may refer to.
         call locate(f)
-        sc = push_scope(msc)
+        sc = push_scope(host)
         cur_scope = sc
         unit_scope = sc
         do k = 1, nkids(f)

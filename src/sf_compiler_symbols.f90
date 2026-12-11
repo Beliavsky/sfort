@@ -812,7 +812,12 @@ contains
         cur_scope = ext_scope
         unit_scope = ext_scope
         cur_proc = 0
+        ! (Declared among the external procedures, its declarations seen from
+        ! the scope of the interface block: PROCEDURE(name) of an abstract
+        ! interface of the module.)
+        iface_host = saved_scope
         call declare_function(f, ext_scope)
+        iface_host = 0
         cur_scope = saved_scope
         unit_scope = saved_unit
         cur_proc = saved_proc
@@ -990,19 +995,64 @@ contains
             end if
             if (nkids(o) /= syms(id)%rank) call error('"'//syms(id)%name//'" needs '// &
                                                      int_str(int(syms(id)%rank, i8))//' subscripts')
-            lin = 0
-            sub = 1
-            do dm = 1, syms(id)%rank
-                if (nodes(kid(o, dm))%kind == N_RANGE) call error('array sections in DATA are not supported yet')
-                ival = const_int(kid(o, dm))
-                call locate(o)
-                lo = prog%arrays(arr)%lo(dm)
-                if (ival < lo .or. ival > lo + prog%arrays(arr)%ext(dm) - 1) &
-                    call error('subscript '//int_str(ival)//' of "'//syms(id)%name//'" is out of bounds in DATA')
-                lin = lin + (ival - lo)*sub
-                sub = sub*prog%arrays(arr)%ext(dm)
-            end do
-            call set_element(arr, lin + 1, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+            ! An element, or a section (subscript triplets of constant bounds):
+            ! its elements in array element order, the first subscript fastest.
+            ! first, last, step: each subscript's triplet; at: the current one.
+            block
+                integer(i8) :: first(MAX_RANK), last(MAX_RANK), step(MAX_RANK), at(MAX_RANK), up
+                integer :: r, ks
+                r = syms(id)%rank
+                do dm = 1, r
+                    ks = kid(o, dm)
+                    lo = prog%arrays(arr)%lo(dm)
+                    up = lo + prog%arrays(arr)%ext(dm) - 1
+                    if (nodes(ks)%kind == N_RANGE) then
+                        first(dm) = lo
+                        last(dm) = up
+                        step(dm) = 1
+                        if (nodes(ks)%a /= 0) first(dm) = const_int(nodes(ks)%a)
+                        if (nodes(ks)%b /= 0) last(dm) = const_int(nodes(ks)%b)
+                        if (nodes(ks)%c /= 0) step(dm) = const_int(nodes(ks)%c)
+                        call locate(o)
+                        if (step(dm) == 0) call error('the stride of a section of "'//syms(id)%name// &
+                                                      '" in DATA is zero')
+                        ! (An empty section gives no values.)
+                        if ((step(dm) > 0 .and. first(dm) > last(dm)) .or. &
+                            (step(dm) < 0 .and. first(dm) < last(dm))) return
+                        ! (Its last element, on the stride.)
+                        last(dm) = first(dm) + ((last(dm) - first(dm))/step(dm))*step(dm)
+                    else
+                        first(dm) = const_int(ks)
+                        call locate(o)
+                        last(dm) = first(dm)
+                        step(dm) = 1
+                    end if
+                    if (min(first(dm), last(dm)) < lo .or. max(first(dm), last(dm)) > up) &
+                        call error('subscript '//int_str(merge(first(dm), last(dm), &
+                                   first(dm) < lo .or. first(dm) > up))//' of "'//syms(id)%name// &
+                                   '" is out of bounds in DATA')
+                end do
+                at(1:r) = first(1:r)
+                do
+                    lin = 0
+                    sub = 1
+                    do dm = 1, r
+                        lin = lin + (at(dm) - prog%arrays(arr)%lo(dm))*sub
+                        sub = sub*prog%arrays(arr)%ext(dm)
+                    end do
+                    call set_element(arr, lin + 1, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+                    ! The next subscripts: the first that is not at its last
+                    ! steps on, those before it start again.
+                    dm = 1
+                    do while (dm <= r)
+                        if (at(dm) /= last(dm)) exit
+                        at(dm) = first(dm)
+                        dm = dm + 1
+                    end do
+                    if (dm > r) exit
+                    at(dm) = at(dm) + step(dm)
+                end do
+            end block
         end subroutine data_object
 
         subroutine ensure_init(arr, n, ty)
