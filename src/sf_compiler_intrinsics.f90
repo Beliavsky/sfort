@@ -1520,7 +1520,8 @@ contains
                 case ('atanpi'); f = F_ATANPI
                 case default; f = F_ANINT
                 end select
-                if (f >= F_SIND .and. f <= F_ATANPI) then
+                if ((f >= F_SIND .and. f <= F_ATANPI) .or. (f >= F_EXP .and. f <= F_TANH) .or. &
+                    (f >= F_ASINH .and. f <= F_ERFC)) then
                     if (folds()) f = f + F_FOLD
                 end if
                 t = x%ty
@@ -2125,23 +2126,11 @@ contains
                 end if
             end do
             call locate(n)
-            if (prec <= 6 .and. rng <= 37) then
-                r = constant_int(4_i8, TY_I4)
-            else if (prec <= 15 .and. rng <= 307) then
-                r = constant_int(8_i8, TY_I4)
-            ! gfortran's kinds 10 and 16 (x86-64), which sfort does not have:
-            ! the value is gfortran's, and a declaration of that kind says so.
-            else if (prec <= 18 .and. rng <= 4931) then
-                r = constant_int(10_i8, TY_I4)
-            else if (prec <= 33 .and. rng <= 4931) then
-                r = constant_int(16_i8, TY_I4)
-            else if (prec > 33 .and. rng > 4931) then
-                r = constant_int(-3_i8, TY_I4)
-            else if (prec > 33) then
-                r = constant_int(-1_i8, TY_I4)
-            else
-                r = constant_int(-2_i8, TY_I4)
-            end if
+            ! gfortran's value on this system, as the gfortran that built sfort
+            ! gives it: on x86-64 18 digits are kind 10, on ARM kind 16. (Kinds
+            ! 10 and 16 sfort has no variables of: a declaration says so.)
+            r = constant_int(int(selected_real_kind(int(max(-99999_i8, min(prec, 99999_i8))), &
+                                                    int(max(-99999_i8, min(rng, 99999_i8)))), i8), TY_I4)
         end function selected_real_kind_value
 
     end function gen_call

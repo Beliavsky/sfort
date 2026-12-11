@@ -2,7 +2,9 @@
 ! ATAN2D and SINPI ... ATAN2PI, of both kinds, elemental, and of constant
 ! arguments; SELECTED_LOGICAL_KIND and the LOGICAL8 ... REAL16 constants of
 ! ISO_FORTRAN_ENV. The expected output is trig_degrees_pi.out: sfort's
-! SINPI ... ATAN2PI are correctly rounded (checked with 200-bit arithmetic),
+! SINPI ... ATAN2PI and SIND ... ATAND are correctly rounded (checked with
+! 200-bit arithmetic; asind(0.5d0) is 30, at run time with gfortran
+! 30.000000000000004),
 ! gfortran's run-time ones are not always (tanpi(0.25d0) is
 ! 0.99999999999999989, cospi(0.5d0) 6.1e-17 with gfortran 17 on Windows),
 ! and gfortran built with a C library without sinpi (C23) cannot link it.

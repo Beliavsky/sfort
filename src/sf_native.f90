@@ -244,9 +244,9 @@ contains
         logical :: there
         call get_env('SFORT_NATIVE_FC', 'gfortran', fc)
         if (windows()) then
-            call get_env('SFORT_NATIVE_FLAGS', '-O2', flags)
+            call get_env('SFORT_NATIVE_FLAGS', '-O2 -ffp-contract=off', flags)
         else
-            call get_env('SFORT_NATIVE_FLAGS', '-O2 -fPIC', flags)
+            call get_env('SFORT_NATIVE_FLAGS', '-O2 -ffp-contract=off -fPIC', flags)
         end if
         dir = cache_dir()
         ! (A module of a gfortran module file: -I its directory and the link

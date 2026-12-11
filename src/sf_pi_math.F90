@@ -1,5 +1,6 @@
 ! The half-revolution trigonometric functions of Fortran 2023 (SINPI ...
-! ATAN2PI) for the VM, of kinds 4 and 8.
+! ATAN2PI) for the VM, of kinds 4 and 8, and the degree ones (SIND ...
+! ATAND), computed the same way.
 !
 ! By default they are computed here, in Fortran: in extended precision
 ! (80-bit, in hardware on x86), and in quadruple precision (in software,
@@ -23,6 +24,7 @@ module sf_pi_math
     implicit none
     private
     public :: sf_sinpi, sf_cospi, sf_tanpi, sf_asinpi, sf_acospi, sf_atanpi, sf_atan2pi
+    public :: sf_sind, sf_cosd, sf_tand, sf_asind, sf_acosd, sf_atand
 
     interface sf_sinpi
         module procedure sinpi4, sinpi8
@@ -45,6 +47,24 @@ module sf_pi_math
     interface sf_atan2pi
         module procedure atan2pi4, atan2pi8
     end interface
+    interface sf_sind
+        module procedure sind4, sind8
+    end interface
+    interface sf_cosd
+        module procedure cosd4, cosd8
+    end interface
+    interface sf_tand
+        module procedure tand4, tand8
+    end interface
+    interface sf_asind
+        module procedure asind4, asind8
+    end interface
+    interface sf_acosd
+        module procedure acosd4, acosd8
+    end interface
+    interface sf_atand
+        module procedure atand4, atand8
+    end interface
 
 #ifndef SFORT_LIBM_PI
     ! Extended precision (80 bits on x86, in hardware; else quadruple), and
@@ -52,8 +72,9 @@ module sf_pi_math
     integer, parameter :: qp = real128, xp = selected_real_kind(18)
     real(qp), parameter :: piq = 3.14159265358979323846264338327950288_qp
     real(xp), parameter :: pix = 3.14159265358979323846264338327950288_xp
+    ! (OP_DEG + one of these: the same in degrees.)
     integer, parameter :: OP_SIN = 1, OP_COS = 2, OP_TAN = 3, OP_COT = 4, OP_ASIN = 5, OP_ACOS = 6, &
-                          OP_ATAN = 7, OP_ATAN2 = 8
+                          OP_ATAN = 7, OP_ATAN2 = 8, OP_DEG = 10
 #endif
 
 contains
@@ -116,6 +137,54 @@ contains
         real(dp), intent(in) :: y, x
         r = atan2pi(y, x)
     end function atan2pi8
+    elemental real(sp) function sind4(x) result(r)
+        real(sp), intent(in) :: x
+        r = sind(x)
+    end function sind4
+    elemental real(dp) function sind8(x) result(r)
+        real(dp), intent(in) :: x
+        r = sind(x)
+    end function sind8
+    elemental real(sp) function cosd4(x) result(r)
+        real(sp), intent(in) :: x
+        r = cosd(x)
+    end function cosd4
+    elemental real(dp) function cosd8(x) result(r)
+        real(dp), intent(in) :: x
+        r = cosd(x)
+    end function cosd8
+    elemental real(sp) function tand4(x) result(r)
+        real(sp), intent(in) :: x
+        r = tand(x)
+    end function tand4
+    elemental real(dp) function tand8(x) result(r)
+        real(dp), intent(in) :: x
+        r = tand(x)
+    end function tand8
+    elemental real(sp) function asind4(x) result(r)
+        real(sp), intent(in) :: x
+        r = asind(x)
+    end function asind4
+    elemental real(dp) function asind8(x) result(r)
+        real(dp), intent(in) :: x
+        r = asind(x)
+    end function asind8
+    elemental real(sp) function acosd4(x) result(r)
+        real(sp), intent(in) :: x
+        r = acosd(x)
+    end function acosd4
+    elemental real(dp) function acosd8(x) result(r)
+        real(dp), intent(in) :: x
+        r = acosd(x)
+    end function acosd8
+    elemental real(sp) function atand4(x) result(r)
+        real(sp), intent(in) :: x
+        r = atand(x)
+    end function atand4
+    elemental real(dp) function atand8(x) result(r)
+        real(dp), intent(in) :: x
+        r = atand(x)
+    end function atand8
 #else
     ! ------------------------------------------------------ in Fortran (default)
     ! Kind 4: computed in kind 8, then rounded.
@@ -147,6 +216,30 @@ contains
         real(sp), intent(in) :: y, x
         r = real(atan2pi8(real(y, dp), real(x, dp)), sp)
     end function atan2pi4
+    elemental real(sp) function sind4(x) result(r)
+        real(sp), intent(in) :: x
+        r = real(sind8(real(x, dp)), sp)
+    end function sind4
+    elemental real(sp) function cosd4(x) result(r)
+        real(sp), intent(in) :: x
+        r = real(cosd8(real(x, dp)), sp)
+    end function cosd4
+    elemental real(sp) function tand4(x) result(r)
+        real(sp), intent(in) :: x
+        r = real(tand8(real(x, dp)), sp)
+    end function tand4
+    elemental real(sp) function asind4(x) result(r)
+        real(sp), intent(in) :: x
+        r = real(asind8(real(x, dp)), sp)
+    end function asind4
+    elemental real(sp) function acosd4(x) result(r)
+        real(sp), intent(in) :: x
+        r = real(acosd8(real(x, dp)), sp)
+    end function acosd4
+    elemental real(sp) function atand4(x) result(r)
+        real(sp), intent(in) :: x
+        r = real(atand8(real(x, dp)), sp)
+    end function atand4
 
     ! x = n/2 + f, with t = x reduced to [-1, 1] (exactly: x - 2*anint(x/2))
     ! and f in [-1/4, 1/4] (exact too); q = n modulo 4, the quarter
@@ -166,19 +259,22 @@ contains
     ! The value of function op at a (and b) in quadruple precision: op =
     ! OP_SIN sin(pi*a), OP_COS cos(pi*a), OP_TAN tan(pi*a), OP_COT
     ! 1/tan(pi*a), OP_ASIN asin(a)/pi, OP_ACOS acos(a)/pi, OP_ATAN
-    ! atan(a)/pi, OP_ATAN2 atan2(a, b)/pi.
+    ! atan(a)/pi, OP_ATAN2 atan2(a, b)/pi; OP_DEG + op the same with pi/180
+    ! for pi (a and the results in degrees).
     elemental real(qp) function evq(op, a, b) result(v)
         integer, intent(in) :: op
         real(dp), intent(in) :: a, b
-        select case (op)
-        case (OP_SIN); v = sin(piq*real(a, qp))
-        case (OP_COS); v = cos(piq*real(a, qp))
-        case (OP_TAN); v = tan(piq*real(a, qp))
-        case (OP_COT); v = 1/tan(piq*real(a, qp))
-        case (OP_ASIN); v = asin(real(a, qp))/piq
-        case (OP_ACOS); v = acos(real(a, qp))/piq
-        case (OP_ATAN); v = atan(real(a, qp))/piq
-        case default; v = atan2(real(a, qp), real(b, qp))/piq
+        real(qp) :: u
+        u = merge(piq/180, piq, op > OP_DEG)
+        select case (modulo(op, OP_DEG))
+        case (OP_SIN); v = sin(u*real(a, qp))
+        case (OP_COS); v = cos(u*real(a, qp))
+        case (OP_TAN); v = tan(u*real(a, qp))
+        case (OP_COT); v = 1/tan(u*real(a, qp))
+        case (OP_ASIN); v = asin(real(a, qp))/u
+        case (OP_ACOS); v = acos(real(a, qp))/u
+        case (OP_ATAN); v = atan(real(a, qp))/u
+        case default; v = atan2(real(a, qp), real(b, qp))/u
         end select
     end function evq
 
@@ -186,17 +282,19 @@ contains
     elemental real(xp) function evx(op, a, b) result(v)
         integer, intent(in) :: op
         real(dp), intent(in) :: a, b
-        select case (op)
-        case (OP_SIN); v = sin(pix*real(a, xp))
-        case (OP_COS); v = cos(pix*real(a, xp))
-        case (OP_TAN); v = tan(pix*real(a, xp))
-        case (OP_COT); v = 1/tan(pix*real(a, xp))
+        real(xp) :: u
+        u = merge(pix/180, pix, op > OP_DEG)
+        select case (modulo(op, OP_DEG))
+        case (OP_SIN); v = sin(u*real(a, xp))
+        case (OP_COS); v = cos(u*real(a, xp))
+        case (OP_TAN); v = tan(u*real(a, xp))
+        case (OP_COT); v = 1/tan(u*real(a, xp))
         ! (From (1 - a)(1 + a), exact: asin and acos of extended precision
         ! lose accuracy near 1, from 1 - a**2.)
-        case (OP_ASIN); v = atan2(real(a, xp), sqrt((1 - real(a, xp))*(1 + real(a, xp))))/pix
-        case (OP_ACOS); v = atan2(sqrt((1 - real(a, xp))*(1 + real(a, xp))), real(a, xp))/pix
-        case (OP_ATAN); v = atan(real(a, xp))/pix
-        case default; v = atan2(real(a, xp), real(b, xp))/pix
+        case (OP_ASIN); v = atan2(real(a, xp), sqrt((1 - real(a, xp))*(1 + real(a, xp))))/u
+        case (OP_ACOS); v = atan2(sqrt((1 - real(a, xp))*(1 + real(a, xp))), real(a, xp))/u
+        case (OP_ATAN); v = atan(real(a, xp))/u
+        case default; v = atan2(real(a, xp), real(b, xp))/u
         end select
     end function evx
 
@@ -340,5 +438,119 @@ contains
             r = fin(OP_ATAN2, y, x)
         end if
     end function atan2pi8
+
+    ! ---------------------------------------------------------- degrees
+    ! x reduced exactly: t = mod(x, 360), in (-360, 360), = 90*n + f, f in
+    ! [-45, 45] (t - 90*n is exact: below 45 n is 0, above it the unit in
+    ! the last place of t is at least 2**(-47)); q = n modulo 4.
+    elemental real(dp) function sind8(x) result(r)
+        real(dp), intent(in) :: x
+        real(dp) :: t, f
+        integer :: n
+        if (.not. abs(x) <= huge(x)) then
+            r = sin(x)
+            return
+        end if
+        ! (Of |x|, with the sign of x after: odd, as gfortran's, whose zeros
+        ! are sind(180) -0, sind(-180) +0.)
+        t = mod(abs(x), 360.0_dp)
+        n = nint(t/90)
+        f = t - 90*n
+        select case (modulo(n, 4))
+        case (0); r = fin(OP_DEG + OP_SIN, f, 0.0_dp)
+        case (1); r = fin(OP_DEG + OP_COS, f, 0.0_dp)
+        case (2); r = -fin(OP_DEG + OP_SIN, f, 0.0_dp)
+        case default; r = -fin(OP_DEG + OP_COS, f, 0.0_dp)
+        end select
+        if (sign(1.0_dp, x) < 0) r = -r
+    end function sind8
+
+    elemental real(dp) function cosd8(x) result(r)
+        real(dp), intent(in) :: x
+        real(dp) :: t, f
+        integer :: n
+        if (.not. abs(x) <= huge(x)) then
+            r = cos(x)
+            return
+        end if
+        t = mod(x, 360.0_dp)
+        n = nint(t/90)
+        f = t - 90*n
+        select case (modulo(n, 4))
+        case (0); r = fin(OP_DEG + OP_COS, f, 0.0_dp)
+        case (1); r = -fin(OP_DEG + OP_SIN, f, 0.0_dp)
+        case (2); r = -fin(OP_DEG + OP_COS, f, 0.0_dp)
+        case default; r = fin(OP_DEG + OP_SIN, f, 0.0_dp)
+        end select
+        if (r == 0) r = 0
+    end function cosd8
+
+    elemental real(dp) function tand8(x) result(r)
+        real(dp), intent(in) :: x
+        real(dp) :: t, u
+        if (.not. abs(x) <= huge(x)) then
+            r = tan(x)
+            return
+        end if
+        t = mod(x, 360.0_dp)
+        if (abs(t) == 90 .or. abs(t) == 270) then
+            ! (The poles: +Inf at 90 and -270, -Inf at 270 and -90.)
+            r = merge(1, -1, t == 90 .or. t == -270)*huge(x)*2
+            return
+        end if
+        ! u = t reduced to (-90, 90) (exactly: |t| above 90 and below 360).
+        u = mod(x, 180.0_dp)
+        if (u > 90) then
+            u = u - 180
+        else if (u < -90) then
+            u = u + 180
+        end if
+        if (abs(u) == 45) then
+            r = sign(1.0_dp, u)
+        else if (abs(u) < 45) then
+            r = fin(OP_DEG + OP_TAN, u, 0.0_dp)
+            if (r == 0) r = sign(0.0_dp, x)
+        else
+            ! (Near the pole: the cotangent of the exact complement.)
+            r = sign(1.0_dp, u)*fin(OP_DEG + OP_COT, 90 - abs(u), 0.0_dp)
+        end if
+    end function tand8
+
+    elemental real(dp) function asind8(x) result(r)
+        real(dp), intent(in) :: x
+        if (abs(x) == 1) then
+            r = sign(90.0_dp, x)
+        else if (x == 0) then
+            r = x
+        else
+            r = fin(OP_DEG + OP_ASIN, x, 0.0_dp)
+        end if
+    end function asind8
+
+    elemental real(dp) function acosd8(x) result(r)
+        real(dp), intent(in) :: x
+        if (x == 1) then
+            r = 0
+        else if (x == -1) then
+            r = 180
+        else if (x == 0) then
+            r = 90
+        else
+            r = fin(OP_DEG + OP_ACOS, x, 0.0_dp)
+        end if
+    end function acosd8
+
+    elemental real(dp) function atand8(x) result(r)
+        real(dp), intent(in) :: x
+        if (abs(x) == 1) then
+            r = sign(45.0_dp, x)
+        else if (abs(x) > huge(x)) then
+            r = sign(90.0_dp, x)
+        else if (x == 0) then
+            r = x
+        else
+            r = fin(OP_DEG + OP_ATAN, x, 0.0_dp)
+        end if
+    end function atand8
 #endif
 end module sf_pi_math

@@ -26,9 +26,13 @@ supported, partly supported or not supported.
 Requirements: GNU Fortran and fpm. Python 3 runs the tests.
 
 ```sh
-fpm build --profile release
-fpm run --profile release -- program.f90
+fpm build --profile release --flag -ffp-contract=off
+fpm run --profile release --flag -ffp-contract=off -- program.f90
 ```
+
+(`-ffp-contract=off` matters on ARM processors, as Apple's: without it,
+gfortran's optimizer fuses multiplications and additions there, and
+sfort's results differ from gfortran's in the last bits.)
 
 or run the built executable directly:
 
@@ -252,8 +256,8 @@ would not keep), uses a variable of the program (or a constant declared by
 a separate PARAMETER statement), or when a module has
 variables; and always with `--implicit-typing`. `.compile` tells which, and
 why; `.compile wait` waits for the builds (for scripts). Native code is
-built with bounds checking (`-O2 -fcheck=bounds`, unless SFORT_NATIVE_FLAGS
-is set).
+built with bounds checking (`-O2 -ffp-contract=off -fcheck=bounds`, unless
+SFORT_NATIVE_FLAGS is set).
 
 The rest of each line runs in the interpreter as always, on the values
 kept. `.run` uses the compiled program
@@ -289,7 +293,8 @@ regenerates the page from `examples/showcase`, checking every claim on it.
 
 - The compiler is gfortran, or the one given by `--fc name` or the
   `SFORT_FC` environment variable; `SFORT_FC_FLAGS` gives its options
-  (default `-O2`). The build directory is under the native modules' cache.
+  (default `-O2 -ffp-contract=off`). The build directory is under the native
+  modules' cache.
 - `--keep-generated` also keeps the generated source, as `prog.sfort.f90`.
 - Procedures and modules that nothing in the program refers to are left out
   of the generated Fortran, each named in a comment (`! sfort: omitted, never
@@ -422,7 +427,9 @@ How it works:
   that is set. The first run takes about a second longer; later runs load
   the cached library.
 - `SFORT_NATIVE_FC` sets the compiler (default `gfortran`) and
-  `SFORT_NATIVE_FLAGS` its options (default `-O2`).
+  `SFORT_NATIVE_FLAGS` its options (default `-O2 -ffp-contract=off`:
+  without fused multiply-adds, which ARM processors would use, so that
+  results equal gfortran's at `-O0`).
 - `--verbose` reports on standard error the gfortran command run, or the
   cached library used.
 - `--no-native` ignores the directives, so the same file runs fully
@@ -1025,9 +1032,9 @@ where those have the feature.
 Fortran 2023's other intrinsics: the degree and half-revolution
 trigonometric functions (`sind`, `acosd`, `atan2d`, `sinpi`, `atan2pi`, ...;
 constant arguments are folded correctly rounded, as gfortran folds them,
-and the half-revolution ones are correctly rounded at run time too,
-computed in extended precision (quadruple near ties) without the C
-library's `sinpi` and the like; `fpm build --flag "-DSFORT_LIBM_PI"` uses
+and all are correctly rounded at run time too, computed in extended
+precision (quadruple near ties) without the C library's `sinpi` and the
+like; `fpm build --flag "-DSFORT_LIBM_PI"` uses
 gfortran's intrinsics, which call them, instead),
 `selected_logical_kind` and ISO_FORTRAN_ENV's `logical8` ... `logical64`
 and `real16`, and the subroutines `split` and `tokenize`

@@ -56,6 +56,8 @@ jobs:
       - name: Build
         run: |
           gfortran --version
-          fpm build --profile release
+          # (-ffp-contract=off: no fused multiply-adds, which ARM, as macOS's
+          # runners, would use, so that sfort's results equal gfortran's.)
+          fpm build --profile release --flag -ffp-contract=off
       - name: Test against gfortran
         run: python tests/run_tests.py

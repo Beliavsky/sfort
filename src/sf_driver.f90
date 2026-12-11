@@ -399,7 +399,7 @@ contains
             if (windows()) exe = exe//'.exe'
         end if
         if (.not. allocated(fc_name)) call get_env('SFORT_FC', 'gfortran', fc_name)
-        call get_env('SFORT_FC_FLAGS', '-O2', flags)
+        call get_env('SFORT_FC_FLAGS', '-O2 -ffp-contract=off', flags)
         dir = cache_dir()//sep()//'build_'//hash_hex(text//fc_name//flags)
         call make_dir(dir)
         if (keep_generated) then
@@ -858,7 +858,7 @@ contains
         write (output_unit, '(a)') '  --test [name]      run a test of the package (all of them without a name); --example too'
         write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
         write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
-        write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2)'
+        write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2 -ffp-contract=off)'
         write (output_unit, '(a)') '  --keep-generated   with --compile, keep the generated source as name.sfort.f90'
         write (output_unit, '(a)') '  --keep-unused      with --emit-fortran or --compile, keep procedures and modules that'
         write (output_unit, '(a)') '                     nothing refers to (by default they are left out)'
@@ -1101,7 +1101,9 @@ contains
         if (windows()) then
             cmd = '"dir /b '//merge('/ad ', '/a-d', dirs)//' "'//dd//'" > "'//tmp//'" 2> nul"'
         else
-            cmd = 'ls -1 -p "'//dd//'" > "'//tmp//'" 2> /dev/null'
+            ! (LC_ALL=C: in byte order, as on Linux, not the locale's, which on
+            ! macOS puts util_copy.f90 before util.f90.)
+            cmd = 'LC_ALL=C ls -1 -p "'//dd//'" > "'//tmp//'" 2> /dev/null'
         end if
         call execute_command_line(cmd, exitstat=es, cmdstat=cs)
         inquire (file=tmp, exist=there)

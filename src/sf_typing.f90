@@ -3060,17 +3060,8 @@ contains
             end if
             if (.not. ok) return
         end do
-        if (p <= 6 .and. r <= 37) then
-            v = 4
-        else if (p <= 15 .and. r <= 307) then
-            v = 8
-        else if (p <= 18 .and. r <= 4931) then
-            v = 10
-        else if (p <= 33 .and. r <= 4931) then
-            v = 16
-        else
-            v = -1
-        end if
+        ! (As gfortran gives it on this system: see selected_real_kind_value.)
+        v = selected_real_kind(int(max(-99999_i8, min(p, 99999_i8))), int(max(-99999_i8, min(r, 99999_i8))))
     end subroutine real_kind
 
 end module sf_typing

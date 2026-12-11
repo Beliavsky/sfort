@@ -1780,13 +1780,13 @@ contains
         integer :: n, st
         ! (The compiled program: with bounds checking too.)
         call get_environment_variable('SFORT_FC_FLAGS', buf, n, st)
-        if (st /= 0 .or. n == 0) call c_setenv('SFORT_FC_FLAGS'//c_null_char, '-O2 -fcheck=bounds'//c_null_char)
+        if (st /= 0 .or. n == 0) call c_setenv('SFORT_FC_FLAGS'//c_null_char, '-O2 -ffp-contract=off -fcheck=bounds'//c_null_char)
         call get_environment_variable('SFORT_NATIVE_FLAGS', buf, n, st)
         if (st == 0 .and. n > 0) return
         if (on_windows()) then
-            call c_setenv('SFORT_NATIVE_FLAGS'//c_null_char, '-O2 -fcheck=bounds'//c_null_char)
+            call c_setenv('SFORT_NATIVE_FLAGS'//c_null_char, '-O2 -ffp-contract=off -fcheck=bounds'//c_null_char)
         else
-            call c_setenv('SFORT_NATIVE_FLAGS'//c_null_char, '-O2 -fPIC -fcheck=bounds'//c_null_char)
+            call c_setenv('SFORT_NATIVE_FLAGS'//c_null_char, '-O2 -ffp-contract=off -fPIC -fcheck=bounds'//c_null_char)
         end if
     end subroutine bg_environment
 

@@ -7038,8 +7038,9 @@ contains
         end select
     end function real_binary8
 
-    ! The degree and half-revolution functions of constant arguments,
-    ! correctly rounded as gfortran folds them (with MPFR): by real(16)
+    ! The degree and half-revolution functions (and the elementary ones) of
+    ! constant arguments, correctly rounded as gfortran folds them (with
+    ! MPFR): by real(16)
     ! arithmetic, exact at multiples of a quarter turn.
     real(qp) function fold_trig(f, x) result(r)
         integer, intent(in) :: f
@@ -7089,7 +7090,27 @@ contains
         case (F_ATAND); r = atan(x)*(180/pi_q)
         case (F_ASINPI); r = asin(x)/pi_q
         case (F_ACOSPI); r = acos(x)/pi_q
-        case default; r = atan(x)/pi_q
+        case (F_ATANPI); r = atan(x)/pi_q
+        ! (And the elementary functions, which gfortran folds correctly
+        ! rounded too, where the C libraries are not always: tan(1.0d0) on
+        ! macOS.)
+        case (F_EXP); r = exp(x)
+        case (F_LOG); r = log(x)
+        case (F_LOG10); r = log10(x)
+        case (F_SIN); r = sin(x)
+        case (F_COS); r = cos(x)
+        case (F_TAN); r = tan(x)
+        case (F_ASIN); r = asin(x)
+        case (F_ACOS); r = acos(x)
+        case (F_ATAN); r = atan(x)
+        case (F_SINH); r = sinh(x)
+        case (F_COSH); r = cosh(x)
+        case (F_TANH); r = tanh(x)
+        case (F_ASINH); r = asinh(x)
+        case (F_ACOSH); r = acosh(x)
+        case (F_ATANH); r = atanh(x)
+        case (F_ERF); r = erf(x)
+        case default; r = erfc(x)
         end select
     end function fold_trig
 
@@ -7134,15 +7155,15 @@ contains
         case (F_BESSEL_J1); r = bessel_j1(x)
         case (F_BESSEL_Y0); r = bessel_y0(x)
         case (F_BESSEL_Y1); r = bessel_y1(x)
-        ! (The degree functions of kind 4 computed in kind 8 and rounded:
-        ! correctly rounded but for very rare cases; gfortran's of kind 4 on
-        ! Linux are not always, tand(30.0) 0.577350318.)
-        case (F_SIND); r = real(sind(real(x, dp)), sp)
-        case (F_COSD); r = real(cosd(real(x, dp)), sp)
-        case (F_TAND); r = real(tand(real(x, dp)), sp)
-        case (F_ASIND); r = real(asind(real(x, dp)), sp)
-        case (F_ACOSD); r = real(acosd(real(x, dp)), sp)
-        case (F_ATAND); r = real(atand(real(x, dp)), sp)
+        ! (The degree functions correctly rounded, as the half-revolution
+        ! ones, in sf_pi_math: the C libraries' are not always, tand(30.0) is
+        ! 0.577350318 with gfortran on Linux.)
+        case (F_SIND); r = sf_sind(x)
+        case (F_COSD); r = sf_cosd(x)
+        case (F_TAND); r = sf_tand(x)
+        case (F_ASIND); r = sf_asind(x)
+        case (F_ACOSD); r = sf_acosd(x)
+        case (F_ATAND); r = sf_atand(x)
         case (F_SINPI); r = sf_sinpi(x)
         case (F_COSPI); r = sf_cospi(x)
         case (F_TANPI); r = sf_tanpi(x)
@@ -7184,12 +7205,12 @@ contains
         case (F_BESSEL_J1); r = bessel_j1(x)
         case (F_BESSEL_Y0); r = bessel_y0(x)
         case (F_BESSEL_Y1); r = bessel_y1(x)
-        case (F_SIND); r = sind(x)
-        case (F_COSD); r = cosd(x)
-        case (F_TAND); r = tand(x)
-        case (F_ASIND); r = asind(x)
-        case (F_ACOSD); r = acosd(x)
-        case (F_ATAND); r = atand(x)
+        case (F_SIND); r = sf_sind(x)
+        case (F_COSD); r = sf_cosd(x)
+        case (F_TAND); r = sf_tand(x)
+        case (F_ASIND); r = sf_asind(x)
+        case (F_ACOSD); r = sf_acosd(x)
+        case (F_ATAND); r = sf_atand(x)
         case (F_SINPI); r = sf_sinpi(x)
         case (F_COSPI); r = sf_cospi(x)
         case (F_TANPI); r = sf_tanpi(x)

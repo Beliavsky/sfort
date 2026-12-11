@@ -1261,8 +1261,10 @@ contains
     ! error where they are used.
     module integer function intrinsic_cbind() result(sc)
         ! (The fast kinds as the C library of this system has them: 8, 8 for
-        ! int_fast16_t and int_fast32_t on Linux, 2, 4 on Windows.)
-        use, intrinsic :: iso_c_binding, only: host_fast16 => c_int_fast16_t, host_fast32 => c_int_fast32_t
+        ! int_fast16_t and int_fast32_t on Linux, 2, 4 on Windows; long double
+        ! 10 on x86-64, 8 on ARM macOS.)
+        use, intrinsic :: iso_c_binding, only: host_fast16 => c_int_fast16_t, host_fast32 => c_int_fast32_t, &
+            host_long_double => c_long_double
         integer :: saved, k, sid
         if (cbind_scope == 0) then
             saved = cur_scope
@@ -1282,9 +1284,9 @@ contains
             call constant('c_int_fast32_t', host_fast32); call constant('c_int_fast64_t', 8)
             call constant('c_int_fast128_t', 16)
             call constant('c_float', 4); call constant('c_double', 8)
-            call constant('c_long_double', 10); call constant('c_float128', 16)
+            call constant('c_long_double', host_long_double); call constant('c_float128', 16)
             call constant('c_float_complex', 4); call constant('c_double_complex', 8)
-            call constant('c_long_double_complex', 10); call constant('c_float128_complex', 16)
+            call constant('c_long_double_complex', host_long_double); call constant('c_float128_complex', 16)
             call constant('c_bool', 1); call constant('c_char', 1)
             call character_constant('c_null_char', 0); call character_constant('c_alert', 7)
             call character_constant('c_backspace', 8); call character_constant('c_form_feed', 12)

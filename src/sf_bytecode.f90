@@ -202,9 +202,10 @@ module sf_bytecode
                                   F_SIND = 28, F_COSD = 29, F_TAND = 30, F_ASIND = 31, F_ACOSD = 32, &
                                   F_ATAND = 33, F_SINPI = 34, F_COSPI = 35, F_TANPI = 36, F_ASINPI = 37, &
                                   F_ACOSPI = 38, F_ATANPI = 39
-    ! F_FOLD + one of F_SIND ... F_ATANPI (or field c = 1 of OP_RATAN2D and
-    ! OP_RATAN2PI): of constant arguments, so correctly rounded, as gfortran
-    ! folds them (its run-time library's values often differ in the last bit).
+    ! F_FOLD + one of F_SIND ... F_ATANPI, F_EXP ... F_TANH or F_ASINH ...
+    ! F_ERFC (or field c = 1 of OP_RATAN2D and OP_RATAN2PI): of constant
+    ! arguments, so correctly rounded, as gfortran folds them (its run-time
+    ! library's values often differ in the last bit).
     integer, parameter, public :: F_FOLD = 100
     ! OP_IBIT selects a bit intrinsic with field c; those from BI_BTEST on
     ! give LOGICAL results.
