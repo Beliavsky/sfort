@@ -11,7 +11,7 @@ sfort gives the standard's answer, and the test keeps its expected output in
 a `.out` file (with `! BACKEND-SKIP:` when `sfort --compile`, which uses
 gfortran, would get it wrong too).
 
-Versions: gfortran 17.0.0 20261129 (experimental), ifx 2025.0, rfortran
+Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortran
 (current build). Checked on Windows.
 
 ## gfortran 17
@@ -40,6 +40,14 @@ Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
 - [pdt_constructors.f90](../tests/programs/pdt_constructors.f90) and
   [alloc_constructor_unallocated_args.f90](../tests/programs/alloc_constructor_unallocated_args.f90):
   the bugs above in context.
+
+## gfortran 16
+
+gfortran 16.2.0 (MinGW-W64 build by Brecht Sanders), the version CI used.
+
+| Bug | Reproducer | Expected | gfortran 16.2 | gfortran 17 | sfort |
+|---|---|---|---|---|---|
+| A structure constructor given the result of a CHARACTER(:), ALLOCATABLE function called with an assumed-length dummy argument (`x = string_t(f(d))`) crashes the compiler: "internal compiler error: in expand_expr_real_1, at expr.cc:11648". It broke CI's build of sfort in four places (`with_sep` in [src/sf_driver.f90](../src/sf_driver.f90), `native_wrapper` in [src/sf_compiler_units.f90](../src/sf_compiler_units.f90)), which now assign the result to a variable first | [gfortran16_constructor_deferred_result.f90](compiler-bugs/gfortran16_constructor_deferred_result.f90) | `a/` | internal compiler error | `a/` | `a/` |
 
 ## Older gfortran versions (fixed in 17)
 

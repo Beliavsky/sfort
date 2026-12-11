@@ -747,7 +747,12 @@ contains
         end do
         allocate (dirs(0))
         do k = 1, size(inc_dirs)
-            dirs = [dirs, string_t(with_sep(inc_dirs(k)%s))]
+            ! (In steps: see dir_tree.)
+            block
+                character(:), allocatable :: w
+                w = with_sep(inc_dirs(k)%s)
+                dirs = [dirs, string_t(w)]
+            end block
         end do
         dirs = [dirs, string_t('')]
         do k = 1, size(used)
@@ -1125,8 +1130,12 @@ contains
         character(*), intent(in) :: d
         type(string_t), allocatable, intent(inout) :: all(:)
         type(string_t), allocatable :: subs(:)
+        character(:), allocatable :: top
         integer :: k
-        all = [all, string_t(with_sep(d))]
+        ! (In steps: gfortran 16.2 fails with an internal error on a function
+        ! result of deferred length in the constructor.)
+        top = with_sep(d)
+        all = [all, string_t(top)]
         call list_dir(d, subs, .true.)
         do k = 1, size(subs)
             call dir_tree(with_sep(d)//subs(k)%s, all)
@@ -1185,7 +1194,12 @@ contains
             m = toml_get(e, n, kind_table, k, 'main', 'main.f90')
             tnames = [tnames, string_t(nm)]
             tdirs = [tdirs, string_t(sdir)]
-            tmains = [tmains, string_t(with_sep(sdir)//m)]
+            ! (In steps: see dir_tree.)
+            block
+                character(:), allocatable :: w
+                w = with_sep(sdir)//m
+                tmains = [tmains, string_t(w)]
+            end block
         end do
         auto = toml_get(e, n, 'build', 0, 'auto-'//trim(kind_table)//'s', 'true') == 'true'
         if (kind_table == 'executable') auto = toml_get(e, n, 'build', 0, 'auto-executables', 'true') == 'true'

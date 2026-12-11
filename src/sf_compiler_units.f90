@@ -709,7 +709,12 @@ contains
         i = native_cur
         native_cur = lib
         if (native_mods(lib)%libmod /= native_mods(lib)%name) then
-            native_mods(lib)%wtext = [native_mods(lib)%wtext, name_t(native_wrapper(pid))]
+            ! (In steps: see dir_tree in sf_driver.)
+            block
+                character(:), allocatable :: w
+                w = native_wrapper(pid)
+                native_mods(lib)%wtext = [native_mods(lib)%wtext, name_t(w)]
+            end block
             native_mods(lib)%wpid = [native_mods(lib)%wpid, pid]
         else
             native_mods(lib)%wrappers = native_mods(lib)%wrappers//native_wrapper(pid)
