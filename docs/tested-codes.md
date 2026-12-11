@@ -19,7 +19,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [Calc](https://github.com/Beliavsky/Calc) | 4 | 4 (100%) | | 2026-12-11 |
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
-| [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 20 of 26 (76.9%): deferred-length CHARACTER array components | | 2026-12-11 |
+| [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 20 (74.1%): deferred-length CHARACTER array components | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -197,18 +197,16 @@ elapsed time.
 
 ## DataFrame
 
-[DataFrame](https://github.com/Beliavsky/DataFrame) (commit `f03b08e`) is
+[DataFrame](https://github.com/Beliavsky/DataFrame) (commit `1bd819f`) is
 a data frame library: a table of REAL values with CHARACTER or date row
 labels, CSV input and output, indexing, alignment, missing values and
-statistics. It has 27 programs in 38 files (8,100 lines). A manifest per
+statistics. It has 27 programs in 40 files (8,600 lines). A manifest per
 program was made from its USE statements; `xdataframe_all.f90` holds its
 own modules, so its manifest is that file alone. The 12 lists in the repo's
 `src_lists` agree.
 
-`tests/xread_csv_eof.f90` cannot be built from the repo, which lacks two
-modules it needs (`date_mod` and `df_index_date_ops_mod`), so 26 programs
-are compared, and 20 pass. The other 6 use `table.f90`, whose type `Table`
-has a component sfort does not support yet,
+20 pass. The other 7 use `table.f90`, whose type `Table` has a component
+sfort does not support yet,
 `character(len=:), allocatable :: columns(:)`.
 
 ## Adding a code
