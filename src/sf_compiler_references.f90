@@ -4222,7 +4222,7 @@ contains
             if (want_real) then
                 if (.not. is_real(syms(id)%ty)) &
                     call error('this argument must be REAL, not '//type_name(syms(id)%ty))
-            else if (syms(id)%ty /= TY_I4 .and. syms(id)%ty /= TY_I8) then
+            else if (.not. is_int(syms(id)%ty)) then
                 call error('this argument must be INTEGER, not '//type_name(syms(id)%ty))
             end if
             call check_not_intent_in(id)
@@ -4258,7 +4258,7 @@ contains
             if (syms(id)%ty /= TY_R4 .and. syms(id)%ty /= TY_R8) &
                 call error('this argument must be a REAL variable, not '//type_name(syms(id)%ty))
         else
-            if (syms(id)%ty /= TY_I4 .and. syms(id)%ty /= TY_I8) &
+            if (.not. is_int(syms(id)%ty)) &
                 call error('this argument must be an INTEGER variable, not '//type_name(syms(id)%ty))
         end if
         pc = emit(OP_CALL_INTRINSIC, syms(id)%slot, 0, 0, which, kind_of(syms(id)%ty), at_line, at_col)

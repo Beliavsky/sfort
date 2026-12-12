@@ -955,7 +955,7 @@ contains
             if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
             ty = TY_STR
         case (BASE_INTEGER)
-            if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
+            if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
             ty = int_type(k)
         case (BASE_REAL, BASE_DOUBLE)
             if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))

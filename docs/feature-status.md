@@ -53,6 +53,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Named IF, SELECT CASE, BLOCK and ASSOCIATE constructs | Mixed | ✅ |  | named_constructs, block_associate, select_case, if_name_mismatch, if_name_missing_end |
 | Case-insensitive names | F90 | ✅ |  | feature_case_names |
 | Declarations without `::` | F77 or earlier | ✅ |  | f77_style, feature_decl_no_colons |
+| `TYPE(intrinsic-type-spec)` | F2008 | ✅ | `type(real(kind=real32)) :: x` declares a REAL(real32) | type_intrinsic_spec |
 | DIMENSION attribute | F90 | ✅ |  | arrays_basic |
 | INTENT | F90 | ✅ | Functions may have INTENT(OUT) and INTENT(INOUT) arguments, except PURE and ELEMENTAL ones; a function argument without INTENT is treated as INTENT(IN), unless the function (not a pure one) may change it: then it is passed in and out, as a subroutine's. A derived-type dummy without INTENT that the procedure changes is copied back, also when the procedure was compiled before the call | subroutines, feature_intent_spellings, function_out_arguments, feature_func_intent_out, function_inout_pure, function_out_constant, function_dummy_no_intent, derived_dummy_no_intent |
 | PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
@@ -77,7 +78,7 @@ revisions; **N/A** is compiler behavior rather than language.
 
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
-| INTEGER kinds 1, 2, 4, 8 | F90 | 🟡 | Kinds 4 and 8 only | integer_ops, kind_mixing, unsupported_int_kinds12 |
+| INTEGER kinds 1, 2, 4, 8 | F90 | ✅ | Kinds 1 and 2 have their own range (overflow, HUGE, conversions), bits (the bit functions), list-directed widths and unformatted sizes; `INTEGER*1`, `INTEGER*2`, `int8`, `int16`, `c_int8_t` and `c_short` | integer_ops, kind_mixing, integer_kinds_1_2, integer_kinds_1_2_bits, integer_kinds_1_2_io, int1_overflow, int1_literal_too_large, int2_conversion_range |
 | INTEGER kind 16 | F90 | ❌ |  | unsupported_int_kind16 |
 | REAL kinds 4 and 8, DOUBLE PRECISION | Mixed | ✅ |  | real_ops, kind_mixing |
 | REAL kind 16 (quad precision) | F90 | ❌ | Neither kind 16 nor kind 10 | unsupported_real_kind16, unsupported_real_kind10 |
@@ -87,7 +88,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | LOGICAL, of kinds 1, 2, 4 and 8 | F77 or earlier; kinds F90 | ✅ | Kinds 1, 2 and 8 (and C_BOOL) as gfortran has them: literals with kinds (`.true._1`), the larger kind for `.and.`, `.or.`, `.eqv.` and `.neqv.` of two kinds, ANY/ALL/PARITY of the mask's kind, the LOGICAL intrinsic, STORAGE_SIZE, TRANSFER and unformatted records of 1, 2 or 8 bytes, generics and arguments matched by kind | logical_ops, logical_kinds, logical_kinds_c_bool, logical_kind_literal_argument, logical_kind_3, logical_literal_kind_3, logical_intrinsic_kind_3, logical_intrinsic_not_logical, logical_kind_argument_mismatch, logical_kind_constructor_mix, logical_kind_assign_integer |
 | Intrinsic and overloaded comparisons | Mixed | ✅ |  | logical_ops, generic_operators, feature_overloaded_cmp |
 | CHARACTER | F77 or earlier | 🟡 | Kind 1 only | character_basics |
-| `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. SELECTED_REAL_KIND gives gfortran's values, 10 and 16 and the negative ones included, and SELECTED_INT_KIND its 16 (declaring a variable of those kinds is then an error that says so); SELECTED_INT_KIND gives 4, not 1 or 2, for small ranges (sfort has INTEGER kinds 4 and 8 only), with a warning that HUGE, BIT_SIZE and overflow are then those of INTEGER(4). SELECTED_LOGICAL_KIND (F2023) gives gfortran's values | trig_degrees_pi, parameters, selected_kinds, selected_real_kind_quad, selected_real_kind_none, unsupported_selected_char_kind, selected_int_kind_small |
+| `SELECTED_INT_KIND`, `SELECTED_REAL_KIND`, `SELECTED_CHAR_KIND`, `KIND`, and kind expressions such as `real(kind(0d0))` | Mixed | 🟡 | SELECTED_CHAR_KIND is missing. SELECTED_REAL_KIND gives gfortran's values, 10 and 16 and the negative ones included, and SELECTED_INT_KIND its 16 (declaring a variable of those kinds is then an error that says so); SELECTED_INT_KIND gives 1 and 2 for small ranges. SELECTED_LOGICAL_KIND (F2023) gives gfortran's values | trig_degrees_pi, parameters, selected_kinds, selected_real_kind_quad, selected_real_kind_none, unsupported_selected_char_kind, integer_kinds_1_2 |
 | ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ..., and F2023's `logical8` ... `logical64` and `real16`); COMPILER_VERSION (sfort's, and the compiler that built it) and COMPILER_OPTIONS (sfort's options) | feature_iso_env_consts, iso_env_compiler_version |
 | ISO_C_BINDING kinds, characters and C_SIZEOF; BIND(C) | F2003 | ✅ | The kind constants have gfortran's values on the system sfort runs on (C_LONG 4 on Windows, 8 elsewhere); kinds sfort lacks (C_INT8_T, C_SHORT, C_INT128_T, C_LONG_DOUBLE, ...) give their usual error where used; C_BOOL (LOGICAL(1)) works. BIND(C) and BIND(C, NAME=...) on types, module variables and procedures are accepted (they matter only to C code); the backend copies those units as written | iso_c_binding_kinds, iso_c_binding_bind, bind_c_no_module, c_sizeof_two_args, c_sizeof_no_call, bind_not_c, bind_twice, iso_c_binding_no_entity |
 | C pointers (C_PTR, C_FUNPTR, C_LOC, C_F_POINTER, C_ASSOCIATED, C_FUNLOC, C_F_PROCPOINTER) and calling C | F2003; descriptors F2018; C_F_POINTER LOWER F2023 | ❌ | A clear error where used; a native module may use them inside, since gfortran compiles it | c_ptr_type, c_loc_call, c_f_pointer_call, c_null_ptr_value |
@@ -176,7 +177,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Lengths of entities, `character a*2, b(3)*5` | F77 or earlier | ✅ | Different lengths in one declaration, also for components; not mixed with `*(*)` or `:` | char_entity_lengths |
 | Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |
 | CHARACTER functions | F77 or earlier | ✅ |  | function_prefixes, character_arrays |
-| String intrinsics | Mixed | ✅ |  | character_basics, feature_string_intrinsics2 |
+| String intrinsics | Mixed | ✅ | KIND= of those with INTEGER results (LEN, LEN_TRIM, INDEX, SCAN, VERIFY, IACHAR, ICHAR), and of ACHAR and CHAR (1) | character_basics, feature_string_intrinsics2, char_intrinsic_kind |
 | `SPLIT` and `TOKENIZE` | F2023 | ✅ | Both forms of TOKENIZE (tokens and separators, or first and last positions), into ALLOCATABLE arrays; a POS out of range is a run-time error. gfortran 17 has only SPLIT; TOKENIZE was checked with rfortran, and `--compile` supplies it in a generated module | split_intrinsic, tokenize_intrinsic, split_pos_range, split_pos_not_integer, tokenize_not_allocatable, tokenize_fixed_length, tokenize_mixed_forms |
 | Character codes | Mixed | ✅ |  | feature_char_codes |
 | `LGE`, `LGT`, `LLE`, `LLT` | F77 or earlier | ✅ |  | character_basics |

@@ -1189,7 +1189,8 @@ for `maxloc`, `minloc` and `findloc` on arrays of rank 2 or more, `pad` and
 `order` for `reshape`.
 
 Everything else is rejected with a message such as `COMMON statements are
-not supported yet`. Only INTEGER, REAL and COMPLEX kinds 4 and 8 exist.
+not supported yet`. INTEGER has kinds 1, 2, 4 and 8; REAL and COMPLEX kinds 4
+and 8.
 `selected_real_kind` and `selected_int_kind` still return gfortran's values
 (10 and 16 for extended and quadruple precision), so a program that only
 inspects them prints what gfortran prints, and declaring a variable of such

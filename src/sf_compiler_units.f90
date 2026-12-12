@@ -920,7 +920,8 @@ contains
             end if
             p = 'sf_p'//istr(i)
             v = 'sf_v'//istr(i)
-            conv = (ty == TY_I4 .or. ty == TY_R4 .or. ty == TY_C4) .and. .not. is_result
+            conv = (ty == TY_I4 .or. ty == TY_I1 .or. ty == TY_I2 .or. ty == TY_R4 .or. ty == TY_C4) .and. &
+                   .not. is_result
             shp = ''
             if (r > 0) shp = '('//repeat(':,', r - 1)//':)'
             decl = decl//'        '//storage_type(ty)//', pointer :: '//p//shp//nl
@@ -968,7 +969,7 @@ contains
         integer, value :: ty
         character(:), allocatable :: t
         select case (ty)
-        case (TY_I4, TY_I8); t = 'integer(8)'
+        case (TY_I4, TY_I8, TY_I1, TY_I2); t = 'integer(8)'
         case (TY_R4, TY_R8); t = 'real(8)'
         case (TY_C4, TY_C8); t = 'complex(8)'
         case default; t = 'logical'
@@ -980,6 +981,8 @@ contains
         character(:), allocatable :: t
         select case (ty)
         case (TY_I4); t = 'integer(4)'
+        case (TY_I1); t = 'integer(1)'
+        case (TY_I2); t = 'integer(2)'
         case (TY_R4); t = 'real(4)'
         case default; t = 'complex(4)'
         end select
@@ -991,6 +994,8 @@ contains
         character(:), allocatable :: t
         select case (ty)
         case (TY_I4); t = 'int('//x//', 4)'
+        case (TY_I1); t = 'int('//x//', 1)'
+        case (TY_I2); t = 'int('//x//', 2)'
         case (TY_R4); t = 'real('//x//', 4)'
         case default; t = 'cmplx('//x//', kind=4)'
         end select
@@ -1462,7 +1467,7 @@ contains
         e = copy_subst(nodes(stmt_fns(k)%def)%b)
         ! Converted as by assignment to the function's type.
         select case (stmt_fns(k)%ty)
-        case (TY_I4, TY_I8); conv = 'int'
+        case (TY_I4, TY_I8, TY_I1, TY_I2); conv = 'int'
         case (TY_R4, TY_R8); conv = 'real'
         case (TY_C4, TY_C8); conv = 'cmplx'
         case default; conv = 'logical'
@@ -1888,7 +1893,7 @@ contains
             case (N_ENUM_TYPE)
                 ! Its type and enumerators, for the arguments' declarations.
                 call compile_enum_type(s)
-            case (N_DATA, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_NAMELIST, N_EQUIV, N_COMMON); cycle
+            case (N_DATA, N_TYPEDEF, N_ACCESS, N_ATTR, N_INTERFACE, N_NAMELIST, N_EQUIV, N_COMMON); cycle
             case default; exit
             end select
         end do
@@ -1896,7 +1901,7 @@ contains
             s = kid(f, k)
             if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
                 nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE .or. nodes(s)%kind == N_EQUIV .or. &
-                nodes(s)%kind == N_COMMON) cycle
+                nodes(s)%kind == N_COMMON .or. nodes(s)%kind == N_ATTR) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -2463,9 +2468,9 @@ contains
                 end if
             end if
             select case (ety)
-            case (TY_I4, TY_I8)
+            case (TY_I4, TY_I8, TY_I1, TY_I2)
                 nodes(d)%op = BASE_INTEGER
-                kn = merge(4, 8, ety == TY_I4)
+                kn = kind_of(ety)
             case (TY_R4, TY_R8)
                 nodes(d)%op = BASE_REAL
                 kn = merge(4, 8, ety == TY_R4)
@@ -3372,7 +3377,7 @@ contains
                 select case (nodes(r)%op)
                 case (BASE_INTEGER)
                     if (k == 0) k = 4
-                    if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
+                    if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
                     ty = int_type(k)
                 case (BASE_REAL)
                     if (k == 0) k = 4

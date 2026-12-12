@@ -69,6 +69,12 @@ module sf_compiler
     !> is, the kind mattering to KIND, STORAGE_SIZE, TRANSFER, unformatted
     !> records and the matching of arguments.
     integer, parameter :: TY_L1 = 10, TY_L2 = 11, TY_L8 = 12
+    !> INTEGER of kinds 1 and 2 (TY_I4 is INTEGER(4)): stored as the other
+    !> INTEGER kinds are, the kind giving the range of values (overflow,
+    !> HUGE), the bits of the bit functions and the I/O widths.
+    integer, parameter :: TY_I1 = 13, TY_I2 = 14
+    !> The largest TY_ code of an intrinsic type.
+    integer, parameter :: TY_LAST_INTRINSIC = TY_I2
     !> An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
     !> are INTEGER(4) ordinals, from 1.
     integer, parameter :: TY_ENUM0 = 100
@@ -618,7 +624,7 @@ module sf_compiler
     integer :: ncopyback = 0
 
     !> The types that hold intrinsic values in CLASS(*), by TY_ code.
-    integer :: wrapper(0:TY_L8) = 0
+    integer :: wrapper(0:TY_LAST_INTRINSIC) = 0
     !> `REPL`: the statements of the main program before this line are compiled
     !> but jumped over (they ran in earlier steps); 0 for none. The scope of
     !> the main program.

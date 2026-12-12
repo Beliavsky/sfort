@@ -11,6 +11,12 @@ contains
     intrinsic char
     s = char(i)
   end function
+  ! (INTRINSIC before the dummy's declaration, as M_strings's sep has it.)
+  integer function k(line)
+    intrinsic index, len
+    character(len=*), intent(in) :: line
+    k = len(line) + index(line, 'b')
+  end function
   integer function g()
     g = char + len
   end function
@@ -29,5 +35,5 @@ program intrinsic_stmt_hides_host
   use intrinsic_stmt_hides_host_m
   implicit none
   intrinsic abs, sqrt
-  print *, f(66), g(), h('abcd'), abs(-2), sqrt(16.0)
+  print *, f(66), g(), h('abcd'), k('abc'), abs(-2), sqrt(16.0)
 end program

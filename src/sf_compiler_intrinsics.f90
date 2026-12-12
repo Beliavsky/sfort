@@ -3,9 +3,6 @@
 submodule (sf_compiler) sf_compiler_intrinsics
     use, intrinsic :: iso_fortran_env, only: host_compiler_version => compiler_version
     implicit none
-    !> The source positions (line*100000 + column) of SELECTED_INT_KIND
-    !> references already warned about (an expression may be compiled twice).
-    integer(i8), allocatable :: sik_warned(:)
 
 contains
 
@@ -1734,8 +1731,11 @@ contains
 
         case ('selected_int_kind')
             call want_args(1)
-            if (int_arg_const(1) <= 4) call warn_small_kind(int_arg_const(1))
-            if (int_arg_const(1) <= 9) then
+            if (int_arg_const(1) <= 2) then
+                v = constant_int(1_i8, TY_I4)
+            else if (int_arg_const(1) <= 4) then
+                v = constant_int(2_i8, TY_I4)
+            else if (int_arg_const(1) <= 9) then
                 v = constant_int(4_i8, TY_I4)
             else if (int_arg_const(1) <= 18) then
                 v = constant_int(8_i8, TY_I4)
@@ -2164,6 +2164,7 @@ contains
             character(*), intent(in) :: what
             kk = int(const_int(kind_node))
             call locate(n)
+            if (what == 'INTEGER' .and. (kk == 1 .or. kk == 2)) return
             if (kk /= 4 .and. kk /= 8) &
                 call error(kind_message(what, kk))
         end function supported_kind
@@ -2244,7 +2245,7 @@ contains
         integer, value :: n
         type(val_t) :: v
         character(len=9) :: d(4)
-        integer :: actual(4), nd, f, pc, i, back
+        integer :: actual(4), nd, f, pc, i, back, kk
         type(val_t) :: x, y, b
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -2265,7 +2266,19 @@ contains
         call locate(n)
         if (actual(1) == 0) call error(upper(name)//' requires the '//upper(trim(d(1)))//' argument')
         do i = 1, nd
-            if (trim(d(i)) == 'kind' .and. actual(i) /= 0) call error('KIND= is not supported yet for '//upper(name))
+            if (trim(d(i)) == 'kind' .and. actual(i) /= 0) then
+                ! The value of the reference without KIND=, of that kind.
+                kk = int(const_int(actual(i)))
+                call locate(n)
+                if (name == 'achar' .or. name == 'char') then
+                    if (kk /= 1) call error('CHARACTER kind '//int_str(int(kk, i8))//' is not supported (use 1)')
+                else if (kk /= 1 .and. kk /= 2 .and. kk /= 4 .and. kk /= 8) then
+                    call error(kind_message('INTEGER', kk))
+                end if
+                v = gen_char_intrinsic(without_arg(actual(i)))
+                if (name /= 'achar' .and. name /= 'char') v = convert(v, int_type(kk))
+                return
+            end if
         end do
         ! LEN of an array is the length of its elements.
         if (name == 'len' .and. rank_of(actual(1)) > 0) then
@@ -2355,6 +2368,22 @@ contains
         case default; v = temp(TY_I4)
         end select
         pc = emit(OP_CFUNC, v%slot, x%slot, y%slot, f, back, at_line, at_col)
+    contains
+        !> A copy of reference n without the argument whose value is node a.
+        integer function without_arg(a) result(c)
+            integer, value :: a
+            integer :: j, q
+            c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(c)%name = nodes(n)%name
+            do j = 1, nkids(n)
+                q = kid(n, j)
+                if (q == a) cycle
+                if (nodes(q)%kind == N_KWARG) then
+                    if (nodes(q)%a == a) cycle
+                end if
+                call add_kid(c, q)
+            end do
+        end function without_arg
     end function gen_char_intrinsic
 
     !> Type of an expression without keeping its code (for inquiry functions,
@@ -2430,8 +2459,8 @@ contains
         integer(i8), intent(out) :: bytes, align
         select case (ty)
         case (TY_I4, TY_R4, TY_L); bytes = 4; align = 4
-        case (TY_L1); bytes = 1; align = 1
-        case (TY_L2); bytes = 2; align = 2
+        case (TY_L1, TY_I1); bytes = 1; align = 1
+        case (TY_L2, TY_I2); bytes = 2; align = 2
         case (TY_L8); bytes = 8; align = 8
         case (TY_I8, TY_R8); bytes = 8; align = 8
         case (TY_C4); bytes = 8; align = 4
@@ -2565,6 +2594,7 @@ contains
             select case (t)
             case (TY_I4); v = constant_int(int(huge(1_i4), i8), TY_I4)
             case (TY_I8); v = constant_int(huge(1_i8), TY_I8)
+            case (TY_I1, TY_I2); v = constant_int(maskr(8*kind_of(t) - 1, i8), t)
             case (TY_R4); v = constant_real(real(huge(1.0_sp), dp), TY_R4)
             case default; v = constant_real(huge(1.0_dp), TY_R8)
             end select
@@ -2579,6 +2609,7 @@ contains
             select case (t)
             case (TY_I4); v = constant_int(int(digits(1_i4), i8), TY_I4)
             case (TY_I8); v = constant_int(int(digits(1_i8), i8), TY_I4)
+            case (TY_I1, TY_I2); v = constant_int(int(8*kind_of(t) - 1, i8), TY_I4)
             case (TY_R4); v = constant_int(int(digits(1.0_sp), i8), TY_I4)
             case default; v = constant_int(int(digits(1.0_dp), i8), TY_I4)
             end select
@@ -2589,6 +2620,8 @@ contains
             select case (t)
             case (TY_I4); v = constant_int(int(range(1_i4), i8), TY_I4)
             case (TY_I8); v = constant_int(int(range(1_i8), i8), TY_I4)
+            case (TY_I1); v = constant_int(2_i8, TY_I4)
+            case (TY_I2); v = constant_int(4_i8, TY_I4)
             case (TY_R4); v = constant_int(int(range(1.0_sp), i8), TY_I4)
             case default; v = constant_int(int(range(1.0_dp), i8), TY_I4)
             end select
@@ -2887,23 +2920,5 @@ contains
             value = ior(shiftl(value, width), int(index('0123456789abcdef', text(i:i)) - 1, i8))
         end do
     end function boz_bits
-
-    !> SELECTED_INT_KIND(r) with r at most 4 is kind 1 or 2 elsewhere, which
-    !> sfort lacks: it gives 4, so the program runs, but HUGE, BIT_SIZE and
-    !> overflow are those of INTEGER(4). A warning says so, once for each
-    !> reference.
-    subroutine warn_small_kind(r)
-        integer(i8), intent(in) :: r
-        integer(i8) :: key
-        integer(i8), allocatable :: tmp(:)
-        key = int(at_line, i8)*100000 + at_col
-        if (.not. allocated(sik_warned)) allocate (sik_warned(0))
-        if (any(sik_warned == key)) return
-        tmp = [sik_warned, key]
-        call move_alloc(tmp, sik_warned)
-        call warn(at_line, at_col, 'SELECTED_INT_KIND('//int_str(r)//') gives 4: sfort has INTEGER kinds 4 '// &
-                  'and 8 only, not the kind '//int_str(merge(1_i8, 2_i8, r <= 2))//' that gfortran gives, so '// &
-                  'HUGE, BIT_SIZE and overflow are those of INTEGER(4)')
-    end subroutine warn_small_kind
 
 end submodule sf_compiler_intrinsics

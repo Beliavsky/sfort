@@ -16,7 +16,7 @@
 !> scale and rounding modes) and the item's own kind. Output therefore matches
 !> compiled code exactly, including field overflow, rounding and exponents.
 module sf_format
-    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, input_unit, iostat_eor, iostat_end
+    use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, input_unit, iostat_eor, iostat_end, int8, int16
     use sf_base
     implicit none
     private
@@ -1532,7 +1532,11 @@ contains
         case default
             if (.not. type_error(f%e(at), 'INTEGER('//int_text(k)//')')) return
         end select
-        if (k == 4) then
+        if (k == 1) then
+            write (buf, host_format(f%e(at)), iostat=ios) int(v, int8)
+        else if (k == 2) then
+            write (buf, host_format(f%e(at)), iostat=ios) int(v, int16)
+        else if (k == 4) then
             write (buf, host_format(f%e(at)), iostat=ios) int(v, i4)
         else
             write (buf, host_format(f%e(at)), iostat=ios) v

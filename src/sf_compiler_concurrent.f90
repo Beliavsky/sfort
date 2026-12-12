@@ -39,7 +39,7 @@ contains
             if (nodes(h)%b /= 0) then
                 k = int(const_int(nodes(h)%b))
                 call locate(sp)
-                if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
+                if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
                 ty = int_type(k)
             end if
             return

@@ -3375,7 +3375,7 @@ contains
     !> initial value.
     integer function parse_declaration() result(s)
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs, ent_len
-        logical :: has_colons, is_class, ent_star, seen_plain, len_from_entity
+        logical :: has_colons, is_class, ent_star, seen_plain, len_from_entity, wrapped
         character(:), allocatable :: attr, tname
         integer :: rexpr, codims
         seen_plain = .false.
@@ -3419,10 +3419,24 @@ contains
         end select
         end if
         if (base /= BASE_PROCEDURE .and. base /= BASE_TYPEOF) tname = ''
+        wrapped = .false.
         if (base == BASE_DERIVED) then
             p = p + 1
             call expect_op('(')
-            if (is_op(0, '*')) then
+            if (.not. is_class .and. any(tx(0) == [character(15) :: 'integer', 'real', 'logical', 'character', &
+                                                   'complex', 'double', 'doubleprecision', 'doublecomplex'])) then
+                ! TYPE(intrinsic-type-spec) (F2008): TYPE(REAL(KIND=8)) is REAL(KIND=8).
+                wrapped = .true.
+                select case (tx(0))
+                case ('integer'); base = BASE_INTEGER
+                case ('real'); base = BASE_REAL
+                case ('logical'); base = BASE_LOGICAL
+                case ('character'); base = BASE_CHARACTER
+                case ('complex'); base = BASE_COMPLEX
+                case ('doublecomplex'); base = BASE_DCOMPLEX
+                case default; base = BASE_DOUBLE
+                end select
+            else if (is_op(0, '*')) then
                 ! CLASS(*): unlimited polymorphic.
                 if (.not. is_class) call error_here('only CLASS can be (*)')
                 tname = '*'
@@ -3431,8 +3445,10 @@ contains
                 tname = expect_name('a type name')
                 if (is_op(0, '(')) targs = parse_type_params()
             end if
-            call expect_op(')')
-            p = p - 1
+            if (.not. wrapped) then
+                call expect_op(')')
+                p = p - 1
+            end if
         end if
         if (is_word(0, 'double')) then
             p = p + 1
@@ -3462,6 +3478,7 @@ contains
                 call expect_op(')')
             end if
         end if
+        if (wrapped) call expect_op(')')
         attrs = len_flags
         if (is_class) attrs = ior(attrs, DECL_CLASS)
         codims = 0

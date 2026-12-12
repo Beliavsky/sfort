@@ -327,15 +327,19 @@ M_strings 2 of 111, and one each of M_fixedform, M_orderpack and M_ucs4. Since a
 its programs, one problem in it stops them all:
 
 - Not supported yet:
-  - INTEGER kind 1 (107 of M_strings, 7 of M_sort and M_overload).
+  - Arrays of CLASS(*) (30 of M_CLI2, 7 of M_sort; M_strings too, behind
+    C pointers); an internal READ from a CHARACTER array (1 of M_CLI2).
+  - C pointers (C_PTR, C_F_POINTER: 107 of M_strings, in its `c2s`).
   - `SELECTED_CHAR_KIND` (27 of M_orderpack, 14 of M_ucs4).
-  - Arrays of CLASS(*) (30 of M_CLI2); an internal READ from a CHARACTER
-    array (1 of M_CLI2).
   - `POS=` in READ (28 of M_io).
   - REAL kind 16 (13: M_overload, M_LA).
   - EQUIVALENCE of CHARACTER variables (1 of M_strings).
   - M_ucs4: 12 programs stop at "unexpected text at end of statement,
     found a character literal" (not yet looked into).
+- Added on 2026-12-12: INTEGER kinds 1 and 2 (which stopped 107 of
+  M_strings and M_sort), KIND= of IACHAR and the other CHARACTER intrinsics
+  (M_strings), and `type(real(kind=real32))` declarations (M_sort). Those
+  programs now stop at the gaps above.
 - sfort bugs fixed on 2026-12-12:
   - An interface body or function whose type has a keyword selector,
     `integer(kind=c_int) function f(...)`, was not recognized (M_io's

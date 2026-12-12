@@ -80,7 +80,7 @@ All values live in three plain arrays:
 
 | Bank | Holds | Element type |
 |---|---|---|
-| integer | INTEGER(4) and INTEGER(8) | `integer(int64)` |
+| integer | INTEGER of kinds 1, 2, 4 and 8 | `integer(int64)` |
 | real | REAL(4) and REAL(8) | `real(real64)` |
 | logical | LOGICAL | `logical` |
 | character | CHARACTER | a string per slot |
@@ -89,7 +89,10 @@ Each variable, constant and temporary is a slot index in one bank, and
 instructions name slots directly. The type and kind of every slot are known at
 compile time, so nothing is tagged at run time. REAL(4) values are stored
 exactly (rounded to REAL(4) after every operation), so comparisons and
-conversions work on the REAL(8) bank unchanged.
+conversions work on the REAL(8) bank unchanged. In the same way an INTEGER
+of kind 1, 2 or 4 is held as its value: the instructions' kind gives the range
+an operation checks (or wraps to, with -fwrapv) and the bits the bit functions
+work on.
 
 This replaces ffort's design, where every value was a derived-type record with
 allocatable components, which made each evaluation allocate and copy.

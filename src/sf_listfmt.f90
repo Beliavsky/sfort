@@ -30,11 +30,12 @@ contains
         character(:), allocatable :: s
         character(24) :: buf
         integer :: w
-        if (kind == 8) then
-            w = 20
-        else
-            w = 11
-        end if
+        select case (kind)
+        case (1); w = 4
+        case (2); w = 6
+        case (8); w = 20
+        case default; w = 11
+        end select
         write (buf, '(i0)') v
         if (ld_plus .and. v >= 0) buf = '+'//buf
         s = repeat(' ', max(0, w - len_trim(buf)))//trim(buf)

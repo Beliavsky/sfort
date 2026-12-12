@@ -146,7 +146,7 @@ contains
             if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
             ty = TY_STR
         case (BASE_INTEGER)
-            if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
+            if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
             ty = int_type(k)
         case (BASE_REAL, BASE_DOUBLE)
             if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
@@ -561,14 +561,19 @@ contains
     end subroutine init_length
 
     !> Why kind k of type what (INTEGER, REAL, COMPLEX, LOGICAL) cannot be
-    !> used: sfort has kinds 4 and 8 (gfortran also has INTEGER kinds 1, 2
-    !> and 16, REAL kinds 10 and 16); a negative kind is what
-    !> SELECTED_REAL_KIND or SELECTED_INT_KIND gives when no kind fits.
+    !> used: sfort has INTEGER kinds 1, 2, 4 and 8, and REAL kinds 4 and 8
+    !> (gfortran also has INTEGER kind 16, REAL kinds 10 and 16); a negative
+    !> kind is what SELECTED_REAL_KIND or SELECTED_INT_KIND gives when no kind
+    !> fits.
     module function kind_message(what, k) result(msg)
         character(*), intent(in) :: what
         integer, value :: k
         character(:), allocatable :: msg, has
-        has = '; sfort has '//what//' kinds 4 and 8'
+        if (what == 'INTEGER') then
+            has = '; sfort has INTEGER kinds 1, 2, 4 and 8'
+        else
+            has = '; sfort has '//what//' kinds 4 and 8'
+        end if
         if (k < 0) then
             select case (k)
             case (-1)
@@ -1042,7 +1047,7 @@ contains
             call gen_allocate(s)
         case (N_CONTINUE)
             continue
-        case (N_DECL)
+        case (N_DECL, N_ATTR)
             call error('declarations must come before executable statements')
         case (N_NAMELIST)
             call error('NAMELIST statements must come before executable statements')
@@ -1367,8 +1372,8 @@ contains
             integer :: j, g
             if (n == 0) return
             select case (nodes(n)%kind)
-            case (N_TYPEDEF, N_INTERFACE, N_USE, N_CONTAINS, N_FUNCTION, N_ACCESS, N_IMPLICIT_NONE, N_INT, &
-                  N_REAL, N_STR, N_LOGIC, N_BOZ)
+            case (N_TYPEDEF, N_INTERFACE, N_USE, N_CONTAINS, N_FUNCTION, N_ACCESS, N_ATTR, N_IMPLICIT_NONE, &
+                  N_INT, N_REAL, N_STR, N_LOGIC, N_BOZ)
                 return
             case (N_NAME)
                 if (nodes(n)%name == shadow) return

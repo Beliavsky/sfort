@@ -29,6 +29,8 @@ contains
         select case (ty)
         case (TY_I4); s = 'INTEGER(4)'
         case (TY_I8); s = 'INTEGER(8)'
+        case (TY_I1); s = 'INTEGER(1)'
+        case (TY_I2); s = 'INTEGER(2)'
         case (TY_R4); s = 'REAL(4)'
         case (TY_R8); s = 'REAL(8)'
         case (TY_C4); s = 'COMPLEX(4)'
@@ -74,7 +76,7 @@ contains
     ! ------------------------------------------------------------ types
     module logical function is_int(ty)
         integer, value :: ty
-        is_int = ty == TY_I4 .or. ty == TY_I8
+        is_int = ty == TY_I4 .or. ty == TY_I8 .or. ty == TY_I1 .or. ty == TY_I2
     end function is_int
 
     module logical function is_logical(ty)
@@ -117,8 +119,8 @@ contains
         integer, value :: ty
         select case (ty)
         case (TY_I8, TY_R8, TY_C8, TY_L8); kind_of = 8
-        case (TY_STR, TY_L1); kind_of = 1
-        case (TY_L2); kind_of = 2
+        case (TY_STR, TY_L1, TY_I1); kind_of = 1
+        case (TY_L2, TY_I2); kind_of = 2
         case default; kind_of = 4
         end select
     end function kind_of
@@ -140,7 +142,12 @@ contains
 
     module integer function int_type(k)
         integer, value :: k
-        int_type = merge(TY_I8, TY_I4, k == 8)
+        select case (k)
+        case (1); int_type = TY_I1
+        case (2); int_type = TY_I2
+        case (8); int_type = TY_I8
+        case default; int_type = TY_I4
+        end select
     end function int_type
 
     module integer function real_type(k)
@@ -149,7 +156,8 @@ contains
     end function real_type
 
     !> Fortran's result type for mixed numeric operands: the "higher" of the two
-    !> in the order INTEGER(4) < INTEGER(8) < REAL(4) < REAL(8).
+    !> in the order INTEGER(1) < INTEGER(2) < INTEGER(4) < INTEGER(8) < REAL(4)
+    !> < REAL(8).
     !> With a COMPLEX operand the result is COMPLEX, of the larger kind of the
     !> REAL or COMPLEX operands.
     module integer function common_type(t1, t2)
@@ -160,6 +168,12 @@ contains
             if (.not. is_int(t1)) k = max(k, kind_of(t1))
             if (.not. is_int(t2)) k = max(k, kind_of(t2))
             common_type = complex_type(k)
+        else if (is_int(t1) .and. is_int(t2)) then
+            common_type = int_type(max(kind_of(t1), kind_of(t2)))
+        else if (is_int(t1)) then
+            common_type = t2
+        else if (is_int(t2)) then
+            common_type = t1
         else
             common_type = max(t1, t2)
         end if
@@ -210,12 +224,12 @@ contains
             return
         end if
         if (is_int(v%ty) .and. is_int(ty)) then
-            if (ty == TY_I8) then
-                r = val_t(v%slot, TY_I8)      ! same bank, value already exact
+            if (kind_of(ty) >= kind_of(v%ty)) then
+                r = val_t(v%slot, ty)      ! same bank, value already exact
                 return
             end if
             r = temp(ty)
-            pc = emit(OP_CVT_I_I, r%slot, v%slot, 0, 0, 4, at_line, at_col)
+            pc = emit(OP_CVT_I_I, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
         else if (is_int(v%ty)) then
             r = temp(ty)
             pc = emit(OP_CVT_I_R, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)

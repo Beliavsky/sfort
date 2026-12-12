@@ -381,9 +381,9 @@ contains
             ! ---------------------------------------------------- INTEGER
             case (OP_IADD)
                 x = geti(a); y = geti(b)
-                if (k == 4) then
+                if (k < 8) then
                     r = x + y
-                    if (r > MAX4 .or. r < MIN4) r = wrapped(int(r, i16), 4)
+                    if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, i16), k)
                 else
                     if ((y > 0 .and. x > MAX8 - y) .or. (y < 0 .and. x < MIN8 - y)) then
                         r = wrapped(int(x, i16) + y, 8)
@@ -394,9 +394,9 @@ contains
                 call seti(d, r)
             case (OP_ISUB)
                 x = geti(a); y = geti(b)
-                if (k == 4) then
+                if (k < 8) then
                     r = x - y
-                    if (r > MAX4 .or. r < MIN4) r = wrapped(int(r, i16), 4)
+                    if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, i16), k)
                 else
                     if ((y < 0 .and. x > MAX8 + y) .or. (y > 0 .and. x < MIN8 + y)) then
                         r = wrapped(int(x, i16) - y, 8)
@@ -571,8 +571,8 @@ contains
             ! ---------------------------------------------------- conversions
             case (OP_CVT_I_I)
                 x = geti(a)
-                if (k == 4 .and. (x > MAX4 .or. x < MIN4)) &
-                    call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER(4)')
+                if (k < 8 .and. (x > int_max(k) .or. x < int_min(k))) &
+                    call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER('//int_str(int(k, i8))//')')
                 call seti(d, x)
             case (OP_CVT_I_R)
                 ! d = REAL(a, k) of INTEGER a
@@ -1312,7 +1312,11 @@ contains
             if (n == 0) return
             select case (arrs(a)%bank)
             case (BANK_INT)
-                if (arrs(a)%kind == 4) then
+                if (arrs(a)%kind == 1) then
+                    call ub_add(transfer(int(arrs(a)%iv(1:n), int8), repeat(' ', int(n))))
+                else if (arrs(a)%kind == 2) then
+                    call ub_add(transfer(int(arrs(a)%iv(1:n), int16), repeat(' ', int(2*n))))
+                else if (arrs(a)%kind == 4) then
                     call ub_add(transfer(int(arrs(a)%iv(1:n), i4), repeat(' ', int(4*n))))
                 else
                     call ub_add(transfer(arrs(a)%iv(1:n), repeat(' ', int(8*n))))
@@ -1483,7 +1487,11 @@ contains
         select case (op)
         case (OP_READ_INT)
             if (.not. unf_bytes(int(k, i8), b)) return
-            if (k == 4) then
+            if (k == 1) then
+                call seti(d, int(transfer(b, 0_int8), i8))
+            else if (k == 2) then
+                call seti(d, int(transfer(b, 0_int16), i8))
+            else if (k == 4) then
                 call seti(d, int(transfer(b, 0_i4), i8))
             else
                 call seti(d, transfer(b, 0_i8))
@@ -1534,7 +1542,11 @@ contains
                 if (.not. unf_bytes(w*n, b)) return
                 select case (arrs(a)%bank)
                 case (BANK_INT)
-                    if (w == 4) then
+                    if (w == 1) then
+                        arrs(a)%iv(1:n) = transfer(b, 0_int8, n)
+                    else if (w == 2) then
+                        arrs(a)%iv(1:n) = transfer(b, 0_int16, n)
+                    else if (w == 4) then
                         arrs(a)%iv(1:n) = transfer(b, 0_i4, n)
                     else
                         arrs(a)%iv(1:n) = transfer(b, 0_i8, n)
@@ -3753,8 +3765,8 @@ contains
                     case (R_SUM, R_IANY, R_IPARITY); iacc = 0
                     case (R_IALL); iacc = -1
                     case (R_PRODUCT); iacc = 1
-                    case (R_MAXVAL); iacc = merge(MIN4, MIN8, k == 4)
-                    case default; iacc = merge(MAX4, MAX8, k == 4)
+                    case (R_MAXVAL); iacc = int_min(k)
+                    case default; iacc = int_max(k)
                     end select
                     do jj = 0, e - 1
                         src = il + lstride*(jj + e*ih) + 1
@@ -4650,7 +4662,7 @@ contains
         if (xk < 100) then
             iv = geti(a)
             if (mk < 100) then
-                if (mk == 4) oor = iv > huge(1_i4) .or. iv < -huge(1_i4) - 1
+                if (mk < 8) oor = iv > int_max(mk) .or. iv < int_min(mk)
             else
                 hi = merge(real(huge(1.0_sp), qp), real(huge(1.0_dp), qp), mk == 104)
                 oor = abs(real(iv, qp)) > hi
@@ -4675,8 +4687,8 @@ contains
         else
             v = aint(v)
         end if
-        if (mk == 4) then
-            oor = v > real(huge(1_i4), qp) .or. v < -real(huge(1_i4), qp) - 1
+        if (mk < 8) then
+            oor = v > real(int_max(mk), qp) .or. v < real(int_min(mk), qp)
         else
             oor = v > real(huge(1_i8), qp) .or. v < -real(huge(1_i8), qp) - 1
         end if
@@ -6197,12 +6209,28 @@ contains
         integer, intent(in) :: k
         integer(i8), intent(out) :: v
         integer(i4) :: v4
+        integer(int8) :: v1
+        integer(int16) :: v2
         integer :: ios
         character(len=200) :: hm
         ios = 1
         v = 0
         if (.not. quoted) then
-            if (k == 4) then
+            if (k == 1) then
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios, iomsg=hm) v1
+                else
+                    read (text, hfmt, iostat=ios, iomsg=hm) v1
+                end if
+                v = v1
+            else if (k == 2) then
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios, iomsg=hm) v2
+                else
+                    read (text, hfmt, iostat=ios, iomsg=hm) v2
+                end if
+                v = v2
+            else if (k == 4) then
                 if (hfmt == '*') then
                     read (text, *, iostat=ios, iomsg=hm) v4
                 else
@@ -7234,12 +7262,36 @@ contains
         w = int(v, i8)
     end function wrapped
 
+    !> The largest value of INTEGER kind k (1, 2, 4 or 8).
+    pure integer(i8) function int_max(k)
+        integer, intent(in) :: k
+        int_max = maskr(8*k - 1, i8)
+    end function int_max
+
+    !> The smallest value of INTEGER kind k (1, 2, 4 or 8).
+    pure integer(i8) function int_min(k)
+        integer, intent(in) :: k
+        int_min = -int_max(k) - 1
+    end function int_min
+
+    !> The low 8*k bits of v as an INTEGER(k) value (two's complement).
+    pure integer(i8) function sign_extended(v, k) result(w)
+        integer(i8), intent(in) :: v
+        integer, intent(in) :: k
+        if (k >= 8) then
+            w = v
+            return
+        end if
+        w = iand(v, maskr(8*k, i8))
+        if (btest(w, 8*k - 1)) w = w - shiftl(1_i8, 8*k)
+    end function sign_extended
+
     ! ------------------------------------------------------------ INTEGER helpers
     logical function add_overflows(x, y, k)
         integer(i8), intent(in) :: x, y
         integer, intent(in) :: k
-        if (k == 4) then
-            add_overflows = x + y > MAX4 .or. x + y < MIN4
+        if (k < 8) then
+            add_overflows = x + y > int_max(k) .or. x + y < int_min(k)
         else
             add_overflows = (y > 0 .and. x > MAX8 - y) .or. (y < 0 .and. x < MIN8 - y)
         end if
@@ -7248,7 +7300,7 @@ contains
     integer(i8) function negate(x, k)
         integer(i8), intent(in) :: x
         integer, intent(in) :: k
-        if ((k == 4 .and. x == MIN4) .or. (k == 8 .and. x == MIN8)) then
+        if (x == int_min(k)) then
             negate = wrapped(-int(x, i16), k)
             return
         end if
@@ -7260,9 +7312,9 @@ contains
         integer(i8), intent(in) :: x, y
         integer, intent(in) :: k
         logical :: over
-        if (k == 4) then
-            r = x*y      ! cannot overflow int64 for INTEGER(4) operands
-            if (r > MAX4 .or. r < MIN4) r = wrapped(int(r, i16), 4)
+        if (k < 8) then
+            r = x*y      ! cannot overflow int64 for INTEGER(4) or smaller operands
+            if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, i16), k)
             return
         end if
         if (x == 0 .or. y == 0) then
@@ -7340,11 +7392,7 @@ contains
         real(dp), intent(in) :: v
         integer, intent(in) :: k
         real(dp) :: lo, hi
-        if (k == 4) then
-            lo = -2.0_dp**31; hi = 2.0_dp**31
-        else
-            lo = -2.0_dp**63; hi = 2.0_dp**63
-        end if
+        lo = -2.0_dp**(8*k - 1); hi = 2.0_dp**(8*k - 1)
         if (ieee_is_nan(v) .or. v < lo .or. v >= hi) &
             call fail('REAL value is out of range for INTEGER('//int_str(int(k, i8))//')')
         r = int(v, i8)
@@ -7595,9 +7643,9 @@ contains
         case (BI_IDIM)
             r = 0
             if (x > y) then
-                if (k == 4) then
+                if (k < 8) then
                     r = x - y
-                    if (r > MAX4) r = wrapped(int(r, i16), 4)
+                    if (r > int_max(k)) r = wrapped(int(r, i16), k)
                 else
                     if (y < 0 .and. x > huge(x) + y) then
                         r = wrapped(int(x, i16) - y, 8)
@@ -7609,7 +7657,9 @@ contains
             return
         end select
         n = int(y)
-        if (k == 4) then
+        if (k < 4) then
+            r = small_bit_op(sel, x, y, n, k)
+        else if (k == 4) then
             x4 = int(x, i4)
             y4 = 0
             if (sel <= BI_IEOR) y4 = int(y, i4)
@@ -7652,6 +7702,36 @@ contains
             end select
         end if
     contains
+        !> The result of bit function sel for INTEGER kind 1 or 2: the
+        !> operation on the value's nb bits, sign-extended back.
+        integer(i8) function small_bit_op(sel, x, y, n, k) result(r)
+            integer, intent(in) :: sel, n, k
+            integer(i8), intent(in) :: x, y
+            integer(i8) :: u
+            integer :: nb
+            nb = 8*k
+            u = iand(x, maskr(nb, i8))
+            select case (sel)
+            case (BI_IAND); r = iand(x, y)
+            case (BI_IOR); r = ior(x, y)
+            case (BI_IEOR); r = ieor(x, y)
+            case (BI_ISHFT); r = ishft(u, n)
+            case (BI_IBSET); r = ibset(x, n)
+            case (BI_IBCLR); r = ibclr(x, n)
+            case (BI_NOT); r = not(x)
+            case (BI_POPCNT); r = popcnt(u)
+            case (BI_POPPAR); r = poppar(u)
+            case (BI_LEADZ); r = leadz(u) - (64 - nb)
+            case (BI_TRAILZ); r = min(trailz(u), nb)
+            case (BI_SHIFTL); r = shiftl(u, n)
+            case (BI_SHIFTR); r = shiftr(u, n)
+            case (BI_SHIFTA); r = shifta(x, min(n, 63))
+            case (BI_MASKL); r = shiftl(maskr(int(x), i8), nb - int(x))
+            case default; r = maskr(int(x), i8)
+            end select
+            if (sel /= BI_POPCNT .and. sel /= BI_POPPAR .and. sel /= BI_LEADZ .and. sel /= BI_TRAILZ) &
+                r = sign_extended(r, k)
+        end function small_bit_op
         function shift_name(s) result(t)
             integer, intent(in) :: s
             character(6) :: t
@@ -7673,7 +7753,14 @@ contains
             r = btest(x, int(y))
             return
         end if
-        if (k == 4) then
+        if (k < 4) then
+            select case (sel)
+            case (BI_BGE); r = iand(x, maskr(8*k, i8)) >= iand(y, maskr(8*k, i8))
+            case (BI_BGT); r = iand(x, maskr(8*k, i8)) > iand(y, maskr(8*k, i8))
+            case (BI_BLE); r = iand(x, maskr(8*k, i8)) <= iand(y, maskr(8*k, i8))
+            case default; r = iand(x, maskr(8*k, i8)) < iand(y, maskr(8*k, i8))
+            end select
+        else if (k == 4) then
             select case (sel)
             case (BI_BGE); r = bge(int(x, i4), int(y, i4))
             case (BI_BGT); r = bgt(int(x, i4), int(y, i4))
@@ -7706,7 +7793,9 @@ contains
         if (pos < 0 .or. len < 0 .or. pos + len > 8*k) &
             call fail(what//' are '//int_str(pos)//' and '//int_str(len)// &
                       '; they must be at least 0, with their sum at most '//int_str(int(8*k, i8)))
-        if (k == 4) then
+        if (k < 4) then
+            r = sign_extended(ibits(x, int(pos), int(len)), k)
+        else if (k == 4) then
             r = ibits(int(x, i4), int(pos), int(len))
         else
             r = ibits(x, int(pos), int(len))
@@ -7721,7 +7810,9 @@ contains
                                                 ', outside 1 to '//int_str(int(8*k, i8)))
         if (abs(shift) > size) call fail('the SHIFT argument of ISHFTC is '//int_str(shift)// &
                                          ', larger in magnitude than SIZE, '//int_str(size))
-        if (k == 4) then
+        if (k < 4) then
+            r = sign_extended(ishftc(iand(x, maskr(8*k, i8)), int(shift), int(size)), k)
+        else if (k == 4) then
             r = ishftc(int(x, i4), int(shift), int(size))
         else
             r = ishftc(x, int(shift), int(size))

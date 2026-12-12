@@ -1660,7 +1660,7 @@ contains
             return
         end if
         select case (ty)
-        case (TY_I4, TY_I8); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_I4, TY_I8, TY_I1, TY_I2); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_L, TY_L1, TY_L2, TY_L8); pc = emit(OP_READ_LOG, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_C4, TY_C8); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
@@ -1717,7 +1717,7 @@ contains
                 ! Formatted, a value of an enumeration type is its ordinal.
                 if (is_enum(v%ty)) v%ty = TY_I4
                 select case (v%ty)
-                case (TY_I4, TY_I8)
+                case (TY_I4, TY_I8, TY_I1, TY_I2)
                     pc = emit(OP_PRINT_INT, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_R4, TY_R8)
                     pc = emit(OP_PRINT_REAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
@@ -1974,7 +1974,7 @@ contains
             digits = text
             k = 4
         end if
-        if (k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
+        if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
         value = 0
         do i = 1, len(digits)
             dig = iachar(digits(i:i)) - iachar('0')
@@ -1983,6 +1983,8 @@ contains
         end do
         if (k == 4 .and. value > 2147483647_i8) &
             call error('INTEGER literal '//digits//' is too large for INTEGER(4); use an _8 kind suffix')
+        if (k < 4 .and. value > maskr(8*k - 1, i8)) &
+            call error('INTEGER literal '//digits//' is too large for INTEGER('//int_str(int(k, i8))//')')
         v = constant_int(value, int_type(k))
     end function int_literal
 
