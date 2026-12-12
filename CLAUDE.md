@@ -121,7 +121,9 @@ and with documentation:
   Then run `python tools/feature_status.py` to regenerate
   `docs/unsupported-features.md`; the suite checks it is current.
 - `docs/DESIGN.md` for a change in how something works.
-- `docs/tested-codes.md` for results on published code.
+- `docs/tested-codes.md` for results on published code, and
+  `docs/code-bugs.md` (with a reproducer in `docs/code-bugs/`) for a bug
+  found in that code.
 
 Run the whole suite before calling a change done.
 
@@ -132,7 +134,8 @@ Run the whole suite before calling a change done.
 compares them. Long simulations: test a scratch copy with fewer iterations,
 never the user's own sources. A difference may be a bug in the code being
 tested (sfort's run-time checks find some); confirm with
-`gfortran -fcheck=all` before changing sfort.
+`gfortran -fcheck=all` before changing sfort, and record it in
+`docs/code-bugs.md`.
 
 ## Commits
 
