@@ -3,6 +3,9 @@
 submodule (sf_compiler) sf_compiler_intrinsics
     use, intrinsic :: iso_fortran_env, only: host_compiler_version => compiler_version
     implicit none
+    !> The source positions (line*100000 + column) of SELECTED_INT_KIND
+    !> references already warned about (an expression may be compiled twice).
+    integer(i8), allocatable :: sik_warned(:)
 
 contains
 
@@ -1731,6 +1734,7 @@ contains
 
         case ('selected_int_kind')
             call want_args(1)
+            if (int_arg_const(1) <= 4) call warn_small_kind(int_arg_const(1))
             if (int_arg_const(1) <= 9) then
                 v = constant_int(4_i8, TY_I4)
             else if (int_arg_const(1) <= 18) then
@@ -2883,5 +2887,23 @@ contains
             value = ior(shiftl(value, width), int(index('0123456789abcdef', text(i:i)) - 1, i8))
         end do
     end function boz_bits
+
+    !> SELECTED_INT_KIND(r) with r at most 4 is kind 1 or 2 elsewhere, which
+    !> sfort lacks: it gives 4, so the program runs, but HUGE, BIT_SIZE and
+    !> overflow are those of INTEGER(4). A warning says so, once for each
+    !> reference.
+    subroutine warn_small_kind(r)
+        integer(i8), intent(in) :: r
+        integer(i8) :: key
+        integer(i8), allocatable :: tmp(:)
+        key = int(at_line, i8)*100000 + at_col
+        if (.not. allocated(sik_warned)) allocate (sik_warned(0))
+        if (any(sik_warned == key)) return
+        tmp = [sik_warned, key]
+        call move_alloc(tmp, sik_warned)
+        call warn(at_line, at_col, 'SELECTED_INT_KIND('//int_str(r)//') gives 4: sfort has INTEGER kinds 4 '// &
+                  'and 8 only, not the kind '//int_str(merge(1_i8, 2_i8, r <= 2))//' that gfortran gives, so '// &
+                  'HUGE, BIT_SIZE and overflow are those of INTEGER(4)')
+    end subroutine warn_small_kind
 
 end submodule sf_compiler_intrinsics

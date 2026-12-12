@@ -1507,6 +1507,11 @@ module sf_compiler
             integer, value :: id
         end subroutine alias_symbol
 
+        module subroutine alias_section(an, sel, base)
+            character(*), intent(in) :: an
+            integer, value :: sel, base
+        end subroutine alias_section
+
         module recursive integer function designator_base(n) result(id)
             integer, value :: n
         end function designator_base
@@ -2214,6 +2219,14 @@ module sf_compiler
         module recursive subroutine caf_rewrite(n)
             integer, value :: n
         end subroutine caf_rewrite
+
+        module recursive integer function copy_tree(n) result(c)
+            integer, value :: n
+        end function copy_tree
+
+        module recursive subroutine complex_part(n)
+            integer, value :: n
+        end subroutine complex_part
 
         module subroutine gen_caf_stmt(s)
             integer, value :: s

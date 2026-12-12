@@ -568,10 +568,14 @@ A BLOCK is compiled in a new scope whose parent is the enclosing one, with
 its declarations processed in place, so a local's UNDEF or AFREE runs at
 each entry. An ASSOCIATE name for a whole variable is a copy of the
 variable's symbol (and of its leaves, for a structure), so it shares the
-storage. For an element, section or substring the subscripts are first
-stored in hidden variables, the value is copied into a variable named by the
-associate name, and on leaving it is assigned back through the same frozen
-subscripts. Both constructs are pushed on the construct stack as non-loops,
+storage. For an array element or a simply contiguous section (`:` in every
+dimension before the last triplet, which has no stride, and scalars after
+it) the name is a hidden pointer associated with it on entry
+(`alias_section`, with `OP_PASSOC_ELEM` or `OP_PASSOC_SEC`), so it shares
+the storage too; the VM's pointers are slices of contiguous storage. For any
+other section and for a substring the subscripts are first stored in hidden
+variables, the value is copied into a variable named by the associate name,
+and on leaving it is assigned back through the same frozen subscripts. Both constructs are pushed on the construct stack as non-loops,
 so only a named EXIT leaves them. `canon_tree` stops at them, since their
 statements may refer to names that exist only once the construct is entered.
 

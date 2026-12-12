@@ -2260,6 +2260,14 @@ contains
         t = tinfo_t()
         tp = type_expr(nodes(e)%a)
         if (tp%ty == TT_NONE) return
+        if (tp%ty == TT_COMPLEX .and. nkids(e) == 0 .and. &
+            (nodes(e)%name == 're' .or. nodes(e)%name == 'im')) then
+            ! A complex part designator, z%re or z%im (F2008): REAL of z's
+            ! kind and shape.
+            t = tp
+            t%ty = TT_REAL
+            return
+        end if
         if (tp%ty /= TT_DERIVED) then
             call fail(e, 'a component of something not a structure')
             return

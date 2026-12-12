@@ -76,10 +76,11 @@ contains
         blk_stack(blk_depth) = blk_count
     end subroutine enter_block
 
-    !> `ASSOCIATE`: a name for a whole variable (or component) is an alias of it;
-    !> one for an array element, a section or a substring is a copy, made with
-    !> the subscripts evaluated on entry and copied back on leaving; one for
-    !> an expression is a value that cannot be changed.
+    !> `ASSOCIATE`: a name for a whole variable (or component), an array
+    !> element or a contiguous section is an alias of it; one for another
+    !> section or a substring is a copy, made with the subscripts evaluated
+    !> on entry and copied back on leaving; one for an expression is a value
+    !> that cannot be changed.
     module recursive subroutine gen_associate(s)
         integer, value :: s
         integer :: saved, sc, i, j, k, sel, list, id, exit_target, nback, base, dt
@@ -121,9 +122,23 @@ contains
             end if
             base = designator_base(sel)
             if (base > 0) then
-                ! A part of a variable: a copy, with subscripts fixed now.
-                call freeze_subscripts(sel)
                 definable = .not. (syms(base)%intent_in .or. syms(base)%is_param .or. syms(base)%is_protected)
+                ! An element or a (contiguous) section of an array: the name is
+                ! that part of the array itself.
+                if (definable .and. nodes(sel)%kind == N_CALL .and. syms(base)%rank > 0 .and. &
+                    syms(base)%ty /= TY_DT) then
+                    if (rank_of(sel) == 0) then
+                        call alias_section(an, sel, base)
+                        cycle
+                    end if
+                end if
+                if (definable .and. nodes(sel)%kind == N_CALL .and. syms(base)%rank > 0 .and. &
+                    syms(base)%ty /= TY_DT .and. rank_of(sel) > 0 .and. simply_contiguous(sel)) then
+                    call alias_section(an, sel, base)
+                    cycle
+                end if
+                ! Another part of a variable: a copy, with subscripts fixed now.
+                call freeze_subscripts(sel)
                 call copy_into(an, sel, .not. definable)
                 if (definable) then
                     nback = nback + 1
@@ -219,6 +234,66 @@ contains
             syms(aid)%is_alloc = dtypes(syms(id)%dt)%leaves(m)%alloc
         end do
     end subroutine alias_symbol
+
+    !> An associate name an for element or section sel of array variable
+    !> base: a hidden pointer to it (its subscripts evaluated now), so that
+    !> the name and the array are the same storage while the construct runs,
+    !> as the standard requires; a section's lower bounds are 1.
+    module subroutine alias_section(an, sel, base)
+        character(*), intent(in) :: an
+        integer, value :: sel, base
+        integer :: ty, r, arr, id, pc, idx
+        type(subs_t) :: ss
+        ty = syms(base)%ty
+        r = rank_of(sel)
+        arr = new_array(an, max(r, 1))
+        call set_array_type(arr, ty)
+        if (ty == TY_STR) prog%arrays(arr)%clen = prog%arrays(syms(base)%arr)%clen
+        prog%arrays(arr)%is_pointer = .true.
+        if (r == 0) then
+            idx = gen_index(sel, base)
+            call locate(sel)
+            pc = emit(OP_PASSOC_ELEM, arr, syms(base)%arr, idx, 0, 0, at_line, at_col)
+        else
+            ss = eval_subscripts(sel, base)
+            call locate(sel)
+            call emit_section(syms(base)%arr, ss)
+            pc = emit(OP_PASSOC_SEC, arr, 0, 0, 0, 0, at_line, at_col)
+        end if
+        id = add_symbol(an, ty, 0, .false.)
+        syms(id)%rank = max(r, 1)
+        syms(id)%arr = arr
+        syms(id)%is_pointer = .true.
+        syms(id)%ptr_scalar = r == 0
+    end subroutine alias_section
+
+    !> Whether section n, a(s1, ..., sn), is contiguous whatever the values
+    !> of its subscripts (the standard's simply contiguous): the dimensions
+    !> before its last triplet are all ":", that triplet has no stride, and
+    !> the dimensions after it are scalars.
+    logical function simply_contiguous(n) result(yes)
+        integer, value :: n
+        integer :: i, k, last
+        yes = .false.
+        last = 0
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            if (nodes(k)%kind == N_KWARG) return
+            if (nodes(k)%kind == N_RANGE) then
+                last = i
+            else if (rank_of(k) > 0) then
+                return
+            end if
+        end do
+        if (last == 0) return
+        do i = 1, last
+            k = kid(n, i)
+            if (nodes(k)%kind /= N_RANGE) return
+            if (nodes(k)%c /= 0) return
+            if (i < last .and. (nodes(k)%a /= 0 .or. nodes(k)%b /= 0)) return
+        end do
+        yes = .true.
+    end function simply_contiguous
 
     !> The variable of designator n (an element, section or substring of it), or 0.
     module recursive integer function designator_base(n) result(id)

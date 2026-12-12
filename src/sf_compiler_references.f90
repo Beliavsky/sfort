@@ -35,6 +35,8 @@ contains
             sr%base = id
         case (N_COMPONENT)
             call resolve(nodes(n)%a, parent, pfound)
+            ! (z%re and z%im of COMPLEX z are not components: complex_part.)
+            if (complex_base(nodes(n)%a, parent, pfound)) return
             if (.not. pfound .or. parent%dt == 0) &
                 call error_at(n, 'only a variable of derived type has components, such as "%'//nodes(n)%name//'"')
             dt = parent%dt
@@ -78,6 +80,26 @@ contains
                 end if
             end if
         end select
+    contains
+        !> Whether n is z%re or z%im of COMPLEX z (base b, resolved as
+        !> parent if pfound).
+        logical function complex_base(b, parent, pfound) result(yes)
+            integer, value :: b
+            type(sref_t), intent(in) :: parent
+            logical, intent(in) :: pfound
+            integer :: id
+            yes = .false.
+            if (nodes(n)%name /= 're' .and. nodes(n)%name /= 'im') return
+            if (nkids(n) > 0) return
+            select case (nodes(b)%kind)
+            case (N_NAME, N_CALL)
+                id = lookup(nodes(b)%name)
+                if (id == 0) return
+                yes = syms(id)%proc == 0 .and. is_complex(syms(id)%ty)
+            case (N_COMPONENT)
+                yes = pfound .and. parent%dt == 0 .and. is_complex(parent%leaf_ty)
+            end select
+        end function complex_base
     end subroutine resolve
 
     !> Reference to leaf m of structure sr (or, with m = 0, to the leaf sr
@@ -626,28 +648,6 @@ contains
             nodes(e)%name = nm
         end function name_nd
 
-        !> A copy of the tree at n.
-        recursive integer function copy_tree(n) result(c)
-            integer, value :: n
-            integer :: j, x
-            c = 0
-            if (n <= 0) return
-            c = new_node(nodes(n)%kind, nodes(n)%line, nodes(n)%col)
-            nodes(c) = nodes(n)
-            x = copy_tree(nodes(n)%a)
-            nodes(c)%a = x
-            x = copy_tree(nodes(n)%b)
-            nodes(c)%b = x
-            x = copy_tree(nodes(n)%c)
-            nodes(c)%c = x
-            x = copy_tree(nodes(n)%d)
-            nodes(c)%d = x
-            do j = 1, nkids(n)
-                x = copy_tree(kid(n, j))
-                nodes(c)%kids(j) = x
-            end do
-        end function copy_tree
-
         !> Names old in tree n become new (an implied-DO variable).
         recursive subroutine rename(n, old, new)
             integer, value :: n
@@ -965,6 +965,128 @@ contains
         end do
     end function struct_rank
 
+    !> A copy of the tree at n.
+    module recursive integer function copy_tree(n) result(c)
+        integer, value :: n
+        integer :: j, x
+        c = 0
+        if (n <= 0) return
+        c = new_node(nodes(n)%kind, nodes(n)%line, nodes(n)%col)
+        nodes(c) = nodes(n)
+        x = copy_tree(nodes(n)%a)
+        nodes(c)%a = x
+        x = copy_tree(nodes(n)%b)
+        nodes(c)%b = x
+        x = copy_tree(nodes(n)%c)
+        nodes(c)%c = x
+        x = copy_tree(nodes(n)%d)
+        nodes(c)%d = x
+        do j = 1, nkids(n)
+            x = copy_tree(kid(n, j))
+            nodes(c)%kids(j) = x
+        end do
+    end function copy_tree
+
+    !> Complex part designators (F2008): z%re and z%im of a COMPLEX variable,
+    !> element, section or component z. As a value, node n becomes REAL(z) or
+    !> AIMAG(z), which have z's kind and are elemental. As the target of
+    !> assignment n, z%re = e becomes z = CMPLX(e, AIMAG(z), KIND(z)) and
+    !> z%im = e becomes z = CMPLX(REAL(z), e, KIND(z)), which for an array z
+    !> assigns each element's part.
+    module recursive subroutine complex_part(n)
+        integer, value :: n
+        integer :: t, z, zc, part, other, kw, k, ty, j
+        logical :: re
+        if (nodes(n)%kind == N_ASSIGN) then
+            t = nodes(n)%a
+            if (.not. is_complex_part(t, ty)) return
+            call std_require(2008, 'the complex part designator %'//nodes(t)%name, nodes(t)%line, nodes(t)%col)
+            re = nodes(t)%name == 're'
+            z = nodes(t)%a
+            ! The other part, of a copy of z (the tree is not shared).
+            zc = copy_tree(z)
+            other = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+            nodes(other)%name = merge('aimag', 'real ', re)
+            nodes(other)%name = trim(nodes(other)%name)
+            call add_kid(other, zc)
+            part = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+            nodes(part)%name = 'cmplx'
+            if (re) then
+                call add_kid(part, nodes(n)%b)
+                call add_kid(part, other)
+            else
+                call add_kid(part, other)
+                call add_kid(part, nodes(n)%b)
+            end if
+            kw = new_node(N_KWARG, nodes(t)%line, nodes(t)%col)
+            nodes(kw)%name = 'kind'
+            k = int_node(int(kind_of(ty), i8))
+            nodes(kw)%a = k
+            call add_kid(part, kw)
+            nodes(n)%a = z
+            nodes(n)%b = part
+            return
+        end if
+        if (nodes(n)%kind == N_CALL_STMT .or. nodes(n)%kind == N_READ) then
+            ! (An actual argument of a subroutine may be changed by it, and a
+            ! READ item is defined: not the value of the part.)
+            do j = 1, nkids(n)
+                k = kid(n, j)
+                if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
+                if (k <= 0) cycle
+                if (.not. is_complex_part(k, ty)) cycle
+                if (nodes(n)%kind == N_CALL_STMT) then
+                    call error_at(k, 'the complex part designator %'//nodes(k)%name//' as an actual argument '// &
+                                  'of a subroutine is not supported yet')
+                else
+                    call error_at(k, 'the complex part designator %'//nodes(k)%name//' as an input item is not '// &
+                                  'supported yet')
+                end if
+            end do
+            return
+        end if
+        if (.not. is_complex_part(n, ty)) return
+        call std_require(2008, 'the complex part designator %'//nodes(n)%name, nodes(n)%line, nodes(n)%col)
+        z = nodes(n)%a
+        nodes(n)%kind = N_CALL
+        nodes(n)%name = merge('real ', 'aimag', nodes(n)%name == 're')
+        nodes(n)%name = trim(nodes(n)%name)
+        nodes(n)%a = 0
+        nodes(n)%c = 0
+        nodes(n)%nk = 0
+        call add_kid(n, z)
+    contains
+        !> Whether x is z%re or z%im of a COMPLEX designator z (not a
+        !> component named re or im of a structure); ty is z's type.
+        logical function is_complex_part(x, ty) result(yes)
+            integer, value :: x
+            integer, intent(out) :: ty
+            integer :: b, id
+            type(sref_t) :: sr
+            logical :: found
+            yes = .false.
+            ty = 0
+            if (nodes(x)%kind /= N_COMPONENT) return
+            if (nodes(x)%c /= 0 .or. nkids(x) > 0) return
+            if (nodes(x)%name /= 're' .and. nodes(x)%name /= 'im') return
+            b = nodes(x)%a
+            select case (nodes(b)%kind)
+            case (N_NAME, N_CALL)
+                id = lookup(nodes(b)%name)
+                if (id == 0) return
+                if (syms(id)%proc > 0) return
+                ty = syms(id)%ty
+            case (N_COMPONENT)
+                call resolve(b, sr, found)
+                if (.not. found .or. sr%dt /= 0) return
+                ty = sr%leaf_ty
+            case default
+                return
+            end select
+            yes = is_complex(ty)
+        end function is_complex_part
+    end subroutine complex_part
+
     !> Rewrite component references in the tree of statement s into references
     !> to leaf variables; references to whole structures are left as they are.
     module recursive subroutine canon_tree(n)
@@ -985,6 +1107,8 @@ contains
         ! Coarrays, run on one image: coindexed objects as the objects, and
         ! the coarray inquiries as their values.
         call caf_rewrite(n)
+        ! z%re and z%im of COMPLEX z: values and assignments of the parts.
+        call complex_part(n)
         if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) call check_simple_ref(n)
         ! BESSEL_JN(N1, N2, X) and BESSEL_YN: an array, unlike the elemental
         ! two-argument forms.

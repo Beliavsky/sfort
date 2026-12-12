@@ -54,6 +54,9 @@ module sf_vm
         complex(dp), pointer, contiguous :: zv(:) => null()
         !> `CHARACTER`: the length of every element, or -1 when each keeps its own.
         integer :: clen = -1
+        !> `CHARACTER` with clen -1 and no elements: the element length that
+        !> LEN gives (that of the zero-size value last assigned).
+        integer :: zlen = 0
         !> def(i) for element i while some element is undefined (ndef < n).
         logical, pointer, contiguous :: def(:) => null()
         !> A box: how often it was written back. A window: the box it is bound
@@ -1950,6 +1953,9 @@ contains
                 else if (any(arrs(d)%ext(1:arrs(d)%rank) /= arrs(a)%ext(1:arrs(a)%rank))) then
                     call realloc_like(d, a, k == 1)
                 end if
+                ! (A deferred-length CHARACTER variable takes the value's
+                ! length, which a zero-size one keeps here.)
+                if (arrs(d)%bank == BANK_CHAR .and. arrs(d)%clen < 0) arrs(d)%zlen = element_len(a)
             end if
         case (OP_CONFORM)
             ! Fail unless arrays a and b have the same shape
@@ -3142,6 +3148,8 @@ contains
         s = sec_arr
         call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .true.)
         call sec_strides(d)
+        ! (A zero-size section of a CHARACTER array has its element length.)
+        if (arrs(d)%bank == BANK_CHAR) arrs(d)%zlen = element_len(s)
         n = sec_size()
         pos = 0
         do t = 1, n
@@ -3225,6 +3233,19 @@ contains
         arrs(id)%n = 0
         arrs(id)%ndef = 0
     end subroutine arr_free
+
+    !> The element length of CHARACTER array a: its clen, or with deferred
+    !> length that of its first element, or zlen when it has none.
+    integer function element_len(a) result(l)
+        integer, intent(in) :: a
+        if (arrs(a)%clen >= 0) then
+            l = arrs(a)%clen
+        else if (arrs(a)%n > 0) then
+            l = len(arrs(a)%sv(1)%s)
+        else
+            l = arrs(a)%zlen
+        end if
+    end function element_len
 
     subroutine realloc_like(d, a, keep_bounds)
         integer, intent(in) :: d, a
@@ -3557,6 +3578,8 @@ contains
         s = sec_arr
         call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
         call sec_strides(d)
+        ! (A zero-size section of a CHARACTER array has its element length.)
+        if (arrs(d)%bank == BANK_CHAR) arrs(d)%zlen = element_len(s)
         n = sec_size()
         pos = 0
         do t = 1, n
@@ -6410,13 +6433,7 @@ contains
             ! d = element length of CHARACTER array a (an unallocated one's
             ! too, unless its length is deferred)
             if (.not. arrs(a)%alloc .and. arrs(a)%clen < 0) call not_allocated(a)
-            if (arrs(a)%clen >= 0) then
-                ib(d) = arrs(a)%clen
-            else if (arrs(a)%n > 0) then
-                ib(d) = len(arrs(a)%sv(1)%s)
-            else
-                ib(d) = 0
-            end if
+            ib(d) = element_len(a)
             idf(d) = .true.
         case (OP_ACLEN)
             ! The element length of array d becomes the value in slot a.
