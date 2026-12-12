@@ -1750,6 +1750,15 @@ contains
         case ('selected_real_kind')
             v = selected_real_kind_value()
 
+        case ('selected_char_kind')
+            call want_args(1)
+            x = gen_expr(args(1))
+            call locate(n)
+            if (x%ty /= TY_STR .or. rank_of(args(1)) > 0) &
+                call error('the NAME argument of SELECTED_CHAR_KIND must be a CHARACTER scalar')
+            v = temp(TY_I4)
+            pc = emit(OP_CFUNC, v%slot, x%slot, 0, CF_CHAR_KIND, 0, at_line, at_col)
+
         case ('iand', 'ior', 'ieor')
             call want_args(2)
             x = int_arg(1)

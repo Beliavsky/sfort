@@ -22,7 +22,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
-| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 68 (23.0%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
+| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 91 (30.7%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -321,17 +321,17 @@ above). One manifest per main program (examples, tests and apps), from
 M_strings needs `include/define_compiler.inc` beside its source.
 
 Of 347 programs, gfortran 17 builds and runs 296 the same way each time
-(most of the others are tests that need M_framework), and 68 pass:
+(most of the others are tests that need M_framework), and 91 pass:
 M_CLI2 25 of 32, M_factor 5 of 5, M_match 4 of 4, M_list 8 of 9,
-M_random 14 of 15, M_sort 7 of 8, M_strings 2 of 111, and one each of
-M_fixedform, M_orderpack and M_ucs4. Since a package's module is in all
+M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 2 of
+111, and one each of M_fixedform and M_ucs4. Since a package's module is in all
 its programs, one problem in it stops them all:
 
 - Not supported yet:
   - An internal READ from a CHARACTER array (1 of M_CLI2).
   - C pointers (C_PTR, C_F_POINTER: 107 of M_strings, in its `c2s`).
     A copy of M_strings without `c2s` stops next at REAL kind 16 (105).
-  - `SELECTED_CHAR_KIND` (27 of M_orderpack, 14 of M_ucs4).
+  - CHARACTER kind 4, ISO 10646 (14 of M_ucs4).
   - `POS=` in READ (28 of M_io).
   - REAL kind 16 (13: M_overload, M_LA).
   - EQUIVALENCE of CHARACTER variables (1 of M_strings).
@@ -348,7 +348,14 @@ its programs, one problem in it stops them all:
   ALLOCATE (s, MOLD=t) of a deferred-length string (M_strings). Then
   arrays of rank 2 passed to ELEMENTAL subroutines and substrings of array
   sections, `s(:)(:n)` (1 of M_sort each).
+- A bug in the code: M_orderpack's `example/package.f90` prints elements
+  that an INTENT(OUT) argument left undefined (see
+  [code-bugs.md](code-bugs.md)).
+- Added on 2026-12-12 too: `SELECTED_CHAR_KIND` (which stopped 27 of
+  M_orderpack).
 - sfort bugs fixed on 2026-12-12:
+  - M_orderpack: `real(kind(x)) :: y` in a procedure, KIND of a variable
+    in a declaration, was rejected.
   - An interface body or function whose type has a keyword selector,
     `integer(kind=c_int) function f(...)`, was not recognized (M_io's
     interfaces to C functions, which then need C interoperability, not

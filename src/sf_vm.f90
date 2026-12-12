@@ -6542,6 +6542,7 @@ contains
         integer, intent(in) :: f, d, a, b, e
         character(:), allocatable :: s, t
         logical :: back
+        integer :: j
         integer(i8) :: x
         select case (f)
         case (CF_ACHAR, CF_CHAR)
@@ -6609,6 +6610,18 @@ contains
             if (x*len(s) > 100000000_i8) call fail('the result of REPEAT is too long')
             cb(d)%s = repeat(s, int(x))
             cdf(d) = .true.
+        case (CF_CHAR_KIND)
+            ! SELECTED_CHAR_KIND(s): the kind of the character set named s
+            ! (case and trailing blanks ignored), as gfortran numbers them.
+            t = trim(s)
+            do j = 1, len(t)
+                if (t(j:j) >= 'a' .and. t(j:j) <= 'z') t(j:j) = achar(iachar(t(j:j)) - 32)
+            end do
+            select case (t)
+            case ('DEFAULT', 'ASCII'); call seti(d, 1_i8)
+            case ('ISO_10646'); call seti(d, 4_i8)
+            case default; call seti(d, -1_i8)
+            end select
         case (CF_IACHAR)
             if (len(s) /= 1) call fail('the argument of IACHAR must have length 1')
             call seti(d, int(iachar(s), i8))

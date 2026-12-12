@@ -1729,7 +1729,7 @@ contains
         logical :: use_handle, any_decl, is_ar
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
-        integer :: sdt
+        integer :: sdt, kx
         integer, allocatable :: ddt(:)
         type(proc_t), allocatable :: tmp(:)
         integer, allocatable :: pproc(:), pty(:)
@@ -1930,7 +1930,17 @@ contains
                 ty = TY_NONE
                 if (.not. scopes(sc)%implicit_none) ty = implicit_type(nodes(kid(s, 1))%name, sc)
             else
-                ty = base_type(nodes(s)%op, nodes(s)%a)
+                kx = nodes(s)%a
+                if (kx /= 0) then
+                    ! A kind that inquires of a variable, kind(x): local
+                    ! variables are declared with the body; of a dummy, it
+                    ! takes the kind of an earlier declared dummy.
+                    if (unknown_names(kx)) then
+                        if (.not. declares_interface(s)) cycle
+                        kx = dummy_kind(kx)
+                    end if
+                end if
+                ty = base_type(nodes(s)%op, kx)
             end if
             do i = 1, nkids(s)
                 e = kid(s, i)
@@ -2302,6 +2312,57 @@ contains
         syms(id)%proc = pid
         syms(id)%rank = procs(pid)%rrank
     contains
+        !> Whether expression n names a variable not known here (in the
+        !> scratch scope of PARAMETERs and USEs).
+        recursive logical function unknown_names(n) result(yes)
+            integer, value :: n
+            integer :: q
+            yes = .false.
+            if (n == 0) return
+            if (nodes(n)%kind == N_NAME) then
+                yes = lookup(nodes(n)%name) == 0
+                return
+            end if
+            if (nodes(n)%kind == N_KWARG) then
+                yes = unknown_names(nodes(n)%a)
+                return
+            end if
+            yes = unknown_names(nodes(n)%a) .or. unknown_names(nodes(n)%b)
+            do q = 1, nkids(n)
+                if (unknown_names(kid(n, q))) yes = .true.
+            end do
+        end function unknown_names
+
+        !> Whether declaration d declares a dummy or the result of pid.
+        logical function declares_interface(d) result(yes)
+            integer, value :: d
+            integer :: q, r
+            yes = .false.
+            do q = 1, nkids(d)
+                if (.not. procs(pid)%is_sub .and. nodes(kid(d, q))%name == procs(pid)%rname) yes = .true.
+                do r = 1, nd
+                    if (procs(pid)%dname(r)%s == nodes(kid(d, q))%name) yes = .true.
+                end do
+            end do
+        end function declares_interface
+
+        !> Kind expression n, kind(x) of a dummy x already declared, as a
+        !> literal; otherwise n itself.
+        integer function dummy_kind(n) result(r)
+            integer, value :: n
+            integer :: q, x
+            r = n
+            if (nodes(n)%kind /= N_CALL .or. nodes(n)%name /= 'kind' .or. nkids(n) /= 1) return
+            x = kid(n, 1)
+            if (nodes(x)%kind /= N_NAME) return
+            do q = 1, nd
+                if (procs(pid)%dname(q)%s /= nodes(x)%name .or. procs(pid)%dty(q) == TY_NONE) cycle
+                if (procs(pid)%dty(q) == TY_DT) return
+                r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+                nodes(r)%name = int_str(int(kind_of(procs(pid)%dty(q)), i8))
+                return
+            end do
+        end function dummy_kind
 
         !> Whether the values in PARAMETER declaration d use a dummy argument.
         logical function uses_dummies(d) result(yes)

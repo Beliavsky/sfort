@@ -2849,6 +2849,7 @@ contains
             t%rank = maxr
         case ('kind', 'digits', 'precision', 'range', 'radix', 'minexponent', 'maxexponent', 'bit_size', &
               'storage_size', 'selected_int_kind', 'selected_real_kind', 'command_argument_count', 'size', &
+              'selected_char_kind', &
               'selected_logical_kind', 'rank', &
               'new_line_count')
             t%ty = TT_INT
