@@ -1345,6 +1345,9 @@ contains
             allocate (args(nkids(comp)))
             do i = 1, nkids(comp)
                 args(i) = kid(comp, i)
+                ! (Its type is needed: a reference to a binding, such as
+                ! obj%getl("a"), becomes a call first.)
+                call canon_tree(args(i))
             end do
             bn = choose_tbinding(dt, g, nodes(comp)%a, args)
             call locate(comp)

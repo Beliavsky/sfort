@@ -2287,8 +2287,9 @@ module sf_compiler
             integer, value :: s
         end function lower_conditional_call
 
-        module recursive function assumed_rank_actual(k) result(v)
+        module recursive function assumed_rank_actual(k, out) result(v)
             integer, value :: k
+            logical, intent(in), optional :: out
             type(val_t) :: v
         end function assumed_rank_actual
 

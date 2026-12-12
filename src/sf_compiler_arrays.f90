@@ -1380,7 +1380,7 @@ contains
                             lo = constant_int(1_i8, TY_I8)
                             pc = emit(OP_ADIM, 0, 1, lo%slot, lo%slot, 0, at_line, at_col)
                             pc = emit(OP_ALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
-                            if (source /= 0 .and. syms(id)%alloc_scalar) call scalar_source(id)
+                            if (source /= 0) call scalar_source(id)
                             cycle
                         end if
                     end if
@@ -1535,7 +1535,7 @@ contains
             ipc = emit(OP_MOVI, stat, z%slot, 0, 0, 0, at_line, at_col)
         end subroutine stat_zero
 
-        !> SOURCE= of an ALLOCATABLE scalar: its value.
+        !> SOURCE= of an ALLOCATABLE scalar or a scalar pointer: its value.
         subroutine scalar_source(sid)
             integer, value :: sid
             integer :: nn

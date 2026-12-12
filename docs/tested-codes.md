@@ -21,7 +21,8 @@ cannot build, or whose output varies from run to run, are not counted.
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
-| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 14 (13.3%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
+| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
+| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 24 (8.1%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -249,13 +250,14 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 14 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 16 of those pass with sfort: rearrayfx (1 of
 1), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
-Euler-37 (1 of 1), ClassicalDataStructuresF95 (1 of 1, since sfort
-2026-12-12), and one or two programs each of Fortran-Linked-List,
-gFTL, list, MAC, fortranDF and collections.
+Euler-37 (1 of 1), fortranDF (2 of 2), and one or two programs each of
+Fortran-Linked-List, gFTL, list, MAC, collections, M_flatten and
+ClassicalDataStructuresF95 (the last three, fortranDF's `main` and
+M_flatten's `alt4` since fixes of 2026-12-12).
 
-The other 91, by cause (the number of programs, and examples):
+The other 89, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV (24: every M_anything
@@ -275,27 +277,23 @@ The other 91, by cause (the number of programs, and examples):
     an ALLOCATABLE one (2: quadtree-fortran).
   - `SIZE(KIND=)` (1: farena); defined input/output (1: flinkedlist);
     intrinsic functions enumul uses (2).
+  - Finalization of a function result in a specification expression (1:
+    smart-pointers' `specification_expression_finalization`, which tests
+    just that).
 - Possible bugs, to be checked:
   - MAC: "type(container_specifier) has no component" (5 programs).
   - enumul: an initial value that is not a structure constructor is
     rejected (2).
-  - fortranDF: `df%getl("a") .and. df%getl("b")`, references to a generic
-    type-bound function as operands in the argument of another type-bound
-    call: "type(data_frame) has no component getl".
   - flist: "argument of subroutine is a POINTER, so it must be a pointer".
   - mheap: "the left side of => must be a pointer".
   - VectorClass: "RETURN is only allowed in a function".
   - smart-pointers: "an abstract interface, not a procedure", and a DEFERRED
-    binding called through an object; and a false "used before it is
-    defined" for a scalar POINTER component (`self%component_`), which
-    gfortran reads.
-  - fxarray `test_Topology`: an array function result of the wrong size,
-    "array shapes do not conform: (3) and (2)"; it passes with gfortran
-    `-fcheck=all`.
-  - M_flatten `alt4`: a scalar actual argument of an INTENT(OUT)
-    assumed-rank dummy is not defined by `b = a` in its RANK (0) block,
-    so it is reported as used before it is defined.
+    binding called through an object.
 - Not errors in sfort:
+  - fxarray `test_Topology` assigns a function result of 2 elements to an
+    array of 3 (`mem_shape = topo%get_memory_shape()`): "array shapes do
+    not conform: (3) and (2)". ifx `/check:all` reports the same; gfortran
+    `-fcheck=all` misses it and reads past the result.
   - murmur3f and fdict's `crt_hash_basis` compute hashes with INTEGER
     overflow, which sfort reports; `-fwrapv` gives gfortran's wrapping.
   - M_anything's `fid` programs print the compiler's version and options.
@@ -310,6 +308,51 @@ the project's build (gFTL, FTL, formal, FortranTemplates); C sources (the
 bindings of jordan4ibanez, enhanced-allocatables); or they are rejected by
 gfortran 17 itself (pure functions with polymorphic allocatable results,
 C_LOC of a polymorphic object, the F202Y syntax of Traits-for-Fortran).
+
+## urbanjost's packages
+
+Sixteen of John Urban's Fortran packages that are mostly free of C,
+graphics and terminal code, cloned at their default branches on
+2026-12-12: M_CLI2, M_LA, M_calculator, M_factor, M_fixedform, M_io,
+M_isolatin, M_list, M_match, M_orderpack, M_overload, M_random, M_sets,
+M_sort, M_strings and M_ucs4 (M_anything and M_flatten are reported
+above). One manifest per main program (examples, tests and apps), from
+`src/`; the copies of the sources under `docs/fpm-ford/` are left out.
+M_strings needs `include/define_compiler.inc` beside its source.
+
+Of 347 programs, gfortran 17 builds and runs 296 the same way each time
+(most of the others are tests that need M_framework), and 24 pass:
+M_factor 5 of 5, M_random 14 of 15, M_strings 2 of 111, and one each of
+M_fixedform, M_orderpack and M_ucs4. Since a package's module is in all
+its programs, one problem in it stops them all:
+
+- Not supported yet:
+  - INTEGER kind 1 (107 of M_strings, 7 of M_sort and M_overload).
+  - `SELECTED_CHAR_KIND` (27 of M_orderpack, 14 of M_ucs4).
+  - Arrays of CLASS(*) (30 of M_CLI2); an internal READ from a CHARACTER
+    array (1 of M_CLI2).
+  - `POS=` in READ (28 of M_io).
+  - REAL kind 16 (13: M_overload, M_LA).
+  - EQUIVALENCE of CHARACTER variables (1 of M_strings).
+  - M_ucs4: 12 programs stop at "unexpected text at end of statement,
+    found a character literal" (not yet looked into).
+- sfort bugs, to be fixed:
+  - M_list (9): a component of an INTENT(IN) dummy, `self%key`, passed to
+    an ALLOCATABLE dummy without INTENT that the procedure does not
+    change, is rejected: "cannot assign to INTENT(IN) argument".
+  - M_calculator (7): `real, external :: c` is rejected ("no such
+    external function in this file") though `c` is never referenced.
+  - M_match (4): an assignment to a substring of a CHARACTER function's
+    result variable, `r2f(i:i) = ...`, is rejected: "is a scalar
+    variable, not an array or a function".
+  - Fixed on 2026-12-12: an interface body or function whose type has a
+    keyword selector, `integer(kind=c_int) function f(...)`, was not
+    recognized (M_io's interfaces to C functions, which then need C
+    interoperability, not supported yet).
+- Not errors in sfort: M_random's `demo_random_kiss64` relies on INTEGER
+  overflow wrapping (`-fwrapv`); the `fid` programs print the compiler's
+  version; `demo_filedelete` and `demo_fileopen` depend on the files
+  present.
 
 ## Adding a code
 

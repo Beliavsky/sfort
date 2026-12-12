@@ -1289,15 +1289,41 @@ contains
     ! ------------------------------------------------------------ assumed rank
     !> A scalar or array actual argument for an assumed-rank dummy: an array
     !> is passed as it is (a section, copied); a scalar in a temporary array
-    !> of rank 0.
-    module recursive function assumed_rank_actual(k) result(v)
+    !> of rank 0. With out (an INTENT(OUT) dummy), the scalar (a variable or
+    !> an array element) need not be defined: the temporary gets its value
+    !> and whether it is defined, unchecked.
+    module recursive function assumed_rank_actual(k, out) result(v)
         integer, value :: k
+        logical, intent(in), optional :: out
         type(val_t) :: v
         type(val_t) :: sv, zero
-        integer :: t, pc
+        integer :: t, pc, id, src
+        type(val_t) :: tv
         if (rank_of(k) > 0 .or. is_assumed_rank_name(k)) then
             v = gen_array(k, TY_NONE)
             return
+        end if
+        if (present(out)) then
+            if (out) then
+                call locate(k)
+                v%ty = value_type(k)
+                t = new_temp_array(0, v%ty)
+                if (v%ty == TY_STR) prog%arrays(t)%clen = -1
+                pc = emit(OP_AFREE, 0, t, 0, 0, 0, at_line, at_col)
+                pc = emit(OP_ALLOC, 0, t, 0, 0, 0, at_line, at_col)
+                id = lookup(nodes(k)%name)
+                if (nodes(k)%kind == N_NAME) then
+                    src = syms(id)%slot
+                else
+                    tv = temp(v%ty)
+                    src = tv%slot
+                    pc = emit(OP_ALOADX, src, syms(id)%arr, gen_index(k, id), 0, 0, at_line, at_col)
+                end if
+                zero = constant_int(0_i8, TY_I8)
+                pc = emit(OP_ASTOREX, 0, t, zero%slot, src, 0, at_line, at_col)
+                v%slot = t
+                return
+            end if
         end if
         sv = gen_expr(k)
         call locate(k)

@@ -483,7 +483,7 @@ contains
     !> Whether the statement here starts a function or subroutine: prefixes
     !> (types, PURE, RECURSIVE, ...) then FUNCTION or SUBROUTINE and a name.
     logical function starts_procedure()
-        integer :: j
+        integer :: j, depth
         starts_procedure = .false.
         if (tk(0) /= T_NAME) return
         select case (tx(0))
@@ -494,8 +494,12 @@ contains
             return
         end select
         j = 0
+        depth = 0
         do while (tk(j) /= T_EOS .and. tk(j) /= T_EOF)
-            if (is_op(j, '::') .or. is_op(j, '=')) return
+            if (is_op(j, '(')) depth = depth + 1
+            if (is_op(j, ')')) depth = depth - 1
+            ! (A declaration; but not the = of a kind selector, integer(kind=8).)
+            if (is_op(j, '::') .or. (is_op(j, '=') .and. depth == 0)) return
             if ((is_word(j, 'function') .or. is_word(j, 'subroutine')) .and. tk(j + 1) == T_NAME) then
                 starts_procedure = .true.
                 return

@@ -3417,7 +3417,8 @@ contains
                     target(i) = syms(id)%arr
                     idx(i) = gen_index(k, id)
                 end if
-                vals(i) = assumed_rank_actual(k)
+                ! (An INTENT(OUT) dummy: the actual need not be defined.)
+                vals(i) = assumed_rank_actual(k, procs(pid)%dintent(i) == INTENT_OUT)
             else
                 ! A variable that the subroutine defines.
                 if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
@@ -3547,14 +3548,15 @@ contains
             case (6)
                 pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case (7)
-                ! The scalar back from its temporary (element 0).
+                ! The scalar back from its temporary (element 0), with
+                ! whether it is defined (an INTENT(OUT) dummy may not be).
                 zero = constant_int(0_i8, TY_I8)
-                pc = emit(OP_ALOAD, target(i), vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
+                pc = emit(OP_ALOADX, target(i), vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
             case (8)
                 ! The array element back from its temporary.
                 zero = constant_int(0_i8, TY_I8)
                 tv = temp(vals(i)%ty)
-                pc = emit(OP_ALOAD, tv%slot, vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
+                pc = emit(OP_ALOADX, tv%slot, vals(i)%slot, zero%slot, 0, 0, at_line, at_col)
                 pc = emit(OP_ASTOREX, 0, target(i), idx(i), tv%slot, 0, at_line, at_col)
             case (10)
                 ! (--complex-as-real) The temporary back into the array.
