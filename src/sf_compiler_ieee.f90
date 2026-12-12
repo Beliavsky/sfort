@@ -145,6 +145,10 @@ contains
         if (enums(ty - TY_ENUM0)%opaque) call error('a value of '//type_name(ty)//' cannot be '//what)
     end subroutine check_opaque
 
+    !> A reference n to a procedure of the IEEE intrinsic modules (renamed
+    !> "$ieee_..." when the program uses them): IEEE_IS_NAN, IEEE_CLASS,
+    !> IEEE_VALUE, IEEE_FMA, the IEEE_SUPPORT_ inquiries and the rest. Most
+    !> become OP_CALL_INTRINSIC with an S_IEEE_ code.
     module recursive function gen_ieee(n) result(v)
         integer, value :: n
         type(val_t) :: v

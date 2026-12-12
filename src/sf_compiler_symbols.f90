@@ -172,6 +172,9 @@ contains
         v%slot = new_slot(bank_of(ty), '', .false.)
     end function temp
 
+    !> Value v converted to type ty (INTEGER, REAL, COMPLEX or LOGICAL of any
+    !> kind), as assignment converts it: v itself when it already has that type,
+    !> else a temporary.
     module recursive function convert(v, ty) result(r)
         type(val_t), intent(in) :: v
         integer, value :: ty
@@ -536,6 +539,11 @@ contains
         pid = 0
     end function choose_specific
 
+    !> Whether a call with actual arguments args (nodes, keyword arguments
+    !> included) matches specific procedure pid of a generic: each actual
+    !> corresponds to a dummy, of its type, kind and rank (any rank for a
+    !> scalar dummy of an elemental procedure), and every nonoptional dummy
+    !> has one.
     module recursive logical function specific_matches(pid, args) result(ok)
         integer, value :: pid
         integer, intent(in) :: args(:)
@@ -938,6 +946,9 @@ contains
             end if
         end function next_value
 
+        !> One object of a DATA statement: a variable, an element or a section with
+        !> constant subscripts, or an implied DO of them; it takes the next values
+        !> of the list, stored in its initial value.
         recursive subroutine data_object(o)
             integer, value :: o
             integer :: id, sl, arr, k, dm, saved_scope, cid

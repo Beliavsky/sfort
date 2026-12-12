@@ -62,6 +62,9 @@ contains
         end do
         if (nodes(n)%kind == N_CALL) call caf_inquiry(n)
     contains
+        !> For caf_rewrite: coindexed object x, a[i] or a(j)[i], without its
+        !> coindex (on one image, the local object); in an ALLOCATE, a coarray's
+        !> coshape is recorded.
         recursive integer function stripped(x) result(r)
             integer, value :: x
             integer :: id, sh, q, k, rg

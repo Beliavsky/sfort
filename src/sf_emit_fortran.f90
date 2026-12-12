@@ -280,6 +280,8 @@ contains
         if (nodes(st)%label /= 0) s = int_str(int(nodes(st)%label, i8))//' '
     end function label_of
 
+    !> The Fortran backend: unit u, which cannot be translated, copied as
+    !> written, with a comment saying why.
     subroutine copy_unit(u, what)
         integer, value :: u
         character(*), intent(in) :: what
@@ -418,6 +420,8 @@ contains
         if (len(s) > 0) call put('public :: '//s)
     end subroutine specifics_public
 
+    !> The Fortran backend: module m written as Fortran, with its comments, its
+    !> specification part and the procedures that are kept.
     subroutine emit_module(m)
         integer, value :: m
         integer :: j, f, at
@@ -479,6 +483,8 @@ contains
         call put('end module '//nodes(m)%name)
     end subroutine emit_module
 
+    !> The Fortran backend: procedure f written as Fortran: its prefixes,
+    !> signature, specification part, statements and internal procedures.
     recursive subroutine emit_procedure(f)
         integer, value :: f
         character(:), allocatable :: h, what
@@ -665,6 +671,8 @@ contains
         end if
     end subroutine trailing_comment
 
+    !> The Fortran backend: statement st written as Fortran source (with its
+    !> label and construct name), recursing into the blocks of constructs.
     recursive subroutine emit_stmt_text(st)
         integer, value :: st
         character(:), allocatable :: s, lb, cn
@@ -1042,6 +1050,9 @@ contains
         if (len(nodes(st)%name) > 0) s = ' '//nodes(st)%name
     end function end_name
 
+    !> The Fortran backend: derived-type definition st written as Fortran; a
+    !> parameterized type as written, or (lowered) as a type for each of its
+    !> instances.
     subroutine emit_typedef(st)
         integer, value :: st
         character(:), allocatable :: s
@@ -1629,6 +1640,8 @@ contains
             call walk(nodes(u)%b)
         end subroutine collect
 
+        !> For prune_units: the names referenced under n, a generic's resolved
+        !> specific (or every one of that name where that is not known).
         recursive subroutine walk(n)
             integer, value :: n
             integer :: q
@@ -1979,6 +1992,7 @@ contains
         end select
     end function op_text
 
+    !> The Fortran backend: expression e written as Fortran source.
     recursive function expr_text(e) result(s)
         integer, value :: e
         character(:), allocatable :: s
@@ -2242,6 +2256,8 @@ contains
         end do
         if (need_k) call put('integer :: sfort_k')
     contains
+        !> For declare_hoists: the conditional expressions of arrays in statement
+        !> st (and the statements of its blocks), each given a temporary.
         recursive subroutine scan_stmt(st)
             integer, value :: st
             integer :: q, a
@@ -2294,6 +2310,8 @@ contains
             end do
         end subroutine scan_kids
 
+        !> For declare_hoists: the conditional expressions of arrays in expression
+        !> x, each given a temporary.
         recursive subroutine scan_expr(x)
             integer, value :: x
             integer :: q
@@ -2426,6 +2444,9 @@ contains
         zarg_plain = .false.
     end subroutine emit_zarg_call
 
+    !> The Fortran backend: before statement st (label lb on the first line),
+    !> each conditional expression of arrays in it (see declare_hoists) computed
+    !> into its temporary sfort_cN by an IF construct.
     recursive subroutine emit_hoists(st, lb)
         integer, value :: st
         character(*), intent(in) :: lb

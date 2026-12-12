@@ -173,6 +173,8 @@ contains
         end if
     end function push_scope
 
+    !> The main program root: a scope of its own, its specification part, its
+    !> statements, and its internal procedures.
     module subroutine compile_main(root)
         integer, value :: root
         integer :: i, s, pc, msc, jskip
@@ -428,6 +430,9 @@ contains
         nodes(pa)%b = nodes(e)%a
     end function ptr_init_stmt
 
+    !> Module m: in the first pass (bodies false) its specification part
+    !> (declarations, types, interfaces, USE, accessibility) and the signatures
+    !> of its procedures; in the second, the bodies of its procedures.
     module subroutine compile_module(m, bodies)
         integer, value :: m
         logical, intent(in) :: bodies
@@ -1116,6 +1121,10 @@ contains
         end if
     end subroutine import_use
 
+    !> Make symbol id (of a module) visible in the current scope as local (USE,
+    !> with renaming): a copy of the symbol, merging generic interfaces of the
+    !> same name from different modules; a structure variable brings its
+    !> leaves with it.
     module recursive subroutine import_symbol(id, local)
         integer, value :: id
         character(*), intent(in) :: local
@@ -1576,6 +1585,7 @@ contains
         seen = .false.
         yes = walk(fn)
     contains
+        !> For changes_dummy: whether the statements under n may change the dummy.
         recursive logical function walk(n) result(found)
             integer, value :: n
             integer :: q
@@ -2418,6 +2428,9 @@ contains
         cur_scope = saved
         unit_scope = usaved
     contains
+        !> For made_proc: an N_DECL declaring dummy ename of type ety (derived type
+        !> edt) and rank er; er < 0 for a dummy procedure (EXTERNAL, typed if a
+        !> function).
         integer function made_decl(ename, ety, edt, er) result(d)
             character(*), intent(in) :: ename
             integer, value :: ety, edt, er
@@ -3046,6 +3059,10 @@ contains
         end if
     end function struct_variable
 
+    !> The actual arguments of call n of procedure pid, one per expanded dummy
+    !> (actual(j) a node, 0 when absent): keyword arguments put in place, and a
+    !> derived-type argument split into one actual per leaf; dummy procedures,
+    !> CLASS dummies and pointers to derived type get their handles.
     module recursive subroutine expand_actuals(n, pid, actual)
         integer, value :: n, pid
         integer, intent(out) :: actual(:)
@@ -3381,6 +3398,11 @@ contains
         if (iand(int(nodes(s)%ival), IMPLICIT_NONE_EXTERNAL) /= 0) scopes(sc)%external_none = .true.
     end subroutine implicit_none_stmt
 
+    !> Mark RECURSIVE every procedure that is on a cycle of calls with other
+    !> procedures, so that it gets a frame (its storage saved and restored
+    !> around calls): builds the graph of which procedure may call which name
+    !> (through generic names, bindings and operators too) and finds its
+    !> strongly connected components.
     module subroutine mark_recursive_cycles(root)
         integer, value :: root
         ! The graph: vertices 1..np are procedures, then names; adjacency lists.
@@ -3567,6 +3589,8 @@ contains
             end do
         end subroutine walk_body
 
+        !> For mark_recursive_cycles: an edge from procedure cur to each name it
+        !> may call under n (not in its internal procedures).
         recursive subroutine refs(n)
             integer, value :: n
             integer :: k

@@ -674,6 +674,10 @@ contains
             end select
         end function op_at
 
+        !> For eval_if: the binary operations of precedence level lev and higher,
+        !> as C orders them (1 ||, 2 &&, 3 |, 4 ^, 5 &, 6 == !=, 7 < <= > >=,
+        !> 8 << >>, 9 + -, 10 * / %), left to right, in INTEGER(8); && and ||
+        !> do not evaluate their right operand when the left decides.
         recursive integer(i8) function binary(lev) result(x)
             integer, intent(in) :: lev
             character(:), allocatable :: op
@@ -722,6 +726,8 @@ contains
             end do
         end function binary
 
+        !> For eval_if: a unary operation (!, ~, -, +), a parenthesized expression,
+        !> a character constant, a number, or a name (0 when it is not a macro).
         recursive integer(i8) function unary() result(x)
             character(1) :: c
             integer :: j

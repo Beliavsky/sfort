@@ -267,6 +267,13 @@ module sf_vm
 
 contains
 
+    !> Run the program from instruction start: the dispatch loop. The slot
+    !> banks are set from their initial values, the instructions are packed
+    !> into an array, and each is decoded into op, d, a, b, c, k and executed by
+    !> the select below; groups of related ops go to their own routines
+    !> (array_op, char_op, print_op, read_op, ...). With const_eval, it
+    !> evaluates a constant expression for the compiler instead (an error is
+    !> reported as the compiler's).
     subroutine vm_run(start, const_eval)
         integer, intent(in) :: start
         logical, intent(in) :: const_eval
@@ -414,6 +421,7 @@ contains
                 if (x < 0) x = negate(x, k)
                 call seti(d, x)
             case (OP_IMOD, OP_IMODULO)
+                ! d = MOD(a, b) or MODULO(a, b) (a, b, d INTEGER slots)
                 x = geti(a); y = geti(b)
                 if (y == 0) then
                     if (op == OP_IMOD) call fail('MOD with a zero second argument')
@@ -487,6 +495,8 @@ contains
                 call setr(d, merge(w, u, w > u .or. ieee_is_nan(u)), k)
             case (OP_RSIGN); call setr(d, sign(getr(a), getr(b)), k)
             case (OP_RMOD, OP_RMODULO, OP_RATAN2, OP_RATAN2D, OP_RATAN2PI)
+                ! d = f(a, b) of REAL kind k: MOD, MODULO, ATAN2, ATAN2D, ATAN2PI (c: options
+                ! of real_binary4/8)
                 u = getr(a); w = getr(b)
                 if (k == 4) then
                     call setr(d, real(real_binary4(op, real(u, sp), real(w, sp), c), dp), 4)
@@ -494,6 +504,7 @@ contains
                     call setr(d, real_binary8(op, u, w, c), 8)
                 end if
             case (OP_RFUNC)
+                ! d = f(a) of REAL kind k, f the F_ code c (SQRT, EXP, SIN, ...)
                 u = getr(a)
                 if (k == 4) then
                     call setr(d, real(real_func4(c, real(u, sp)), dp), 4)
@@ -501,6 +512,8 @@ contains
                     call setr(d, real_func8(c, u), 8)
                 end if
             case (OP_IBIT)
+                ! d = bit function c (a BI_ code) of a and b, of INTEGER kind k: a
+                ! LOGICAL for BTEST and the comparisons (c >= BI_BTEST), else an INTEGER
                 if (c >= BI_BTEST) then
                     call setl(d, bit_test(c, geti(a), geti(b), k))
                 else if (c == BI_NOT .or. c == BI_POPCNT .or. c == BI_POPPAR .or. c == BI_LEADZ .or. &
@@ -510,24 +523,35 @@ contains
                     call seti(d, bit_op(c, geti(a), geti(b), k))
                 end if
             case (OP_IBITS)
+                ! d = IBITS(a, b, c) of INTEGER kind k
                 call seti(d, bits_of(geti(a), geti(b), geti(c), k))
             case (OP_ISHFTC)
+                ! d = ISHFTC(a, b, c) of INTEGER kind k (c: slot of SIZE)
                 call seti(d, circular_shift(geti(a), geti(b), geti(c), k))
             case (OP_BOX_BIND)
+                ! Window d onto the box of element ib(b) + 1 of array a (box numbers)
                 call box_bind(d, a, ib(b) + 1)
             case (OP_BOX_UNBIND)
+                ! Window d back into the box of element ib(b) + 1 of array a
                 call box_unbind(d, a, ib(b) + 1)
             case (OP_BOX_COPY)
+                ! Array of boxes d = a deep copy of the boxes of array a
                 call box_copy(d, a)
             case (OP_BOX_CLEAR)
+                ! Release every box of array a
                 call box_clear(a)
             case (OP_RANK)
+                ! d = the rank of array a (an assumed-rank dummy's is its actual's)
                 call seti(d, int(arrs(a)%rank, i8))
             case (OP_TRANSFER)
                 call transfer_op(d, a, b, c, k)
             case (OP_TOKENIZE)
+                ! TOKENIZE of string a by set b into array d; c: which form and result
                 call tokenize_op(d, getc(a), getc(b), c)
             case (OP_RMODEL)
+                ! Numeric model function c (an MD_ code) of REAL kind k: d = f(a), or
+                ! f(a, b) with b INTEGER (SCALE, SET_EXPONENT) or REAL (NEAREST, DIM,
+                ! HYPOT); BESSEL_JN/YN(a, b) with order a
                 select case (c)
                 case (MD_EXPONENT)
                     call seti(d, model_exponent(getr(a), k))
@@ -548,6 +572,7 @@ contains
                     call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER(4)')
                 call seti(d, x)
             case (OP_CVT_I_R)
+                ! d = REAL(a, k) of INTEGER a
                 x = geti(a)
                 if (k == 4) then
                     call setr(d, real(real(x, sp), dp), 4)
@@ -555,8 +580,10 @@ contains
                     call setr(d, real(x, dp), 8)
                 end if
             case (OP_CVT_R_R)
+                ! d = REAL(a, k) of REAL a (rounded to kind 4 when k = 4)
                 call setr(d, getr(a), k)
             case (OP_CVT_R_I)
+                ! d = INT(a, k) of REAL a, failing for NaN or out of range
                 call seti(d, real_to_int(aint(getr(a)), k))
             case (OP_NINT)
                 call seti(d, real_to_int(anint(getr(a)), k))
@@ -579,6 +606,7 @@ contains
                 ! d = trip count slot; a, b, c = start, end, step slots
                 call seti(d, trip_count(geti(a), geti(b), geti(c)))
             case (OP_DO_TEST)
+                ! DO loop entry: jump to b when the trip count in slot a is not positive
                 if (geti(a) <= 0) pc = b - 1
             case (OP_DO_NEXT)
                 ! a = trip count, b = DO variable, c = step; jump to d while trips remain
@@ -616,8 +644,11 @@ contains
                     call do_stop(d == 1, k, a, .false.)
                 end if
             case (OP_CALL_INTRINSIC)
+                ! Intrinsic subroutine or function c (an S_ code): d = result, a, b =
+                ! operands, k = kind; see call_intrinsic
                 call call_intrinsic(c, d, k, a, b)
             case (OP_NATIVE)
+                ! Call native module procedure a (b: message string, a = 0); see native_op
                 call native_op(a, b)
             case (OP_CALL)
                 ! a = entry
@@ -626,33 +657,52 @@ contains
                 call_stack(csp) = pc
                 pc = a - 1
             case (OP_RET)
+                ! Return from a procedure (to the instruction after its OP_CALL)
                 pc = call_stack(csp)
                 csp = csp - 1
             case (OP_FRAME_SAVE)
+                ! Save frame a (a recursive procedure's slots and arrays) on entry
                 call frame_save(a)
             case (OP_FRAME_RESTORE)
+                ! Restore frame a, saved by OP_FRAME_SAVE, on return
                 call frame_restore(a)
             case (OP_AMOVE)
+                ! Array d takes over the storage of array a, which becomes empty (an
+                ! ALLOCATABLE argument or result moved in or out); b /= 0: MOVE_ALLOC
                 call amove(d, a, b /= 0)
             case (OP_BIND_AT)
+                ! Dummy d shares array a's storage from element ib(b) + 1 (an element
+                ! passed to an explicit-shape or assumed-size dummy)
                 call bind_at(d, a, b)
             case (OP_UNBIND_AT)
+                ! Undo OP_BIND_AT after the call
                 call unbind_at(d, a)
             case (OP_REBOUND)
+                ! Dummy d, bound by OP_BIND_AT or OP_BIND, takes the bounds OP_ADIM
+                ! gave (k = 1: the last extent is the rest of the actual's elements)
                 call rebound(d, k)
             case (OP_IORAISE)
+                ! An I/O error with no IOSTAT= to receive it: stop with its message
                 call fail(rd_msg)
             case (OP_PNULLIFY)
+                ! NULLIFY array pointer a
                 call reset_entry(a)
             case (OP_PASSOC:OP_PASSOC_TEST, OP_PDEALLOC)
+                ! Array pointer association, ASSOCIATED, DEALLOCATE: see pointer_op
                 call pointer_op(op, d, a, b, c, k)
             case (OP_HEAP_GROW)
+                ! Column a of a heap (a leaf array) grows to hold the objects counted in
+                ! slot b
                 call heap_grow(a, geti(b))
             case (OP_HALLOC, OP_HFREE)
+                ! A new object in the heap of root type a (handle into slot d; b: the
+                ! count slot), or object ib(b) freed: see heap_alloc
                 call heap_alloc(op, d, a, b)
             case (OP_HROW_COPY)
+                ! Object ib(c) of the heap of root type a copied into object ib(b)
                 call row_copy(a, geti(b), geti(c))
             case (OP_ANY_FREE, OP_ANY_CLONE)
+                ! CLASS(*) value a: free its object, or copy it into new value d
                 call any_op(op, d, a)
             case (OP_DISPATCH)
                 ! a = dispatch table, b = slot with the dynamic type
@@ -665,6 +715,7 @@ contains
                 call_stack(csp) = pc
                 pc = prog%dtabs(a)%pc(x) - 1
             case (OP_ASSIGN_ALLOC)
+                ! ALLOCATABLE array d = array a, reallocated to a's shape as needed
                 call assign_alloc(d, a)
             case (OP_CDEFINED)
                 ! ALLOCATED of a deferred-length CHARACTER scalar: whether it has a value
@@ -679,6 +730,8 @@ contains
                 case default; ldf(a) = .false.
                 end select
             case (OP_CALLP)
+                ! Call through a procedure value: slot a holds the procedure's number in
+                ! table b (prog%ptabs); c = message string when it is null
                 x = geti(a)
                 if (x <= 0) call fail(prog%strings(c)%s)
                 if (prog%ptabs(b)%pc(x) == 0) call fail(prog%ptabs(b)%what)
@@ -687,6 +740,10 @@ contains
                 call_stack(csp) = pc
                 pc = prog%ptabs(b)%pc(x) - 1
             case (OP_HCHECK)
+                ! Before ALLOCATE of an object held by a handle: d = .true. when the
+                ! handle value a is 0 (not allocated). Otherwise it is already
+                ! allocated: STAT 5014 into slot b, or without STAT= (b = 0) fail
+                ! with string c
                 if (geti(a) == 0) then
                     call setl(d, .true.)
                 else
@@ -711,15 +768,24 @@ contains
                 next_wr_advance = b
                 next_wr_iomsg = a
             case (OP_IO_MODE)
+                ! A connection mode (DECIMAL=, ROUND=, ... ; specifier code a) for the
+                ! next data transfer statement, from string slot b
                 pend_mode(a) = mode_value(a, getc(b), 'a READ or WRITE statement')
             case (OP_SHIFT_OPTS)
+                ! Array SHIFT (a) and BOUNDARY (b) arguments, or 0, for the next
+                ! OP_CSHIFT or OP_EOSHIFT
                 shift_arr = a
                 bound_arr = b
             case (OP_FAIL_MSG)
+                ! Stop with the run-time error message in string slot a
                 call fail(cb(a)%s)
             case (OP_ZASREAL)
+                ! (--complex-as-real) Array d from array a, COMPLEX as REAL pairs or the
+                ! reverse; k = mode: see complex_as_real
                 call complex_as_real(d, a, k)
             case (OP_AFILL_PAT)
+                ! Fill array a with array b's elements repeated (a component's default
+                ! array value, given to each element of an array of structures)
                 block
                     integer(i8) :: ii, np
                     np = arrs(b)%n
@@ -732,8 +798,12 @@ contains
                     end if
                 end block
             case (OP_OUT_OF_RANGE)
+                ! d = OUT_OF_RANGE(a, mold): see out_of_range_op
                 call setl(d, out_of_range_op(a, b, c, k))
             case (OP_BESSEL3)
+                ! d = BESSEL_JN or BESSEL_YN(n1 = a, n2 = b, x = c), a rank-1 array.
+                ! k = 10*kind + (0 for JN, 1 for YN), + 100 for constant arguments
+                ! (folded with the recurrence gfortran uses at compile time)
                 block
                     integer(i8) :: lo1(MAX_RANK), ex1(MAX_RANK), n1, n2
                     n1 = geti(a)
@@ -762,17 +832,24 @@ contains
                     end if
                 end block
             case (OP_LOC_OPTS)
+                ! MASK array a (or 0), VALUE slot b (FINDLOC), BACK c = 1, and a scalar
+                ! MASK slot k, for the next OP_LOC_DIM or location intrinsic
                 loc_mask = a
                 loc_value = b
                 loc_back = c == 1
                 loc_mask_scalar = k
             case (OP_LOC_DIM)
+                ! MAXLOC, MINLOC or FINDLOC (c = 1, 2, 3) of array a along DIM in slot b,
+                ! into array d
                 call loc_dim(d, a, int(geti(b)), c)
                 loc_mask = 0
                 loc_value = 0
                 loc_back = .false.
                 loc_mask_scalar = 0
             case (OP_NML_ITEM)
+                ! A NAMELIST group's object for the next OP_NML_WRITE or OP_NML_READ:
+                ! name in string slot a, storage b (a slot, or an array when c = 1;
+                ! c = 2: a deferred-length CHARACTER scalar), k = bank*100 + kind
                 if (.not. allocated(nml_ents)) allocate (nml_ents(16))
                 if (nnml == size(nml_ents)) then
                     block
@@ -789,15 +866,21 @@ contains
                 nml_ents(nnml)%bank = k/100
                 nml_ents(nnml)%kind = mod(k, 100)
             case (OP_NML_WRITE)
+                ! Write the group named in string slot a (objects from OP_NML_ITEM)
                 call nml_write(cb(a)%s)
                 nnml = 0
             case (OP_NML_READ)
+                ! Read the group named in string slot a (objects from OP_NML_ITEM)
                 call nml_read(cb(a)%s)
                 nnml = 0
             case (OP_IOSPEC)
+                ! Specifier a (an IO_ code) of the next OPEN, CLOSE, INQUIRE, ...: its
+                ! value's slot b and flags c
                 io_slot(a) = b
                 io_flag(a) = c
             case (OP_IOCTL)
+                ! Run file-control statement a (OPEN, CLOSE, INQUIRE, REWIND, ...) with the
+                ! specifiers given by OP_IOSPEC
                 call io_control(a)
             case (OP_ADIM:199)
                 ! Array instructions are in their own routine, which keeps this
@@ -1639,6 +1722,11 @@ contains
         printing = .true.
     end subroutine pop_print
 
+    !> The output operations (OP_PRINT_BEGIN to OP_PRINT_COMPLEX): the start
+    !> of a PRINT or WRITE statement (unit, format, options), one item, an
+    !> array, and the end of the record. Formatted items go through the format;
+    !> list-directed ones are laid out as gfortran lays them out; unformatted
+    !> ones go to unf_item.
     subroutine print_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: print_op
         integer, intent(in) :: op, d, a, b, c, k
@@ -1749,6 +1837,10 @@ contains
         end select
     end subroutine print_op
 
+    !> The array operations (op codes OP_ADIM to 199): element
+    !> loops and access, allocation, sections, array intrinsics done natively,
+    !> array constructors, and binding dummy arrays to actual arguments. Each
+    !> case says what its operands are.
     subroutine array_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: array_op
         integer, intent(in) :: op, d, a, b, c, k
@@ -1843,6 +1935,7 @@ contains
                 if (b /= 0) call seti(b, 0_i8)
             end if
         case (OP_ALLOCATED)
+            ! d = ALLOCATED(a), a an array
             call setl(d, arrs(a)%alloc)
         case (OP_SHAPE_LIKE)
             ! d = temporary, a = array whose shape it takes (lower bounds 1)
@@ -1859,8 +1952,10 @@ contains
                 end if
             end if
         case (OP_CONFORM)
+            ! Fail unless arrays a and b have the same shape
             call conform(a, b)
         case (OP_AFILL)
+            ! Every element of array a = the scalar in slot b
             call fill(a, b)
         case (OP_ACOPY)
             ! d = temporary, a = array
@@ -1886,12 +1981,18 @@ contains
             ! a = dimension, b = INTEGER array of subscripts
             call sec_vector(a, b)
         case (OP_SEC_GET)
+            ! New array d = the current section (OP_SEC_BEGIN ...)
             call sec_get(d)
         case (OP_SEC_SET)
+            ! The current section = array a, or the scalar in slot b (a = 0);
+            ! c = 1: CHARACTER values take the length of the elements they replace
+            ! (a deferred-length array)
             call sec_set(a, b, c == 1)
         case (OP_SEC_GETX)
+            ! As OP_SEC_GET, keeping which elements are defined (for arguments)
             call sec_getx(d)
         case (OP_SEC_SETX)
+            ! The current section = array a, with its defined flags (arguments back)
             call sec_setx(a)
         case (OP_SEC_SHAPE)
             ! (a: a whole component of an element, whose array's lower
@@ -1914,46 +2015,68 @@ contains
             if (x > MAX4) call fail('the SIZE of the array does not fit in INTEGER(4)')
             call seti(d, x)
         case (OP_LBOUND, OP_UBOUND)
+            ! d = LBOUND or UBOUND(a, DIM) with DIM in slot b
             if (.not. arrs(a)%alloc) call not_allocated(a)
             call seti(d, bound(a, dim_arg(a, b), op == OP_UBOUND))
         case (OP_BOUNDS_ARRAY)
+            ! d = LBOUND, UBOUND or SHAPE (c = B_ code) of a, as an array
             call bounds_array(d, a, c)
         case (OP_LIN_TO_SUB)
+            ! Array d = the subscripts of the linear index in slot a of array b
             call lin_to_sub(d, a, b)
         case (OP_REDUCE_DIM)
+            ! d = reduction c (an R_ code: SUM, MAXVAL, ...) of array a along the
+            ! dimension in slot b
             call reduce_dim(d, a, b, c)
         case (OP_MATMUL)
+            ! d = MATMUL(a, b); c: bit 0 (1) or 1 (2) set when a or b is
+            ! TRANSPOSE of a variable, given as is (see matmul_op)
             call matmul_op(d, a, b, c)
         case (OP_TRANSPOSE)
+            ! d = TRANSPOSE(a)
             call transpose_op(d, a)
         case (OP_RESHAPE)
+            ! d = RESHAPE(a, SHAPE b, PAD c, ORDER k), arrays (c, k 0 when absent)
             call reshape_op(d, a, b, c, k)
         case (OP_ACON_BEGIN)
+            ! Start array constructor d (empty)
             call acon_begin(d)
         case (OP_ACON_PUSH)
+            ! Add the scalar in slot a to array constructor d
             call acon_push(d, a)
         case (OP_ACON_APPEND)
+            ! Add the elements of array a to array constructor d
             call acon_append(d, a)
         case (OP_ACON_END)
+            ! Array constructor d is complete: its extent is its count
             arrs(d)%ext(1) = arrs(d)%n
         case (OP_AFREE)
             ! a = local array of a function, made unallocated on entry
             if (arrs(a)%alloc) call arr_free(a)
         case (OP_BIND)
+            ! Dummy array d shares the storage of actual argument array a
             call bind(d, a)
         case (OP_TAKE)
+            ! Temporary d takes over the storage of array result a (k = 1: its
+            ! elements may be undefined, as a POINTER result's)
             call take(d, a, k == 1)
         case (OP_ACON_PAD)
+            ! PACK with VECTOR a: d padded with the rest of a's elements
             call acon_pad(d, a)
         case (OP_SPREAD)
+            ! d = SPREAD(a, DIM in slot b, NCOPIES in slot c)
             call spread_op(d, a, b, c)
         case (OP_CSHIFT, OP_EOSHIFT)
+            ! d = CSHIFT or EOSHIFT(a, SHIFT slot b, DIM slot c, BOUNDARY slot k);
+            ! array SHIFT and BOUNDARY from OP_SHIFT_OPTS
             call shift_op(op, d, a, b, c, k)
         case (OP_AUNDEF)
             ! a = INTENT(OUT) dummy array: every element becomes undefined
             if (.not. arrs(a)%alloc) call not_allocated(a)
             call all_undefined(a)
         case (OP_UNBIND)
+            ! After a call: actual a takes back what dummy d (bound by OP_BIND)
+            ! defined
             call unbind(d, a)
         case default
             call fail('internal error: unknown array opcode '//int_str(int(op, i8)))
@@ -2426,6 +2549,10 @@ contains
     end subroutine take
 
     ! ------------------------------------------------------------ pointers
+    !> Pointer operations on arrays: OP_PASSOC (d => a); OP_PASSOC_SLOT,
+    !> OP_PASSOC_ELEM and OP_PASSOC_SEC (to other kinds of target);
+    !> OP_PASSOC_TEST (ASSOCIATED); OP_PDEALLOC (DEALLOCATE of a pointer).
+    !> Each case says what its operands are.
     subroutine pointer_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: pointer_op
         integer, intent(in) :: op, d, a, b, c, k
@@ -2867,6 +2994,8 @@ contains
         arrs(d)%alloc = .true.
     end subroutine bind_at
 
+    !> Undo bind_at after the call: dummy d no longer shares array a's
+    !> storage, and a's count of defined elements is brought up to date.
     subroutine unbind_at(d, a)
         integer, intent(in) :: d, a
         if (associated(arrs(a)%def)) arrs(a)%ndef = count(arrs(a)%def(1:arrs(a)%n))
@@ -3141,6 +3270,8 @@ contains
         end do
     end subroutine require_defined
 
+    !> Fail unless arrays a and b (both allocated) have the same shape, as
+    !> an elemental operation or assignment of one to the other needs.
     subroutine conform(a, b)
         integer, intent(in) :: a, b
         if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -3416,6 +3547,9 @@ contains
         end do
     end function contiguous_now
 
+    !> Copy the current section (set up by OP_SEC_BEGIN and the subscript ops
+    !> that follow it) into new array d, of the section's shape; an undefined
+    !> element of a tracked array is an error.
     subroutine sec_get(d)
         integer, intent(in) :: d
         integer(i8) :: pos(MAX_RANK), t, n, off
@@ -3515,6 +3649,8 @@ contains
     end function section_shape_str
 
     ! ------------------------------------------------------------ array intrinsics
+    !> LBOUND, UBOUND (which = B_LBOUND, B_UBOUND) or SHAPE (otherwise) of
+    !> array a, without DIM: the rank-1 array d of one value per dimension.
     subroutine bounds_array(d, a, which)
         integer, intent(in) :: d, a, which
         integer :: dm
@@ -3893,6 +4029,9 @@ contains
             end select
         end subroutine matmul_t8
 
+        !> For matmul_op: MATMUL of REAL(4) arrays computed in single precision,
+        !> with a transposed (tflags 1), b transposed (2) or both (3), as
+        !> compiled code computes MATMUL(TRANSPOSE(a), b) and the others.
         subroutine matmul_t4()
             select case (tflags)
             case (1)
@@ -3942,6 +4081,7 @@ contains
         end if
     end function checked_add
 
+    !> TRANSPOSE of rank-2 array a into d.
     subroutine transpose_op(d, a)
         integer, intent(in) :: d, a
         integer(i8) :: n, m, i, j, one(MAX_RANK), ext(MAX_RANK)
@@ -3965,6 +4105,8 @@ contains
         end do
     end subroutine transpose_op
 
+    !> RESHAPE(a, s, pad, order) into d, whose rank is given: s, pad and order
+    !> are arrays (pad and order 0 when absent).
     subroutine reshape_op(d, a, s, pad, order)
         integer, intent(in) :: d, a, s, pad, order
         integer(i8) :: one(MAX_RANK), ext(MAX_RANK), n
@@ -4215,6 +4357,9 @@ contains
     end subroutine set_boundary
 
     ! ------------------------------------------------------------ array constructors
+    !> An array constructor [ ... ] is built in d: OP_ACON_BEGIN empties it,
+    !> OP_ACON_PUSH and OP_ACON_APPEND add a scalar or an array's elements, and
+    !> OP_ACON_END fixes its extent.
     subroutine acon_begin(d)
         integer, intent(in) :: d
         integer(i8) :: one(MAX_RANK), ext(MAX_RANK)
@@ -4223,6 +4368,8 @@ contains
         call arr_allocate(d, one, ext, .false.)
     end subroutine acon_begin
 
+    !> Make room in array constructor d for need elements (doubling its
+    !> storage).
     subroutine acon_reserve(d, need)
         integer, intent(in) :: d
         integer(i8), intent(in) :: need
@@ -4267,6 +4414,8 @@ contains
         end select
     end subroutine acon_reserve
 
+    !> Add the scalar in slot s to the array constructor in d (a CHARACTER
+    !> value fitted to d's length, unless that is -1).
     subroutine acon_push(d, s)
         integer, intent(in) :: d, s
         integer(i8) :: n
@@ -4283,6 +4432,7 @@ contains
         arrs(d)%ndef = n
     end subroutine acon_push
 
+    !> Add the elements of array a to the array constructor in d.
     subroutine acon_append(d, a)
         integer, intent(in) :: d, a
         integer(i8) :: n, m, i
@@ -4836,6 +4986,7 @@ contains
             call put_out(out_unit, text, .true.)
         end subroutine flush_line
 
+        !> For nml_write: element i (or the scalar) of namelist object e as text.
         function value_text(e, i) result(s)
             integer, intent(in) :: e
             integer(i8), intent(in) :: i
@@ -5223,6 +5374,11 @@ contains
         end do
     end subroutine tokenize_op
 
+    !> TRANSFER(a, mold): the bytes of array a's elements (as compiled code
+    !> stores them) as the elements of rank-1 array d, of d's type: SIZE (in
+    !> slot size_slot) elements, or one (one = 1, a scalar MOLD), or as many as
+    !> the bytes fill (the last padded with zero bytes). For a CHARACTER MOLD,
+    !> slot len_slot holds its length.
     subroutine transfer_op(d, a, size_slot, one, len_slot)
         integer, intent(in) :: d, a, size_slot, one, len_slot
         character(:), allocatable :: buf, chunk
@@ -5270,6 +5426,8 @@ contains
             end select
         end function element_size
 
+        !> For transfer_op: the bytes of element j of array x, as compiled code
+        !> stores it.
         function element_bytes(x, j) result(b)
             integer, intent(in) :: x
             integer(i8), intent(in) :: j
@@ -5317,6 +5475,7 @@ contains
             end do
         end function bytes_of
 
+        !> For transfer_op: bytes c as element j of array x, of its type and kind.
         subroutine store_bytes(x, j, c)
             integer, intent(in) :: x
             integer(i8), intent(in) :: j
@@ -5656,6 +5815,10 @@ contains
     end subroutine assign_alloc
 
     ! ------------------------------------------------------------ input
+    !> The READ operations (OP_READ_BEGIN to OP_READ_OPTS, OP_READ_COMPLEX):
+    !> the start of a READ statement, one item, an array, and its end, with
+    !> IOSTAT=, IOMSG=, SIZE= and nonadvancing input. Unformatted READs go to
+    !> unf_read_op.
     subroutine read_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: read_op
         integer, intent(in) :: op, d, a, b, c, k
@@ -5895,6 +6058,8 @@ contains
         end select
     end subroutine read_scalar
 
+    !> READ one value into element i of array a, of its type (formatted or
+    !> list-directed).
     subroutine read_element(a, i)
         integer, intent(in) :: a
         integer(i8), intent(in) :: i
@@ -6001,6 +6166,8 @@ contains
         end if
     end function read_complex
 
+    !> Input text as an INTEGER of kind k (hfmt: the edit descriptor, or '' for
+    !> list-directed input); false, with the READ's error set, if it is not one.
     logical function convert_int(text, hfmt, quoted, k, v) result(ok)
         character(*), intent(in) :: text, hfmt
         logical, intent(in) :: quoted
@@ -6039,6 +6206,8 @@ contains
         end if
     end function convert_int
 
+    !> Input text as a REAL of kind k (hfmt: the edit descriptor, or '' for
+    !> list-directed input); false, with the READ's error set, if it is not one.
     logical function convert_real(text, hfmt, quoted, k, v) result(ok)
         character(*), intent(in) :: text, hfmt
         logical, intent(in) :: quoted
@@ -6166,6 +6335,9 @@ contains
                       cname_of(s)//'", which has length '//int_str(int(n, i8)))
     end subroutine substring_bounds
 
+    !> The CHARACTER operations (OP_CMOV to OP_ACLEN): moves, assignment with
+    !> the variable's length, concatenation, comparison, substrings, the
+    !> intrinsic functions, and array element lengths.
     subroutine char_op(op, d, a, b, c, k)
         !GCC$ ATTRIBUTES NOINLINE :: char_op
         integer, intent(in) :: op, d, a, b, c, k
@@ -6174,6 +6346,7 @@ contains
         character(:), allocatable :: s, t
         select case (op)
         case (OP_CMOV)
+            ! d = a, CHARACTER (d takes a's length)
             cb(d)%s = getc(a)
             cdf(d) = .true.
         case (OP_CSET)
@@ -6195,11 +6368,13 @@ contains
             cb(d)%s = repeat(' ', int(max(x, 0_i8)))
             cdf(d) = .false.
         case (OP_CCAT)
+            ! d = a // b
             s = getc(a)
             t = getc(b)
             cb(d)%s = s//t
             cdf(d) = .true.
         case (OP_CCMP)
+            ! LOGICAL d = a op b, op by c: 1 ==, 2 /=, 3 <, 4 <=, 5 >, 6 >=
             s = getc(a)
             t = getc(b)
             select case (c)
@@ -6229,6 +6404,7 @@ contains
             if (i <= j) cb(d)%s(i:j) = s
             cdf(d) = .true.
         case (OP_CFUNC)
+            ! d = CHARACTER intrinsic c (a CF_ code) of a and b; k = BACK slot or 0
             call char_function(c, d, a, b, k)
         case (OP_ALEN)
             ! d = element length of CHARACTER array a (an unallocated one's
@@ -6466,11 +6642,13 @@ contains
         case (OP_ZEQ); call setl(d, getz(a) == getz(b))
         case (OP_ZNE); call setl(d, getz(a) /= getz(b))
         case (OP_ZCMPLX)
+            ! d = CMPLX(a, b) of kind k (b = 0: imaginary part 0)
             re = getr(a)
             im = 0
             if (b /= 0) im = getr(b)
             call setz(d, cmplx(re, im, dp), k)
         case (OP_ZCVT_I)
+            ! d = CMPLX(a, kind=k) of INTEGER a
             if (k == 4) then
                 re = real(real(geti(a), sp), dp)
             else
@@ -6488,6 +6666,7 @@ contains
             end if
         case (OP_ZCONJG); call setz(d, conjg(getz(a)), k)
         case (OP_ZFUNC)
+            ! d = f(a) of COMPLEX kind k, f the F_ code c (SQRT, EXP, LOG, SIN, ...)
             x = getz(a)
             if (k == 4) then
                 xs = cmplx(x, kind=sp)
@@ -6802,6 +6981,8 @@ contains
             s = trim(buf)
         end function itoa
 
+        !> For repl_show: the value in slot sl of bank bk (kind kd) as text, or
+        !> "<undefined>".
         function scalar_text(bk, sl, kd) result(s)
             integer, intent(in) :: bk, sl, kd
             character(:), allocatable :: s
@@ -7048,6 +7229,7 @@ contains
         negate = -x
     end function negate
 
+    !> x*y of INTEGER kind k, with overflow an error (or wrapped, with -fwrapv).
     integer(i8) function checked_mul(x, y, k) result(r)
         integer(i8), intent(in) :: x, y
         integer, intent(in) :: k
@@ -7262,6 +7444,8 @@ contains
         end if
     end function fold_atan2
 
+    !> Elemental function f (an F_ code) of a REAL(4) value, computed in single
+    !> precision as compiled code computes it.
     real(sp) function real_func4(f, x) result(r)
         integer, intent(in) :: f
         real(sp), intent(in) :: x
@@ -7312,6 +7496,7 @@ contains
         end select
     end function real_func4
 
+    !> Elemental function f (an F_ code) of a REAL(8) value.
     real(dp) function real_func8(f, x) result(r)
         integer, intent(in) :: f
         real(dp), intent(in) :: x

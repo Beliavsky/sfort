@@ -53,6 +53,9 @@ module sf_parser
 
 contains
 
+    !> Parse the whole source text src: tokenize it, then the program units in
+    !> turn (main program, modules, submodules, external procedures, BLOCK
+    !> DATA) as kids of an N_FILE root.
     integer function parse_source(src) result(root)
         character(*), intent(in) :: src
         integer :: u
@@ -437,6 +440,8 @@ contains
         call die(nodes(n)%line, nodes(n)%col, msg, EXIT_SOURCE_ERROR)
     end subroutine error_at_node
 
+    !> TYPEOF(x) or CLASSOF(x) declaration d (F2023): given the type, kind and
+    !> attributes of x's declaration, following chains of such declarations.
     recursive subroutine resolve_typeof(d, chain, depth)
         integer, value :: d, depth
         integer, intent(in) :: chain(:)
@@ -1481,6 +1486,9 @@ contains
     end subroutine skip_eos
 
     ! ---------------------------------------------------------------- program
+    !> A main program: the optional PROGRAM statement, the specification part,
+    !> the statements, internal procedures after CONTAINS, and END [PROGRAM
+    !> [name]].
     integer function parse_program() result(root)
         character(:), allocatable :: pname, ename
         integer :: stop_at, d0, r0
@@ -1612,6 +1620,9 @@ contains
         call expect_eos()
     end function parse_block_data
 
+    !> Which statement that ends or divides a block (END DO, ELSE, CASE, END
+    !> SUBROUTINE, ...) the current one is, as an S_ code; S_NONE if it is
+    !> none of them.
     integer function block_end()
         block_end = S_NONE
         if (tk(0) /= T_NAME .or. is_op(1, '=')) return
@@ -1955,6 +1966,9 @@ contains
     end function int_text
 
     ! ---------------------------------------------------------------- statements
+    !> One statement, after any label: an optional construct name, then by its
+    !> first keyword the parse procedure of its kind; a line that starts with a
+    !> name followed by =, ( or % is an assignment. Returns the statement's node.
     recursive integer function parse_statement() result(s)
         character(:), allocatable :: cname, kw
         integer :: line, col, j
@@ -3346,6 +3360,11 @@ contains
         if (nodes(a)%kind == N_INT .and. nodes(b)%kind == N_INT) same_length = nodes(a)%name == nodes(b)%name
     end function same_length
 
+    !> A type declaration statement (INTEGER, REAL, ..., TYPE(t), CLASS(t),
+    !> PROCEDURE(...)): an N_DECL node with the base type and kind (and
+    !> CHARACTER length) in its fields, the attributes as DECL_ bits in ival,
+    !> and an N_ENTITY kid for each name with its dimensions, length and
+    !> initial value.
     integer function parse_declaration() result(s)
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs, ent_len
         logical :: has_colons, is_class, ent_star, seen_plain, len_from_entity
@@ -3828,6 +3847,9 @@ contains
         call expect_eos()
     end function parse_select_type
 
+    !> A SELECT CASE construct (SELECT TYPE and SELECT RANK go to their own
+    !> procedures): the selector, then each CASE with its values and ranges and
+    !> its block, up to END SELECT.
     integer function parse_select(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, sel, c, items, item, stop_at
@@ -4027,6 +4049,9 @@ contains
         end do
     end function parse_where
 
+    !> An IF statement: an IF construct (IF ... THEN, ELSE IF, ELSE, END IF),
+    !> a logical IF with one action statement, or an arithmetic IF (three
+    !> labels). cname is the construct name, or ''.
     recursive integer function parse_if(cname) result(s)
         character(*), intent(in) :: cname
         integer :: cond, arm, line, col, stop_at, action
@@ -4292,6 +4317,8 @@ contains
         end do
     end function parse_locality
 
+    !> A DO construct: a counted DO (with an optional terminating label, as in
+    !> DO 10 I = 1, N), DO WHILE, a plain DO, or DO CONCURRENT, with its block.
     recursive integer function parse_do(cname) result(s)
         character(*), intent(in) :: cname
         integer :: line, col, var, e, stop_at, target, ios
@@ -4871,6 +4898,11 @@ contains
         end if
     end function parse_operand
 
+    !> A primary of an expression: a literal, a name with its subscripts or
+    !> arguments and components, a substring, a parenthesized expression (a
+    !> value, not the variable), a COMPLEX literal, an array constructor, an
+    !> implied DO, a conditional expression (F2023), or a defined unary
+    !> operation.
     recursive integer function parse_primary() result(e)
         integer :: l, c, sub, r
         integer :: k_operand

@@ -5,6 +5,12 @@ submodule (sf_compiler) sf_compiler_procedures
 
 contains
 
+    !> Compile the body of procedure pid (subroutine or function): its entry
+    !> (patching calls emitted before it was known), the setup of its dummy
+    !> arguments (derived-type leaves, VALUE copies, OPTIONAL presence, dummy
+    !> procedures, CLASS handles, INTENT(OUT) finalization and undefinition,
+    !> explicit-shape bounds), its specification part, its statements, and its
+    !> return, with the result and the frame of a recursive procedure.
     module recursive subroutine compile_function(pid)
         integer, value :: pid
         integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat
@@ -505,6 +511,9 @@ contains
         end function int_lit
     end subroutine check_dt_shape
 
+    !> Explicit-shape or assumed-size dummy array arr takes the bounds of its
+    !> declaration, shape: OP_ADIM for each dimension, then OP_REBOUND (k = 1
+    !> when the last is *).
     module recursive subroutine emit_rebound(arr, shape)
         integer, value :: arr, shape
         integer :: dm, spec, pc, star
@@ -686,6 +695,9 @@ contains
         end function bound_expr
     end subroutine allocate_automatic
 
+    !> Return from the procedure being compiled: finalize its locals, put the
+    !> function result where callers take it (checking that it is defined),
+    !> restore a recursive procedure's frame, and OP_RET.
     module recursive subroutine emit_return()
         integer :: pc, msg
         type(val_t) :: zero

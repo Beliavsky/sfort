@@ -881,6 +881,8 @@ contains
             end if
         end do
     contains
+        !> For bind_statement_windows: bind the windows used under n (everything:
+        !> also in statements nested in n).
         recursive subroutine bind_in(n, everything)
             integer, value :: n
             logical, intent(in) :: everything
@@ -1218,6 +1220,10 @@ contains
                                        'only one part may be an array (or a section)')
     end subroutine check_one_ranked_part
 
+    !> Reference n rewritten for the leaf storage of derived types: a component
+    !> reference x%a%b becomes the node of the hidden variable "x%a%b" (with
+    !> its subscripts), a type parameter inquiry its value, a component of an
+    !> element of an array of structures a window.
     module recursive integer function canon_leaf(n) result(r)
         integer, value :: n
         type(sref_t) :: sr
@@ -1363,6 +1369,9 @@ contains
         if (nodes(k)%kind == N_KWARG) v = nodes(k)%a
     end function kid_value
 
+    !> Whether expression n is a structure (a variable, component, function
+    !> result, constructor, (x), MERGE or PACK of them, or an array
+    !> constructor of them); dt gets its derived type.
     module recursive logical function is_struct(n, dt) result(yes)
         integer, value :: n
         integer, intent(out) :: dt
@@ -2852,6 +2861,8 @@ contains
         end function bound_of
     end subroutine struct_section_items
 
+    !> The I/O items of structure n (in a READ if reading, else a PRINT or
+    !> WRITE): its leaves in component order.
     module recursive subroutine struct_items(n, reading)
         integer, value :: n
         logical, intent(in) :: reading
@@ -4004,6 +4015,8 @@ contains
             form = f
         end subroutine set_form
 
+        !> For gen_tokenize: assign the result made in a hidden array to argument j,
+        !> which must be an ALLOCATABLE rank-1 array variable.
         recursive subroutine result_to(j)
             integer, value :: j
             integer :: x, id, arr, ty, hid

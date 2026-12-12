@@ -198,6 +198,9 @@ contains
         nodes(r)%name = hn
     end function struct_value
 
+    !> SIZE, LBOUND or UBOUND (name) of array arg, with DIM= node dnode (or 0):
+    !> a constant when the bounds are known at compile time, else OP_SIZE,
+    !> OP_LBOUND or OP_UBOUND.
     module recursive function array_inquiry(name, arg, dnode) result(v)
         character(*), intent(in) :: name
         integer, value :: arg, dnode
@@ -426,6 +429,9 @@ contains
         av = val_t(t, TY_I4)
     end function loc_along_dim
 
+    !> MAXLOC, MINLOC or FINDLOC (name) of array src without DIM, as an element
+    !> loop: bi gets the linear index found (-1 when none); mask is a MASK
+    !> array or 0, value FINDLOC's VALUE, back_node the BACK argument.
     module recursive subroutine gen_location(name, src, mask, bi, first, value, back_node)
         character(*), intent(in) :: name
         integer, value :: src, mask
@@ -537,6 +543,8 @@ contains
         cur_idx = saved_idx
     end subroutine gen_location
 
+    !> DOT_PRODUCT(a, b) of rank-1 arrays, as an element loop accumulating the
+    !> products (with CONJG of a for COMPLEX, .AND. and .OR. for LOGICAL).
     module recursive function gen_dot_product(a, b) result(acc)
         integer, value :: a, b
         type(val_t) :: acc
@@ -787,6 +795,11 @@ contains
         end if
     end function transpose_of
 
+    !> A reference n to an intrinsic function whose result is an array (or an
+    !> array intrinsic in an array context): LBOUND/UBOUND/SHAPE, reductions with
+    !> DIM=, the location functions, MATMUL, PACK, UNPACK, SPREAD, CSHIFT,
+    !> EOSHIFT, TRANSPOSE, TRANSFER, RESHAPE and BESSEL_JN/YN(n1, n2, x). The
+    !> result is a new temporary array.
     module recursive function gen_array_intrinsic_array(n) result(av)
         integer, value :: n
         type(val_t) :: av
@@ -1124,6 +1137,12 @@ contains
     end function transfer_array
 
     ! ------------------------------------------------------------ intrinsic functions
+    !> A reference n to an intrinsic function with a scalar result (gen_expr
+    !> sends user functions and array intrinsics elsewhere): checks the
+    !> arguments and emits the operation (for some, folded at compile time
+    !> when the arguments are constants). CHARACTER, IEEE and a few other
+    !> intrinsics have procedures of their own, called from here; the rest
+    !> are cases of one select on the name.
     module recursive function gen_call(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2213,6 +2232,10 @@ contains
         end select
     end function is_char_intrinsic
 
+    !> A reference n to a CHARACTER intrinsic (LEN, LEN_TRIM, TRIM, ADJUSTL,
+    !> ADJUSTR, INDEX, SCAN, VERIFY, REPEAT, ACHAR, CHAR, IACHAR, ICHAR,
+    !> NEW_LINE): its arguments checked by name and position, then OP_CFUNC (or
+    !> a constant).
     module recursive function gen_char_intrinsic(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2418,6 +2441,9 @@ contains
         end select
     end subroutine scalar_layout
 
+    !> The size in bytes and alignment of derived type dt as gfortran lays it
+    !> out (for STORAGE_SIZE and C_SIZEOF): its components in order, each
+    !> aligned, the size rounded up to the alignment.
     module recursive subroutine type_layout(dt, bytes, align)
         integer, value :: dt
         integer(i8), intent(out) :: bytes, align
@@ -2508,6 +2534,9 @@ contains
         t = v%ty
     end function arg_type
 
+    !> The value of numeric inquiry function name (KIND, HUGE, TINY, EPSILON,
+    !> DIGITS, PRECISION, RANGE, RADIX, MAXEXPONENT, MINEXPONENT, BIT_SIZE, ...)
+    !> for type t, as a constant.
     module recursive function inquiry(name, t) result(v)
         character(*), intent(in) :: name
         integer, value :: t

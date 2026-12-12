@@ -238,6 +238,9 @@ contains
         end do
         cur_scope = saved
     contains
+        !> For gen_forall: assignment st of the FORALL, as DO loops when no value
+        !> depends on another element of the target, else in two passes (values
+        !> and target elements saved, then assigned).
         recursive subroutine forall_assignment(st)
             integer, value :: st
             integer :: lhs, base, tid, tv, tx, pc, push
@@ -389,6 +392,8 @@ contains
         if (nplain == 0) return
         yes = .not. (other_use(nodes(st)%b) .or. other_use(nodes(f)%b))
     contains
+        !> For own_element_only: whether expression n uses the target array other
+        !> than as the element the assignment assigns.
         recursive logical function other_use(n) result(bad)
             integer, value :: n
             integer :: k
@@ -568,6 +573,9 @@ contains
         end do
     end function refers_to
 
+    !> A counted DO loop s: the DO variable, its start, end and step evaluated
+    !> once, the trip count computed, then the body, the increment and the
+    !> test; EXIT and CYCLE jump to the end and the increment.
     module recursive subroutine gen_do(s)
         integer, value :: s
         integer :: id, k, pc, test, body, next, var
@@ -633,6 +641,9 @@ contains
         call pop_construct(top, prog%nc + 1)
     end subroutine gen_loop
 
+    !> EXIT or CYCLE statement s: a jump to the end (or the next iteration) of
+    !> the named construct, or of the innermost DO loop, patched when that is
+    !> compiled.
     module recursive subroutine gen_exit_cycle(s)
         integer, value :: s
         integer :: level, pc
@@ -793,6 +804,10 @@ contains
         if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .false.)
     end subroutine gen_print
 
+    !> A READ statement s: its unit (standard input, a unit number, or a
+    !> CHARACTER variable for an internal READ), its format (compiled at
+    !> compile time when it is constant) or NAMELIST group, its options, the
+    !> items, and the branches of ERR=, END= and EOR=.
     module recursive subroutine gen_read(s)
         integer, value :: s
         integer :: pc, fid, at, fn, fslot, un, src, ios, usl, noadv, szl, msl, adv, gid
@@ -1384,6 +1399,10 @@ contains
         end do
     end subroutine gen_io_modes
 
+    !> A file-control statement s (OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE,
+    !> ENDFILE, FLUSH): checks its specifiers against those the statement
+    !> allows, emits OP_IOSPEC for each, then OP_IOCTL; with ERR= the status
+    !> is tested afterward.
     module recursive subroutine gen_ioctl(s)
         integer, value :: s
         character(:), allocatable :: stmt, allowed, name, what
@@ -1679,6 +1698,8 @@ contains
         end do
     end subroutine print_items
 
+    !> One output item of a PRINT or WRITE: an array (each element an item), a
+    !> structure (its components), or a scalar, by its type.
     module recursive subroutine print_one(item)
         integer, value :: item
         integer :: pc
@@ -1750,6 +1771,10 @@ contains
     end subroutine gen_stop
 
     ! ------------------------------------------------------------ expressions
+    !> Compile scalar expression n: the code that computes it, and the slot
+    !> and type of its value. In an element loop (cur_loop), arrays give their
+    !> current element and parts prepared before the loop are reused. Array
+    !> expressions go through gen_array instead.
     module recursive function gen_expr(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -1976,6 +2001,8 @@ contains
         k = int(prog%iinit(syms(id)%slot))
     end function literal_kind
 
+    !> REAL literal n as a constant: its kind from the suffix or a D exponent,
+    !> its value as compiled code rounds it.
     module function real_literal(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2009,6 +2036,7 @@ contains
         end if
     end function real_literal
 
+    !> Unary operation n on a scalar: .NOT., + (a copy of the value), or -.
     module recursive function gen_unary(n) result(v)
         integer, value :: n
         type(val_t) :: v
@@ -2068,6 +2096,10 @@ contains
         end select
     end function op_symbol
 
+    !> Binary operation n on scalars: arithmetic, comparison, concatenation and
+    !> the logical operators (.AND. and .OR. short-circuit), with the operands
+    !> converted to a common type. (Defined operators were replaced by calls
+    !> before; one left here has no interface, an error.)
     module recursive function gen_binary(n) result(v)
         integer, value :: n
         type(val_t) :: v

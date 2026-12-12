@@ -215,6 +215,8 @@ contains
         inputting = .false.
     end subroutine in_end
 
+    !> Advance the input to its next record: the next line of the internal
+    !> CHARACTER source or of the unit, or end of file.
     subroutine next_record()
         character(len=4096) :: buf
         character(len=512) :: msg
@@ -768,8 +770,6 @@ contains
     end subroutine fmt_pop
 
     ! ------------------------------------------------------------ parsing
-    !> Parse format text such as "(2F8.4, ' x', I0)". On error, msg is set and
-    !> at is the 1-based position in text.
     !> The data edit descriptor (its text, as AT or F8.3) that each of n
     !> output items meets with format fmt, reversion included; ok is false if
     !> the format has no data edit.
@@ -794,6 +794,8 @@ contains
         end do
         ok = .true.
     contains
+        !> For data_edits_for: the format items a to b, nested groups included,
+        !> noting the data edit descriptor each output item meets.
         recursive subroutine walk(a, b)
             integer, intent(in) :: a, b
             integer :: j, r, last, k, before2
@@ -830,6 +832,10 @@ contains
         end subroutine walk
     end subroutine data_edits_for
 
+    !> Parse format specification text, such as "(2F8.4, ' x', I0)", into
+    !> fmt: its edit descriptors in order, with repeat counts and nested
+    !> groups. On an error, msg says what is wrong and at is the 1-based
+    !> position in text; msg is '' if it parsed.
     subroutine parse_format(text, fmt, msg, at)
         character(*), intent(in) :: text
         type(format_t), intent(out) :: fmt
@@ -883,6 +889,9 @@ contains
         fmt%rev = 1
         if (last_top > 0) fmt%rev = last_top
     contains
+        !> One item of the format at position i: a data edit descriptor with its
+        !> repeat count, a nested group, a string, or a control edit descriptor
+        !> (/, :, X, T, P, S, B, R, D, H), appended to fmt.
         subroutine parse_item()
             integer :: r, k, start
             logical :: have_r, negative

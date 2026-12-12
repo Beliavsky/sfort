@@ -164,6 +164,10 @@ module sf_typing
 contains
 
     ! ------------------------------------------------------------------ driver
+    !> The Fortran backend: type the whole program root, first the modules and
+    !> the signatures of the external procedures (so that any unit can refer to
+    !> them), then the bodies; a unit the backend cannot translate is marked in
+    !> unit_ok, with the reason.
     subroutine type_file(root)
         integer, value :: root
         integer :: i, u, j, k, c
@@ -757,6 +761,10 @@ contains
         syms(id)%pnode = st
     end subroutine declare_interface
 
+    !> The Fortran backend: USE statement st in scope s: the module's public
+    !> names (only those listed with ONLY, under their local names) become
+    !> visible in s. Of the intrinsic modules, only ISO_FORTRAN_ENV is
+    !> translated; USE of another makes the unit untranslatable.
     subroutine use_module(st, s)
         integer, value :: st, s
         integer :: m, ms, i, k, id, n
@@ -1271,6 +1279,9 @@ contains
         end do
     end function file_function
 
+    !> The Fortran backend: derived-type definition st as a symbol of scope s,
+    !> with its components (the parent's first, for an extended type); a
+    !> parameterized type's instances are declared as they are used.
     recursive subroutine declare_type(st, s)
         integer, value :: st, s
         integer :: id, cs, j, c, p, k, n, j2, k2, id2
@@ -1343,6 +1354,9 @@ contains
     end subroutine declare_type
 
     ! ------------------------------------------------------------------ bodies
+    !> The Fortran backend: type the statements of program unit u (top: the
+    !> outermost unit containing it), its specification part, then its
+    !> executable statements, then its internal procedures.
     recursive subroutine type_unit_body(u, top)
         integer, value :: u, top
         integer :: j, c, k, save_scope
@@ -1433,6 +1447,9 @@ contains
         end do
     end subroutine type_internal
 
+    !> The Fortran backend: the types of the expressions of statement st,
+    !> recursing into the blocks of constructs; a statement the backend cannot
+    !> translate marks its unit as not translatable.
     recursive subroutine type_stmt(st)
         integer, value :: st
         integer :: j, k, arm, id
@@ -2012,6 +2029,8 @@ contains
     end function intrinsic_subroutine
 
     ! ------------------------------------------------------------------ expressions
+    !> The Fortran backend: the type, kind and rank of expression e (recorded
+    !> for each node in ann).
     recursive function type_expr(e) result(t)
         integer, value :: e
         type(tinfo_t) :: t
@@ -2231,6 +2250,8 @@ contains
         end if
     end function promote
 
+    !> The Fortran backend: the type of component reference e (x%c), or of a
+    !> type parameter inquiry.
     recursive function type_component(e) result(t)
         integer, value :: e
         type(tinfo_t) :: t
@@ -2687,6 +2708,8 @@ contains
         end do
     end function arg
 
+    !> The Fortran backend: the type, kind and rank of a reference e to an
+    !> intrinsic function, from those of its arguments.
     recursive function type_intrinsic(e) result(t)
         integer, value :: e
         type(tinfo_t) :: t

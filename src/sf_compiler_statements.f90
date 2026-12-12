@@ -72,6 +72,11 @@ contains
         end function known_len
     end subroutine typeof_from_symbol
 
+    !> A type declaration statement s (N_DECL): each entity becomes a symbol of
+    !> its type, kind and rank, with its storage (a slot, an array, or for a
+    !> derived type its leaves), its attributes, and its initial value; also
+    !> named constants and enumeration types. (A procedure's dummies and
+    !> result were declared with its signature.)
     module subroutine declare(s)
         integer, value :: s
         logical :: keep
@@ -668,6 +673,10 @@ contains
         syms(id)%access = merge(2, 1, iand(attrs, DECL_PRIVATE) /= 0)
     end subroutine set_access
 
+    !> Declare entity e, name, an array of type ty and shape (an N_SHAPE):
+    !> explicit shape (constant bounds, or bounds computed on entry for a
+    !> procedure's local array), deferred shape for ALLOCATABLE and POINTER,
+    !> assumed size or implied shape; is_param for a named constant.
     module subroutine declare_array(e, name, ty, shape, is_param, is_alloc)
         integer, value :: e, ty, shape
         character(*), intent(in) :: name
@@ -903,6 +912,9 @@ contains
         if (npend_fin > mark) call flush_results(mark)
     end subroutine gen_stmt
 
+    !> Compile executable statement s: defines its label, rewrites what needs it
+    !> in the tree (canonicalization), then dispatches by statement kind to the
+    !> procedure that compiles it.
     module recursive subroutine gen_stmt1(s)
         integer, value :: s
         integer :: id, wmark
@@ -1317,6 +1329,9 @@ contains
             call walk(kid(f, j), 0, '')
         end do
     contains
+        !> For check_assumed_rank_uses: check each use of an assumed-rank dummy
+        !> under n (parent: the node above n; shadow: a name SELECT RANK gives a
+        !> rank to, which is not checked).
         recursive subroutine walk(n, parent, shadow)
             integer, value :: n, parent
             character(*), intent(in) :: shadow
@@ -1490,6 +1505,10 @@ contains
         end subroutine rank_block
     end subroutine gen_select_rank
 
+    !> SELECT TYPE construct s: the selector's dynamic type (from its handle, or
+    !> from a CLASS(*) value) is tested against the TYPE IS guards, then the CLASS
+    !> IS guards from the most extended type, then CLASS DEFAULT; the chosen
+    !> block runs with the associate name as an object of the guard's type.
     module recursive subroutine gen_select_type(s)
         integer, value :: s
         integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt, k2

@@ -1159,6 +1159,9 @@ contains
         end do
     end subroutine heap_new
 
+    !> A binding statement d in the CONTAINS part of type dt: type-bound
+    !> procedures (PROCEDURE), GENERIC bindings, or FINAL subroutines;
+    !> overriding a binding inherited from the parent.
     module subroutine add_binding(dt, d)
         integer, value :: dt, d
         integer :: k, i
@@ -1609,6 +1612,10 @@ contains
         yes = find_binding(parent%dt, nodes(n)%name) > 0 .or. find_tgen(parent%dt, nodes(n)%name) > 0
     end function is_binding_ref
 
+    !> Add component cname to derived type dt, and its leaves: one for an
+    !> intrinsic-type component (type ty, rank crank, bounds lo and ext,
+    !> CHARACTER length clen, -1 for deferred, default value init_slot), or
+    !> those of type cdt, prefixed with cname, for a derived-type one.
     module subroutine add_component(dt, cname, ty, cdt, crank, lo, ext, clen, init_slot, alloc, deferred, pointer, ptr_scalar)
         integer, value :: dt, ty, cdt, crank, clen, init_slot
         logical, intent(in) :: alloc, deferred, pointer, ptr_scalar

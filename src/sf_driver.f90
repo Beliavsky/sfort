@@ -99,6 +99,10 @@ module sf_driver
 
 contains
 
+    !> sfort's main program: reads the command-line options and source files,
+    !> then checks, compiles and runs the program, dumps it, writes it as
+    !> Fortran (--emit-fortran, --compile), or starts the REPL when no source
+    !> file is given.
     subroutine run_command_line()
         integer :: i, n, length
         character(:), allocatable :: arg, src, prompt
@@ -826,6 +830,7 @@ contains
         end do
     end subroutine dump_bytecode
 
+    !> The text of sfort --help.
     subroutine usage()
         write (output_unit, '(a)') 'Usage: sfort [--check] [--implicit-typing] [--no-native] [--verbose] source.f90|@list.txt ...'
         write (output_unit, '(a)') '       sfort [--implicit-typing] [--nologo] [--prompt text] [--background-compile]   (the REPL)'
@@ -1650,6 +1655,9 @@ contains
         r = s
     end function strip_comment
 
+    !> @manifest on the command line: the source files the file manifest lists
+    !> (one a line; lines starting with # or ! are comments), relative paths
+    !> taken relative to its directory, appended to paths.
     subroutine read_manifest(manifest, paths)
         character(*), intent(in) :: manifest
         type(string_t), allocatable, intent(inout) :: paths(:)

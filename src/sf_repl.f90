@@ -92,6 +92,9 @@ module sf_repl
 
 contains
 
+    !> The interactive REPL: read lines until a statement or construct is
+    !> complete, then compile and run the session's program with it (in the
+    !> background with background), or run a dot command (.vars, .del, ...).
     subroutine repl_main(implicit_typing, nologo, prompt_text, background, options)
         logical, intent(in) :: implicit_typing, nologo
         character(*), intent(in) :: prompt_text
@@ -900,6 +903,10 @@ contains
         call stmt_delta(line(start:), d)
     end subroutine block_delta
 
+    !> The change of construct depth d made by one statement, line: +1 for a
+    !> statement that opens a construct (DO, IF ... THEN, SELECT, BLOCK, a type
+    !> definition, ...), -1 for one that closes it, for the REPL to know when
+    !> the input is complete.
     subroutine stmt_delta(line, d)
         character(*), intent(in) :: line
         integer, intent(inout) :: d
@@ -2027,6 +2034,8 @@ contains
         call edited()
     end subroutine delete_lines
 
+    !> The REPL's .ins n text (insert text before line n of the session) or
+    !> .rep n text (replace line n).
     subroutine insert_line(arg, replace)
         character(*), intent(in) :: arg
         logical, intent(in) :: replace

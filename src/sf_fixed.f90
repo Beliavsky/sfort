@@ -21,6 +21,11 @@ module sf_fixed
 
 contains
 
+    !> Fixed-form source text, with lines of line_len columns (0: no limit),
+    !> rewritten as free form for the lexer: comment lines (C, *, !) become !
+    !> comments, labels stay in front, columns past line_len are dropped, and a
+    !> continuation line (a character in column 6) is joined with & at the end
+    !> of the line it continues. Line numbers stay the same.
     function fixed_to_free(text, line_len) result(out)
         character(*), intent(in) :: text
         integer, intent(in) :: line_len

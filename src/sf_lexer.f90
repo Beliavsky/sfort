@@ -32,6 +32,7 @@ contains
         s = self%text(self%first(i):self%last(i))
     end function token_str
 
+    !> Append a token of kind, text, line and column to token list tl.
     subroutine push(tl, kind, text, line, col)
         type(token_list_t), intent(inout) :: tl
         integer, intent(in) :: kind, line, col
@@ -170,6 +171,10 @@ contains
         end do
     end subroutine continue_line
 
+    !> Split free-form source text src into tokens tl: names (lower case),
+    !> numbers, strings, operators (dotted ones too), BOZ constants and end of
+    !> statement, each with its line and column. Continuation lines are joined,
+    !> comments dropped, and a semicolon ends a statement.
     subroutine tokenize(src, tl)
         character(*), intent(in) :: src
         type(token_list_t), intent(out) :: tl

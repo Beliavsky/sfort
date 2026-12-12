@@ -532,6 +532,10 @@ contains
         call patch_target(jt, prog%nc + 1)
     end subroutine allocate_scalar_if_needed
 
+    !> An assignment statement s: to a scalar variable, an element, a
+    !> substring, a component, a structure, or an array (gen_array_assign);
+    !> defined assignment through an interface or a type-bound ASSIGNMENT(=)
+    !> when one applies. The value is converted to the variable's type.
     module recursive subroutine gen_assign(s)
         integer, value :: s
         integer :: id, pc, t, dt, pc0
@@ -1206,6 +1210,11 @@ contains
         end do
     end subroutine compile_enum_type
 
+    !> Derived-type definition n: a new dtype_t with its components, expanded
+    !> into leaves (add_component), its type-bound procedures and FINAL
+    !> subroutines, its parent (EXTENDS) and, for a parameterized type's
+    !> instance, its type parameters. Default values become constant slots or
+    !> static arrays.
     module recursive subroutine compile_typedef(n)
         integer, value :: n
         integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty, parr

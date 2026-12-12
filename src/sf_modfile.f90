@@ -199,6 +199,9 @@ contains
         src = src//consts//types//ifaces//'contains'//nl//procs//'end module '//modname//nl
         ok = .true.
     contains
+        !> For mod_stub: generic name gn of the module file (not an operator or
+        !> assignment, nor an intrinsic module's): an INTERFACE block of its
+        !> specific procedures in the stub.
         subroutine one_generic(gn)
             integer, intent(in) :: gn
             character(:), allocatable :: gname, list, pt
@@ -545,6 +548,8 @@ contains
         end do
     end function has_atom
 
+    !> For mod_stub: index the symbol records of the module file (their ids,
+    !> names and modules), so that a symbol can be found by its id.
     subroutine index_records(symbols)
         integer, intent(in) :: symbols
         integer :: c, k, maxid, id

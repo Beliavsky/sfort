@@ -244,6 +244,9 @@ contains
         r = max(r1, r2)
     end function conform_rank
 
+    !> The rank of the result of intrinsic function reference n: for an
+    !> elemental one, the largest rank of its arguments; for the others, by
+    !> the rules of each.
     module recursive integer function intrinsic_rank(n) result(r)
         integer, value :: n
         integer :: actual(6), i, k, ra, rb
@@ -793,6 +796,9 @@ contains
         pc = emit(OP_ASTORE, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
     end subroutine store_element
 
+    !> Assignment of rhs to section t of array variable id: a scalar fills
+    !> every element; an array, of the section's rank, is copied in (through a
+    !> temporary when it is the variable itself).
     module recursive subroutine store_section(t, id, rhs)
         integer, value :: t, id, rhs
         integer :: rt, rr, pc, c
@@ -831,6 +837,8 @@ contains
     end subroutine store_section
 
     ! ------------------------------------------------------------ arrays: subscripts
+    !> The subscripts of array reference n of variable id evaluated: each a
+    !> scalar, a triplet or a vector subscript (see subs_t).
     module recursive function eval_subscripts(n, id) result(ss)
         integer, value :: n, id
         type(subs_t) :: ss
@@ -963,6 +971,9 @@ contains
         end select
     end function base_type
 
+    !> Array constructor n, [ ... ] or (/ ... /), into a new temporary array:
+    !> its type from the type-spec or the first item, the items in order
+    !> (cons_items), with [character(len=n) :: ...] fitting each to length n.
     module recursive function gen_constructor(n) result(av)
         integer, value :: n
         type(val_t) :: av
@@ -1005,6 +1016,9 @@ contains
         av = val_t(t, ty)
     end function gen_constructor
 
+    !> The items of array constructor parent (or of an implied DO in it) added
+    !> to temporary t: scalars pushed, arrays appended, implied DOs as loops;
+    !> ty is the element type (set by the first item unless typed).
     module recursive subroutine cons_items(parent, t, ty, typed)
         integer, value :: parent, t
         integer, intent(inout) :: ty
@@ -1118,6 +1132,12 @@ contains
     end subroutine gen_implied_do
 
     ! ------------------------------------------------------------ arrays: ALLOCATE
+    !> ALLOCATE or DEALLOCATE statement s: STAT=, ERRMSG=, SOURCE= and MOLD=,
+    !> a type-spec, and each object, of whatever kind (array or scalar,
+    !> ALLOCATABLE or POINTER, intrinsic or derived type, CLASS, deferred-length
+    !> CHARACTER, a component). Derived-type objects are allocated leaf by
+    !> leaf, CLASS ones in their type's heap; finalization comes first where
+    !> the type needs it.
     module recursive subroutine gen_allocate(s)
         integer, value :: s
         integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2, hsrc, hdt2, jskip, mold, spec_ty, errmsg

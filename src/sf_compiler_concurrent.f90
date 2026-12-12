@@ -61,6 +61,11 @@ contains
         if (.not. is_int(ty)) call error('the '//what//' index "'//nodes(sp)%name//'" must be a scalar INTEGER')
     end function concurrent_index_type
 
+    !> DO CONCURRENT construct s: checks its indices and locality specifiers
+    !> (LOCAL, LOCAL_INIT, SHARED, REDUCE, DEFAULT(NONE)), evaluates the
+    !> bounds once, and compiles it as nested DO loops, the body in a BLOCK
+    !> when variables are LOCAL; REDUCE variables are combined with their
+    !> operator.
     module recursive subroutine gen_do_concurrent(s)
         integer, value :: s
         integer :: saved, sc, h, loc, i, j, k, sp, id, it, nspec, top, d, v, arm, blk, nloc
@@ -440,6 +445,9 @@ contains
         end do
     end subroutine collect_labels
 
+    !> Check the statements under n for branches out of the DO CONCURRENT
+    !> construct (EXIT and CYCLE of loops outside it, GO TO a label outside),
+    !> RETURN and STOP; loops is how many loops inside the construct enclose n.
     recursive subroutine walk(n, loops)
         integer, value :: n, loops
         integer :: m, inner_loops
@@ -538,6 +546,9 @@ contains
         dc_own(no) = nm
     end subroutine add_own
 
+    !> For check_default_none: the names under n used as variables, each
+    !> checked to have a locality, other than those the construct itself
+    !> declares (in its BLOCKs, nested DO CONCURRENT headers and implied DOs).
     recursive subroutine walk_names(n)
         integer, value :: n
         integer :: m, mark, e, idn

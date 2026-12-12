@@ -98,6 +98,9 @@ contains
         end if
     end function ld_real
 
+    !> A REAL value v of the given kind as list-directed output writes it,
+    !> digit for digit as gfortran does: 9 significant digits for kind 4, 17
+    !> for kind 8, in F form for moderate magnitudes, else E form.
     function ld_real_point(v, kind, complex_part) result(s)
         real(dp), intent(in) :: v
         integer, intent(in) :: kind

@@ -237,6 +237,9 @@ contains
         end do
     end subroutine build_libraries
 
+    !> Native module library lib: built with SFORT_NATIVE_FC (gfortran by
+    !> default) and SFORT_NATIVE_FLAGS unless the cache has it (its file name
+    !> holds a hash of the source, compiler and options), then loaded.
     subroutine load_library(lib)
         integer, intent(in) :: lib
         character(:), allocatable :: dir, base, path, fc, flags, extra
