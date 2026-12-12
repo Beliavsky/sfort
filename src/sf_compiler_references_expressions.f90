@@ -1906,8 +1906,13 @@ contains
             if (id == 0) call error('"'//nodes(nodes(n)%a)%name//'" is not an array')
             if (syms(id)%rank == 0 .or. syms(id)%ty /= TY_STR) &
                 call error('"'//nodes(nodes(n)%a)%name//'" is not a CHARACTER array')
-            if (rank_of(nodes(n)%a) > 0) call error('substrings of array sections are not supported yet')
-            v = gen_element(nodes(n)%a, named(nodes(n)%a))
+            if (rank_of(nodes(n)%a) > 0) then
+                ! An element of a(:)(i:j), in the loop over its elements.
+                if (cur_loop == 0) call error('internal error: substring of an array section outside a loop')
+                v = gen_expr(nodes(n)%a)
+            else
+                v = gen_element(nodes(n)%a, named(nodes(n)%a))
+            end if
             v = substring_of(v, nodes(n)%b)
         case (N_COMPONENT)
             call error('the structure component "'//nodes(n)%name//'" cannot be used here; refer to one of its components')

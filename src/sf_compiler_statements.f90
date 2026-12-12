@@ -1671,9 +1671,16 @@ contains
                 gt = guard_type(g)
                 do t = 1, ndtypes
                     if (anyarr) then
-                        ! (Only TYPE IS of an intrinsic type can match.)
-                        if (t /= gt .or. nodes(g)%op /= 1 .or. .not. any(wrapper == t)) cycle
-                        cv = constant_int(int(any_type_code(dtypes(t)%leaves(1)%ty), i8), TY_I8)
+                        ! (An intrinsic type by its bank and kind; a derived
+                        ! type's objects have handles, see ANY_ARR_DT.)
+                        if (nodes(g)%op == 1 .and. t /= gt) cycle
+                        if (nodes(g)%op == 2 .and. .not. extends_type(t, gt)) cycle
+                        if (any(wrapper == t)) then
+                            cv = constant_int(int(any_type_code(dtypes(t)%leaves(1)%ty), i8), TY_I8)
+                        else
+                            if (dtypes(t)%heap == 0) cycle
+                            cv = constant_int(int(ANY_ARR_DT + t, i8), TY_I8)
+                        end if
                         pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
                         njump = njump + 1
                         jumps(njump) = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -1774,7 +1781,23 @@ contains
             integer, value :: w
             logical, intent(in) :: dflt
             integer :: arr, id2, ity, ipc
-            if (dflt .or. .not. any(wrapper == w)) then
+            if (.not. dflt .and. .not. any(wrapper == w)) then
+                ! A derived type: a CLASS array of the same handles.
+                if (syms(xid)%rank /= 1) call error('a CLASS(*) array of rank above 1 cannot hold '//dt_name(w)// &
+                                                    ' yet')
+                id2 = add_symbol(name, TY_I8, 0, .false.)
+                syms(id2)%rank = 1
+                syms(id2)%arr = syms(xid)%arr
+                syms(id2)%ptr_dt = w
+                syms(id2)%is_class = .true.
+                syms(id2)%intent_in = syms(xid)%intent_in
+                id2 = add_symbol(name//'$h', TY_I8, 0, .false.)
+                syms(id2)%rank = 1
+                syms(id2)%arr = syms(xid)%arr
+                syms(id2)%intent_in = syms(xid)%intent_in
+                return
+            end if
+            if (dflt) then
                 id2 = add_symbol(name, TY_I8, 0, .false.)
                 syms(id2)%is_any = .true.
                 syms(id2)%rank = syms(xid)%rank
@@ -1789,6 +1812,7 @@ contains
             syms(id2)%rank = syms(xid)%rank
             syms(id2)%arr = arr
             syms(id2)%intent_in = syms(xid)%intent_in
+            prog%arrays(arr)%keep_bounds = .true.
             ipc = emit(OP_BIND, arr, syms(xid)%arr, 0, 0, 0, at_line, at_col)
         end subroutine array_guard_name
 

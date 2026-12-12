@@ -66,6 +66,8 @@ module sf_vm
         !> memory strides in its array, for IS_CONTIGUOUS (otherwise mult).
         logical :: strided = .false.
         integer(i8) :: mstride(MAX_RANK) = 0
+        !> Handles to objects of this derived type, for a CLASS(*) array.
+        integer :: dyn_dt = 0
     end type arr_t
 
     type(arr_t), allocatable, target :: arrs(:)
@@ -955,8 +957,46 @@ contains
             rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
             rdf(s) = .true.
         case (S_ARR_TYPE)
-            ! The dynamic type of CLASS(*) array a: its bank*16 + its kind.
-            call seti(s, int(arrs(a)%bank*16 + arrs(a)%kind, i8))
+            ! The dynamic type of CLASS(*) array a: its bank*16 + its kind, or
+            ! ANY_ARR_DT + the derived type of the objects of its handles.
+            if (arrs(a)%dyn_dt > 0) then
+                call seti(s, int(ANY_ARR_DT + arrs(a)%dyn_dt, i8))
+            else
+                call seti(s, int(arrs(a)%bank*16 + arrs(a)%kind, i8))
+            end if
+        case (S_ARR_SET_DT)
+            ! Array a holds handles to objects of derived type k (for CLASS(*)).
+            arrs(a)%dyn_dt = k
+        case (S_ARR_SET_TYPE)
+            ! Unallocated CLASS(*) array a takes intrinsic type k (bank*16 + kind).
+            if (.not. arrs(a)%alloc) then
+                arrs(a)%bank = k/16
+                arrs(a)%kind = mod(k, 16)
+                arrs(a)%dyn_dt = 0
+            end if
+        case (S_ARR_ASSIGN_ANY)
+            ! ALLOCATABLE CLASS(*) array a = array b of intrinsic type (or
+            ! CLASS(*)): a takes b's type, bounds and values.
+            if (a /= b) then
+                if (.not. arrs(b)%alloc) call not_allocated(b)
+                call require_defined(b)
+                if (arrs(a)%alloc) call arr_free(a)
+                arrs(a)%bank = arrs(b)%bank
+                arrs(a)%kind = arrs(b)%kind
+                arrs(a)%dyn_dt = arrs(b)%dyn_dt
+                arrs(a)%clen = arrs(b)%clen
+                if (arrs(b)%bank == BANK_CHAR .and. arrs(b)%clen < 0) arrs(a)%clen = element_len(b)
+                call arr_allocate(a, arrs(b)%lo, arrs(b)%ext, .false.)
+                call copy_elements(b, a)
+            end if
+        case (S_ARR_TYPE_LIKE)
+            ! Unallocated CLASS(*) array a takes the dynamic type of array b.
+            if (.not. arrs(a)%alloc) then
+                arrs(a)%bank = arrs(b)%bank
+                arrs(a)%kind = arrs(b)%kind
+                arrs(a)%dyn_dt = arrs(b)%dyn_dt
+                arrs(a)%clen = arrs(b)%clen
+            end if
         case (S_ENUM_MAKE)
             ! An enumeration constructor: ordinal geti(a) of k enumerators.
             ! (b = 1: a value read.)
@@ -2302,6 +2342,7 @@ contains
         if (prog%arrays(d)%any_type) then
             arrs(d)%bank = arrs(a)%bank
             arrs(d)%kind = arrs(a)%kind
+            arrs(d)%dyn_dt = arrs(a)%dyn_dt
         end if
         arrs(d)%iv => arrs(a)%iv
         arrs(d)%rv => arrs(a)%rv
@@ -2317,6 +2358,7 @@ contains
         arrs(d)%ext(1:r) = arrs(a)%ext(1:r)
         arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
         arrs(d)%lo(1:r) = prog%arrays(d)%lo(1:r)
+        if (prog%arrays(d)%keep_bounds) arrs(d)%lo(1:r) = arrs(a)%lo(1:r)
         arrs(d)%alloc = .true.
         arrs(d)%strided = arrs(a)%strided
         arrs(d)%mstride(1:r) = arrs(a)%mstride(1:r)

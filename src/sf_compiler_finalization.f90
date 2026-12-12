@@ -508,26 +508,37 @@ contains
         end do
     end function has_array_arg
 
-    !> CALL of an elemental subroutine with array arguments (whole arrays of
-    !> rank 1): a call for each element, in order.
+    !> CALL of an elemental subroutine with array arguments (of one rank, which
+    !> conform): a call for each element, in array element order.
     module recursive subroutine gen_elemental_call(s)
         integer, value :: s
-        integer :: i, k, a1, iv, top, jexit, s2, e, off, x, kw
-        integer, allocatable :: offs(:)
+        integer :: i, k, a1, s2, e, off, x, kw, rk, d
+        integer :: iv(MAX_RANK), top(MAX_RANK), jexit(MAX_RANK)
+        integer, allocatable :: offs(:, :), back(:)
         character(:), allocatable :: tname
         call locate(s)
         if (absent_array_split(s)) return
+        ! (A section of a variable, passed in a hidden array, is copied back
+        ! unless its dummy is INTENT(IN).)
+        allocate (back(nkids(s)))
+        back = 0
         a1 = 0
-        allocate (offs(nkids(s)))
+        rk = 0
+        allocate (offs(MAX_RANK, nkids(s)))
         offs = 0
         do i = 1, nkids(s)
             k = kid(s, i)
             if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
             if (rank_of(k) == 0) cycle
-            if (rank_of(k) /= 1) call error_at(k, 'array arguments of ELEMENTAL subroutines of rank above 1 '// &
-                                               'are not supported yet')
+            if (rk == 0) then
+                rk = rank_of(k)
+            else if (rank_of(k) /= rk) then
+                call error_at(k, 'the array arguments of an ELEMENTAL subroutine must have the same rank, '// &
+                              int_str(int(rk, i8))//', not '//int_str(int(rank_of(k), i8)))
+            end if
             if (nodes(k)%kind /= N_NAME) then
                 ! An expression (or section): its value, in a hidden array.
+                if (changed_section(i, k)) back(i) = k
                 tname = array_temp(k)
                 e = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
                 nodes(e)%name = tname
@@ -541,17 +552,22 @@ contains
             if (a1 == 0) then
                 a1 = k
             else
-                ! The offset of its elements from those of the first array.
-                off = hidden_handle()
-                x = new_node(N_BINARY, at_line, at_col)
-                nodes(x)%op = OP_SUB
-                call set_a(x, bound_call('lbound', nodes(k)%name))
-                call set_b(x, bound_call('lbound', nodes(a1)%name))
-                call emit_assignment(name_node_of(off), x)
-                offs(i) = off
+                ! The offsets of its elements from those of the first array.
+                do d = 1, rk
+                    off = hidden_handle()
+                    x = new_node(N_BINARY, at_line, at_col)
+                    nodes(x)%op = OP_SUB
+                    call set_a(x, bound_dim('lbound', nodes(k)%name, d))
+                    call set_b(x, bound_dim('lbound', nodes(a1)%name, d))
+                    call emit_assignment(name_node_of(off), x)
+                    offs(d, i) = off
+                end do
             end if
         end do
-        call loop_begin(nodes(a1)%name, iv, top, jexit)
+        ! (The last subscript varies slowest.)
+        do d = rk, 1, -1
+            call dim_loop_begin(nodes(a1)%name, d, iv(d), top(d), jexit(d))
+        end do
         s2 = new_node(N_CALL_STMT, nodes(s)%line, nodes(s)%col)
         nodes(s2)%name = nodes(s)%name
         do i = 1, nkids(s)
@@ -562,17 +578,19 @@ contains
                 k = nodes(k)%a
             end if
             if (rank_of(k) > 0) then
-                if (offs(i) == 0) then
-                    e = element_of(nodes(k)%name, iv)
-                else
-                    e = new_node(N_CALL, at_line, at_col)
-                    nodes(e)%name = nodes(k)%name
-                    x = new_node(N_BINARY, at_line, at_col)
-                    nodes(x)%op = OP_ADD
-                    call set_a(x, name_node_of(iv))
-                    call set_b(x, name_node_of(offs(i)))
-                    call add_kid(e, x)
-                end if
+                e = new_node(N_CALL, at_line, at_col)
+                nodes(e)%name = nodes(k)%name
+                do d = 1, rk
+                    if (offs(d, i) == 0) then
+                        call add_kid(e, name_node_of(iv(d)))
+                    else
+                        x = new_node(N_BINARY, at_line, at_col)
+                        nodes(x)%op = OP_ADD
+                        call set_a(x, name_node_of(iv(d)))
+                        call set_b(x, name_node_of(offs(d, i)))
+                        call add_kid(e, x)
+                    end if
+                end do
             else
                 e = k
             end if
@@ -585,7 +603,66 @@ contains
             call add_kid(s2, e)
         end do
         call gen_stmt(s2)
-        call loop_end(iv, top, jexit)
+        do d = 1, rk
+            call loop_end(iv(d), top(d), jexit(d))
+        end do
+        do i = 1, nkids(s)
+            if (back(i) == 0) cycle
+            k = kid(s, i)
+            if (nodes(k)%kind == N_KWARG) k = nodes(k)%a
+            call emit_assignment(back(i), name_node_of(lookup(nodes(k)%name)))
+        end do
+    contains
+        !> Whether argument i of s, k, is a section of a variable whose dummy
+        !> may change it.
+        logical function changed_section(i, k) result(yes)
+            integer, value :: i, k
+            integer :: id, pid, j
+            yes = .false.
+            if (nodes(k)%kind /= N_CALL) return
+            id = lookup(nodes(k)%name)
+            if (id == 0) return
+            if (syms(id)%proc > 0 .or. syms(id)%rank == 0 .or. syms(id)%is_param) return
+            if (generic_intrinsic(k)) return
+            id = lookup(nodes(s)%name)
+            if (id == 0) return
+            pid = syms(id)%proc
+            if (pid <= 0) return
+            j = i
+            if (nodes(kid(s, i))%kind == N_KWARG) then
+                do j = 1, procs(pid)%ono
+                    if (procs(pid)%oname(j)%s == nodes(kid(s, i))%name) exit
+                end do
+            end if
+            if (j > procs(pid)%ono) return
+            yes = procs(pid)%ointent(j) /= INTENT_IN
+        end function changed_section
+
+        !> LBOUND or UBOUND (name) of array arr in dimension d.
+        integer function bound_dim(name, arr, d) result(c)
+            character(*), intent(in) :: name, arr
+            integer, value :: d
+            c = bound_call(name, arr)
+            nodes(kid(c, 2))%ival = d
+            nodes(kid(c, 2))%name = int_str(int(d, i8))
+        end function bound_dim
+
+        !> The start of a loop over dimension d of array arr (see loop_begin).
+        subroutine dim_loop_begin(arr, d, iv, top, jexit)
+            character(*), intent(in) :: arr
+            integer, value :: d
+            integer, intent(out) :: iv, top, jexit
+            integer :: hv, pc
+            type(val_t) :: c
+            iv = hidden_handle()
+            hv = hidden_handle()
+            call emit_assignment(name_node_of(iv), bound_dim('lbound', arr, d))
+            call emit_assignment(name_node_of(hv), bound_dim('ubound', arr, d))
+            top = prog%nc + 1
+            c = temp(TY_L)
+            pc = emit(OP_ILE, c%slot, syms(iv)%slot, syms(hv)%slot, 0, 0, at_line, at_col)
+            jexit = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        end subroutine dim_loop_begin
     end subroutine gen_elemental_call
 
     !> An array argument of an elemental call that is an OPTIONAL dummy
@@ -665,11 +742,11 @@ contains
         pc = 0
     end function absent_array_split
 
-    !> A hidden ALLOCATABLE array of rank 1 holding the value of expression k.
+    !> A hidden ALLOCATABLE array (of k's rank) holding the value of expression k.
     module recursive function array_temp(k) result(tname)
         integer, value :: k
         character(:), allocatable :: tname
-        integer :: e, shape, r, ty, keep_clen, keep_len_node
+        integer :: e, shape, r, ty, keep_clen, keep_len_node, i
         logical :: keep
         ty = value_type(k)
         call locate(k)
@@ -685,8 +762,10 @@ contains
         e = new_node(N_ENTITY, at_line, at_col)
         nodes(e)%name = tname
         shape = new_node(N_SHAPE, at_line, at_col)
-        r = new_node(N_RANGE, at_line, at_col)
-        call add_kid(shape, r)
+        do i = 1, rank_of(k)
+            r = new_node(N_RANGE, at_line, at_col)
+            call add_kid(shape, r)
+        end do
         keep = static_decl
         static_decl = .false.
         call declare_array(e, tname, ty, shape, .false., .true.)
@@ -897,7 +976,20 @@ contains
             if (is_dummy_or_result(nodes(e)%name)) cycle
             if (iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) == 0) &
                 call error('CLASS(*) "'//nodes(e)%name//'" must be a dummy argument, ALLOCATABLE or a POINTER')
-            if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) call error('arrays of CLASS(*) are not supported yet')
+            if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) then
+                ! An ALLOCATABLE array: storage that takes its type (bank and
+                ! kind, or handles to objects of a derived type) when allocated.
+                if (iand(attrs, DECL_ALLOCATABLE) == 0) call error('POINTER arrays of CLASS(*) are not supported yet')
+                if (find_in_scope(cur_scope, nodes(e)%name) > 0) &
+                    call error('"'//nodes(e)%name//'" is already declared')
+                call declare_array(e, nodes(e)%name, TY_I8, merge(nodes(e)%b, nodes(s)%b, nodes(e)%b /= 0), &
+                                   .false., .true.)
+                id = lookup(nodes(e)%name)
+                syms(id)%is_any = .true.
+                prog%arrays(syms(id)%arr)%any_type = .true.
+                call set_access(nodes(e)%name, attrs)
+                cycle
+            end if
             if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
             slot = new_slot(BANK_INT, nodes(e)%name, .true., ival=0_i8)
             if (cur_proc > 0 .and. iand(attrs, DECL_SAVE) == 0) &

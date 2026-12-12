@@ -741,6 +741,16 @@ each intrinsic type (`any_element`), through a typed view of the array, and
 copied back after the call. STORAGE_SIZE of CLASS(*) entities is found the
 same way, at run time.
 
+An array of a derived type passed to a CLASS(*) array dummy becomes an
+array of handles to copies of its elements (as for a CLASS array dummy),
+marked with the type (`S_ARR_SET_DT`), so its dynamic type is
+`ANY_ARR_DT + dt`; TYPE IS (dt) makes the associate name a CLASS array of
+those handles. An ALLOCATABLE CLASS(*) array is such storage too: ALLOCATE
+sets its type first (`S_ARR_SET_TYPE`, or handles to new objects for a
+derived type) and then allocates it, and an assignment gives it the type,
+bounds and values of the value (`S_ARR_ASSIGN_ANY`, copying the objects of
+handles). Views of these arrays keep their lower bounds (`keep_bounds`).
+
 A CLASS array is an array of handles, one object per element (all of one
 dynamic type, as Fortran requires), with an alias `s$h` for the handles
 themselves: `s(i)` is the object of handle `s(i)`, while the whole array

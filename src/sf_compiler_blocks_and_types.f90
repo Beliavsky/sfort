@@ -670,6 +670,16 @@ contains
             call assign_struct(tr, nodes(s)%b)
             return
         end if
+        if (nodes(t)%kind == N_NAME .and. any_array_sym(t) > 0) then
+            call assign_any_array(t, nodes(s)%b)
+            return
+        end if
+        if (nodes(t)%kind == N_SUBSTR) then
+            if (rank_of(nodes(t)%a) > 0) then
+                call store_section_substring(t, nodes(s)%b)
+                return
+            end if
+        end if
         if (nodes(t)%kind == N_SUBSTR .or. nodes(t)%kind == N_CALL) then
             if (nodes(t)%kind == N_SUBSTR .or. is_char_scalar(t)) then
                 v = gen_expr(nodes(s)%b)
@@ -1409,7 +1419,7 @@ contains
                 do j = 1, nkids(d)
                     e = kid(d, j)
                     call locate(e)
-                    if (nodes(e)%b /= 0 .or. nodes(d)%b /= 0) call error('arrays of CLASS(*) are not supported yet')
+                    if (nodes(e)%b /= 0 .or. nodes(d)%b /= 0) call error('array components of CLASS(*) are not supported yet')
                     lo = 1
                     ext = 0
                     call add_component(dt, nodes(e)%name, TY_I8, 0, 0, lo, ext, -1, &
@@ -1753,8 +1763,11 @@ contains
         integer :: dt
         call locate(k)
         if (any_array_dummy(pid, i)) then
+            ! (An array of a derived type was made an array of handles to
+            ! copies by expand_actuals.)
             if (is_struct(k, dt) .or. class_array_dt(k) /= 0) &
-                call error('arrays of derived type cannot be passed to a CLASS(*) array yet')
+                call error('this array of derived type cannot be passed to a CLASS(*) array yet; give a whole '// &
+                           'array of rank 1, not of CLASS')
         else if (any_array_sym(k) > 0) then
             call error('a CLASS(*) array or its element can only be passed to a CLASS(*) dummy; use SELECT TYPE')
         end if
@@ -1785,8 +1798,8 @@ contains
         integer, value :: e, id, hid, row
         logical, intent(in) :: back
         logical, intent(in), optional :: out
-        integer :: ty, j, arr, vid, el, w, pc, jskip, nend
-        integer :: ends(TY_LAST_INTRINSIC)
+        integer :: ty, j, arr, vid, el, w, pc, jskip, nend, dt
+        integer, allocatable :: ends(:)
         type(val_t) :: code, cv, c, tv
         call locate(e)
         if (nodes(e)%kind /= N_CALL) call error('a whole CLASS(*) array cannot be given where a CLASS(*) scalar '// &
@@ -1796,6 +1809,38 @@ contains
         code = any_array_type(id)
         c = temp(TY_L)
         nend = 0
+        allocate (ends(TY_LAST_INTRINSIC + ndtypes))
+        ! Handles to objects of a derived type (rank 1): the object copied.
+        do dt = 1, ndtypes
+            if (any(wrapper == dt) .or. dtypes(dt)%heap == 0 .or. syms(id)%rank /= 1) cycle
+            cv = constant_int(int(ANY_ARR_DT + dt, i8), TY_I8)
+            pc = emit(OP_IEQ, c%slot, code%slot, cv%slot, 0, 0, at_line, at_col)
+            jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            arr = new_array('', syms(id)%rank)
+            call set_array_type(arr, TY_I8)
+            vid = add_symbol('$av'//int_str(int(arr, i8)), TY_I8, 0, .false.)
+            syms(vid)%rank = syms(id)%rank
+            syms(vid)%arr = arr
+            prog%arrays(arr)%keep_bounds = .true.
+            pc = emit(OP_BIND, arr, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            el = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+            nodes(el)%name = syms(vid)%name
+            do j = 1, nkids(e)
+                call add_kid(el, kid(e, j))
+            end do
+            if (back) then
+                call emit_assignment(heap_element(dt, el), heap_element(dt, name_node_of(row)))
+            else
+                call new_object(row, dt)
+                call emit_assignment(heap_element(dt, name_node_of(row)), heap_element(dt, el))
+                tv = constant_int(int(dt, i8), TY_I8)
+                call any_combine(hid, tv, row)
+            end if
+            call locate(e)
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jskip, prog%nc + 1)
+        end do
         do ty = TY_I4, TY_LAST_INTRINSIC
             if (ty == TY_DT) cycle
             cv = constant_int(int(any_type_code(ty), i8), TY_I8)
@@ -1806,6 +1851,7 @@ contains
             vid = add_symbol('$av'//int_str(int(arr, i8)), ty, 0, .false.)
             syms(vid)%rank = syms(id)%rank
             syms(vid)%arr = arr
+            prog%arrays(arr)%keep_bounds = .true.
             pc = emit(OP_BIND, arr, syms(id)%arr, 0, 0, 0, at_line, at_col)
             el = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
             nodes(el)%name = syms(vid)%name
@@ -2197,5 +2243,138 @@ contains
         end if
         r = heap_element(dt, h, poly)
     end function dt_deref
+
+    !> x = rhs for an ALLOCATABLE CLASS(*) array x (its element or section is
+    !> assigned in SELECT TYPE): x takes the type, bounds and values of rhs,
+    !> an array of intrinsic type or another CLASS(*) array (whose objects of
+    !> a derived type are copied), or a whole array variable of derived type.
+    recursive subroutine assign_any_array(t, rhs)
+        integer, value :: t, rhs
+        integer :: id, rid, pc, dt, al, kw, iv, top, jexit, vid, arr
+        type(val_t) :: av, code, base, c, sh, h, m, x
+        id = any_array_sym(t)
+        call locate(t)
+        if (.not. syms(id)%is_alloc) call error('only an ALLOCATABLE CLASS(*) array can be assigned as a whole; '// &
+                                                'use SELECT TYPE')
+        call check_not_intent_in(id)
+        if (rank_of(rhs) /= syms(id)%rank) call error('cannot assign a value of rank '// &
+                                                      int_str(int(rank_of(rhs), i8))//' to "'//syms(id)%name// &
+                                                      '", which has rank '//int_str(int(syms(id)%rank, i8)))
+        if (is_struct(rhs, dt)) then
+            ! As DEALLOCATE (if allocated) and ALLOCATE (x, SOURCE=rhs).
+            if (nodes(rhs)%kind /= N_NAME) call error('a CLASS(*) array can be given only a whole array variable of '// &
+                                                      dt_name(dt)//' (for now)')
+            pc = emit(OP_AFREE, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            al = new_node(N_ALLOCATE, nodes(t)%line, nodes(t)%col)
+            call add_kid(al, t)
+            kw = new_node(N_KWARG, nodes(rhs)%line, nodes(rhs)%col)
+            nodes(kw)%name = 'source'
+            nodes(kw)%a = rhs
+            call add_kid(al, kw)
+            call gen_allocate(al)
+            return
+        end if
+        rid = any_array_sym(rhs)
+        if (rid > 0) then
+            if (nodes(rhs)%kind /= N_NAME) call error('a part of a CLASS(*) array cannot be assigned here yet')
+            if (rid == id) return
+            av = val_t(syms(rid)%arr, TY_I8)
+        else
+            av = gen_array(rhs, TY_NONE)
+            if (av%ty == TY_DT .or. av%ty == TY_NONE) call error('this value cannot be assigned to a CLASS(*) array')
+        end if
+        call locate(t)
+        pc = emit(OP_CALL_INTRINSIC, 0, syms(id)%arr, av%slot, S_ARR_ASSIGN_ANY, 0, at_line, at_col)
+        if (rid == 0) return
+        ! Handles to objects of a derived type: each object copied.
+        code = any_array_type(id)
+        base = constant_int(int(ANY_ARR_DT, i8), TY_I8)
+        c = temp(TY_L)
+        pc = emit(OP_IGT, c%slot, code%slot, base%slot, 0, 0, at_line, at_col)
+        jexit = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        x = temp(TY_I8)
+        pc = emit(OP_ISUB, x%slot, code%slot, base%slot, 0, 8, at_line, at_col)
+        sh = constant_int(ANY_SHIFT, TY_I8)
+        arr = new_array('', syms(id)%rank)
+        call set_array_type(arr, TY_I8)
+        prog%arrays(arr)%keep_bounds = .true.
+        vid = add_symbol('$av'//int_str(int(arr, i8)), TY_I8, 0, .false.)
+        syms(vid)%rank = syms(id)%rank
+        syms(vid)%arr = arr
+        pc = emit(OP_BIND, arr, syms(id)%arr, 0, 0, 0, at_line, at_col)
+        al = jexit
+        call loop_begin(syms(vid)%name, iv, top, jexit)
+        h = gen_expr(element_of(syms(vid)%name, iv))
+        call locate(t)
+        m = temp(TY_I8)
+        pc = emit(OP_IMUL, m%slot, x%slot, sh%slot, 0, 8, at_line, at_col)
+        pc = emit(OP_IADD, m%slot, m%slot, h%slot, 0, 8, at_line, at_col)
+        pc = emit(OP_ANY_CLONE, m%slot, m%slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_IMOD, m%slot, m%slot, sh%slot, 0, 8, at_line, at_col)
+        call store_slot(element_of(syms(vid)%name, iv), m)
+        call loop_end(iv, top, jexit)
+        call patch_target(al, prog%nc + 1)
+    contains
+        subroutine store_slot(e, v)
+            integer, value :: e
+            type(val_t), intent(in) :: v
+            integer :: hv
+            hv = hidden_handle()
+            pc = emit(OP_MOVI, syms(hv)%slot, v%slot, 0, 0, 0, at_line, at_col)
+            call emit_assignment(e, name_node_of(hv))
+        end subroutine store_slot
+    end subroutine assign_any_array
+
+    !> a(sec)(i:j) = rhs: the substring of each element of the section set
+    !> from the scalar rhs or the matching element of the array rhs (all of
+    !> rhs is evaluated first, then the section is read, changed and stored).
+    recursive subroutine store_section_substring(t, rhs)
+        integer, value :: t, rhs
+        integer :: base, id, pc, lo, hi, rr, tmp
+        type(val_t) :: r, e, rv, sec
+        type(loop_t) :: lp
+        type(subs_t) :: ss
+        base = nodes(t)%a
+        call locate(t)
+        if (nodes(base)%kind /= N_CALL) call error('substrings of this array section are not supported yet')
+        id = lookup(nodes(base)%name)
+        if (id == 0) call error('"'//nodes(base)%name//'" is not declared')
+        if (syms(id)%ty /= TY_STR .or. syms(id)%proc > 0 .or. syms(id)%rank == 0) &
+            call error('"'//nodes(base)%name//'" is not a CHARACTER array')
+        if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
+        call check_not_intent_in(id)
+        rr = rank_of(rhs)
+        if (rr > 0) then
+            if (rr /= rank_of(base)) call error('cannot assign an array of rank '//int_str(int(rr, i8))// &
+                                                ' to a section of rank '//int_str(int(rank_of(base), i8)))
+            r = gen_array(rhs, TY_NONE)
+        else
+            r = gen_expr(rhs)
+        end if
+        call locate(t)
+        if (r%ty /= TY_STR) call error('cannot assign a '//type_name(r%ty)//' value to a CHARACTER variable')
+        sec = gen_array(base, TY_NONE)
+        call locate(t)
+        tmp = new_temp_array(rank_of(base), TY_STR)
+        pc = emit(OP_ACOPY, tmp, sec%slot, 0, 0, 0, at_line, at_col)
+        nloops = nloops + 1
+        call loop_open(tmp, nloops, lp)
+        e = temp(TY_STR)
+        pc = emit(OP_ALOADX, e%slot, tmp, cur_idx, 0, 0, at_line, at_col)
+        if (rr > 0) then
+            rv = temp(TY_STR)
+            pc = emit(OP_ALOADX, rv%slot, r%slot, cur_idx, 0, 0, at_line, at_col)
+        else
+            rv = r
+        end if
+        call substring_range_node(nodes(t)%b, lo, hi)
+        call locate(t)
+        pc = emit(OP_CSETSUB, e%slot, rv%slot, lo, hi, 0, at_line, at_col)
+        pc = emit(OP_ASTORE, 0, tmp, cur_idx, e%slot, 0, at_line, at_col)
+        call loop_close(lp)
+        ss = eval_subscripts(base, id)
+        call emit_section(syms(id)%arr, ss)
+        pc = emit(OP_SEC_SET, 0, tmp, 0, 0, 0, at_line, at_col)
+    end subroutine store_section_substring
 
 end submodule sf_compiler_blocks_and_types

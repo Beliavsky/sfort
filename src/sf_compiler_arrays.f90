@@ -448,6 +448,10 @@ contains
         select case (nodes(n)%kind)
         case (N_UNARY)
             call prepare(nodes(n)%a, lid)
+        case (N_SUBSTR)
+            ! a(:)(i:j): the substring of each element (its bounds are
+            ! evaluated for each).
+            call prepare(nodes(n)%a, lid)
         case (N_BINARY)
             call prepare(nodes(n)%a, lid)
             call prepare(nodes(n)%b, lid)
@@ -1229,6 +1233,13 @@ contains
                     end if
                 end if
             end if
+            if (nodes(s)%kind == N_ALLOCATE .and. any_array_sym(k) > 0 .and. nodes(s)%ival /= -9) then
+                ! An ALLOCATABLE CLASS(*) array: its type first (then its
+                ! storage, by an ALLOCATE marked ival = -9).
+                call alloc_any_array(k, any_array_sym(k))
+                call stat_zero()
+                cycle
+            end if
             if (is_any_node(k)) then
                 if (nodes(s)%kind == N_ALLOCATE) then
                     if (source == 0 .and. nodes(s)%name == '') &
@@ -1663,6 +1674,126 @@ contains
 
         !> Item k (an array's name) with the bounds of m: name(lbound(m, 1):
         !> ubound(m, 1), ...).
+        !> ALLOCATE of CLASS(*) array k (symbol aid): its dynamic type from the
+        !> type-spec, SOURCE= or MOLD=, then its storage (with the bounds given,
+        !> or those of the source), then its values: the source's, or for a
+        !> derived type new objects (copies of the source's elements).
+        recursive subroutine alloc_any_array(k, aid)
+            integer, value :: k, aid
+            integer :: from, ty, dt, a2, obj, vid, varr, ipc, iv, top, jexit, row, el, src_el
+            type(val_t) :: lv
+            if (.not. syms(aid)%is_alloc) call error('"'//syms(aid)%name//'" is not ALLOCATABLE')
+            call check_not_intent_in(aid)
+            from = source
+            if (from == 0) from = mold
+            dt = 0
+            ty = TY_NONE
+            if (spec_ty /= TY_NONE) then
+                ty = spec_ty
+            else if (nodes(s)%name /= '') then
+                dt = find_type(nodes(s)%name)
+                if (dt == 0) call error('unknown type "'//nodes(s)%name//'"')
+            else if (from /= 0) then
+                if (is_struct(from, dt)) then
+                    continue
+                else
+                    ty = value_type(from)
+                end if
+            else
+                call error('ALLOCATE of the CLASS(*) array "'//syms(aid)%name//'" needs a type, SOURCE= or MOLD=')
+            end if
+            call locate(k)
+            obj = k
+            if (nodes(k)%kind == N_NAME) then
+                ! Bounds from SOURCE= or MOLD=.
+                if (from == 0) call error('ALLOCATE of the array "'//syms(aid)%name//'" needs its bounds')
+                if (rank_of(from) /= syms(aid)%rank) &
+                    call error('SOURCE= or MOLD= for the array "'//syms(aid)%name//'" must have its rank, '// &
+                               'when no bounds are given')
+                obj = bounds_from(k, from, syms(aid)%rank)
+            end if
+            a2 = new_node(N_ALLOCATE, nodes(s)%line, nodes(s)%col)
+            nodes(a2)%ival = -9
+            call add_kid(a2, obj)
+            if (dt /= 0) then
+                ! Handles to new objects of dt.
+                if (any(wrapper == dt)) call error('internal error: a wrapper type in ALLOCATE')
+                if (dtypes(dt)%heap == 0) call error(dt_name(dt)//' cannot be held by CLASS(*) arrays yet, '// &
+                                                     'since it has ALLOCATABLE or POINTER components')
+                if (syms(aid)%rank /= 1) call error('CLASS(*) arrays of rank above 1 cannot hold '//dt_name(dt)//' yet')
+                if (from /= 0) then
+                    if (rank_of(from) > 0 .and. nodes(from)%kind /= N_NAME) &
+                        call error('SOURCE= or MOLD= of derived type for a CLASS(*) array must be a variable (for now)')
+                end if
+                ipc = emit(OP_CALL_INTRINSIC, 0, syms(aid)%arr, 0, S_ARR_SET_TYPE, any_type_code(TY_I8), &
+                           at_line, at_col)
+                ipc = emit(OP_CALL_INTRINSIC, 0, syms(aid)%arr, 0, S_ARR_SET_DT, dt, at_line, at_col)
+                call gen_allocate(a2)
+                call locate(k)
+                vid = view_of(aid, TY_I8)
+                call loop_begin(syms(vid)%name, iv, top, jexit)
+                row = hidden_handle()
+                call new_object(row, dt)
+                if (source /= 0) then
+                    if (rank_of(source) > 0) then
+                        src_el = element_of(nodes(source)%name, iv)
+                    else
+                        src_el = source
+                    end if
+                else
+                    ! (Its default values: t().)
+                    src_el = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+                    nodes(src_el)%name = dtypes(dt)%name
+                end if
+                call emit_assignment(heap_element(dt, name_node_of(row)), src_el)
+                el = element_of(syms(vid)%name, iv)
+                call emit_assignment(el, name_node_of(row))
+                call loop_end(iv, top, jexit)
+                return
+            end if
+            if (ty == TY_DT .or. ty == TY_NONE) call error('this SOURCE= or MOLD= cannot be held by a CLASS(*) array')
+            ipc = emit(OP_CALL_INTRINSIC, 0, syms(aid)%arr, 0, S_ARR_SET_TYPE, any_type_code(ty), at_line, at_col)
+            if (ty == TY_STR) then
+                ! The length of the elements.
+                if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
+                    lv = gen_expr(nodes(s)%b)
+                else if (from /= 0) then
+                    el = new_node(N_CALL, nodes(from)%line, nodes(from)%col)
+                    nodes(el)%name = 'len'
+                    call add_kid(el, from)
+                    lv = gen_expr(el)
+                else
+                    call error('ALLOCATE of a CLASS(*) array of CHARACTER needs its length, as in character(len=n)')
+                end if
+                call locate(k)
+                ipc = emit(OP_ACLEN, syms(aid)%arr, lv%slot, 0, 0, 0, at_line, at_col)
+            end if
+            call gen_allocate(a2)
+            call locate(k)
+            if (source /= 0) then
+                vid = view_of(aid, ty)
+                call emit_assignment(name_node_of(vid), source)
+            else
+                ipc = emit(OP_AUNDEF, 0, syms(aid)%arr, 0, 0, 0, at_line, at_col)
+            end if
+            varr = 0
+        end subroutine alloc_any_array
+
+        !> A view of type ty of CLASS(*) array symbol aid (allocated), bound to
+        !> its storage, under a hidden name.
+        integer function view_of(aid, ty) result(vid)
+            integer, value :: aid, ty
+            integer :: arr, ipc
+            arr = new_array('', syms(aid)%rank)
+            call set_array_type(arr, ty)
+            if (ty == TY_STR) prog%arrays(arr)%clen = -1
+            vid = add_symbol('$av'//int_str(int(arr, i8)), ty, 0, .false.)
+            syms(vid)%rank = syms(aid)%rank
+            syms(vid)%arr = arr
+            prog%arrays(arr)%keep_bounds = .true.
+            ipc = emit(OP_BIND, arr, syms(aid)%arr, 0, 0, 0, at_line, at_col)
+        end function view_of
+
         integer function bounds_from(k, m, r) result(c)
             integer, value :: k, m, r
             integer :: j, rg

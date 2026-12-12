@@ -2068,8 +2068,8 @@ contains
                     ddt(j) = sdt
                     procs(pid)%oclass(j) = iand(attrs, DECL_CLASS) /= 0
                     procs(pid)%dany(j) = any_decl
-                    if (any_decl .and. shape /= 0 .and. iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) /= 0) &
-                        call error('ALLOCATABLE and POINTER arrays of CLASS(*) are not supported yet')
+                    if (any_decl .and. shape /= 0 .and. iand(attrs, DECL_POINTER) /= 0) &
+                        call error('POINTER arrays of CLASS(*) are not supported yet')
                     ! A CLASS dummy of a type that cannot be in a heap is passed
                     ! like TYPE(t), without polymorphism.
                     use_handle = iand(attrs, DECL_POINTER) /= 0
@@ -3097,7 +3097,7 @@ contains
     module recursive subroutine expand_actuals(n, pid, actual)
         integer, value :: n, pid
         integer, intent(out) :: actual(:)
-        integer :: no, j, m, k, dt, e
+        integer :: no, j, m, k, dt, e, pc
         integer, allocatable :: oact(:)
         character(len=63), allocatable :: on(:)
         type(sref_t) :: sr
@@ -3130,6 +3130,24 @@ contains
                     if (.not. is_any_node(oact(j))) actual(e) = any_copy(oact(j), procs(pid)%dintent(e) /= INTENT_IN, &
                                                                          procs(pid)%dintent(e) == INTENT_OUT)
                     cycle
+                end if
+                if (procs(pid)%dany(e) .and. procs(pid)%drank(e) > 0 .and. oact(j) /= 0) then
+                    if (nodes(oact(j))%kind == N_NAME .and. rank_of(oact(j)) == 1 .and. &
+                        class_array_dt(oact(j)) == 0) then
+                        if (is_struct(oact(j), dt)) then
+                            ! An array of a derived type to a CLASS(*) array: an
+                            ! array of handles to copies of its elements, which
+                            ! say their type.
+                            call locate(oact(j))
+                            if (dtypes(dt)%heap == 0) call error(dt_name(dt)//' cannot be passed to a CLASS(*) '// &
+                                                                 'array yet, since it has ALLOCATABLE or POINTER '// &
+                                                                 'components')
+                            actual(e) = array_heap_copy(oact(j), dt, procs(pid)%dintent(e) /= INTENT_IN)
+                            k = lookup(nodes(actual(e))%name)
+                            pc = emit(OP_CALL_INTRINSIC, 0, syms(k)%arr, 0, S_ARR_SET_DT, dt, at_line, at_col)
+                            cycle
+                        end if
+                    end if
                 end if
                 if (procs(pid)%dptr_dt(e) > 0 .and. oact(j) /= 0 .and. procs(pid)%drank(e) > 0) then
                     ! A CLASS array dummy: an array of handles.

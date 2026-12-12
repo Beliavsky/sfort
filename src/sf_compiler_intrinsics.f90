@@ -2514,27 +2514,29 @@ contains
             ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
             call patch_target(jskip, prog%nc + 1)
         end do
-        if (.not. arr) then
-            ! A derived type held by CLASS(*).
-            do dt = 1, ndtypes
-                if (any(wrapper == dt) .or. dtypes(dt)%heap == 0) cycle
+        ! A derived type held by CLASS(*) (for an array, by handles).
+        do dt = 1, ndtypes
+            if (any(wrapper == dt) .or. dtypes(dt)%heap == 0) cycle
+            if (arr) then
+                cv = constant_int(int(ANY_ARR_DT + dt, i8), TY_I8)
+            else
                 cv = constant_int(int(dt, i8), TY_I8)
-                pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
-                jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
-                if (layout_known(dt)) then
-                    call type_layout(dt, bytes, align)
-                    sz = constant_int(8*bytes, rt)
-                    pc = emit(mov_op(rt), v%slot, sz%slot, 0, 0, 0, at_line, at_col)
-                else
-                    pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='STORAGE_SIZE of '// &
-                              dt_name(dt)//' is not supported yet, since it has ALLOCATABLE or POINTER '// &
-                              'components'), 0, 0, 0, at_line, at_col)
-                end if
-                nend = nend + 1
-                ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
-                call patch_target(jskip, prog%nc + 1)
-            end do
-        end if
+            end if
+            pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
+            jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            if (layout_known(dt)) then
+                call type_layout(dt, bytes, align)
+                sz = constant_int(8*bytes, rt)
+                pc = emit(mov_op(rt), v%slot, sz%slot, 0, 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='STORAGE_SIZE of '// &
+                          dt_name(dt)//' is not supported yet, since it has ALLOCATABLE or POINTER '// &
+                          'components'), 0, 0, 0, at_line, at_col)
+            end if
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jskip, prog%nc + 1)
+        end do
         do j = 1, nend
             call patch_target(ends(j), prog%nc + 1)
         end do

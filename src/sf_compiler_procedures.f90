@@ -904,6 +904,11 @@ contains
                 procs(pid)%dintent(1:procs(pid)%nd) == 0)) then
             ! The function changes an argument: its arguments are passed as a
             ! subroutine's are, copied back after the call.
+            if (procs(pid)%elemental .and. cur_loop /= 0 .and. user_call_rank(n, pid) > 0) then
+                ! (An element of an elemental call with arrays.)
+                v = elemental_changing_call(n, pid)
+                return
+            end if
             call gen_sub_call(n, pid)
         else
             nd = procs(pid)%nd
@@ -1512,5 +1517,87 @@ contains
             end if
         end do
     end function reaches
+
+    !> The element (in the element loop) of a call of elemental function pid
+    !> that may change its arguments, at node n: each array argument's element
+    !> is passed in a hidden scalar, and stored back into the array when the
+    !> dummy is not INTENT(IN) (which needs the array itself as the argument).
+    recursive function elemental_changing_call(n, pid) result(v)
+        integer, value :: n, pid
+        type(val_t) :: v
+        integer :: n2, i, k, kw, j, id, hid, pc, ty, e
+        integer, allocatable :: hids(:), arrs(:)
+        type(val_t) :: ev
+        allocate (hids(nkids(n)), arrs(nkids(n)))
+        hids = 0
+        arrs = 0
+        n2 = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(n2)%name = nodes(n)%name
+        do i = 1, nkids(n)
+            k = kid(n, i)
+            kw = 0
+            if (nodes(k)%kind == N_KWARG) then
+                kw = k
+                k = nodes(k)%a
+            end if
+            if (rank_of(k) > 0) then
+                ! Its dummy (as declared).
+                j = i
+                if (kw /= 0) then
+                    do j = 1, procs(pid)%ono
+                        if (procs(pid)%oname(j)%s == nodes(kw)%name) exit
+                    end do
+                end if
+                ! (Its element's type: value_type would compile k again, out of
+                ! this loop.)
+                id = 0
+                if (j <= procs(pid)%ono) then
+                    if (procs(pid)%ointent(j) /= INTENT_IN .and. nodes(k)%kind == N_NAME) id = lookup(nodes(k)%name)
+                end if
+                if (id > 0) then
+                    ty = syms(id)%ty
+                else
+                    ev = gen_expr(k)
+                    ty = ev%ty
+                end if
+                nhidden = nhidden + 1
+                hid = add_symbol('$k'//int_str(int(nhidden, i8)), ty, new_slot(bank_of(ty), '', .false.), .false.)
+                call locate(k)
+                if (j <= procs(pid)%ono) then
+                    if (procs(pid)%ointent(j) /= INTENT_IN) then
+                        id = 0
+                        if (nodes(k)%kind == N_NAME) id = lookup(nodes(k)%name)
+                        if (id == 0) call error_at(k, 'an array argument of an ELEMENTAL function that may change '// &
+                                                   'it must be a whole array variable (for now)')
+                        call check_not_intent_in(id)
+                        ! (Defined or not: it may be INTENT(OUT).)
+                        pc = emit(OP_ALOADX, syms(hid)%slot, syms(id)%arr, cur_idx, 0, 0, at_line, at_col)
+                        arrs(i) = id
+                    end if
+                end if
+                if (arrs(i) == 0) then
+                    call locate(k)
+                    pc = emit(mov_op(ty), syms(hid)%slot, ev%slot, 0, 0, 0, at_line, at_col)
+                end if
+                hids(i) = hid
+                e = name_node_of(hid)
+                if (kw /= 0) then
+                    j = new_node(N_KWARG, nodes(kw)%line, nodes(kw)%col)
+                    nodes(j)%name = nodes(kw)%name
+                    nodes(j)%a = e
+                    e = j
+                end if
+                call add_kid(n2, e)
+            else
+                call add_kid(n2, kid(n, i))
+            end if
+        end do
+        v = gen_user_call(n2, pid)
+        call locate(n)
+        do i = 1, nkids(n)
+            if (arrs(i) == 0) cycle
+            pc = emit(OP_ASTORE, 0, syms(arrs(i))%arr, cur_idx, syms(hids(i))%slot, 0, at_line, at_col)
+        end do
+    end function elemental_changing_call
 
 end submodule sf_compiler_procedures

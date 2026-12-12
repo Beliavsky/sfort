@@ -235,7 +235,12 @@ module sf_bytecode
                                   S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30, &
                                   S_NORM2 = 31, S_CONTIG_ARR = 32, S_CONTIG_SEC = 33, S_DENSE = 34, &
                                   S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37, S_EXEC_WAIT = 38, &
-                                  S_ARR_TYPE = 39
+                                  S_ARR_TYPE = 39, S_ARR_SET_DT = 64, S_ARR_SET_TYPE = 65, &
+                                  S_ARR_TYPE_LIKE = 66, S_ARR_ASSIGN_ANY = 67
+    !> The dynamic type of a CLASS(*) array of handles to objects of derived
+    !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
+    !> types, bank*16 + kind, are smaller).
+    integer, parameter, public :: ANY_ARR_DT = 4096
     !> `IEEE_ARITHMETIC`: a (and b) are REAL arguments of kind k. Classes are
     !> ordinals: 1 signaling NaN, 2 quiet NaN, 3 -Inf, 4 negative normal,
     !> 5 negative subnormal, 6 -0, 7 +0, 8 positive subnormal, 9 positive
@@ -277,6 +282,9 @@ module sf_bytecode
         !> A CLASS(*) array dummy: bound, it takes the bank, kind and length of
         !> its actual argument, which are its dynamic type.
         logical :: any_type = .false.
+        !> A view of another array (a CLASS(*) array as one of its type): bound,
+        !> it keeps that array's lower bounds.
+        logical :: keep_bounds = .false.
         !> CHARACTER arrays: the length of each element, or -1 when elements
         !> keep their own length (temporaries, deferred length).
         integer :: clen = -1
