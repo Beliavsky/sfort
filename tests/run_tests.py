@@ -32,6 +32,8 @@ tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
 
 docs/feature-status.md  Every test it names must exist (tools/feature_status.py
                       --check), unless -k is given.
+tools/stale_refs.py   No assignment to an element of a growing table whose
+                      value may grow the table (--check), unless -k is given.
 
 Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-v]
 """
@@ -446,8 +448,16 @@ def main():
             failed += 1
             print("FAIL docs/feature-status.md")
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
+        # No assignment to an element of a table whose value may grow the
+        # table (the value would be stored into the freed array).
+        rc, out, _ = run([sys.executable, os.path.join(ROOT, "tools", "stale_refs.py"), "--check"], ROOT)
+        total += 1
+        if rc != 0:
+            failed += 1
+            print("FAIL tools/stale_refs.py")
+            print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
-        total - failed, failed, n1, n2, n3, n4, "" if args.k else ", the feature checklist"))
+        total - failed, failed, n1, n2, n3, n4, "" if args.k else ", the feature checklist and tools/stale_refs.py"))
     end = time.time()
     elapsed = end - start
     t0, t1 = time.localtime(start), time.localtime(end)

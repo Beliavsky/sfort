@@ -581,7 +581,9 @@ contains
             a = actual(j)
             r = rank_of(a)
             if (r /= procs(pid)%orank(j) .and. .not. (procs(pid)%elemental .and. procs(pid)%orank(j) == 0)) return
-            if (procs(pid)%dptr_dt(e) > 0) then
+            ! (A dummy passed as a handle: CLASS, or a pointer to derived type.
+            ! A structure dummy's first leaf may be such a pointer component.)
+            if (procs(pid)%odt(j) == 0 .and. procs(pid)%dptr_dt(e) > 0) then
                 dt = class_array_dt(a)
                 if (dt == 0) then
                     if (.not. is_struct(a, dt)) return

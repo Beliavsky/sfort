@@ -1183,7 +1183,7 @@ contains
         if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a /= 0) then
             comp = nodes(n)%a
             call canon_tree(nodes(comp)%a)
-            nodes(comp)%a = struct_parent(nodes(comp)%a)
+            call set_a(comp, struct_parent(nodes(comp)%a))
             if (ppc_call(n, comp)) then
                 call canon_tree(n)
                 return
@@ -1195,7 +1195,7 @@ contains
             ! The parent first (a pointer becomes its object), so that a
             ! binding can be told from a component.
             call canon_tree(nodes(n)%a)
-            nodes(n)%a = struct_parent(nodes(n)%a)
+            call set_a(n, struct_parent(nodes(n)%a))
             if (nkids(n) > 0 .or. nodes(n)%ival == -6) then
                 comp = new_node(N_COMPONENT, nodes(n)%line, nodes(n)%col)
                 nodes(comp) = nodes(n)
@@ -1215,7 +1215,7 @@ contains
             if (nodes(n)%c /= 0) return
             call canon_tree(nodes(n)%a)
             ! The object of a pointer: p%x is the x of the object p points to.
-            nodes(n)%a = struct_parent(nodes(n)%a)
+            call set_a(n, struct_parent(nodes(n)%a))
             ! Subscripts may themselves be components: a%x(a%n).
             do i = 1, nkids(n)
                 k = kid(n, i)
@@ -1439,7 +1439,7 @@ contains
             nodes(r)%b = kid(n, 1)
             one = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
             nodes(one)%name = nodes(n)%name
-            nodes(r)%a = deref(one)
+            call set_a(r, deref(one))
             return
         end if
         if (nodes(n)%kind /= N_NAME) return
@@ -1580,7 +1580,7 @@ contains
                 if (procs(syms(id)%proc)%elemental .and. rank_of(n) > 0) then
                     ! An elemental function of arrays: its results element by element.
                     nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
-                    nodes(nm)%name = elemental_results(n, syms(id)%proc)
+                    call set_name(nm, elemental_results(n, syms(id)%proc))
                     call resolve(nm, sr, found)
                     return
                 end if
@@ -1693,7 +1693,7 @@ contains
         kname = '$e'//int_str(int(nhidden, i8))
         a = add_symbol(kname, TY_I8, new_slot(BANK_INT, '', .false.), .false.)
         loop = new_node(N_DO, nodes(n)%line, nodes(n)%col)
-        nodes(loop)%a = name_ref(kname)
+        call set_a(loop, name_ref(kname))
         one = int_ref(1)
         nodes(loop)%b = one
         sz = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
@@ -1708,7 +1708,7 @@ contains
                 if (rank_of(nodes(arg)%a) > 0) then
                     el = new_node(N_KWARG, nodes(arg)%line, nodes(arg)%col)
                     nodes(el)%name = nodes(arg)%name
-                    nodes(el)%a = element_of(nodes(arg)%a)
+                    call set_a(el, element_of(nodes(arg)%a))
                     call add_kid(e, el)
                 else
                     call add_kid(e, arg)
@@ -1739,13 +1739,13 @@ contains
             if (nodes(x)%kind == N_ARRAY_CONS .and. is_struct(x, d)) then
                 ! [a, b] of structures: assigned to the hidden array, as
                 ! constructors are (element by element).
-                nodes(nm)%name = hidden_struct(d, 1)
+                call set_name(nm, hidden_struct(d, 1))
                 hs_node = new_node(N_NAME, nodes(x)%line, nodes(x)%col)
                 nodes(hs_node)%name = nodes(nm)%name
                 call emit_assignment(hs_node, x)
             else if (is_struct(x, d)) then
                 call struct_ref(x, sr)
-                nodes(nm)%name = hidden_struct(sr%dt, 1)
+                call set_name(nm, hidden_struct(sr%dt, 1))
                 call resolve(nm, hs, found)
                 do m = 1, dtypes(sr%dt)%nleaf
                     call assign_leaf(leaf_node(hs, m), leaf_node(sr, m), dtypes(sr%dt)%leaves(m))
@@ -1771,11 +1771,11 @@ contains
             plus = new_node(N_BINARY, nodes(x)%line, nodes(x)%col)
             nodes(plus)%op = OP_ADD
             nodes(plus)%a = lb
-            nodes(plus)%b = name_ref(kname)
+            call set_b(plus, name_ref(kname))
             minus = new_node(N_BINARY, nodes(x)%line, nodes(x)%col)
             nodes(minus)%op = OP_SUB
             nodes(minus)%a = plus
-            nodes(minus)%b = int_ref(1)
+            call set_b(minus, int_ref(1))
             r = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
             nodes(r)%name = nodes(x)%name
             call add_kid(r, minus)
@@ -2012,7 +2012,7 @@ contains
                 loop = new_node(N_DO, nodes(item)%line, nodes(item)%col)
                 nodes(loop)%name = ''
                 j = hidden_int()
-                nodes(loop)%a = name_of(j)
+                call set_a(loop, name_of(j))
                 k = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
                 nodes(k)%name = 'lbound'
                 call add_kid(k, name_node(nodes(item)%name))
@@ -2052,7 +2052,7 @@ contains
             call assign_struct_constructor(tmp, cons, dt)
             asg = new_node(N_ASSIGN, nodes(t)%line, nodes(t)%col)
             nodes(asg)%a = t
-            nodes(asg)%b = name_node(tname)
+            call set_b(asg, name_node(tname))
             saved = asg
             call gen_stmt(saved)
         end subroutine via_temporary
@@ -2164,8 +2164,8 @@ contains
 
         integer function step_assign() result(a)
             a = new_node(N_ASSIGN, nodes(t)%line, nodes(t)%col)
-            nodes(a)%a = name_of(idx)
-            nodes(a)%b = add_node(name_of(idx), int_node(1_i8))
+            call set_a(a, name_of(idx))
+            call set_b(a, add_node(name_of(idx), int_node(1_i8)))
         end function step_assign
     end subroutine assign_struct_constructor
 
@@ -2902,8 +2902,8 @@ contains
             v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
             nodes(v)%name = syms(idx(dm))%name
             nodes(imp)%a = v
-            nodes(imp)%b = bound_call('lbound', dm)
-            nodes(imp)%c = bound_call('ubound', dm)
+            call set_b(imp, bound_call('lbound', dm))
+            call set_c(imp, bound_call('ubound', dm))
             call add_kid(imp, inner)
             inner = imp
         end do
@@ -2959,9 +2959,9 @@ contains
             nodes(v)%name = syms(vars(d))%name
             nodes(imp)%a = v
             nodes(imp)%b = nodes(k)%a
-            if (nodes(imp)%b == 0) nodes(imp)%b = bound_of('lbound', d)
+            if (nodes(imp)%b == 0) call set_b(imp, bound_of('lbound', d))
             nodes(imp)%c = nodes(k)%b
-            if (nodes(imp)%c == 0) nodes(imp)%c = bound_of('ubound', d)
+            if (nodes(imp)%c == 0) call set_c(imp, bound_of('ubound', d))
             nodes(imp)%d = nodes(k)%c
             call add_kid(imp, inner)
             inner = imp
@@ -3005,7 +3005,7 @@ contains
                     logical :: found
                     integer :: nm
                     nm = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
-                    nodes(nm)%name = hidden_struct(sr%dt, struct_rank(sr))
+                    call set_name(nm, hidden_struct(sr%dt, struct_rank(sr)))
                     call resolve(nm, hs, found)
                     do m = 1, dtypes(sr%dt)%nleaf
                         call assign_leaf(leaf_node(hs, m), leaf_node(sr, m), dtypes(sr%dt)%leaves(m))

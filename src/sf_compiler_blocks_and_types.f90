@@ -329,15 +329,15 @@ contains
                 call freeze_range(k)
             else
                 if (rank_of(k) > 0) call error_at(k, 'vector subscripts in an ASSOCIATE selector are not supported yet')
-                nodes(n)%kids(i) = frozen(k)
+                call set_kid(n, i, frozen(k))
             end if
         end do
     contains
         recursive subroutine freeze_range(r)
             integer, value :: r
-            if (nodes(r)%a /= 0) nodes(r)%a = frozen(nodes(r)%a)
-            if (nodes(r)%b /= 0) nodes(r)%b = frozen(nodes(r)%b)
-            if (nodes(r)%c /= 0) nodes(r)%c = frozen(nodes(r)%c)
+            if (nodes(r)%a /= 0) call set_a(r, frozen(nodes(r)%a))
+            if (nodes(r)%b /= 0) call set_b(r, frozen(nodes(r)%b))
+            if (nodes(r)%c /= 0) call set_c(r, frozen(nodes(r)%c))
         end subroutine freeze_range
     end subroutine freeze_subscripts
 
@@ -622,7 +622,7 @@ contains
         t = nodes(s)%a
         call locate(t)
         ! x = z'ff' (F2023): x = INT(z'ff', KIND(x)), or REAL.
-        if (nodes(nodes(s)%b)%kind == N_BOZ) nodes(s)%b = boz_as(nodes(s)%b, value_type(t))
+        if (nodes(nodes(s)%b)%kind == N_BOZ) call set_b(s, boz_as(nodes(s)%b, value_type(t)))
         ! x%n = ..., n a type parameter (a constant, or a hidden component).
         if ((nodes(t)%kind == N_INT .or. nodes(t)%kind == N_NAME) .and. nodes(t)%op == -7) &
             call error('a type parameter cannot be assigned')

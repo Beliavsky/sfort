@@ -21,7 +21,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
-| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 13 (12.4%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
+| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 14 (13.3%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -249,12 +249,13 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 13 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 14 of those pass with sfort: rearrayfx (1 of
 1), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
-Euler-37 (1 of 1), and one or two programs each of Fortran-Linked-List,
+Euler-37 (1 of 1), ClassicalDataStructuresF95 (1 of 1, since sfort
+2026-12-12), and one or two programs each of Fortran-Linked-List,
 gFTL, list, MAC, fortranDF and collections.
 
-The other 92, by cause (the number of programs, and examples):
+The other 91, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV (24: every M_anything
@@ -294,8 +295,6 @@ The other 92, by cause (the number of programs, and examples):
   - M_flatten `alt4`: a scalar actual argument of an INTENT(OUT)
     assumed-rank dummy is not defined by `b = a` in its RANK (0) block,
     so it is reported as used before it is defined.
-  - ClassicalDataStructuresF95 `simple_linked_list`: sfort crashes
-    compiling the program (each of its files alone compiles).
 - Not errors in sfort:
   - murmur3f and fdict's `crt_hash_basis` compute hashes with INTEGER
     overflow, which sfort reports; `-fwrapv` gives gfortran's wrapping.

@@ -760,11 +760,14 @@ contains
                     if (is_const_scalar(nodes(spec)%b) .and. (nodes(spec)%a == 0 .or. is_const_scalar(nodes(spec)%a))) then
                         lo = 1
                         if (nodes(spec)%a /= 0) lo = const_int(nodes(spec)%a)
-                        syms(id)%const_size = int(max(const_int(nodes(spec)%b) - lo + 1, 0_i8))
+                        ! (const_int first: it may add symbols, moving syms.)
+                        hi = const_int(nodes(spec)%b)
+                        syms(id)%const_size = int(max(hi - lo + 1, 0_i8))
                     end if
                 end if
             else if (is_const_scalar(spec)) then
-                syms(id)%const_size = int(max(const_int(spec), 0_i8))
+                hi = const_int(spec)
+                syms(id)%const_size = int(max(hi, 0_i8))
             end if
         end if
     end subroutine declare_array

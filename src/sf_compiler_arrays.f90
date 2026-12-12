@@ -978,6 +978,7 @@ contains
         integer, value :: n
         type(val_t) :: av
         integer :: t, ty, pc
+        integer(i8) :: k8
         logical :: typed, run_len
         type(val_t) :: lv
         t = new_temp_array(1, TY_NONE)
@@ -1001,7 +1002,9 @@ contains
                 call locate(n)
                 if (.not. is_int(lv%ty)) call error('a CHARACTER length must be INTEGER')
             else if (nodes(n)%b /= 0) then
-                prog%arrays(t)%clen = int(max(const_int(nodes(n)%b), 0_i8))
+                ! (const_int first: it may make arrays, moving prog%arrays.)
+                k8 = const_int(nodes(n)%b)
+                prog%arrays(t)%clen = int(max(k8, 0_i8))
             end if
         else
             run_len = .false.
@@ -1198,7 +1201,7 @@ contains
                         if (nodes(k)%kind == N_NAME .and. syms(id)%rank > 0) then
                             if (rank_of(mold) /= syms(id)%rank) &
                                 call error('MOLD= must have the rank of the array allocated')
-                            nodes(s)%kids(i) = bounds_from(k, mold, syms(id)%rank)
+                            call set_kid(s, i, bounds_from(k, mold, syms(id)%rank))
                         end if
                         k = kid(s, i)
                     end if
@@ -1656,8 +1659,8 @@ contains
             nodes(c)%name = nodes(k)%name
             do j = 1, r
                 rg = new_node(N_RANGE, nodes(k)%line, nodes(k)%col)
-                nodes(rg)%a = inquiry_node('lbound', m, j)
-                nodes(rg)%b = inquiry_node('ubound', m, j)
+                call set_a(rg, inquiry_node('lbound', m, j))
+                call set_b(rg, inquiry_node('ubound', m, j))
                 call add_kid(c, rg)
             end do
         end function bounds_from

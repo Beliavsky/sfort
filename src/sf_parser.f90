@@ -231,7 +231,7 @@ contains
                         p = p + 1
                         nodes(spec)%ival = 1
                     else
-                        nodes(spec)%b = parse_expr()
+                        call set_b(spec, parse_expr())
                     end if
                 else
                     nodes(spec)%b = lo
@@ -256,7 +256,7 @@ contains
                 kw = new_node(N_KWARG, cur_line(), cur_col())
                 nodes(kw)%name = tx(0)
                 p = p + 2
-                nodes(kw)%a = parse_expr()
+                call set_a(kw, parse_expr())
                 call add_kid(e, kw)
             else if (is_op(0, '*')) then
                 ! (In ALLOCATE: a(n)[*].)
@@ -290,7 +290,7 @@ contains
         nodes(s)%ival = 2
         p = p + 1
         if (is_op(0, '(')) then
-            nodes(s)%a = new_node(N_ARGLIST, cur_line(), cur_col())
+            call set_a(s, new_node(N_ARGLIST, cur_line(), cur_col()))
             p = p + 1
             call parse_args(nodes(s)%a)
         end if
@@ -332,7 +332,7 @@ contains
                     nodes(s)%ival = 1
                     p = p + 1
                 else
-                    nodes(s)%a = parse_expr()
+                    call set_a(s, parse_expr())
                 end if
                 if (is_op(0, ',')) then
                     p = p + 1
@@ -425,7 +425,7 @@ contains
     subroutine add_mode(s)
         integer, value :: s
         integer :: kw, v
-        if (nodes(s)%modes == 0) nodes(s)%modes = new_node(N_ARGLIST, cur_line(), cur_col())
+        if (nodes(s)%modes == 0) call set_modes(s, new_node(N_ARGLIST, cur_line(), cur_col()))
         kw = new_node(N_KWARG, cur_line(), cur_col())
         nodes(kw)%name = tx(0)
         p = p + 2
@@ -2287,7 +2287,7 @@ contains
         integer :: item
         do
             item = new_node(N_NAME, cur_line(), cur_col())
-            nodes(item)%name = generic_name()
+            call set_name(item, generic_name())
             call add_kid(s, item)
             if (.not. is_op(0, ',')) exit
             p = p + 1
@@ -2324,11 +2324,11 @@ contains
             end if
             do
                 item = new_node(N_NAME, cur_line(), cur_col())
-                nodes(item)%name = generic_name()
+                call set_name(item, generic_name())
                 if (is_op(0, '=>')) then
                     p = p + 1
                     remote = new_node(N_NAME, cur_line(), cur_col())
-                    nodes(remote)%name = generic_name()
+                    call set_name(remote, generic_name())
                     nodes(item)%a = remote
                 else if (nodes(s)%ival == 0) then
                     call error_here('expected "=>" in the rename list of USE')
@@ -2693,7 +2693,7 @@ contains
         s = new_node(N_INTERFACE, cur_line(), cur_col())
         p = p + 1
         nodes(s)%name = ''
-        if (tk(0) /= T_EOS) nodes(s)%name = generic_name()
+        if (tk(0) /= T_EOS) call set_name(s, generic_name())
         call expect_eos()
         do
             call skip_eos()
@@ -2771,7 +2771,7 @@ contains
                 else
                     init = new_node(N_BINARY, nodes(e)%line, nodes(e)%col)
                     nodes(init)%op = OP_ADD
-                    nodes(init)%a = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+                    call set_a(init, new_node(N_NAME, nodes(e)%line, nodes(e)%col))
                     nodes(nodes(init)%a)%name = nodes(prev)%name
                     one = new_node(N_INT, nodes(e)%line, nodes(e)%col)
                     nodes(one)%name = '1'
@@ -2822,7 +2822,7 @@ contains
                 e = new_node(N_NAME, cur_line(), cur_col())
                 nodes(e)%name = tx(0)
                 p = p + 1
-                if (is_op(0, '(')) nodes(e)%b = parse_shape()
+                if (is_op(0, '(')) call set_b(e, parse_shape())
                 call add_kid(g, e)
                 if (.not. is_op(0, ',')) exit
                 p = p + 1
@@ -3580,7 +3580,7 @@ contains
             end if
             ! A coarray: its codimensions.
             if (is_op(0, '[')) then
-                nodes(e)%c = parse_coshape()
+                call set_c(e, parse_coshape())
             else
                 nodes(e)%c = codims
             end if
@@ -3622,7 +3622,7 @@ contains
                     if (iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0) &
                         call error_here('CHARACTER entities of different lengths in one declaration are not '// &
                                         'supported yet with *; declare them separately')
-                    nodes(e)%d = new_node(N_INT, cur_line(), cur_col())
+                    call set_d(e, new_node(N_INT, cur_line(), cur_col()))
                     nodes(nodes(e)%d)%name = '1'
                     nodes(nodes(e)%d)%ival = 1
                 end if
@@ -4343,7 +4343,7 @@ contains
             s = new_node(N_DO_CONCURRENT, line, col)
             p = p + 1
             call parse_concurrent_header(s, 'DO CONCURRENT')
-            nodes(s)%c = parse_locality()
+            call set_c(s, parse_locality())
         else
             s = new_node(N_DO, line, col)
             var = new_node(N_NAME, cur_line(), cur_col())
@@ -4463,7 +4463,7 @@ contains
                     ! NML=group: the group as the format (ival = 1).
                     if (have_fmt) call error_here('a namelist READ or WRITE cannot have a format')
                     p = p + 2
-                    nodes(s)%a = new_node(N_NAME, cur_line(), cur_col())
+                    call set_a(s, new_node(N_NAME, cur_line(), cur_col()))
                     nodes(nodes(s)%a)%name = expect_name('a namelist group name')
                     nodes(nodes(s)%a)%ival = 1
                     have_fmt = .true.
@@ -4554,7 +4554,7 @@ contains
                     ! NML=group: the group as the format (ival = 1).
                     if (have_fmt) call error_here('a namelist READ or WRITE cannot have a format')
                     p = p + 2
-                    nodes(s)%a = new_node(N_NAME, cur_line(), cur_col())
+                    call set_a(s, new_node(N_NAME, cur_line(), cur_col()))
                     nodes(nodes(s)%a)%name = expect_name('a namelist group name')
                     nodes(nodes(s)%a)%ival = 1
                     have_fmt = .true.
@@ -5325,7 +5325,7 @@ contains
                 if ((is_word(0, 'read') .or. is_word(0, 'write')) .and. is_op(1, '(')) &
                     call error_here('defined input/output, as in GENERIC :: WRITE(FORMATTED), is not supported yet')
                 b = new_node(N_BINDING, cur_line(), cur_col())
-                nodes(b)%name = generic_name()
+                call set_name(b, generic_name())
                 nodes(b)%ival = 4
                 call expect_op('=>')
                 do

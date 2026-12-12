@@ -1022,9 +1022,9 @@ contains
                 m = m + 1
                 if (nodes(x)%kind == N_RANGE) then
                     q = new_node(N_RANGE, nodes(x)%line, nodes(x)%col)
-                    if (nodes(x)%a /= 0) nodes(q)%a = part(nodes(x)%a, j)
-                    if (nodes(x)%b /= 0) nodes(q)%b = part(nodes(x)%b, j)
-                    if (nodes(x)%c /= 0) nodes(q)%c = part(nodes(x)%c, j)
+                    if (nodes(x)%a /= 0) call set_a(q, part(nodes(x)%a, j))
+                    if (nodes(x)%b /= 0) call set_b(q, part(nodes(x)%b, j))
+                    if (nodes(x)%c /= 0) call set_c(q, part(nodes(x)%c, j))
                     newkids(m) = q
                 else
                     newkids(m) = part(x, j)
@@ -1095,7 +1095,7 @@ contains
                     sm = new_node(N_BINARY, nodes(e)%line, nodes(e)%col)
                     nodes(sm)%op = OP_ADD
                     nodes(sm)%a = ix
-                    nodes(sm)%b = int_node(jj - 1)
+                    call set_b(sm, int_node(jj - 1))
                     call add_kid(r, sm)
                     return
                 end if
@@ -1127,12 +1127,12 @@ contains
             k = kid(n, i)
             if (nodes(k)%kind == N_RANGE) then
                 if (.not. (array_bound(nodes(k)%a) .or. array_bound(nodes(k)%b))) cycle
-                if (nodes(k)%a == 0) nodes(k)%a = one()
+                if (nodes(k)%a == 0) call set_a(k, one())
                 m = new_node(N_MULTI, nodes(k)%line, nodes(k)%col)
                 nodes(m)%a = k
             else if (array_bound(k)) then
                 r = new_node(N_RANGE, nodes(k)%line, nodes(k)%col)
-                nodes(r)%a = one()
+                call set_a(r, one())
                 nodes(r)%b = k
                 m = new_node(N_MULTI, nodes(k)%line, nodes(k)%col)
                 nodes(m)%a = r

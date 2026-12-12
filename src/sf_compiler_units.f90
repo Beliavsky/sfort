@@ -356,12 +356,12 @@ contains
             arm = new_node(N_ARM, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
             cond = new_node(N_UNARY, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
             nodes(cond)%op = OP_NOT
-            nodes(cond)%a = new_node(N_NAME, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            call set_a(cond, new_node(N_NAME, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col))
             nodes(nodes(cond)%a)%name = syms(flag)%name
             nodes(arm)%a = cond
             call add_kid(arm, ptr_init_stmt(pinit_e(k)))
             asg = new_node(N_ASSIGN, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
-            nodes(asg)%a = new_node(N_NAME, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
+            call set_a(asg, new_node(N_NAME, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col))
             nodes(nodes(asg)%a)%name = syms(flag)%name
             tru = new_node(N_LOGIC, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
             nodes(tru)%ival = 1
@@ -425,7 +425,7 @@ contains
     integer function ptr_init_stmt(e) result(pa)
         integer, value :: e
         pa = new_node(N_PTR_ASSIGN, nodes(e)%line, nodes(e)%col)
-        nodes(pa)%a = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+        call set_a(pa, new_node(N_NAME, nodes(e)%line, nodes(e)%col))
         nodes(nodes(pa)%a)%name = nodes(e)%name
         nodes(pa)%b = nodes(e)%a
     end function ptr_init_stmt
@@ -1651,7 +1651,9 @@ contains
             if (x <= 0) return
             select case (nodes(x)%kind)
             case (N_NAME, N_CALL)
-                same = nodes(x)%name == dn
+                ! (Or a leaf of it, x%v, named so once its procedure has been
+                ! compiled.)
+                same = nodes(x)%name == dn .or. index(nodes(x)%name, dn//'%') == 1
             case (N_COMPONENT, N_SUBSTR)
                 same = base_is(nodes(x)%a)
             case (N_KWARG)
@@ -1660,9 +1662,6 @@ contains
         end function base_is
     end function changes_dummy
 
-    !> Whether dummy i (without INTENT) of procedure pid is never changed by
-    !> its body, so that it is passed in only: known when the procedure has a
-    !> body (not an interface's), its executable statements.
     !> Whether procedure node f has executable statements (a body), not
     !> only a specification part, as an interface body has.
     module logical function has_body(f) result(yes)
@@ -1680,6 +1679,9 @@ contains
         end do
     end function has_body
 
+    !> Whether dummy i (without INTENT) of procedure pid is never changed by
+    !> its body, so that it is passed in only: known when the procedure has a
+    !> body (not an interface's), its executable statements.
     module logical function dummy_unchanged(pid, i) result(yes)
         integer, value :: pid, i
         integer :: f, q, at
@@ -1837,7 +1839,9 @@ contains
             procs(pid)%rdt = find_type(nodes(nodes(f)%d)%name)
             if (procs(pid)%rdt == 0) call error_at(nodes(f)%d, 'unknown type "'//nodes(nodes(f)%d)%name//'"')
         else if (nodes(f)%c == BASE_CHARACTER) then
-            procs(pid)%rty = base_type(BASE_CHARACTER, nodes(nodes(f)%d)%a)
+            ! (base_type first: it may declare procedures, moving procs.)
+            k = base_type(BASE_CHARACTER, nodes(nodes(f)%d)%a)
+            procs(pid)%rty = k
             if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_STAR) /= 0) &
                 call error_at(nodes(f)%d, 'assumed-length (len=*) function results are not supported; '// &
                               'use len=: with ALLOCATABLE, or give a length')
@@ -1846,7 +1850,8 @@ contains
                               'in the body, not in the FUNCTION statement')
             procs(pid)%rlen_node = nodes(nodes(f)%d)%b
         else if (nodes(f)%c /= 0) then
-            procs(pid)%rty = base_type(nodes(f)%c, nodes(f)%d)
+            k = base_type(nodes(f)%c, nodes(f)%d)
+            procs(pid)%rty = k
         end if
 
         ! A scratch scope holding the function's own PARAMETERs and USEs, which
@@ -2471,7 +2476,7 @@ contains
                 call error('this argument cannot be passed through an implicit interface')
             end select
             if (kn /= 0) then
-                nodes(d)%a = new_node(N_INT, at_line, at_col)
+                call set_a(d, new_node(N_INT, at_line, at_col))
                 nodes(nodes(d)%a)%name = int_str(int(kn, i8))
                 nodes(nodes(d)%a)%ival = kn
             end if
@@ -3197,7 +3202,7 @@ contains
                            'x%c for an array x yet')
             e = new_node(N_COMPONENT, nodes(k)%line, nodes(k)%col)
             nodes(e)%name = nodes(k)%name
-            nodes(e)%a = loop_element(nodes(k)%a)
+            call set_a(e, loop_element(nodes(k)%a))
             return
         end if
         if (nodes(k)%kind == N_CALL) then
@@ -3214,7 +3219,7 @@ contains
                                 kw = new_node(N_KWARG, nodes(a)%line, nodes(a)%col)
                                 nodes(kw)%name = nodes(a)%name
                                 if (rank_of(nodes(a)%a) > 0) then
-                                    nodes(kw)%a = loop_element(nodes(a)%a)
+                                    call set_a(kw, loop_element(nodes(a)%a))
                                 else
                                     nodes(kw)%a = nodes(a)%a
                                 end if

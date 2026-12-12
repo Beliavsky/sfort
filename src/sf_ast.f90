@@ -5,6 +5,7 @@ module sf_ast
     implicit none
     private
     public :: node_t, nodes, new_node, add_kid, nkids, kid
+    public :: set_a, set_b, set_c, set_d, set_modes, set_name, set_kid
     public :: zarg_t, zargs, nzargs, add_zarg, find_zarg
 
     !> Expression node kinds
@@ -309,6 +310,53 @@ contains
         nodes(id)%col = col
         nodes(id)%name = ''
     end function new_node
+
+    !> Setters of a node's fields, for a value from a function that may add
+    !> nodes. In `nodes(n)%a = new_node(...)` the compiler may take the address
+    !> of `nodes(n)%a` before the call, and if the call grows `nodes` the value
+    !> goes to the freed array and is lost; in `call set_a(n, new_node(...))`
+    !> the value is computed before the setter indexes `nodes`.
+    subroutine set_a(id, v)
+        integer, value :: id, v
+        nodes(id)%a = v
+    end subroutine set_a
+
+    !> Set field b of node id (see set_a).
+    subroutine set_b(id, v)
+        integer, value :: id, v
+        nodes(id)%b = v
+    end subroutine set_b
+
+    !> Set field c of node id (see set_a).
+    subroutine set_c(id, v)
+        integer, value :: id, v
+        nodes(id)%c = v
+    end subroutine set_c
+
+    !> Set field d of node id (see set_a).
+    subroutine set_d(id, v)
+        integer, value :: id, v
+        nodes(id)%d = v
+    end subroutine set_d
+
+    !> Set the I/O modes list of node id (see set_a).
+    subroutine set_modes(id, v)
+        integer, value :: id, v
+        nodes(id)%modes = v
+    end subroutine set_modes
+
+    !> Set the name of node id (see set_a).
+    subroutine set_name(id, v)
+        integer, value :: id
+        character(*), intent(in) :: v
+        nodes(id)%name = v
+    end subroutine set_name
+
+    !> Set kid i of node id (see set_a).
+    subroutine set_kid(id, i, v)
+        integer, value :: id, i, v
+        nodes(id)%kids(i) = v
+    end subroutine set_kid
 
     subroutine add_kid(parent, child)
         integer, value :: parent, child

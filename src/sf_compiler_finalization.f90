@@ -545,8 +545,8 @@ contains
                 off = hidden_handle()
                 x = new_node(N_BINARY, at_line, at_col)
                 nodes(x)%op = OP_SUB
-                nodes(x)%a = bound_call('lbound', nodes(k)%name)
-                nodes(x)%b = bound_call('lbound', nodes(a1)%name)
+                call set_a(x, bound_call('lbound', nodes(k)%name))
+                call set_b(x, bound_call('lbound', nodes(a1)%name))
                 call emit_assignment(name_node_of(off), x)
                 offs(i) = off
             end if
@@ -569,8 +569,8 @@ contains
                     nodes(e)%name = nodes(k)%name
                     x = new_node(N_BINARY, at_line, at_col)
                     nodes(x)%op = OP_ADD
-                    nodes(x)%a = name_node_of(iv)
-                    nodes(x)%b = name_node_of(offs(i))
+                    call set_a(x, name_node_of(iv))
+                    call set_b(x, name_node_of(offs(i)))
                     call add_kid(e, x)
                 end if
             else
@@ -848,8 +848,8 @@ contains
         ! Its bounds are those of k.
         r = new_node(N_CALL, at_line, at_col)
         rng = new_node(N_RANGE, at_line, at_col)
-        nodes(rng)%a = bound_call('lbound', nodes(k)%name)
-        nodes(rng)%b = bound_call('ubound', nodes(k)%name)
+        call set_a(rng, bound_call('lbound', nodes(k)%name))
+        call set_b(rng, bound_call('ubound', nodes(k)%name))
         call add_kid(r, rng)
         call alloc_handles(N_ALLOCATE, tname, r)
         call loop_begin(tname, iv, top, jexit)
@@ -1769,7 +1769,7 @@ contains
                     ! A polymorphic allocatable: a handle that starts unallocated (0).
                     if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) &
                         call error('arrays of CLASS variables are not supported yet')
-                    nodes(e)%a = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+                    call set_a(e, new_node(N_CALL, nodes(e)%line, nodes(e)%col))
                     nodes(nodes(e)%a)%name = 'null'
                     nodes(e)%ival = 1
                     static_decl = .true.

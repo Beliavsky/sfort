@@ -53,12 +53,12 @@ contains
     module recursive subroutine caf_rewrite(n)
         integer, value :: n
         integer :: j
-        if (nodes(n)%a > 0) nodes(n)%a = stripped(nodes(n)%a)
-        if (nodes(n)%b > 0) nodes(n)%b = stripped(nodes(n)%b)
-        if (nodes(n)%c > 0) nodes(n)%c = stripped(nodes(n)%c)
-        if (nodes(n)%d > 0) nodes(n)%d = stripped(nodes(n)%d)
+        if (nodes(n)%a > 0) call set_a(n, stripped(nodes(n)%a))
+        if (nodes(n)%b > 0) call set_b(n, stripped(nodes(n)%b))
+        if (nodes(n)%c > 0) call set_c(n, stripped(nodes(n)%c))
+        if (nodes(n)%d > 0) call set_d(n, stripped(nodes(n)%d))
         do j = 1, nkids(n)
-            nodes(n)%kids(j) = stripped(kid(n, j))
+            call set_kid(n, j, stripped(kid(n, j)))
         end do
         if (nodes(n)%kind == N_CALL) call caf_inquiry(n)
     contains

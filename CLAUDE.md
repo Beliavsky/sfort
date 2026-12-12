@@ -39,7 +39,7 @@ python tests/run_tests.py -k name                         # tests whose name con
 | `src/sf_typing.f90`, `sf_emit_fortran.f90` | The Fortran backend (`--compile`): types of the parsed tree, Fortran source from it |
 | `src/sf_std.f90` | `-std=` checks: the standard each intrinsic and feature belongs to |
 | `src/sf_driver.f90` | Command line, reading and joining source files |
-| `tools/` | `compare_manifests.py` (compare sfort with gfortran on published code), `feature_status.py`, `ford_comments.py` |
+| `tools/` | `compare_manifests.py` (compare sfort with gfortran on published code), `feature_status.py`, `ford_comments.py`, `stale_refs.py` |
 
 To find which submodule implements a compiler procedure, grep for
 `module .*function NAME\|module .*subroutine NAME` in `src/sf_compiler_*.f90`:
@@ -56,7 +56,12 @@ changing its arguments, means editing that interface too.
   which.
 - **The syntax tree grows while compiling**, so procedures take node indices
   as `integer, value`; never keep a reference such as `nodes(n)%a` across a
-  call that may add nodes.
+  call that may add nodes. That includes the target of an assignment:
+  `nodes(n)%a = new_node(...)` may store into the array the call freed, so
+  write `call set_a(n, new_node(...))` (setters in `sf_ast.f90`), or compute
+  the value into a variable first. The same holds for `syms`, `procs`,
+  `prog%arrays` and the other tables that grow; `tools/stale_refs.py`
+  (run by the test suite) finds such assignments.
 - **Derived-type variables are split into leaves**: each component path is a
   hidden variable named `x%comp%sub` (see DESIGN.md, Derived types). Other
   generated names: `$heap#dt` (the heap of CLASS objects of type dt), `name$h`

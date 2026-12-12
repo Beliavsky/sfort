@@ -192,9 +192,9 @@ contains
             nodes(v)%name = nodes(sp)%name
             d = new_node(N_DO, nodes(s)%line, nodes(s)%col)
             nodes(d)%a = v
-            nodes(d)%b = name_node(bound(1, i), sp)
-            nodes(d)%c = name_node(bound(2, i), sp)
-            if (bound(3, i) /= 0) nodes(d)%d = name_node(bound(3, i), sp)
+            call set_b(d, name_node(bound(1, i), sp))
+            call set_c(d, name_node(bound(2, i), sp))
+            if (bound(3, i) /= 0) call set_d(d, name_node(bound(3, i), sp))
             nodes(d)%name = ''
             if (i == nspec) nodes(d)%name = nodes(s)%name
             if (nodes(top)%kind == N_ARM) then
@@ -256,7 +256,7 @@ contains
             nhidden = nhidden + 1
             id = add_symbol('$dc'//int_str(int(nhidden, i8)), ty, new_slot(BANK_INT, '', .false.), .false.)
             asg = new_node(N_ASSIGN, nodes(e)%line, nodes(e)%col)
-            nodes(asg)%a = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+            call set_a(asg, new_node(N_NAME, nodes(e)%line, nodes(e)%col))
             nodes(nodes(asg)%a)%name = syms(id)%name
             nodes(asg)%b = e
             call gen_stmt(asg)
@@ -272,9 +272,9 @@ contains
             character(*), intent(in) :: target, source
             integer, value :: at
             a = new_node(N_ASSIGN, nodes(at)%line, nodes(at)%col)
-            nodes(a)%a = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
+            call set_a(a, new_node(N_NAME, nodes(at)%line, nodes(at)%col))
             nodes(nodes(a)%a)%name = target
-            nodes(a)%b = new_node(N_NAME, nodes(at)%line, nodes(at)%col)
+            call set_b(a, new_node(N_NAME, nodes(at)%line, nodes(at)%col))
             nodes(nodes(a)%b)%name = source
         end function assignment
 
@@ -298,13 +298,13 @@ contains
         dn = new_node(N_DECL, l, c)
         if (is_int(ty)) then
             nodes(dn)%op = BASE_INTEGER
-            nodes(dn)%a = dc_int(kind_of(ty), l, c)
+            call set_a(dn, dc_int(kind_of(ty), l, c))
         else if (is_real(ty)) then
             nodes(dn)%op = BASE_REAL
-            nodes(dn)%a = dc_int(kind_of(ty), l, c)
+            call set_a(dn, dc_int(kind_of(ty), l, c))
         else if (is_complex(ty)) then
             nodes(dn)%op = BASE_COMPLEX
-            nodes(dn)%a = dc_int(kind_of(ty), l, c)
+            call set_a(dn, dc_int(kind_of(ty), l, c))
         else if (is_logical(ty)) then
             nodes(dn)%op = BASE_LOGICAL
         else if (ty == TY_STR) then
@@ -318,13 +318,13 @@ contains
             end if
             if (cur_proc > 0) then
                 ! In a procedure, declarations in a BLOCK are evaluated on entry.
-                nodes(dn)%c = new_node(N_CALL, l, c)
+                call set_c(dn, new_node(N_CALL, l, c))
                 nodes(nodes(dn)%c)%name = 'len'
                 call add_kid(nodes(dn)%c, dc_name('$o_'//nodes(it)%name, l, c))
             else
                 if (clen < 0) call error('a LOCAL or LOCAL_INIT CHARACTER variable such as "'// &
                                          nodes(it)%name//'" must have a constant length, for now')
-                nodes(dn)%c = dc_const(int(clen, i8), l, c)
+                call set_c(dn, dc_const(int(clen, i8), l, c))
             end if
         else if (is_enum(ty)) then
             nodes(dn)%op = BASE_DERIVED
@@ -355,11 +355,11 @@ contains
                 if (syms(id)%is_pointer) then
                     continue
                 else if (prog%arrays(arr)%is_static) then
-                    nodes(rg)%a = dc_const(prog%arrays(arr)%lo(r), l, c)
-                    nodes(rg)%b = dc_const(prog%arrays(arr)%lo(r) + prog%arrays(arr)%ext(r) - 1, l, c)
+                    call set_a(rg, dc_const(prog%arrays(arr)%lo(r), l, c))
+                    call set_b(rg, dc_const(prog%arrays(arr)%lo(r) + prog%arrays(arr)%ext(r) - 1, l, c))
                 else
-                    nodes(rg)%a = dc_bound('lbound', '$o_'//nodes(it)%name, r, l, c)
-                    nodes(rg)%b = dc_bound('ubound', '$o_'//nodes(it)%name, r, l, c)
+                    call set_a(rg, dc_bound('lbound', '$o_'//nodes(it)%name, r, l, c))
+                    call set_b(rg, dc_bound('ubound', '$o_'//nodes(it)%name, r, l, c))
                 end if
                 call add_kid(shp, rg)
             end do
@@ -402,7 +402,7 @@ contains
         if (v < 0) then
             n = new_node(N_UNARY, l, c)
             nodes(n)%op = OP_NEG
-            nodes(n)%a = new_node(N_INT, l, c)
+            call set_a(n, new_node(N_INT, l, c))
             nodes(nodes(n)%a)%name = int_str(abs(v))
             nodes(nodes(n)%a)%ival = abs(v)
         end if
