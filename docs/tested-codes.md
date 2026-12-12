@@ -21,6 +21,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
+| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 13 (12.4%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -235,6 +236,81 @@ since sfort supports those, 6 of them pass. The seventh,
 `xdataframe_stats`, is rejected: `df_ret**[1,2]` applies an ELEMENTAL
 operator with a structure result to an array, which sfort does not support
 yet.
+
+## Containers and generic programming
+
+The projects of the [Containers and Generic Programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming)
+section of *Fortran code on GitHub*: 69 listed, 68 cloned (DataFort's
+repository no longer exists) at their default branches on 2026-12-11.
+DataFrame is reported above. Manifests were generated from the sources: one
+per main program, with the files of the modules it uses (in dependency
+order) and of the external procedures it calls. FIAT (pFUnit tests),
+Fortran_competitive_library (fypp templates), fortran-list, array_range
+and fstack (modules without a main program) have no program to run.
+
+Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
+the same way each time, and 13 of those pass with sfort: rearrayfx (1 of
+1), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
+Euler-37 (1 of 1), and one or two programs each of Fortran-Linked-List,
+gFTL, list, MAC, fortranDF and collections.
+
+The other 92, by cause (the number of programs, and examples):
+
+- Not supported yet:
+  - `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV (24: every M_anything
+    program, through its module).
+  - INTEGER kind 1 (7: yaftree).
+  - C pointers, C_PTR and C_F_POINTER (8: M_flatten, fortran-elements).
+  - ALLOCATABLE scalar arguments of derived type (6: fhash).
+  - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
+    of CLASS(*) (2: any).
+  - POINTER function results other than arrays of intrinsic type (5: gFTL).
+  - Array components of types with POINTER or nested ALLOCATABLE
+    components (4: fortran_hash_table, fortran-elements); ALLOCATABLE
+    components and pointers of types with ALLOCATABLE or POINTER
+    components (2: PolyCon); pointers to variables of such types (1:
+    fxarray).
+  - A type with a component of its own type other than a pointer, that is
+    an ALLOCATABLE one (2: quadtree-fortran).
+  - `SIZE(KIND=)` (1: farena); defined input/output (1: flinkedlist);
+    intrinsic functions enumul uses (2).
+- Possible bugs, to be checked:
+  - MAC: "type(container_specifier) has no component" (5 programs).
+  - enumul: an initial value that is not a structure constructor is
+    rejected (2).
+  - fortranDF: `df%getl("a") .and. df%getl("b")`, references to a generic
+    type-bound function as operands in the argument of another type-bound
+    call: "type(data_frame) has no component getl".
+  - flist: "argument of subroutine is a POINTER, so it must be a pointer".
+  - mheap: "the left side of => must be a pointer".
+  - VectorClass: "RETURN is only allowed in a function".
+  - smart-pointers: "an abstract interface, not a procedure", and a DEFERRED
+    binding called through an object; and a false "used before it is
+    defined" for a scalar POINTER component (`self%component_`), which
+    gfortran reads.
+  - fxarray `test_Topology`: an array function result of the wrong size,
+    "array shapes do not conform: (3) and (2)"; it passes with gfortran
+    `-fcheck=all`.
+  - M_flatten `alt4`: a scalar actual argument of an INTENT(OUT)
+    assumed-rank dummy is not defined by `b = a` in its RANK (0) block,
+    so it is reported as used before it is defined.
+  - ClassicalDataStructuresF95 `simple_linked_list`: sfort crashes
+    compiling the program (each of its files alone compiles).
+- Not errors in sfort:
+  - murmur3f and fdict's `crt_hash_basis` compute hashes with INTEGER
+    overflow, which sfort reports; `-fwrapv` gives gfortran's wrapping.
+  - M_anything's `fid` programs print the compiler's version and options.
+  - FTObjectLibrary has preprocessor lines in a `.f90` file (sfort
+    needs `-cpp` or a `.F90` name).
+
+The 286 programs that cannot be compared need what the manifests do not
+give: packages that fpm downloads (test-drive, fassert, M_framework,
+M_strings, PENF, stdlib), MPI, HDF5 or Intel's IFPORT (fll, flit, fxarray,
+FPL, M_hashkeys, maps and others); include files or modules generated by
+the project's build (gFTL, FTL, formal, FortranTemplates); C sources (the
+bindings of jordan4ibanez, enhanced-allocatables); or they are rejected by
+gfortran 17 itself (pure functions with polymorphic allocatable results,
+C_LOC of a polymorphic object, the F202Y syntax of Traits-for-Fortran).
 
 ## Adding a code
 
