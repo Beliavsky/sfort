@@ -3061,7 +3061,11 @@ contains
                 save_all = .true.
                 cycle
             end if
-            if (nodes(s)%name == 'intrinsic') cycle
+            if (nodes(s)%name == 'intrinsic') then
+                ! (Kept: it hides an entity of that name of the host.)
+                call push(out, no, s)
+                cycle
+            end if
             if (nodes(s)%name == 'external') then
                 ! Marks a declaration as giving the type of an external function.
                 do j = 1, nkids(s)

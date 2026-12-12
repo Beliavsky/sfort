@@ -1395,7 +1395,7 @@ contains
             integer, value :: st
             select case (nodes(st)%kind)
             case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST, &
-                  N_EQUIV, N_COMMON)
+                  N_EQUIV, N_COMMON, N_ATTR)
                 spec_stmt = .true.
             case default
                 spec_stmt = .false.
@@ -1471,7 +1471,7 @@ contains
                 end if
                 pdt_ref(kid(st, j)) = syms(syms(k)%t%dts)%pnode
             end do
-        case (N_IMPLICIT_NONE, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE)
+        case (N_IMPLICIT_NONE, N_TYPEDEF, N_CONTINUE, N_RETURN, N_EXIT, N_CYCLE, N_ENUM_TYPE, N_ATTR)
         case (N_DECL)
             do j = 1, nkids(st)
                 k = kid(st, j)

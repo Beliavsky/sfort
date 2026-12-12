@@ -289,6 +289,10 @@ contains
             case (N_IMPLICIT_NONE)
                 if (.not. in_spec) call error('IMPLICIT NONE must come before executable statements')
                 call implicit_none_stmt(s, sc)
+            case (N_ATTR)
+                ! (INTRINSIC, the only one kept.)
+                if (.not. in_spec) call error('declarations must come before executable statements')
+                call intrinsic_stmt(s)
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 call declare(s)
@@ -1138,7 +1142,10 @@ contains
         if (syms(id)%rank /= procs(pid)%drank(i)) &
             call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be an array of rank '// &
                        int_str(int(procs(pid)%drank(i), i8)))
-        if (procs(pid)%dintent(i) /= INTENT_IN) call check_not_intent_in(id)
+        ! (Not for a dummy without INTENT: an INTENT(IN) argument may be passed
+        ! to one that the procedure does not redefine, as M_list's locate
+        ! is given self%key.)
+        if (procs(pid)%dintent(i) /= INTENT_IN .and. procs(pid)%dintent(i) /= 0) call check_not_intent_in(id)
         arr = syms(id)%arr
     contains
         subroutine alloc_error()

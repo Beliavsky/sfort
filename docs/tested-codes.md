@@ -22,7 +22,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
-| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 24 (8.1%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
+| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 36 (12.2%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -321,9 +321,9 @@ above). One manifest per main program (examples, tests and apps), from
 M_strings needs `include/define_compiler.inc` beside its source.
 
 Of 347 programs, gfortran 17 builds and runs 296 the same way each time
-(most of the others are tests that need M_framework), and 24 pass:
-M_factor 5 of 5, M_random 14 of 15, M_strings 2 of 111, and one each of
-M_fixedform, M_orderpack and M_ucs4. Since a package's module is in all
+(most of the others are tests that need M_framework), and 36 pass:
+M_factor 5 of 5, M_match 4 of 4, M_list 8 of 9, M_random 14 of 15,
+M_strings 2 of 111, and one each of M_fixedform, M_orderpack and M_ucs4. Since a package's module is in all
 its programs, one problem in it stops them all:
 
 - Not supported yet:
@@ -336,20 +336,22 @@ its programs, one problem in it stops them all:
   - EQUIVALENCE of CHARACTER variables (1 of M_strings).
   - M_ucs4: 12 programs stop at "unexpected text at end of statement,
     found a character literal" (not yet looked into).
-- sfort bugs, to be fixed:
-  - M_list (9): a component of an INTENT(IN) dummy, `self%key`, passed to
-    an ALLOCATABLE dummy without INTENT that the procedure does not
-    change, is rejected: "cannot assign to INTENT(IN) argument".
-  - M_calculator (7): `real, external :: c` is rejected ("no such
-    external function in this file") though `c` is never referenced.
-  - M_match (4): an assignment to a substring of a CHARACTER function's
-    result variable, `r2f(i:i) = ...`, is rejected: "is a scalar
-    variable, not an array or a function".
-  - Fixed on 2026-12-12: an interface body or function whose type has a
-    keyword selector, `integer(kind=c_int) function f(...)`, was not
-    recognized (M_io's interfaces to C functions, which then need C
-    interoperability, not supported yet).
-- Not errors in sfort: M_random's `demo_random_kiss64` relies on INTEGER
+- sfort bugs fixed on 2026-12-12:
+  - An interface body or function whose type has a keyword selector,
+    `integer(kind=c_int) function f(...)`, was not recognized (M_io's
+    interfaces to C functions, which then need C interoperability, not
+    supported yet).
+  - M_list: a component of an INTENT(IN) dummy, `self%key`, passed to an
+    ALLOCATABLE dummy without INTENT was rejected; and ALLOCATE
+    (character(len=n) :: x(m)) fixed the length of a deferred-length
+    array, so that a later assignment could not change it.
+  - M_calculator: `real, external :: c`, never referenced, was rejected.
+  - M_match: `intrinsic char` in a procedure did not hide the module's
+    constant CHAR.
+- Not errors in sfort: M_calculator (7) reads `ierr` after passing it to
+  the INTENT(OUT) dummy of `squeeze_`, which sets it only on an error, so
+  it is undefined; M_list's `app/main.f90` takes SIZE of an unallocated
+  array (both in [code-bugs.md](code-bugs.md)). M_random's `demo_random_kiss64` relies on INTEGER
   overflow wrapping (`-fwrapv`); the `fid` programs print the compiler's
   version; `demo_filedelete` and `demo_fileopen` depend on the files
   present.

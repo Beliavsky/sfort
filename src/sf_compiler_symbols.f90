@@ -1107,6 +1107,7 @@ contains
         integer, value :: s, e, ty
         integer :: id, pid, u
         character(:), allocatable :: name
+        logical, allocatable :: seen(:)
         yes = .false.
         name = nodes(e)%name
         id = find_in_scope(ext_scope, name)
@@ -1118,6 +1119,22 @@ contains
                                                          'interface: declare it with PROCEDURE(interface) or in '// &
                                                          'an interface block (implicit interfaces are not '// &
                                                          'supported yet)')
+                ! (Harmless where the unit never refers to it, as
+                ! M_calculator's "real, external :: c".)
+                u = 0
+                if (cur_proc > 0) then
+                    u = procs(cur_proc)%node
+                else if (cur_scope == main_scope) then
+                    u = main_node
+                end if
+                if (u > 0) then
+                    allocate (seen(size(nodes)))
+                    seen = .false.
+                    if (.not. refers(u)) then
+                        yes = .true.
+                        return
+                    end if
+                end if
                 call error('"'//name//'" is declared EXTERNAL, but there is no such external function in this file')
             end if
             return
@@ -1144,7 +1161,47 @@ contains
                                              ', not '//type_name(ty))
         call declare_external_here(id, .false.)
         yes = .true.
+    contains
+        !> Whether the statements under n refer to name: a reference to a
+        !> function (with or without arguments) or the name itself, as an
+        !> actual argument (not in declarations).
+        recursive logical function refers(n) result(found)
+            integer, value :: n
+            integer :: i
+            found = .false.
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if ((nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_NAME) .and. nodes(n)%name == name) then
+                found = .true.
+                return
+            end if
+            if (nodes(n)%kind == N_DECL) return
+            found = refers(nodes(n)%a) .or. refers(nodes(n)%b) .or. refers(nodes(n)%c) .or. refers(nodes(n)%d)
+            do i = 1, nkids(n)
+                if (found) exit
+                found = refers(kid(n, i))
+            end do
+        end function refers
     end function external_type_decl
+
+    !> An INTRINSIC statement: each name is an intrinsic procedure's here,
+    !> which hides an entity of that name of the host or of a module used by
+    !> the host (as `intrinsic char` in a procedure of a module with a
+    !> constant CHAR).
+    module subroutine intrinsic_stmt(s)
+        integer, value :: s
+        integer :: j, id
+        character(:), allocatable :: name
+        do j = 1, nkids(s)
+            name = nodes(kid(s, j))%name
+            id = lookup(name)
+            if (id == 0) cycle
+            if (syms(id)%scope == cur_scope) cycle
+            id = add_symbol(name, TY_NONE, 0, .false.)
+            syms(id)%intrinsic_name = .true.
+        end do
+    end subroutine intrinsic_stmt
 
     !> Whether entity e of declaration s gives the type of an elemental
     !> intrinsic function the unit calls (and does not define), as in

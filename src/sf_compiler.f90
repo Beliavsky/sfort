@@ -1334,6 +1334,10 @@ module sf_compiler
             integer, value :: s
         end subroutine gen_data
 
+        module subroutine intrinsic_stmt(s)
+            integer, value :: s
+        end subroutine intrinsic_stmt
+
         module logical function intrinsic_type_decl(s, e) result(yes)
             integer, value :: s, e
         end function intrinsic_type_decl

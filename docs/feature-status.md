@@ -58,6 +58,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | PARAMETER attribute and statement | Mixed | ✅ |  | parameters |
 | Declaration initialization | F90 | 🟡 | Of derived-type scalars and arrays, including extended types, array components, nested structures and NULL() for ALLOCATABLE and POINTER components; pointers initialized with targets (F2008), data and procedure pointers, a local one associated on the first call. Not supported: arrays of a type with POINTER components (not declarable yet) | initializers, derived_initial_values, feature_derived_init_save, derived_array_initial, derived_init_extended, constructor_null_allocatable, pointer_init_target, pointer_init_array |
 | SAVE | F77 or earlier | ✅ | In a recursive procedure, a SAVE variable is shared by all activations | module_variables, external_procedures, recursive_save |
+| INTRINSIC and EXTERNAL statements | F77 or earlier | ✅ | INTRINSIC makes a name the intrinsic procedure's in its scoping unit, hiding an entity of the host of that name; an EXTERNAL declaration of a function the unit never refers to is accepted, though the program does not define it (a reference is an error) | intrinsic_stmt_hides_host, external_unreferenced, ext_external_missing |
 | VALUE attribute | F2003; arrays F2008 | ✅ | Scalars and arrays (not assumed-size) of intrinsic type (CHARACTER of constant length) and of derived types without ALLOCATABLE or POINTER components, as an attribute or a VALUE statement, also OPTIONAL and in PURE and ELEMENTAL procedures. gfortran does not accept VALUE arrays; their test was checked with ifx | value_dummies, value_arrays, value_len_star, value_intent_out, value_not_dummy, value_array |
 | PROTECTED attribute | F2003 | ✅ |  | module_variables |
 | CONTIGUOUS attribute | F2008 | ✅ | Attribute and statement, for array pointers (and pointer components) and assumed-shape dummies; a CONTIGUOUS pointer cannot point to a section with a constant stride other than 1, as in gfortran | volatile_contiguous, contiguous_explicit_shape, contiguous_allocatable, contiguous_scalar_pointer, contiguous_strided_target, contiguous_twice, contiguous_assumed_size, contiguous_component |
@@ -148,7 +149,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
 | ALLOCATABLE arrays with runtime bounds | F90 | ✅ |  | arrays_allocatable |
-| ALLOCATABLE dummy arguments | F2003 | ✅ |  | allocatable_components, class_arrays2, optional_allocatable |
+| ALLOCATABLE dummy arguments | F2003 | ✅ | An INTENT(IN) argument (or its component) may be passed to one without INTENT | allocatable_components, class_arrays2, optional_allocatable, intent_in_to_allocatable_dummy |
 | ALLOCATABLE function results | F2003 | ✅ |  | feature_alloc_result |
 | ALLOCATABLE scalars | F2003 | ✅ | Of derived and intrinsic type: variables, dummy arguments and function results | allocatable_scalars_dt, alloc_scalars, alloc_scalar_args, alloc_scalar_results, alloc_scalar_twice, alloc_scalar_unallocated, alloc_scalar_deallocate, alloc_scalar_actual, alloc_scalar_array_actual, alloc_scalar_result_unset, allocate_source_alloc_scalar |
 | Reallocation on assignment | F2003 | ✅ |  | arrays_allocatable |
@@ -170,7 +171,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
 | Substrings | F77 or earlier | ✅ |  | character_basics, substring_constant |
 | Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ | Also as dummy arguments (INTENT(OUT) deallocates on entry; the actual argument must be such a variable) | character_basics, alloc_char_scalar_dummy, alloc_char_scalar_dummy_fixed |
-| Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec; an element or section assigned takes the array's length (padded or cut). Also as components, `character(len=:), allocatable :: columns(:)` | feature_deferred_char_arr2, alloc_typed, deferred_char_array_elements, deferred_char_array_component |
+| Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec (which gives the elements a length a later assignment may change); an element or section assigned takes the array's length (padded or cut). Also as components, `character(len=:), allocatable :: columns(:)` | feature_deferred_char_arr2, alloc_typed, deferred_char_array_elements, deferred_char_array_component, allocate_typespec_deferred_length |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |
 | Lengths of entities, `character a*2, b(3)*5` | F77 or earlier | ✅ | Different lengths in one declaration, also for components; not mixed with `*(*)` or `:` | char_entity_lengths |
 | Fixed-length CHARACTER arrays | F77 or earlier | ✅ |  | character_arrays |

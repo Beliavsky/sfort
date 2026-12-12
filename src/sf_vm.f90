@@ -6436,9 +6436,18 @@ contains
             ib(d) = element_len(a)
             idf(d) = .true.
         case (OP_ACLEN)
-            ! The element length of array d becomes the value in slot a.
+            ! The element length of array d becomes the value in slot a; k = 1:
+            ! d has deferred length, so each element (undefined) gets that
+            ! length and d keeps clen < 0, for a later assignment to change.
             x = geti(a)
-            arrs(d)%clen = int(max(x, 0_i8))
+            if (k == 1) then
+                do i = 1, int(arrs(d)%n)
+                    arrs(d)%sv(i)%s = repeat(' ', int(max(x, 0_i8)))
+                end do
+                arrs(d)%zlen = int(max(x, 0_i8))
+            else
+                arrs(d)%clen = int(max(x, 0_i8))
+            end if
         end select
     end subroutine char_op
 

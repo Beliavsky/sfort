@@ -1425,7 +1425,10 @@ contains
                     clen = gen_expr(nodes(s)%b)
                     call locate(k)
                     if (.not. is_int(clen%ty)) call error('a CHARACTER length must be INTEGER')
-                    pc = emit(OP_ACLEN, syms(id)%arr, clen%slot, 0, 0, 0, at_line, at_col)
+                    ! (k = 1, a deferred-length array: its elements get the
+                    ! length; a later assignment may give it another.)
+                    pc = emit(OP_ACLEN, syms(id)%arr, clen%slot, 0, 0, &
+                              merge(1, 0, prog%arrays(syms(id)%arr)%clen < 0), at_line, at_col)
                 end if
                 if (source /= 0) then
                     ! SOURCE= with bounds: the source's values (a scalar fills it).

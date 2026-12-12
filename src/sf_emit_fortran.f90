@@ -567,7 +567,7 @@ contains
         integer, value :: st
         select case (nodes(st)%kind)
         case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_INTERFACE, N_ENUM_TYPE, N_DATA, N_NAMELIST, &
-              N_EQUIV, N_COMMON)
+              N_EQUIV, N_COMMON, N_ATTR)
             is_spec = .true.
         case default
             is_spec = .false.
@@ -693,6 +693,14 @@ contains
             call put(lb//s)
         case (N_USE)
             call put(lb//use_text(st))
+        case (N_ATTR)
+            ! (INTRINSIC, the only one kept.)
+            s = 'intrinsic :: '
+            do j = 1, nkids(st)
+                if (j > 1) s = s//', '
+                s = s//nodes(kid(st, j))%name
+            end do
+            call put(lb//s)
         case (N_ACCESS)
             s = merge('private', 'public ', nodes(st)%ival == 1)
             s = trim(s)

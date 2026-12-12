@@ -211,6 +211,11 @@ contains
                 if (.not. in_spec .or. seen_decl) call error('IMPLICIT NONE must come before other declarations')
                 call implicit_none_stmt(s, cur_scope)
                 seen_decl = .true.
+            case (N_ATTR)
+                ! (INTRINSIC, the only one kept.)
+                if (.not. in_spec) call error('declarations must come before executable statements')
+                seen_decl = .true.
+                call intrinsic_stmt(s)
             case (N_DECL)
                 if (.not. in_spec) call error('declarations must come before executable statements')
                 seen_decl = .true.
@@ -506,6 +511,10 @@ contains
             case (N_ENUM_TYPE)
                 seen_decl = .true.
                 call compile_enum_type(s)
+            case (N_ATTR)
+                ! (INTRINSIC, the only one kept.)
+                seen_decl = .true.
+                call intrinsic_stmt(s)
             case (N_DECL)
                 seen_decl = .true.
                 call declare(s)

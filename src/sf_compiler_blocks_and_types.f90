@@ -24,6 +24,7 @@ contains
             call locate(k)
             select case (nodes(k)%kind)
             case (N_DECL); call declare(k)
+            case (N_ATTR); call intrinsic_stmt(k)
             case (N_TYPEDEF); call compile_typedef(k)
             case (N_ENUM_TYPE); call compile_enum_type(k)
             case (N_USE); call import_use(k)
