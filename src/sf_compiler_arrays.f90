@@ -1144,7 +1144,7 @@ contains
     module recursive subroutine gen_allocate(s)
         integer, value :: s
         integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2, hsrc, hdt2, jskip, mold, spec_ty, errmsg
-        integer :: stat_ty
+        integer :: stat_ty, lo_node
         logical :: fpoly
         type(val_t) :: lo, hi, clen
         stat = 0
@@ -1345,12 +1345,20 @@ contains
                     if (id > 0) then
                         if (syms(id)%rank == 0 .and. syms(id)%cdeferred .and. syms(id)%proc == 0) then
                             ! A deferred-length CHARACTER scalar: its length from the
-                            ! type-spec (blanks) or its value from SOURCE=.
+                            ! type-spec or MOLD= (blanks) or its value from SOURCE=.
                             call check_not_intent_in(id)
                             if (source /= 0) then
                                 call emit_assignment(k, source)
                             else if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
                                 call emit_assignment(k, blanks(nodes(s)%b))
+                            else if (mold /= 0) then
+                                if (value_type(mold) /= TY_STR .or. rank_of(mold) /= 0) &
+                                    call error('MOLD= for the CHARACTER scalar "'//syms(id)%name// &
+                                               '" must be a CHARACTER scalar')
+                                lo_node = new_node(N_CALL, nodes(mold)%line, nodes(mold)%col)
+                                nodes(lo_node)%name = 'len'
+                                call add_kid(lo_node, mold)
+                                call emit_assignment(k, blanks(lo_node))
                             else
                                 call error('ALLOCATE of the deferred-length "'//syms(id)%name//'" needs its length, '// &
                                            'as in allocate (character(len=n) :: '//syms(id)%name//')')

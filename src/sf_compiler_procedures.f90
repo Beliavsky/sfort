@@ -105,6 +105,10 @@ contains
                     ! (The boxes of an ALLOCATABLE array of structures go first.)
                     if (box_dummy(pid, i)) pc = emit(OP_BOX_CLEAR, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
                     pc = emit(OP_AFREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%drank(i) == 0 .and. procs(pid)%dany(i)) then
+                    ! (A CLASS(*) dummy: its handle stays; the object came
+                    ! with the actual's value and whether it is defined.)
+                    continue
                 else if (procs(pid)%drank(i) == 0) then
                     pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
                 else if (procs(pid)%dopt(i)) then
@@ -923,10 +927,11 @@ contains
                     vals(i) = val_t(0, procs(pid)%dty(i))
                     cycle
                 end if
+                call check_any_array_actual(k, pid, i)
                 if (passes_optional(k, pid, i)) then
                     how(i) = -2
                     vals(i) = val_t(passed_store(k), procs(pid)%dty(i))
-                    if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
+                    if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i) .and. .not. any_array_dummy(pid, i)) &
                         call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '// &
                                       type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
                     cycle
@@ -984,7 +989,7 @@ contains
                                       int_str(int(procs(pid)%drank(i), i8)))
                     vals(i) = gen_array(k, TY_NONE)
                 end if
-                if (vals(i)%ty /= procs(pid)%dty(i)) &
+                if (vals(i)%ty /= procs(pid)%dty(i) .and. .not. any_array_dummy(pid, i)) &
                     call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '//type_name(procs(pid)%dty(i))// &
                                   ', not '//type_name(vals(i)%ty))
             end do

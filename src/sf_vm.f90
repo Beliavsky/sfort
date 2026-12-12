@@ -127,6 +127,8 @@ module sf_vm
         logical :: out_advance = .true.
         logical :: first_item = .true., prev_string = .false., formatted = .false., capture = .false.
         logical :: unformatted = .false.
+        !> The run-time format of the statement, which the inner one may replace.
+        type(format_t) :: run_format
     end type print_state_t
     type(print_state_t) :: print_stack(16)
     integer :: nprint = 0
@@ -952,6 +954,9 @@ contains
             call require_defined(a)
             rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
             rdf(s) = .true.
+        case (S_ARR_TYPE)
+            ! The dynamic type of CLASS(*) array a: its bank*16 + its kind.
+            call seti(s, int(arrs(a)%bank*16 + arrs(a)%kind, i8))
         case (S_ENUM_MAKE)
             ! An enumeration constructor: ordinal geti(a) of k enumerators.
             ! (b = 1: a value read.)
@@ -1704,7 +1709,10 @@ contains
             print_stack(nprint)%ulen = ulen
         end if
         unformatted = .false.
-        if (formatted) call fmt_push()
+        if (formatted) then
+            call fmt_push()
+            print_stack(nprint)%run_format = run_format
+        end if
         printing = .false.
         formatted = .false.
         capture = .false.
@@ -1732,7 +1740,10 @@ contains
             ubuf = print_stack(nprint)%ubuf
             ulen = print_stack(nprint)%ulen
         end if
-        if (formatted) call fmt_pop()
+        if (formatted) then
+            run_format = print_stack(nprint)%run_format
+            call fmt_pop()
+        end if
         nprint = nprint - 1
         printing = .true.
     end subroutine pop_print
@@ -2288,6 +2299,10 @@ contains
         ! An assumed-rank dummy takes the rank of its actual argument.
         if (prog%arrays(d)%assumed_rank) arrs(d)%rank = arrs(a)%rank
         r = arrs(d)%rank
+        if (prog%arrays(d)%any_type) then
+            arrs(d)%bank = arrs(a)%bank
+            arrs(d)%kind = arrs(a)%kind
+        end if
         arrs(d)%iv => arrs(a)%iv
         arrs(d)%rv => arrs(a)%rv
         arrs(d)%lv => arrs(a)%lv

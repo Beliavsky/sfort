@@ -619,6 +619,9 @@ module sf_compiler
         integer :: row = 0
         !> For a CLASS array dummy: hsym is the array of handles.
         logical :: arr = .false.
+        !> For a CLASS(*) dummy given an element of a CLASS(*) array (actual):
+        !> copied back by its dynamic type, found when the program runs.
+        logical :: any_elem = .false.
     end type copyback_t
     type(copyback_t) :: copybacks(256)
     integer :: ncopyback = 0
@@ -1041,9 +1044,10 @@ module sf_compiler
             logical, intent(in) :: back
         end function heap_copy
 
-        module recursive integer function any_copy(k, back) result(h)
+        module recursive integer function any_copy(k, back, out) result(h)
             integer, value :: k
             logical, intent(in) :: back
+            logical, intent(in), optional :: out
         end function any_copy
 
         module recursive subroutine finish_copies(mark)
@@ -1689,6 +1693,37 @@ module sf_compiler
             integer, value :: n
         end function is_any_node
 
+        module integer function any_array_sym(n) result(id)
+            integer, value :: n
+        end function any_array_sym
+
+        module logical function any_array_dummy(pid, i)
+            integer, value :: pid, i
+        end function any_array_dummy
+
+        module subroutine check_any_array_actual(k, pid, i)
+            integer, value :: k, pid, i
+        end subroutine check_any_array_actual
+
+        module integer function any_type_code(ty)
+            integer, value :: ty
+        end function any_type_code
+
+        module function any_array_type(id) result(code)
+            integer, value :: id
+            type(val_t) :: code
+        end function any_array_type
+
+        module recursive subroutine any_element(e, id, hid, row, back, out)
+            integer, value :: e, id, hid, row
+            logical, intent(in) :: back
+            logical, intent(in), optional :: out
+        end subroutine any_element
+
+        module subroutine wrapper_store_defined(w, row, e)
+            integer, value :: w, row, e
+        end subroutine wrapper_store_defined
+
         module function wrapper_value(w, h) result(e)
             integer, value :: w, h
             integer :: e
@@ -1699,9 +1734,10 @@ module sf_compiler
             type(val_t), intent(in) :: t
         end subroutine any_combine
 
-        module recursive integer function any_value(e, row, w) result(hid)
+        module recursive integer function any_value(e, row, w, out) result(hid)
             integer, value :: e
             integer, intent(out) :: row, w
+            logical, intent(in), optional :: out
         end function any_value
 
         module recursive subroutine any_store(t, e)

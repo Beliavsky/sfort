@@ -234,7 +234,8 @@ module sf_bytecode
                                   S_CMD_STATUS = 23, S_ENV_VALUE = 24, S_ENV_LENGTH = 25, S_ENV_STATUS = 26, &
                                   S_EXEC_RUN = 27, S_EXEC_EXIT = 28, S_EXEC_CMDSTAT = 29, S_EXEC_MSG = 30, &
                                   S_NORM2 = 31, S_CONTIG_ARR = 32, S_CONTIG_SEC = 33, S_DENSE = 34, &
-                                  S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37, S_EXEC_WAIT = 38
+                                  S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37, S_EXEC_WAIT = 38, &
+                                  S_ARR_TYPE = 39
     !> `IEEE_ARITHMETIC`: a (and b) are REAL arguments of kind k. Classes are
     !> ordinals: 1 signaling NaN, 2 quiet NaN, 3 -Inf, 4 negative normal,
     !> 5 negative subnormal, 6 -0, 7 +0, 8 positive subnormal, 9 positive
@@ -273,6 +274,9 @@ module sf_bytecode
         logical :: is_scalar = .false.
         !> An assumed-rank dummy, x(..): bound with the rank of the actual.
         logical :: assumed_rank = .false.
+        !> A CLASS(*) array dummy: bound, it takes the bank, kind and length of
+        !> its actual argument, which are its dynamic type.
+        logical :: any_type = .false.
         !> CHARACTER arrays: the length of each element, or -1 when elements
         !> keep their own length (temporaries, deferred length).
         integer :: clen = -1

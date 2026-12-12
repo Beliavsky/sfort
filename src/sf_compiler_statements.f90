@@ -1546,14 +1546,26 @@ contains
     module recursive subroutine gen_select_type(s)
         integer, value :: s
         integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt, k2
-        integer :: ends(512), nend, jumps(512), njump
+        integer :: ends(512), nend, jumps(512), njump, xid
         integer, allocatable :: order(:)
-        logical :: poly, used(256), anysel
+        logical :: poly, used(256), anysel, anyarr
         type(val_t) :: tid, c, cv, aval
         character(:), allocatable :: an
         call locate(s)
         anysel = is_any_node(nodes(s)%a)
-        if (anysel) then
+        ! A CLASS(*) array: its dynamic type is that of the array it is bound to.
+        xid = any_array_sym(nodes(s)%a)
+        anyarr = xid > 0
+        if (anyarr) then
+            if (nodes(nodes(s)%a)%kind /= N_NAME) &
+                call error_at(nodes(s)%a, 'SELECT TYPE of a part of a CLASS(*) array is not supported yet')
+            anysel = .true.
+        end if
+        if (anyarr) then
+            h = nodes(s)%a
+            sdt = 0
+            poly = .true.
+        else if (anysel) then
             h = nodes(s)%a
             sdt = 0
             poly = .true.
@@ -1572,7 +1584,9 @@ contains
         end if
         ! The handle, fixed now, and the dynamic type.
         hid = hidden_handle()
-        if (anysel) then
+        if (anyarr) then
+            tid = any_array_type(xid)
+        else if (anysel) then
             ! CLASS(*): the value is type * ANY_SHIFT + the object.
             aval = gen_expr(h)
             call locate(s)
@@ -1656,6 +1670,15 @@ contains
             if (nodes(g)%op /= 3) then
                 gt = guard_type(g)
                 do t = 1, ndtypes
+                    if (anyarr) then
+                        ! (Only TYPE IS of an intrinsic type can match.)
+                        if (t /= gt .or. nodes(g)%op /= 1 .or. .not. any(wrapper == t)) cycle
+                        cv = constant_int(int(any_type_code(dtypes(t)%leaves(1)%ty), i8), TY_I8)
+                        pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
+                        njump = njump + 1
+                        jumps(njump) = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+                        cycle
+                    end if
                     if (nodes(g)%op == 1 .and. t /= gt) cycle
                     if (nodes(g)%op == 2 .and. .not. extends_type(t, gt)) cycle
                     cv = constant_int(int(t, i8), TY_I8)
@@ -1673,7 +1696,9 @@ contains
             ! The block, with the associate name of the guard's type.
             an_node = cur_scope
             cur_scope = push_scope(an_node)
-            if (len(an) > 0) then
+            if (len(an) > 0 .and. anyarr) then
+                call array_guard_name(an, gt, nodes(g)%op == 3)
+            else if (len(an) > 0) then
                 if (anysel .and. nodes(g)%op == 3) then
                     ! CLASS DEFAULT of a CLASS(*) selector: still CLASS(*).
                     k2 = add_symbol(an, TY_I8, aval%slot, .false.)
@@ -1740,6 +1765,32 @@ contains
             ipc = emit(OP_ISUB, idx%slot, syms(hsym)%slot, one%slot, 0, 8, at_line, at_col)
             ipc = emit(OP_PASSOC_ELEM, arr, syms(col)%arr, idx%slot, 0, 0, at_line, at_col)
         end subroutine intrinsic_guard_name
+
+        !> In a guard of a CLASS(*) array selector (symbol xid): the name is a
+        !> view of the same array, of the guard's intrinsic type w (still
+        !> CLASS(*) in CLASS DEFAULT; a derived type's guard never runs).
+        subroutine array_guard_name(name, w, dflt)
+            character(*), intent(in) :: name
+            integer, value :: w
+            logical, intent(in) :: dflt
+            integer :: arr, id2, ity, ipc
+            if (dflt .or. .not. any(wrapper == w)) then
+                id2 = add_symbol(name, TY_I8, 0, .false.)
+                syms(id2)%is_any = .true.
+                syms(id2)%rank = syms(xid)%rank
+                syms(id2)%arr = syms(xid)%arr
+                syms(id2)%intent_in = syms(xid)%intent_in
+                return
+            end if
+            ity = dtypes(w)%leaves(1)%ty
+            arr = new_array(name, syms(xid)%rank)
+            call set_array_type(arr, ity)
+            id2 = add_symbol(name, ity, 0, .false.)
+            syms(id2)%rank = syms(xid)%rank
+            syms(id2)%arr = arr
+            syms(id2)%intent_in = syms(xid)%intent_in
+            ipc = emit(OP_BIND, arr, syms(xid)%arr, 0, 0, 0, at_line, at_col)
+        end subroutine array_guard_name
 
         subroutine guard_name(name, t, is_poly, hsym)
             character(*), intent(in) :: name

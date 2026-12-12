@@ -2005,7 +2005,7 @@ contains
                         procs(pid)%dintent(j) = INTENT_INOUT
                     end if
                     if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) /= INTENT_IN .and. &
-                        procs(pid)%dintent(j) /= 0 .and. (procs(pid)%pure .or. procs(pid)%elemental)) &
+                        procs(pid)%dintent(j) /= 0 .and. procs(pid)%pure) &
                         call error('dummy argument "'//nm//'" of '//what//' must be INTENT(IN), '// &
                                    'since it is PURE or ELEMENTAL')
                     ! Without INTENT, a function argument is INTENT(IN), unless the
@@ -2068,7 +2068,8 @@ contains
                     ddt(j) = sdt
                     procs(pid)%oclass(j) = iand(attrs, DECL_CLASS) /= 0
                     procs(pid)%dany(j) = any_decl
-                    if (any_decl .and. shape /= 0) call error('arrays of CLASS(*) are not supported yet')
+                    if (any_decl .and. shape /= 0 .and. iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) /= 0) &
+                        call error('ALLOCATABLE and POINTER arrays of CLASS(*) are not supported yet')
                     ! A CLASS dummy of a type that cannot be in a heap is passed
                     ! like TYPE(t), without polymorphism.
                     use_handle = iand(attrs, DECL_POINTER) /= 0
@@ -2175,6 +2176,9 @@ contains
                         procs(pid)%rrank = nkids(shape)
                         procs(pid)%ralloc = iand(attrs, DECL_ALLOCATABLE) /= 0 .or. procs(pid)%rpointer
                         if (.not. procs(pid)%ralloc) procs(pid)%rshape = shape
+                        ! (The length of a CHARACTER array result's elements.)
+                        if (ty == TY_STR .and. iand(attrs, DECL_LEN_COLON + DECL_LEN_STAR) == 0 .and. &
+                            nodes(s)%c /= 0) procs(pid)%rlen_node = nodes(s)%c
                     else if (ty == TY_STR) then
                         if (iand(attrs, DECL_LEN_STAR) /= 0) &
                             call error('assumed-length (len=*) function results are not supported; '// &
@@ -2246,6 +2250,7 @@ contains
             else
                 a = new_array(procs(pid)%dname(j)%s, procs(pid)%drank(j))
                 call set_array_type(a, ty)
+                prog%arrays(a)%any_type = procs(pid)%dany(j)
                 prog%arrays(a)%lo(1:procs(pid)%drank(j)) = dlo(1:procs(pid)%drank(j), j)
                 prog%arrays(a)%assumed_rank = procs(pid)%dassumed_rank(j)
                 procs(pid)%dstore(j) = a
@@ -3019,11 +3024,12 @@ contains
 
     !> Value k passed to a CLASS(*) dummy: the node of a CLASS(*) copy of it,
     !> copied back (if back and k is a variable) and freed after the call.
-    module recursive integer function any_copy(k, back) result(h)
+    module recursive integer function any_copy(k, back, out) result(h)
         integer, value :: k
         logical, intent(in) :: back
+        logical, intent(in), optional :: out
         integer :: hid, row, w
-        hid = any_value(k, row, w)
+        hid = any_value(k, row, w, out)
         if (ncopyback == size(copybacks)) call error('too many values are passed to CLASS(*) dummies at once')
         ncopyback = ncopyback + 1
         copybacks(ncopyback)%hsym = hid
@@ -3033,6 +3039,9 @@ contains
         copybacks(ncopyback)%row = row
         copybacks(ncopyback)%back = back .and. w /= 0 .and. definable_actual(k)
         if (back .and. w /= 0 .and. is_struct(k, w)) copybacks(ncopyback)%back = struct_variable(k)
+        copybacks(ncopyback)%any_elem = any_array_sym(k) > 0
+        if (copybacks(ncopyback)%any_elem) &
+            copybacks(ncopyback)%back = back .and. .not. syms(any_array_sym(k))%intent_in
         h = name_node_of(hid)
     end function any_copy
 
@@ -3046,7 +3055,10 @@ contains
                 cycle
             end if
             if (copybacks(i)%any) then
-                if (copybacks(i)%back) then
+                if (copybacks(i)%back .and. copybacks(i)%any_elem) then
+                    call any_element(copybacks(i)%actual, any_array_sym(copybacks(i)%actual), &
+                                     copybacks(i)%hsym, copybacks(i)%row, .true.)
+                else if (copybacks(i)%back) then
                     if (any(wrapper == copybacks(i)%dt)) then
                         call emit_assignment(copybacks(i)%actual, &
                                              wrapper_value(copybacks(i)%dt, name_node_of(copybacks(i)%row)))
@@ -3113,8 +3125,10 @@ contains
                     end if
                     cycle
                 end if
-                if (procs(pid)%dany(e) .and. oact(j) /= 0) then
-                    if (.not. is_any_node(oact(j))) actual(e) = any_copy(oact(j), procs(pid)%dintent(e) /= INTENT_IN)
+                if (procs(pid)%dany(e) .and. procs(pid)%drank(e) == 0 .and. oact(j) /= 0) then
+                    ! (For INTENT(OUT), the value need not be defined.)
+                    if (.not. is_any_node(oact(j))) actual(e) = any_copy(oact(j), procs(pid)%dintent(e) /= INTENT_IN, &
+                                                                         procs(pid)%dintent(e) == INTENT_OUT)
                     cycle
                 end if
                 if (procs(pid)%dptr_dt(e) > 0 .and. oact(j) /= 0 .and. procs(pid)%drank(e) > 0) then

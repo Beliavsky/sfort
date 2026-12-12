@@ -726,7 +726,20 @@ heap; a structure is copied into a row of its own type's heap. TYPE IS
 (integer) compares the type with the wrapper's, and its associate name is a
 scalar pointer to the wrapper's component, so `v = v + 1` changes the
 value held. Copies (`OP_ANY_CLONE`) and frees (`OP_ANY_FREE`) find the
-hierarchy from the type at run time.
+hierarchy from the type at run time. An INTENT(OUT) CLASS(*) dummy is still
+given its actual's value (and whether it is defined), since its handle
+brings the dynamic type that SELECT TYPE tests.
+
+A CLASS(*) array dummy is not an array of handles: it is bound to its
+actual argument (an array of intrinsic type) like any array dummy, and its
+storage array, marked `any_type`, takes the actual's bank and kind when
+bound, so its dynamic type is `bank*16 + kind` (`S_ARR_TYPE`). TYPE IS
+(integer) compares that code and binds its associate name, a typed array,
+to the same storage, so values stored there reach the actual. An element
+passed to a CLASS(*) scalar dummy is wrapped like a scalar by a test of
+each intrinsic type (`any_element`), through a typed view of the array, and
+copied back after the call. STORAGE_SIZE of CLASS(*) entities is found the
+same way, at run time.
 
 A CLASS array is an array of handles, one object per element (all of one
 dynamic type, as Fortran requires), with an alias `s$h` for the handles

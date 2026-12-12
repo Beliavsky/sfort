@@ -1715,8 +1715,129 @@ contains
         if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) return
         id = lookup(nodes(n)%name)
         if (id == 0) return
-        yes = syms(id)%is_any
+        ! (Not a CLASS(*) array or its element: see any_array_sym. An array
+        ! of structures with a CLASS(*) component has a leaf of handles.)
+        yes = syms(id)%is_any .and. .not. any_storage(id)
     end function is_any_node
+
+    !> The symbol of the CLASS(*) array that node n names (whole, or an
+    !> element or section of it), else 0.
+    module integer function any_array_sym(n) result(id)
+        integer, value :: n
+        id = 0
+        if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) return
+        id = lookup(nodes(n)%name)
+        if (id == 0) return
+        if (.not. (syms(id)%is_any .and. any_storage(id))) id = 0
+    end function any_array_sym
+
+    !> Whether symbol id is a CLASS(*) array that has its actual's storage.
+    logical function any_storage(id)
+        integer, value :: id
+        any_storage = .false.
+        if (syms(id)%rank == 0 .or. syms(id)%arr <= 0) return
+        any_storage = prog%arrays(syms(id)%arr)%any_type
+    end function any_storage
+
+    !> Whether dummy i of procedure pid is a CLASS(*) array.
+    module logical function any_array_dummy(pid, i)
+        integer, value :: pid, i
+        any_array_dummy = procs(pid)%dany(i) .and. procs(pid)%drank(i) > 0
+    end function any_array_dummy
+
+    !> Actual argument k of dummy i of pid: a CLASS(*) array dummy takes an
+    !> array of an intrinsic type (its storage, with its type), and a CLASS(*)
+    !> array can only be passed to one.
+    module subroutine check_any_array_actual(k, pid, i)
+        integer, value :: k, pid, i
+        integer :: dt
+        call locate(k)
+        if (any_array_dummy(pid, i)) then
+            if (is_struct(k, dt) .or. class_array_dt(k) /= 0) &
+                call error('arrays of derived type cannot be passed to a CLASS(*) array yet')
+        else if (any_array_sym(k) > 0) then
+            call error('a CLASS(*) array or its element can only be passed to a CLASS(*) dummy; use SELECT TYPE')
+        end if
+        call locate(k)
+    end subroutine check_any_array_actual
+
+    !> The dynamic type of a CLASS(*) array that holds values of intrinsic type
+    !> ty, as S_ARR_TYPE gives it: bank*16 + kind.
+    module integer function any_type_code(ty)
+        integer, value :: ty
+        any_type_code = bank_of(ty)*16 + kind_of(ty)
+    end function any_type_code
+
+    !> The dynamic type of CLASS(*) array symbol id (see any_type_code).
+    module function any_array_type(id) result(code)
+        integer, value :: id
+        type(val_t) :: code
+        integer :: pc
+        code = temp(TY_I8)
+        pc = emit(OP_CALL_INTRINSIC, code%slot, syms(id)%arr, 0, S_ARR_TYPE, 0, at_line, at_col)
+    end function any_array_type
+
+    !> Element e of CLASS(*) array symbol id, by its dynamic type (one branch
+    !> for each intrinsic type, with a view of the array of that type): not
+    !> back, a new CLASS(*) value in symbol hid holding a copy of it (its object
+    !> in symbol row); back, the element gets the value of that object again.
+    module recursive subroutine any_element(e, id, hid, row, back, out)
+        integer, value :: e, id, hid, row
+        logical, intent(in) :: back
+        logical, intent(in), optional :: out
+        integer :: ty, j, arr, vid, el, w, pc, jskip, nend
+        integer :: ends(TY_LAST_INTRINSIC)
+        type(val_t) :: code, cv, c, tv
+        call locate(e)
+        if (nodes(e)%kind /= N_CALL) call error('a whole CLASS(*) array cannot be given where a CLASS(*) scalar '// &
+                                                'is wanted')
+        if (rank_of(e) > 0) call error('a section of a CLASS(*) array cannot be given where a CLASS(*) scalar '// &
+                                       'is wanted')
+        code = any_array_type(id)
+        c = temp(TY_L)
+        nend = 0
+        do ty = TY_I4, TY_LAST_INTRINSIC
+            if (ty == TY_DT) cycle
+            cv = constant_int(int(any_type_code(ty), i8), TY_I8)
+            pc = emit(OP_IEQ, c%slot, code%slot, cv%slot, 0, 0, at_line, at_col)
+            jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            arr = new_array('', syms(id)%rank)
+            call set_array_type(arr, ty)
+            vid = add_symbol('$av'//int_str(int(arr, i8)), ty, 0, .false.)
+            syms(vid)%rank = syms(id)%rank
+            syms(vid)%arr = arr
+            pc = emit(OP_BIND, arr, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            el = new_node(N_CALL, nodes(e)%line, nodes(e)%col)
+            nodes(el)%name = syms(vid)%name
+            do j = 1, nkids(e)
+                call add_kid(el, kid(e, j))
+            end do
+            w = wrapper(ty)
+            if (back) then
+                call emit_assignment(el, wrapper_value(w, name_node_of(row)))
+            else
+                call new_object(row, w)
+                if (present(out)) then
+                    if (out) then
+                        call wrapper_store_defined(w, row, el)
+                    else
+                        call emit_assignment(wrapper_value(w, name_node_of(row)), el)
+                    end if
+                else
+                    call emit_assignment(wrapper_value(w, name_node_of(row)), el)
+                end if
+                tv = constant_int(int(w, i8), TY_I8)
+                call any_combine(hid, tv, row)
+            end if
+            call locate(e)
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jskip, prog%nc + 1)
+        end do
+        do j = 1, nend
+            call patch_target(ends(j), prog%nc + 1)
+        end do
+    end subroutine any_element
 
     !> The component v of the wrapper object (type w) with handle node h.
     module function wrapper_value(w, h) result(e)
@@ -1742,15 +1863,25 @@ contains
     !> A new CLASS(*) value holding a copy of e, in a new hidden variable
     !> (returned); row gets the object's handle (0 for a copy of a CLASS(*)),
     !> w its type when that is known (0 otherwise).
-    module recursive integer function any_value(e, row, w) result(hid)
+    module recursive integer function any_value(e, row, w, out) result(hid)
         integer, value :: e
         integer, intent(out) :: row, w
+        logical, intent(in), optional :: out
+        logical :: undefined_ok
         integer :: hv, edt, pc, t
         logical :: poly
         type(val_t) :: v, tv
         hid = hidden_handle()
         row = 0
         w = 0
+        undefined_ok = .false.
+        if (present(out)) undefined_ok = out
+        if (any_array_sym(e) > 0) then
+            ! An element of a CLASS(*) array: by its dynamic type.
+            row = hidden_handle()
+            call any_element(e, any_array_sym(e), hid, row, .false., undefined_ok)
+            return
+        end if
         if (is_any_node(e)) then
             v = gen_expr(e)
             call locate(e)
@@ -1784,11 +1915,47 @@ contains
             if (t == TY_NONE .or. t > TY_LAST_INTRINSIC) call error_at(e, 'this value cannot be held by CLASS(*)')
             w = wrapper(t)
             call new_object(row, w)
-            call emit_assignment(wrapper_value(w, name_node_of(row)), e)
+            if (undefined_ok) then
+                call wrapper_store_defined(w, row, e)
+            else
+                call emit_assignment(wrapper_value(w, name_node_of(row)), e)
+            end if
             tv = constant_int(int(w, i8), TY_I8)
         end if
         call any_combine(hid, tv, row)
     end function any_value
+
+    !> The object in symbol row of wrapper type w gets variable e's value and
+    !> whether it is defined (for an INTENT(OUT) CLASS(*) dummy, whose actual
+    !> argument need not be defined; a CHARACTER one brings its length).
+    module subroutine wrapper_store_defined(w, row, e)
+        integer, value :: w, row, e
+        integer :: col, id, pc
+        type(val_t) :: one, idx, src
+        call locate(e)
+        id = 0
+        if (nodes(e)%kind == N_NAME .or. nodes(e)%kind == N_CALL) id = lookup(nodes(e)%name)
+        if (id == 0) then
+            call emit_assignment(wrapper_value(w, name_node_of(row)), e)
+            return
+        end if
+        if (nodes(e)%kind == N_NAME .and. syms(id)%rank == 0 .and. syms(id)%slot /= 0) then
+            src = val_t(syms(id)%slot, syms(id)%ty)
+        else if (nodes(e)%kind == N_CALL .and. syms(id)%rank > 0 .and. syms(id)%proc == 0 .and. &
+                 rank_of(e) == 0) then
+            src = temp(syms(id)%ty)
+            pc = emit(OP_ALOADX, src%slot, syms(id)%arr, gen_index(e, id), 0, 0, at_line, at_col)
+        else
+            call emit_assignment(wrapper_value(w, name_node_of(row)), e)
+            return
+        end if
+        call locate(e)
+        col = lookup(heap_name(w)//'%v')
+        one = constant_int(1_i8, TY_I8)
+        idx = temp(TY_I8)
+        pc = emit(OP_ISUB, idx%slot, syms(row)%slot, one%slot, 0, 8, at_line, at_col)
+        pc = emit(OP_ASTOREX, 0, syms(col)%arr, idx%slot, src%slot, 0, at_line, at_col)
+    end subroutine wrapper_store_defined
 
     !> t = e for a CLASS(*) entity t: a copy of e (the old object is freed).
     module recursive subroutine any_store(t, e)

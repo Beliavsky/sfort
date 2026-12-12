@@ -3314,9 +3314,10 @@ contains
                 cycle
             end if
             call locate(k)
+            call check_any_array_actual(k, pid, i)
             if (passes_optional(k, pid, i)) then
                 how(i) = -2
-                if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i)) &
+                if (syms(lookup(nodes(k)%name))%ty /= procs(pid)%dty(i) .and. .not. any_array_dummy(pid, i)) &
                     call error('argument "'//dname//'" of "'//sname//'" must be '//type_name(procs(pid)%dty(i))// &
                                ', not '//type_name(syms(lookup(nodes(k)%name))%ty))
                 cycle
@@ -3492,7 +3493,7 @@ contains
                     end do
                 end if
             end if
-            if (vals(i)%ty /= procs(pid)%dty(i)) &
+            if (vals(i)%ty /= procs(pid)%dty(i) .and. .not. any_array_dummy(pid, i)) &
                 call error('argument "'//dname//'" of "'//sname//'" must be '//type_name(procs(pid)%dty(i))// &
                            ', not '//type_name(vals(i)%ty))
         end do
@@ -3511,11 +3512,14 @@ contains
                     pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 end if
             case (1)
-                ! A CHARACTER argument is always copied in, since it brings its length.
-                if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i)) &
+                ! A CHARACTER argument is always copied in, since it brings its length,
+                ! and a CLASS(*) one, since it brings its dynamic type.
+                if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i) .or. &
+                    procs(pid)%dany(i)) &
                     pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
-                if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i)) &
+                if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i) .or. &
+                    procs(pid)%dany(i)) &
                     pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)

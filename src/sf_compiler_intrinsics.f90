@@ -2427,6 +2427,10 @@ contains
             end select
         end if
         call locate(n)
+        if (is_any_node(a) .or. any_array_sym(a) > 0) then
+            v = any_storage_size(a, rt)
+            return
+        end if
         if (is_struct(a, dt)) then
             call type_layout(dt, bytes, align)
             v = constant_int(8*bytes, rt)
@@ -2451,6 +2455,114 @@ contains
         call scalar_layout(ty, 0, bytes, align)
         v = constant_int(8*bytes, rt)
     end function gen_storage_size
+
+    !> STORAGE_SIZE of CLASS(*) entity a (a scalar, or an array or its element),
+    !> of kind rt: that of its dynamic type, found when the program runs.
+    function any_storage_size(a, rt) result(v)
+        integer, value :: a, rt
+        type(val_t) :: v
+        type(val_t) :: aval, tid, cv, c, sz, ln, eight
+        integer :: ty, dt, pc, jskip, nend, id, hid, j
+        integer, allocatable :: ends(:)
+        integer(i8) :: bytes, align
+        logical :: arr
+        allocate (ends(TY_LAST_INTRINSIC + ndtypes))
+        id = any_array_sym(a)
+        arr = id > 0
+        if (arr) then
+            tid = any_array_type(id)
+        else
+            aval = gen_expr(a)
+            call locate(a)
+            hid = hidden_handle()
+            cv = constant_int(ANY_SHIFT, TY_I8)
+            tid = temp(TY_I8)
+            pc = emit(OP_IDIV, tid%slot, aval%slot, cv%slot, 0, 8, at_line, at_col)
+            pc = emit(OP_IMOD, syms(hid)%slot, aval%slot, cv%slot, 0, 8, at_line, at_col)
+        end if
+        v = temp(rt)
+        sz = constant_int(0_i8, rt)
+        pc = emit(mov_op(rt), v%slot, sz%slot, 0, 0, 0, at_line, at_col)
+        c = temp(TY_L)
+        nend = 0
+        eight = constant_int(8_i8, rt)
+        do ty = TY_I4, TY_LAST_INTRINSIC
+            if (ty == TY_DT) cycle
+            if (arr) then
+                cv = constant_int(int(any_type_code(ty), i8), TY_I8)
+            else
+                cv = constant_int(int(wrapper(ty), i8), TY_I8)
+            end if
+            pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
+            jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            if (ty == TY_STR) then
+                ! 8 * the length of the value.
+                ln = temp(rt)
+                if (arr) then
+                    pc = emit(OP_ALEN, ln%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                else
+                    sz = gen_expr(wrapper_value(wrapper(ty), name_node_of(hid)))
+                    pc = emit(OP_CFUNC, ln%slot, sz%slot, 0, CF_LEN, 0, at_line, at_col)
+                end if
+                pc = emit(OP_IMUL, v%slot, ln%slot, eight%slot, 0, kind_of(rt), at_line, at_col)
+            else
+                call scalar_layout(ty, 0, bytes, align)
+                sz = constant_int(8*bytes, rt)
+                pc = emit(mov_op(rt), v%slot, sz%slot, 0, 0, 0, at_line, at_col)
+            end if
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jskip, prog%nc + 1)
+        end do
+        if (.not. arr) then
+            ! A derived type held by CLASS(*).
+            do dt = 1, ndtypes
+                if (any(wrapper == dt) .or. dtypes(dt)%heap == 0) cycle
+                cv = constant_int(int(dt, i8), TY_I8)
+                pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
+                jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+                if (layout_known(dt)) then
+                    call type_layout(dt, bytes, align)
+                    sz = constant_int(8*bytes, rt)
+                    pc = emit(mov_op(rt), v%slot, sz%slot, 0, 0, 0, at_line, at_col)
+                else
+                    pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='STORAGE_SIZE of '// &
+                              dt_name(dt)//' is not supported yet, since it has ALLOCATABLE or POINTER '// &
+                              'components'), 0, 0, 0, at_line, at_col)
+                end if
+                nend = nend + 1
+                ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(jskip, prog%nc + 1)
+            end do
+        end if
+        do j = 1, nend
+            call patch_target(ends(j), prog%nc + 1)
+        end do
+    end function any_storage_size
+
+    !> Whether type_layout can lay out derived type dt (not one with
+    !> ALLOCATABLE, POINTER or polymorphic components).
+    recursive logical function layout_known(dt) result(yes)
+        integer, value :: dt
+        integer :: c, m
+        yes = .false.
+        do c = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(c)%name == '$empty') cycle
+            associate (cp => dtypes(dt)%comps(c))
+                if (cp%alloc .or. cp%ptr_dt /= 0) return
+                do m = cp%leaf0, cp%leaf0 + cp%nleaf - 1
+                    if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%deferred .or. &
+                        dtypes(dt)%leaves(m)%pointer .or. dtypes(dt)%leaves(m)%ptr_dt /= 0 .or. &
+                        dtypes(dt)%leaves(m)%ragged .or. dtypes(dt)%leaves(m)%pproc /= 0 .or. &
+                        dtypes(dt)%leaves(m)%is_class .or. dtypes(dt)%leaves(m)%is_any) return
+                end do
+                if (cp%dt /= 0) then
+                    if (.not. layout_known(cp%dt)) return
+                end if
+            end associate
+        end do
+        yes = .true.
+    end function layout_known
 
     !> Size and alignment in bytes of an object of type ty (a CHARACTER of
     !> length clen).
