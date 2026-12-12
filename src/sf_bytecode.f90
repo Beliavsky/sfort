@@ -180,7 +180,9 @@ module sf_bytecode
                                   IO_DIRECT = 19, IO_FORMATTED = 20, IO_UNFORMATTED = 21, IO_STREAM = 22, &
                                   IO_SIZE = 23, IO_POS = 24, IO_RECL = 25, &
                                   IO_DECIMAL = 26, IO_SIGN = 27, IO_ROUND = 28, IO_DELIM = 29, &
-                                  IO_PAD = 30, IO_BLANK = 31, IO_LEADING_ZERO = 32, IO_NSPEC = 32
+                                  IO_PAD = 30, IO_BLANK = 31, IO_LEADING_ZERO = 32, &
+                                  IO_NEXTREC = 33, IO_NAMED = 34, IO_ENCODING = 35, IO_PENDING = 36, &
+                                  IO_ASYNCHRONOUS = 37, IO_NSPEC = 37
     !> The connection modes, IO_DECIMAL to IO_LEADING_ZERO (OPEN, INQUIRE, and
     !> for one statement, READ and WRITE with OP_IO_MODE).
     integer, parameter, public :: IO_MODE1 = IO_DECIMAL, IO_MODE2 = IO_LEADING_ZERO

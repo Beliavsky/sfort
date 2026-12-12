@@ -164,6 +164,8 @@ module sf_vm
     !> BLANK=, LEADING_ZERO=, in upper case: those of the next READ or WRITE
     !> statement ('' when not given), and those of each unit OPEN gave them.
     character(len=20) :: pend_mode(IO_MODE1:IO_MODE2) = ''
+    !> POS= of the next READ or WRITE (0: none).
+    integer(i8) :: pend_pos = 0
     type :: umode_t
         integer :: unit = 0
         character(len=20) :: m(IO_MODE1:IO_MODE2) = ''
@@ -777,7 +779,13 @@ contains
             case (OP_IO_MODE)
                 ! A connection mode (DECIMAL=, ROUND=, ... ; specifier code a) for the
                 ! next data transfer statement, from string slot b
-                pend_mode(a) = mode_value(a, getc(b), 'a READ or WRITE statement')
+                ! (POS=, a = IO_POS: the position from INTEGER slot b.)
+                if (a == IO_POS) then
+                    pend_pos = geti(b)
+                    if (pend_pos < 1) call fail('POS= must be positive, not '//int_str(pend_pos))
+                else
+                    pend_mode(a) = mode_value(a, getc(b), 'a READ or WRITE statement')
+                end if
             case (OP_SHIFT_OPTS)
                 ! Array SHIFT (a) and BOUNDARY (b) arguments, or 0, for the next
                 ! OP_CSHIFT or OP_EOSHIFT
@@ -1468,6 +1476,28 @@ contains
         if (out_ios /= 0) out_msg = trim(msg)
     end subroutine unf_write
 
+    !> POS= of a READ or WRITE on unit u: the stream is positioned there
+    !> before the transfer (F2018 12.6.2.11), by a statement of no items.
+    subroutine position_stream(u, stream, what)
+        integer, intent(in) :: u
+        logical, intent(in) :: stream
+        character(*), intent(in) :: what
+        integer(i8) :: q
+        integer :: ios
+        character(512) :: msg
+        q = pend_pos
+        pend_pos = 0
+        if (.not. stream) call fail('POS= is not allowed in a '//what//' on unit '//int_str(int(u, i8))// &
+                                    ', which is not connected for stream access')
+        msg = ''
+        if (what == 'READ') then
+            read (u, pos=q, iostat=ios, iomsg=msg)
+        else
+            write (u, pos=q, iostat=ios, iomsg=msg)
+        end if
+        if (ios /= 0) call fail(trim(msg))
+    end subroutine position_stream
+
     !> The start of an unformatted READ: the record of a sequential file is
     !> read whole; a stream is read item by item.
     subroutine unf_read_begin()
@@ -1476,6 +1506,7 @@ contains
         character(512) :: msg
         rd_stream = .not. is_seq_unit(rd_unit)
         rd_rpos = 0
+        if (pend_pos /= 0) call position_stream(rd_unit, rd_stream, 'READ')
         if (rd_stream) return
         msg = ''
         read (rd_unit, iostat=ios, iomsg=msg) m
@@ -1867,6 +1898,13 @@ contains
             if (.not. capture) out_ios = 0
             unformatted = iand(c, PB_UNFORMATTED) /= 0
             if (unformatted) ulen = 0
+            if (pend_pos /= 0) then
+                if (.not. unformatted .or. capture) then
+                    pend_pos = 0
+                    call fail('POS= is supported only in an unformatted WRITE to a stream')
+                end if
+                call position_stream(out_unit, .not. is_seq_unit(out_unit), 'WRITE')
+            end if
             formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
                 call fmt_begin(prog%formats(a), out_unit, capture, out_advance)
@@ -5672,84 +5710,91 @@ contains
         end select
         select case (what)
         case (IOC_OPEN)
-            ! FORM= and ACCESS= are passed on. A sequential unformatted file is
-            ! opened as a stream, whose records sfort writes and reads.
-            access = 'sequential'
-            if (io_slot(IO_ACCESS) /= 0) access = lower(trim(adjustl(getc(io_slot(IO_ACCESS)))))
-            if (access == 'direct') call fail('ACCESS="DIRECT" files are not supported yet')
-            form = merge('unformatted', 'formatted  ', access == 'stream')
-            if (io_slot(IO_FORM) /= 0) form = lower(trim(adjustl(getc(io_slot(IO_FORM)))))
-            form = trim(form)
-            seq = form == 'unformatted' .and. access == 'sequential'
-            host_access = access
-            if (seq) host_access = 'stream'
-            if (io_slot(IO_NEWUNIT) == 0) call check_preconnected(u, 'open')
-            status = 'unknown'
-            if (io_slot(IO_STATUS) /= 0) status = getc(io_slot(IO_STATUS))
-            position = 'asis'
-            if (io_slot(IO_POSITION) /= 0) position = getc(io_slot(IO_POSITION))
-            if (io_slot(IO_FILE) /= 0) file = getc(io_slot(IO_FILE))
-            if (io_slot(IO_ACTION) /= 0) action = getc(io_slot(IO_ACTION))
-            if (io_slot(IO_RECL) /= 0) then
-                ! RECL=, the maximum record length (not for a stream).
-                if (host_access == 'stream') call fail('RECL= is not allowed for a stream or a sequential '// &
-                                                       'unformatted file in sfort')
-                if (.not. allocated(file)) call fail('RECL= is supported only with FILE= yet')
-                if (.not. allocated(action)) action = 'readwrite'
-                if (io_slot(IO_NEWUNIT) /= 0) then
-                    open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
-                          access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
+            if (mode_reopen()) then
+                ! OPEN of a preconnected unit without FILE= and the other
+                ! connection specifiers: its changeable modes (PAD=, ...)
+                ! change; those not given are kept (F2018 12.5.6.1).
+                call reopen_modes(u)
+            else
+                ! FORM= and ACCESS= are passed on. A sequential unformatted file is
+                ! opened as a stream, whose records sfort writes and reads.
+                access = 'sequential'
+                if (io_slot(IO_ACCESS) /= 0) access = lower(trim(adjustl(getc(io_slot(IO_ACCESS)))))
+                if (access == 'direct') call fail('ACCESS="DIRECT" files are not supported yet')
+                form = merge('unformatted', 'formatted  ', access == 'stream')
+                if (io_slot(IO_FORM) /= 0) form = lower(trim(adjustl(getc(io_slot(IO_FORM)))))
+                form = trim(form)
+                seq = form == 'unformatted' .and. access == 'sequential'
+                host_access = access
+                if (seq) host_access = 'stream'
+                if (io_slot(IO_NEWUNIT) == 0) call check_preconnected(u, 'open')
+                status = 'unknown'
+                if (io_slot(IO_STATUS) /= 0) status = getc(io_slot(IO_STATUS))
+                position = 'asis'
+                if (io_slot(IO_POSITION) /= 0) position = getc(io_slot(IO_POSITION))
+                if (io_slot(IO_FILE) /= 0) file = getc(io_slot(IO_FILE))
+                if (io_slot(IO_ACTION) /= 0) action = getc(io_slot(IO_ACTION))
+                if (io_slot(IO_RECL) /= 0) then
+                    ! RECL=, the maximum record length (not for a stream).
+                    if (host_access == 'stream') call fail('RECL= is not allowed for a stream or a sequential '// &
+                                                           'unformatted file in sfort')
+                    if (.not. allocated(file)) call fail('RECL= is supported only with FILE= yet')
+                    if (.not. allocated(action)) action = 'readwrite'
+                    if (io_slot(IO_NEWUNIT) /= 0) then
+                        open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
+                              access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
+                        if (ios == 0) then
+                            call seti(io_slot(IO_NEWUNIT), int(u, i8))
+                            call in_forget(u)
+                        end if
+                    else
+                        open (unit=u, file=file, status=status, action=action, position=position, form=form, &
+                              access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
+                    end if
+                else if (io_slot(IO_NEWUNIT) /= 0) then
+                    if (allocated(file) .and. allocated(action)) then
+                        open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
+                              access=host_access, iostat=ios, iomsg=msg)
+                    else if (allocated(file)) then
+                        open (newunit=u, file=file, status=status, position=position, form=form, access=host_access, &
+                              iostat=ios, iomsg=msg)
+                    else if (allocated(action)) then
+                        open (newunit=u, status=status, action=action, position=position, form=form, &
+                              access=host_access, iostat=ios, iomsg=msg)
+                    else
+                        open (newunit=u, status=status, position=position, form=form, access=host_access, &
+                              iostat=ios, iomsg=msg)
+                    end if
                     if (ios == 0) then
                         call seti(io_slot(IO_NEWUNIT), int(u, i8))
                         call in_forget(u)
                     end if
                 else
-                    open (unit=u, file=file, status=status, action=action, position=position, form=form, &
-                          access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
-                end if
-            else if (io_slot(IO_NEWUNIT) /= 0) then
-                if (allocated(file) .and. allocated(action)) then
-                    open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
-                          access=host_access, iostat=ios, iomsg=msg)
-                else if (allocated(file)) then
-                    open (newunit=u, file=file, status=status, position=position, form=form, access=host_access, &
-                          iostat=ios, iomsg=msg)
-                else if (allocated(action)) then
-                    open (newunit=u, status=status, action=action, position=position, form=form, &
-                          access=host_access, iostat=ios, iomsg=msg)
-                else
-                    open (newunit=u, status=status, position=position, form=form, access=host_access, &
-                          iostat=ios, iomsg=msg)
+                    if (allocated(file) .and. allocated(action)) then
+                        open (unit=u, file=file, status=status, action=action, position=position, form=form, &
+                              access=host_access, iostat=ios, iomsg=msg)
+                    else if (allocated(file)) then
+                        open (unit=u, file=file, status=status, position=position, form=form, access=host_access, &
+                              iostat=ios, iomsg=msg)
+                    else if (allocated(action)) then
+                        open (unit=u, status=status, action=action, position=position, form=form, &
+                              access=host_access, iostat=ios, iomsg=msg)
+                    else
+                        open (unit=u, status=status, position=position, form=form, access=host_access, &
+                              iostat=ios, iomsg=msg)
+                    end if
                 end if
                 if (ios == 0) then
-                    call seti(io_slot(IO_NEWUNIT), int(u, i8))
-                    call in_forget(u)
-                end if
-            else
-                if (allocated(file) .and. allocated(action)) then
-                    open (unit=u, file=file, status=status, action=action, position=position, form=form, &
-                          access=host_access, iostat=ios, iomsg=msg)
-                else if (allocated(file)) then
-                    open (unit=u, file=file, status=status, position=position, form=form, access=host_access, &
-                          iostat=ios, iomsg=msg)
-                else if (allocated(action)) then
-                    open (unit=u, status=status, action=action, position=position, form=form, &
-                          access=host_access, iostat=ios, iomsg=msg)
-                else
-                    open (unit=u, status=status, position=position, form=form, access=host_access, &
-                          iostat=ios, iomsg=msg)
-                end if
-            end if
-            if (ios == 0) then
-                call seq_unit_remove(u)
-                if (seq) call seq_unit_add(u)
-                if (form == 'formatted') then
-                    call set_unit_modes(u)
-                else
-                    do num = IO_MODE1, IO_MODE2
-                        if (io_slot(num) /= 0) call fail(mode_name(num)//'= is only for a formatted file')
-                    end do
-                    call drop_unit_modes(u)
+                    call seq_unit_remove(u)
+                    if (seq) call seq_unit_add(u)
+                    if (form == 'formatted') then
+                        call set_unit_modes(u)
+                    else
+                        do num = IO_MODE1, IO_MODE2
+                            if (io_slot(num) /= 0) call fail(mode_name(num)//'= is only for a formatted file')
+                        end do
+                        call drop_unit_modes(u)
+                    end if
                 end if
             end if
         case (IOC_CLOSE)
@@ -5803,6 +5848,28 @@ contains
         io_slot = 0
         io_flag = 0
     contains
+        !> Whether this OPEN only changes the modes of preconnected unit u.
+        logical function mode_reopen() result(yes)
+            yes = .false.
+            if (io_slot(IO_NEWUNIT) /= 0) return
+            if (u /= 0 .and. u /= 5 .and. u /= 6) return
+            yes = all([io_slot(IO_FILE), io_slot(IO_ACCESS), io_slot(IO_FORM), io_slot(IO_ACTION), &
+                       io_slot(IO_POSITION), io_slot(IO_RECL), io_slot(IO_STATUS)] == 0)
+        end function mode_reopen
+        subroutine reopen_modes(u)
+            integer, intent(in) :: u
+            character(len=20) :: old(IO_MODE1:IO_MODE2)
+            integer :: q, j
+            old = ''
+            do j = 1, numodes
+                if (umodes(j)%unit == u) old = umodes(j)%m
+            end do
+            call set_unit_modes(u)
+            do q = IO_MODE1, IO_MODE2
+                if (io_slot(q) == 0) umodes(numodes)%m(q) = old(q)
+            end do
+            ios = 0
+        end subroutine reopen_modes
         subroutine check_preconnected(u, what)
             integer, intent(in) :: u
             character(*), intent(in) :: what
@@ -5861,7 +5928,37 @@ contains
             if (io_slot(IO_SIZE) /= 0) call seti(io_slot(IO_SIZE), sz)
             if (io_slot(IO_POS) /= 0) call seti(io_slot(IO_POS), ps)
             if (io_slot(IO_RECL) /= 0) call seti(io_slot(IO_RECL), rl)
+            call inquire_host_only(seq)
         end subroutine inquire_more
+
+        !> NEXTREC=, NAMED=, ENCODING=, PENDING= and ASYNCHRONOUS=, as the
+        !> host's INQUIRE gives them (sfort has no direct access or
+        !> asynchronous transfers).
+        subroutine inquire_host_only(seq)
+            logical, intent(in) :: seq
+            character(32) :: enc, asy
+            logical :: nmd, pnd
+            integer(i8) :: nr
+            enc = 'UNDEFINED'
+            asy = 'UNDEFINED'
+            nmd = .false.
+            pnd = .false.
+            nr = 0
+            if (io_slot(IO_FILE) /= 0) then
+                inquire (file=getc(io_slot(IO_FILE)), named=nmd, encoding=enc, asynchronous=asy, nextrec=nr, &
+                         iostat=ios)
+                if (op .and. num /= -1) inquire (unit=num, pending=pnd, iostat=ios)
+            else
+                inquire (unit=u, named=nmd, encoding=enc, asynchronous=asy, pending=pnd, nextrec=nr, iostat=ios)
+            end if
+            ! (A sequential unformatted file is a stream to the host.)
+            if (seq) enc = 'UNDEFINED'
+            if (io_slot(IO_NEXTREC) /= 0) call seti(io_slot(IO_NEXTREC), nr)
+            if (io_slot(IO_NAMED) /= 0) call setl(io_slot(IO_NAMED), nmd)
+            if (io_slot(IO_PENDING) /= 0) call setl(io_slot(IO_PENDING), pnd)
+            if (io_slot(IO_ENCODING) /= 0) call set_text(IO_ENCODING, trim(enc))
+            if (io_slot(IO_ASYNCHRONOUS) /= 0) call set_text(IO_ASYNCHRONOUS, trim(asy))
+        end subroutine inquire_host_only
 
         subroutine set_text(spec, text)
             integer, intent(in) :: spec
@@ -5952,6 +6049,10 @@ contains
             if (rd_unit == 6 .or. rd_unit == 0) call fail('cannot read from unit '//int_str(int(rd_unit, i8))// &
                                                        ', which is for output')
             rd_unf = a == -1
+            if (pend_pos /= 0 .and. (.not. rd_unf .or. c /= 0)) then
+                pend_pos = 0
+                call fail('POS= is supported only in an unformatted READ from a stream')
+            end if
             if (rd_unf) then
                 call unf_read_begin()
                 return

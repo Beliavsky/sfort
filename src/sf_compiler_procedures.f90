@@ -1171,8 +1171,20 @@ contains
         integer, intent(in) :: actual(:)
         integer :: pc, d, t, h
         type(val_t) :: tid
-        if (procs(pid)%missing) call error_at(n, '"'//procs(pid)%name//'" has an interface, but the program does '// &
-                                              'not define it (no external procedure of that name)')
+        if (procs(pid)%missing) then
+            ! A C function, BIND(C): an error only if the call is reached
+            ! (sfort calls no C functions), so the rest of the program runs.
+            if (procs(pid)%node /= 0) then
+                if (iand(nodes(procs(pid)%node)%ival, int(FN_BIND, i8)) /= 0) then
+                    call locate(n)
+                    pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='"'//procs(pid)%name// &
+                              '" is a C function (BIND(C)), which sfort cannot call'), 0, 0, 0, at_line, at_col)
+                    return
+                end if
+            end if
+            call error_at(n, '"'//procs(pid)%name//'" has an interface, but the program does not define it (no '// &
+                          'external procedure of that name)')
+        end if
         if (nodes(n)%branches > 0) then
             d = nodes(n)%branches
             h = actual(procs(pid)%ofirst(dispatches(d)%pass))

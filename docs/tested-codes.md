@@ -22,7 +22,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
-| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 91 (30.7%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
+| [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 115 (38.9%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -321,9 +321,9 @@ above). One manifest per main program (examples, tests and apps), from
 M_strings needs `include/define_compiler.inc` beside its source.
 
 Of 347 programs, gfortran 17 builds and runs 296 the same way each time
-(most of the others are tests that need M_framework), and 91 pass:
-M_CLI2 25 of 32, M_factor 5 of 5, M_match 4 of 4, M_list 8 of 9,
-M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 2 of
+(most of the others are tests that need M_framework), and 115 pass:
+M_CLI2 25 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
+of 9, M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 2 of
 111, and one each of M_fixedform and M_ucs4. Since a package's module is in all
 its programs, one problem in it stops them all:
 
@@ -332,7 +332,8 @@ its programs, one problem in it stops them all:
   - C pointers (C_PTR, C_F_POINTER: 107 of M_strings, in its `c2s`).
     A copy of M_strings without `c2s` stops next at REAL kind 16 (105).
   - CHARACTER kind 4, ISO 10646 (14 of M_ucs4).
-  - `POS=` in READ (28 of M_io).
+  - Calls of C functions through BIND(C) interfaces (M_io's `getchar` and
+    `putchar`: 3 of M_io).
   - REAL kind 16 (13: M_overload, M_LA).
   - EQUIVALENCE of CHARACTER variables (1 of M_strings).
   - M_ucs4: 12 programs stop at "unexpected text at end of statement,
@@ -348,18 +349,30 @@ its programs, one problem in it stops them all:
   ALLOCATE (s, MOLD=t) of a deferred-length string (M_strings). Then
   arrays of rank 2 passed to ELEMENTAL subroutines and substrings of array
   sections, `s(:)(:n)` (1 of M_sort each).
-- A bug in the code: M_orderpack's `example/package.f90` prints elements
-  that an INTENT(OUT) argument left undefined (see
-  [code-bugs.md](code-bugs.md)).
+- Bugs in the code (see [code-bugs.md](code-bugs.md)): M_orderpack's
+  `example/package.f90` prints elements that an INTENT(OUT) argument left
+  undefined; M_io's `get_arg_character` references an absent OPTIONAL
+  argument, and `demo_get_next_char` opens a unit never given a value.
+- Not comparable: M_io's `demo_get_env` runs itself again with
+  `execute_command_line`, and `demo_rd` loops at the end of its input
+  (gfortran's build crashes there).
 - Added on 2026-12-12 too: `SELECTED_CHAR_KIND` (which stopped 27 of
-  M_orderpack).
+  M_orderpack). Then for M_io (which all 28 of its programs needed): POS=
+  in unformatted READ and WRITE on streams; NEXTREC=, NAMED=, ENCODING=,
+  PENDING= and ASYNCHRONOUS= in INQUIRE; a call of a BIND(C) function as a
+  run-time error, reached only if it is executed; TYPE IS (real(real128))
+  accepted as a branch never taken; and OPEN of a preconnected unit to
+  change its modes, `open(unit=stdin, pad='yes')`.
 - sfort bugs fixed on 2026-12-12:
   - M_orderpack: `real(kind(x)) :: y` in a procedure, KIND of a variable
     in a declaration, was rejected.
+  - M_io: the kind of a function's result, `integer(kind=c_int) function
+    f()`, could not name what the function's USE or IMPORT gives; and an
+    absent OPTIONAL argument passed on to an OPTIONAL CLASS(*) dummy was
+    read.
   - An interface body or function whose type has a keyword selector,
     `integer(kind=c_int) function f(...)`, was not recognized (M_io's
-    interfaces to C functions, which then need C interoperability, not
-    supported yet).
+    interfaces to C functions).
   - M_list: a component of an INTENT(IN) dummy, `self%key`, passed to an
     ALLOCATABLE dummy without INTENT was rejected; and ALLOCATE
     (character(len=n) :: x(m)) fixed the length of a deferred-length

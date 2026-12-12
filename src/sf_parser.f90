@@ -4510,7 +4510,7 @@ contains
                     nodes(s)%op = v
                 case ('end', 'err', 'eor')
                     call add_branch(s)
-                case ('decimal', 'round', 'blank', 'pad')
+                case ('decimal', 'round', 'blank', 'pad', 'pos')
                     call add_mode(s)
                 case ('sign', 'delim', 'leading_zero')
                     call error_here(upper_kw(tx(0))//'= is only for output, not READ')
@@ -4597,7 +4597,7 @@ contains
                     nodes(s)%op = v
                 case ('err')
                     call add_branch(s)
-                case ('decimal', 'sign', 'round', 'delim', 'leading_zero')
+                case ('decimal', 'sign', 'round', 'delim', 'leading_zero', 'pos')
                     call add_mode(s)
                 case ('blank', 'pad', 'size', 'eor', 'end')
                     call error_here(upper_kw(tx(0))//'= is only for input, not WRITE')

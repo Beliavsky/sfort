@@ -1843,31 +1843,6 @@ contains
                 end do
             end do
         end do
-        procs(pid)%rty = TY_NONE
-        k = 0
-        if (nodes(f)%c == BASE_DERIVED) k = enum_decl_type(nodes(nodes(f)%d)%name)
-        if (k /= 0) then
-            procs(pid)%rty = k
-        else if (nodes(f)%c == BASE_DERIVED) then
-            procs(pid)%rty = TY_DT
-            procs(pid)%rdt = find_type(nodes(nodes(f)%d)%name)
-            if (procs(pid)%rdt == 0) call error_at(nodes(f)%d, 'unknown type "'//nodes(nodes(f)%d)%name//'"')
-        else if (nodes(f)%c == BASE_CHARACTER) then
-            ! (base_type first: it may declare procedures, moving procs.)
-            k = base_type(BASE_CHARACTER, nodes(nodes(f)%d)%a)
-            procs(pid)%rty = k
-            if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_STAR) /= 0) &
-                call error_at(nodes(f)%d, 'assumed-length (len=*) function results are not supported; '// &
-                              'use len=: with ALLOCATABLE, or give a length')
-            if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_COLON) /= 0) &
-                call error_at(nodes(f)%d, 'a result of deferred length (len=:) must be declared ALLOCATABLE '// &
-                              'in the body, not in the FUNCTION statement')
-            procs(pid)%rlen_node = nodes(nodes(f)%d)%b
-        else if (nodes(f)%c /= 0) then
-            k = base_type(nodes(f)%c, nodes(f)%d)
-            procs(pid)%rty = k
-        end if
-
         ! A scratch scope holding the function's own PARAMETERs and USEs, which
         ! kind and bound expressions may refer to.
         call locate(f)
@@ -1897,6 +1872,32 @@ contains
             case default; exit
             end select
         end do
+        ! The result's type, whose kind may name the function's own PARAMETERs,
+        ! USE entities and imported ones, integer(c_int) function f().
+        procs(pid)%rty = TY_NONE
+        k = 0
+        if (nodes(f)%c == BASE_DERIVED) k = enum_decl_type(nodes(nodes(f)%d)%name)
+        if (k /= 0) then
+            procs(pid)%rty = k
+        else if (nodes(f)%c == BASE_DERIVED) then
+            procs(pid)%rty = TY_DT
+            procs(pid)%rdt = find_type(nodes(nodes(f)%d)%name)
+            if (procs(pid)%rdt == 0) call error_at(nodes(f)%d, 'unknown type "'//nodes(nodes(f)%d)%name//'"')
+        else if (nodes(f)%c == BASE_CHARACTER) then
+            ! (base_type first: it may declare procedures, moving procs.)
+            k = base_type(BASE_CHARACTER, nodes(nodes(f)%d)%a)
+            procs(pid)%rty = k
+            if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_STAR) /= 0) &
+                call error_at(nodes(f)%d, 'assumed-length (len=*) function results are not supported; '// &
+                              'use len=: with ALLOCATABLE, or give a length')
+            if (iand(int(nodes(nodes(f)%d)%ival), DECL_LEN_COLON) /= 0) &
+                call error_at(nodes(f)%d, 'a result of deferred length (len=:) must be declared ALLOCATABLE '// &
+                              'in the body, not in the FUNCTION statement')
+            procs(pid)%rlen_node = nodes(nodes(f)%d)%b
+        else if (nodes(f)%c /= 0) then
+            k = base_type(nodes(f)%c, nodes(f)%d)
+            procs(pid)%rty = k
+        end if
         do k = 1, nkids(f)
             s = kid(f, k)
             if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
@@ -3076,6 +3077,7 @@ contains
         call emit_assignment(heap_element(dt, name_node_of(hid)), k)
         if (ncopyback == size(copybacks)) call error('too many structures are passed to CLASS dummies at once')
         ncopyback = ncopyback + 1
+        copybacks(ncopyback) = copyback_t()
         copybacks(ncopyback)%hsym = hid
         copybacks(ncopyback)%actual = k
         copybacks(ncopyback)%dt = dt
@@ -3091,8 +3093,10 @@ contains
         logical, intent(in), optional :: out
         integer :: hid, row, w
         hid = any_value(k, row, w, out)
+        syms(hid)%pres = 0
         if (ncopyback == size(copybacks)) call error('too many values are passed to CLASS(*) dummies at once')
         ncopyback = ncopyback + 1
+        copybacks(ncopyback) = copyback_t()
         copybacks(ncopyback)%hsym = hid
         copybacks(ncopyback)%actual = k
         copybacks(ncopyback)%dt = w
@@ -3109,11 +3113,20 @@ contains
     !> After a call: copy back and free the objects made by heap_copy since mark.
     module recursive subroutine finish_copies(mark)
         integer, value :: mark
-        integer :: i, pc
+        integer :: i, pc, jf
         do i = ncopyback, mark + 1, -1
+            jf = 0
+            if (copybacks(i)%pres /= 0) jf = emit(OP_JMPF, 0, copybacks(i)%pres, 0, 0, 0, at_line, at_col)
+            call finish_one(i)
+            if (jf /= 0) call patch_target(jf, prog%nc + 1)
+        end do
+        ncopyback = mark
+    contains
+        recursive subroutine finish_one(i)
+            integer, value :: i
             if (copybacks(i)%arr) then
                 call finish_array_copy(copybacks(i))
-                cycle
+                return
             end if
             if (copybacks(i)%any) then
                 if (copybacks(i)%back .and. copybacks(i)%any_elem) then
@@ -3129,14 +3142,28 @@ contains
                     end if
                 end if
                 pc = emit(OP_ANY_FREE, 0, syms(copybacks(i)%hsym)%slot, 0, 0, 0, at_line, at_col)
-                cycle
+                return
             end if
             if (copybacks(i)%back) call emit_assignment(copybacks(i)%actual, &
                                                         heap_element(copybacks(i)%dt, name_node_of(copybacks(i)%hsym)))
             pc = emit(OP_HFREE, 0, dtypes(copybacks(i)%dt)%root, syms(copybacks(i)%hsym)%slot, 0, 0, at_line, at_col)
-        end do
-        ncopyback = mark
+        end subroutine finish_one
     end subroutine finish_copies
+
+    !> The presence slot of actual k when it is a scalar OPTIONAL dummy of the
+    !> caller passed on to OPTIONAL INTENT(IN) CLASS(*) dummy e of pid (its
+    !> absence is passed on), otherwise 0.
+    integer function optional_passed_on(k, pid, e) result(pres)
+        integer, value :: k, pid, e
+        integer :: id
+        pres = 0
+        if (nodes(k)%kind /= N_NAME) return
+        if (.not. procs(pid)%dopt(e) .or. procs(pid)%dintent(e) /= INTENT_IN) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%rank /= 0) return
+        pres = syms(id)%pres
+    end function optional_passed_on
 
     !> Whether structure designator k is a variable (not a constructor or result).
     module logical function struct_variable(k) result(yes)
@@ -3158,7 +3185,7 @@ contains
     module recursive subroutine expand_actuals(n, pid, actual)
         integer, value :: n, pid
         integer, intent(out) :: actual(:)
-        integer :: no, j, m, k, dt, e, pc
+        integer :: no, j, m, k, dt, e, pc, pres, jf
         integer, allocatable :: oact(:)
         character(len=63), allocatable :: on(:)
         type(sref_t) :: sr
@@ -3187,9 +3214,20 @@ contains
                     cycle
                 end if
                 if (procs(pid)%dany(e) .and. procs(pid)%drank(e) == 0 .and. oact(j) /= 0) then
+                    if (is_any_node(oact(j))) cycle
+                    pres = optional_passed_on(oact(j), pid, e)
+                    jf = 0
+                    if (pres /= 0) jf = emit(OP_JMPF, 0, pres, 0, 0, 0, at_line, at_col)
                     ! (For INTENT(OUT), the value need not be defined.)
-                    if (.not. is_any_node(oact(j))) actual(e) = any_copy(oact(j), procs(pid)%dintent(e) /= INTENT_IN, &
-                                                                         procs(pid)%dintent(e) == INTENT_OUT)
+                    actual(e) = any_copy(oact(j), procs(pid)%dintent(e) /= INTENT_IN, &
+                                         procs(pid)%dintent(e) == INTENT_OUT)
+                    if (pres /= 0) then
+                        ! An absent OPTIONAL argument of the caller: the copy is
+                        ! absent too.
+                        call patch_target(jf, prog%nc + 1)
+                        syms(lookup(nodes(actual(e))%name))%pres = pres
+                        copybacks(ncopyback)%pres = pres
+                    end if
                     cycle
                 end if
                 if (procs(pid)%dany(e) .and. procs(pid)%drank(e) > 0 .and. oact(j) /= 0) then

@@ -939,6 +939,7 @@ contains
         call loop_end(iv, top, jexit)
         if (ncopyback == size(copybacks)) call error('too many values are passed to CLASS dummies at once')
         ncopyback = ncopyback + 1
+        copybacks(ncopyback) = copyback_t()
         copybacks(ncopyback)%hsym = id
         copybacks(ncopyback)%actual = k
         copybacks(ncopyback)%dt = dt

@@ -622,6 +622,9 @@ module sf_compiler
         !> For a CLASS(*) dummy given an element of a CLASS(*) array (actual):
         !> copied back by its dynamic type, found when the program runs.
         logical :: any_elem = .false.
+        !> The presence of an OPTIONAL actual, which is copied only when it
+        !> is present (0: always present).
+        integer :: pres = 0
     end type copyback_t
     type(copyback_t) :: copybacks(256)
     integer :: ncopyback = 0

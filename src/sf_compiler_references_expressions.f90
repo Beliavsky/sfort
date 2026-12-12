@@ -774,8 +774,8 @@ contains
             pc = emit(OP_WRITE_OPTS, 0, msl, adv, 0, 0, at_line, at_col)
         end if
         if (nodes(s)%modes /= 0) then
-            if (nodes(s)%name == 'unformatted') call error('DECIMAL=, SIGN= and the other modes are only for '// &
-                                                         'formatted output')
+            if (nodes(s)%name == 'unformatted' .and. format_modes(s)) &
+                call error('DECIMAL=, SIGN= and the other modes are only for formatted output')
             call gen_io_modes(s)
         end if
         if (gid > 0) then
@@ -907,8 +907,8 @@ contains
         msl = 0
         if (nodes(s)%op /= 0) msl = io_var(nodes(s)%op, 'IOMSG', 'a CHARACTER')
         if (nodes(s)%modes /= 0) then
-            if (nodes(s)%name == 'unformatted') call error('DECIMAL=, PAD= and the other modes are only for '// &
-                                                         'formatted input')
+            if (nodes(s)%name == 'unformatted' .and. format_modes(s)) &
+                call error('DECIMAL=, PAD= and the other modes are only for formatted input')
             call gen_io_modes(s)
         end if
         call locate(s)
@@ -1384,6 +1384,15 @@ contains
         do j = 1, nkids(nodes(s)%modes)
             k = kid(nodes(s)%modes, j)
             call locate(k)
+            if (nodes(k)%name == 'pos') then
+                ! POS=, the file position (in bytes from 1) of a stream
+                ! where the statement starts.
+                if (nodes(s)%name /= 'unformatted') &
+                    call error('POS= is supported only in unformatted READ and WRITE statements (not formatted '// &
+                               'streams yet)')
+                pc = emit(OP_IO_MODE, 0, IO_POS, pos_slot(nodes(k)%a), 0, 0, at_line, at_col)
+                cycle
+            end if
             select case (nodes(k)%name)
             case ('decimal'); code = IO_DECIMAL
             case ('sign'); code = IO_SIGN
@@ -1398,6 +1407,29 @@ contains
             pc = emit(OP_IO_MODE, 0, code, sl, 0, 0, at_line, at_col)
         end do
     end subroutine gen_io_modes
+
+    !> Whether READ or WRITE s has mode specifiers (DECIMAL= and the others)
+    !> besides POS=.
+    logical function format_modes(s) result(yes)
+        integer, value :: s
+        integer :: j
+        yes = .false.
+        do j = 1, nkids(nodes(s)%modes)
+            if (nodes(kid(nodes(s)%modes, j))%name /= 'pos') yes = .true.
+        end do
+    end function format_modes
+
+    !> The value of POS= expression e, an INTEGER scalar, in an INTEGER(8) slot.
+    recursive integer function pos_slot(e) result(slot)
+        integer, value :: e
+        type(val_t) :: x
+        if (rank_of(e) > 0) call error_at(e, 'POS= must be an INTEGER scalar')
+        x = gen_expr(e)
+        call locate(e)
+        if (.not. is_int(x%ty)) call error_at(e, 'POS= must be an INTEGER scalar')
+        x = convert(x, TY_I8)
+        slot = x%slot
+    end function pos_slot
 
     !> A file-control statement s (OPEN, CLOSE, INQUIRE, REWIND, BACKSPACE,
     !> ENDFILE, FLUSH): checks its specifiers against those the statement
@@ -1424,7 +1456,7 @@ contains
             code = IOC_INQUIRE
             allowed = ' unit file exist opened number name iostat iomsg action form access position read write '// &
                       'readwrite sequential direct formatted unformatted stream size pos recl decimal sign '// &
-                      'round delim pad blank leading_zero '
+                      'round delim pad blank leading_zero nextrec named encoding pending asynchronous '
         case ('rewind')
             code = IOC_REWIND
             allowed = ' unit iostat iomsg '
@@ -1480,6 +1512,11 @@ contains
             case ('pad'); spec = IO_PAD
             case ('blank'); spec = IO_BLANK
             case ('leading_zero'); spec = IO_LEADING_ZERO
+            case ('nextrec'); spec = IO_NEXTREC
+            case ('named'); spec = IO_NAMED
+            case ('encoding'); spec = IO_ENCODING
+            case ('pending'); spec = IO_PENDING
+            case ('asynchronous'); spec = IO_ASYNCHRONOUS
             case ('err')
                 ! A label to go to if the statement fails.
                 if (nodes(e)%kind /= N_INT) call error('ERR= needs a statement label')
@@ -1529,9 +1566,9 @@ contains
                     if (lower(trim(adjustl(nodes(e)%name))) == 'direct') &
                         call error_at(e, 'ACCESS="DIRECT" files are not supported yet')
                 end if
-            case (IO_NEWUNIT, IO_IOSTAT, IO_NUMBER, IO_SIZE, IO_POS, IO_RECL)
+            case (IO_NEWUNIT, IO_IOSTAT, IO_NUMBER, IO_SIZE, IO_POS, IO_RECL, IO_NEXTREC)
                 slots(nsp) = io_int_var(e, upper(name))
-            case (IO_EXIST, IO_OPENED)
+            case (IO_EXIST, IO_OPENED, IO_NAMED, IO_PENDING)
                 slots(nsp) = io_var(e, upper(name), 'a LOGICAL')
             case default
                 slots(nsp) = io_var(e, upper(name), 'a CHARACTER')

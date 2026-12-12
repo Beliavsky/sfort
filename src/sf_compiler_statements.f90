@@ -1545,6 +1545,7 @@ contains
     !> block runs with the associate name as an object of the guard's type.
     module recursive subroutine gen_select_type(s)
         integer, value :: s
+        integer, parameter :: NO_SUCH_KIND = -1 !! (guard_type: a kind sfort lacks)
         integer :: h, sdt, hid, g, i, pc, t, best, depth, bd, ndone, k, an_node, jskip, gt, k2
         integer :: ends(512), nend, jumps(512), njump, xid
         integer, allocatable :: order(:)
@@ -1609,6 +1610,7 @@ contains
             if (nodes(g)%op == 3) cycle
             call locate(g)
             gt = guard_type(g)
+            if (gt == NO_SUCH_KIND) cycle
             if (gt > 0 .and. any(wrapper == gt) .and. .not. anysel) &
                 call error_at(g, 'an intrinsic type in a type guard needs a CLASS(*) selector')
             if (gt > 0 .and. any(wrapper == gt) .and. nodes(g)%op == 2) &
@@ -1618,7 +1620,8 @@ contains
             end if
             do k = 1, i - 1
                 if (nodes(kid(s, k))%op == nodes(g)%op .and. nodes(kid(s, k))%op /= 3) then
-                    if (guard_type(kid(s, k)) == gt) call error_at(g, 'this type guard is given twice')
+                    if (guard_type(kid(s, k)) == gt .and. gt /= NO_SUCH_KIND) &
+                        call error_at(g, 'this type guard is given twice')
                 end if
                 if (nodes(kid(s, k))%op == 3 .and. nodes(g)%op == 3) &
                     call error_at(g, 'this type guard is given twice')
@@ -1669,6 +1672,8 @@ contains
             jskip = 0
             if (nodes(g)%op /= 3) then
                 gt = guard_type(g)
+                ! (No value has a kind sfort lacks: the block is never run.)
+                if (gt == NO_SUCH_KIND) cycle
                 do t = 1, ndtypes
                     if (anyarr) then
                         ! (An intrinsic type by its bank and kind; a derived
@@ -1726,10 +1731,13 @@ contains
             call patch_target(ends(i), prog%nc + 1)
         end do
     contains
-        !> The type of guard gg (a wrapper type for an intrinsic type).
+        !> The type of guard gg (a wrapper type for an intrinsic type), or
+        !> NO_SUCH_KIND for an intrinsic type of a kind that gfortran has and
+        !> sfort lacks, real(real128), which no value can have.
         integer function guard_type(gg) result(gty)
             integer, value :: gg
             integer :: bt, ity
+            integer(i8) :: kk
             if (nodes(gg)%name(1:1) /= '$') then
                 gty = find_type(nodes(gg)%name)
                 return
@@ -1742,6 +1750,12 @@ contains
             case ('$logical'); bt = BASE_LOGICAL
             case default; bt = BASE_CHARACTER
             end select
+            if (bt /= BASE_CHARACTER .and. nodes(gg)%a /= 0) then
+                kk = const_int(nodes(gg)%a)
+                gty = NO_SUCH_KIND
+                if ((bt == BASE_REAL .or. bt == BASE_COMPLEX) .and. (kk == 10 .or. kk == 16)) return
+                if (bt == BASE_INTEGER .and. kk == 16) return
+            end if
             if (bt == BASE_CHARACTER) then
                 ity = TY_STR
             else
