@@ -1742,6 +1742,9 @@ contains
                 call fail(out_msg)
             end if
             if (wr_iomsg /= 0 .and. out_ios /= 0) call set_message(wr_iomsg, out_msg)
+        else if (wr_iostat /= 0) then
+            ! (An internal WRITE that got here succeeded: IOSTAT= becomes 0.)
+            call seti(wr_iostat, 0_i8)
         end if
         capture = .false.
         if (nprint > 0) call pop_print()

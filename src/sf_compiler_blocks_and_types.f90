@@ -646,7 +646,7 @@ contains
             call any_store(t, nodes(s)%b)
             return
         end if
-        if (nodes(t)%kind == N_CALL .and. nodes(t)%ival <= -2) then
+        if (nodes(t)%kind == N_CALL .and. (nodes(t)%ival == -2 .or. nodes(t)%ival == -3)) then
             if (into_object) then
                 into_object = .false.
             else
@@ -2183,7 +2183,7 @@ contains
         h = 0
         dt = 0
         if (present(poly)) poly = .false.
-        if (nodes(n)%kind == N_CALL .and. nodes(n)%ival <= -2) then
+        if (nodes(n)%kind == N_CALL .and. (nodes(n)%ival == -2 .or. nodes(n)%ival == -3)) then
             h = kid(n, 1)
             id = lookup(nodes(n)%name)
             dt = syms(id)%dt
@@ -2221,7 +2221,7 @@ contains
         logical :: poly
         integer :: hid
         r = n
-        if (nodes(n)%kind == N_CALL .and. nodes(n)%ival <= -2) return
+        if (nodes(n)%kind == N_CALL .and. (nodes(n)%ival == -2 .or. nodes(n)%ival == -3)) return
         ! (A pointer's handle itself, p$h, as a subscript of its object's leaves.)
         if (nodes(n)%kind == N_NAME .and. len(nodes(n)%name) > 2) then
             if (nodes(n)%name(len(nodes(n)%name) - 1:) == '$h') return

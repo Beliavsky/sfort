@@ -1007,7 +1007,7 @@ contains
     module subroutine resolve_access(m, sc, nspec, default_private)
         integer, value :: m, sc, nspec
         logical, intent(in) :: default_private
-        integer :: i, j, s, id, want
+        integer :: i, j, s, id, want, saved
         do id = 1, nsyms
             if (syms(id)%scope == sc) syms(id)%is_private = default_private
         end do
@@ -1032,6 +1032,15 @@ contains
                               nodes(m)%name//'"')
                     cycle
                 end if
+                ! (An intrinsic procedure the module names in an INTRINSIC
+                ! statement: an entity of the module that stands for it.)
+                if (id == 0 .and. intrinsic_here(nodes(kid(s, j))%name)) then
+                    saved = cur_scope
+                    cur_scope = sc
+                    id = add_symbol(nodes(kid(s, j))%name, TY_NONE, 0, .false.)
+                    syms(id)%intrinsic_name = .true.
+                    cur_scope = saved
+                end if
                 if (id == 0) call error('"'//nodes(kid(s, j))%name//'" in a '// &
                                         trim(merge('PRIVATE', 'PUBLIC ', want == 2))// &
                                         ' statement is not an entity of module "'//nodes(m)%name//'"')
@@ -1041,6 +1050,21 @@ contains
                 syms(id)%is_private = want == 2
             end do
         end do
+    contains
+        !> Whether name is in an INTRINSIC statement of the module.
+        logical function intrinsic_here(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q, r, j2
+            yes = .false.
+            do q = 1, nspec
+                r = kid(m, q)
+                if (nodes(r)%kind /= N_ATTR) cycle
+                if (nodes(r)%name /= 'intrinsic') cycle
+                do j2 = 1, nkids(r)
+                    if (nodes(kid(r, j2))%name == name) yes = .true.
+                end do
+            end do
+        end function intrinsic_here
     end subroutine resolve_access
 
     module logical function in_module_scope(sc)
@@ -1174,6 +1198,8 @@ contains
         syms(nid)%is_type = s0%is_type
         syms(nid)%enum = s0%enum
         syms(nid)%ieee = s0%ieee
+        ! (An intrinsic procedure the module makes PUBLIC: still the intrinsic.)
+        syms(nid)%intrinsic_name = s0%intrinsic_name
         syms(nid)%alloc_scalar = s0%alloc_scalar
         syms(nid)%contiguous = s0%contiguous
         syms(nid)%is_global = s0%is_global
@@ -1613,6 +1639,17 @@ contains
             case (N_DO)
                 found = base_is(nodes(n)%a)
             case (N_READ, N_ALLOCATE, N_DEALLOCATE, N_CALL_STMT, N_NULLIFY)
+                do q = 1, nkids(n)
+                    if (base_is(kid(n, q))) found = .true.
+                end do
+                if (nodes(n)%kind == N_READ) found = found .or. base_is(nodes(n)%c) .or. base_is(nodes(n)%op) .or. &
+                                                   base_is(int(nodes(n)%ival))
+            case (N_PRINT)
+                ! (IOSTAT= and IOMSG=.)
+                found = base_is(nodes(n)%c) .or. base_is(nodes(n)%op)
+            case (N_IOCTL)
+                ! (A specifier that may be set: NEWUNIT=, IOSTAT=, the
+                ! INQUIRE results, ...)
                 do q = 1, nkids(n)
                     if (base_is(kid(n, q))) found = .true.
                 end do

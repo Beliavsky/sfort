@@ -373,6 +373,30 @@ its programs, one problem in it stops them all:
   - An interface body or function whose type has a keyword selector,
     `integer(kind=c_int) function f(...)`, was not recognized (M_io's
     interfaces to C functions).
+- Copies without REAL kind 16, to see what stops them next (not the
+  published code; the figures above stay as they are): M_strings without
+  `c2s` and with `FLOAT128` undefined in `define_compiler.inc`, M_overload
+  without `sign_real128`, M_LA without its `*_real128` procedures. With
+  the fixes below, M_strings passes 97 of 109 and M_overload 5 of 10;
+  M_LA's 3 stop at EQUIVALENCE of REAL(8) with LOGICAL (not supported).
+  What remains: in M_overload, `use iso_fortran_env, only: integer_kinds`
+  (2) and a result `r_out` not set in `anyscalar_to_real` (2); in
+  M_strings, EQUIVALENCE of CHARACTER (1), Z editing of CHARACTER output
+  items, a gfortran extension (2), INTEGER overflow (2), a dummy array
+  larger than its actual (1), a substring outside its string (1), and an
+  output difference in `gfortran_bug`, which tests a gfortran bug (1);
+  three more are bugs in the code (see [code-bugs.md](code-bugs.md)).
+  sfort bugs these copies found, fixed on 2026-12-12:
+  - A RECURSIVE procedure with a CLASS(*) array dummy lost the dummy's
+    CLASS(*) in its frame (105 of M_strings, in `str_one`).
+  - `intrinsic :: abs` and `public :: abs` in a module: the intrinsic
+    was "not an entity of the module" (9 of M_overload).
+  - A type-bound function's result passed to a CLASS dummy, `p(s%upper())`,
+    crashed sfort (M_strings' `demo_M_strings__oop`).
+  - IOSTAT= of an internal WRITE that succeeds was left undefined, not 0
+    (3 of M_strings).
+  - A dummy without INTENT set only by NEWUNIT=, IOSTAT=, IOMSG=, SIZE=
+    or an INQUIRE result was not passed back (M_strings' `demo_notabs`).
   - M_list: a component of an INTENT(IN) dummy, `self%key`, passed to an
     ALLOCATABLE dummy without INTENT was rejected; and ALLOCATE
     (character(len=n) :: x(m)) fixed the length of a deferred-length

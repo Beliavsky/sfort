@@ -769,6 +769,7 @@ contains
                 prog%arrays(a)%clen = prog%arrays(st)%clen
                 prog%arrays(a)%lo = prog%arrays(st)%lo
                 prog%arrays(a)%assumed_rank = prog%arrays(st)%assumed_rank
+                prog%arrays(a)%any_type = prog%arrays(st)%any_type
                 procs(pid)%dstore(i) = a
             end if
             if (procs(pid)%dopt(i)) then
