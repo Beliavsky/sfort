@@ -1871,8 +1871,9 @@ contains
         procs(pid)%dassumed_rank = .false.
         procs(pid)%dptr_dt = 0
         procs(pid)%dcls = .false.
-        allocate (procs(pid)%dany(nd))
+        allocate (procs(pid)%dany(nd), procs(pid)%dany_ptr(nd))
         procs(pid)%dany = .false.
+        procs(pid)%dany_ptr = .false.
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
         procs(pid)%oclass = .false.
@@ -2122,6 +2123,9 @@ contains
                         else if (sdt /= 0) then
                             if (dtypes(sdt)%heap == 0) call error('pointers to '//dt_name(sdt)//' are not '// &
                                                                   'supported yet, since it has ALLOCATABLE or POINTER components')
+                        else if (any_decl .and. shape == 0) then
+                            ! A CLASS(*) scalar pointer: its value (below).
+                            procs(pid)%dany_ptr(j) = .true.
                         else
                             procs(pid)%dpointer(j) = .true.
                         end if
@@ -2134,8 +2138,10 @@ contains
                         procs(pid)%ddefer(j) = .true.
                     else if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         ! (An ALLOCATABLE scalar of derived type is a handle, below.)
-                        if (shape == 0 .and. sdt == 0) then
-                            ! An ALLOCATABLE scalar: an array of one element.
+                        if (shape == 0 .and. sdt == 0 .and. .not. any_decl) then
+                            ! An ALLOCATABLE scalar: an array of one element
+                            ! (a CLASS(*) one is its value, as other CLASS(*)
+                            ! scalars are).
                             procs(pid)%drank(j) = 1
                             procs(pid)%dalloc_scalar(j) = .true.
                         end if
@@ -2996,6 +3002,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
+        logical, allocatable :: nanyp(:)
         logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:), &
                                 nar(:)
         integer, allocatable :: nshape(:), nptrdt(:)
@@ -3021,7 +3028,9 @@ contains
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
                   nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
                   nascal(ne), nar(ne))
+        allocate (nanyp(ne))
         nany = .false.
+        nanyp = .false.
         nascal = .false.
         nar = .false.
         nshape = 0
@@ -3050,6 +3059,7 @@ contains
                 nptrdt(k) = procs(pid)%dptr_dt(j)
                 ncls(k) = procs(pid)%dcls(j)
                 nany(k) = procs(pid)%dany(j)
+                nanyp(k) = procs(pid)%dany_ptr(j)
                 nlo(:, k) = dlo(:, j)
             else
                 do m = 1, dtypes(dt)%nleaf
@@ -3114,6 +3124,7 @@ contains
         call move_alloc(nptrdt, procs(pid)%dptr_dt)
         call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nany, procs(pid)%dany)
+        call move_alloc(nanyp, procs(pid)%dany_ptr)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
     end subroutine expand_dummies
@@ -3321,6 +3332,21 @@ contains
                     cycle
                 end if
                 if (procs(pid)%dany(e) .and. procs(pid)%drank(e) == 0 .and. oact(j) /= 0) then
+                    if (procs(pid)%dalloc(e) .or. procs(pid)%dany_ptr(e)) then
+                        ! An ALLOCATABLE or POINTER CLASS(*) dummy: the actual
+                        ! is such a CLASS(*) entity too (F2018 15.5.2.5, 15.5.2.6),
+                        ! passed as its value and given back the dummy's.
+                        call locate(oact(j))
+                        if (any_attr(oact(j)) /= merge(1, 2, procs(pid)%dalloc(e))) &
+                            call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name//'" is '// &
+                                       trim(merge('an ALLOCATABLE', 'a POINTER     ', procs(pid)%dalloc(e)))// &
+                                       ' CLASS(*) dummy, so it must be '// &
+                                       trim(merge('an ALLOCATABLE', 'a POINTER     ', procs(pid)%dalloc(e)))// &
+                                       ' CLASS(*) variable')
+                        if (procs(pid)%dintent(e) /= INTENT_IN) &
+                            call check_not_intent_in(lookup(nodes(oact(j))%name))
+                        cycle
+                    end if
                     if (is_any_node(oact(j))) cycle
                     pres = optional_passed_on(oact(j), pid, e)
                     jf = 0

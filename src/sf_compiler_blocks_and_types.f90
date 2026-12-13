@@ -1754,6 +1754,32 @@ contains
         end subroutine add_col
     end subroutine make_heap
 
+    !> For a CLASS(*) entity n (variable, dummy or component): 1 when it is
+    !> ALLOCATABLE, 2 when it is a POINTER, else 0 (a nonallocatable dummy).
+    module integer function any_attr(n) result(attr)
+        integer, value :: n
+        integer :: id, q, bid, sdt, z
+        character(:), allocatable :: nm
+        attr = 0
+        if (.not. is_any_node(n)) return
+        id = lookup(nodes(n)%name)
+        nm = syms(id)%name
+        q = index(nm, '%')
+        if (q == 0) then
+            if (syms(id)%is_alloc) attr = 1
+            if (syms(id)%is_pointer) attr = 2
+            return
+        end if
+        ! A component: the leaf of the object's type.
+        bid = lookup(nm(1:q - 1))
+        if (bid == 0) return
+        sdt = syms(bid)%dt
+        if (sdt <= 0) return
+        do z = 1, dtypes(sdt)%nleaf
+            if (dtypes(sdt)%leaves(z)%path == nm(q + 1:)) attr = merge(1, 2, dtypes(sdt)%leaves(z)%owned)
+        end do
+    end function any_attr
+
     !> Whether a pointer to type dt may point to the elements of one rank-1
     !> array of the type (its handle the subscript): a type without a heap,
     !> or with ALLOCATABLE components (whose heap came later, so such

@@ -2128,27 +2128,11 @@ contains
         !> in a heap (ALLOCATABLE, a pointer, or a component of one), so that
         !> both designate the same object; null() gives 0.
         subroutine any_ptr_assign()
-            integer :: tid, q, bid, z, sdt
-            logical :: is_ptr
+            integer :: tid, bid, z
             character(:), allocatable :: nm
             tid = lookup(nodes(t)%name)
             nm = syms(tid)%name
-            q = index(nm, '%')
-            if (q == 0) then
-                is_ptr = syms(tid)%is_pointer
-            else
-                ! A component: the leaf of the object's type.
-                is_ptr = .false.
-                bid = lookup(nm(1:q - 1))
-                sdt = 0
-                if (bid > 0) sdt = syms(bid)%dt
-                if (sdt > 0) then
-                    do z = 1, dtypes(sdt)%nleaf
-                        if (dtypes(sdt)%leaves(z)%path == nm(q + 1:)) is_ptr = .not. dtypes(sdt)%leaves(z)%owned
-                    end do
-                end if
-            end if
-            if (.not. is_ptr) call error('the left side of => must be a pointer')
+            if (any_attr(t) /= 2) call error('the left side of => must be a pointer')
             if (syms(tid)%intent_in) call error('cannot change the association of INTENT(IN) pointer "'// &
                                                 handle_owner(nm)//'"')
             call locate(v)
@@ -2159,8 +2143,7 @@ contains
                 if (.not. is_any_node(v)) &
                     call error('pointers of CLASS(*) to targets that are not CLASS(*) are not supported yet')
                 bid = lookup(nodes(v)%name)
-                if (index(syms(bid)%name, '%') == 0 .and. .not. syms(bid)%is_alloc .and. &
-                    .not. syms(bid)%is_pointer) &
+                if (any_attr(v) == 0) &
                     call error('a pointer to the CLASS(*) dummy "'//syms(bid)%name//'" is not supported yet')
                 z = v
             end if

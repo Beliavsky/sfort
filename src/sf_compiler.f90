@@ -313,6 +313,9 @@ module sf_compiler
         !> CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
         logical, allocatable :: dcls(:), dany(:)
+        !> CLASS(*) POINTER scalar dummies: their value, like other CLASS(*)
+        !> scalars (an ALLOCATABLE one is dalloc with rank 0).
+        logical, allocatable :: dany_ptr(:)
         !> A dummy procedure: the procedure giving its interface (0 for other
         !> dummies), and whether it is a procedure pointer.
         integer, allocatable :: dproc(:)
@@ -1709,6 +1712,10 @@ module sf_compiler
             integer, value :: ty
             character(*), intent(in) :: what
         end subroutine check_opaque
+
+        module integer function any_attr(n) result(attr)
+            integer, value :: n
+        end function any_attr
 
         module logical function aliasable(dt) result(yes)
             integer, value :: dt

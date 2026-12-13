@@ -57,7 +57,7 @@ contains
             ! (A deferred-length scalar component of a dummy array of structures.)
             syms(id)%own_lengths = procs(pid)%ddefer(i) .and. procs(pid)%drank(i) > 0 .and. &
                                    index(procs(pid)%dname(i)%s, '%') > 0
-            syms(id)%is_pointer = procs(pid)%dpointer(i)
+            syms(id)%is_pointer = procs(pid)%dpointer(i) .or. procs(pid)%dany_ptr(i)
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
             syms(id)%alloc_scalar = procs(pid)%dalloc_scalar(i)
             if (procs(pid)%dalloc_scalar(i)) prog%arrays(procs(pid)%dstore(i))%is_scalar = .true.
@@ -101,6 +101,9 @@ contains
                 .not. final_out(pid, i)) then
                 if (procs(pid)%dpointer(i)) then
                     pc = emit(OP_PNULLIFY, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0 .and. procs(pid)%dany(i)) then
+                    ! An ALLOCATABLE CLASS(*) scalar: deallocated.
+                    call free_any_dummy(i)
                 else if (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0) then
                     ! (An ALLOCATABLE scalar of derived type: deallocated below,
                     ! after finalization.)
@@ -383,6 +386,20 @@ contains
         !> INTENT(OUT) ALLOCATABLE scalar dummy i of derived type (a handle):
         !> its object, if it has one, is finalized and freed, so the dummy
         !> starts unallocated (F2018 9.7.3.2).
+        !> INTENT(OUT) ALLOCATABLE CLASS(*) dummy i (if present) deallocated:
+        !> its object freed, its value 0.
+        subroutine free_any_dummy(i)
+            integer, value :: i
+            integer :: jp, ipc
+            type(val_t) :: z
+            jp = 0
+            if (procs(pid)%dopt(i)) jp = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+            ipc = emit(OP_ANY_FREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+            z = constant_int(0_i8, TY_I8)
+            ipc = emit(OP_MOVI, procs(pid)%dstore(i), z%slot, 0, 0, 0, at_line, at_col)
+            if (jp /= 0) call patch_target(jp, prog%nc + 1)
+        end subroutine free_any_dummy
+
         subroutine free_handle_dummy(i)
             integer, value :: i
             integer :: h, dt, jp, z, ipc

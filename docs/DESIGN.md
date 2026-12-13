@@ -747,7 +747,11 @@ given its actual's value (and whether it is defined), since its handle
 brings the dynamic type that SELECT TYPE tests. A CLASS(*) pointer is such a value too: `q => x`, for x a
 CLASS(*) object in a heap (ALLOCATABLE, or a pointer), copies x's value, so
 both designate the same row; a target that is not CLASS(*), or a CLASS(*)
-dummy (which may hold a copy of its actual), is not supported.
+dummy (which may hold a copy of its actual), is not supported. An
+ALLOCATABLE or POINTER CLASS(*) scalar dummy is a value as well (not an
+array of one element, as ALLOCATABLE scalars of intrinsic type are): its
+actual, a CLASS(*) entity of the same kind, is copied in and back, and
+INTENT(OUT) ALLOCATABLE frees its object on entry.
 
 A CLASS(*) array dummy is not an array of handles: it is bound to its
 actual argument (an array of intrinsic type) like any array dummy, and its

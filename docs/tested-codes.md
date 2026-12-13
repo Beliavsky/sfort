@@ -324,11 +324,11 @@ The other 86, by cause (the number of programs, and examples):
   - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
     of CLASS(*) (2: any).
   - POINTER function results other than arrays of intrinsic type (5: gFTL).
-  - CLASS(*) pointers to CLASS(*) dummies and to variables that are not
-    CLASS(*), and CLASS(*) ALLOCATABLE and POINTER scalar dummies (5:
-    fhash, whose array components, pointers and CLASS objects of types with
-    ALLOCATABLE components, and CLASS(*) pointers to CLASS(*) objects, work
-    since 2026-12-13). Pointers to variables of types with POINTER
+  - Deferred-length CHARACTER pointers, and CLASS(*) pointers to CLASS(*)
+    dummies and to variables that are not CLASS(*) (5: fhash, whose array
+    components, pointers and CLASS objects of types with ALLOCATABLE
+    components, CLASS(*) pointers to CLASS(*) objects, and CLASS(*)
+    ALLOCATABLE and POINTER scalar dummies, work since 2026-12-13). Pointers to variables of types with POINTER
     components (1: fxarray); ALLOCATABLE components and pointers of types
     with ALLOCATABLE or POINTER components (2: PolyCon). Array components of
     types with deferred-length CHARACTER or ALLOCATABLE derived-type
