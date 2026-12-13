@@ -1257,6 +1257,11 @@ contains
             call constant('logical8', 1); call constant('logical16', 2)
             call constant('logical32', 4); call constant('logical64', 8)
             call constant('real16', -2)
+            ! (F2008: the kinds of each type, gfortran's values, as for REAL128.)
+            call kind_array('integer_kinds', [1, 2, 4, 8, 16])
+            call kind_array('real_kinds', [4, 8, 10, 16])
+            call kind_array('logical_kinds', [1, 2, 4, 8, 16])
+            call kind_array('character_kinds', [1, 4])
             ! (Coarrays: gfortran's values.)
             call constant('stat_failed_image', 6001); call constant('stat_stopped_image', 6000)
             call constant('stat_locked', 1); call constant('stat_locked_other_image', 2)
@@ -1301,6 +1306,33 @@ contains
             integer :: cid
             cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
         end subroutine constant
+
+        !> A named constant INTEGER array of rank 1: integer, parameter ::
+        !> name(size(values)) = [values].
+        subroutine kind_array(name, values)
+            character(*), intent(in) :: name
+            integer, intent(in) :: values(:)
+            integer :: dc, en, sh, ac, q, v
+            dc = new_node(N_DECL, 1, 1)
+            nodes(dc)%op = BASE_INTEGER
+            nodes(dc)%ival = DECL_PARAMETER
+            en = new_node(N_ENTITY, 1, 1)
+            nodes(en)%name = name
+            sh = new_node(N_SHAPE, 1, 1)
+            v = new_node(N_INT, 1, 1)
+            nodes(v)%name = int_str(int(size(values), i8))
+            call add_kid(sh, v)
+            call set_b(en, sh)
+            ac = new_node(N_ARRAY_CONS, 1, 1)
+            do q = 1, size(values)
+                v = new_node(N_INT, 1, 1)
+                nodes(v)%name = int_str(int(values(q), i8))
+                call add_kid(ac, v)
+            end do
+            call set_a(en, ac)
+            call add_kid(dc, en)
+            call declare(dc)
+        end subroutine kind_array
     end function intrinsic_env
 
     !> The intrinsic module ISO_C_BINDING, created on first use: the kinds of

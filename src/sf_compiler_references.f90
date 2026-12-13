@@ -1008,9 +1008,11 @@ contains
             other = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
             nodes(other)%name = merge('aimag', 'real ', re)
             nodes(other)%name = trim(nodes(other)%name)
+            nodes(other)%ival = INTRINSIC_CALL
             call add_kid(other, zc)
             part = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
             nodes(part)%name = 'cmplx'
+            nodes(part)%ival = INTRINSIC_CALL
             if (re) then
                 call add_kid(part, nodes(n)%b)
                 call add_kid(part, other)
@@ -1051,6 +1053,7 @@ contains
         nodes(n)%kind = N_CALL
         nodes(n)%name = merge('real ', 'aimag', nodes(n)%name == 're')
         nodes(n)%name = trim(nodes(n)%name)
+        nodes(n)%ival = INTRINSIC_CALL
         nodes(n)%a = 0
         nodes(n)%c = 0
         nodes(n)%nk = 0

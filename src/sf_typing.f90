@@ -844,6 +844,10 @@ contains
                 do i = 1, size(names)
                     if (trim(names(i)) == want) exit
                 end do
+                if (kinds_array(want)) then
+                    call add_kinds(local)
+                    cycle
+                end if
                 if (i > size(names)) then
                     if (want == 'compiler_version' .or. want == 'compiler_options') then
                         call fail(kid(st, k), 'ISO_FORTRAN_ENV procedures are not translated yet')
@@ -866,7 +870,26 @@ contains
                 syms(id)%known = .true.
                 syms(id)%value = values(i)
             end do
+            call add_kinds('integer_kinds'); call add_kinds('real_kinds')
+            call add_kinds('logical_kinds'); call add_kinds('character_kinds')
         end if
+    contains
+        !> Whether nm is one of the F2008 arrays of kinds.
+        logical function kinds_array(nm)
+            character(*), intent(in) :: nm
+            kinds_array = nm == 'integer_kinds' .or. nm == 'real_kinds' .or. nm == 'logical_kinds' .or. &
+                          nm == 'character_kinds'
+        end function kinds_array
+
+        !> One of them, as a named constant INTEGER array of rank 1.
+        subroutine add_kinds(nm)
+            character(*), intent(in) :: nm
+            integer :: q
+            q = add_sym(nm, s, W_PARAM)
+            syms(q)%t%ty = TT_INT
+            syms(q)%t%kind = 4
+            syms(q)%t%rank = 1
+        end subroutine add_kinds
     end subroutine intrinsic_module_env
 
     !> N_DECL st: its entities into scope s.

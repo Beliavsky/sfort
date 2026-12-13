@@ -377,10 +377,10 @@ its programs, one problem in it stops them all:
   published code; the figures above stay as they are): M_strings without
   `c2s` and with `FLOAT128` undefined in `define_compiler.inc`, M_overload
   without `sign_real128`, M_LA without its `*_real128` procedures. With
-  the fixes below, M_strings passes 97 of 109 and M_overload 5 of 10;
+  the fixes below, M_strings passes 97 of 109 and M_overload 7 of 10;
   M_LA's 3 stop at EQUIVALENCE of REAL(8) with LOGICAL (not supported).
-  What remains: in M_overload, `use iso_fortran_env, only: integer_kinds`
-  (2) and a result `r_out` not set in `anyscalar_to_real` (2); in
+  What remains: in M_overload, ELEMENTAL functions of a CLASS(*) dummy
+  called with arrays, `dble([.false., .true.])` (2); in
   M_strings, EQUIVALENCE of CHARACTER (1), Z editing of CHARACTER output
   items, a gfortran extension (2), INTEGER overflow (2), a dummy array
   larger than its actual (1), a substring outside its string (1), and an
@@ -397,6 +397,10 @@ its programs, one problem in it stops them all:
     (3 of M_strings).
   - A dummy without INTENT set only by NEWUNIT=, IOSTAT=, IOMSG=, SIZE=
     or an INQUIRE result was not passed back (M_strings' `demo_notabs`).
+  - `z%re` was compiled as a call of REAL that the module's own generic
+    REAL (for CLASS(*)) took (2 of M_overload).
+  - `use iso_fortran_env, only: integer_kinds`: the F2008 arrays of kinds
+    were missing (2 of M_overload).
   - M_list: a component of an INTENT(IN) dummy, `self%key`, passed to an
     ALLOCATABLE dummy without INTENT was rejected; and ALLOCATE
     (character(len=n) :: x(m)) fixed the length of a deferred-length

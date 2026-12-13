@@ -649,6 +649,8 @@ contains
         character(:), allocatable :: gname
         select case (nodes(n)%kind)
         case (N_CALL, N_CALL_STMT)
+            ! (A call sfort made of the intrinsic itself, as z%re is REAL(z).)
+            if (nodes(n)%kind == N_CALL .and. nodes(n)%ival == INTRINSIC_CALL) return
             id = lookup(nodes(n)%name)
             if (id == 0) return
             if (syms(id)%gen == 0) return

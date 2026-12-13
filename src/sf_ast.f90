@@ -46,6 +46,9 @@ module sf_ast
     !> `BASE_TYPEOF`: TYPEOF(x) or CLASSOF(x) (F2023, DECL_CLASS), name = x. The
     !> parser gives it x's type when x is declared in the unit or a host
     !> (resolve_typeofs); the compiler, from x's symbol otherwise.
+    !> N_CALL ival of a call the compiler made of an intrinsic function itself
+    !> (z%re as REAL(z)): a generic of the same name does not take it.
+    integer, parameter, public :: INTRINSIC_CALL = -7
     !> Declaration attribute bits (N_DECL ival)
     integer, parameter, public :: DECL_PARAMETER = 1, DECL_ALLOCATABLE = 2, DECL_INTENT_IN = 4, &
                                   DECL_INTENT_OUT = 8, DECL_INTENT_INOUT = 16, DECL_PRIVATE = 32, &
