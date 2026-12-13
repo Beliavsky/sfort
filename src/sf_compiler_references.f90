@@ -714,6 +714,7 @@ contains
         w = new_window(syms(sid)%name, nb, syms(sid)%box_ty, syms(sid)%box_clen, syms(sid)%arr, idx)
         ! (A window on an ALLOCATABLE scalar component is one too.)
         syms(w)%alloc_scalar = syms(sid)%box_scalar
+        syms(w)%own_lengths = syms(sid)%box_own
         prog%arrays(syms(w)%arr)%is_scalar = syms(sid)%box_scalar
         if (whole) then
             r = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
@@ -792,6 +793,7 @@ contains
             syms(w)%win_h = syms(k)%arr
             syms(w)%win_idx = idx
             syms(w)%alloc_scalar = syms(k)%box_scalar
+            syms(w)%own_lengths = syms(k)%box_own
             prog%arrays(arr)%is_scalar = syms(k)%box_scalar
             if (.not. canonicalizing) call bind_window(w)
         end do
@@ -2737,9 +2739,12 @@ contains
                 pc = emit(OP_PASSOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
             else if (lf%alloc) then
                 pc = emit(OP_ASSIGN_ALLOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
-            else if (syms(it)%rank > 0) then
+            else if (syms(it)%rank > 0 .and. syms(iv)%rank == syms(it)%rank .and. syms(iv)%arr /= 0) then
                 ! A deferred-length CHARACTER component of an array of
-                ! structures: an array of the elements' values.
+                ! structures: the elements' values and whether each is
+                ! allocated (defined).
+                pc = emit(OP_ASSIGN_ALLOC, syms(it)%arr, syms(iv)%arr, 0, 0, 0, at_line, at_col)
+            else if (syms(it)%rank > 0) then
                 call emit_assignment(t, v)
             else
                 pc = emit(OP_MOVX, syms(it)%slot, syms(iv)%slot, BANK_CHAR, 0, 0, at_line, at_col)
@@ -3300,6 +3305,8 @@ contains
         !   8  an array element given to an assumed-rank dummy, target = the
         !      array, idx = its index: in a temporary, copied back
         !   9  a scalar passed in only, with whether it is defined (MOVX)
+        !  11  an array element passed in only, with whether it is defined:
+        !      target = the array, idx = its index slot (ALOADX)
         !  10  (--complex-as-real) a COMPLEX array as REAL or the reverse: a
         !      converted temporary, converted back into target (idx = mode)
         how = 0
@@ -3402,6 +3409,14 @@ contains
                         how(i) = 9
                         target(i) = syms(id)%slot
                         vals(i) = val_t(syms(id)%slot, syms(id)%ty)
+                    else if (deferred_element(k, pid, i, id)) then
+                        ! An element of the deferred-length CHARACTER leaf of
+                        ! an array of structures: its value and whether it is
+                        ! defined (allocated).
+                        how(i) = 11
+                        target(i) = syms(id)%arr
+                        idx(i) = gen_index(k, id)
+                        vals(i) = val_t(0, syms(id)%ty)
                     else
                         vals(i) = gen_expr(k)
                     end if
@@ -3554,6 +3569,8 @@ contains
                 pc = emit(OP_BIND_AT, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (9)
                 pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
+            case (11)
+                pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select

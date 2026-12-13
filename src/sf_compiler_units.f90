@@ -1221,6 +1221,7 @@ contains
         syms(nid)%ragged = s0%ragged
         syms(nid)%box_rank = s0%box_rank
         syms(nid)%box_scalar = s0%box_scalar
+        syms(nid)%box_own = s0%box_own
         syms(nid)%pdt_node = s0%pdt_node
         syms(nid)%pdt_scope = s0%pdt_scope
         syms(nid)%box_ty = s0%box_ty

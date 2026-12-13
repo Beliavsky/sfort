@@ -55,6 +55,23 @@ contains
                 pc = emit(OP_INE, v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
                 return
             end if
+            if (nodes(actual(1))%kind == N_CALL .and. rank_of(actual(1)) == 0) then
+                ! A deferred-length CHARACTER component of an element of an
+                ! array of structures (or of an object in a heap): its
+                ! element, which is defined when allocated.
+                id = lookup(nodes(actual(1))%name)
+                if (id > 0) then
+                    if (syms(id)%own_lengths .and. syms(id)%rank == nkids(actual(1))) then
+                        x = temp(TY_STR)
+                        first = gen_index(actual(1), id)
+                        call locate(n)
+                        pc = emit(OP_ALOADX, x%slot, syms(id)%arr, first, 0, 0, at_line, at_col)
+                        v = temp(TY_L)
+                        pc = emit(OP_CDEFINED, v%slot, x%slot, 0, 0, 0, at_line, at_col)
+                        return
+                    end if
+                end if
+            end if
             if (nodes(actual(1))%kind /= N_NAME) call error('the argument of ALLOCATED must be the name of an array')
             id = lookup(nodes(actual(1))%name)
             if (id == 0) call error('"'//nodes(actual(1))%name//'" is not declared')

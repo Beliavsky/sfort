@@ -157,6 +157,8 @@ contains
                     syms(j)%box_ty = dtypes(procs(pid)%odt(i))%leaves(k)%ty
                     syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
                     syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
+                    syms(j)%box_own = dtypes(procs(pid)%odt(i))%leaves(k)%deferred .and. &
+                                      dtypes(procs(pid)%odt(i))%leaves(k)%ty == TY_STR
                 end do
             else
                 ! An array of structures: its ALLOCATABLE array leaves are box numbers.
@@ -169,6 +171,8 @@ contains
                     syms(j)%box_ty = dtypes(procs(pid)%odt(i))%leaves(k)%ty
                     syms(j)%box_clen = dtypes(procs(pid)%odt(i))%leaves(k)%clen
                     syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
+                    syms(j)%box_own = dtypes(procs(pid)%odt(i))%leaves(k)%deferred .and. &
+                                      dtypes(procs(pid)%odt(i))%leaves(k)%ty == TY_STR
                 end do
             end if
         end do
@@ -618,6 +622,7 @@ contains
                     syms(id)%box_ty = lf%ty
                     syms(id)%box_clen = lf%clen
                     syms(id)%box_scalar = lf%alloc_scalar
+                    syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
                     pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
                     cycle
                 end if
@@ -1014,6 +1019,12 @@ contains
                         ! one is an error only where the function uses it.
                         how(i) = -5
                         vals(i) = val_t(syms(t)%slot, syms(t)%ty)
+                    else if (deferred_element(k, pid, i, t)) then
+                        ! (An element of a deferred-length CHARACTER leaf:
+                        ! its value and whether it is allocated.)
+                        how(i) = -7
+                        idx_of(i) = gen_index(k, t)
+                        vals(i) = val_t(syms(t)%arr, syms(t)%ty)
                     else
                         vals(i) = gen_expr(k)
                     end if
@@ -1076,6 +1087,9 @@ contains
                 else if (how(i) == -5) then
                     call pass_present(pid, i)
                     pc = emit(OP_MOVX, procs(pid)%xstore(i), vals(i)%slot, bank_of(vals(i)%ty), 0, 0, at_line, at_col)
+                else if (how(i) == -7) then
+                    call pass_present(pid, i)
+                    pc = emit(OP_ALOADX, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
                 else
                     call pass_present(pid, i)
                     if (procs(pid)%drank(i) == 0) then
@@ -1590,6 +1604,39 @@ contains
     !> OPTIONAL dummy i of pid that may change it (not INTENT(IN)), so its
     !> absence is passed on too, and a present scalar is copied back. (Not
     !> for ALLOCATABLE, POINTER or procedure dummies, which pass otherwise.)
+    !> Actual k of scalar dummy i of pid, a deferred-length CHARACTER leaf of
+    !> a structure dummy, is an element of the leaf of an array of structures
+    !> (id, its symbol): passed with whether it is defined, since it may be
+    !> unallocated, which the procedure may ask (ALLOCATED).
+    module logical function deferred_element(k, pid, i, id) result(yes)
+        integer, value :: k, pid, i
+        integer, intent(out) :: id
+        integer :: q
+        yes = .false.
+        id = 0
+        if (.not. procs(pid)%ddefer(i) .or. procs(pid)%drank(i) /= 0) return
+        if (index(procs(pid)%dname(i)%s, '%') == 0) return
+        if (nodes(k)%kind /= N_CALL) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%rank == 0 .or. syms(id)%ty /= TY_STR .or. syms(id)%proc /= 0 .or. &
+            nkids(k) /= syms(id)%rank) then
+            id = 0
+            return
+        end if
+        do q = 1, nkids(k)
+            if (nodes(kid(k, q))%kind == N_RANGE .or. nodes(kid(k, q))%kind == N_KWARG) then
+                id = 0
+                return
+            end if
+            if (rank_of(kid(k, q)) > 0) then
+                id = 0
+                return
+            end if
+        end do
+        yes = .true.
+    end function deferred_element
+
     module logical function passes_optional_back(k, pid, i) result(yes)
         integer, value :: k, pid, i
         integer :: id

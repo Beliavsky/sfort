@@ -45,6 +45,11 @@ module sf_vm
     type :: arr_t
         integer :: bank = 0, kind = 0, rank = 0
         logical :: alloc = .false., tracked = .false., owner = .true.
+        !> A heap leaf of deferred-length CHARACTER: it tracks undefined
+        !> (unallocated) elements, its flags kept (with the capacity of its
+        !> values) even when all are defined, so that allocating an object
+        !> costs O(1).
+        logical :: heap_def = .false.
         integer(i8) :: lo(MAX_RANK) = 1, ext(MAX_RANK) = 0, mult(MAX_RANK) = 0
         integer(i8) :: n = 0, ndef = 0
         integer(i8), pointer, contiguous :: iv(:) => null()
@@ -2997,7 +3002,7 @@ contains
         integer, intent(in) :: a
         integer(i8), intent(in) :: dst, src
         integer :: c, col, dm, r
-        integer(i8) :: per, d0, s0
+        integer(i8) :: per, d0, s0, e
         if (dst == src) return
         do c = 1, size(prog%hier(a)%v)
             col = prog%hier(a)%v(c)
@@ -3017,6 +3022,16 @@ contains
             case (BANK_CHAR); arrs(col)%sv(d0 + 1:d0 + per) = arrs(col)%sv(s0 + 1:s0 + per)
             case default; arrs(col)%lv(d0 + 1:d0 + per) = arrs(col)%lv(s0 + 1:s0 + per)
             end select
+            ! (A deferred-length CHARACTER leaf: whether each is allocated.)
+            if (arrs(col)%heap_def) then
+                do e = 1, per
+                    if (element_defined(col, s0 + e)) then
+                        call mark_defined(col, d0 + e)
+                    else
+                        call mark_undefined(col, d0 + e)
+                    end if
+                end do
+            end if
         end do
     end subroutine row_copy
 
@@ -3034,6 +3049,7 @@ contains
         complex(dp), pointer, contiguous :: ztmp(:)
         logical, pointer, contiguous :: ltmp(:)
         type(string_t), pointer, contiguous :: stmp(:)
+        logical, pointer, contiguous :: dtmp(:)
         r = arrs(a)%rank
         if (arrs(a)%alloc) then
             if (arrs(a)%ext(r) >= count) return
@@ -3107,10 +3123,30 @@ contains
             case default; arrs(a)%lv(old + 1:n) = .false.
             end select
         end if
-        arrs(a)%tracked = .false.
-        if (associated(arrs(a)%def)) deallocate (arrs(a)%def)
-        arrs(a)%n = n
-        arrs(a)%ndef = n
+        if (arrs(a)%bank == BANK_CHAR .and. prog%arrays(a)%clen < 0) then
+            ! Deferred-length CHARACTER: new objects' elements are undefined
+            ! (unallocated); old flags are kept.
+            if (.not. arrs(a)%heap_def) then
+                if (associated(arrs(a)%def)) deallocate (arrs(a)%def)
+                allocate (arrs(a)%def(size(arrs(a)%sv, kind=i8)))
+                arrs(a)%def = .true.
+                arrs(a)%ndef = old
+                arrs(a)%heap_def = .true.
+            else if (size(arrs(a)%def, kind=i8) < n) then
+                allocate (dtmp(size(arrs(a)%sv, kind=i8)))
+                dtmp(1:old) = arrs(a)%def(1:old)
+                deallocate (arrs(a)%def)
+                arrs(a)%def => dtmp
+            end if
+            if (n > old) arrs(a)%def(old + 1:n) = .false.
+            arrs(a)%tracked = .true.
+            arrs(a)%n = n
+        else
+            arrs(a)%tracked = .false.
+            if (associated(arrs(a)%def)) deallocate (arrs(a)%def)
+            arrs(a)%n = n
+            arrs(a)%ndef = n
+        end if
         arrs(a)%ext(r) = count
         n = 1
         do dm = 1, r
@@ -3429,14 +3465,15 @@ contains
         arrs(id)%def(i) = .true.
         arrs(id)%ndef = arrs(id)%ndef + 1
         ! A dummy sharing its actual's storage keeps the shared flags.
-        if (arrs(id)%ndef == arrs(id)%n .and. arrs(id)%owner) deallocate (arrs(id)%def)
+        if (arrs(id)%ndef == arrs(id)%n .and. arrs(id)%owner .and. .not. arrs(id)%heap_def) &
+            deallocate (arrs(id)%def)
     end subroutine mark_defined
 
     subroutine mark_all_defined(id)
         integer, intent(in) :: id
         arrs(id)%ndef = arrs(id)%n
         if (associated(arrs(id)%def)) then
-            if (arrs(id)%owner) then
+            if (arrs(id)%owner .and. .not. arrs(id)%heap_def) then
                 deallocate (arrs(id)%def)
             else
                 arrs(id)%def(1:arrs(id)%n) = .true.

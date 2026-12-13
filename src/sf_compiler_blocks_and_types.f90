@@ -2141,7 +2141,7 @@ contains
     !> A new object of type dt: its handle goes to the variable of symbol hsym.
     module recursive subroutine new_object(hsym, dt)
         integer, value :: hsym, dt
-        integer :: pc, c, root, t, z
+        integer :: pc, c, root, t, z, u, lid, ix
         character(:), allocatable :: hn
         hn = heap_name(dt)
         root = dtypes(dt)%root
@@ -2158,6 +2158,23 @@ contains
         nodes(z)%name = int_str(int(dt, i8))
         nodes(z)%ival = dt
         call emit_assignment(t, z)
+        ! Deferred-length CHARACTER components start unallocated (undefined),
+        ! also in a row that held a freed object.
+        u = 0
+        do c = 1, dtypes(dt)%nleaf
+            if (.not. dtypes(dt)%leaves(c)%deferred .or. dtypes(dt)%leaves(c)%rank /= 0) cycle
+            lid = lookup(hn//'%'//dtypes(dt)%leaves(c)%path)
+            if (lid == 0) cycle
+            if (u == 0) then
+                u = new_slot(BANK_CHAR, '', .false., sval='')
+                pc = emit(OP_UNDEF, 0, u, BANK_CHAR, 0, 0, at_line, at_col)
+            end if
+            z = new_node(N_CALL, at_line, at_col)
+            nodes(z)%name = syms(lid)%name
+            call add_kid(z, name_node_of(hsym))
+            ix = gen_index(z, lid)
+            pc = emit(OP_ASTOREX, 0, syms(lid)%arr, ix, u, 0, at_line, at_col)
+        end do
     end subroutine new_object
 
     !> A copy of the object with handle node src (of hierarchy dt), whatever its

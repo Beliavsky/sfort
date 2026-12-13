@@ -24,7 +24,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [fftpack](https://github.com/fortran-lang/fftpack) | 11 | 0 (0%): bugs in the code | | 2026-12-13 |
 | [hs-sort](https://github.com/ivan-pi/hs-sort) (test-drive tests) | 1 | 1 (100%) | | 2026-12-13 |
 | [minpack](https://github.com/fortran-lang/minpack) | 11 | 11 (100%) | | 2026-12-13 |
-| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
+| [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 19 (18.1%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 115 (38.9%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
@@ -306,14 +306,15 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 16 of those pass with sfort: rearrayfx (1 of
-1), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
+the same way each time, and 19 of those pass with sfort: rearrayfx (1 of
+1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
+2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1), fortranDF (2 of 2), and one or two programs each of
 Fortran-Linked-List, gFTL, list, MAC, collections, M_flatten and
 ClassicalDataStructuresF95 (the last three, fortranDF's `main` and
 M_flatten's `alt4` since fixes of 2026-12-12).
 
-The other 89, by cause (the number of programs, and examples):
+The other 86, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV (24: every M_anything
@@ -323,12 +324,15 @@ The other 89, by cause (the number of programs, and examples):
   - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
     of CLASS(*) (2: any).
   - POINTER function results other than arrays of intrinsic type (5: gFTL).
-  - Array components of types with POINTER or nested ALLOCATABLE
-    components (10: fhash, since ALLOCATABLE scalar arguments of derived
-    type were added on 2026-12-13; fortran_hash_table, fortran-elements); ALLOCATABLE
-    components and pointers of types with ALLOCATABLE or POINTER
-    components (2: PolyCon); pointers to variables of such types (1:
-    fxarray).
+  - Pointers to variables of types with ALLOCATABLE or POINTER
+    components (6: fhash, whose array components of such types work since
+    2026-12-13, and fxarray); ALLOCATABLE components and pointers of types
+    with ALLOCATABLE or POINTER components (2: PolyCon). Array components of
+    types with deferred-length CHARACTER or ALLOCATABLE derived-type
+    components work since 2026-12-13: fortran-elements' `test_dict` now
+    passes, and fortran_hash_table's `test_01` stops at a bug in the code
+    (an INTEGER overflow in its hash, see [code-bugs.md](code-bugs.md);
+    with `-fwrapv` it matches), its other 2 programs pass.
   - A type with a component of its own type other than a pointer, that is
     an ALLOCATABLE one (2: quadtree-fortran).
   - `SIZE(KIND=)` (1: farena); defined input/output (1: flinkedlist);

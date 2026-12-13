@@ -139,6 +139,9 @@ module sf_compiler
         integer :: box_rank = 0, box_ty = 0, box_clen = -1
         !> (Each box an ALLOCATABLE scalar component: one element, rank 1.)
         logical :: box_scalar = .false.
+        !> (Each box a deferred-length CHARACTER scalar component of the
+        !> elements of an array component: its elements keep their own lengths.)
+        logical :: box_own = .false.
         !> A parameterized derived type (as written, not an instance): its
         !> TYPE definition, and the scope it is defined in.
         integer :: pdt_node = 0, pdt_scope = 0
@@ -1164,6 +1167,11 @@ module sf_compiler
         module recursive integer function present_actual(k, pid, i) result(c)
             integer, value :: k, pid, i
         end function present_actual
+
+        module logical function deferred_element(k, pid, i, id) result(yes)
+            integer, value :: k, pid, i
+            integer, intent(out) :: id
+        end function deferred_element
 
         module logical function passes_optional_back(k, pid, i) result(yes)
             integer, value :: k, pid, i

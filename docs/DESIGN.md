@@ -673,6 +673,12 @@ still points there after the statement that bound the window ends. The
 TARGET attribute is checked on the structure, not its leaves; NULLIFY
 nullifies every leaf, and ASSOCIATED looks at the first.
 
+Heap leaves do not track which elements are defined, except
+deferred-length CHARACTER ones (`heap_def` in the VM), whose defined flag
+is the allocation status of that object's component: a new object's is
+unallocated, a copied row copies them, and the flags keep the capacity of
+the leaf, so allocating an object stays O(1).
+
 A type with ALLOCATABLE components has no heap. A scalar pointer to it can
 point to elements of one rank-1 array of the type: `p => a(i)` makes the
 handle the subscript i and `a` the pointer's array (`alias_of`, found
@@ -1290,6 +1296,16 @@ copies every box (`OP_BOX_COPY`), and the element-by-element copies go
 through windows, so copies are deep. A component of an element whose
 elements have such components of their own (a third level) is not
 supported.
+
+The elements of such a component may themselves have deferred-length
+CHARACTER components, POINTER components (handles) and ALLOCATABLE scalar
+components of derived type; their leaves are boxes like the others. A
+deferred-length CHARACTER leaf (`box_own`, and its windows `own_lengths`)
+keeps a length and a defined flag per element, so ALLOCATED of one
+element's component asks that element, and copying such an array of
+structures copies the flags with the values (`OP_ASSIGN_ALLOC`), leaving
+unallocated components unallocated. ALLOCATE (x, SOURCE=src) of an array of
+derived type without bounds takes them from src (`bounds_from_source`).
 
 ## Characters
 

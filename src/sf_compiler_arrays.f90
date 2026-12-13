@@ -1403,7 +1403,9 @@ contains
                             cycle
                         end if
                     end if
-                    call error('ALLOCATE of "'//nodes(k)%name//'" needs bounds, as in '//nodes(k)%name//'(n)')
+                    k = bounds_from_source(k, merge(source, mold, source /= 0))
+                    if (k == 0) call error('ALLOCATE of "'//nodes(kid(s, i))%name//'" needs bounds, as in '// &
+                                           nodes(kid(s, i))%name//'(n)')
                 end if
                 if (nodes(k)%kind /= N_CALL) call error('expected an array to allocate')
                 id = alloc_target(k)
@@ -1420,6 +1422,13 @@ contains
                 call check_subscript_count(k, id)
                 if (syms(id)%ty == TY_DT) then
                     call allocate_dt(k, id, stat)
+                    if (source /= 0) then
+                        ! SOURCE=: the source's values (a scalar fills it).
+                        sid = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+                        nodes(sid)%name = syms(id)%name
+                        call emit_assignment(sid, source)
+                        call locate(k)
+                    end if
                     cycle
                 end if
                 do dm = 1, nkids(k)
@@ -1492,6 +1501,43 @@ contains
             end if
         end if
     contains
+        !> ALLOCATE (x, SOURCE=src) or MOLD= of an ALLOCATABLE array of
+        !> derived type x without bounds (F2008): x with src's bounds,
+        !> x(lbound(src, 1):ubound(src, 1), ...), when src is a variable (so
+        !> asking its bounds evaluates nothing); else 0.
+        recursive integer function bounds_from_source(x, src) result(r)
+            integer, value :: x, src
+            integer :: xid, d, rg, q, dn
+            character(len=6) :: which
+            r = 0
+            if (src == 0) return
+            xid = lookup(nodes(x)%name)
+            if (xid == 0) return
+            if (syms(xid)%ty /= TY_DT .or. syms(xid)%rank == 0 .or. .not. syms(xid)%is_alloc) return
+            if (nodes(src)%kind /= N_NAME .and. nodes(src)%kind /= N_COMPONENT) return
+            if (rank_of(src) /= syms(xid)%rank) &
+                call error('SOURCE= or MOLD= for the array "'//syms(xid)%name//'" must have its rank, '// &
+                           'when no bounds are given')
+            r = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
+            nodes(r)%name = nodes(x)%name
+            do d = 1, syms(xid)%rank
+                rg = new_node(N_RANGE, nodes(x)%line, nodes(x)%col)
+                do q = 1, 2
+                    which = merge('lbound', 'ubound', q == 1)
+                    dn = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
+                    nodes(dn)%name = which
+                    call add_kid(dn, src)
+                    call add_kid(dn, int_node(int(d, i8)))
+                    if (q == 1) then
+                        call set_a(rg, dn)
+                    else
+                        call set_b(rg, dn)
+                    end if
+                end do
+                call add_kid(r, rg)
+            end do
+        end function bounds_from_source
+
         subroutine errmsg_for(code, text)
             integer(i8), intent(in) :: code
             character(*), intent(in) :: text

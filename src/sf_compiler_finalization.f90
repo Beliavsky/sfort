@@ -1754,7 +1754,7 @@ contains
         else
             do m = 1, dtypes(cdt)%nleaf
                 lf = dtypes(cdt)%leaves(m)
-                if ((lf%pointer .or. lf%deferred .or. lf%ptr_dt /= 0 .or. lf%ragged) .and. crank > 0) &
+                if ((lf%pointer .or. lf%ragged) .and. crank > 0) &
                     call error('array component "'//cname//'" of '//dt_name(cdt)//', which has POINTER or '// &
                                'nested ALLOCATABLE components, is not supported yet')
                 r = lf%rank
@@ -2273,6 +2273,7 @@ contains
             syms(id)%box_ty = lf%ty
             syms(id)%box_clen = lf%clen
             syms(id)%box_scalar = lf%alloc_scalar
+            syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
             return
         end if
         if (lf%alloc .and. r > 0 .and. lf%ptr_dt == 0) then
@@ -2301,6 +2302,7 @@ contains
             syms(id)%box_ty = lf%ty
             syms(id)%box_clen = lf%clen
             syms(id)%box_scalar = lf%alloc_scalar
+            syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
             return
         end if
         if (lf%alloc .and. r > 0) &
@@ -2332,6 +2334,9 @@ contains
             syms(id)%arr = arr
             syms(id)%is_alloc = .true.
             syms(id)%alloc_scalar = lf%alloc_scalar
+            ! (A deferred-length CHARACTER component of an ALLOCATABLE array
+            ! component: its elements keep lengths of their own.)
+            syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR
             return
         end if
         if (total == 0 .and. lf%deferred) then
