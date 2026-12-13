@@ -303,6 +303,83 @@ To do:
 - Then: a lowering pass to a low-level IR, a runtime with BIND(C) entry
   points, and a C emitter (see docs/backend-options.md).
 
+## Pointers to derived-type components (designed, not done)
+
+Wanted: `p => x%c`, `p => x` and `p => a(i)` for a scalar `type(t),
+pointer :: p` whose target is not an object allocated through a pointer: a
+component of derived type, a variable, an array element, a dummy. fhash
+needs it (`data => node%value` in `fhash_sll.f90`, `node` an
+`intent(in), target` dummy whose actual is an element of an ALLOCATABLE
+array component or an object of a heap). Today such a pointer is a handle,
+the object's row in t's heap, which can name only a whole object of that
+heap, and the targets above are errors ("only to objects allocated through
+pointers").
+
+Done so far (2026-12-13):
+
+- A heap's growth moves every descriptor that points into its old storage,
+  including those saved for recursive calls (`heap_grow` in `sf_vm.f90`;
+  DESIGN.md, Pointers), so pointers into objects of a heap stay valid.
+- Scalar TARGET dummies of intrinsic type, and the scalar components of
+  intrinsic type of a scalar TARGET dummy of derived type, are pointers to
+  the actual's storage (`procs%dtarget`, `syms%target_dummy`,
+  `target_actual` and `pass_target` in `sf_compiler_references.f90`,
+  `target_leaf` in `expand_dummies`).
+
+The plan, in order:
+
+1. **CLASS(*) values, handles and owned components reached through a
+   scalar pointer.** A component that is a CLASS(*) value (`is_any`), a
+   handle of a POINTER component (`ptr_dt`) or an owned ALLOCATABLE scalar
+   (`owned`, `is_class`) is compiled from a scalar slot in many places.
+   Made a scalar pointer (as `target_leaf` would make the components of a
+   TARGET structure if it allowed them), every use failed: ALLOCATED,
+   SELECT TYPE, assignment, ASSOCIATED, `it%next%n`, ALLOCATE, DEALLOCATE
+   ("the array ... cannot be used here", "only a variable of derived type
+   has components"). Those places must accept the pointer's element (the
+   N_CALL with ival -1 that dereferences a scalar pointer). Steps 2 and 3
+   both need this, since fhash's container type has CLASS(*) components.
+2. **The other components of TARGET structure dummies:** allow CLASS(*),
+   handle and owned components in `target_leaf`, once step 1 is done; so
+   `data => node%value` points into the caller's object, not into the
+   callee's copy, which is gone after the call.
+3. **View pointers.** A scalar pointer to a type t becomes, besides its
+   handle, one hidden scalar pointer per leaf of t (`p%c`), each pointing
+   at the same leaf of the target, as arrays of pointers to derived types
+   already are. The handle is the row when the target is an object of t's
+   heap, -1 otherwise, 0 when null. `p%c` is then an ordinary scalar
+   pointer access.
+   - Which pointers: decided per type, by a scan of the whole program
+     before compiling. t is a view type when some `=>` gives a pointer of
+     type t a target that is not an object of t's heap (today an error, so
+     programs that compile now are unchanged). Every scalar `type(t),
+     pointer` variable, dummy and function result of a view type is a
+     view, so callers and callees agree; POINTER components stay handles,
+     and other types keep plain handles (linked lists keep their speed).
+   - Operations: `=>` points each leaf's pointer at the target's leaf and
+     sets the handle; ALLOCATE takes a row and points the leaves at it;
+     DEALLOCATE frees the row (an error when the handle is -1); NULLIFY and
+     ASSOCIATED(p) use the handle; ASSOCIATED(p, x) compares where the
+     leaves point; pointer dummies and results pass the leaves and the
+     handle; storing a view into a POINTER component stores the handle,
+     and is a run-time error when it is -1.
+   - Not in a first version: types with ALLOCATABLE or POINTER array
+     components, CLASS pointers (which stay handles, for the dynamic
+     type), types defined in the REPL.
+   - Risks: one operation per leaf for each `=>` to a view type; values
+     copied into heap rows for CLASS dummies.
+4. **CLASS(*) pointers to variables that are not CLASS(*), and to CLASS(*)
+   dummies** (fhash's `pointer=.true.` mode, `fhash_container_scalar` in
+   `fhash_data_container.f90`): today an error, and a CLASS(*) dummy holds
+   a copy of its actual.
+5. **fhash:** run it, and record the result in
+   [tested-codes.md](tested-codes.md).
+
+Testing fhash meanwhile: on a scratch copy, the `scalar_ptr =>` lines at
+`fhash_data_container.f90:45` and `fhash_sll.f90:76` replaced by
+`allocate (... , source=...)` copies (otherwise it stops earlier, at step
+4); with those, it stops at `fhash_sll.f90:115`, `data => node%value`.
+
 ## Later
 
 - Derived types: allocatable components in arrays of structures, CLASS

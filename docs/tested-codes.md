@@ -330,7 +330,9 @@ The other 86, by cause (the number of programs, and examples):
     of types with ALLOCATABLE components, CLASS(*) pointers to CLASS(*)
     objects, CLASS(*) ALLOCATABLE and POINTER scalar dummies, deferred-length
     CHARACTER pointers and polymorphic assignment to components work since
-    2026-12-13). Pointers to variables of types with POINTER
+    2026-12-13; the design and plan for the rest are in
+    [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-designed-not-done)).
+    Pointers to variables of types with POINTER
     components (1: fxarray); ALLOCATABLE components and pointers of types
     with ALLOCATABLE or POINTER components (2: PolyCon). Array components of
     types with deferred-length CHARACTER or ALLOCATABLE derived-type
