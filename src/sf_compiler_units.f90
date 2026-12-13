@@ -1871,9 +1871,10 @@ contains
         procs(pid)%dassumed_rank = .false.
         procs(pid)%dptr_dt = 0
         procs(pid)%dcls = .false.
-        allocate (procs(pid)%dany(nd), procs(pid)%dany_ptr(nd))
+        allocate (procs(pid)%dany(nd), procs(pid)%dany_ptr(nd), procs(pid)%dtarget(nd))
         procs(pid)%dany = .false.
         procs(pid)%dany_ptr = .false.
+        procs(pid)%dtarget = .false.
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
         procs(pid)%oclass = .false.
@@ -2192,6 +2193,15 @@ contains
                     end if
                     if (procs(pid)%dpointer(j) .and. shape == 0) then
                         ! A scalar pointer: an array of one element.
+                        procs(pid)%drank(j) = 1
+                        procs(pid)%dptr_scalar(j) = .true.
+                    end if
+                    if (iand(attrs, DECL_TARGET) /= 0 .and. shape == 0 .and. sdt == 0 .and. .not. any_decl .and. &
+                        iand(attrs, DECL_POINTER + DECL_ALLOCATABLE + DECL_VALUE) == 0 .and. &
+                        .not. procs(pid)%elemental .and. (ty /= TY_STR .or. iand(attrs, DECL_LEN_STAR) /= 0)) then
+                        ! A scalar TARGET dummy: a scalar pointer to the actual
+                        ! argument's storage (CHARACTER: of assumed length).
+                        procs(pid)%dtarget(j) = .true.
                         procs(pid)%drank(j) = 1
                         procs(pid)%dptr_scalar(j) = .true.
                     end if
@@ -3002,7 +3012,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nanyp(:)
+        logical, allocatable :: nanyp(:), ntgt(:)
         logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:), &
                                 nar(:)
         integer, allocatable :: nshape(:), nptrdt(:)
@@ -3016,6 +3026,8 @@ contains
             procs(pid)%oname(j)%s = procs(pid)%dname(j)%s
             procs(pid)%odt(j) = ddt(j)
             procs(pid)%orank(j) = procs(pid)%drank(j)
+            ! (A scalar TARGET dummy, held as a scalar pointer, is a scalar.)
+            if (procs(pid)%dtarget(j)) procs(pid)%orank(j) = 0
             procs(pid)%ointent(j) = procs(pid)%dintent(j)
             procs(pid)%opointer(j) = ddt(j) /= 0 .and. procs(pid)%dpointer(j) .and. procs(pid)%drank(j) > 0
             procs(pid)%ofirst(j) = ne + 1
@@ -3028,9 +3040,10 @@ contains
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
                   nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
                   nascal(ne), nar(ne))
-        allocate (nanyp(ne))
+        allocate (nanyp(ne), ntgt(ne))
         nany = .false.
         nanyp = .false.
+        ntgt = .false.
         nascal = .false.
         nar = .false.
         nshape = 0
@@ -3060,6 +3073,7 @@ contains
                 ncls(k) = procs(pid)%dcls(j)
                 nany(k) = procs(pid)%dany(j)
                 nanyp(k) = procs(pid)%dany_ptr(j)
+                ntgt(k) = procs(pid)%dtarget(j)
                 nlo(:, k) = dlo(:, j)
             else
                 do m = 1, dtypes(dt)%nleaf
@@ -3125,6 +3139,7 @@ contains
         call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nany, procs(pid)%dany)
         call move_alloc(nanyp, procs(pid)%dany_ptr)
+        call move_alloc(ntgt, procs(pid)%dtarget)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
     end subroutine expand_dummies

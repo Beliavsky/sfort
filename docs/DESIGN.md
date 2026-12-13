@@ -652,6 +652,12 @@ canonicalized) to that element, so that loads, stores, I/O and argument
 passing need nothing new; it may alias a bank slot directly. ALLOCATE gives
 a pointer new storage it owns, which DEALLOCATE frees.
 
+A scalar TARGET dummy of intrinsic type is held the same way, as a scalar
+pointer (`procs%dtarget`, `syms%target_dummy`) that the call associates with
+the actual argument's slot, element or pointer target, so a pointer to the
+dummy points to the actual and nothing is copied back. To callers it is
+still a scalar (`orank` 0), and to the program not a pointer.
+
 A recursive type cannot be flattened into leaves, so objects of a derived
 type that pointers point to live in a heap: a hidden allocatable array of
 the type, created with the type, whose leaf arrays grow (by doubling) as

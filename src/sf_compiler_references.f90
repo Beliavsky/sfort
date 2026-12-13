@@ -1467,9 +1467,84 @@ contains
         if (nodes(n)%kind == N_NAME .or. (nodes(n)%kind == N_CALL .and. nodes(n)%ival == -1)) &
             id = lookup(nodes(n)%name)
         if (id > 0) then
-            if (.not. syms(id)%is_pointer) id = 0
+            if (.not. syms(id)%is_pointer .or. syms(id)%target_dummy) id = 0
         end if
     end function pointer_of
+
+    !> Actual argument k of scalar TARGET dummy i of pid: the storage the
+    !> dummy is to point to. kind 1: slot tgt (of bank tidx); 2: element of
+    !> array tgt at the index in slot tidx; 3: the target of scalar pointer
+    !> tgt. A value that is not a variable is put in a slot of its own.
+    module subroutine target_actual(k, pid, i, what, kind, tgt, tidx)
+        integer, value :: k, pid, i
+        character(*), intent(in) :: what
+        integer, intent(out) :: kind, tgt, tidx
+        integer :: id, ty, ipc
+        type(val_t) :: v, z
+        call locate(k)
+        if (rank_of(k) /= 0) call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be a scalar')
+        ty = value_type(k)
+        if (ty /= procs(pid)%dty(i)) &
+            call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be '// &
+                       type_name(procs(pid)%dty(i))//', not '//type_name(ty))
+        ! (A variable, also one the procedure may not define, such as an
+        ! INTENT(IN) dummy or an active DO variable: the pointer is to it.)
+        id = 0
+        if (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL) id = lookup(nodes(k)%name)
+        if (id > 0) then
+            if (syms(id)%proc /= 0 .or. syms(id)%ty /= ty .or. syms(id)%is_param .or. syms(id)%is_type) id = 0
+        end if
+        if (id > 0) then
+            if (syms(id)%is_pointer .and. syms(id)%ptr_scalar .and. &
+                (nodes(k)%kind == N_NAME .or. nodes(k)%ival == -1)) then
+                kind = 3
+                tgt = syms(id)%arr
+                tidx = 0
+                return
+            end if
+            if (nodes(k)%kind == N_NAME .and. syms(id)%rank == 0 .and. syms(id)%slot > 0) then
+                kind = 1
+                tgt = syms(id)%slot
+                tidx = bank_of(ty)
+                return
+            end if
+            if (nodes(k)%kind == N_CALL .and. syms(id)%rank > 0 .and. syms(id)%arr > 0) then
+                kind = 2
+                tgt = syms(id)%arr
+                if (nodes(k)%ival == -1) then
+                    ! (An ALLOCATABLE scalar: its one element.)
+                    z = constant_int(0_i8, TY_I8)
+                    tidx = z%slot
+                else
+                    tidx = gen_index(k, id)
+                end if
+                return
+            end if
+        end if
+        ! A value: in a slot of its own.
+        v = gen_expr(k)
+        call locate(k)
+        z = temp(ty)
+        ipc = emit(mov_op(ty), z%slot, v%slot, 0, 0, 0, at_line, at_col)
+        kind = 1
+        tgt = z%slot
+        tidx = bank_of(ty)
+    end subroutine target_actual
+
+    !> Scalar TARGET dummy i of pid associated with the storage that
+    !> target_actual found.
+    module subroutine pass_target(pid, i, kind, tgt, tidx)
+        integer, value :: pid, i, kind, tgt, tidx
+        integer :: ipc
+        select case (kind)
+        case (1)
+            ipc = emit(OP_PASSOC_SLOT, procs(pid)%xstore(i), tgt, tidx, 0, 0, at_line, at_col)
+        case (2)
+            ipc = emit(OP_PASSOC_ELEM, procs(pid)%xstore(i), tgt, tidx, 0, 0, at_line, at_col)
+        case default
+            ipc = emit(OP_PASSOC, procs(pid)%xstore(i), tgt, 0, 0, 0, at_line, at_col)
+        end select
+    end subroutine pass_target
 
     !> Node n is a value of derived type: a variable, element, component,
     !> constructor or function result. dt is its type.
@@ -3338,6 +3413,8 @@ contains
         !      target = the array, idx = its index slot (ALOADX)
         !  10  (--complex-as-real) a COMPLEX array as REAL or the reverse: a
         !      converted temporary, converted back into target (idx = mode)
+        !  12  a scalar TARGET dummy, associated with the actual's storage:
+        !      target and idx from target_actual, vals(i)%slot its kind
         how = 0
         target = 0
         idx = 0
@@ -3378,6 +3455,15 @@ contains
             end if
             cond(i) = present_actual(k, pid, i)
             if (cond(i) /= 0) jg = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
+            if (procs(pid)%dtarget(i)) then
+                how(i) = 12
+                if (procs(pid)%dintent(i) == INTENT_OUT .or. procs(pid)%dintent(i) == INTENT_INOUT) &
+                    id = defined_variable(k)
+                call target_actual(k, pid, i, trim(merge('subroutine', 'function  ', procs(pid)%is_sub))// &
+                                   ' "'//sname//'"', t, target(i), idx(i))
+                vals(i) = val_t(t, procs(pid)%dty(i))
+                cycle
+            end if
             if ((procs(pid)%dalloc(i) .and. procs(pid)%drank(i) > 0) .or. procs(pid)%dpointer(i)) then
                 how(i) = 5
                 target(i) = alloc_actual(k, pid, i, trim(merge('subroutine', 'function  ', procs(pid)%is_sub))// &
@@ -3486,22 +3572,7 @@ contains
                 vals(i) = assumed_rank_actual(k, procs(pid)%dintent(i) == INTENT_OUT)
             else
                 ! A variable that the subroutine defines.
-                if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
-                id = lookup(nodes(k)%name)
-                if (nodes(k)%kind == N_NAME) id = variable(nodes(k)%name)
-                if (id == 0) call not_variable()
-                if (syms(id)%proc > 0) call not_variable()
-                if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) call not_variable()
-                ! (A derived-type object is passed by its components: name the object.)
-                if (syms(id)%is_param) call error('cannot pass PARAMETER "'//object_of(syms(id)%name)// &
-                                                  '" to argument "'//object_of(dname)//'", which is INTENT('// &
-                                                  intent_word(i)//')')
-                if (syms(id)%intent_in) call error('cannot pass INTENT(IN) argument "'//handle_owner(syms(id)%name)// &
-                                                   '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
-                if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &
-                                                   '" to INTENT('//intent_word(i)//') argument "'//dname// &
-                                                   '" inside its loop')
-                call check_not_intent_in(id)
+                id = defined_variable(k)
                 if (procs(pid)%dshape(i) /= 0 .and. rank_of(k) == 0 .and. nodes(k)%kind == N_CALL) then
                     ! An array element: the dummy array starts there.
                     how(i) = 6
@@ -3600,6 +3671,8 @@ contains
                 pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (11)
                 pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
+            case (12)
+                call pass_target(pid, i, vals(i)%slot, target(i), idx(i))
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
@@ -3681,6 +3754,28 @@ contains
             call error('argument "'//dname//'" of "'//sname//'" is INTENT('//intent_word(i)// &
                        '), so it must be a variable')
         end subroutine not_variable
+
+        !> The variable that actual argument k of INTENT(OUT) or INTENT(INOUT)
+        !> dummy i names: an error if it is not one the call may define.
+        integer function defined_variable(k) result(id)
+            integer, value :: k
+            if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
+            id = lookup(nodes(k)%name)
+            if (nodes(k)%kind == N_NAME) id = variable(nodes(k)%name)
+            if (id == 0) call not_variable()
+            if (syms(id)%proc > 0) call not_variable()
+            if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) call not_variable()
+            ! (A derived-type object is passed by its components: name the object.)
+            if (syms(id)%is_param) call error('cannot pass PARAMETER "'//object_of(syms(id)%name)// &
+                                              '" to argument "'//object_of(dname)//'", which is INTENT('// &
+                                              intent_word(i)//')')
+            if (syms(id)%intent_in) call error('cannot pass INTENT(IN) argument "'//handle_owner(syms(id)%name)// &
+                                               '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
+            if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &
+                                               '" to INTENT('//intent_word(i)//') argument "'//dname// &
+                                               '" inside its loop')
+            call check_not_intent_in(id)
+        end function defined_variable
 
         function intent_word(j) result(w)
             integer, value :: j

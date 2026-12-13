@@ -57,7 +57,9 @@ contains
             ! (A deferred-length scalar component of a dummy array of structures.)
             syms(id)%own_lengths = procs(pid)%ddefer(i) .and. procs(pid)%drank(i) > 0 .and. &
                                    index(procs(pid)%dname(i)%s, '%') > 0
-            syms(id)%is_pointer = procs(pid)%dpointer(i) .or. procs(pid)%dany_ptr(i)
+            syms(id)%is_pointer = procs(pid)%dpointer(i) .or. procs(pid)%dany_ptr(i) .or. procs(pid)%dtarget(i)
+            ! (A TARGET dummy is a pointer to its actual only inside.)
+            syms(id)%target_dummy = procs(pid)%dtarget(i)
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
             syms(id)%alloc_scalar = procs(pid)%dalloc_scalar(i)
             if (procs(pid)%dalloc_scalar(i)) prog%arrays(procs(pid)%dstore(i))%is_scalar = .true.
@@ -948,7 +950,7 @@ contains
         type(val_t) :: v
         integer :: nd, i, k, pc, t, mark, id6, jf6, jg, jp, jq
         type(val_t) :: v6
-        integer, allocatable :: actual(:), how(:), idx_of(:), cond(:)
+        integer, allocatable :: actual(:), how(:), idx_of(:), cond(:), tg(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: fname, dname
@@ -978,8 +980,9 @@ contains
             call gen_sub_call(n, pid)
         else
             nd = procs(pid)%nd
-            allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd), cond(nd))
+            allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd), cond(nd), tg(nd))
             idx_of = 0
+            tg = 0
             mark = ncopyback
             call expand_actuals(n, pid, actual)
             how = 0
@@ -1015,6 +1018,14 @@ contains
                 end if
                 cond(i) = present_actual(k, pid, i)
                 if (cond(i) /= 0) jg = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
+                if (procs(pid)%dtarget(i)) then
+                    ! A scalar TARGET dummy: associated with the actual's
+                    ! storage (kind in vals(i)%slot, as in gen_sub_call).
+                    how(i) = -8
+                    call target_actual(k, pid, i, 'function "'//fname//'"', t, tg(i), idx_of(i))
+                    vals(i) = val_t(t, procs(pid)%dty(i))
+                    cycle
+                end if
                 if ((procs(pid)%dalloc(i) .and. procs(pid)%drank(i) > 0) .or. procs(pid)%dpointer(i)) then
                     how(i) = -3
                     vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
@@ -1115,6 +1126,9 @@ contains
                 else if (how(i) == -7) then
                     call pass_present(pid, i)
                     pc = emit(OP_ALOADX, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
+                else if (how(i) == -8) then
+                    call pass_present(pid, i)
+                    call pass_target(pid, i, vals(i)%slot, tg(i), idx_of(i))
                 else
                     call pass_present(pid, i)
                     if (procs(pid)%drank(i) == 0) then

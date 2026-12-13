@@ -211,6 +211,9 @@ module sf_compiler
         !> A POINTER (a scalar one is held as an array of one element, and its
         !> uses are rewritten to that element), and a TARGET.
         logical :: is_pointer = .false., ptr_scalar = .false., is_target = .false.
+        !> A scalar TARGET dummy, held as a scalar pointer to its actual
+        !> argument: not a pointer to the program (=>, NULLIFY, ASSOCIATED).
+        logical :: target_dummy = .false.
         !> An array of pointers to a derived type: each leaf is a POINTER array.
         logical :: ptr_leaves = .false.
         !> A pointer to derived type ptr_dt: the pointer itself (ty = TY_DT, its
@@ -316,6 +319,10 @@ module sf_compiler
         !> CLASS(*) POINTER scalar dummies: their value, like other CLASS(*)
         !> scalars (an ALLOCATABLE one is dalloc with rank 0).
         logical, allocatable :: dany_ptr(:)
+        !> Scalar TARGET dummies of intrinsic type: scalar pointers associated
+        !> with the actual argument's own storage on entry, so that pointers
+        !> to the dummy point to the actual (F2018 15.5.2.4).
+        logical, allocatable :: dtarget(:)
         !> A dummy procedure: the procedure giving its interface (0 for other
         !> dummies), and whether it is a procedure pointer.
         integer, allocatable :: dproc(:)
@@ -1712,6 +1719,16 @@ module sf_compiler
             integer, value :: ty
             character(*), intent(in) :: what
         end subroutine check_opaque
+
+        module subroutine target_actual(k, pid, i, what, kind, tgt, tidx)
+            integer, value :: k, pid, i
+            character(*), intent(in) :: what
+            integer, intent(out) :: kind, tgt, tidx
+        end subroutine target_actual
+
+        module subroutine pass_target(pid, i, kind, tgt, tidx)
+            integer, value :: pid, i, kind, tgt, tidx
+        end subroutine pass_target
 
         module integer function any_attr(n) result(attr)
             integer, value :: n
