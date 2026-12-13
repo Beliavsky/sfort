@@ -1950,13 +1950,20 @@ contains
         else if (is_struct(e, edt)) then
             if (dtypes(edt)%heap == 0) call error_at(e, dt_name(edt)//' cannot be held by CLASS(*) yet, since it '// &
                                                     'has ALLOCATABLE or POINTER components')
+            ! (In the element loop of an elemental call: the current element.)
+            if (rank_of(e) > 0 .and. cur_loop /= 0) e = loop_element(e)
             call new_object(row, edt)
             call emit_assignment(heap_element(edt, name_node_of(row)), e)
             tv = constant_int(int(edt, i8), TY_I8)
             w = edt
         else
-            if (rank_of(e) > 0) call error_at(e, 'arrays in CLASS(*) are not supported yet')
-            t = value_type(e)
+            if (rank_of(e) > 0 .and. cur_loop == 0) call error_at(e, 'arrays in CLASS(*) are not supported yet')
+            ! (In the element loop of an elemental call: the current element.)
+            if (rank_of(e) > 0) then
+                e = element_name(e, t)
+            else
+                t = value_type(e)
+            end if
             call locate(e)
             if (t == TY_NONE .or. t > TY_LAST_INTRINSIC) call error_at(e, 'this value cannot be held by CLASS(*)')
             w = wrapper(t)
@@ -1969,6 +1976,22 @@ contains
             tv = constant_int(int(w, i8), TY_I8)
         end if
         call any_combine(hid, tv, row)
+    contains
+        !> A name for the value of array expression x's current element in the
+        !> element loop: a hidden scalar holding it; ty is its type.
+        integer function element_name(x, ty) result(nm)
+            integer, value :: x
+            integer, intent(out) :: ty
+            type(val_t) :: ev
+            integer :: sid
+            ev = gen_expr(x)
+            call locate(x)
+            ty = ev%ty
+            nhidden = nhidden + 1
+            sid = add_symbol('$el'//int_str(int(nhidden, i8)), ty, ev%slot, .false.)
+            nm = new_node(N_NAME, nodes(x)%line, nodes(x)%col)
+            nodes(nm)%name = syms(sid)%name
+        end function element_name
     end function any_value
 
     !> The object in symbol row of wrapper type w gets variable e's value and
