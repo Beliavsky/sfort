@@ -170,7 +170,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
 | Fixed-length scalars, concatenation, comparison | F77 or earlier | ✅ |  | character_basics |
-| Substrings | F77 or earlier | ✅ | Also of array sections, `a(:)(i:j)`, in expressions and as assignment targets | character_basics, substring_constant, substring_of_section |
+| Substrings | F77 or earlier | ✅ | Also of array sections, `a(:)(i:j)`, in expressions and as assignment targets; `s(i:j)` and `a(k)(i:j)` as actual arguments of dummies that change them, copied back after the call | character_basics, substring_constant, substring_of_section, substring_actuals, substring_actual_intent_in |
 | Deferred-length `character(len=:), allocatable` scalars | F2003 | ✅ | Also as dummy arguments (INTENT(OUT) deallocates on entry; the actual argument must be such a variable) | character_basics, alloc_char_scalar_dummy, alloc_char_scalar_dummy_fixed |
 | Deferred-length CHARACTER arrays | F2003 | ✅ | Assignment allocates them, and so does ALLOCATE with a type-spec (which gives the elements a length a later assignment may change); an element or section assigned takes the array's length (padded or cut). Also as components, `character(len=:), allocatable :: columns(:)` | feature_deferred_char_arr2, alloc_typed, deferred_char_array_elements, deferred_char_array_component, allocate_typespec_deferred_length |
 | Automatic CHARACTER lengths `character(len=n)` | F90 | ✅ |  | character_basics |

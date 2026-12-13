@@ -3366,10 +3366,10 @@ contains
     !> temporary and back.
     module recursive subroutine gen_sub_call(s, pid)
         integer, value :: s, pid
-        integer :: nd, i, j, k, id, pc, t, mark, jg, jp, jq
-        integer, allocatable :: actual(:), how(:), target(:), idx(:), cond(:)
+        integer :: nd, i, j, k, id, pc, t, mark, jg, jp, jq, src
+        integer, allocatable :: actual(:), how(:), target(:), idx(:), cond(:), sublo(:), subhi(:)
         type(val_t), allocatable :: vals(:)
-        type(val_t) :: zero, tv
+        type(val_t) :: zero, tv, sv
         type(subs_t), allocatable :: ss(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: sname, dname
@@ -3385,7 +3385,7 @@ contains
             call error('"'//sname//'" is not pure, so a DO CONCURRENT construct cannot call it')
         call check_external_interface(s, pid)
         nd = procs(pid)%nd
-        allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd), cond(nd))
+        allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd), cond(nd), sublo(nd), subhi(nd))
         mark = ncopyback
         call expand_actuals(s, pid, actual)
         ! How argument i is passed (before the call) and passed back (after):
@@ -3415,6 +3415,10 @@ contains
         !      converted temporary, converted back into target (idx = mode)
         !  12  a scalar TARGET dummy, associated with the actual's storage:
         !      target and idx from target_actual, vals(i)%slot its kind
+        !  13  a substring s(i:j) given to a dummy that may change it, target
+        !      = the slot of s, sublo and subhi = slots of i and j: copied
+        !      into temporary vals(i)%slot, and back into the substring
+        !  14  the same for a(k)(i:j), target = the array, idx = k's index
         how = 0
         target = 0
         idx = 0
@@ -3455,6 +3459,28 @@ contains
             end if
             cond(i) = present_actual(k, pid, i)
             if (cond(i) /= 0) jg = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
+            if (changed_substring(k, i, id)) then
+                ! (Its range, and the element's index, now: the call may
+                ! change the variables they use.)
+                if (nodes(k)%kind == N_CALL) then
+                    how(i) = 13
+                    target(i) = syms(id)%slot
+                    call substring_range(k, sublo(i), subhi(i))
+                    sv = val_t(syms(id)%slot, TY_STR)
+                else
+                    how(i) = 14
+                    target(i) = syms(id)%arr
+                    idx(i) = gen_index(nodes(k)%a, id)
+                    call substring_range_node(nodes(k)%b, sublo(i), subhi(i))
+                    sv = temp(TY_STR)
+                    call locate(k)
+                    pc = emit(OP_ALOADX, sv%slot, target(i), idx(i), 0, 0, at_line, at_col)
+                end if
+                call locate(k)
+                vals(i) = temp(TY_STR)
+                pc = emit(OP_SUBSTR, vals(i)%slot, sv%slot, sublo(i), subhi(i), 0, at_line, at_col)
+                cycle
+            end if
             if (procs(pid)%dtarget(i)) then
                 how(i) = 12
                 if (procs(pid)%dintent(i) == INTENT_OUT .or. procs(pid)%dintent(i) == INTENT_INOUT) &
@@ -3673,6 +3699,13 @@ contains
                 pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (12)
                 call pass_target(pid, i, vals(i)%slot, target(i), idx(i))
+            case (13, 14)
+                ! (A TARGET dummy points to the temporary.)
+                if (procs(pid)%dtarget(i)) then
+                    call pass_target(pid, i, 1, vals(i)%slot, BANK_CHAR)
+                else
+                    pc = emit(mov_op(TY_STR), procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                end if
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
@@ -3698,6 +3731,17 @@ contains
                 pc = emit(OP_MOVX, target(i), procs(pid)%xstore(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
                 pc = emit(OP_ASTOREX, 0, target(i), idx(i), procs(pid)%xstore(i), 0, at_line, at_col)
+            case (13)
+                src = procs(pid)%xstore(i)
+                if (procs(pid)%dtarget(i)) src = vals(i)%slot
+                pc = emit(OP_CSETSUB, target(i), src, sublo(i), subhi(i), 0, at_line, at_col)
+            case (14)
+                src = procs(pid)%xstore(i)
+                if (procs(pid)%dtarget(i)) src = vals(i)%slot
+                sv = temp(TY_STR)
+                pc = emit(OP_ALOADX, sv%slot, target(i), idx(i), 0, 0, at_line, at_col)
+                pc = emit(OP_CSETSUB, sv%slot, src, sublo(i), subhi(i), 0, at_line, at_col)
+                pc = emit(OP_ASTORE, 0, target(i), idx(i), sv%slot, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_UNBIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case (4)
@@ -3755,16 +3799,76 @@ contains
                        '), so it must be a variable')
         end subroutine not_variable
 
+        !> Whether node k is a substring of a variable: s(i:j) of a
+        !> CHARACTER scalar, or a(k)(i:j) of an element of a CHARACTER array.
+        logical function substring_node(k) result(yes)
+            integer, value :: k
+            integer :: sid
+            yes = .false.
+            if (nodes(k)%kind == N_CALL) then
+                if (nkids(k) /= 1) return
+                if (nodes(kid(k, 1))%kind /= N_RANGE) return
+                sid = lookup(nodes(k)%name)
+                if (sid == 0) return
+                yes = syms(sid)%ty == TY_STR .and. syms(sid)%rank == 0 .and. syms(sid)%proc == 0 .and. &
+                      .not. syms(sid)%is_pointer
+            else if (nodes(k)%kind == N_SUBSTR) then
+                if (nodes(nodes(k)%a)%kind /= N_CALL) return
+                sid = lookup(nodes(nodes(k)%a)%name)
+                if (sid == 0) return
+                yes = syms(sid)%ty == TY_STR .and. syms(sid)%rank > 0 .and. syms(sid)%proc == 0 .and. &
+                      .not. syms(sid)%is_pointer .and. rank_of(nodes(k)%a) == 0
+            end if
+        end function substring_node
+
+        !> The variable reference of substring node k.
+        integer function substring_base(k) result(b)
+            integer, value :: k
+            b = k
+            if (nodes(k)%kind == N_SUBSTR) b = nodes(k)%a
+        end function substring_base
+
+        !> Whether actual k of dummy i is a substring the call may change (a
+        !> scalar CHARACTER dummy that is INTENT(OUT) or INTENT(INOUT), or
+        !> without INTENT and changed by the procedure): then id is its
+        !> variable. A substring given to a dummy without INTENT that the
+        !> procedure does not change, or of a variable it may not define,
+        !> is passed as a value.
+        logical function changed_substring(k, i, id) result(yes)
+            integer, value :: k, i
+            integer, intent(out) :: id
+            yes = .false.
+            id = 0
+            if (procs(pid)%dty(i) /= TY_STR .or. procs(pid)%dintent(i) == INTENT_IN) return
+            if (procs(pid)%drank(i) /= 0 .and. .not. procs(pid)%dtarget(i)) return
+            if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i) .or. procs(pid)%dassumed_rank(i)) return
+            if (.not. substring_node(k)) return
+            if (procs(pid)%dintent(i) == 0) then
+                ! (A TARGET dummy may be changed through pointers to it.)
+                if (dummy_unchanged(pid, i) .and. .not. procs(pid)%dtarget(i)) return
+                id = lookup(nodes(substring_base(k))%name)
+                if (syms(id)%is_param .or. syms(id)%intent_in) return
+                if (syms(id)%is_global .and. in_pure()) return
+            end if
+            id = defined_variable(k)
+            yes = .true.
+        end function changed_substring
+
         !> The variable that actual argument k of INTENT(OUT) or INTENT(INOUT)
         !> dummy i names: an error if it is not one the call may define.
         integer function defined_variable(k) result(id)
             integer, value :: k
-            if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
-            id = lookup(nodes(k)%name)
-            if (nodes(k)%kind == N_NAME) id = variable(nodes(k)%name)
-            if (id == 0) call not_variable()
-            if (syms(id)%proc > 0) call not_variable()
-            if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) call not_variable()
+            if (substring_node(k)) then
+                ! (A substring s(i:j) or a(k)(i:j): its variable.)
+                id = lookup(nodes(substring_base(k))%name)
+            else
+                if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) call not_variable()
+                id = lookup(nodes(k)%name)
+                if (nodes(k)%kind == N_NAME) id = variable(nodes(k)%name)
+                if (id == 0) call not_variable()
+                if (syms(id)%proc > 0) call not_variable()
+                if (nodes(k)%kind == N_CALL .and. syms(id)%rank == 0) call not_variable()
+            end if
             ! (A derived-type object is passed by its components: name the object.)
             if (syms(id)%is_param) call error('cannot pass PARAMETER "'//object_of(syms(id)%name)// &
                                               '" to argument "'//object_of(dname)//'", which is INTENT('// &
