@@ -11,8 +11,9 @@ how to build, test and make the common kinds of change.
 ```sh
 fpm build                                                 # debug build, for development
 fpm build --profile release --flag -ffp-contract=off      # release build
-python tests/run_tests.py                                 # the whole suite (about 15 minutes)
+python tests/run_tests.py                                 # the whole suite (about 5 minutes on 8 threads)
 python tests/run_tests.py -k name                         # tests whose name contains "name"
+python tests/run_tests.py -j 1                            # one test at a time (default: one per processor)
 ```
 
 - `run_tests.py` uses the newest `sfort.exe` under `build/`; `--sfort PATH`

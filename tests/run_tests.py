@@ -35,19 +35,29 @@ docs/feature-status.md  Every test it names must exist (tools/feature_status.py
 tools/stale_refs.py   No assignment to an element of a growing table whose
                       value may grow the table (--check), unless -k is given.
 
-Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-v]
+Tests run in parallel (-j, by default one per processor), each with a work
+directory of its own for what gfortran makes; a command counts as hung after
+60 s (180 s when tests run in parallel). sfort runs in the test's own
+directory, so the tests that open, inquire about or run files (OPEN, INQUIRE,
+EXECUTE_COMMAND_LINE) run one at a time, in one lane beside the others.
+
+Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-j N] [-v]
 """
 import argparse
+import concurrent.futures
 import glob
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+# Seconds a command may run before it counts as hung: longer when tests run
+# in parallel and compete for the processors (main sets it).
 TIMEOUT = 60
 
 
@@ -67,24 +77,27 @@ LF = chr(10)
 
 class Progress:
     """A progress line on standard error: rewritten in place on a terminal,
-    otherwise a line every 50 tests (as in CI logs)."""
+    otherwise a line every 50 tests (as in CI logs). Tests finish in any
+    order, from several threads."""
 
     def __init__(self):
         self.total = 0
         self.done = 0
         self.tty = sys.stderr.isatty()
+        self.lock = threading.Lock()
 
     def step(self, name):
-        self.done += 1
-        if self.tty:
-            width = 30
-            filled = width * self.done // max(self.total, 1)
-            line = "[{}{}] {}/{} {}".format("#" * filled, "." * (width - filled), self.done, self.total, name)
-            sys.stderr.write(CR + line[:79].ljust(79))
-            sys.stderr.flush()
-        elif self.done % 50 == 0 or self.done == self.total:
-            sys.stderr.write("{}/{} tests run".format(self.done, self.total) + LF)
-            sys.stderr.flush()
+        with self.lock:
+            self.done += 1
+            if self.tty:
+                width = 30
+                filled = width * self.done // max(self.total, 1)
+                line = "[{}{}] {}/{} {}".format("#" * filled, "." * (width - filled), self.done, self.total, name)
+                sys.stderr.write(CR + line[:79].ljust(79))
+                sys.stderr.flush()
+            elif self.done % 50 == 0 or self.done == self.total:
+                sys.stderr.write("{}/{} tests run".format(self.done, self.total) + LF)
+                sys.stderr.flush()
 
     def finish(self):
         if self.tty and self.done:
@@ -125,120 +138,107 @@ def gfortran_options(path):
             o in ("-ffixed-form", "-ffree-form", "-fwrapv") or o.startswith("-ffixed-line-length-")] + extra
 
 
-def program_tests(args, sfort, workdir):
-    failures = []
-    files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
-    for path in files:
-        name = os.path.basename(path)
-        if args.k and args.k not in name:
-            continue
-        PROGRESS.step(name)
-        # A program that reads standard input gets name.in, if present.
-        stdin_data = b""
-        if os.path.exists(path[:-4] + ".in"):
-            with open(path[:-4] + ".in", "rb") as f:
-                stdin_data = f.read()
-        if os.path.exists(path[:-4] + ".out"):
-            # Output recorded from a gfortran without the bug that older
-            # versions have here (the test's first comment says which).
-            g_rc = 0
-            g_out = open(path[:-4] + ".out", "rb").read()
-        else:
-            exe = os.path.join(workdir, name[:-4] + ".exe")
-            rc, out, err = run([args.gfortran, "-fcoarray=single"] + gfortran_options(path) + ["-o", exe, path], workdir)
-            if rc != 0:
-                failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
-                continue
-            g_rc, g_out, _ = run([exe], workdir, stdin_data)
-        s_rc, s_out, s_err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path), stdin_data)
-        if s_rc != g_rc or normalize(s_out) != normalize(g_out):
-            detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
-            if normalize(s_out) != normalize(g_out):
-                detail += first_difference(normalize(s_out), normalize(g_out))
-            if s_err:
-                detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
-            failures.append((name, detail))
-        elif args.v:
-            print("PASS", name)
-    return len(files) if not args.k else sum(args.k in os.path.basename(f) for f in files), failures
+FILE_USE = re.compile(r"^[^!\n]*\b(open|inquire|execute_command_line)\s*\(", re.I | re.M)
 
 
-def backend_tests(args, sfort, workdir):
-    """--backend fortran: each program test built with "sfort --compile" (the
-    Fortran backend, then gfortran) must print what the gfortran-compiled
-    original prints, or for a test with a .out file (gfortran cannot build
-    the original, or gets it wrong) what that holds. Also counts the units the backend
-    translated and those it copied as written. A test with a
-    "! BACKEND-SKIP: reason" comment (a feature that neither gfortran nor
-    the backend's translation has yet) is skipped, and listed."""
-    failures = []
-    skipped = []
-    counts = {"translated": 0, "copied": 0}
-    reasons = {}
-    files = sorted(glob.glob(os.path.join(HERE, "programs", "*.f90")))
-    n = 0
-    for path in files:
-        name = os.path.basename(path)
-        if args.k and args.k not in name:
-            continue
-        PROGRESS.step(name)
-        m = re.search(r"^! BACKEND-SKIP: (.*?)\s*$", open(path, encoding="utf-8").read(), re.M)
-        if m:
-            skipped.append((name, m.group(1)))
-            continue
-        n += 1
-        stdin_data = b""
-        if os.path.exists(path[:-4] + ".in"):
-            with open(path[:-4] + ".in", "rb") as f:
-                stdin_data = f.read()
-        if os.path.exists(path[:-4] + ".out"):
-            # gfortran cannot build the original (or gets it wrong): the
-            # backend must translate it into Fortran that gfortran gets right.
-            g_rc = 0
-            g_out = open(path[:-4] + ".out", "rb").read()
-        else:
-            exe = os.path.join(workdir, name[:-4] + ".exe")
-            rc, out, err = run([args.gfortran, "-fcoarray=single"] + gfortran_options(path) + ["-o", exe, path], workdir)
-            if rc != 0:
-                failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
-                continue
-            g_rc, g_out, _ = run([exe], workdir, stdin_data)
-        bexe = os.path.join(workdir, name[:-4] + "_sfort.exe")
-        # (Built as the original is, without optimization: results of the
-        # math library can differ in the last bit between -O0 and -O2.)
-        os.environ["SFORT_FC_FLAGS"] = "-O0"
-        rc, out, err = run([sfort] + sfort_options(path) + args.backend_flags.split() +
-                           ["--compile", "--verbose", name, "-o", bexe],
-                           os.path.dirname(path))
-        for line in normalize(err).decode(errors="replace").splitlines():
-            word = line.split(" ", 1)[0]
-            if word in counts:
-                counts[word] += 1
-                if word == "copied":
-                    why = line.split(": ", 1)[1] if ": " in line else line
-                    why = re.sub(r" \(line \d+\)$", "", why)
-                    if not why.startswith("intrinsic "):
-                        why = re.sub(r'"[^"]*"', '"..."', why)
-                    reasons[why] = reasons.get(why, 0) + 1
-        if rc != 0:
-            failures.append((name, "sfort --compile failed (exit {}):\n".format(rc) +
-                             err.decode(errors="replace")[-2000:]))
-            continue
-        s_rc, s_out, s_err = run([bexe], os.path.dirname(path), stdin_data)
-        # (Executables are removed as the run goes, to keep its disk use small.)
-        for e in (bexe, os.path.join(workdir, name[:-4] + ".exe")):
-            try:
-                os.remove(e)
-            except OSError:
-                pass  # (still locked, by a virus scanner say: the directory goes at the end)
-        if s_rc != g_rc or normalize(s_out) != normalize(g_out):
-            detail = "exit status: compiled {} gfortran {}\n".format(s_rc, g_rc)
-            if normalize(s_out) != normalize(g_out):
-                detail += first_difference(normalize(s_out), normalize(g_out))
-            failures.append((name, detail))
-        elif args.v:
-            print("PASS", name)
-    return n, failures, counts, reasons, skipped
+def uses_files(paths):
+    """Whether the sources open, inquire about or run files: such a test
+    runs in the serial lane, since its files are in a shared directory."""
+    for p in paths:
+        try:
+            if FILE_USE.search(open(p, encoding="utf-8", errors="replace").read()):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def test_dir(workdir, name):
+    """A work directory of the test's own, for gfortran's executable and
+    module files and the files the executable makes."""
+    d = os.path.join(workdir, re.sub(r"[^\w.-]", "_", name))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def reference_output(args, path, name, wdir, stdin_data):
+    """The expected exit status and output of program test path: name.out,
+    or the gfortran-built program's. None, message if gfortran fails."""
+    if os.path.exists(path[:-4] + ".out"):
+        # Output recorded from a gfortran without the bug that older
+        # versions have here (the test's first comment says which).
+        return (0, open(path[:-4] + ".out", "rb").read()), None
+    exe = os.path.join(wdir, name[:-4] + ".exe")
+    rc, out, err = run([args.gfortran, "-fcoarray=single"] + gfortran_options(path) + ["-o", exe, path], wdir)
+    if rc != 0:
+        return None, "gfortran failed to compile it:\n" + err.decode(errors="replace")
+    g_rc, g_out, _ = run([exe], wdir, stdin_data)
+    return (g_rc, g_out), None
+
+
+def read_stdin(path):
+    """name.in, the standard input of a program that reads it, or nothing."""
+    if os.path.exists(path[:-4] + ".in"):
+        with open(path[:-4] + ".in", "rb") as f:
+            return f.read()
+    return b""
+
+
+def program_test(args, sfort, workdir, path):
+    """One program test: None if it passes, else what differs."""
+    name = os.path.basename(path)
+    wdir = test_dir(workdir, name)
+    stdin_data = read_stdin(path)
+    ref, why = reference_output(args, path, name, wdir, stdin_data)
+    if ref is None:
+        return why
+    g_rc, g_out = ref
+    s_rc, s_out, s_err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path), stdin_data)
+    if s_rc != g_rc or normalize(s_out) != normalize(g_out):
+        detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
+        if normalize(s_out) != normalize(g_out):
+            detail += first_difference(normalize(s_out), normalize(g_out))
+        if s_err:
+            detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
+        return detail
+    return None
+
+
+def backend_test(args, sfort, workdir, path):
+    """One program test with --backend fortran: built with "sfort --compile"
+    (the Fortran backend, then gfortran), it must print what the
+    gfortran-compiled original prints, or for a test with a .out file
+    (gfortran cannot build the original, or gets it wrong) what that holds.
+    Returns the failure (or None) and the lines of sfort's --verbose report
+    that count the units the backend translated and copied as written."""
+    name = os.path.basename(path)
+    wdir = test_dir(workdir, name)
+    stdin_data = read_stdin(path)
+    ref, why = reference_output(args, path, name, wdir, stdin_data)
+    if ref is None:
+        return why, []
+    g_rc, g_out = ref
+    bexe = os.path.join(wdir, name[:-4] + "_sfort.exe")
+    rc, out, err = run([sfort] + sfort_options(path) + args.backend_flags.split() +
+                       ["--compile", "--verbose", name, "-o", bexe],
+                       os.path.dirname(path))
+    report = [line for line in normalize(err).decode(errors="replace").splitlines()
+              if line.split(" ", 1)[0] in ("translated", "copied")]
+    if rc != 0:
+        return "sfort --compile failed (exit {}):\n".format(rc) + err.decode(errors="replace")[-2000:], report
+    s_rc, s_out, s_err = run([bexe], os.path.dirname(path), stdin_data)
+    # (Executables are removed as the run goes, to keep its disk use small.)
+    for e in (bexe, os.path.join(wdir, name[:-4] + ".exe")):
+        try:
+            os.remove(e)
+        except OSError:
+            pass  # (still locked, by a virus scanner say: the directory goes at the end)
+    if s_rc != g_rc or normalize(s_out) != normalize(g_out):
+        detail = "exit status: compiled {} gfortran {}\n".format(s_rc, g_rc)
+        if normalize(s_out) != normalize(g_out):
+            detail += first_difference(normalize(s_out), normalize(g_out))
+        return detail, report
+    return None, report
 
 
 def first_difference(got, want):
@@ -252,147 +252,176 @@ def first_difference(got, want):
     return ""
 
 
-def error_tests(args, sfort):
-    failures = []
-    files = sorted(glob.glob(os.path.join(HERE, "errors", "*.f90")))
-    count = 0
-    for path in files:
-        name = os.path.basename(path)
-        if args.k and args.k not in name:
-            continue
-        count += 1
-        PROGRESS.step(name)
-        text = open(path, encoding="utf-8").read()
-        m_exit = re.search(r"^! EXPECT-EXIT: (\d+)\s*$", text, re.M)
-        m_err = re.search(r"^! EXPECT-STDERR: (.*?)\s*$", text, re.M)
-        if not m_exit or not m_err:
-            failures.append((name, "missing EXPECT-EXIT or EXPECT-STDERR comment"))
-            continue
-        rc, out, err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path))
-        first = normalize(err).decode(errors="replace").split("\n")[0]
-        if rc != int(m_exit.group(1)) or first != m_err.group(1):
-            failures.append((name, "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
-                m_exit.group(1), m_err.group(1), rc, first)))
-        elif args.v:
-            print("PASS", name)
-    return count, failures
+def error_test(args, sfort, workdir, path):
+    """One error test: None if sfort stops as the test expects."""
+    name = os.path.basename(path)
+    text = open(path, encoding="utf-8").read()
+    m_exit = re.search(r"^! EXPECT-EXIT: (\d+)\s*$", text, re.M)
+    m_err = re.search(r"^! EXPECT-STDERR: (.*?)\s*$", text, re.M)
+    if not m_exit or not m_err:
+        return "missing EXPECT-EXIT or EXPECT-STDERR comment"
+    rc, out, err = run([sfort] + sfort_options(path) + [name], os.path.dirname(path))
+    first = normalize(err).decode(errors="replace").split("\n")[0]
+    if rc != int(m_exit.group(1)) or first != m_err.group(1):
+        return "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
+            m_exit.group(1), m_err.group(1), rc, first)
+    return None
 
 
-def multi_tests(args, sfort, workdir):
-    failures = []
-    dirs = sorted(d for d in glob.glob(os.path.join(HERE, "multi", "*")) if os.path.isdir(d))
-    count = 0
-    for d in dirs:
-        name = "multi/" + os.path.basename(d)
-        if args.k and args.k not in name:
-            continue
-        count += 1
-        PROGRESS.step(name)
-        order = os.path.join(d, "ORDER")
-        files = open(order, encoding="utf-8").read().split() if os.path.exists(order) else []
-        # PREBUILD: sources compiled by "gfortran -c" first (modules sfort
-        # reads from their .mod files and links from their .o files); what
-        # that makes is removed at the end.
-        prebuild = os.path.join(d, "PREBUILD")
-        made = []
-        if os.path.exists(prebuild):
-            before = set(os.listdir(d))
-            for src in open(prebuild, encoding="utf-8").read().split():
-                run([args.gfortran, "-c", src], d)
-            made = [f for f in os.listdir(d) if f not in before]
-        args_file = os.path.join(d, "ARGS")
-        if os.path.exists(args_file):
-            sargs = open(args_file, encoding="utf-8").read().split()
-            # A path with a backslash is a Windows path: tested only there.
-            if any("\\" in a for a in sargs) and os.name != "nt":
-                count -= 1
-                continue
-            s_rc, s_out, s_err = run([sfort] + sargs, d)
-        else:
-            s_rc, s_out, s_err = run([sfort] + files, d)
-            # The same files given as a list (@ORDER) must behave the same.
-            m_rc, m_out, m_err = run([sfort, "@ORDER"], d)
-            if (m_rc, normalize(m_out), normalize(m_err)) != (s_rc, normalize(s_out), normalize(s_err)):
-                failures.append((name, "sfort @ORDER differs from sfort with the files:\n" +
-                                 normalize(m_err).decode(errors="replace")))
-                continue
-        for f in made:
-            try:
-                os.remove(os.path.join(d, f))
-            except OSError:
-                pass
-        expect = os.path.join(d, "EXPECT")
-        if os.path.exists(expect):
-            text = open(expect, encoding="utf-8").read()
-            m_exit = re.search(r"^EXIT: (\d+)\s*$", text, re.M)
-            m_err = re.search(r"^STDERR: (.*?)\s*$", text, re.M)
-            first = normalize(s_err).decode(errors="replace").split("\n")[0]
-            if s_rc != int(m_exit.group(1)) or first != m_err.group(1):
-                failures.append((name, "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
-                    m_exit.group(1), m_err.group(1), s_rc, first)))
-            elif args.v:
-                print("PASS", name)
-            continue
-        exe = os.path.join(workdir, os.path.basename(d) + ".exe")
-        # (GFORTRAN_ARGS: options gfortran needs too, such as -D and -I.)
-        gargs = os.path.join(d, "GFORTRAN_ARGS")
-        extra = open(gargs, encoding="utf-8").read().split() if os.path.exists(gargs) else []
-        rc, out, err = run([args.gfortran, "-fcoarray=single", "-J", workdir] + extra + ["-o", exe] + files, d)
-        if rc != 0:
-            failures.append((name, "gfortran failed to compile it:\n" + err.decode(errors="replace")))
-            continue
-        g_rc, g_out, _ = run([exe], workdir)
-        if s_rc != g_rc or normalize(s_out) != normalize(g_out):
-            detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
-            detail += first_difference(normalize(s_out), normalize(g_out))
-            if s_err:
-                detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
-            failures.append((name, detail))
-        elif args.v:
-            print("PASS", name)
-    return count, failures
+def multi_test(args, sfort, workdir, d):
+    """One multi-file program: None if it passes, "skip" if it runs only on
+    another system, else what differs."""
+    order = os.path.join(d, "ORDER")
+    files = open(order, encoding="utf-8").read().split() if os.path.exists(order) else []
+    wdir = test_dir(workdir, "multi_" + os.path.basename(d))
+    args_file = os.path.join(d, "ARGS")
+    sargs = None
+    if os.path.exists(args_file):
+        sargs = open(args_file, encoding="utf-8").read().split()
+        # A path with a backslash is a Windows path: tested only there.
+        if any("\\" in a for a in sargs) and os.name != "nt":
+            return "skip"
+    # PREBUILD: sources compiled by "gfortran -c" first (modules sfort
+    # reads from their .mod files and links from their .o files); what
+    # that makes is removed at the end.
+    prebuild = os.path.join(d, "PREBUILD")
+    made = []
+    if os.path.exists(prebuild):
+        before = set(os.listdir(d))
+        for src in open(prebuild, encoding="utf-8").read().split():
+            run([args.gfortran, "-c", src], d)
+        made = [f for f in os.listdir(d) if f not in before]
+    if sargs is not None:
+        s_rc, s_out, s_err = run([sfort] + sargs, d)
+    else:
+        s_rc, s_out, s_err = run([sfort] + files, d)
+        # The same files given as a list (@ORDER) must behave the same.
+        m_rc, m_out, m_err = run([sfort, "@ORDER"], d)
+        if (m_rc, normalize(m_out), normalize(m_err)) != (s_rc, normalize(s_out), normalize(s_err)):
+            remove_files(d, made)
+            return "sfort @ORDER differs from sfort with the files:\n" + normalize(m_err).decode(errors="replace")
+    remove_files(d, made)
+    expect = os.path.join(d, "EXPECT")
+    if os.path.exists(expect):
+        text = open(expect, encoding="utf-8").read()
+        m_exit = re.search(r"^EXIT: (\d+)\s*$", text, re.M)
+        m_err = re.search(r"^STDERR: (.*?)\s*$", text, re.M)
+        first = normalize(s_err).decode(errors="replace").split("\n")[0]
+        if s_rc != int(m_exit.group(1)) or first != m_err.group(1):
+            return "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
+                m_exit.group(1), m_err.group(1), s_rc, first)
+        return None
+    exe = os.path.join(wdir, os.path.basename(d) + ".exe")
+    # (GFORTRAN_ARGS: options gfortran needs too, such as -D and -I.)
+    gargs = os.path.join(d, "GFORTRAN_ARGS")
+    extra = open(gargs, encoding="utf-8").read().split() if os.path.exists(gargs) else []
+    rc, out, err = run([args.gfortran, "-fcoarray=single", "-J", wdir] + extra + ["-o", exe] + files, d)
+    if rc != 0:
+        return "gfortran failed to compile it:\n" + err.decode(errors="replace")
+    g_rc, g_out, _ = run([exe], wdir)
+    if s_rc != g_rc or normalize(s_out) != normalize(g_out):
+        detail = "exit status: sfort {} gfortran {}\n".format(s_rc, g_rc)
+        detail += first_difference(normalize(s_out), normalize(g_out))
+        if s_err:
+            detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
+        return detail
+    return None
 
 
-def repl_tests(args, sfort, workdir):
-    failures = []
-    files = sorted(glob.glob(os.path.join(HERE, "repl", "*.in")))
-    count = 0
-    for path in files:
-        name = os.path.basename(path)
-        if args.k and args.k not in name:
-            continue
-        count += 1
-        PROGRESS.step(name)
-        base = path[:-3]
-        session = open(path, "rb").read()
-        expected_out = normalize(open(base + ".out", "rb").read()) if os.path.exists(base + ".out") else b""
-        expected_err = normalize(open(base + ".err", "rb").read()) if os.path.exists(base + ".err") else b""
-        rc, out, err = run([sfort, "--nologo", "--prompt", ""] + sfort_options(path), workdir, session)
-        # Times from .time vary: each is compared as "T s".
-        out = re.sub(rb"\d+\.\d{6} s", b"T s", normalize(out))
-        err = normalize(err)
-        expected_out = re.sub(rb"\d+\.\d{6} s", b"T s", expected_out)
-        if rc != 0 or out != expected_out or err != expected_err:
-            detail = "exit status {}\n".format(rc)
-            if out != expected_out:
-                detail += "stdout:\n" + out.decode(errors="replace") + "expected:\n" + \
-                    expected_out.decode(errors="replace")
-            if err != expected_err:
-                detail += "stderr:\n" + err.decode(errors="replace") + "expected:\n" + \
-                    expected_err.decode(errors="replace")
-            failures.append((name, detail))
-        elif args.v:
-            print("PASS", name)
-    return count, failures
+def remove_files(d, made):
+    for f in made:
+        try:
+            os.remove(os.path.join(d, f))
+        except OSError:
+            pass
 
 
-def count_tests(args):
-    """The number of tests that will run, for the progress line."""
-    names = [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "programs", "*.f90"))]
-    names += [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "errors", "*.f90"))]
-    names += [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "repl", "*.in"))]
-    names += ["multi/" + os.path.basename(d) for d in glob.glob(os.path.join(HERE, "multi", "*")) if os.path.isdir(d)]
-    return sum(1 for n in names if not args.k or args.k in n)
+def repl_test(args, sfort, workdir, path):
+    """One REPL session: None if its output is as recorded."""
+    name = os.path.basename(path)
+    base = path[:-3]
+    session = open(path, "rb").read()
+    expected_out = normalize(open(base + ".out", "rb").read()) if os.path.exists(base + ".out") else b""
+    expected_err = normalize(open(base + ".err", "rb").read()) if os.path.exists(base + ".err") else b""
+    rc, out, err = run([sfort, "--nologo", "--prompt", ""] + sfort_options(path), test_dir(workdir, name), session)
+    # Times from .time vary: each is compared as "T s".
+    out = re.sub(rb"\d+\.\d{6} s", b"T s", normalize(out))
+    err = normalize(err)
+    expected_out = re.sub(rb"\d+\.\d{6} s", b"T s", expected_out)
+    if rc != 0 or out != expected_out or err != expected_err:
+        detail = "exit status {}\n".format(rc)
+        if out != expected_out:
+            detail += "stdout:\n" + out.decode(errors="replace") + "expected:\n" + \
+                expected_out.decode(errors="replace")
+        if err != expected_err:
+            detail += "stderr:\n" + err.decode(errors="replace") + "expected:\n" + \
+                expected_err.decode(errors="replace")
+        return detail
+    return None
+
+
+class Test:
+    """A test to run: its kind (programs, errors, repl, multi), the name it
+    is reported by, its file or directory, and whether it uses files."""
+
+    def __init__(self, kind, name, path, serial):
+        self.kind, self.name, self.path, self.serial = kind, name, path, serial
+
+
+def collect(args):
+    """The tests to run, in the order they are reported."""
+    tests = []
+    for path in sorted(glob.glob(os.path.join(HERE, "programs", "*.f90"))):
+        tests.append(Test("programs", os.path.basename(path), path, uses_files([path])))
+    if not args.backend:
+        for path in sorted(glob.glob(os.path.join(HERE, "errors", "*.f90"))):
+            tests.append(Test("errors", os.path.basename(path), path, uses_files([path])))
+        for path in sorted(glob.glob(os.path.join(HERE, "repl", "*.in"))):
+            tests.append(Test("repl", os.path.basename(path), path, uses_files([path])))
+        for d in sorted(d for d in glob.glob(os.path.join(HERE, "multi", "*")) if os.path.isdir(d)):
+            tests.append(Test("multi", "multi/" + os.path.basename(d), d,
+                              uses_files(glob.glob(os.path.join(d, "*.[fF]*")))))
+    return [t for t in tests if not args.k or args.k in t.name]
+
+
+def run_all(args, tests, one):
+    """Results of one(test) for each test, in the order of tests: the
+    serial tests one after another in a lane of their own, the others
+    across the remaining workers."""
+    results = {}
+
+    def do(t):
+        r = one(t)
+        PROGRESS.step(t.name)
+        return r
+
+    def lane(ts):
+        return [(t, do(t)) for t in ts]
+
+    serial = [t for t in tests if t.serial]
+    # (REPL sessions and multi-file programs first: some take long, such as
+    # native_procedures, which builds through gfortran, and started last
+    # one would run on alone.)
+    rest = sorted((t for t in tests if not t.serial), key=lambda t: t.kind not in ("repl", "multi"))
+    if args.jobs <= 1:
+        for t in tests:
+            results[id(t)] = do(t)
+        return [results[id(t)] for t in tests]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        lane_future = pool.submit(lane, serial)
+        futures = {id(t): pool.submit(do, t) for t in rest}
+        for t, r in lane_future.result():
+            results[id(t)] = r
+        for key, f in futures.items():
+            results[key] = f.result()
+    return [results[id(t)] for t in tests]
+
+
+def elapsed_text(elapsed):
+    """Elapsed seconds as minutes:seconds.tenths, rounded once (so 839.96 s
+    is 14:00.0, not 13:60.0)."""
+    tenths = int(round(elapsed * 10))
+    return "{}:{:02d}.{}".format(tenths // 600, tenths % 600 // 10, tenths % 10)
 
 
 def main():
@@ -400,19 +429,57 @@ def main():
     parser.add_argument("--sfort", help="sfort executable (default: newest under build/)")
     parser.add_argument("--gfortran", default="gfortran", help="gfortran command (default: gfortran)")
     parser.add_argument("-k", help="only run tests whose file name contains this text")
+    parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
+                        help="tests run at once (default: one per processor; 1 runs them one at a time)")
     parser.add_argument("-v", action="store_true", help="list passing tests too")
     parser.add_argument("--backend", choices=["fortran"],
                         help="build the program tests with this backend (sfort --compile) instead")
     parser.add_argument("--backend-flags", default="",
                         help='more sfort options for --backend, as one string (say "--specifics")')
     args = parser.parse_args()
+    global TIMEOUT
+    if args.jobs > 1:
+        TIMEOUT = 180
     start = time.time()
     sfort = os.path.abspath(args.sfort) if args.sfort else find_sfort()
+    tests = collect(args)
+    PROGRESS.total = len(tests)
     if args.backend:
-        PROGRESS.total = count_tests(args)
+        # A test with a "! BACKEND-SKIP: reason" comment (a feature that
+        # neither gfortran nor the backend's translation has yet) is
+        # skipped, and listed.
+        skipped = []
+        todo = []
+        for t in tests:
+            m = re.search(r"^! BACKEND-SKIP: (.*?)\s*$", open(t.path, encoding="utf-8").read(), re.M)
+            if m:
+                skipped.append((t.name, m.group(1)))
+                PROGRESS.step(t.name)
+            else:
+                todo.append(t)
+        # (Built as the original is, without optimization: results of the
+        # math library can differ in the last bit between -O0 and -O2.)
+        os.environ["SFORT_FC_FLAGS"] = "-O0"
         with tempfile.TemporaryDirectory() as workdir:
-            n, failures, counts, reasons, skipped = backend_tests(args, sfort, workdir)
+            results = run_all(args, todo, lambda t: backend_test(args, sfort, workdir, t.path))
         PROGRESS.finish()
+        counts = {"translated": 0, "copied": 0}
+        reasons = {}
+        failures = []
+        for t, (failure, report) in zip(todo, results):
+            if failure is not None:
+                failures.append((t.name, failure))
+            elif args.v:
+                print("PASS", t.name)
+            for line in report:
+                word = line.split(" ", 1)[0]
+                counts[word] += 1
+                if word == "copied":
+                    why = line.split(": ", 1)[1] if ": " in line else line
+                    why = re.sub(r" \(line \d+\)$", "", why)
+                    if not why.startswith("intrinsic "):
+                        why = re.sub(r'"[^"]*"', '"..."', why)
+                    reasons[why] = reasons.get(why, 0) + 1
         for name, detail in failures:
             print("FAIL", name)
             print("  " + detail.replace("\n", "\n  ").rstrip())
@@ -421,24 +488,30 @@ def main():
             print("  {:4d}  {}".format(k, why))
         for name, why in skipped:
             print("SKIP {}: {}".format(name, why))
+        n = len(todo)
         print("{} passed, {} failed ({} program tests with the {} backend{})".format(
             n - len(failures), len(failures), n, args.backend,
             ", {} skipped".format(len(skipped)) if skipped else ""))
         sys.exit(1 if failures else 0)
-    PROGRESS.total = count_tests(args)
+    kinds = {"programs": program_test, "errors": error_test, "repl": repl_test, "multi": multi_test}
     with tempfile.TemporaryDirectory() as workdir:
-        n1, f1 = program_tests(args, sfort, workdir)
-    n2, f2 = error_tests(args, sfort)
-    with tempfile.TemporaryDirectory() as workdir:
-        n3, f3 = repl_tests(args, sfort, workdir)
-    with tempfile.TemporaryDirectory() as workdir:
-        n4, f4 = multi_tests(args, sfort, workdir)
+        results = run_all(args, tests, lambda t: kinds[t.kind](args, sfort, workdir, t.path))
     PROGRESS.finish()
-    for name, detail in f1 + f2 + f3 + f4:
+    counts = {kind: 0 for kind in kinds}
+    failures = []
+    for t, r in zip(tests, results):
+        if r == "skip":
+            continue
+        counts[t.kind] += 1
+        if r is not None:
+            failures.append((t.name, r))
+        elif args.v:
+            print("PASS", t.name)
+    for name, detail in failures:
         print("FAIL", name)
         print("  " + detail.replace("\n", "\n  ").rstrip())
-    total = n1 + n2 + n3 + n4
-    failed = len(f1) + len(f2) + len(f3) + len(f4)
+    total = sum(counts.values())
+    failed = len(failures)
     # The feature checklist must name tests that exist, and the list of
     # unsupported features generated from it must be up to date.
     if not args.k:
@@ -457,7 +530,8 @@ def main():
             print("FAIL tools/stale_refs.py")
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
-        total - failed, failed, n1, n2, n3, n4, "" if args.k else ", the feature checklist and tools/stale_refs.py"))
+        total - failed, failed, counts["programs"], counts["errors"], counts["repl"], counts["multi"],
+        "" if args.k else ", the feature checklist and tools/stale_refs.py"))
     end = time.time()
     elapsed = end - start
     t0, t1 = time.localtime(start), time.localtime(end)
@@ -467,7 +541,7 @@ def main():
                                     time.strftime("%H:%M:%S", t1))
     else:
         when = "{} to {}".format(time.strftime("%Y-%m-%d %H:%M:%S", t0), time.strftime("%Y-%m-%d %H:%M:%S", t1))
-    print("Ran {}; elapsed time {}:{:04.1f} ({:.1f} s)".format(when, int(elapsed // 60), elapsed % 60, elapsed))
+    print("Ran {}; elapsed time {} ({:.1f} s); {} at once".format(when, elapsed_text(elapsed), elapsed, args.jobs))
     sys.exit(1 if failed else 0)
 
 
