@@ -2309,6 +2309,10 @@ contains
             pc = emit(OP_ALEN, v%slot, x%slot, 0, 0, 0, at_line, at_col)
             return
         end if
+        if (name == 'len') then
+            v = part_len(actual(1))
+            if (v%ty /= TY_NONE) return
+        end if
         if (.not. is_elemental(name)) then
             do i = 1, nd
                 if (actual(i) /= 0) then
@@ -2378,6 +2382,56 @@ contains
         end select
         pc = emit(OP_CFUNC, v%slot, x%slot, y%slot, f, back, at_line, at_col)
     contains
+        !> LEN of an array element, from the length of the array's elements,
+        !> or of a substring, from its bounds: LEN is an inquiry function, so
+        !> its argument need not be defined (F2018 16.9.112). TY_NONE for
+        !> other arguments.
+        recursive function part_len(t) result(r)
+            integer, value :: t
+            type(val_t) :: r
+            integer :: id, lo, hi, c, nm
+            type(val_t) :: bl, one, zero
+            r = val_t(0, TY_NONE)
+            if (nodes(t)%kind == N_SUBSTR) then
+                bl = part_len(nodes(t)%a)
+                if (bl%ty == TY_NONE) return
+                call substring_range_node(nodes(t)%b, lo, hi)
+            else if (nodes(t)%kind == N_CALL) then
+                id = lookup(nodes(t)%name)
+                if (id == 0) return
+                if (syms(id)%proc > 0 .or. syms(id)%ty /= TY_STR) return
+                if (syms(id)%rank > 0) then
+                    ! (A deferred-length component of an array of structures,
+                    ! whose elements' lengths differ: from the element.)
+                    if (rank_of(t) > 0) return
+                    if (prog%arrays(syms(id)%arr)%clen < 0 .and. index(syms(id)%name, '%') > 0) return
+                    call locate(t)
+                    r = temp(TY_I4)
+                    pc = emit(OP_ALEN, r%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+                    return
+                end if
+                nm = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+                nodes(nm)%name = nodes(t)%name
+                c = new_node(N_CALL, nodes(t)%line, nodes(t)%col)
+                nodes(c)%name = 'len'
+                call add_kid(c, nm)
+                bl = gen_expr(c)
+                call substring_range(t, lo, hi)
+            else
+                return
+            end if
+            ! max(0, j - i + 1), with i 1 and j the string's length by default
+            call locate(t)
+            one = constant_int(1_i8, TY_I4)
+            zero = constant_int(0_i8, TY_I4)
+            if (hi == 0) hi = bl%slot
+            if (lo == 0) lo = one%slot
+            r = temp(TY_I4)
+            pc = emit(OP_ISUB, r%slot, hi, lo, 0, 8, at_line, at_col)
+            pc = emit(OP_IADD, r%slot, r%slot, one%slot, 0, 8, at_line, at_col)
+            pc = emit(OP_IMAX, r%slot, r%slot, zero%slot, 0, 8, at_line, at_col)
+        end function part_len
+
         !> A copy of reference n without the argument whose value is node a.
         integer function without_arg(a) result(c)
             integer, value :: a

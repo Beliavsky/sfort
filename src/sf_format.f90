@@ -18,11 +18,12 @@
 module sf_format
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, input_unit, iostat_eor, iostat_end, int8, int16
     use sf_base
+    use sf_std, only: std_level, option_name
     implicit none
     private
     public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_set_modes, ld_set_comma, &
               nml_find_group, nml_designator, nml_value_ahead, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
-              fmt_error, fmt_record, fmt_push, fmt_pop, &
+              fmt_error, fmt_record, fmt_lens, fmt_nrec, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
 
@@ -70,7 +71,7 @@ module sf_format
     !> BN or BZ: whether blanks in an input field are ignored or zeros.
     character(:), allocatable :: blank_mode
     integer :: scale = 0
-    !> `Destination`: a unit, or capture of the one record of an internal WRITE;
+    !> `Destination`: a unit, or capture of the records of an internal WRITE;
     !> whether the last record ends the line (ADVANCE='NO' leaves it open).
     integer :: dest_unit = 6
     logical :: capturing = .false., dest_advance = .true.
@@ -81,26 +82,33 @@ module sf_format
     !> REPL timing runs after the first: standard output is discarded.
     logical, public :: discard_output = .false.
     character(:), allocatable, public :: out_msg
-    integer :: nrecords = 0
+    !> The records an internal WRITE produced: fmt_nrec of them, one after
+    !> another in fmt_record, record i of length fmt_lens(i).
+    integer :: fmt_nrec = 0
     character(:), allocatable :: fmt_record
+    integer, allocatable :: fmt_lens(:)
 
     !> Saved states, for an internal WRITE executed (by a function) while
     !> another output statement is in progress.
     type :: fmt_state_t
         type(format_t), pointer :: f => null()
         integer :: pos = 1, rep_left = 0, nstack = 0, item = 0, rlen = 0, col = 0, scale = 0
-        integer :: dest_unit = 6, nrecords = 0
+        integer :: dest_unit = 6, fmt_nrec = 0
         integer :: gstart(64), gleft(64)
         logical :: capturing = .false., dest_advance = .true.
-        character(:), allocatable :: rec, sign_mode, round_mode, decimal_mode, lz_mode
+        character(:), allocatable :: rec, sign_mode, round_mode, decimal_mode, lz_mode, fmt_record
+        integer, allocatable :: fmt_lens(:)
     end type fmt_state_t
     type(fmt_state_t) :: saved(16)
     integer :: nsaved = 0
 
     !> Input. The current record is rec(1:rlen), read from col + 1. The source
-    !> is standard input, or the one record of an internal READ.
+    !> is standard input, or the records of an internal READ.
     logical :: inputting = .false., internal_source = .false., in_eof = .false.
     integer :: in_records = 0, in_unit = 5
+    !> An internal READ from a CHARACTER array: the length of its elements,
+    !> which follow one another in in_text (0: in_text is one record).
+    integer :: in_reclen = 0
     !> A host error reading a record (other than the end of the file).
     integer, public :: in_ios = 0
     character(:), allocatable, public :: in_msg
@@ -138,10 +146,12 @@ contains
     ! ------------------------------------------------------------ input
     !> Start a READ from standard input, or from text (an internal READ). The
     !> first record is read now, as each READ statement starts a new record.
-    subroutine in_begin(internal, text, unit)
+    subroutine in_begin(internal, text, unit, reclen)
         logical, intent(in) :: internal
         character(*), intent(in) :: text
         integer, intent(in), optional :: unit
+        !> An internal READ from an array: the length of its elements.
+        integer, intent(in), optional :: reclen
         inputting = .true.
         in_unit = 5
         if (present(unit)) in_unit = unit
@@ -149,6 +159,8 @@ contains
         in_msg = ''
         internal_source = internal
         in_text = text
+        in_reclen = 0
+        if (present(reclen)) in_reclen = reclen
         in_records = 0
         in_eof = .false.
         in_eor = .false.
@@ -226,11 +238,18 @@ contains
         rlen = 0
         if (in_eof) return
         if (internal_source) then
-            if (in_records > 0) then
+            if (in_reclen > 0) then
+                if (in_records*in_reclen >= len(in_text)) then
+                    in_eof = .true.
+                    return
+                end if
+                line = in_text(in_records*in_reclen + 1:(in_records + 1)*in_reclen)
+            else if (in_records > 0) then
                 in_eof = .true.
                 return
+            else
+                line = in_text
             end if
-            line = in_text
         else
             line = ''
             do
@@ -735,7 +754,7 @@ contains
         saved(nsaved)%f => f
         saved(nsaved)%pos = pos; saved(nsaved)%rep_left = rep_left; saved(nsaved)%nstack = nstack
         saved(nsaved)%item = item; saved(nsaved)%rlen = rlen; saved(nsaved)%col = col
-        saved(nsaved)%scale = scale; saved(nsaved)%dest_unit = dest_unit; saved(nsaved)%nrecords = nrecords
+        saved(nsaved)%scale = scale; saved(nsaved)%dest_unit = dest_unit; saved(nsaved)%fmt_nrec = fmt_nrec
         saved(nsaved)%dest_advance = dest_advance
         saved(nsaved)%gstart = gstart; saved(nsaved)%gleft = gleft; saved(nsaved)%capturing = capturing
         saved(nsaved)%rec = ''
@@ -748,13 +767,16 @@ contains
         if (allocated(decimal_mode)) saved(nsaved)%decimal_mode = decimal_mode
         saved(nsaved)%lz_mode = ''
         if (allocated(lz_mode)) saved(nsaved)%lz_mode = lz_mode
+        saved(nsaved)%fmt_record = ''
+        if (allocated(fmt_record)) saved(nsaved)%fmt_record = fmt_record
+        if (allocated(fmt_lens)) saved(nsaved)%fmt_lens = fmt_lens
     end subroutine fmt_push
 
     subroutine fmt_pop()
         f => saved(nsaved)%f
         pos = saved(nsaved)%pos; rep_left = saved(nsaved)%rep_left; nstack = saved(nsaved)%nstack
         item = saved(nsaved)%item; rlen = saved(nsaved)%rlen; col = saved(nsaved)%col
-        scale = saved(nsaved)%scale; dest_unit = saved(nsaved)%dest_unit; nrecords = saved(nsaved)%nrecords
+        scale = saved(nsaved)%scale; dest_unit = saved(nsaved)%dest_unit; fmt_nrec = saved(nsaved)%fmt_nrec
         dest_advance = saved(nsaved)%dest_advance
         gstart = saved(nsaved)%gstart; gleft = saved(nsaved)%gleft; capturing = saved(nsaved)%capturing
         if (len(rec) < rlen) then
@@ -766,6 +788,8 @@ contains
         round_mode = saved(nsaved)%round_mode
         decimal_mode = saved(nsaved)%decimal_mode
         lz_mode = saved(nsaved)%lz_mode
+        fmt_record = saved(nsaved)%fmt_record
+        if (allocated(saved(nsaved)%fmt_lens)) fmt_lens = saved(nsaved)%fmt_lens
         nsaved = nsaved - 1
     end subroutine fmt_pop
 
@@ -1294,7 +1318,7 @@ contains
         if (present(unit)) dest_unit = unit
         capturing = .false.
         if (present(capture)) capturing = capture
-        nrecords = 0
+        fmt_nrec = 0
         fmt_record = ''
         pos = 1
         rep_left = 0
@@ -1444,13 +1468,13 @@ contains
             return
         end if
         if (capturing) then
-            if (nrecords > 0) then
-                if (len(fmt_error) == 0) &
-                    fmt_error = 'an internal WRITE to a CHARACTER scalar can produce only one record'
-            else
-                fmt_record = rec(1:rlen)
-            end if
-            nrecords = nrecords + 1
+            ! (The internal file's length and number of records are checked
+            ! at the end of the statement.)
+            if (.not. allocated(fmt_lens)) allocate (fmt_lens(8))
+            if (fmt_nrec == size(fmt_lens)) fmt_lens = [fmt_lens, fmt_lens]
+            fmt_nrec = fmt_nrec + 1
+            fmt_lens(fmt_nrec) = rlen
+            fmt_record = fmt_record//rec(1:rlen)
         else
             adv = .true.
             if (present(last)) adv = dest_advance .or. .not. last
@@ -1645,11 +1669,30 @@ contains
     !> columns or keeps its first w characters. G treats it as A.
     subroutine fmt_string(s)
         character(*), intent(in) :: s
-        integer :: at, w
+        integer :: at, w, code, ios
+        character(len=1024) :: buf
         at = next_data()
         if (at == 0) return
         select case (f%e(at)%letter)
         case ('A', 'G')
+        case ('B', 'O', 'Z')
+            ! An extension, as in gfortran: the code of the first character
+            ! (0 for an empty string), edited as an INTEGER. Not with -std=.
+            if (std_level /= 0) then
+                fmt_error = 'the format gives '//f%e(at)%text//' for output item '//int_text(item)// &
+                            ', which is CHARACTER: B, O and Z editing of CHARACTER is not standard Fortran, '// &
+                            'not allowed with '//option_name()
+                return
+            end if
+            code = 0
+            if (len(s) > 0) code = ichar(s(1:1))
+            write (buf, host_format(f%e(at)), iostat=ios) code
+            if (ios /= 0) then
+                fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
+                return
+            end if
+            call put_field(f%e(at), buf)
+            return
         case default
             if (.not. type_error(f%e(at), 'CHARACTER')) return
         end select

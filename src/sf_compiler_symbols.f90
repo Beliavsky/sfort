@@ -870,6 +870,7 @@ contains
                 procs(p)%missing = .true.
                 cycle
             end if
+            call check_pure_interface(procs(p)%node, np)
             do i = 1, nsyms
                 if (syms(i)%proc == p) syms(i)%proc = np
             end do
@@ -879,6 +880,20 @@ contains
             end do
         end do
     end subroutine fix_forward_interfaces
+
+    !> Interface body f of external procedure pid: it may leave out PURE,
+    !> but not give it to a procedure that is not pure (F2018 15.4.3.2: the
+    !> characteristics of an interface body are those of the procedure,
+    !> except that it may say a pure procedure is not pure).
+    subroutine check_pure_interface(f, pid)
+        integer, value :: f, pid
+        if (f <= 0) return
+        if (iand(int(nodes(f)%ival), FN_PURE + FN_ELEMENTAL) == 0 .or. &
+            iand(int(nodes(f)%ival), FN_IMPURE) /= 0) return
+        if (procs(pid)%pure) return
+        call error_at(f, 'the interface of '//kind_word(pid)//' "'//procs(pid)%name//'" says it is pure, '// &
+                      'but the '//kind_word(pid)//' is not')
+    end subroutine check_pure_interface
 
     !> An interface block: each body must describe an external procedure
     !> defined in this file, which is what calls use.
@@ -909,6 +924,7 @@ contains
             if (procs(pid)%is_sub .neqv. nodes(f)%op == 1) &
                 call error('"'//nodes(f)%name//'" is a '//kind_word(pid)//', but its interface describes a '//what)
             call declare_external_here(id, .true.)
+            if (.not. procs(pid)%fwd_iface) call check_pure_interface(f, pid)
             if (nkids(nodes(f)%a) /= procs(pid)%ono) &
                 call error('the interface of "'//nodes(f)%name//'" has '//int_str(int(nkids(nodes(f)%a), i8))// &
                            ' arguments, but the '//kind_word(pid)//' has '//int_str(int(procs(pid)%ono, i8)))

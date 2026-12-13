@@ -26,7 +26,7 @@ module sf_vm
     use sf_native, only: native_call
     use sf_pi_math
     use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
-                         fmt_end, fmt_error, fmt_record, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
+                         fmt_end, fmt_error, fmt_record, fmt_lens, fmt_nrec, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
                          put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
                          fmt_set_modes, ld_set_comma, in_pad_no, nml_find_group, nml_designator, nml_value_ahead, &
@@ -640,8 +640,11 @@ contains
                   OP_PRINT_COMPLEX)
                 call print_op(op, d, a, b, c, k)
             case (OP_PRINT_END)
-                ! d = CHARACTER slot receiving the record of an internal WRITE
-                call print_end(d)
+                ! An internal WRITE: d = CHARACTER slot receiving the record of
+                ! a scalar file, a = INTEGER slot of its length, b = CHARACTER
+                ! slot of its name (for messages); or c = the CHARACTER array
+                ! whose elements are the records
+                call print_end(d, a, b, c)
             case (OP_STOP)
                 ! d = 1 for ERROR STOP, 2 for PAUSE; k = 0 none, 1 INTEGER code
                 ! in slot a, 2 string a; b = the LOGICAL slot of QUIET= (0 for none)
@@ -1705,9 +1708,9 @@ contains
     end subroutine seq_backspace
 
     !> Output instructions other than PRINT_END, kept out of the dispatch loop.
-    subroutine print_end(d)
+    subroutine print_end(d, a, b, c)
         !GCC$ ATTRIBUTES NOINLINE :: print_end
-        integer, intent(in) :: d
+        integer, intent(in) :: d, a, b, c
         printing = .false.
         if (unformatted) then
             unformatted = .false.
@@ -1725,13 +1728,9 @@ contains
             call fmt_end()
             if (len(fmt_error) > 0) call fail(fmt_error)
             formatted = .false.
-            if (capture) then
-                cb(d)%s = fmt_record
-                cdf(d) = .true.
-            end if
+            if (capture) call internal_records(fmt_record, fmt_lens(1:fmt_nrec))
         else if (capture) then
-            cb(d)%s = rec(1:rlen)
-            cdf(d) = .true.
+            call internal_records(rec(1:rlen), [rlen])
         else
             call put_out(out_unit, rec(1:rlen), out_advance)
         end if
@@ -1742,12 +1741,67 @@ contains
                 call fail(out_msg)
             end if
             if (wr_iomsg /= 0 .and. out_ios /= 0) call set_message(wr_iomsg, out_msg)
-        else if (wr_iostat /= 0) then
-            ! (An internal WRITE that got here succeeded: IOSTAT= becomes 0.)
-            call seti(wr_iostat, 0_i8)
         end if
         capture = .false.
         if (nprint > 0) call pop_print()
+    contains
+        !> The records of an internal WRITE, one after another in text, record
+        !> i of length lens(i), go to the internal file: the scalar d, or the
+        !> elements of array c from the first, padded with blanks; elements
+        !> after the last record keep their values. A record longer than the
+        !> file's is the end-of-record condition and a record more than it
+        !> has the end-of-file condition (F2018 12.4: an internal file has
+        !> records of its length, as many as its elements); IOSTAT= gets
+        !> gfortran's -2 or -1, and the file is not changed.
+        subroutine internal_records(text, lens)
+            character(*), intent(in) :: text
+            integer, intent(in) :: lens(:)
+            integer :: l, cap, i, p, code
+            character(:), allocatable :: what, why
+            if (c /= 0) then
+                if (.not. arrs(c)%alloc) call not_allocated(c)
+                l = element_len(c)
+                cap = int(arrs(c)%n)
+                what = 'the elements of "'//aname(c)//'"'
+            else
+                l = int(geti(a))
+                cap = 1
+                what = '"'//getc(b)//'"'
+            end if
+            code = 0
+            if (size(lens) > cap) then
+                code = -1
+                if (c == 0) then
+                    why = 'an internal WRITE to a CHARACTER scalar can produce only one record'
+                else
+                    why = 'the internal WRITE produced '//int_str(int(size(lens), i8))//' records, more than the '// &
+                          int_str(int(cap, i8))//' elements of "'//aname(c)//'"'
+                end if
+            else if (any(lens > l)) then
+                code = -2
+                why = 'the internal WRITE produced '//int_str(int(maxval(lens), i8))//' characters, more than the '// &
+                      'length '//int_str(int(l, i8))//' of '//what
+            end if
+            if (code /= 0) then
+                if (wr_iostat == 0) call fail(why)
+                call seti(wr_iostat, int(code, i8))
+                if (wr_iomsg /= 0) call set_message(wr_iomsg, trim(merge('End of file  ', 'End of record', code == -1)))
+                return
+            end if
+            ! (An internal WRITE that got here succeeded: IOSTAT= becomes 0.)
+            if (wr_iostat /= 0) call seti(wr_iostat, 0_i8)
+            if (c == 0) then
+                cb(d)%s = fit(text(1:lens(1)), l)
+                cdf(d) = .true.
+                return
+            end if
+            p = 0
+            do i = 1, size(lens)
+                arrs(c)%sv(i)%s = fit(text(p + 1:p + lens(i)), l)
+                p = p + lens(i)
+                if (arrs(c)%tracked) call mark_defined(c, int(i, i8))
+            end do
+        end subroutine internal_records
     end subroutine print_end
 
     !> An output statement interrupted by another I/O statement (an internal
@@ -3400,6 +3454,21 @@ contains
             if (.not. arrs(id)%def(i)) call undefined_element(id, i - 1)
         end do
     end subroutine require_defined
+
+    !> The elements of CHARACTER array a one after another, each of the
+    !> element length: the records of an internal READ from a.
+    function array_records(a) result(text)
+        integer, intent(in) :: a
+        character(:), allocatable :: text
+        integer :: l
+        integer(i8) :: i
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        l = element_len(a)
+        allocate (character(l*arrs(a)%n) :: text)
+        do i = 1, arrs(a)%n
+            text((i - 1)*l + 1:i*l) = fit(arrs(a)%sv(i)%s, l)
+        end do
+    end function array_records
 
     !> Fail unless arrays a and b (both allocated) have the same shape, as
     !> an elemental operation or assignment of one to the other needs.
@@ -6024,8 +6093,9 @@ contains
         select case (op)
         case (OP_READ_BEGIN)
             ! a = format number or b = CHARACTER slot with the format (neither
-            ! for list-directed input); c = CHARACTER slot of an internal READ
-            ! (0 for a unit); d = slot of the unit (0 for standard input);
+            ! for list-directed input); c = CHARACTER slot of an internal READ,
+            ! or minus the CHARACTER array whose elements are its records (0
+            ! for a unit); d = slot of the unit (0 for standard input);
             ! k = IOSTAT= slot or 0
             if (reading) call fail('a READ cannot start while another READ statement is in progress')
             rd_nested = printing
@@ -6046,7 +6116,7 @@ contains
             rd_failed = .false.
             rd_item = 0
             text = ''
-            if (c /= 0) text = getc(c)
+            if (c > 0) text = getc(c)
             rd_unit = 5
             if (d /= 0) rd_unit = int(geti(d))
             if (rd_unit == 6 .or. rd_unit == 0) call fail('cannot read from unit '//int_str(int(rd_unit, i8))// &
@@ -6060,7 +6130,11 @@ contains
                 call unf_read_begin()
                 return
             end if
-            call in_begin(c /= 0, text, rd_unit)
+            if (c < 0) then
+                call in_begin(.true., array_records(-c), rd_unit, element_len(-c))
+            else
+                call in_begin(c /= 0, text, rd_unit)
+            end if
             rd_formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
                 call fmt_in_begin(prog%formats(a))
@@ -6562,12 +6636,8 @@ contains
             cb(d)%s = getc(a)
             cdf(d) = .true.
         case (OP_CSET)
-            ! b = 1: keep the length of d (pad or truncate); 0: take a's length;
-            ! 2: keep the length, which must be enough (an internal WRITE record)
+            ! b = 1: keep the length of d (pad or truncate); 0: take a's length
             s = getc(a)
-            if (b == 2 .and. len(s) > len(cb(d)%s)) &
-                call fail('the internal WRITE produced '//int_str(int(len(s), i8))//' characters, more than the '// &
-                          'length '//int_str(int(len(cb(d)%s), i8))//' of "'//cname_of(d)//'"')
             if (b >= 1) then
                 cb(d)%s = fit(s, len(cb(d)%s))
             else

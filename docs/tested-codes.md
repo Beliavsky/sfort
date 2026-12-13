@@ -21,6 +21,8 @@ cannot build, or whose output varies from run to run, are not counted.
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
+| [fftpack](https://github.com/fortran-lang/fftpack) | 11 | 0 (0%): bugs in the code; ALLOCATABLE scalar arguments of derived type (test-drive) | | 2026-12-13 |
+| [minpack](https://github.com/fortran-lang/minpack) | 11 | 11 (100%) | | 2026-12-13 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 115 (38.9%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
@@ -238,6 +240,46 @@ since sfort supports those, 6 of them pass. The seventh,
 operator with a structure result to an array, which sfort does not support
 yet.
 
+## fftpack
+
+[fftpack](https://github.com/fortran-lang/fftpack) (commit `0fffe7c`) is a
+module of interfaces, its submodules, and 50 external procedures from the
+original FFTPACK (60 files). Each of its 6 tests and 5 examples was a
+manifest of `src/rk.f90`, `src/fftpack.f90`, the other sources, and for the
+tests [test-drive](https://github.com/fortran-lang/test-drive)'s
+`src/testdrive.F90` (commit `791484a`), then the program.
+
+None runs in sfort:
+
+- The 6 tests stop in test-drive: ALLOCATABLE scalar arguments of derived
+  type are not supported yet.
+- The 5 examples stop at bugs in fftpack (see [code-bugs.md](code-bugs.md)):
+  the module's interface bodies declare 16 external procedures PURE that
+  are not, with COMPLEX arguments where the procedures have REAL and other
+  INTENTs. With PURE added to those definitions and `--complex-as-real`,
+  they stop at the original FFTPACK's aliasing of arguments (the same work
+  array passed as an INTENT(IN) and an INTENT(OUT) argument of `passb`),
+  which sfort rejects. gfortran builds each file separately and sees none
+  of these.
+
+## minpack
+
+[minpack](https://github.com/fortran-lang/minpack) (commit `c0b5aea`), the
+modernized MINPACK for nonlinear equations and nonlinear least squares, is
+one module, `src/minpack.f90` (3832 lines). Each of its 6 tests and 5
+examples was a manifest of that module and the program
+(`src/minpack_capi.f90`, the C interface, and the C test are left out):
+
+```
+src/minpack.f90
+test/test_hybrd.f90
+```
+
+All 11 give gfortran's output byte for byte. The tests, which run each
+solver on the standard set of problems from several starting points, take
+11 to 15 s in sfort (0.4 s built by gfortran); the examples about 1 s.
+`sfort -std=f2018 --check` accepts all of them, as gfortran does.
+
 ## Containers and generic programming
 
 The projects of the [Containers and Generic Programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming)
@@ -377,14 +419,16 @@ its programs, one problem in it stops them all:
   published code; the figures above stay as they are): M_strings without
   `c2s` and with `FLOAT128` undefined in `define_compiler.inc`, M_overload
   without `sign_real128`, M_LA without its `*_real128` procedures. With
-  the fixes below, M_strings passes 97 of 109 and M_overload 9 of 10 (the
+  the fixes below, M_strings passes 98 of 109 and M_overload 9 of 10 (the
   other prints the compiler's version);
   M_LA's 3 stop at EQUIVALENCE of REAL(8) with LOGICAL (not supported).
-  What remains: in M_strings, EQUIVALENCE of CHARACTER (1), Z editing of CHARACTER output
-  items, a gfortran extension (2), INTEGER overflow (2), a dummy array
-  larger than its actual (1), a substring outside its string (1), and an
-  output difference in `gfortran_bug`, which tests a gfortran bug (1);
-  three more are bugs in the code (see [code-bugs.md](code-bugs.md)).
+  What remains: in M_strings, EQUIVALENCE of CHARACTER (1), INTEGER
+  overflow (2), a timeout (`time_atoi`, 1), and an output difference in
+  `gfortran_bug`, which tests a gfortran bug (1); six more are bugs in the
+  code (see [code-bugs.md](code-bugs.md)): a dummy array larger than its
+  actual, substrings outside their strings (one after a reallocation that
+  gfortran wrongly leaves out, see [compiler-bugs.md](compiler-bugs.md)),
+  and three variables used undefined.
   sfort bugs these copies found, fixed on 2026-12-12:
   - A RECURSIVE procedure with a CLASS(*) array dummy lost the dummy's
     CLASS(*) in its frame (105 of M_strings, in `str_one`).
@@ -402,6 +446,11 @@ its programs, one problem in it stops them all:
     were missing (2 of M_overload).
   - Added: ELEMENTAL functions of CLASS(*) dummies called with arrays,
     `dble([.false., .true.])` (2 of M_overload).
+  - Added (2026-12-13): Z editing of a CHARACTER output item, a gfortran
+    extension (an error with `-std=`), in M_strings' `percent_encode`;
+    IOSTAT= for an internal WRITE longer than its variable; CHARACTER
+    arrays as internal files; LEN of an undefined array element or
+    substring, which was "used before it is defined".
   - M_list: a component of an INTENT(IN) dummy, `self%key`, passed to an
     ALLOCATABLE dummy without INTENT was rejected; and ALLOCATE
     (character(len=n) :: x(m)) fixed the length of a deferred-length

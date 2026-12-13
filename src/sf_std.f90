@@ -8,7 +8,7 @@ module sf_std
     implicit none
     private
     public :: std_level, intrinsic_year, std_set, std_require, std_extension, std_deleted, std_obsolescent, std_intrinsic, &
-              std_name, std_format
+              std_name, std_format, option_name
 
     !> The standard checked against, by its year (1990, 1995, 2003, 2008,
     !> 2018, 2023), or 0 for none.
@@ -46,6 +46,7 @@ contains
         end select
     end function std_name
 
+    !> The -std= option in effect, as "-std=f2018".
     function option_name() result(s)
         character(:), allocatable :: s
         character(8) :: buf

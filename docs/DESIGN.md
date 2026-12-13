@@ -1283,11 +1283,17 @@ length. A length that depends on arguments is set on entry (`OP_CINIT`).
 Elements of a CHARACTER array are strings, and each array records the length
 its elements are fitted to.
 
-An internal WRITE runs the ordinary output code with the record captured
-instead of written, then assigns it to the variable; a record longer than the
-variable is an error, as in gfortran. Because a function called in an output
-list may itself do an internal WRITE, the state of the interrupted output
-statement is saved and restored.
+An internal WRITE runs the ordinary output code with the records captured
+instead of written. PRINT_END then checks them against the internal file (a
+scalar: one record of its length, given in a slot; an array: one record per
+element) before storing them: a scalar's record goes to a slot and is assigned
+to the variable, unless IOSTAT= reports a condition, and an array's records
+go straight into its elements. A record too long is the end-of-record
+condition, one too many the end-of-file condition (IOSTAT= -2 and -1, as in
+gfortran). An internal READ from an array reads the elements, joined, as
+records of their length. Because a function called in an output list may
+itself do an internal WRITE, the state of the interrupted output statement is
+saved and restored.
 
 ## Formatted output
 

@@ -682,11 +682,11 @@ contains
     !> lists and arrays need no list of values.
     module recursive subroutine gen_print(s)
         integer, value :: s
-        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl, adv, gid
+        integer :: pc, fid, at, fn, fslot, un, unit, bits, ios, msl, adv, gid, id, ln, nm, j
         integer(i8) :: u
         logical :: internal
         type(format_t) :: fmt
-        type(val_t) :: fv, rv, uv, av
+        type(val_t) :: fv, rv, uv, av, lv, c, z
         character(:), allocatable :: msg
         fid = 0
         fslot = 0
@@ -723,6 +723,15 @@ contains
             internal = is_char_designator(un)
             if (internal) then
                 bits = PB_INTERNAL
+                ! An array is an internal file of as many records as it has
+                ! elements.
+                if (rank_of(un) > 0) then
+                    call locate(un)
+                    if (nodes(un)%kind /= N_NAME) call error('an internal WRITE to an array section is not supported yet')
+                    id = variable(nodes(un)%name)
+                    if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
+                    call check_not_intent_in(id)
+                end if
             else
                 if (rank_of(un) > 0) call error_at(un, 'a unit must be an INTEGER scalar')
                 if (is_const_scalar(un)) then
@@ -747,7 +756,9 @@ contains
         end if
         ios = 0
         if (nodes(s)%c /= 0) ios = io_int_var(nodes(s)%c, 'IOSTAT')
-        if (nodes(s)%branches /= 0 .and. ios == 0) ios = new_slot(BANK_INT, '', .false.)
+        ! (The conditions of an internal WRITE are end of record and end of
+        ! file, which ERR= does not take: without IOSTAT= they are errors.)
+        if (nodes(s)%branches /= 0 .and. ios == 0 .and. .not. internal) ios = new_slot(BANK_INT, '', .false.)
         adv = 0
         if (nodes(s)%d /= 0) then
             call locate(nodes(s)%d)
@@ -793,15 +804,36 @@ contains
         call print_items(s)
         io_list_directed = .false.
         call locate(s)
-        if (internal) then
-            rv = temp(TY_STR)
-            pc = emit(OP_PRINT_END, rv%slot, 0, 0, 0, 0, at_line, at_col)
+        if (internal .and. rank_of(un) > 0) then
             call locate(un)
-            call store_char(un, rv, record=.true.)
+            pc = emit(OP_PRINT_END, 0, 0, 0, syms(id)%arr, 0, at_line, at_col)
+        else if (internal) then
+            ! The record goes to rv, checked against the length of the
+            ! variable, then stored unless IOSTAT= reports a condition.
+            ln = new_node(N_CALL, nodes(un)%line, nodes(un)%col)
+            nodes(ln)%name = 'len'
+            call add_kid(ln, un)
+            lv = gen_expr(ln)
+            j = un
+            if (nodes(j)%kind == N_SUBSTR) j = nodes(j)%a
+            nm = new_slot(BANK_CHAR, '', .true., sval=nodes(j)%name)
+            rv = temp(TY_STR)
+            call locate(un)
+            pc = emit(OP_PRINT_END, rv%slot, lv%slot, nm, 0, 0, at_line, at_col)
+            j = 0
+            if (ios /= 0) then
+                c = temp(TY_L)
+                z = constant_int(0_i8, TY_I4)
+                pc = emit(OP_INE, c%slot, ios, z%slot, 0, 0, at_line, at_col)
+                j = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+            end if
+            call locate(un)
+            call store_char(un, rv)
+            if (j /= 0) call patch_target(j, prog%nc + 1)
         else
             pc = emit(OP_PRINT_END, 0, 0, 0, 0, 0, at_line, at_col)
         end if
-        if (nodes(s)%branches /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .false.)
+        if (nodes(s)%branches /= 0 .and. ios /= 0) call gen_io_branches(s, ios, nodes(s)%c /= 0, .false.)
     end subroutine gen_print
 
     !> A READ statement s: its unit (standard input, a unit number, or a
@@ -846,9 +878,14 @@ contains
         un = nodes(s)%b
         if (un /= 0) then
             if (is_char_designator(un)) then
-                if (rank_of(un) > 0) call error_at(un, 'an internal READ from a CHARACTER array is not supported yet')
-                sv = gen_expr(un)
-                src = sv%slot
+                if (rank_of(un) > 0) then
+                    ! An array: its elements are the records (minus the array).
+                    sv = gen_array(un, TY_NONE)
+                    src = -sv%slot
+                else
+                    sv = gen_expr(un)
+                    src = sv%slot
+                end if
             else
                 if (rank_of(un) > 0) call error_at(un, 'a unit must be an INTEGER scalar')
                 usl = 0

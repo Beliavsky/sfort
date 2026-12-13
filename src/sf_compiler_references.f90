@@ -3151,11 +3151,9 @@ contains
 
     !> Store CHARACTER value v into designator t: a scalar variable, a
     !> substring s(i:j), an array element a(k) or a substring a(k)(i:j).
-    module recursive subroutine store_char(t, v, record)
+    module recursive subroutine store_char(t, v)
         integer, value :: t
         type(val_t), intent(in) :: v
-        ! The record of an internal WRITE, which must fit.
-        logical, intent(in), optional :: record
         integer :: id, pc, idx, lo, hi, base, mode
         type(val_t) :: e
         if (v%ty /= TY_STR) call error('cannot assign a '//type_name(v%ty)//' value to a CHARACTER variable')
@@ -3172,7 +3170,6 @@ contains
         case (N_NAME)
             if (syms(id)%rank > 0) call error('cannot assign a scalar here to the whole array "'//syms(id)%name//'"')
             mode = merge(0, 1, syms(id)%cdeferred)
-            if (present(record) .and. mode == 1) mode = 2
             pc = emit(OP_CSET, syms(id)%slot, v%slot, mode, 0, 0, at_line, at_col)
         case (N_CALL)
             if (syms(id)%rank == 0) then

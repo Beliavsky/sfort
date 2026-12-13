@@ -2414,10 +2414,9 @@ module sf_compiler
             integer, value :: t
         end function is_char_scalar
 
-        module recursive subroutine store_char(t, v, record)
+        module recursive subroutine store_char(t, v)
             integer, value :: t
             type(val_t), intent(in) :: v
-            logical, intent(in), optional :: record
         end subroutine store_char
 
         module recursive subroutine substring_range(t, lo, hi)
