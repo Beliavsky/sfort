@@ -1268,6 +1268,16 @@ contains
             if (nkids(n) /= 1) call error('PRESENT requires 1 argument')
             a = kid(n, 1)
             if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            ! (A dummy that is a handle, x$h, already made its heap object.)
+            if (nodes(a)%kind == N_CALL .and. (nodes(a)%ival == -2 .or. nodes(a)%ival == -3)) then
+                i = kid(a, 1)
+                if (nodes(i)%kind == N_NAME .and. len(nodes(i)%name) > 2) then
+                    if (nodes(i)%name(len(nodes(i)%name) - 1:) == '$h') then
+                        a = new_node(N_NAME, nodes(a)%line, nodes(a)%col)
+                        nodes(a)%name = nodes(i)%name(:len(nodes(i)%name) - 2)
+                    end if
+                end if
+            end if
             if (nodes(a)%kind /= N_NAME) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')
             id = lookup(nodes(a)%name)
             if (id == 0) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')

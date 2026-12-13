@@ -803,6 +803,16 @@ result type from the dummy's declaration), shared by calls of the same
 form, and the tables give a stub for each procedure whose interface matches
 it; calling one that does not match is a runtime error.
 
+An OPTIONAL dummy has a LOGICAL slot telling whether it is present, which
+the caller sets. An OPTIONAL dummy of the caller passed on to another
+passes its own flag and its value (whether defined or not), and a scalar
+given to a dummy that may change it is copied back, so an absent one stays
+absent. An ALLOCATABLE or POINTER actual argument of an OPTIONAL dummy that
+is neither (`present_actual`) gives a flag computed at run time
+(ALLOCATED, ASSOCIATED, or a nonzero handle); the code that evaluates the
+argument, passes it and copies it back is skipped when the flag is false,
+and the dummy is passed as absent instead.
+
 ## Conditional expressions
 
 (c1 ? e1 : c2 ? e2 : e) is an N_COND node (kids: c1, e1, c2, e2, ..., e).
@@ -868,6 +878,9 @@ OP_REBOUND (k = 2). ALLOCATE with a polymorphic MOLD= tests the mold's type
 number against each type that could be its dynamic type, and allocates that
 type (`new_like`). An array constructor of structures given to SIZE, SHAPE
 or the bounds is assigned to a hidden array first (`struct_value`).
+The default of a scalar component of derived type, a structure constructor
+of constants, sets the defaults of the component's leaves that it gives
+(`constructor_default`); the others keep those of the component's type.
 
 ## Array intrinsics with DIM= and options
 
@@ -1217,6 +1230,12 @@ element's component writes back when the window is unbound (MOVE_ALLOC,
 flagged in field b, also takes the storage from the source's box, which
 an argument passed with `OP_AMOVE` only borrows). An INTENT(OUT) array of
 structures releases every box of each such leaf (`OP_BOX_CLEAR`).
+An ALLOCATABLE scalar of derived type is instead a handle
+into its type's heap, as a pointer is (0 when unallocated); an ALLOCATABLE
+dummy of derived type (TYPE or CLASS) is passed as that handle and back,
+like a pointer dummy (`dptr_dt`, with `dalloc` set and rank 0). An
+INTENT(OUT) one is given its handle anyway, so that the callee can finalize
+and free the object on entry; MOVE_ALLOC of such scalars moves the handle.
 Deferred-length CHARACTER scalars stay CHARACTER
 slots whose "unallocated" is "undefined"; a typed ALLOCATE gives one blanks
 of the length, and gives a deferred-length array its element length

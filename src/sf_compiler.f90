@@ -1120,6 +1120,15 @@ module sf_compiler
             integer, value :: k
         end function definable_actual
 
+        module integer function alloc_handle_of(k) result(id)
+            integer, value :: k
+        end function alloc_handle_of
+
+        module recursive logical function alloc_dt_actual(k, poly) result(yes)
+            integer, value :: k
+            logical, intent(out) :: poly
+        end function alloc_dt_actual
+
         module integer function alloc_actual(k, pid, i, what) result(arr)
             integer, value :: k, pid, i
             character(*), intent(in) :: what
@@ -1151,6 +1160,14 @@ module sf_compiler
         module logical function passes_optional(k, pid, i) result(yes)
             integer, value :: k, pid, i
         end function passes_optional
+
+        module recursive integer function present_actual(k, pid, i) result(c)
+            integer, value :: k, pid, i
+        end function present_actual
+
+        module logical function passes_optional_back(k, pid, i) result(yes)
+            integer, value :: k, pid, i
+        end function passes_optional_back
 
         module integer function passed_store(k) result(st)
             integer, value :: k

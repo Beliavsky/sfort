@@ -1535,9 +1535,19 @@ contains
                 end if
                 slot = 0
                 parr = 0
+                if (nodes(e)%a /= 0 .and. cdt /= 0) then
+                    ! A structure constructor of constants: the defaults of
+                    ! the component's leaves (set after it is added).
+                    if (is_alloc) call error('an ALLOCATABLE component cannot have a default value')
+                    if (shape /= 0) call error('a default value for an array component of derived type is not '// &
+                                               'supported yet')
+                    k = dtypes(dt)%nleaf
+                    call add_component(dt, cname, ty, cdt, 0, lo, ext, clen, 0, .false., .false., .false., .false.)
+                    call constructor_default(k, cdt, nodes(e)%a, cname)
+                    cycle
+                end if
                 if (nodes(e)%a /= 0) then
                     if (is_alloc) call error('an ALLOCATABLE component cannot have a default value')
-                    if (cdt /= 0) call error('a default value for a derived-type component is not supported yet')
                     if (rank_of(nodes(e)%a) > 0) then
                         ! An array default: a static array of the
                         ! component's shape.
@@ -1594,6 +1604,56 @@ contains
         if (nodes(n)%ival == 1) syms(sid)%access = 2
         if (nodes(n)%ival == 2) syms(sid)%access = 1
     contains
+        !> Default x of a scalar component of type sdt (named cname), whose
+        !> leaves in dt follow leaf base: x is a structure constructor whose
+        !> values are constants (or constructors of such), each the default
+        !> of its leaves; components it omits keep their type's defaults.
+        recursive subroutine constructor_default(base, sdt, x, cname)
+            integer, value :: base, sdt, x
+            character(*), intent(in) :: cname
+            integer :: q, c, a, pos, lf, cslot
+            call locate(x)
+            if (nodes(x)%kind /= N_CALL .or. nodes(x)%name /= dtypes(sdt)%name) &
+                call error('default values of component "'//cname//'" other than structure constructors of '// &
+                           dt_name(sdt)//' are not supported yet')
+            if (dtypes(sdt)%parent /= 0 .and. nkids(x) > 0) &
+                call error('the default value of component "'//cname//'", of an extended type, is not supported yet')
+            pos = 0
+            do q = 1, nkids(x)
+                a = kid(x, q)
+                call locate(a)
+                c = 0
+                if (nodes(a)%kind == N_KWARG) then
+                    do c = dtypes(sdt)%ncomp, 1, -1
+                        if (dtypes(sdt)%comps(c)%name == nodes(a)%name) exit
+                    end do
+                    if (c == 0) call error(dt_name(sdt)//' has no component "'//nodes(a)%name//'"')
+                    a = nodes(a)%a
+                else
+                    pos = pos + 1
+                    if (pos > dtypes(sdt)%ncomp) call error('too many values in the constructor of '//dt_name(sdt))
+                    c = pos
+                end if
+                lf = base + dtypes(sdt)%comps(c)%leaf0
+                if (dtypes(sdt)%comps(c)%dt /= 0 .and. dtypes(sdt)%comps(c)%rank == 0 .and. &
+                    .not. dtypes(sdt)%comps(c)%alloc .and. dtypes(sdt)%comps(c)%ptr_dt == 0) then
+                    call constructor_default(lf - 1, dtypes(sdt)%comps(c)%dt, a, cname//'%'//dtypes(sdt)%comps(c)%name)
+                    cycle
+                end if
+                if (dtypes(sdt)%comps(c)%dt /= 0 .or. dtypes(sdt)%comps(c)%rank /= 0 .or. &
+                    dtypes(dt)%leaves(lf)%alloc .or. dtypes(dt)%leaves(lf)%deferred .or. &
+                    dtypes(dt)%leaves(lf)%pointer .or. dtypes(dt)%leaves(lf)%ptr_dt /= 0 .or. &
+                    dtypes(dt)%leaves(lf)%pproc /= 0) &
+                    call error('the default value of component "'//cname//'" gives "'// &
+                               dtypes(sdt)%comps(c)%name//'", which is not a scalar of intrinsic type: '// &
+                               'not supported yet')
+                cslot = const_value(a, dtypes(dt)%leaves(lf)%ty, cname//'%'//dtypes(sdt)%comps(c)%name)
+                if (dtypes(dt)%leaves(lf)%ty == TY_STR) &
+                    prog%cinit(cslot)%s = fit_text(prog%cinit(cslot)%s, dtypes(dt)%leaves(lf)%clen)
+                dtypes(dt)%leaves(lf)%init_slot = cslot
+            end do
+        end subroutine constructor_default
+
         integer function nkids_or_zero(sh)
             integer, value :: sh
             nkids_or_zero = 0

@@ -2132,9 +2132,8 @@ contains
                         if (procs(pid)%elemental) call error('arguments of ELEMENTAL procedures cannot be ALLOCATABLE')
                         procs(pid)%ddefer(j) = .true.
                     else if (iand(attrs, DECL_ALLOCATABLE) /= 0) then
-                        if (shape == 0 .and. sdt /= 0) &
-                            call error('ALLOCATABLE scalar arguments of derived type are not supported yet')
-                        if (shape == 0) then
+                        ! (An ALLOCATABLE scalar of derived type is a handle, below.)
+                        if (shape == 0 .and. sdt == 0) then
                             ! An ALLOCATABLE scalar: an array of one element.
                             procs(pid)%drank(j) = 1
                             procs(pid)%dalloc_scalar(j) = .true.
@@ -2157,9 +2156,18 @@ contains
                     ! array leaves, as such a variable is, not handles.)
                     if (sdt /= 0 .and. shape /= 0 .and. iand(attrs, DECL_CLASS) == 0) use_handle = .false.
                     if (sdt /= 0 .and. iand(attrs, DECL_CLASS) /= 0) use_handle = dtypes(sdt)%heap /= 0
+                    if (sdt /= 0 .and. shape == 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0) then
+                        ! An ALLOCATABLE scalar of derived type, which lives in
+                        ! the type's heap as such a variable does: its handle.
+                        if (dtypes(sdt)%heap == 0) &
+                            call error('ALLOCATABLE scalar arguments of '//dt_name(sdt)//' are not supported yet, '// &
+                                       'since it has ALLOCATABLE array or POINTER components')
+                        use_handle = .true.
+                    end if
                     if (sdt /= 0 .and. use_handle) then
-                        ! A pointer to a derived type, or a polymorphic (CLASS)
-                        ! dummy, is passed as its handle.
+                        ! A pointer to a derived type, a polymorphic (CLASS)
+                        ! dummy, or an ALLOCATABLE scalar of derived type, is
+                        ! passed as its handle.
                         if (dtypes(sdt)%heap == 0) call error(dt_name(sdt)//' cannot be used with POINTER '// &
                                                               'yet, since it has ALLOCATABLE or POINTER components')
                         if (shape /= 0) then
@@ -2876,6 +2884,20 @@ contains
             v = i8_value(0)
             return
         end if
+        if (nodes(k)%kind == N_COMPONENT) k = canon_leaf(k)
+        if (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL) then
+            id = lookup(nodes(k)%name)
+            if (id > 0) then
+                if (syms(id)%ppc_iface > 0 .and. syms(id)%proc == 0) then
+                    ! A procedure pointer component (its leaf, or an element
+                    ! of the leaf of an array of structures): its value.
+                    if (.not. same_interface(ppc_proc(syms(id)%ppc_iface), ipid)) &
+                        call error('the interface of "'//nodes(k)%name//'" does not match that of '//what)
+                    v = k
+                    return
+                end if
+            end if
+        end if
         if (nodes(k)%kind /= N_NAME) call error(what//' must be a procedure')
         id = lookup(nodes(k)%name)
         if (id == 0 .and. index(STANDARD_FUNCTIONS, ' '//nodes(k)%name//' ') > 0) &
@@ -3255,6 +3277,7 @@ contains
         integer, value :: n, pid
         integer, intent(out) :: actual(:)
         integer :: no, j, m, k, dt, e, pc, pres, jf
+        logical :: poly
         integer, allocatable :: oact(:)
         character(len=63), allocatable :: on(:)
         type(sref_t) :: sr
@@ -3349,6 +3372,21 @@ contains
                         procs(pid)%orank(j) == 0) then
                         if (rank_of(oact(j)) > 0) oact(j) = loop_element(oact(j))
                     end if
+                    if (procs(pid)%dalloc(e)) then
+                        ! An ALLOCATABLE scalar of derived type: the actual
+                        ! argument must be one, polymorphic if the dummy is
+                        ! (F2018 15.5.2.6).
+                        call locate(oact(j))
+                        if (.not. alloc_dt_actual(oact(j), poly)) &
+                            call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                       '" is ALLOCATABLE, so it must be an ALLOCATABLE variable')
+                        if (poly .and. .not. procs(pid)%dcls(e)) &
+                            call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                       '" is not polymorphic, so it cannot be a CLASS variable')
+                        if (procs(pid)%dcls(e) .and. .not. poly) &
+                            call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                       '" is an ALLOCATABLE CLASS dummy, so it must be an ALLOCATABLE CLASS variable')
+                    end if
                     k = dt_handle(oact(j), dt)
                     call locate(oact(j))
                     if (k == 0 .and. procs(pid)%dcls(e)) then
@@ -3365,6 +3403,9 @@ contains
                             call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                                        '" must be of '//dt_name(procs(pid)%dptr_dt(e))//' or an extension of it, not '// &
                                        dt_name(dt))
+                    else if (dt /= procs(pid)%dptr_dt(e) .and. procs(pid)%dalloc(e)) then
+                        call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
+                                   '" must be '//dt_name(procs(pid)%dptr_dt(e))//', not '//dt_name(dt))
                     else if (dt /= procs(pid)%dptr_dt(e)) then
                         call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                                    '" must be a pointer to '//dt_name(procs(pid)%dptr_dt(e)))

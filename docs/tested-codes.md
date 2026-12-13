@@ -21,7 +21,8 @@ cannot build, or whose output varies from run to run, are not counted.
 | [ChangePoint](https://github.com/Beliavsky/ChangePoint) | 1 | 1 (100%) | | 2026-12-11 |
 | [Changepoint-Library](https://github.com/Beliavsky/Changepoint-Library) | 206 | 206 (100%), after fixes to errors sfort found | | 2026-12-11 |
 | [DataFrame](https://github.com/Beliavsky/DataFrame) | 27 | 26 (96.3%): ELEMENTAL functions with structure results on arrays | | 2026-12-11 |
-| [fftpack](https://github.com/fortran-lang/fftpack) | 11 | 0 (0%): bugs in the code; ALLOCATABLE scalar arguments of derived type (test-drive) | | 2026-12-13 |
+| [fftpack](https://github.com/fortran-lang/fftpack) | 11 | 0 (0%): bugs in the code | | 2026-12-13 |
+| [hs-sort](https://github.com/ivan-pi/hs-sort) (test-drive tests) | 1 | 1 (100%) | | 2026-12-13 |
 | [minpack](https://github.com/fortran-lang/minpack) | 11 | 11 (100%) | | 2026-12-13 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 16 (15.2%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 115 (38.9%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
@@ -251,8 +252,8 @@ tests [test-drive](https://github.com/fortran-lang/test-drive)'s
 
 None runs in sfort:
 
-- The 6 tests stop in test-drive: ALLOCATABLE scalar arguments of derived
-  type are not supported yet.
+- The 6 tests stopped in test-drive, which sfort now runs (see
+  [hs-sort](#hs-sort)); they now stop at the bugs in fftpack below.
 - The 5 examples stop at bugs in fftpack (see [code-bugs.md](code-bugs.md)):
   the module's interface bodies declare 16 external procedures PURE that
   are not, with COMPLEX arguments where the procedures have REAL and other
@@ -261,6 +262,19 @@ None runs in sfort:
   array passed as an INTENT(IN) and an INTENT(OUT) argument of `passb`),
   which sfort rejects. gfortran builds each file separately and sees none
   of these.
+
+## hs-sort
+
+[hs-sort](https://github.com/ivan-pi/hs-sort) (commit `48fc166`), sorting
+routines in FORTRAN 77: its test program, built from its sources (three of
+them fixed form), its test module and
+[test-drive](https://github.com/fortran-lang/test-drive)'s
+`src/testdrive.F90` (commit `791484a`), gives gfortran's output (3 tests
+passed). test-drive needed ALLOCATABLE scalar dummies of derived type,
+defaults of components given by structure constructors, OPTIONAL dummies
+passed on to ones without INTENT(IN), unallocated actual arguments of
+OPTIONAL dummies (absent), procedure pointer components of dummies and of
+array elements passed as procedures; all added on 2026-12-13.
 
 ## minpack
 
@@ -306,12 +320,12 @@ The other 89, by cause (the number of programs, and examples):
     program, through its module).
   - INTEGER kind 1 (7: yaftree).
   - C pointers, C_PTR and C_F_POINTER (8: M_flatten, fortran-elements).
-  - ALLOCATABLE scalar arguments of derived type (6: fhash).
   - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
     of CLASS(*) (2: any).
   - POINTER function results other than arrays of intrinsic type (5: gFTL).
   - Array components of types with POINTER or nested ALLOCATABLE
-    components (4: fortran_hash_table, fortran-elements); ALLOCATABLE
+    components (10: fhash, since ALLOCATABLE scalar arguments of derived
+    type were added on 2026-12-13; fortran_hash_table, fortran-elements); ALLOCATABLE
     components and pointers of types with ALLOCATABLE or POINTER
     components (2: PolyCon); pointers to variables of such types (1:
     fxarray).

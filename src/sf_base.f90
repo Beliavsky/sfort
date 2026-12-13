@@ -9,7 +9,7 @@ module sf_base
 
     !> sfort's version (--version, and COMPILER_VERSION of ISO_FORTRAN_ENV).
     character(*), parameter :: SFORT_VERSION = '0.1.0'
-    public :: i4, i8, sp, dp, lower, int_str, object_of, die, warn, quit, source_name, set_source_name, add_source_file, &
+    public :: i4, i8, sp, dp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
@@ -95,6 +95,17 @@ contains
         character(:), allocatable :: r
         r = name(1:index(name//'%', '%') - 1)
     end function object_of
+
+    !> The variable whose handle is name ("p$h", of a pointer, CLASS or
+    !> ALLOCATABLE object of derived type): "p"; other names unchanged.
+    pure function handle_owner(name) result(r)
+        character(*), intent(in) :: name
+        character(:), allocatable :: r
+        r = name
+        if (len(name) > 2) then
+            if (name(len(name) - 1:) == '$h') r = name(:len(name) - 2)
+        end if
+    end function handle_owner
 
     pure function lower(s) result(r)
         character(*), intent(in) :: s

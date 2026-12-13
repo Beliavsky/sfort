@@ -89,7 +89,7 @@ contains
                 ! The pointer (a structure) and its handle, which is the dummy.
                 syms(id)%ty = TY_DT
                 syms(id)%dt = procs(pid)%dptr_dt(i)
-                syms(id)%is_pointer = .not. procs(pid)%dcls(i)
+                syms(id)%is_pointer = .not. (procs(pid)%dcls(i) .or. procs(pid)%dalloc(i))
                 syms(id)%is_class = procs(pid)%dcls(i)
                 k = add_symbol(procs(pid)%dname(i)%s//'$h', TY_I8, procs(pid)%dstore(i), .false.)
                 syms(k)%ptr_dt = procs(pid)%dptr_dt(i)
@@ -101,6 +101,10 @@ contains
                 .not. final_out(pid, i)) then
                 if (procs(pid)%dpointer(i)) then
                     pc = emit(OP_PNULLIFY, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
+                else if (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0) then
+                    ! (An ALLOCATABLE scalar of derived type: deallocated below,
+                    ! after finalization.)
+                    continue
                 else if (procs(pid)%dalloc(i)) then
                     ! (The boxes of an ALLOCATABLE array of structures go first.)
                     if (box_dummy(pid, i)) pc = emit(OP_BOX_CLEAR, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
@@ -141,6 +145,11 @@ contains
             if (procs(pid)%orank(i) == 0) then
                 call add_subobjects(procs(pid)%oname(i)%s, procs(pid)%odt(i))
                 do k = 1, dtypes(procs(pid)%odt(i))%nleaf
+                    ! (A procedure pointer component: its interface.)
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%pproc > 0) then
+                        j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
+                        syms(j)%ppc_iface = dtypes(procs(pid)%odt(i))%leaves(k)%pproc
+                    end if
                     if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%ragged) cycle
                     j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
                     syms(j)%ragged = .true.
@@ -211,7 +220,11 @@ contains
         ! undefined.
         do i = 1, procs(pid)%nd
             if (procs(pid)%dintent(i) /= INTENT_OUT .or. procs(pid)%dshape(i) /= 0) cycle
-            if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) == 0 .and. procs(pid)%dcls(i)) then
+            if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) == 0 .and. procs(pid)%dalloc(i)) then
+                ! An ALLOCATABLE scalar of derived type: finalized and
+                ! deallocated, if allocated.
+                call free_handle_dummy(i)
+            else if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) == 0 .and. procs(pid)%dcls(i)) then
                 if (needs_final(procs(pid)%dptr_dt(i), .true.)) &
                     call finalize_handle(name_node_of(lookup(procs(pid)%dname(i)%s//'$h')), procs(pid)%dptr_dt(i), .true.)
             end if
@@ -358,6 +371,28 @@ contains
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
     contains
+        !> INTENT(OUT) ALLOCATABLE scalar dummy i of derived type (a handle):
+        !> its object, if it has one, is finalized and freed, so the dummy
+        !> starts unallocated (F2018 9.7.3.2).
+        subroutine free_handle_dummy(i)
+            integer, value :: i
+            integer :: h, dt, jp, z, ipc
+            logical :: poly
+            type(val_t) :: hv
+            dt = procs(pid)%dptr_dt(i)
+            poly = procs(pid)%dcls(i)
+            jp = 0
+            if (procs(pid)%dopt(i)) jp = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+            h = name_node_of(lookup(procs(pid)%dname(i)%s//'$h'))
+            if (needs_final(dt, poly)) call finalize_handle(h, dt, poly)
+            hv = gen_expr(h)
+            ipc = emit(OP_HFREE, 0, dtypes(dt)%root, hv%slot, 0, 0, at_line, at_col)
+            z = new_node(N_INT, at_line, at_col)
+            nodes(z)%name = '0'
+            call emit_assignment(h, z)
+            if (jp /= 0) call patch_target(jp, prog%nc + 1)
+        end subroutine free_handle_dummy
+
         !> How INTENT(OUT) array dummy i becomes undefined: box numbers are
         !> released (the components unallocated), other arrays undefined.
         integer function out_op(i) result(op)
@@ -881,9 +916,9 @@ contains
     module recursive function gen_user_call(n, pid) result(v)
         integer, value :: n, pid
         type(val_t) :: v
-        integer :: nd, i, k, pc, t, mark, id6, jf6
+        integer :: nd, i, k, pc, t, mark, id6, jf6, jg, jp, jq
         type(val_t) :: v6
-        integer, allocatable :: actual(:), how(:), idx_of(:)
+        integer, allocatable :: actual(:), how(:), idx_of(:), cond(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: fname, dname
@@ -913,12 +948,18 @@ contains
             call gen_sub_call(n, pid)
         else
             nd = procs(pid)%nd
-            allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd))
+            allocate (actual(nd), vals(nd), dn(nd), how(nd), idx_of(nd), cond(nd))
             idx_of = 0
             mark = ncopyback
             call expand_actuals(n, pid, actual)
             how = 0
+            ! (cond and jg as in gen_sub_call: an unallocated actual of an
+            ! OPTIONAL dummy makes it absent.)
+            cond = 0
+            jg = 0
             do i = 1, nd
+                if (jg /= 0) call patch_target(jg, prog%nc + 1)
+                jg = 0
                 k = actual(i)
                 dname = procs(pid)%dname(i)%s
                 if (k == 0) then
@@ -942,7 +983,9 @@ contains
                                       type_name(procs(pid)%dty(i))//', not '//type_name(syms(lookup(nodes(k)%name))%ty))
                     cycle
                 end if
-                if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) then
+                cond(i) = present_actual(k, pid, i)
+                if (cond(i) /= 0) jg = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
+                if ((procs(pid)%dalloc(i) .and. procs(pid)%drank(i) > 0) .or. procs(pid)%dpointer(i)) then
                     how(i) = -3
                     vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
                     cycle
@@ -999,8 +1042,11 @@ contains
                     call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be '//type_name(procs(pid)%dty(i))// &
                                   ', not '//type_name(vals(i)%ty))
             end do
+            if (jg /= 0) call patch_target(jg, prog%nc + 1)
             call locate(n)
             do i = 1, nd
+                jp = 0
+                if (cond(i) /= 0) jp = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
                 if (how(i) == -1) then
                     call pass_absent(pid, i)
                 else if (how(i) == -2) then
@@ -1038,12 +1084,22 @@ contains
                         pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                     end if
                 end if
+                if (jp /= 0) then
+                    ! (Not allocated: absent.)
+                    jq = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                    call patch_target(jp, prog%nc + 1)
+                    call pass_absent(pid, i)
+                    call patch_target(jq, prog%nc + 1)
+                end if
             end do
             call emit_call(n, pid, actual)
             call add_edge(cur_proc, pid)
             do i = 1, nd
+                jp = 0
+                if (cond(i) /= 0) jp = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
                 if (how(i) == -3) pc = emit(OP_AMOVE, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
                 if (how(i) == -4) pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                if (jp /= 0) call patch_target(jp, prog%nc + 1)
             end do
             call finish_copies(mark)
         end if
@@ -1121,6 +1177,56 @@ contains
     !> The array passed to ALLOCATABLE dummy i of pid: an ALLOCATABLE array
     !> variable (or component) of the same type and rank. Its descriptor is
     !> moved to the dummy for the call and back afterwards.
+    !> Whether k designates an ALLOCATABLE scalar of derived type: a variable
+    !> or a component; poly, whether it is polymorphic (CLASS).
+    module recursive logical function alloc_dt_actual(k, poly) result(yes)
+        integer, value :: k
+        logical, intent(out) :: poly
+        type(sref_t) :: parent
+        logical :: found
+        integer :: id, c, dt, h, m, p
+        character(:), allocatable :: nm
+        yes = .false.
+        poly = .false.
+        id = alloc_handle_of(k)
+        if (id /= 0) then
+            yes = .true.
+            poly = syms(id)%is_class
+            return
+        end if
+        ! A component already made its leaf, x%c (maybe x%c's heap object):
+        ! the leaf of x's type.
+        h = k
+        if (nodes(k)%kind == N_CALL .and. (nodes(k)%ival == -2 .or. nodes(k)%ival == -3)) h = kid(k, 1)
+        if (nodes(h)%kind == N_NAME) then
+            nm = handle_owner(nodes(h)%name)
+            p = index(nm, '%')
+            if (p == 0) return
+            id = lookup(nm(:p - 1))
+            if (id == 0) return
+            if (syms(id)%dt == 0 .or. syms(id)%rank /= 0 .or. syms(id)%ptr_dt /= 0) return
+            dt = syms(id)%dt
+            do m = 1, dtypes(dt)%nleaf
+                if (dtypes(dt)%leaves(m)%path /= nm(p + 1:)) cycle
+                yes = dtypes(dt)%leaves(m)%owned .and. dtypes(dt)%leaves(m)%ptr_dt /= 0
+                poly = dtypes(dt)%leaves(m)%is_class
+                return
+            end do
+            return
+        end if
+        if (nodes(k)%kind /= N_COMPONENT .or. nkids(k) /= 0) return
+        call resolve(nodes(k)%a, parent, found)
+        if (.not. found .or. parent%dt == 0) return
+        dt = parent%dt
+        do c = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(c)%name /= nodes(k)%name) cycle
+            if (dtypes(dt)%comps(c)%ptr_dt == 0) return
+            yes = dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%owned
+            poly = dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0)%is_class
+            return
+        end do
+    end function alloc_dt_actual
+
     module integer function alloc_actual(k, pid, i, what) result(arr)
         integer, value :: k, pid, i
         character(*), intent(in) :: what
@@ -1393,6 +1499,61 @@ contains
         pc = emit(OP_MOVL, procs(pid)%xpres(i), t%slot, 0, 0, 0, at_line, at_col)
     end subroutine pass_present
 
+    !> For actual k of OPTIONAL dummy i of pid that is neither ALLOCATABLE
+    !> nor a POINTER: when k is an ALLOCATABLE or POINTER variable, a LOGICAL
+    !> slot telling whether it is allocated (associated), since otherwise the
+    !> dummy is absent (F2018 15.5.2.12); else 0.
+    module recursive integer function present_actual(k, pid, i) result(c)
+        integer, value :: k, pid, i
+        integer :: h, id, pc, q
+        character(:), allocatable :: nm
+        type(val_t) :: hv, z, v
+        c = 0
+        if (.not. procs(pid)%dopt(i)) return
+        if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i) .or. procs(pid)%dptr_dt(i) /= 0 .or. &
+            procs(pid)%dproc(i) /= 0 .or. procs(pid)%dany(i)) return
+        if (nodes(k)%kind == N_CALL .and. index(nodes(k)%name, '$heap#') == 1 .and. nkids(k) >= 1) then
+            ! A leaf of an ALLOCATABLE or POINTER structure: its handle.
+            h = kid(k, 1)
+            if (nodes(h)%kind /= N_NAME) return
+            nm = handle_owner(nodes(h)%name)
+            if (len(nm) == len(nodes(h)%name)) return
+            id = lookup(nm)
+            if (id == 0) return
+            if (syms(id)%ty /= TY_DT .or. syms(id)%rank /= 0 .or. .not. (syms(id)%is_alloc .or. syms(id)%is_pointer)) &
+                return
+            hv = gen_expr(h)
+            z = constant_int(0_i8, TY_I8)
+            v = temp(TY_L)
+            pc = emit(OP_INE, v%slot, hv%slot, z%slot, 0, 0, at_line, at_col)
+            c = v%slot
+            return
+        end if
+        if (nodes(k)%kind == N_NAME) then
+            id = lookup(nodes(k)%name)
+            if (id == 0) return
+            if (syms(id)%rank == 0 .or. syms(id)%alloc_scalar .or. syms(id)%ptr_scalar) return
+        else if (nodes(k)%kind == N_CALL .and. nodes(k)%ival == -1) then
+            ! (An ALLOCATABLE or POINTER scalar, its use already made a use
+            ! of its element.)
+            id = lookup(nodes(k)%name)
+            if (id == 0) return
+            if (.not. (syms(id)%alloc_scalar .or. syms(id)%ptr_scalar)) return
+        else
+            return
+        end if
+        if (syms(id)%proc /= 0 .or. syms(id)%ragged .or. syms(id)%win_h /= 0) return
+        if (.not. (syms(id)%is_alloc .or. syms(id)%is_pointer)) return
+        q = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+        nodes(q)%name = merge('allocated ', 'associated', syms(id)%is_alloc)
+        nodes(q)%name = trim(nodes(q)%name)
+        h = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
+        nodes(h)%name = syms(id)%name
+        call add_kid(q, h)
+        v = gen_expr(q)
+        c = v%slot
+    end function present_actual
+
     !> Actual k, in an element loop, is an OPTIONAL dummy array of the current
     !> procedure given to scalar OPTIONAL INTENT(IN) dummy i of elemental pid:
     !> each element is passed, or the absence of the array.
@@ -1424,6 +1585,31 @@ contains
                           '" must have rank '//int_str(int(procs(pid)%drank(i), i8)))
         yes = .true.
     end function passes_optional
+
+    !> Actual k is an OPTIONAL dummy of the current procedure, passed on to
+    !> OPTIONAL dummy i of pid that may change it (not INTENT(IN)), so its
+    !> absence is passed on too, and a present scalar is copied back. (Not
+    !> for ALLOCATABLE, POINTER or procedure dummies, which pass otherwise.)
+    module logical function passes_optional_back(k, pid, i) result(yes)
+        integer, value :: k, pid, i
+        integer :: id
+        yes = .false.
+        if (nodes(k)%kind /= N_NAME) return
+        if (.not. procs(pid)%dopt(i) .or. procs(pid)%dintent(i) == INTENT_IN) return
+        if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i) .or. procs(pid)%dproc(i) /= 0 .or. &
+            procs(pid)%dptr_dt(i) /= 0 .or. procs(pid)%dany(i) .or. procs(pid)%dassumed_rank(i)) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%pres == 0) return
+        if (syms(id)%is_alloc .or. syms(id)%is_pointer .or. syms(id)%ptr_dt /= 0 .or. syms(id)%proc /= 0 .or. &
+            syms(id)%is_any) return
+        if (syms(id)%rank /= procs(pid)%drank(i)) &
+            call error_at(k, 'argument "'//procs(pid)%dname(i)%s//'" of "'//procs(pid)%name// &
+                          '" must have rank '//int_str(int(procs(pid)%drank(i), i8)))
+        call locate(k)
+        call check_not_intent_in(id)
+        yes = .true.
+    end function passes_optional_back
 
     module integer function passed_store(k) result(st)
         integer, value :: k

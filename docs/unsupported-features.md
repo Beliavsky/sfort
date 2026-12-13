@@ -81,7 +81,7 @@ supported); the notes say what is missing.
 | Modules or procedures after the main program in the same file | Mixed | 🟡 | External procedures may come after the main program; modules must come before it |
 | PURE and ELEMENTAL | Mixed | 🟡 | RECURSIVE ELEMENTAL procedures (F2018). ELEMENTAL subroutines take arrays of any rank, in array element order (array expressions and sections, which are copied back when the dummy may change them, CHARACTER ones too, and absent OPTIONAL arrays among them); elemental functions in array expressions take OPTIONAL dummy arrays of the caller, absent or not. Elemental procedures of derived type take arrays of structures, their sections of rank 1 and their components, and scalar structures. An IMPURE ELEMENTAL function may have INTENT(OUT) and INTENT(INOUT) arguments (an array given for one must be a whole array variable) |
 | Dummy procedures | F77 or earlier | 🟡 | With implicit interfaces (EXTERNAL) too, and passed on through them. Not intrinsic procedures as actual arguments |
-| Procedure pointers | F2003 | 🟡 | Not as function results |
+| Procedure pointers | F2003 | 🟡 | Not as function results. Procedure pointer components of structure dummies can be pointed elsewhere or to null(), and passed (also of an element of an array of structures) as procedure arguments |
 | ENTRY statements | F77 or earlier | ❌ |  |
 | Statement functions | F77 or earlier | 🟡 | `f(x, y) = expr` after the declarations; each reference is the expression with the arguments, which must have the dummies' types, converted to the function's type; references to earlier statement functions; in programs and procedures, and their internal procedures. Not CHARACTER statement functions |
 

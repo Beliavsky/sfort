@@ -3257,8 +3257,8 @@ contains
     !> temporary and back.
     module recursive subroutine gen_sub_call(s, pid)
         integer, value :: s, pid
-        integer :: nd, i, j, k, id, pc, t, mark
-        integer, allocatable :: actual(:), how(:), target(:), idx(:)
+        integer :: nd, i, j, k, id, pc, t, mark, jg, jp, jq
+        integer, allocatable :: actual(:), how(:), target(:), idx(:), cond(:)
         type(val_t), allocatable :: vals(:)
         type(val_t) :: zero, tv
         type(subs_t), allocatable :: ss(:)
@@ -3276,11 +3276,13 @@ contains
             call error('"'//sname//'" is not pure, so a DO CONCURRENT construct cannot call it')
         call check_external_interface(s, pid)
         nd = procs(pid)%nd
-        allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd))
+        allocate (actual(nd), how(nd), target(nd), idx(nd), vals(nd), ss(nd), dn(nd), cond(nd))
         mark = ncopyback
         call expand_actuals(s, pid, actual)
         ! How argument i is passed (before the call) and passed back (after):
         !  -2  an OPTIONAL dummy of the caller, passed on present or not
+        !  -3  the same, to a dummy that may change it, target = its storage:
+        !      a scalar is copied back (an array shares its storage)
         !  -1  absent (an OPTIONAL dummy)
         !   0  a value only: copied in (scalar) or bound (array), nothing back
         !   1  a scalar variable, target = its slot: copied in and back
@@ -3303,7 +3305,14 @@ contains
         how = 0
         target = 0
         idx = 0
+        cond = 0
+        ! (cond(i): for an ALLOCATABLE or POINTER actual of an OPTIONAL dummy,
+        ! whether it is allocated, else absent; the code that evaluates it
+        ! is skipped when not, to the next argument's: jg.)
+        jg = 0
         do i = 1, nd
+            if (jg /= 0) call patch_target(jg, prog%nc + 1)
+            jg = 0
             k = actual(i)
             dname = procs(pid)%dname(i)%s
             if (k == 0) then
@@ -3322,7 +3331,18 @@ contains
                                ', not '//type_name(syms(lookup(nodes(k)%name))%ty))
                 cycle
             end if
-            if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i)) then
+            if (passes_optional_back(k, pid, i)) then
+                how(i) = -3
+                target(i) = passed_store(k)
+                vals(i)%ty = syms(lookup(nodes(k)%name))%ty
+                if (vals(i)%ty /= procs(pid)%dty(i)) &
+                    call error('argument "'//dname//'" of "'//sname//'" must be '//type_name(procs(pid)%dty(i))// &
+                               ', not '//type_name(vals(i)%ty))
+                cycle
+            end if
+            cond(i) = present_actual(k, pid, i)
+            if (cond(i) /= 0) jg = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
+            if ((procs(pid)%dalloc(i) .and. procs(pid)%drank(i) > 0) .or. procs(pid)%dpointer(i)) then
                 how(i) = 5
                 target(i) = alloc_actual(k, pid, i, trim(merge('subroutine', 'function  ', procs(pid)%is_sub))// &
                                          ' "'//sname//'"')
@@ -3432,7 +3452,7 @@ contains
                 if (syms(id)%is_param) call error('cannot pass PARAMETER "'//object_of(syms(id)%name)// &
                                                   '" to argument "'//object_of(dname)//'", which is INTENT('// &
                                                   intent_word(i)//')')
-                if (syms(id)%intent_in) call error('cannot pass INTENT(IN) argument "'//syms(id)%name// &
+                if (syms(id)%intent_in) call error('cannot pass INTENT(IN) argument "'//handle_owner(syms(id)%name)// &
                                                    '" to argument "'//dname//'", which is INTENT('//intent_word(i)//')')
                 if (syms(id)%active_do) call error('cannot pass DO variable "'//syms(id)%name// &
                                                    '" to INTENT('//intent_word(i)//') argument "'//dname// &
@@ -3497,13 +3517,16 @@ contains
                 call error('argument "'//dname//'" of "'//sname//'" must be '//type_name(procs(pid)%dty(i))// &
                            ', not '//type_name(vals(i)%ty))
         end do
+        if (jg /= 0) call patch_target(jg, prog%nc + 1)
         call locate(s)
         do i = 1, nd
+            jp = 0
+            if (cond(i) /= 0) jp = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
             if (how(i) >= 0) call pass_present(pid, i)
             select case (how(i))
             case (-1)
                 call pass_absent(pid, i)
-            case (-2)
+            case (-2, -3)
                 call pass_optional(pid, i, actual(i))
             case (0)
                 if (procs(pid)%drank(i) == 0) then
@@ -3513,13 +3536,15 @@ contains
                 end if
             case (1)
                 ! A CHARACTER argument is always copied in, since it brings its length,
-                ! and a CLASS(*) one, since it brings its dynamic type.
+                ! a CLASS(*) one, since it brings its dynamic type, and the
+                ! handle of an ALLOCATABLE scalar of derived type, whose object
+                ! the procedure frees.
                 if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i) .or. &
-                    procs(pid)%dany(i)) &
+                    procs(pid)%dany(i) .or. (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0)) &
                     pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
                 if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i) .or. &
-                    procs(pid)%dany(i)) &
+                    procs(pid)%dany(i) .or. (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0)) &
                     pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
@@ -3532,11 +3557,24 @@ contains
             case default
                 pc = emit(OP_BIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
             end select
+            if (jp /= 0) then
+                ! (Not allocated: absent.)
+                jq = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(jp, prog%nc + 1)
+                call pass_absent(pid, i)
+                call patch_target(jq, prog%nc + 1)
+            end if
         end do
         call emit_call(s, pid, actual)
         call add_edge(cur_proc, pid)
         do i = 1, nd
+            jp = 0
+            if (cond(i) /= 0) jp = emit(OP_JMPF, 0, cond(i), 0, 0, 0, at_line, at_col)
             select case (how(i))
+            case (-3)
+                ! (Absent, the dummy's storage takes an undefined value.)
+                if (procs(pid)%drank(i) == 0) &
+                    pc = emit(OP_MOVX, target(i), procs(pid)%xstore(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (1)
                 pc = emit(OP_MOVX, target(i), procs(pid)%xstore(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
@@ -3567,6 +3605,7 @@ contains
                 pc = emit(OP_UNBIND, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
                 pc = emit(OP_ZASREAL, target(i), vals(i)%slot, 0, 0, idx(i), at_line, at_col)
             end select
+            if (jp /= 0) call patch_target(jp, prog%nc + 1)
         end do
         call finish_copies(mark)
     contains
@@ -3710,20 +3749,13 @@ contains
         call match_args(s, dn, actual)
         do j = 1, 2
             if (actual(j) == 0) call error_at(s, 'MOVE_ALLOC requires the '//upper(trim(dn(j)))//' argument')
-            call locate(actual(j))
-            ids(j) = 0
-            if (nodes(actual(j))%kind == N_NAME) ids(j) = lookup(nodes(actual(j))%name)
-            if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be '// &
-                                        'ALLOCATABLE')
-            if (.not. syms(ids(j))%is_alloc .or. syms(ids(j))%rank == 0) &
-                call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be ALLOCATABLE')
-            call check_not_intent_in(ids(j))
+            ids(j) = alloc_handle_of(actual(j))
         end do
-        if (syms(ids(1))%ty /= syms(ids(2))%ty .or. syms(ids(1))%rank /= syms(ids(2))%rank .or. &
-            (syms(ids(1))%alloc_scalar .neqv. syms(ids(2))%alloc_scalar)) &
-            call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
-        call locate(s)
-        pc = emit(OP_AMOVE, syms(ids(2))%arr, syms(ids(1))%arr, 1, 0, 0, at_line, at_col)
+        if (ids(1) /= 0 .or. ids(2) /= 0) then
+            call move_handles()
+        else
+            call move_arrays()
+        end if
         ! STAT= and ERRMSG= (F2018): MOVE_ALLOC cannot fail here, so STAT is 0
         ! and ERRMSG is unchanged.
         if (actual(4) /= 0) then
@@ -3739,7 +3771,81 @@ contains
             z = constant_int(0_i8, syms(sid)%ty)
             pc = emit(OP_MOVI, syms(sid)%slot, z%slot, 0, 0, 0, at_line, at_col)
         end if
+    contains
+        !> ALLOCATABLE scalars of derived type (handles): TO, if allocated,
+        !> is finalized and freed; it takes FROM's object, and FROM becomes
+        !> unallocated. A polymorphic FROM needs a polymorphic TO (F2018
+        !> 16.9.137).
+        subroutine move_handles()
+            integer :: hf, ht, zn, dtf, dtt
+            do j = 1, 2
+                call locate(actual(j))
+                if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be '// &
+                                            'an ALLOCATABLE scalar of derived type, as the '// &
+                                            upper(trim(dn(3 - j)))//' argument is')
+                call check_not_intent_in(ids(j))
+            end do
+            dtf = syms(ids(1))%ptr_dt
+            dtt = syms(ids(2))%ptr_dt
+            call locate(s)
+            if (syms(ids(1))%is_class .and. .not. syms(ids(2))%is_class) &
+                call error('the TO argument of MOVE_ALLOC must be polymorphic (CLASS), since FROM is')
+            if (syms(ids(2))%is_class) then
+                if (.not. extends_type(dtf, dtt)) &
+                    call error('the FROM argument of MOVE_ALLOC must be of '//dt_name(dtt)// &
+                               ' or an extension of it, not '//dt_name(dtf))
+            else if (dtf /= dtt) then
+                call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
+            end if
+            hf = name_node_of(lookup(syms(ids(1))%name//'$h'))
+            ht = name_node_of(lookup(syms(ids(2))%name//'$h'))
+            if (needs_final(dtt, syms(ids(2))%is_class)) call finalize_handle(ht, dtt, syms(ids(2))%is_class)
+            z = gen_expr(ht)
+            pc = emit(OP_HFREE, 0, dtypes(dtt)%root, z%slot, 0, 0, at_line, at_col)
+            call emit_assignment(ht, hf)
+            zn = new_node(N_INT, at_line, at_col)
+            nodes(zn)%name = '0'
+            call emit_assignment(hf, zn)
+        end subroutine move_handles
+
+        subroutine move_arrays()
+            do j = 1, 2
+                call locate(actual(j))
+                ids(j) = 0
+                if (nodes(actual(j))%kind == N_NAME) ids(j) = lookup(nodes(actual(j))%name)
+                if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be '// &
+                                            'ALLOCATABLE')
+                if (.not. syms(ids(j))%is_alloc .or. syms(ids(j))%rank == 0) &
+                    call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be ALLOCATABLE')
+                call check_not_intent_in(ids(j))
+            end do
+            if (syms(ids(1))%ty /= syms(ids(2))%ty .or. syms(ids(1))%rank /= syms(ids(2))%rank .or. &
+                (syms(ids(1))%alloc_scalar .neqv. syms(ids(2))%alloc_scalar)) &
+                call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
+            call locate(s)
+            pc = emit(OP_AMOVE, syms(ids(2))%arr, syms(ids(1))%arr, 1, 0, 0, at_line, at_col)
+        end subroutine move_arrays
     end subroutine gen_move_alloc
+
+    !> If k designates an ALLOCATABLE scalar variable of derived type (a
+    !> handle into its type's heap, maybe already made its heap object), its
+    !> symbol; else 0.
+    module integer function alloc_handle_of(k) result(id)
+        integer, value :: k
+        integer :: h
+        character(:), allocatable :: nm
+        id = 0
+        h = k
+        if (nodes(k)%kind == N_CALL .and. (nodes(k)%ival == -2 .or. nodes(k)%ival == -3)) h = kid(k, 1)
+        if (nodes(h)%kind /= N_NAME) return
+        nm = nodes(h)%name
+        if (len(nm) > 2) then
+            if (nm(len(nm) - 1:) == '$h') nm = nm(:len(nm) - 2)
+        end if
+        id = lookup(nm)
+        if (id == 0) return
+        if (syms(id)%ty /= TY_DT .or. syms(id)%ptr_dt == 0 .or. syms(id)%rank /= 0 .or. .not. syms(id)%is_alloc) id = 0
+    end function alloc_handle_of
 
     !> CALL of an intrinsic subroutine. Arguments are matched to dummy names by
     !> position or keyword; each present argument is a variable the call sets.
