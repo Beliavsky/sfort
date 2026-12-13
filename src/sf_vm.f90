@@ -19,7 +19,7 @@ module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, int8, int16, int32, int64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_positive_inf, ieee_negative_inf
     use, intrinsic :: iso_fortran_env, only: real128
-    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t
+    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t, c_intptr_t
     use sf_base
     use sf_bytecode
     use sf_listfmt
@@ -3110,26 +3110,31 @@ contains
             case (BANK_INT)
                 allocate (itmp(cap))
                 if (old > 0) itmp(1:old) = arrs(a)%iv(1:old)
+                if (old > 0) call move_aliases()
                 if (associated(arrs(a)%iv)) deallocate (arrs(a)%iv)
                 arrs(a)%iv => itmp
             case (BANK_REAL)
                 allocate (rtmp(cap))
                 if (old > 0) rtmp(1:old) = arrs(a)%rv(1:old)
+                if (old > 0) call move_aliases()
                 if (associated(arrs(a)%rv)) deallocate (arrs(a)%rv)
                 arrs(a)%rv => rtmp
             case (BANK_COMPLEX)
                 allocate (ztmp(cap))
                 if (old > 0) ztmp(1:old) = arrs(a)%zv(1:old)
+                if (old > 0) call move_aliases()
                 if (associated(arrs(a)%zv)) deallocate (arrs(a)%zv)
                 arrs(a)%zv => ztmp
             case (BANK_CHAR)
                 allocate (stmp(cap))
                 if (old > 0) stmp(1:old) = arrs(a)%sv(1:old)
+                if (old > 0) call move_aliases()
                 if (associated(arrs(a)%sv)) deallocate (arrs(a)%sv)
                 arrs(a)%sv => stmp
             case default
                 allocate (ltmp(cap))
                 if (old > 0) ltmp(1:old) = arrs(a)%lv(1:old)
+                if (old > 0) call move_aliases()
                 if (associated(arrs(a)%lv)) deallocate (arrs(a)%lv)
                 arrs(a)%lv => ltmp
             end select
@@ -3160,6 +3165,7 @@ contains
             else if (size(arrs(a)%def, kind=i8) < n) then
                 allocate (dtmp(size(arrs(a)%sv, kind=i8)))
                 dtmp(1:old) = arrs(a)%def(1:old)
+                call move_def_aliases()
                 deallocate (arrs(a)%def)
                 arrs(a)%def => dtmp
             end if
@@ -3178,6 +3184,105 @@ contains
             arrs(a)%mult(dm) = n
             n = n*arrs(a)%ext(dm)
         end do
+    contains
+        !> The storage of a moves to the new block (itmp, ...): every other
+        !> descriptor whose elements are in the old one (a pointer to an
+        !> object's component, a TYPE IS associate name, a bound dummy, a
+        !> window), also those saved for recursive calls, moves with it to the
+        !> same elements of the new block. (A heap's growth is invisible to
+        !> the program, so its pointers must not dangle.)
+        subroutine move_aliases()
+            integer(c_intptr_t) :: base, esz
+            integer :: k, j
+            select case (arrs(a)%bank)
+            case (BANK_INT)
+                base = transfer(c_loc(arrs(a)%iv(1)), base)
+                esz = storage_size(itmp(1))/8
+            case (BANK_REAL)
+                base = transfer(c_loc(arrs(a)%rv(1)), base)
+                esz = storage_size(rtmp(1))/8
+            case (BANK_COMPLEX)
+                base = transfer(c_loc(arrs(a)%zv(1)), base)
+                esz = storage_size(ztmp(1))/8
+            case (BANK_CHAR)
+                base = transfer(c_loc(arrs(a)%sv(1)), base)
+                esz = storage_size(stmp(1))/8
+            case default
+                base = transfer(c_loc(arrs(a)%lv(1)), base)
+                esz = storage_size(ltmp(1))/8
+            end select
+            do k = 1, size(arrs)
+                if (k /= a) call move_alias(arrs(k), base, esz)
+            end do
+            if (allocated(boxes)) then
+                do k = 1, size(boxes)
+                    call move_alias(boxes(k), base, esz)
+                end do
+            end if
+            do k = 1, nfs
+                if (.not. allocated(fstack(k)%av)) cycle
+                do j = 1, size(fstack(k)%av)
+                    call move_alias(fstack(k)%av(j), base, esz)
+                end do
+            end do
+        end subroutine move_aliases
+
+        !> Descriptor x moved to the new block if its elements are in the old
+        !> one, which starts at address base, with elements of esz bytes.
+        subroutine move_alias(x, base, esz)
+            type(arr_t), intent(inout) :: x
+            integer(c_intptr_t), intent(in) :: base, esz
+            integer(c_intptr_t) :: at
+            integer(i8) :: off, m
+            if (x%owner .or. x%bank /= arrs(a)%bank) return
+            select case (x%bank)
+            case (BANK_INT)
+                if (.not. associated(x%iv)) return
+                m = size(x%iv, kind=i8)
+                if (m == 0) return
+                at = transfer(c_loc(x%iv(1)), at)
+            case (BANK_REAL)
+                if (.not. associated(x%rv)) return
+                m = size(x%rv, kind=i8)
+                if (m == 0) return
+                at = transfer(c_loc(x%rv(1)), at)
+            case (BANK_COMPLEX)
+                if (.not. associated(x%zv)) return
+                m = size(x%zv, kind=i8)
+                if (m == 0) return
+                at = transfer(c_loc(x%zv(1)), at)
+            case (BANK_CHAR)
+                if (.not. associated(x%sv)) return
+                m = size(x%sv, kind=i8)
+                if (m == 0) return
+                at = transfer(c_loc(x%sv(1)), at)
+            case default
+                if (.not. associated(x%lv)) return
+                m = size(x%lv, kind=i8)
+                if (m == 0) return
+                at = transfer(c_loc(x%lv(1)), at)
+            end select
+            if (at < base .or. at >= base + old*esz) return
+            off = (at - base)/esz + 1
+            select case (x%bank)
+            case (BANK_INT); x%iv => itmp(off:off + m - 1)
+            case (BANK_REAL); x%rv => rtmp(off:off + m - 1)
+            case (BANK_COMPLEX); x%zv => ztmp(off:off + m - 1)
+            case (BANK_CHAR); x%sv => stmp(off:off + m - 1)
+            case default; x%lv => ltmp(off:off + m - 1)
+            end select
+        end subroutine move_alias
+
+        !> The defined flags of a move to dtmp: descriptors that share them
+        !> (a dummy bound to the leaf) move with them.
+        subroutine move_def_aliases()
+            integer :: k
+            do k = 1, size(arrs)
+                if (k == a) cycle
+                if (.not. associated(arrs(k)%def)) cycle
+                if (associated(arrs(k)%def, arrs(a)%def)) arrs(k)%def => dtmp(1:size(arrs(a)%def))
+            end do
+        end subroutine move_def_aliases
     end subroutine heap_grow
 
     !> A pointer target stops tracking undefined elements, so that its shared

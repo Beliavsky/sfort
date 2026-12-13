@@ -2205,6 +2205,13 @@ contains
                         procs(pid)%drank(j) = 1
                         procs(pid)%dptr_scalar(j) = .true.
                     end if
+                    if (iand(attrs, DECL_TARGET) /= 0 .and. shape == 0 .and. ddt(j) /= 0 .and. &
+                        iand(attrs, DECL_POINTER + DECL_ALLOCATABLE + DECL_VALUE) == 0 .and. &
+                        .not. procs(pid)%elemental) then
+                        ! A scalar TARGET structure: its scalar components
+                        ! become TARGET dummies (expand_dummies).
+                        procs(pid)%dtarget(j) = .true.
+                    end if
                     if (procs(pid)%dpointer(j) .and. shape /= 0) then
                         if (.not. is_assumed_shape(shape)) &
                             call error('POINTER dummy array "'//nm//'" must have a deferred shape, such as (:)')
@@ -3116,6 +3123,13 @@ contains
                     nptrdt(k) = dtypes(dt)%leaves(m)%ptr_dt
                     nlo(1:r, k) = dtypes(dt)%leaves(m)%lo(1:r)
                     nlo(r + 1:nrank(k), k) = dlo(1:procs(pid)%drank(j), j)
+                    if (procs(pid)%dtarget(j) .and. target_leaf(dtypes(dt)%leaves(m))) then
+                        ! A scalar component of a TARGET structure: a scalar
+                        ! pointer to the actual's component.
+                        ntgt(k) = .true.
+                        nrank(k) = 1
+                        nptrs(k) = .true.
+                    end if
                 end do
             end if
         end do
@@ -3142,6 +3156,17 @@ contains
         call move_alloc(ntgt, procs(pid)%dtarget)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
+    contains
+        !> Whether leaf lf of a scalar TARGET structure dummy is passed as a
+        !> TARGET dummy, a pointer to the actual's component: a scalar of
+        !> intrinsic type that is not ALLOCATABLE, a POINTER, of deferred
+        !> length, a CLASS(*) value or a handle. (The others are copies.)
+        logical function target_leaf(lf) result(yes)
+            type(leaf_t), intent(in) :: lf
+            yes = lf%rank == 0 .and. .not. (lf%ragged .or. lf%alloc .or. lf%pointer .or. lf%deferred .or. &
+                                           lf%alloc_scalar .or. lf%is_any .or. lf%owned .or. lf%is_class) .and. &
+                  lf%ptr_dt == 0 .and. lf%ty /= TY_DT
+        end function target_leaf
     end subroutine expand_dummies
 
     !> Storage for a leaf of a function result: a slot, or an array allocated on entry.

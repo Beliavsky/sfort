@@ -656,7 +656,10 @@ A scalar TARGET dummy of intrinsic type is held the same way, as a scalar
 pointer (`procs%dtarget`, `syms%target_dummy`) that the call associates with
 the actual argument's slot, element or pointer target, so a pointer to the
 dummy points to the actual and nothing is copied back. To callers it is
-still a scalar (`orank` 0), and to the program not a pointer.
+still a scalar (`orank` 0), and to the program not a pointer. A scalar
+TARGET dummy of derived type has its scalar components of intrinsic type
+passed that way (`expand_dummies`); its CLASS(*), POINTER, ALLOCATABLE and
+array components are still copies.
 
 A recursive type cannot be flattened into leaves, so objects of a derived
 type that pointers point to live in a heap: a hidden allocatable array of
@@ -678,6 +681,14 @@ changes through `p` reach `x`. A window shares its box's storage, so `p`
 still points there after the statement that bound the window ends. The
 TARGET attribute is checked on the structure, not its leaves; NULLIFY
 nullifies every leaf, and ASSOCIATED looks at the first.
+
+A heap's leaf arrays move when they grow, and the program cannot see
+that, so `heap_grow` moves every other descriptor whose elements are in
+the old storage (a scalar pointer to an object's component, a TYPE IS
+associate name, a TARGET dummy, a bound dummy, a window), also those saved
+for recursive calls, to the same elements of the new storage. Storage
+doubles, so this scan of all descriptors runs a logarithmic number of
+times.
 
 Heap leaves do not track which elements are defined, except
 deferred-length CHARACTER ones (`heap_def` in the VM), whose defined flag
