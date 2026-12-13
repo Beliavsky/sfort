@@ -1413,6 +1413,24 @@ contains
                             lo = constant_int(1_i8, TY_I8)
                             pc = emit(OP_ADIM, 0, 1, lo%slot, lo%slot, 0, at_line, at_col)
                             pc = emit(OP_ALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
+                            if (syms(id)%ty == TY_STR .and. prog%arrays(syms(id)%arr)%clen < 0) then
+                                ! Deferred length: from the type-spec, or the
+                                ! SOURCE= or MOLD= value.
+                                if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
+                                    lo_node = nodes(s)%b
+                                else if (source /= 0 .or. mold /= 0) then
+                                    lo_node = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
+                                    nodes(lo_node)%name = 'len'
+                                    call add_kid(lo_node, merge(source, mold, source /= 0))
+                                else
+                                    call error('ALLOCATE of the deferred-length "'//syms(id)%name// &
+                                               '" needs its length, as in allocate (character(len=n) :: '// &
+                                               syms(id)%name//')')
+                                end if
+                                clen = gen_expr(lo_node)
+                                call locate(k)
+                                pc = emit(OP_ACLEN, syms(id)%arr, clen%slot, 0, 0, 1, at_line, at_col)
+                            end if
                             if (source /= 0) call scalar_source(id)
                             cycle
                         end if

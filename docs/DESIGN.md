@@ -753,6 +753,11 @@ array of one element, as ALLOCATABLE scalars of intrinsic type are): its
 actual, a CLASS(*) entity of the same kind, is copied in and back, and
 INTENT(OUT) ALLOCATABLE frees its object on entry.
 
+A deferred-length CHARACTER pointer is a CHARACTER array pointer whose
+elements keep their own lengths (`clen` -1), as a scalar pointer is an array
+of one element: `=>` shares the target's storage and so its length, and
+ALLOCATE gives the new element the length of the type-spec or of SOURCE=.
+
 A CLASS(*) array dummy is not an array of handles: it is bound to its
 actual argument (an array of intrinsic type) like any array dummy, and its
 storage array, marked `any_type`, takes the actual's bank and kind when

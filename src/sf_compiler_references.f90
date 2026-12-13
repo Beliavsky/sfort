@@ -1834,42 +1834,71 @@ contains
     !> object of v's type. False when x is not such a variable.
     module recursive logical function assign_polymorphic(t, v) result(done)
         integer, value :: t, v
-        integer :: h, id, vdt, pc, hd, ddt
+        integer :: h, id, vdt, pc, hd, ddt, tdt, q, bid, z
+        logical :: cls
+        character(:), allocatable :: nm, tname
         type(val_t) :: old
         done = .false.
         h = kid(t, 1)
         if (nodes(h)%kind /= N_NAME) return
         id = lookup(nodes(h)%name)
         if (id == 0) return
-        id = lookup(nodes(h)%name(1:len(nodes(h)%name) - 2))
-        if (id == 0) return
-        if (.not. syms(id)%is_alloc) return
+        nm = nodes(h)%name
+        tdt = 0
+        cls = .false.
+        if (len(nm) > 2) then
+            if (nm(len(nm) - 1:) == '$h') then
+                ! An ALLOCATABLE (or CLASS) variable: its handle.
+                id = lookup(nm(1:len(nm) - 2))
+                if (id == 0) return
+                if (.not. syms(id)%is_alloc) return
+                tdt = syms(id)%dt
+                cls = syms(id)%is_class
+                tname = syms(id)%name
+            end if
+        end if
+        if (tdt == 0) then
+            ! An ALLOCATABLE component of derived type: its leaf, the handle.
+            q = index(nm, '%')
+            if (q == 0) return
+            bid = lookup(nm(1:q - 1))
+            if (bid == 0) return
+            if (syms(bid)%dt <= 0) return
+            do z = 1, dtypes(syms(bid)%dt)%nleaf
+                if (dtypes(syms(bid)%dt)%leaves(z)%path /= nm(q + 1:)) cycle
+                if (.not. dtypes(syms(bid)%dt)%leaves(z)%owned .or. dtypes(syms(bid)%dt)%leaves(z)%is_any) return
+                tdt = dtypes(syms(bid)%dt)%leaves(z)%ptr_dt
+                cls = dtypes(syms(bid)%dt)%leaves(z)%is_class
+            end do
+            if (tdt == 0) return
+            tname = handle_owner(nm)
+        end if
         if (assign_user) then
             ! The user's assignment: the old object is finalized first.
             assign_user = .false.
-            if (needs_final(syms(id)%dt, syms(id)%is_class)) then
+            if (needs_final(tdt, cls)) then
                 call locate(t)
-                call finalize_handle(h, syms(id)%dt, syms(id)%is_class)
+                call finalize_handle(h, tdt, cls)
             end if
         end if
         hd = dt_handle(v, ddt)
         if (hd /= 0) then
             ! A copy of the object, whatever its dynamic type.
-            if (.not. extends_type(ddt, syms(id)%dt)) &
-                call error(dt_name(ddt)//' does not extend '//dt_name(syms(id)%dt))
-            if (.not. syms(id)%is_class .and. ddt /= syms(id)%dt) &
-                call error('cannot assign a value of '//dt_name(ddt)//' to "'//syms(id)%name//'" of '// &
-                           dt_name(syms(id)%dt))
+            if (.not. extends_type(ddt, tdt)) &
+                call error(dt_name(ddt)//' does not extend '//dt_name(tdt))
+            if (.not. cls .and. ddt /= tdt) &
+                call error('cannot assign a value of '//dt_name(ddt)//' to "'//tname//'" of '// &
+                           dt_name(tdt))
             call locate(t)
             call copy_owned(h, hd, ddt)
             done = .true.
             return
         end if
         if (.not. is_struct(v, vdt)) call error('cannot assign a value that is not of derived type to "'// &
-                                                syms(id)%name//'"')
-        if (.not. extends_type(vdt, syms(id)%dt)) call error(dt_name(vdt)//' does not extend '//dt_name(syms(id)%dt))
-        if (.not. syms(id)%is_class .and. vdt /= syms(id)%dt) &
-            call error('cannot assign a value of '//dt_name(vdt)//' to "'//syms(id)%name//'" of '//dt_name(syms(id)%dt))
+                                                tname//'"')
+        if (.not. extends_type(vdt, tdt)) call error(dt_name(vdt)//' does not extend '//dt_name(tdt))
+        if (.not. cls .and. vdt /= tdt) &
+            call error('cannot assign a value of '//dt_name(vdt)//' to "'//tname//'" of '//dt_name(tdt))
         call locate(t)
         old = gen_expr(h)
         pc = emit(OP_HFREE, 0, dtypes(vdt)%root, old%slot, 0, 0, at_line, at_col)

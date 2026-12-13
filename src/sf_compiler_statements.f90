@@ -164,7 +164,8 @@ contains
         if (enum_ty /= 0) ty = enum_ty
         is_param = iand(int(nodes(s)%ival), DECL_PARAMETER) /= 0
         is_alloc = iand(int(nodes(s)%ival), DECL_ALLOCATABLE) /= 0
-        call char_length(s, is_param, is_alloc)
+        ! (A deferred length is for ALLOCATABLE entities and pointers.)
+        call char_length(s, is_param, is_alloc .or. iand(int(nodes(s)%ival), DECL_POINTER) /= 0)
         do i = 1, nkids(s)
             e = kid(s, i)
             call locate(e)
@@ -297,7 +298,8 @@ contains
         if (nodes(s)%op /= BASE_CHARACTER) return
         call locate(s)
         if (len_is_colon) then
-            if (.not. is_alloc) call error('a CHARACTER entity of deferred length (len=:) must be ALLOCATABLE')
+            if (.not. is_alloc) call error('a CHARACTER entity of deferred length (len=:) must be ALLOCATABLE '// &
+                                           'or a POINTER')
             decl_clen = -1
         else if (len_is_star) then
             ! Checked per entity: only PARAMETERs and dummy arguments may have it.

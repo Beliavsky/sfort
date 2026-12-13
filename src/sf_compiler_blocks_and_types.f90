@@ -1480,7 +1480,9 @@ contains
                     ty = base_type(nodes(d)%op, nodes(d)%a)
                 end if
                 if (ty == TY_STR .and. iand(attrs, DECL_LEN_COLON) /= 0) then
-                    if (.not. is_alloc) call error('a CHARACTER component of deferred length (len=:) must be ALLOCATABLE')
+                    if (is_ptr) call error('POINTER components of deferred-length CHARACTER are not supported yet')
+                    if (.not. is_alloc) call error('a CHARACTER component of deferred length (len=:) must be '// &
+                                                   'ALLOCATABLE or a POINTER')
                     deferred = .true.
                 else if (ty == TY_STR) then
                     if (iand(attrs, DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &

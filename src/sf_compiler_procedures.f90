@@ -153,10 +153,13 @@ contains
                         j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
                         syms(j)%ppc_iface = dtypes(procs(pid)%odt(i))%leaves(k)%pproc
                     end if
-                    ! (A CLASS(*) component: its value.)
-                    if (dtypes(procs(pid)%odt(i))%leaves(k)%is_any) then
+                    ! (A CLASS(*) component: its value; a CLASS one: the
+                    ! handle of a polymorphic object.)
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%is_any .or. &
+                        dtypes(procs(pid)%odt(i))%leaves(k)%is_class) then
                         j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
-                        syms(j)%is_any = .true.
+                        syms(j)%is_any = dtypes(procs(pid)%odt(i))%leaves(k)%is_any
+                        syms(j)%is_class = dtypes(procs(pid)%odt(i))%leaves(k)%is_class
                     end if
                     if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%ragged) cycle
                     j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
