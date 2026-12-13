@@ -1932,6 +1932,10 @@ contains
                 end if
             end if
         end if
+        if (is_any_node(t)) then
+            call any_ptr_assign()
+            return
+        end if
         if (ptr_struct_op(t, v, 1)) return
         hd = dt_handle(t, hdt)
         if (hd /= 0) then
@@ -2118,6 +2122,52 @@ contains
                               'with strides, which is not contiguous')
             end do
         end subroutine check_contiguous_target
+
+        !> A CLASS(*) pointer t (a variable or component) => v: v's value, the
+        !> dynamic type and the object, when v is a CLASS(*) entity that lives
+        !> in a heap (ALLOCATABLE, a pointer, or a component of one), so that
+        !> both designate the same object; null() gives 0.
+        subroutine any_ptr_assign()
+            integer :: tid, q, bid, z, sdt
+            logical :: is_ptr
+            character(:), allocatable :: nm
+            tid = lookup(nodes(t)%name)
+            nm = syms(tid)%name
+            q = index(nm, '%')
+            if (q == 0) then
+                is_ptr = syms(tid)%is_pointer
+            else
+                ! A component: the leaf of the object's type.
+                is_ptr = .false.
+                bid = lookup(nm(1:q - 1))
+                sdt = 0
+                if (bid > 0) sdt = syms(bid)%dt
+                if (sdt > 0) then
+                    do z = 1, dtypes(sdt)%nleaf
+                        if (dtypes(sdt)%leaves(z)%path == nm(q + 1:)) is_ptr = .not. dtypes(sdt)%leaves(z)%owned
+                    end do
+                end if
+            end if
+            if (.not. is_ptr) call error('the left side of => must be a pointer')
+            if (syms(tid)%intent_in) call error('cannot change the association of INTENT(IN) pointer "'// &
+                                                handle_owner(nm)//'"')
+            call locate(v)
+            if (nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null' .and. nkids(v) == 0) then
+                z = new_node(N_INT, nodes(v)%line, nodes(v)%col)
+                nodes(z)%name = '0'
+            else
+                if (.not. is_any_node(v)) &
+                    call error('pointers of CLASS(*) to targets that are not CLASS(*) are not supported yet')
+                bid = lookup(nodes(v)%name)
+                if (index(syms(bid)%name, '%') == 0 .and. .not. syms(bid)%is_alloc .and. &
+                    .not. syms(bid)%is_pointer) &
+                    call error('a pointer to the CLASS(*) dummy "'//syms(bid)%name//'" is not supported yet')
+                z = v
+            end if
+            raw_any = .true.
+            call emit_assignment(t, z)
+            raw_any = .false.
+        end subroutine any_ptr_assign
     end subroutine gen_ptr_assign
 
     module logical function is_dummy_symbol(id)
@@ -2140,7 +2190,8 @@ contains
             if (nodes(kid(s, i))%kind == N_NAME .or. nodes(kid(s, i))%kind == N_CALL) then
                 id = lookup(nodes(kid(s, i))%name)
                 if (id > 0) then
-                    if (syms(id)%pslot > 0 .or. syms(id)%ppc_iface > 0) then
+                    if (syms(id)%pslot > 0 .or. syms(id)%ppc_iface > 0 .or. is_any_node(kid(s, i))) then
+                        ! (A procedure pointer, or a CLASS(*) one: => null().)
                         z = new_node(N_CALL, nodes(kid(s, i))%line, nodes(kid(s, i))%col)
                         nodes(z)%name = 'null'
                         call gen_ptr_assign(kid(s, i), z)

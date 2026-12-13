@@ -1151,7 +1151,7 @@ contains
         if (hv == 0) then
             if (alias_assign(id, dt, v)) return
             if (is_struct(v, vdt)) then
-                if (dtypes(vdt)%heap == 0) call error('pointing to a '//dt_name(vdt)//' variable is not supported '// &
+                if (aliasable(vdt)) call error('pointing to a '//dt_name(vdt)//' variable is not supported '// &
                                                       'yet; only to elements of a rank-1 array of the type')
                 call error('pointing to a '//dt_name(vdt)//' variable is not supported yet; '// &
                            'only to objects allocated through pointers')
@@ -1173,7 +1173,7 @@ contains
             if (syms(hid)%alias_of /= syms(id)%alias_of) &
                 call error('pointer "'//pointer_name(id)//'" points to elements of "'//syms(syms(id)%alias_of)%name// &
                            '", so it can only be associated with them')
-        else if (dtypes(dt)%heap == 0) then
+        else if (aliasable(dt)) then
             hid = 0
             if (nodes(hv)%kind == N_NAME) hid = lookup(nodes(hv)%name)
             if (hid > 0) syms(id)%alias_of = syms(hid)%alias_of
@@ -1189,15 +1189,15 @@ contains
             end if
         end function pointer_name
 
-        !> p => x(i) for a type without a heap (with ALLOCATABLE components):
-        !> the handle is the subscript, and p points into x from now on.
-        !> False when v is not an element of a rank-1 array of the type.
+        !> p => x(i) for an aliasable type (with ALLOCATABLE components): the
+        !> handle is the subscript, and p points into x from now on. False
+        !> when v is not an element of a rank-1 array of the type.
         logical function alias_assign(k, pdt, x) result(done)
             integer, value :: k, pdt, x
             integer :: aid, sub, one, cond, jf, pc2
             type(val_t) :: c
             done = .false.
-            if (dtypes(pdt)%heap /= 0) return
+            if (.not. aliasable(pdt)) return
             if (nodes(x)%kind /= N_CALL) return
             aid = lookup(nodes(x)%name)
             if (aid == 0) return
@@ -1247,8 +1247,12 @@ contains
         el = heap_element(dt, name_node_of(one))
         call resolve(el, sr, found)
         do m = 1, dtypes(dt)%nleaf
-            if (has_default(dtypes(dt)%leaves(m))) &
-                call emit_assignment(leaf_node(sr, m), constant_node(dtypes(dt)%leaves(m)))
+            if (.not. has_default(dtypes(dt)%leaves(m))) cycle
+            ! (A CLASS(*) component: unallocated or null, its value 0, not
+            ! an object holding 0.)
+            raw_any = dtypes(dt)%leaves(m)%is_any
+            call emit_assignment(leaf_node(sr, m), constant_node(dtypes(dt)%leaves(m)))
+            raw_any = .false.
         end do
     end subroutine heap_new
 

@@ -439,8 +439,8 @@ contains
             end do
         end subroutine walk_all
 
-        !> p => x(i), for a pointer p to a type without a heap (with ALLOCATABLE
-        !> components) and x a rank-1 array of the type: p points into x, known
+        !> p => x(i), for a pointer p to a type that is aliasable (with
+        !> ALLOCATABLE components) and x a rank-1 array of the type: p points into x, known
         !> before the statements around it are canonicalized (which
         !> dereference p). gen_dt_ptr_assign checks the assignment itself.
         subroutine early_alias(n)
@@ -454,7 +454,7 @@ contains
             if (hid == 0) return
             dt = syms(hid)%ptr_dt
             if (dt == 0) return
-            if (dtypes(dt)%heap /= 0 .or. syms(hid)%alias_of /= 0) return
+            if (.not. aliasable(dt) .or. syms(hid)%alias_of /= 0) return
             aid = lookup(nodes(v)%name)
             if (aid == 0) return
             if (syms(aid)%dt /= dt .or. syms(aid)%rank /= 1 .or. syms(aid)%ty /= TY_DT) return

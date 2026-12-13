@@ -3161,12 +3161,16 @@ contains
     module recursive integer function heap_copy(k, dt, back) result(h)
         integer, value :: k, dt
         logical, intent(in) :: back
-        integer :: hid
+        integer :: hid, wmark
         if (dtypes(dt)%heap == 0) call error(dt_name(dt)//' cannot be passed to a CLASS dummy yet, since it has '// &
                                              'ALLOCATABLE or POINTER components')
         hid = hidden_handle()
         call new_object(hid, dt)
+        ! (The object's ALLOCATABLE components, through windows on its boxes,
+        ! are written back now, before the call, not at the statement's end.)
+        wmark = nbound
         call emit_assignment(heap_element(dt, name_node_of(hid)), k)
+        call unbind_windows(wmark)
         if (ncopyback == size(copybacks)) call error('too many structures are passed to CLASS dummies at once')
         ncopyback = ncopyback + 1
         copybacks(ncopyback) = copyback_t()
@@ -3216,6 +3220,16 @@ contains
     contains
         recursive subroutine finish_one(i)
             integer, value :: i
+            integer :: wmark
+            ! (Windows on the boxes of the copy are written back before it is
+            ! freed.)
+            wmark = nbound
+            call finish_copy(i)
+            call unbind_windows(wmark)
+        end subroutine finish_one
+
+        recursive subroutine finish_copy(i)
+            integer, value :: i
             if (copybacks(i)%arr) then
                 call finish_array_copy(copybacks(i))
                 return
@@ -3239,7 +3253,7 @@ contains
             if (copybacks(i)%back) call emit_assignment(copybacks(i)%actual, &
                                                         heap_element(copybacks(i)%dt, name_node_of(copybacks(i)%hsym)))
             pc = emit(OP_HFREE, 0, dtypes(copybacks(i)%dt)%root, syms(copybacks(i)%hsym)%slot, 0, 0, at_line, at_col)
-        end subroutine finish_one
+        end subroutine finish_copy
     end subroutine finish_copies
 
     !> The presence slot of actual k when it is a scalar OPTIONAL dummy of the

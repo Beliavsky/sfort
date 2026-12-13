@@ -150,6 +150,11 @@ contains
                         j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
                         syms(j)%ppc_iface = dtypes(procs(pid)%odt(i))%leaves(k)%pproc
                     end if
+                    ! (A CLASS(*) component: its value.)
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%is_any) then
+                        j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
+                        syms(j)%is_any = .true.
+                    end if
                     if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%ragged) cycle
                     j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
                     syms(j)%ragged = .true.

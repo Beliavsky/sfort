@@ -1674,15 +1674,19 @@ contains
     end subroutine compile_typedef
 
     !> The heap for objects of type dt that are allocated through pointers: a
-    !> hidden array of the type, which grows (unless its components cannot be
-    !> in an array of structures: then pointers to the type are not supported).
+    !> hidden array of the type, which grows. An ALLOCATABLE component is a
+    !> column of box numbers, as in an array of structures; a type with
+    !> POINTER array components or ALLOCATABLE components of derived type with
+    !> such components of their own has no heap (pointers to it are not
+    !> supported).
     module subroutine make_heap(dt)
         integer, value :: dt
         integer :: m, sh, rg, root, arr, id, lid, pid, plid, k
         logical :: saved_static
         character(:), allocatable :: pname
         do m = 1, dtypes(dt)%nleaf
-            if (dtypes(dt)%leaves(m)%alloc .or. dtypes(dt)%leaves(m)%pointer) return
+            if (dtypes(dt)%leaves(m)%pointer .or. dtypes(dt)%leaves(m)%ragged) return
+            if (dtypes(dt)%leaves(m)%alloc .and. dtypes(dt)%leaves(m)%ptr_dt /= 0) return
         end do
         sh = new_node(N_SHAPE, at_line, at_col)
         rg = new_node(N_RANGE, at_line, at_col)
@@ -1733,6 +1737,7 @@ contains
                 prog%arrays(syms(lid)%arr)%lo(1:k) = dtypes(dt)%leaves(m)%lo(1:k)
                 prog%arrays(syms(lid)%arr)%ext(1:k) = dtypes(dt)%leaves(m)%ext(1:k)
             end if
+            prog%arrays(syms(lid)%arr)%boxes = dtypes(dt)%leaves(m)%alloc
             call add_col(syms(lid)%arr)
         end do
     contains
@@ -1748,6 +1753,19 @@ contains
             dtypes(root)%cols(dtypes(root)%ncols) = a
         end subroutine add_col
     end subroutine make_heap
+
+    !> Whether a pointer to type dt may point to the elements of one rank-1
+    !> array of the type (its handle the subscript): a type without a heap,
+    !> or with ALLOCATABLE components (whose heap came later, so such
+    !> pointers keep working as they did).
+    module logical function aliasable(dt) result(yes)
+        integer, value :: dt
+        integer :: m
+        yes = dtypes(dt)%heap == 0
+        do m = 1, dtypes(dt)%nleaf
+            if (dtypes(dt)%leaves(m)%alloc) yes = .true.
+        end do
+    end function aliasable
 
     !> Types with one component v of each intrinsic type, whose objects hold
     !> intrinsic values in CLASS(*).

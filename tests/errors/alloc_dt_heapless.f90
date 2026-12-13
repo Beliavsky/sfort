@@ -1,6 +1,6 @@
 module m
   type t
-    real, allocatable :: v(:)
+    real, pointer :: v(:) => null()
   end type
 contains
   subroutine s(a)

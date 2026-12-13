@@ -2909,7 +2909,8 @@ contains
     end subroutine pointer_op
 
     !> `OP_HALLOC`: slot d gets a new object of the hierarchy of root type a, a
-    !> freed one or the next (count slot b); OP_HFREE: object ib(b) is freed.
+    !> freed one or the next (count slot b); OP_HFREE: object ib(b) is freed,
+    !> with its ALLOCATABLE components.
     subroutine heap_alloc(op, d, a, b)
         !GCC$ ATTRIBUTES NOINLINE :: heap_alloc
         integer, intent(in) :: op, d, a, b
@@ -2917,6 +2918,7 @@ contains
         integer(i8) :: x
         if (op == OP_HFREE) then
             if (geti(b) <= 0) return
+            call release_row_boxes(a, geti(b))
             call push_free(a, geti(b))
             return
         end if
@@ -2924,6 +2926,22 @@ contains
         call seti(d, x)
         if (allocated(htmp)) continue
     end subroutine heap_alloc
+
+    !> The boxes of object h of the hierarchy of root type a released: its
+    !> ALLOCATABLE components become unallocated.
+    subroutine release_row_boxes(a, h)
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: h
+        integer :: c, col
+        do c = 1, size(prog%hier(a)%v)
+            col = prog%hier(a)%v(c)
+            if (.not. prog%arrays(col)%boxes) cycle
+            if (.not. arrs(col)%alloc) cycle
+            if (arrs(col)%n < h) cycle
+            if (arrs(col)%iv(h) /= 0) call box_release(int(arrs(col)%iv(h)))
+            arrs(col)%iv(h) = 0
+        end do
+    end subroutine release_row_boxes
 
     subroutine push_free(a, h)
         integer, intent(in) :: a
@@ -3015,6 +3033,13 @@ contains
             end do
             d0 = (dst - 1)*per
             s0 = (src - 1)*per
+            if (prog%arrays(col)%boxes) then
+                ! An ALLOCATABLE component: a copy of the source's box.
+                if (arrs(col)%iv(d0 + 1) /= 0) call box_release(int(arrs(col)%iv(d0 + 1)))
+                arrs(col)%iv(d0 + 1) = 0
+                if (arrs(col)%iv(s0 + 1) /= 0) arrs(col)%iv(d0 + 1) = box_clone(int(arrs(col)%iv(s0 + 1)))
+                cycle
+            end if
             select case (arrs(col)%bank)
             case (BANK_INT); arrs(col)%iv(d0 + 1:d0 + per) = arrs(col)%iv(s0 + 1:s0 + per)
             case (BANK_REAL); arrs(col)%rv(d0 + 1:d0 + per) = arrs(col)%rv(s0 + 1:s0 + per)

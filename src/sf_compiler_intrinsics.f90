@@ -1295,6 +1295,12 @@ contains
                     end if
                 end if
             end if
+            if (nodes(a)%kind == N_CALL .and. nodes(a)%ival == -1) then
+                ! (An ALLOCATABLE scalar, whose use became its element.)
+                i = a
+                a = new_node(N_NAME, nodes(i)%line, nodes(i)%col)
+                nodes(a)%name = nodes(i)%name
+            end if
             if (nodes(a)%kind /= N_NAME) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')
             id = lookup(nodes(a)%name)
             if (id == 0) call error_at(a, 'the argument of PRESENT must be an OPTIONAL dummy argument')

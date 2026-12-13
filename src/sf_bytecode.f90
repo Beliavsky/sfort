@@ -279,6 +279,10 @@ module sf_bytecode
         logical :: is_pointer = .false.
         !> An ALLOCATABLE scalar, kept as an array of one element.
         logical :: is_scalar = .false.
+        !> A column of a heap of objects holding box numbers (an ALLOCATABLE
+        !> component of each object): freeing an object releases its box, and
+        !> copying an object copies the box.
+        logical :: boxes = .false.
         !> An assumed-rank dummy, x(..): bound with the rank of the actual.
         logical :: assumed_rank = .false.
         !> A CLASS(*) array dummy: bound, it takes the bank, kind and length of

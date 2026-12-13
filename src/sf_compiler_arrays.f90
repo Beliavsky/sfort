@@ -1265,6 +1265,16 @@ contains
             end if
             sid = dt_handle(k, dm)
             if (sid /= 0) then
+                if (nodes(sid)%kind == N_NAME) then
+                    ! (A pointer that points into an array of the type.)
+                    id = lookup(nodes(sid)%name)
+                    if (id > 0) then
+                        if (syms(id)%alias_of > 0) &
+                            call error('pointer "'//handle_owner(syms(id)%name)//'" points to elements of "'// &
+                                       syms(syms(id)%alias_of)%name//'", so it cannot be allocated or '// &
+                                       'deallocated (not supported yet)')
+                    end if
+                end if
                 if (nodes(s)%kind == N_ALLOCATE) then
                     adt = dm
                     if (nodes(s)%name /= '') then
@@ -1299,7 +1309,11 @@ contains
                             ! A polymorphic source: a copy of its object.
                             if (.not. extends_type(hdt2, dm)) call error(dt_name(hdt2)//' does not extend '//dt_name(dm))
                             jskip = alloc_check(k, sid)
-                            call copy_owned(sid, hsrc, hdt2)
+                            ! (Nothing to free: an ALLOCATABLE is unallocated
+                            ! here, and a pointer's old target is not its own.)
+                            id = hidden_handle()
+                            call clone_object(id, hsrc, hdt2)
+                            call emit_assignment(sid, name_node_of(id))
                             if (stat /= 0) then
                                 lo = constant_int(0_i8, TY_I4)
                                 pc = emit(OP_MOVI, stat, lo%slot, 0, 0, 0, at_line, at_col)

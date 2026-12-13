@@ -679,12 +679,22 @@ is the allocation status of that object's component: a new object's is
 unallocated, a copied row copies them, and the flags keep the capacity of
 the leaf, so allocating an object stays O(1).
 
-A type with ALLOCATABLE components has no heap. A scalar pointer to it can
-point to elements of one rank-1 array of the type: `p => a(i)` makes the
-handle the subscript i and `a` the pointer's array (`alias_of`, found
+An ALLOCATABLE component of a type in a heap is a column of box numbers,
+as in an array of structures (`boxes` in the array's metadata): OP_HFREE
+releases the object's boxes and OP_HROW_COPY clones them, so objects are
+copied deeply and freed with their components. A structure copied into an
+object for a CLASS dummy is written through windows on the object's boxes,
+which are written back right after the copy (and after the copy back),
+not at the end of the statement. A type with POINTER array components, or
+with ALLOCATABLE array components of a derived type that has ALLOCATABLE
+components of its own, has no heap.
+
+A scalar pointer to a type with ALLOCATABLE components (`aliasable`) can
+also point to elements of one rank-1 array of the type: `p => a(i)` makes
+the handle the subscript i and `a` the pointer's array (`alias_of`, found
 before the statements are canonicalized), and `p` is dereferenced to
 `a(p$h)`, so its components, including the boxes of ALLOCATABLE ones,
-are those of the element.
+are those of the element. Such a pointer cannot also be ALLOCATEd.
 
 ## Type extension and polymorphism
 
@@ -734,7 +744,10 @@ scalar pointer to the wrapper's component, so `v = v + 1` changes the
 value held. Copies (`OP_ANY_CLONE`) and frees (`OP_ANY_FREE`) find the
 hierarchy from the type at run time. An INTENT(OUT) CLASS(*) dummy is still
 given its actual's value (and whether it is defined), since its handle
-brings the dynamic type that SELECT TYPE tests.
+brings the dynamic type that SELECT TYPE tests. A CLASS(*) pointer is such a value too: `q => x`, for x a
+CLASS(*) object in a heap (ALLOCATABLE, or a pointer), copies x's value, so
+both designate the same row; a target that is not CLASS(*), or a CLASS(*)
+dummy (which may hold a copy of its actual), is not supported.
 
 A CLASS(*) array dummy is not an array of handles: it is bound to its
 actual argument (an array of intrinsic type) like any array dummy, and its

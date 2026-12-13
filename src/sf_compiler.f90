@@ -1710,6 +1710,10 @@ module sf_compiler
             character(*), intent(in) :: what
         end subroutine check_opaque
 
+        module logical function aliasable(dt) result(yes)
+            integer, value :: dt
+        end function aliasable
+
         module subroutine make_heap(dt)
             integer, value :: dt
         end subroutine make_heap
