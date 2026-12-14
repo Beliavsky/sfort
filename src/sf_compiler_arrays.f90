@@ -1154,8 +1154,9 @@ contains
     module recursive subroutine gen_allocate(s)
         integer, value :: s
         integer :: i, k, stat, id, dm, spec, pc, sid, source, adt, sdt2, hsrc, hdt2, jskip, mold, spec_ty, errmsg
-        integer :: stat_ty, lo_node
+        integer :: stat_ty, lo_node, oid, iv, top, jexit
         logical :: fpoly
+        character(:), allocatable :: onm
         type(val_t) :: lo, hi, clen
         stat = 0
         source = 0
@@ -1270,6 +1271,40 @@ contains
                     nodes(spec)%name = '0'
                     call raw_store(k, spec)
                 end if
+                cycle
+            end if
+            oid = owned_handles(k)
+            if (oid > 0) then
+                ! An ALLOCATABLE array component of the type's own type: its
+                ! handles, and an object (with default values) for each.
+                dm = syms(oid)%ptr_dt
+                onm = syms(oid)%name
+                call check_not_intent_in(oid)
+                if (nodes(s)%kind == N_ALLOCATE) then
+                    if (source /= 0 .or. mold /= 0 .or. nodes(s)%name /= '') &
+                        call error('ALLOCATE of an array component of its own type with SOURCE=, MOLD= or a '// &
+                                   'type-spec is not supported yet')
+                    ! (The handles as an INTEGER(8) array.)
+                    syms(oid)%ptr_dt = 0
+                    call alloc_handles(N_ALLOCATE, onm, k)
+                    syms(oid)%ptr_dt = dm
+                    call loop_begin(onm, iv, top, jexit)
+                    call heap_new(element_of(onm, iv), dm)
+                    call loop_end(iv, top, jexit)
+                else
+                    ! Each object freed, then the handles (an array of the type
+                    ! is finalized only by FINAL subroutines it may not have).
+                    if (needs_final(dm, .false.)) call tree_final_check(dm)
+                    call loop_begin(onm, iv, top, jexit)
+                    lo = gen_expr(element_of(onm, iv))
+                    call locate(k)
+                    pc = emit(OP_HFREE, 0, dtypes(dm)%root, lo%slot, 0, 0, at_line, at_col)
+                    call loop_end(iv, top, jexit)
+                    syms(oid)%ptr_dt = 0
+                    call alloc_handles(N_DEALLOCATE, onm, 0)
+                    syms(oid)%ptr_dt = dm
+                end if
+                call stat_zero()
                 cycle
             end if
             sid = dt_handle(k, dm)
@@ -1542,6 +1577,19 @@ contains
             end if
         end if
     contains
+        !> The symbol of the array of handles k designates (an ALLOCATABLE
+        !> array component of its type's own type), or 0.
+        integer function owned_handles(k) result(id)
+            integer, value :: k
+            id = 0
+            if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) return
+            id = lookup(nodes(k)%name)
+            if (id == 0) return
+            ! (Not while its handles are allocated as an INTEGER(8) array, with
+            ! ptr_dt 0.)
+            if (.not. (syms(id)%own_handles .and. syms(id)%ptr_dt > 0 .and. syms(id)%rank > 0 .and. &
+                       syms(id)%is_alloc)) id = 0
+        end function owned_handles
         !> ALLOCATE (x, SOURCE=src) or MOLD= of an ALLOCATABLE array of
         !> derived type x without bounds (F2008): x with src's bounds,
         !> x(lbound(src, 1):ubound(src, 1), ...), when src is a variable (so

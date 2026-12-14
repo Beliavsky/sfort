@@ -1341,7 +1341,7 @@ contains
     !> static arrays.
     module recursive subroutine compile_typedef(n)
         integer, value :: n
-        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty, parr
+        integer :: dt, i, j, k, d, e, attrs, cdt, ty, shape, ndef, clen, sid, slot, enum_ty, parr, sh
         integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), len8
         logical :: is_alloc, deferred, is_ptr, owned
         integer :: pdt, home
@@ -1506,6 +1506,31 @@ contains
                             call error(dt_name(pdt)//' cannot be an ALLOCATABLE component yet, since it has '// &
                                        'ALLOCATABLE or POINTER components')
                     end if
+                end do
+                cycle
+            end if
+            if (nodes(d)%op == BASE_DERIVED .and. enum_ty == 0 .and. is_alloc .and. &
+                nodes(d)%name == nodes(n)%name) then
+                ! An ALLOCATABLE array of this type (a tree's children): an
+                ! ALLOCATABLE array of handles of objects of its heap, owned.
+                if (iand(attrs, DECL_CLASS) /= 0) &
+                    call error('a CLASS array component of its own type is not supported yet')
+                do j = 1, nkids(d)
+                    e = kid(d, j)
+                    call locate(e)
+                    sh = nodes(e)%b
+                    if (sh == 0) sh = nodes(d)%b
+                    do k = 1, nkids(sh)
+                        if (nodes(kid(sh, k))%kind /= N_RANGE) call error('ALLOCATABLE array "'//nodes(e)%name// &
+                                                                         '" must have a deferred shape, such as (:)')
+                    end do
+                    lo = 1
+                    ext = 0
+                    call add_component(dt, nodes(e)%name, TY_I8, 0, nkids(sh), lo, ext, -1, 0, .true., .false., &
+                                       .false., .false.)
+                    dtypes(dt)%comps(dtypes(dt)%ncomp)%ptr_dt = dt
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%ptr_dt = dt
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%owned_arr = .true.
                 end do
                 cycle
             end if
@@ -1791,7 +1816,8 @@ contains
         character(:), allocatable :: pname
         do m = 1, dtypes(dt)%nleaf
             if (dtypes(dt)%leaves(m)%pointer .or. dtypes(dt)%leaves(m)%ragged) return
-            if (dtypes(dt)%leaves(m)%alloc .and. dtypes(dt)%leaves(m)%ptr_dt /= 0) return
+            if (dtypes(dt)%leaves(m)%alloc .and. dtypes(dt)%leaves(m)%ptr_dt /= 0 .and. &
+                .not. dtypes(dt)%leaves(m)%owned_arr) return
         end do
         sh = new_node(N_SHAPE, at_line, at_col)
         rg = new_node(N_RANGE, at_line, at_col)
@@ -1843,6 +1869,8 @@ contains
                 prog%arrays(syms(lid)%arr)%ext(1:k) = dtypes(dt)%leaves(m)%ext(1:k)
             end if
             prog%arrays(syms(lid)%arr)%boxes = dtypes(dt)%leaves(m)%alloc
+            if (dtypes(dt)%leaves(m)%owned_arr) &
+                prog%arrays(syms(lid)%arr)%own_root = dtypes(dtypes(dt)%leaves(m)%ptr_dt)%root
             call add_col(syms(lid)%arr)
         end do
     contains

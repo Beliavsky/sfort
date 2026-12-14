@@ -145,6 +145,12 @@ module sf_compiler
         !> (Each box the CLASS(*) values of a CLASS(*) component of the
         !> elements of an array component.)
         logical :: box_any = .false.
+        !> (Each box the handles of an ALLOCATABLE array component of the
+        !> type's own type, ptr_dt of its windows.)
+        integer :: box_ptr_dt = 0
+        !> An ALLOCATABLE array component of a type's own type: handles of
+        !> objects it owns (ptr_dt), not pointers.
+        logical :: own_handles = .false.
         !> A parameterized derived type (as written, not an instance): its
         !> TYPE definition, and the scope it is defined in.
         integer :: pdt_node = 0, pdt_scope = 0
@@ -403,6 +409,9 @@ module sf_compiler
         !> owned for an ALLOCATABLE component, which assignment copies deeply.
         integer :: ptr_dt = 0
         logical :: is_class = .false., owned = .false., is_any = .false.
+        !> An ALLOCATABLE array component of the type's own type: an
+        !> ALLOCATABLE array of handles (ptr_dt) of objects it owns.
+        logical :: owned_arr = .false.
         !> A procedure pointer component: its entry in the table of their
         !> interfaces, and whether the object is not passed (NOPASS).
         integer :: pproc = 0
@@ -1881,6 +1890,14 @@ module sf_compiler
         module subroutine finalize_any(slot)
             integer, value :: slot
         end subroutine finalize_any
+
+        module subroutine check_tree_whole(n)
+            integer, value :: n
+        end subroutine check_tree_whole
+
+        module subroutine tree_final_check(dt)
+            integer, value :: dt
+        end subroutine tree_final_check
 
         module subroutine gen_any_finalizer()
         end subroutine gen_any_finalizer

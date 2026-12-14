@@ -771,6 +771,18 @@ own columns, so the copy is right for any dynamic type. An ALLOCATABLE
 scalar component of derived type is a handle like a pointer component, but
 owned: assignment copies its object and frees the old one.
 
+An ALLOCATABLE array component of the type's own type (a tree's children,
+`type(node), allocatable :: kids(:)`) is an ALLOCATABLE array of such owned
+handles (`owned_arr` in the leaf), each of an object in the type's heap; in
+the heap itself it is a column of boxes, whose arrays (`own_root`) hold
+handles. ALLOCATE gives each element a new object, and an element is the
+object of its handle, so `t%kids(1)%kids(2)%v` goes through one window per
+level (a window's element index may itself read another window, which is
+bound first). Since a tree's depth is known only at run time, copying and
+freeing objects follow the handles in the VM: copying a row (`row_copy`) or
+a box of handles (`box_copy`) copies every object reached, and freeing one
+(`release_row_boxes`) frees them.
+
 GENERIC bindings are lists of specific bindings per generic name (or
 `operator(+)`, `assignment(=)`), inherited and extended like other
 bindings. A call `x%norm(2)` is given the specific binding whose procedure

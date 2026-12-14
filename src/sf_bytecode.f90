@@ -298,6 +298,10 @@ module sf_bytecode
         !> component of each object): freeing an object releases its box, and
         !> copying an object copies the box.
         logical :: boxes = .false.
+        !> A column of boxes of handles (an ALLOCATABLE array component of the
+        !> type's own type): the root type of the objects, which copying an
+        !> object copies and freeing it frees; or 0.
+        integer :: own_root = 0
         !> An assumed-rank dummy, x(..): bound with the rank of the actual.
         logical :: assumed_rank = .false.
         !> A CLASS(*) array dummy: bound, it takes the bank, kind and length of

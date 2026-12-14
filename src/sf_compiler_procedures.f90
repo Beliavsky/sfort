@@ -177,12 +177,17 @@ contains
                     syms(j)%box_own = dtypes(procs(pid)%odt(i))%leaves(k)%deferred .and. &
                                       dtypes(procs(pid)%odt(i))%leaves(k)%ty == TY_STR
                     syms(j)%box_any = dtypes(procs(pid)%odt(i))%leaves(k)%is_any
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%owned_arr) then
+                        syms(j)%box_ptr_dt = dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt
+                        if (syms(j)%arr > 0) prog%arrays(syms(j)%arr)%own_root = dtypes(dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt)%root
+                    end if
                 end do
             else
                 ! An array of structures: its ALLOCATABLE array leaves are box numbers.
                 do k = 1, dtypes(procs(pid)%odt(i))%nleaf
                     if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%alloc) cycle
-                    if (dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt /= 0) cycle
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt /= 0 .and. &
+                        .not. dtypes(procs(pid)%odt(i))%leaves(k)%owned_arr) cycle
                     j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
                     syms(j)%ragged = .true.
                     syms(j)%box_rank = dtypes(procs(pid)%odt(i))%leaves(k)%rank
@@ -192,6 +197,10 @@ contains
                     syms(j)%box_own = dtypes(procs(pid)%odt(i))%leaves(k)%deferred .and. &
                                       dtypes(procs(pid)%odt(i))%leaves(k)%ty == TY_STR
                     syms(j)%box_any = dtypes(procs(pid)%odt(i))%leaves(k)%is_any
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%owned_arr) then
+                        syms(j)%box_ptr_dt = dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt
+                        if (syms(j)%arr > 0) prog%arrays(syms(j)%arr)%own_root = dtypes(dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt)%root
+                    end if
                 end do
             end if
         end do
@@ -740,7 +749,7 @@ contains
             syms(id)%is_alloc = .true.
             do m = 1, dtypes(dt)%nleaf
                 lf = dtypes(dt)%leaves(m)
-                if (lf%alloc .and. lf%ptr_dt == 0 .and. .not. lf%ragged) then
+                if (lf%alloc .and. (lf%ptr_dt == 0 .or. lf%owned_arr) .and. .not. lf%ragged) then
                     ! An ALLOCATABLE component: box numbers, one per element.
                     id = add_symbol(procs(pid)%rname//'%'//lf%path, TY_I8, 0, .false.)
                     syms(id)%rank = procs(pid)%rrank
@@ -753,6 +762,10 @@ contains
                     syms(id)%box_scalar = lf%alloc_scalar
                     syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
                     syms(id)%box_any = lf%is_any
+                    if (lf%owned_arr) then
+                        syms(id)%box_ptr_dt = lf%ptr_dt
+                        if (syms(id)%arr > 0) prog%arrays(syms(id)%arr)%own_root = dtypes(lf%ptr_dt)%root
+                    end if
                     pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
                     cycle
                 end if
@@ -793,6 +806,8 @@ contains
                 syms(id)%is_alloc = .true.
                 syms(id)%alloc_scalar = lf%alloc_scalar
                 prog%arrays(st)%is_scalar = lf%alloc_scalar
+                if (lf%owned_arr) syms(id)%ptr_dt = lf%ptr_dt
+                syms(id)%own_handles = lf%owned_arr
                 pc = emit(OP_AFREE, 0, st, 0, 0, 0, at_line, at_col)
             else if (lf%pointer) then
                 id = add_symbol(full, lf%ty, 0, .false.)

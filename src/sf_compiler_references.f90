@@ -716,6 +716,8 @@ contains
         syms(w)%alloc_scalar = syms(sid)%box_scalar
         syms(w)%own_lengths = syms(sid)%box_own
         syms(w)%is_any = syms(sid)%box_any
+        syms(w)%ptr_dt = syms(sid)%box_ptr_dt
+        syms(w)%own_handles = syms(sid)%box_ptr_dt > 0
         ! (A component of an object in a heap, one allocated through a pointer
         ! or a CLASS dummy's object, can be a target: its storage is the
         ! box's, which the window shares.)
@@ -841,12 +843,33 @@ contains
             tmp(1:nbound) = bound_idx(1:nbound)
             call move_alloc(tmp, bound_idx)
         end if
+        ! (Its element may be chosen through other windows, as in
+        ! t%kids(1)%kids(1)%kids for a type's own type: those first.)
+        call bind_used(syms(w)%win_idx)
         sid = lookup(nodes(syms(w)%win_idx)%name)
         h = gen_index(syms(w)%win_idx, sid)
         pc = emit(OP_BOX_BIND, syms(w)%arr, syms(w)%win_h, h, 0, 0, at_line, at_col)
         nbound = nbound + 1
         bound_win(nbound) = w
         bound_idx(nbound) = h
+    contains
+        recursive subroutine bind_used(n)
+            integer, value :: n
+            integer :: j, id
+            if (n <= 0) return
+            if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) then
+                if (index(nodes(n)%name, '$win') == 1) then
+                    id = lookup(nodes(n)%name)
+                    if (id > 0 .and. id /= w) call bind_window(id)
+                end if
+            end if
+            call bind_used(nodes(n)%a)
+            call bind_used(nodes(n)%b)
+            call bind_used(nodes(n)%c)
+            do j = 1, nkids(n)
+                call bind_used(kid(n, j))
+            end do
+        end subroutine bind_used
     end subroutine bind_window
 
     !> Write back the windows bound since mark (the latest first).
@@ -2412,6 +2435,7 @@ contains
             end do
             return
         end if
+        call check_tree_whole(src)
         if (.not. is_struct(src, dt)) call error('cannot assign a value that is not of derived type to a '// &
                                                  dt_name(tr%dt)//' variable')
         if (dt /= tr%dt) call error('cannot assign a '//dt_name(dt)//' value to a '//dt_name(tr%dt)//' variable')
@@ -2858,6 +2882,73 @@ contains
         call emit_assignment(t, name_node_of(hid))
     end subroutine owned_from
 
+    !> An ALLOCATABLE array component of a type's own type (an array of
+    !> handles t) given that of another structure (v): t's objects are freed,
+    !> then t takes v's allocation status, shape and a copy of each object.
+    recursive subroutine assign_handles(t, v, dt)
+        integer, value :: t, v, dt
+        integer :: it, iv, k, top, jexit, j, hid, pc
+        type(val_t) :: c, h
+        character(:), allocatable :: tn
+        it = 0
+        iv = 0
+        if (nodes(t)%kind == N_NAME) it = lookup(nodes(t)%name)
+        if (nodes(v)%kind == N_NAME) iv = lookup(nodes(v)%name)
+        if (it == 0 .or. iv == 0) call error_at(v, 'assignment of a structure with an array component of its '// &
+                                                  'own type is supported only between variables yet')
+        if (it == iv) return
+        call check_not_intent_in(it)
+        tn = syms(it)%name
+        syms(it)%ptr_dt = 0
+        syms(iv)%ptr_dt = 0
+        c = gen_expr(allocated_of(tn))
+        j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        call loop_begin(tn, k, top, jexit)
+        h = gen_expr(element_of(tn, k))
+        pc = emit(OP_HFREE, 0, dtypes(dt)%root, h%slot, 0, 0, at_line, at_col)
+        call loop_end(k, top, jexit)
+        call alloc_handles(N_DEALLOCATE, tn, 0)
+        call patch_target(j, prog%nc + 1)
+        c = gen_expr(allocated_of(syms(iv)%name))
+        j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+        call emit_assignment(t, v)
+        call loop_begin(tn, k, top, jexit)
+        hid = hidden_handle()
+        call clone_object(hid, element_of(tn, k), dt)
+        call emit_assignment(element_of(tn, k), name_node_of(hid))
+        call loop_end(k, top, jexit)
+        call patch_target(j, prog%nc + 1)
+        syms(it)%ptr_dt = dt
+        syms(iv)%ptr_dt = dt
+    contains
+        integer function allocated_of(nm) result(r)
+            character(*), intent(in) :: nm
+            integer :: a
+            r = new_node(N_CALL, at_line, at_col)
+            nodes(r)%name = 'allocated'
+            a = new_node(N_NAME, at_line, at_col)
+            nodes(a)%name = nm
+            call add_kid(r, a)
+        end function allocated_of
+    end subroutine assign_handles
+
+    !> An error if n is an ALLOCATABLE array component of a type's own type
+    !> (or a section of one) used where an array of structures is needed: it
+    !> is an array of handles, usable element by element.
+    module subroutine check_tree_whole(n)
+        integer, value :: n
+        integer :: c, id
+        c = n
+        if (nodes(n)%kind == N_COMPONENT .and. nodes(n)%c /= 0) c = nodes(n)%c
+        if (nodes(c)%kind /= N_NAME .and. nodes(c)%kind /= N_CALL) return
+        id = lookup(nodes(c)%name)
+        if (id == 0) return
+        if (.not. (syms(id)%own_handles .and. syms(id)%ptr_dt > 0 .and. syms(id)%rank > 0)) return
+        if (nodes(c)%kind == N_CALL .and. rank_of(c) == 0) return
+        call error_at(n, 'an array component of '//dt_name(syms(id)%ptr_dt)//' inside '// &
+                      dt_name(syms(id)%ptr_dt)//', as a whole array, is not supported yet; use its elements one by one')
+    end subroutine check_tree_whole
+
     !> Assign one leaf of a structure. An ALLOCATABLE component takes the
     !> allocation status of the source (and a deferred-length one its length).
     module recursive subroutine assign_leaf(t, v, lf)
@@ -2871,6 +2962,10 @@ contains
         if (lf%owned .and. lf%is_any .and. .not. raw_any) then
             ! A CLASS(*) ALLOCATABLE component: a copy of the value.
             call any_store(t, v)
+            return
+        end if
+        if (lf%owned_arr .and. .not. ragged_name(t)) then
+            call assign_handles(t, v, lf%ptr_dt)
             return
         end if
         if (lf%owned) then
@@ -2936,6 +3031,16 @@ contains
             return
         end if
         call emit_assignment(t, v)
+    contains
+        !> Whether t names a ragged leaf (the boxes of an array of structures).
+        logical function ragged_name(t) result(yes)
+            integer, value :: t
+            integer :: k
+            yes = .false.
+            if (nodes(t)%kind /= N_NAME) return
+            k = lookup(nodes(t)%name)
+            if (k > 0) yes = syms(k)%ragged
+        end function ragged_name
     end subroutine assign_leaf
 
     !> t = v for arrays of CLASS(*) values (a CLASS(*) component of an array
@@ -4289,6 +4394,7 @@ contains
             integer :: dtf, dtt, m, fn, tn, fid, tid
             type(leaf_t) :: lf
             call locate(actual(2))
+            call check_tree_whole(actual(2))
             if (.not. is_struct(actual(2), dtt)) &
                 call error('the arguments of MOVE_ALLOC must have the same type, kind and rank')
             dtf = 0

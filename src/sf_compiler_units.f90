@@ -1291,6 +1291,8 @@ contains
         syms(nid)%box_scalar = s0%box_scalar
         syms(nid)%box_own = s0%box_own
         syms(nid)%box_any = s0%box_any
+        syms(nid)%box_ptr_dt = s0%box_ptr_dt
+        syms(nid)%own_handles = s0%own_handles
         syms(nid)%pdt_node = s0%pdt_node
         syms(nid)%pdt_scope = s0%pdt_scope
         syms(nid)%box_ty = s0%box_ty
@@ -3618,6 +3620,7 @@ contains
             if (k == 0) call error_at(n, what//' "'//procs(pid)%name//'" requires the argument "'// &
                                       procs(pid)%oname(j)%s//'"')
             call locate(k)
+            call check_tree_whole(k)
             if (.not. is_struct(k, dt)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &
                                                    '" must be '//dt_name(procs(pid)%odt(j)))
             if (.not. pdt_compatible(procs(pid)%odt(j), dt)) call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &

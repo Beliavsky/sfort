@@ -167,6 +167,13 @@ contains
                 end if
             else if (dtypes(dt)%comps(c)%ptr_dt /= 0) then
                 lf = dtypes(dt)%comps(c)%leaf0
+                if (dtypes(dt)%leaves(lf)%owned_arr) then
+                    ! An array component of the type's own type: finalized
+                    ! (as an array) only by FINAL subroutines that are not
+                    ! there; see tree_final_check.
+                    call tree_final_check(dt)
+                    cycle
+                end if
                 if (.not. dtypes(dt)%leaves(lf)%owned .or. dtypes(dt)%leaves(lf)%is_any) cycle
                 if (.not. needs_final(dtypes(dt)%comps(c)%ptr_dt, dtypes(dt)%leaves(lf)%is_class)) cycle
                 ! An ALLOCATABLE component: its handle.
@@ -186,6 +193,31 @@ contains
         dtypes(dt)%fin_busy = dtypes(dt)%fin_busy - 1
         fin_depth = fin_depth - 1
     end subroutine finalize_obj
+
+    !> A type with an ALLOCATABLE array component of its own type (a tree):
+    !> its arrays are finalized only if it has a FINAL subroutine of rank 1 or
+    !> an ELEMENTAL one, or components with finalization, which would have to
+    !> be done through every level of the tree (not supported yet). With
+    !> scalar FINAL subroutines only, an array of it has none.
+    module subroutine tree_final_check(dt)
+        integer, value :: dt
+        integer :: c, lf
+        logical :: bad
+        bad = final_proc(dt, 1, .true.) /= 0
+        do c = 1, dtypes(dt)%ncomp
+            if (dtypes(dt)%comps(c)%dt /= 0) then
+                if (fin_static(dtypes(dt)%comps(c)%dt)) bad = .true.
+            else if (dtypes(dt)%comps(c)%ptr_dt /= 0) then
+                lf = dtypes(dt)%comps(c)%leaf0
+                if (dtypes(dt)%leaves(lf)%owned .and. .not. dtypes(dt)%leaves(lf)%is_any) then
+                    if (needs_final(dtypes(dt)%comps(c)%ptr_dt, dtypes(dt)%leaves(lf)%is_class)) bad = .true.
+                end if
+            end if
+        end do
+        if (bad) call error('finalization of an array component of '//dt_name(dt)//' inside '//dt_name(dt)// &
+                            ' (by a FINAL subroutine of rank 1 or ELEMENTAL, or of its components) is not '// &
+                            'supported yet')
+    end subroutine tree_final_check
 
     !> Finalization of the object of type t with handle h: inline, or (in the
     !> finalization of an object of type t) by a call of the out-of-line one.
@@ -2612,9 +2644,13 @@ contains
             syms(id)%box_scalar = lf%alloc_scalar
             syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
             syms(id)%box_any = lf%is_any
+            if (lf%owned_arr) then
+                syms(id)%box_ptr_dt = lf%ptr_dt
+                if (syms(id)%arr > 0) prog%arrays(syms(id)%arr)%own_root = dtypes(lf%ptr_dt)%root
+            end if
             return
         end if
-        if (lf%alloc .and. r > 0 .and. lf%ptr_dt == 0) then
+        if (lf%alloc .and. r > 0 .and. (lf%ptr_dt == 0 .or. lf%owned_arr)) then
             ! An ALLOCATABLE array of each element: box numbers, 0 (none) at first.
             arr = new_array(full, r)
             call set_array_type(arr, TY_I8)
@@ -2642,6 +2678,10 @@ contains
             syms(id)%box_scalar = lf%alloc_scalar
             syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
             syms(id)%box_any = lf%is_any
+            if (lf%owned_arr) then
+                syms(id)%box_ptr_dt = lf%ptr_dt
+                if (syms(id)%arr > 0) prog%arrays(syms(id)%arr)%own_root = dtypes(lf%ptr_dt)%root
+            end if
             return
         end if
         if (lf%alloc .and. r > 0) &
@@ -2676,6 +2716,9 @@ contains
             ! (A CLASS(*) component of an ALLOCATABLE array component: its
             ! values.)
             syms(id)%is_any = lf%is_any
+            ! (An ALLOCATABLE array component of the type's own type: handles.)
+            if (lf%owned_arr) syms(id)%ptr_dt = lf%ptr_dt
+            syms(id)%own_handles = lf%owned_arr
             ! (A deferred-length CHARACTER component of an ALLOCATABLE array
             ! component: its elements keep lengths of their own.)
             syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR

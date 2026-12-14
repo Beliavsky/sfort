@@ -2680,17 +2680,57 @@ contains
     subroutine box_copy(d, a)
         integer, intent(in) :: d, a
         integer(i8) :: i
+        integer :: own, c
+        own = prog%arrays(d)%own_root
         if (.not. arrs(a)%alloc) call not_allocated(a)
         if (arrs(d)%alloc) then
             do i = 1, arrs(d)%n
-                if (arrs(d)%iv(i) /= 0) call box_release(int(arrs(d)%iv(i)))
+                if (arrs(d)%iv(i) == 0) cycle
+                call owned_box_free(int(arrs(d)%iv(i)), own)
+                call box_release(int(arrs(d)%iv(i)))
             end do
         end if
         call assign_alloc(d, a)
         do i = 1, arrs(d)%n
-            if (arrs(a)%iv(i) /= 0) arrs(d)%iv(i) = box_clone(int(arrs(a)%iv(i)))
+            if (arrs(a)%iv(i) == 0) cycle
+            ! (In two steps: the copy may reallocate arrs.)
+            c = owned_box_clone(int(arrs(a)%iv(i)), own)
+            arrs(d)%iv(i) = c
         end do
     end subroutine box_copy
+
+    !> A copy of box b; of handles of objects of root type own (an ALLOCATABLE
+    !> array component of a type's own type), with a copy of each object.
+    recursive integer function owned_box_clone(b, own) result(c)
+        integer, intent(in) :: b, own
+        integer(i8) :: e, h
+        c = box_clone(b)
+        if (own == 0) return
+        if (.not. associated(boxes(c)%iv)) return
+        do e = 1, size(boxes(c)%iv, kind=i8)
+            if (boxes(c)%iv(e) <= 0) cycle
+            ! (In two steps: the copy may reallocate boxes.)
+            h = object_clone(own, boxes(c)%iv(e))
+            boxes(c)%iv(e) = h
+        end do
+    end function owned_box_clone
+
+    !> The objects whose handles box b holds freed, when it holds handles of
+    !> objects of root type own (an ALLOCATABLE array component of a type's
+    !> own type), with what they own.
+    recursive subroutine owned_box_free(b, own)
+        integer, intent(in) :: b, own
+        integer(i8) :: e, k
+        if (own == 0) return
+        if (.not. associated(boxes(b)%iv) .or. .not. boxes(b)%alloc) return
+        do e = 1, size(boxes(b)%iv, kind=i8)
+            k = boxes(b)%iv(e)
+            if (k <= 0) cycle
+            boxes(b)%iv(e) = 0
+            call release_row_boxes(own, k)
+            call push_free(own, k)
+        end do
+    end subroutine owned_box_free
 
     !> Every box of array a released: each element's component unallocated.
     subroutine box_clear(a)
@@ -2698,6 +2738,7 @@ contains
         integer(i8) :: i
         if (.not. arrs(a)%alloc) return
         do i = 1, arrs(a)%n
+            if (arrs(a)%iv(i) /= 0) call owned_box_free(int(arrs(a)%iv(i)), prog%arrays(a)%own_root)
             if (arrs(a)%iv(i) /= 0) call box_release(int(arrs(a)%iv(i)))
             arrs(a)%iv(i) = 0
             if (arrs(a)%tracked) call mark_defined(a, i)
@@ -3081,7 +3122,7 @@ contains
 
     !> The boxes of object h of the hierarchy of root type a released: its
     !> ALLOCATABLE components become unallocated.
-    subroutine release_row_boxes(a, h)
+    recursive subroutine release_row_boxes(a, h)
         integer, intent(in) :: a
         integer(i8), intent(in) :: h
         integer :: c, col
@@ -3090,6 +3131,8 @@ contains
             if (.not. prog%arrays(col)%boxes) cycle
             if (.not. arrs(col)%alloc) cycle
             if (arrs(col)%n < h) cycle
+            ! (The objects it owns, freed with it.)
+            if (arrs(col)%iv(h) /= 0) call owned_box_free(int(arrs(col)%iv(h)), prog%arrays(col)%own_root)
             if (arrs(col)%iv(h) /= 0) call box_release(int(arrs(col)%iv(h)))
             arrs(col)%iv(h) = 0
         end do
@@ -3211,13 +3254,15 @@ contains
 
     !> Object src of the hierarchy of root type a is copied into object dst:
     !> every column (each object uses only those of its type).
-    subroutine row_copy(a, dst, src)
+    recursive subroutine row_copy(a, dst, src)
         !GCC$ ATTRIBUTES NOINLINE :: row_copy
         integer, intent(in) :: a
         integer(i8), intent(in) :: dst, src
-        integer :: c, col, dm, r
-        integer(i8) :: per, d0, s0, e
+        integer :: c, col, dm, r, nown, nb
+        integer(i8) :: per, d0, s0, e, h
+        integer, allocatable :: owns(:, :)
         if (dst == src) return
+        nown = 0
         do c = 1, size(prog%hier(a)%v)
             col = prog%hier(a)%v(c)
             if (.not. arrs(col)%alloc) cycle
@@ -3234,6 +3279,13 @@ contains
                 if (arrs(col)%iv(d0 + 1) /= 0) call box_release(int(arrs(col)%iv(d0 + 1)))
                 arrs(col)%iv(d0 + 1) = 0
                 if (arrs(col)%iv(s0 + 1) /= 0) arrs(col)%iv(d0 + 1) = box_clone(int(arrs(col)%iv(s0 + 1)))
+                if (prog%arrays(col)%own_root > 0 .and. arrs(col)%iv(d0 + 1) /= 0) then
+                    ! (Handles of objects this one owns: copied after the row.)
+                    if (.not. allocated(owns)) allocate (owns(2, size(prog%hier(a)%v)))
+                    nown = nown + 1
+                    owns(1, nown) = int(arrs(col)%iv(d0 + 1))
+                    owns(2, nown) = prog%arrays(col)%own_root
+                end if
                 cycle
             end if
             select case (arrs(col)%bank)
@@ -3254,7 +3306,32 @@ contains
                 end do
             end if
         end do
+        ! Each object owned through an ALLOCATABLE array component of the
+        ! type's own type is copied in turn (a tree, to any depth).
+        do c = 1, nown
+            nb = owns(1, c)
+            if (.not. associated(boxes(nb)%iv)) cycle
+            do e = 1, size(boxes(nb)%iv, kind=i8)
+                if (boxes(nb)%iv(e) <= 0) cycle
+                ! (In two steps: the copy may reallocate boxes.)
+                h = object_clone(owns(2, c), boxes(nb)%iv(e))
+                boxes(nb)%iv(e) = h
+            end do
+        end do
     end subroutine row_copy
+
+    !> A copy of object h of the hierarchy of root type root: its handle.
+    recursive integer(i8) function object_clone(root, h) result(nh)
+        integer, intent(in) :: root
+        integer(i8), intent(in) :: h
+        integer :: c, cnt
+        cnt = prog%root_count(root)
+        call take_object(root, cnt, nh)
+        do c = 1, size(prog%hier(root)%v)
+            call heap_grow(prog%hier(root)%v(c), ib(cnt))
+        end do
+        call row_copy(root, nh, h)
+    end function object_clone
 
     !> Leaf array a of a heap of objects grows to hold count objects (its last
     !> dimension), keeping their values and defined flags; storage grows by
