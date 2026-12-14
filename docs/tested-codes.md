@@ -306,7 +306,7 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 34 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 36 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
@@ -314,25 +314,21 @@ quadratic `x=[x,i]` loop), fortranDF (2 of 2; `main` crashed sfort, a freed
 component's storage reused with a stale rank, until 2026-12-14), M_flatten (7 of 7: `alt4` since
 fixes of 2026-12-12, the other 6 since POINTER results that alias their
 target, 2026-12-14), MAC (5 of 6 since 2026-12-14: type-bound calls in
-array bounds, CLASS INTENT(OUT) dummies), yaftree (5 of 7 since
+array bounds, CLASS INTENT(OUT) dummies), yaftree (7 of 7 since
 2026-12-14: CLASS(*) function results and pointers to objects, SAME_TYPE_AS,
 procedure pointer component defaults, TRANSFER of CLASS(*), implied-shape
-PARAMETER arrays of derived type), and one or two programs each of
+PARAMETER arrays of derived type, ASSOCIATE with arrays of derived type,
+arrays of structures with CLASS(*) components, MOVE_ALLOC to CLASS(*)), and one or two programs each of
 Fortran-Linked-List, gFTL, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 71, by cause (the number of programs, and examples):
+The other 69, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
     which uses it unless built by flang or NVIDIA's compiler; it stopped
     at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13).
-  - yaftree's other 2: a CLASS(*) component of an element of an array of
-    derived type, `items(i)%key` (`traverse`, which gets there through
-    ASSOCIATE with an array of derived type since 2026-12-14), and
-    MOVE_ALLOC to a CLASS(*) component of an object reached through a
-    pointer (`node_ref`).
   - C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
     prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
     to its argument that callers change it through, pass since

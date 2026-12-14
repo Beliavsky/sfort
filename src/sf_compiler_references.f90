@@ -2860,6 +2860,21 @@ contains
         type(leaf_t), intent(in) :: lf
         integer :: pc, it, iv
         if (lf%owned .and. lf%is_any .and. .not. raw_any) then
+            if (nodes(t)%kind == N_NAME) then
+                it = lookup(nodes(t)%name)
+                if (it > 0) then
+                    if (syms(it)%rank > 0) then
+                        ! Of an array of structures: a copy of every value.
+                        if (nodes(v)%kind /= N_NAME) call error_at(v, 'only a whole array of structures with '// &
+                                                                   'CLASS(*) components can be assigned to one yet')
+                        iv = lookup(nodes(v)%name)
+                        call locate(t)
+                        call check_not_intent_in(it)
+                        pc = emit(OP_BOX_COPY, syms(it)%arr, syms(iv)%arr, 0, 0, 1, at_line, at_col)
+                        return
+                    end if
+                end if
+            end if
             ! A CLASS(*) ALLOCATABLE component: a copy of the value.
             call any_store(t, v)
             return
@@ -4113,7 +4128,9 @@ contains
             if (actual(j) == 0) call error_at(s, 'MOVE_ALLOC requires the '//upper(trim(dn(j)))//' argument')
             ids(j) = alloc_handle_of(actual(j))
         end do
-        if (ids(1) /= 0 .or. ids(2) /= 0) then
+        if (is_any_node(actual(1)) .or. is_any_node(actual(2))) then
+            call move_any()
+        else if (ids(1) /= 0 .or. ids(2) /= 0) then
             call move_handles()
         else
             call move_arrays()
@@ -4169,6 +4186,58 @@ contains
             nodes(zn)%name = '0'
             call emit_assignment(hf, zn)
         end subroutine move_handles
+
+        !> TO is a CLASS(*) scalar (F2018 16.9.137): its object is freed,
+        !> and it takes FROM's value: the object itself of a CLASS(*) FROM,
+        !> or a copy of an ALLOCATABLE scalar of intrinsic type, which then
+        !> becomes unallocated (FROM unallocated: TO unallocated).
+        subroutine move_any()
+            integer :: zn, q, jf, id
+            type(val_t) :: old, c
+            integer :: hid, row, w
+            call locate(actual(2))
+            if (.not. is_any_node(actual(2))) &
+                call error('the TO argument of MOVE_ALLOC must be CLASS(*), since FROM is')
+            if (nodes(actual(2))%kind == N_NAME) then
+                id = lookup(nodes(actual(2))%name)
+                if (.not. syms(id)%is_alloc .and. index(syms(id)%name, '%') == 0) &
+                    call error('the TO argument of MOVE_ALLOC must be ALLOCATABLE')
+                call check_not_intent_in(id)
+            end if
+            zn = new_node(N_INT, at_line, at_col)
+            nodes(zn)%name = '0'
+            old = gen_expr(actual(2))
+            call locate(actual(2))
+            pc = emit(OP_ANY_FREE, 0, old%slot, 0, 0, 0, at_line, at_col)
+            call raw_store(actual(2), zn)
+            if (is_any_node(actual(1))) then
+                if (nodes(actual(1))%kind == N_NAME) call check_not_intent_in(lookup(nodes(actual(1))%name))
+                call raw_store(actual(2), actual(1))
+                call raw_store(actual(1), zn)
+                return
+            end if
+            id = 0
+            if (nodes(actual(1))%kind == N_NAME) id = lookup(nodes(actual(1))%name)
+            call locate(actual(1))
+            if (id == 0) call error('the FROM argument of MOVE_ALLOC must be ALLOCATABLE')
+            if (.not. (syms(id)%alloc_scalar .or. (syms(id)%cdeferred .and. syms(id)%rank == 0)) .or. &
+                syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0) &
+                call error('MOVE_ALLOC to a CLASS(*) scalar from this is not supported yet; give an ALLOCATABLE '// &
+                           'scalar of intrinsic type or CLASS(*)')
+            call check_not_intent_in(id)
+            ! (Only if FROM is allocated.)
+            q = new_node(N_CALL, at_line, at_col)
+            nodes(q)%name = 'allocated'
+            call add_kid(q, actual(1))
+            c = gen_expr(q)
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            hid = any_value(deref(actual(1)), row, w)
+            call raw_store(actual(2), name_node_of(hid))
+            q = new_node(N_DEALLOCATE, at_line, at_col)
+            call add_kid(q, actual(1))
+            call gen_allocate(q)
+            call patch_target(jf, prog%nc + 1)
+        end subroutine move_any
 
         subroutine move_arrays()
             do j = 1, 2

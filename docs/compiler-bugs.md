@@ -34,6 +34,7 @@ Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortr
 | An array pointer initialized with an array target (F2008: `real, pointer :: pt(:) => table`) gives a program that crashes when the pointer is used (gfortran 16.2 too); a scalar pointer so initialized works | [gfortran_pointer_init_array.f90](compiler-bugs/gfortran_pointer_init_array.f90) | `1.0 2.0 3.0 4.0` | SIGSEGV | `1.0 2.0 3.0 4.0` | `1.0 2.0 3.0 4.0` |
 | Accuracy: TANPI(0.25d0) at run time is 0.99999999999999989 (exactly 1 in mathematics), ASINPI(0.5d0) is not correctly rounded; constant arguments, folded with MPFR, are exact | [gfortran_tanpi_runtime.f90](compiler-bugs/gfortran_tanpi_runtime.f90) | `1.0`, `0.16666666666666666` | `0.99999999999999989`, `0.16666666666666669` | | `1.0`, `0.16666666666666666` (computed in extended precision, quadruple near ties; see [src/sf_pi_math.F90](../src/sf_pi_math.F90)) |
 | Assigning a scalar of another length to an allocated deferred-length CHARACTER array (`p = ' '` after `allocate (character(len=10) :: p(2))`) keeps the old length; the array must be reallocated with the length of the scalar (F2018 10.2.1.3). gfortran 16.2 too. M_strings' `paragraph` relies on it (see [code-bugs.md](code-bugs.md)) | [gfortran_deferred_length_scalar_assign.f90](compiler-bugs/gfortran_deferred_length_scalar_assign.f90) | `1` | `10` | `1` | `1` |
+| ASSOCIATE with a function result that is an array of a type with a CLASS(*) component, then SELECT TYPE on `items(1)%key`, crashes the compiler (16.2 too) | [gfortran_associate_class_star_component.f90](compiler-bugs/gfortran_associate_class_star_component.f90) | `42` | internal compiler error | `42` | `42` |
 
 Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
 
@@ -41,6 +42,8 @@ Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
   error for `matrix(rows=4, cols=1, k=4)` and for LEN of a CHARACTER
   component whose length is a LEN parameter, and "Cannot convert
   TYPE(matrix) to TYPE(PDTmatrix_4)" for a component of a parameterized type.
+- [class_star_component_array_result.f90](../tests/programs/class_star_component_array_result.f90):
+  the internal compiler error for ASSOCIATE above.
 - [pdt_constructors.f90](../tests/programs/pdt_constructors.f90) and
   [alloc_constructor_unallocated_args.f90](../tests/programs/alloc_constructor_unallocated_args.f90):
   the bugs above in context.

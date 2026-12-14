@@ -555,8 +555,13 @@ contains
                 ! Window d back into the box of element ib(b) + 1 of array a
                 call box_unbind(d, a, ib(b) + 1)
             case (OP_BOX_COPY)
-                ! Array of boxes d = a deep copy of the boxes of array a
-                call box_copy(d, a)
+                ! Array of boxes d = a deep copy of the boxes of array a (k = 1:
+                ! arrays of CLASS(*) values, each value's object copied)
+                if (k == 1) then
+                    call any_array_copy(d, a)
+                else
+                    call box_copy(d, a)
+                end if
             case (OP_BOX_CLEAR)
                 ! Release every box of array a
                 call box_clear(a)
@@ -3132,26 +3137,55 @@ contains
     subroutine any_op(op, d, a)
         !GCC$ ATTRIBUTES NOINLINE :: any_op
         integer, intent(in) :: op, d, a
-        integer(i8) :: v, t, h, nh
+        if (op == OP_ANY_FREE) then
+            call any_free(geti(a))
+        else
+            call seti(d, any_clone(geti(a)))
+        end if
+    end subroutine any_op
+
+    !> The object of CLASS(*) value v (0: none) freed.
+    subroutine any_free(v)
+        integer(i8), intent(in) :: v
+        if (v <= 0) return
+        call push_free(prog%type_root(v/ANY_SHIFT), mod(v, ANY_SHIFT))
+    end subroutine any_free
+
+    !> A new CLASS(*) value, of a copy of the object of value v (0 stays 0).
+    integer(i8) function any_clone(v) result(nv)
+        integer(i8), intent(in) :: v
+        integer(i8) :: t, nh
         integer :: root, c, cnt
-        v = geti(a)
-        if (op == OP_ANY_CLONE) call seti(d, 0_i8)
+        nv = 0
         if (v <= 0) return
         t = v/ANY_SHIFT
-        h = mod(v, ANY_SHIFT)
         root = prog%type_root(t)
-        if (op == OP_ANY_FREE) then
-            call push_free(root, h)
-            return
-        end if
         cnt = prog%root_count(root)
         call take_object(root, cnt, nh)
         do c = 1, size(prog%hier(root)%v)
             call heap_grow(prog%hier(root)%v(c), ib(cnt))
         end do
-        call row_copy(root, nh, h)
-        call seti(d, t*ANY_SHIFT + nh)
-    end subroutine any_op
+        call row_copy(root, nh, mod(v, ANY_SHIFT))
+        nv = t*ANY_SHIFT + nh
+    end function any_clone
+
+    !> Array d of CLASS(*) values = array a: d's objects freed, d given a's
+    !> shape, and each value's object copied.
+    subroutine any_array_copy(d, a)
+        integer, intent(in) :: d, a
+        integer(i8) :: i
+        if (d == a) return
+        if (.not. arrs(a)%alloc) call not_allocated(a)
+        if (arrs(d)%alloc) then
+            do i = 1, arrs(d)%n
+                call any_free(arrs(d)%iv(i))
+            end do
+        end if
+        call assign_alloc(d, a)
+        do i = 1, arrs(d)%n
+            arrs(d)%iv(i) = any_clone(arrs(a)%iv(i))
+        end do
+    end subroutine any_array_copy
 
     !> Object src of the hierarchy of root type a is copied into object dst:
     !> every column (each object uses only those of its type).

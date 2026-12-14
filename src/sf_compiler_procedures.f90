@@ -757,6 +757,10 @@ contains
                 syms(id)%rank = lf%rank + procs(pid)%rrank
                 syms(id)%arr = procs(pid)%rl_store(m)
                 syms(id)%is_alloc = .true.
+                syms(id)%ptr_dt = lf%ptr_dt
+                syms(id)%is_class = lf%is_class
+                syms(id)%is_any = lf%is_any
+                syms(id)%ppc_iface = lf%pproc
                 syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR
                 pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
             end do
