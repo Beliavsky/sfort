@@ -2137,7 +2137,7 @@ contains
         !> in a heap (ALLOCATABLE, a pointer, or a component of one), so that
         !> both designate the same object; null() gives 0.
         subroutine any_ptr_assign()
-            integer :: tid, bid, z
+            integer :: tid, bid, z, hid
             character(:), allocatable :: nm
             tid = lookup(nodes(t)%name)
             nm = syms(tid)%name
@@ -2152,9 +2152,19 @@ contains
                 if (.not. is_any_node(v)) &
                     call error('pointers of CLASS(*) to targets that are not CLASS(*) are not supported yet')
                 bid = lookup(nodes(v)%name)
+                if (nodes(v)%kind == N_CALL .and. syms(bid)%proc > 0) then
+                    if (any_attr(v) /= 2) call error('the target of => must be a variable, a pointer or null(); "'// &
+                                                     nodes(v)%name//'" does not return a pointer')
+                end if
                 if (any_attr(v) == 0) &
                     call error('a pointer to the CLASS(*) dummy "'//syms(bid)%name//'" is not supported yet')
                 z = v
+                if (nodes(v)%kind == N_CALL .and. syms(bid)%proc > 0) then
+                    ! (The call first: its arguments are copied as usual.)
+                    hid = hidden_handle()
+                    z = name_node_of(hid)
+                    call emit_assignment(z, v)
+                end if
             end if
             raw_any = .true.
             call emit_assignment(t, z)

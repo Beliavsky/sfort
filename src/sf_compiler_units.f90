@@ -1702,6 +1702,8 @@ contains
                 end do
                 if (nodes(n)%kind == N_READ) found = found .or. base_is(nodes(n)%c) .or. base_is(nodes(n)%op) .or. &
                                                    base_is(int(nodes(n)%ival))
+                ! (The object of CALL obj%binding(...), passed to it.)
+                if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a > 0) found = found .or. base_is(nodes(nodes(n)%a)%a)
             case (N_PRINT)
                 ! (IOSTAT= and IOMSG=.)
                 found = base_is(nodes(n)%c) .or. base_is(nodes(n)%op)
@@ -2292,10 +2294,30 @@ contains
                 else if (nm == procs(pid)%rname) then
                     if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                         call error('INTENT is only for dummy arguments')
-                    if (any_decl) call error('CLASS(*) function results are not supported yet')
+                    if (any_decl) then
+                        if (shape /= 0) call error('CLASS(*) array function results are not supported yet')
+                        if (iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) == 0) &
+                            call error('the CLASS(*) result "'//nm//'" must be ALLOCATABLE or a POINTER')
+                        if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
+                        if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
+                        procs(pid)%rty = TY_I8
+                        procs(pid)%rany = .true.
+                        procs(pid)%rany_ptr = iand(attrs, DECL_POINTER) /= 0
+                        cycle
+                    end if
+                    if (iand(attrs, DECL_POINTER) /= 0 .and. shape == 0 .and. sdt /= 0) then
+                        if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
+                        if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
+                        if (dtypes(sdt)%heap == 0) &
+                            call error('pointer function results of '//dt_name(sdt)//' are not supported yet')
+                        procs(pid)%rty = TY_I8
+                        procs(pid)%rptr_dt = sdt
+                        procs(pid)%rcls = iand(attrs, DECL_CLASS) /= 0
+                        cycle
+                    end if
                     if (iand(attrs, DECL_POINTER) /= 0) then
-                        if (shape == 0 .or. sdt /= 0) &
-                            call error('pointer function results are only supported yet for arrays of intrinsic type')
+                        if (sdt /= 0) call error('POINTER array function results of derived type are not supported yet')
+                        if (shape == 0) call error('scalar POINTER function results of intrinsic type are not supported yet')
                         procs(pid)%rpointer = .true.
                     end if
                     if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')

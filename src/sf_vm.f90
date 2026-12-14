@@ -978,6 +978,21 @@ contains
             call require_defined(a)
             rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
             rdf(s) = .true.
+        case (S_EXTENDS)
+            ! Whether type ib(a) is type ib(b) or extends it (see sf_bytecode).
+            block
+                integer(i8) :: ta, tm
+                logical :: yes
+                ta = geti(a)
+                tm = geti(b)
+                yes = tm == 0
+                do while (ta > 0 .and. .not. yes)
+                    if (ta == tm) yes = .true.
+                    if (ta > size(prog%type_parent)) exit
+                    ta = prog%type_parent(ta)
+                end do
+                call setl(s, yes)
+            end block
         case (S_ARR_TYPE)
             ! The dynamic type of CLASS(*) array a: its bank*16 + its kind, or
             ! ANY_ARR_DT + the derived type of the objects of its handles.

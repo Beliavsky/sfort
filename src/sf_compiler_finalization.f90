@@ -426,7 +426,8 @@ contains
     end subroutine finalize_locals
 
     !> A function result (hidden structure name, type dt) to finalize after
-    !> the statement.
+    !> the statement; dt = -1 for an ALLOCATABLE CLASS(*) result (a hidden
+    !> variable holding its value), whose object is freed.
     module subroutine pend_result(name, dt)
         character(*), intent(in) :: name
         integer, value :: dt
@@ -447,13 +448,17 @@ contains
 
     module recursive subroutine flush_results(mark)
         integer, value :: mark
-        integer :: k, n, top
+        integer :: k, n, top, pc
         character(:), allocatable :: nm
         integer :: dt
         top = npend_fin
         do k = mark + 1, top
             nm = pend_fin(k)%s
             dt = pend_fin_dt(k)
+            if (dt == -1) then
+                pc = emit(OP_ANY_FREE, 0, syms(lookup(nm))%slot, 0, 0, 0, at_line, at_col)
+                cycle
+            end if
             n = new_node(N_NAME, at_line, at_col)
             nodes(n)%name = nm
             call finalize_obj(n, dt, 0)

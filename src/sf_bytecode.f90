@@ -246,6 +246,10 @@ module sf_bytecode
     !> a scalar pointer) with the bounds given by OP_ADIM. k is the type code
     !> (bank*16 + kind) of the object, or of the pointer.
     integer, parameter, public :: S_CLOC_SLOT = 68, S_CLOC_ELEM = 69, S_CF_POINTER = 70
+    !> `S_EXTENDS`: LOGICAL d = whether dynamic type ib(a) (a derived type, 0
+    !> for none) is mold's, ib(b), or an extension of it (always, when b is
+    !> 0: an unallocated CLASS(*) mold), as EXTENDS_TYPE_OF gives it.
+    integer, parameter, public :: S_EXTENDS = 71
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*16 + kind, are smaller).
@@ -400,6 +404,8 @@ module sf_bytecode
         type(int_list_t), allocatable :: hier(:)
         !> The root type of each type, and the object count slot of each root.
         integer, allocatable :: type_root(:), root_count(:)
+        !> The parent type of each type (0 for none), for S_EXTENDS.
+        integer, allocatable :: type_parent(:)
         ! Native procedures and the libraries holding them.
         type(native_t), allocatable :: natives(:)
         integer :: nnative = 0

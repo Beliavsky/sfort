@@ -1858,6 +1858,11 @@ contains
         attr = 0
         if (.not. is_any_node(n)) return
         id = lookup(nodes(n)%name)
+        if (nodes(n)%kind == N_CALL .and. syms(id)%proc > 0) then
+            ! A reference to a function with a CLASS(*) result.
+            attr = merge(2, 1, procs(syms(id)%proc)%rany_ptr)
+            return
+        end if
         nm = syms(id)%name
         q = index(nm, '%')
         if (q == 0) then
@@ -1927,6 +1932,8 @@ contains
         ! (Not a CLASS(*) array or its element: see any_array_sym. An array
         ! of structures with a CLASS(*) component has a leaf of handles.)
         yes = syms(id)%is_any .and. .not. any_storage(id)
+        ! A reference to a function whose result is CLASS(*).
+        if (nodes(n)%kind == N_CALL .and. syms(id)%proc > 0) yes = procs(syms(id)%proc)%rany
     end function is_any_node
 
     !> The symbol of the CLASS(*) array that node n names (whole, or an
@@ -2432,6 +2439,15 @@ contains
         if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) return
         id = lookup(nodes(n)%name)
         if (id == 0) return
+        if (nodes(n)%kind == N_CALL .and. syms(id)%proc > 0) then
+            ! A reference to a function whose result is a pointer to a
+            ! derived type: its value is the handle.
+            if (procs(syms(id)%proc)%rptr_dt == 0) return
+            dt = procs(syms(id)%proc)%rptr_dt
+            if (present(poly)) poly = procs(syms(id)%proc)%rcls
+            h = n
+            return
+        end if
         if (syms(id)%ptr_dt == 0) return
         if (syms(id)%rank > 0) then
             ! An array of handles (a CLASS array): only an element is a handle.

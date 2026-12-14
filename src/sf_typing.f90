@@ -2885,7 +2885,7 @@ contains
             call kind_arg()
             t%rank = 1
             if (nm /= 'shape' .and. arg(e, 2, 'dim') /= 0) t%rank = 0
-        case ('present', 'allocated', 'associated')
+        case ('present', 'allocated', 'associated', 'same_type_as', 'extends_type_of')
             t%ty = TT_LOGICAL
             t%kind = 4
         case ('sum', 'product', 'maxval', 'minval', 'norm2', 'iall', 'iany', 'iparity')

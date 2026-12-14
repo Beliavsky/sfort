@@ -323,14 +323,20 @@ The other 76, by cause (the number of programs, and examples):
   - REAL kind 16 (24: every M_anything program, through its module,
     which uses it unless built by flang or NVIDIA's compiler; it stopped
     at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13).
-  - INTEGER kind 1 (7: yaftree).
+  - CLASS(*) pointers to targets that are not CLASS(*) (7: yaftree's
+    `ptr => not_found`; its CLASS(*) and derived-type POINTER results,
+    SAME_TYPE_AS and its recursive ALLOCATABLE components work since
+    2026-12-14).
   - C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
     prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
     to its argument that callers change it through, pass since
     2026-12-14.)
-  - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
-    of CLASS(*) (2: any).
-  - POINTER function results other than arrays of intrinsic type (5: gFTL).
+  - CLASS(*) components of elements of ALLOCATABLE array components
+    (`self%items(i)%value`: fortran-elements' `test_list`, and
+    Fortran-Linked-List, whose programs are not comparable), arrays of
+    CLASS(*) (2: any).
+  - Scalar POINTER function results of intrinsic type (2: gFTL's cmake
+    probes, which point into a CLASS dummy's component).
   - Pointers to components of derived type (`data => node%value`), and
     CLASS(*) pointers to CLASS(*) dummies and to variables that are not
     CLASS(*) (5: fhash, whose array components, pointers and CLASS objects
@@ -341,7 +347,9 @@ The other 76, by cause (the number of programs, and examples):
     [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-designed-not-done)).
     Pointers to variables of types with POINTER
     components (1: fxarray); ALLOCATABLE components and pointers of types
-    with ALLOCATABLE or POINTER components (2: PolyCon). Array components of
+    with ALLOCATABLE or POINTER components (2: PolyCon, which now, with
+    SAME_TYPE_AS since 2026-12-14, first stops at gfortran's BACKTRACE
+    extension, called under `#ifdef __GFORTRAN__`). Array components of
     types with deferred-length CHARACTER or ALLOCATABLE derived-type
     components work since 2026-12-13: fortran-elements' `test_dict` now
     passes, and fortran_hash_table's `test_01` stops at a bug in the code

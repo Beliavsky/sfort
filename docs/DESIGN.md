@@ -785,6 +785,23 @@ array of one element, as ALLOCATABLE scalars of intrinsic type are): its
 actual, a CLASS(*) entity of the same kind, is copied in and back, and
 INTENT(OUT) ALLOCATABLE frees its object on entry.
 
+A function's CLASS(*) scalar result (`rany`) is such a value too, 0 on
+entry; `is_any_node` takes a reference to the function as a CLASS(*)
+entity, so SELECT TYPE, assignment, SOURCE= and actual arguments use the
+value as they use a variable's. Each of those copies the object, so the
+object of an ALLOCATABLE result is freed after the statement (a pending
+result, `pend_result` with type -1, which for SELECT TYPE is after the
+construct); a POINTER result is not freed, and `p => f(x)` copies its value.
+A scalar POINTER result of a derived type (`rptr_dt`) is a handle, as a
+pointer variable is: in the function, the result is a pointer whose handle
+is the result's slot, and `dt_handle` takes a reference to the function as
+that handle, so `p => f(x)`, ASSOCIATED and actual arguments work on it.
+
+SAME_TYPE_AS and EXTENDS_TYPE_OF compare dynamic types as type numbers: a
+CLASS(*) value's type, a CLASS handle's type column (the declared type when
+the handle is 0), or the declared type. EXTENDS_TYPE_OF follows the parents
+at run time (`S_EXTENDS`, from `prog%type_parent`).
+
 A deferred-length CHARACTER pointer is a CHARACTER array pointer whose
 elements keep their own lengths (`clen` -1), as a scalar pointer is an array
 of one element: `=>` shares the target's storage and so its length, and

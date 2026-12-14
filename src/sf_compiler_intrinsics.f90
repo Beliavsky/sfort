@@ -1211,6 +1211,10 @@ contains
             v = gen_storage_size(n)
             return
         end if
+        if (name == 'same_type_as' .or. name == 'extends_type_of') then
+            v = gen_type_inquiry(n)
+            return
+        end if
         if (name == '$compiler_version' .or. name == '$compiler_options') then
             ! ISO_FORTRAN_ENV: sfort's version (and the compiler that built
             ! sfort), or the options sfort was given.
@@ -2483,6 +2487,82 @@ contains
     !> not evaluated. Derived types are laid out as gfortran lays them out:
     !> components in order, each at a multiple of its alignment, the whole
     !> padded to a multiple of the largest alignment.
+    !> SAME_TYPE_AS(a, b) and EXTENDS_TYPE_OF(a, mold): from the dynamic
+    !> types of the arguments (F2018 16.9.76, 16.9.165), each a derived
+    !> type's number: that of a CLASS(*) value (0 when unallocated, and an
+    !> intrinsic type's wrapper), of a CLASS object (its declared type when
+    !> it is unallocated or null), or the declared type of a TYPE object.
+    module recursive function gen_type_inquiry(n) result(v)
+        integer, value :: n
+        type(val_t) :: v
+        type(val_t) :: ta, tb
+        integer :: pc
+        character(:), allocatable :: nm
+        nm = nodes(n)%name
+        call locate(n)
+        if (nkids(n) /= 2) call error(upper(nm)//' requires 2 arguments')
+        ta = dynamic_type(arg(1))
+        tb = dynamic_type(arg(2))
+        call locate(n)
+        v = temp(TY_L)
+        if (nm == 'same_type_as') then
+            pc = emit(OP_IEQ, v%slot, ta%slot, tb%slot, 0, 8, at_line, at_col)
+        else
+            pc = emit(OP_CALL_INTRINSIC, v%slot, ta%slot, tb%slot, S_EXTENDS, 0, at_line, at_col)
+        end if
+    contains
+        integer function arg(i) result(a)
+            integer, value :: i
+            a = kid(n, i)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+        end function arg
+
+        function dynamic_type(x) result(t)
+            integer, value :: x
+            type(val_t) :: t
+            type(val_t) :: hv, zero, c, cv, dv
+            integer :: dt, h, q, jf
+            logical :: poly
+            call locate(x)
+            if (any_array_sym(x) > 0 .or. class_array_dt(x) /= 0) &
+                call error_at(x, 'polymorphic array arguments of '//upper(nm)//' are not supported yet')
+            t = temp(TY_I8)
+            if (is_any_node(x)) then
+                hv = gen_expr(x)
+                call locate(x)
+                cv = constant_int(ANY_SHIFT, TY_I8)
+                pc = emit(OP_IDIV, t%slot, hv%slot, cv%slot, 0, 8, at_line, at_col)
+                return
+            end if
+            h = dt_handle(x, dt, poly)
+            if (h /= 0 .and. poly) then
+                ! The handle's type, or the declared type when it is 0.
+                dv = constant_int(int(dt, i8), TY_I8)
+                pc = emit(OP_MOVI, t%slot, dv%slot, 0, 0, 0, at_line, at_col)
+                hv = gen_expr(h)
+                call locate(x)
+                zero = constant_int(0_i8, TY_I8)
+                c = temp(TY_L)
+                pc = emit(OP_INE, c%slot, hv%slot, zero%slot, 0, 8, at_line, at_col)
+                jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+                q = new_node(N_CALL, at_line, at_col)
+                nodes(q)%name = tid_name(dt)
+                call add_kid(q, h)
+                dv = gen_expr(q)
+                call locate(x)
+                pc = emit(OP_MOVI, t%slot, dv%slot, 0, 0, 0, at_line, at_col)
+                call patch_target(jf, prog%nc + 1)
+                return
+            end if
+            if (h == 0) then
+                if (.not. is_struct(x, dt)) call error_at(x, 'the arguments of '//upper(nm)// &
+                                                          ' must be of an extensible derived type or CLASS(*)')
+            end if
+            dv = constant_int(int(dt, i8), TY_I8)
+            pc = emit(OP_MOVI, t%slot, dv%slot, 0, 0, 0, at_line, at_col)
+        end function dynamic_type
+    end function gen_type_inquiry
+
     module recursive function gen_storage_size(n) result(v)
         integer, value :: n
         type(val_t) :: v

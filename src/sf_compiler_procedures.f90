@@ -305,6 +305,24 @@ contains
             syms(id)%alloc_scalar = .true.
             pc = emit(OP_AFREE, 0, k, 0, 0, 0, at_line, at_col)
             pc = emit(OP_UNDEF, 0, procs(pid)%rstore, bank_of(ty), 0, 0, at_line, at_col)
+        else if (procs(pid)%rptr_dt > 0) then
+            ! A pointer to a derived type: the pointer and its handle, which
+            ! is the result's value.
+            id = add_symbol(procs(pid)%rname, TY_DT, procs(pid)%rstore, .false.)
+            syms(id)%dt = procs(pid)%rptr_dt
+            syms(id)%is_pointer = .not. procs(pid)%rcls
+            syms(id)%is_class = procs(pid)%rcls
+            syms(id)%ptr_dt = procs(pid)%rptr_dt
+            k = add_symbol(procs(pid)%rname//'$h', TY_I8, procs(pid)%rstore, .false.)
+            syms(k)%ptr_dt = procs(pid)%rptr_dt
+            pc = emit(OP_UNDEF, 0, procs(pid)%rstore, BANK_INT, 0, 0, at_line, at_col)
+        else if (procs(pid)%rany) then
+            ! A CLASS(*) result: a value, unallocated (or null) on entry.
+            id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
+            syms(id)%is_any = .true.
+            syms(id)%is_pointer = procs(pid)%rany_ptr
+            syms(id)%is_alloc = .not. procs(pid)%rany_ptr
+            pc = emit(OP_MOVI, procs(pid)%rstore, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, at_line, at_col)
         else if (procs(pid)%rrank == 0) then
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
             syms(id)%cdeferred = procs(pid)%rcdeferred
@@ -1281,6 +1299,13 @@ contains
                 end if
             end do
             v = val_t(0, TY_DT)
+        else if (procs(pid)%rany .and. .not. procs(pid)%rany_ptr) then
+            ! An ALLOCATABLE CLASS(*) result: its object, which the statement
+            ! copies where it is kept, is freed after the statement.
+            t = hidden_handle()
+            pc = emit(OP_MOVI, syms(t)%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+            call pend_result(syms(t)%name, -1)
+            v = val_t(syms(t)%slot, TY_I8)
         else if (procs(pid)%rrank == 0) then
             v = temp(procs(pid)%rty)
             pc = emit(mov_op(v%ty), v%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
@@ -1351,6 +1376,25 @@ contains
         ! the leaf of x's type.
         h = k
         if (nodes(k)%kind == N_CALL .and. (nodes(k)%ival == -2 .or. nodes(k)%ival == -3)) h = kid(k, 1)
+        if (nodes(h)%kind == N_CALL .and. index(nodes(h)%name, '$heap#') == 1) then
+            ! A component of an object in a heap, $heap#t%c(handle) (as
+            ! node%left of an ALLOCATABLE or CLASS dummy node is).
+            nm = nodes(h)%name
+            p = index(nm, '%')
+            if (p == 0) return
+            id = lookup(nm(:p - 1))
+            if (id == 0) return
+            do dt = 1, ndtypes
+                if (dtypes(dt)%root /= dtypes(syms(id)%dt)%root) cycle
+                do m = 1, dtypes(dt)%nleaf
+                    if (dtypes(dt)%leaves(m)%path /= nm(p + 1:)) cycle
+                    yes = dtypes(dt)%leaves(m)%owned .and. dtypes(dt)%leaves(m)%ptr_dt /= 0
+                    poly = dtypes(dt)%leaves(m)%is_class
+                    return
+                end do
+            end do
+            return
+        end if
         if (nodes(h)%kind == N_NAME) then
             nm = handle_owner(nodes(h)%name)
             p = index(nm, '%')
@@ -1491,10 +1535,13 @@ contains
         integer :: d, t, b, id, pid, base
         type(dtab_t), allocatable :: tmp(:)
         ! The arrays of each hierarchy, for copies of objects; roots and counts.
-        allocate (prog%type_root(max(ndtypes, 1)), prog%root_count(max(ndtypes, 1)))
+        allocate (prog%type_root(max(ndtypes, 1)), prog%root_count(max(ndtypes, 1)), &
+                  prog%type_parent(max(ndtypes, 1)))
         prog%root_count = 0
+        prog%type_parent = 0
         do t = 1, ndtypes
             prog%type_root(t) = dtypes(t)%root
+            prog%type_parent(t) = dtypes(t)%parent
             prog%root_count(t) = dtypes(t)%heap_count
         end do
         allocate (prog%hier(max(ndtypes, 1)))

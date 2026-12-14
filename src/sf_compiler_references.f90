@@ -1421,8 +1421,24 @@ contains
                 nodes(a)%c = r
             end if
         end if
+        if (nodes(r)%kind == N_CALL .and. nodes(r)%ival == 0) then
+            ! f(x)%c: a function's result, a pointer say, is not a variable
+            ! whose components can be referenced (F2018 C910, R911).
+            if (is_function_ref(r)) call error_at(r, 'the leftmost part of a component reference cannot be '// &
+                                                  'a function reference')
+        end if
         r = dt_deref(r)
         if (nodes(r)%kind /= N_CALL .or. nodes(r)%ival > -2) r = a
+    contains
+        logical function is_function_ref(c) result(yes)
+            integer, value :: c
+            integer :: id
+            yes = .false.
+            id = lookup(nodes(c)%name)
+            if (id == 0) return
+            yes = syms(id)%proc > 0 .and. syms(id)%rank == 0
+            if (yes) yes = procs(syms(id)%proc)%rptr_dt > 0
+        end function is_function_ref
     end function struct_parent
 
     !> A use of scalar pointer n becomes a reference to its element, marked
@@ -4065,9 +4081,10 @@ contains
                                              '": its selector is an expression or cannot be changed')
         if (syms(id)%is_protected) &
             call error('"'//syms(id)%name//'" is PROTECTED, so only its module can change it')
-        ! (Not the hidden heap of CLASS objects and pointer targets: an
-        ! object there is checked through the variable holding its handle.)
-        if (syms(id)%is_global .and. in_pure() .and. index(syms(id)%name, '$heap#') /= 1) &
+        ! (Not the hidden heap of CLASS objects and pointer targets, nor its
+        ! column of dynamic types, $tid#: an object there is checked through
+        ! the variable holding its handle. No hidden name is a user's.)
+        if (syms(id)%is_global .and. in_pure() .and. syms(id)%name(1:1) /= '$') &
             call error(unit_name()//' cannot change the module variable "'//syms(id)%name//'"')
         if (in_pure() .and. cur_proc > 0) then
             if (procs(cur_proc)%host >= 0 .and. syms(id)%scope /= procs(cur_proc)%body_scope .and. &

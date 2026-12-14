@@ -296,6 +296,14 @@ module sf_compiler
         !> A POINTER array result (of intrinsic type): compiled as an
         !> ALLOCATABLE one, whose storage p => f(...) takes over.
         logical :: rpointer = .false.
+        !> A CLASS(*) scalar result, ALLOCATABLE or (rany_ptr) a POINTER: an
+        !> INTEGER(8) value, as a CLASS(*) variable is (rty is TY_I8).
+        logical :: rany = .false., rany_ptr = .false.
+        !> A scalar POINTER result of derived type rptr_dt, TYPE or (rcls)
+        !> CLASS: a handle into the type's heap, as a pointer variable has
+        !> (rty is TY_I8).
+        integer :: rptr_dt = 0
+        logical :: rcls = .false.
         !> Declared from an interface body (in a module) for an external
         !> procedure not declared yet: replaced by the procedure when it is
         !> (fix_forward_interfaces); missing, when the program lacks it.
@@ -3163,6 +3171,11 @@ module sf_compiler
             integer, value :: n
             type(val_t) :: v
         end function gen_storage_size
+
+        module recursive function gen_type_inquiry(n) result(v)
+            integer, value :: n
+            type(val_t) :: v
+        end function gen_type_inquiry
 
         module subroutine scalar_layout(ty, clen, bytes, align)
             integer, value :: ty, clen
