@@ -680,6 +680,10 @@ module sf_compiler
 
     !> While set, an assignment to a CLASS(*) entity stores the value itself.
     logical :: raw_any = .false.
+    !> Set while a structure is copied into a heap object for a CLASS dummy:
+    !> its scalar components are copied with whether they are defined, not
+    !> checked (an actual argument need not be defined).
+    logical :: copy_undefined = .false.
     !> Calls through procedure dummies and pointers: the interface of each
     !> table, and the procedures that may be called through them.
     integer :: nptab = 0, nptarget = 0

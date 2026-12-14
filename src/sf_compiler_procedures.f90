@@ -118,6 +118,10 @@ contains
                     ! (A CLASS(*) dummy: its handle stays; the object came
                     ! with the actual's value and whether it is defined.)
                     continue
+                else if (procs(pid)%drank(i) == 0 .and. procs(pid)%dptr_dt(i) > 0) then
+                    ! (A CLASS dummy: its handle stays, and its object takes
+                    ! its type's default values, below.)
+                    continue
                 else if (procs(pid)%drank(i) == 0) then
                     pc = emit(OP_UNDEF, 0, procs(pid)%dstore(i), bank_of(ty), 0, 0, at_line, at_col)
                 else if (procs(pid)%dopt(i)) then
@@ -244,6 +248,7 @@ contains
             else if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) == 0 .and. procs(pid)%dcls(i)) then
                 if (needs_final(procs(pid)%dptr_dt(i), .true.)) &
                     call finalize_handle(name_node_of(lookup(procs(pid)%dname(i)%s//'$h')), procs(pid)%dptr_dt(i), .true.)
+                call default_object(i)
             end if
         end do
         do j = 1, procs(pid)%ono
@@ -426,6 +431,68 @@ contains
             call emit_assignment(h, z)
             if (jp /= 0) call patch_target(jp, prog%nc + 1)
         end subroutine free_handle_dummy
+
+        !> A CLASS(t) INTENT(OUT) dummy (a handle): the ALLOCATABLE
+        !> components of its object are deallocated, and those that have
+        !> default values in t take them (F2018 8.5.10). (Those of an
+        !> extension of t that the actual's dynamic type may add keep theirs.)
+        subroutine default_object(i)
+            integer, value :: i
+            integer :: dt, m, el, jp, d, c, kw, st, p0, p1
+            type(sref_t) :: sr
+            logical :: found
+            character(:), allocatable :: path
+            dt = procs(pid)%dptr_dt(i)
+            if (.not. any([(has_default(dtypes(dt)%leaves(m)) .or. alloc_leaf(dtypes(dt)%leaves(m)), &
+                            m = 1, dtypes(dt)%nleaf)])) return
+            jp = 0
+            if (procs(pid)%dopt(i)) jp = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+            do m = 1, dtypes(dt)%nleaf
+                if (.not. alloc_leaf(dtypes(dt)%leaves(m))) cycle
+                ! deallocate (x%path, stat=st): whether allocated or not.
+                path = dtypes(dt)%leaves(m)%path
+                c = new_node(N_NAME, at_line, at_col)
+                nodes(c)%name = procs(pid)%dname(i)%s
+                p0 = 1
+                do
+                    p1 = index(path(p0:), '%')
+                    d = new_node(N_COMPONENT, at_line, at_col)
+                    nodes(d)%a = c
+                    if (p1 == 0) then
+                        nodes(d)%name = path(p0:)
+                    else
+                        nodes(d)%name = path(p0:p0 + p1 - 2)
+                    end if
+                    c = d
+                    if (p1 == 0) exit
+                    p0 = p0 + p1
+                end do
+                st = hidden_handle()
+                kw = new_node(N_KWARG, at_line, at_col)
+                nodes(kw)%name = 'stat'
+                call set_a(kw, name_node_of(st))
+                d = new_node(N_DEALLOCATE, at_line, at_col)
+                call add_kid(d, c)
+                call add_kid(d, kw)
+                call gen_stmt(d)
+            end do
+            el = heap_element(dt, name_node_of(lookup(procs(pid)%dname(i)%s//'$h')))
+            call resolve(el, sr, found)
+            do m = 1, dtypes(dt)%nleaf
+                if (.not. has_default(dtypes(dt)%leaves(m))) cycle
+                raw_any = dtypes(dt)%leaves(m)%is_any
+                call emit_assignment(leaf_node(sr, m), constant_node(dtypes(dt)%leaves(m)))
+                raw_any = .false.
+            end do
+            if (jp /= 0) call patch_target(jp, prog%nc + 1)
+        end subroutine default_object
+
+        !> Whether leaf lf is an ALLOCATABLE component (not one inside an
+        !> ALLOCATABLE array of structures, whose leaves are its own).
+        logical function alloc_leaf(lf) result(yes)
+            type(leaf_t), intent(in) :: lf
+            yes = (lf%alloc .or. lf%owned .or. lf%alloc_scalar) .and. .not. lf%pointer .and. .not. lf%ragged
+        end function alloc_leaf
 
         !> How INTENT(OUT) array dummy i becomes undefined: box numbers are
         !> released (the components unallocated), other arrays undefined.
@@ -619,7 +686,16 @@ contains
         recursive function bound_expr(e) result(v)
             integer, value :: e
             type(val_t) :: v
-            v = gen_expr(canon_expr(e))
+            integer :: x, holder, wmark
+            x = canon_expr(e)
+            ! (An ALLOCATABLE component of a CLASS dummy, size(self%dims)
+            ! say, is a window on its object's box, bound while it is used.)
+            holder = new_node(N_ASSIGN, nodes(e)%line, nodes(e)%col)
+            nodes(holder)%a = x
+            wmark = nbound
+            call bind_statement_windows(holder)
+            v = gen_expr(x)
+            if (nbound > wmark) call unbind_windows(wmark)
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
         end function bound_expr
     end subroutine emit_rebound
@@ -768,7 +844,16 @@ contains
         function bound_expr(e) result(v)
             integer, value :: e
             type(val_t) :: v
-            v = gen_expr(canon_expr(e))
+            integer :: x, holder, wmark
+            x = canon_expr(e)
+            ! (An ALLOCATABLE component of a CLASS dummy, size(self%dims)
+            ! say, is a window on its object's box, bound while it is used.)
+            holder = new_node(N_ASSIGN, nodes(e)%line, nodes(e)%col)
+            nodes(holder)%a = x
+            wmark = nbound
+            call bind_statement_windows(holder)
+            v = gen_expr(x)
+            if (nbound > wmark) call unbind_windows(wmark)
             if (.not. is_int(v%ty)) call error_at(e, 'array bounds must be INTEGER, not '//type_name(v%ty))
         end function bound_expr
     end subroutine allocate_automatic

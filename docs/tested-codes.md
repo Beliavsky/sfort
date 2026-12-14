@@ -306,17 +306,18 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 25 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 29 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1), fortranDF (2 of 2), M_flatten (7 of 7: `alt4` since
 fixes of 2026-12-12, the other 6 since POINTER results that alias their
-target, 2026-12-14), and one or two programs each of
-Fortran-Linked-List, gFTL, list, MAC, collections and
+target, 2026-12-14), MAC (5 of 6 since 2026-12-14: type-bound calls in
+array bounds, CLASS INTENT(OUT) dummies), and one or two programs each of
+Fortran-Linked-List, gFTL, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 80, by cause (the number of programs, and examples):
+The other 76, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
@@ -354,7 +355,6 @@ The other 80, by cause (the number of programs, and examples):
     smart-pointers' `specification_expression_finalization`, which tests
     just that).
 - Possible bugs, to be checked:
-  - MAC: "type(container_specifier) has no component" (5 programs).
   - enumul: an initial value that is not a structure constructor is
     rejected (2).
   - flist: "argument of subroutine is a POINTER, so it must be a pointer".
@@ -369,6 +369,9 @@ The other 80, by cause (the number of programs, and examples):
     `-fcheck=all` misses it and reads past the result.
   - murmur3f and fdict's `crt_hash_basis` compute hashes with INTEGER
     overflow, which sfort reports; `-fwrapv` gives gfortran's wrapping.
+    So does MAC's `Integer_Overflow_Happens`, whose check of a
+    container's size relies on PRODUCT wrapping around (see
+    [code-bugs.md](code-bugs.md)); with `-fwrapv` it matches.
   - M_anything's `fid` programs print the compiler's version and options.
   - FTObjectLibrary has preprocessor lines in a `.f90` file (sfort
     needs `-cpp` or a `.F90` name).

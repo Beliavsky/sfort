@@ -1193,6 +1193,8 @@ contains
             case (N_INT, N_RANGE, N_KWARG, N_MULTI)
                 return
             end select
+            ! (A reference to a binding, self%rank() say, becomes a call first.)
+            call canon_tree(x)
             array_bound = rank_of(x) == 1
         end function array_bound
 

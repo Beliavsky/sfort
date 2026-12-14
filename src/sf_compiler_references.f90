@@ -3746,15 +3746,18 @@ contains
                 end if
             case (1)
                 ! A CHARACTER argument is always copied in, since it brings its length,
-                ! a CLASS(*) one, since it brings its dynamic type, and the
-                ! handle of an ALLOCATABLE scalar of derived type, whose object
-                ! the procedure frees.
+                ! a CLASS(*) one, since it brings its dynamic type, the handle
+                ! of an ALLOCATABLE scalar of derived type, whose object the
+                ! procedure frees, and that of a CLASS(t) dummy, whose object
+                ! the procedure defines.
                 if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i) .or. &
-                    procs(pid)%dany(i) .or. (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0)) &
+                    procs(pid)%dany(i) .or. (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0) .or. &
+                    class_handle(i)) &
                     pc = emit(OP_MOVX, procs(pid)%xstore(i), target(i), bank_of(vals(i)%ty), 0, 0, at_line, at_col)
             case (2)
                 if (procs(pid)%dintent(i) /= INTENT_OUT .or. vals(i)%ty == TY_STR .or. final_out(pid, i) .or. &
-                    procs(pid)%dany(i) .or. (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0)) &
+                    procs(pid)%dany(i) .or. (procs(pid)%dalloc(i) .and. procs(pid)%drank(i) == 0) .or. &
+                    class_handle(i)) &
                     pc = emit(OP_ALOADX, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (3)
                 pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
@@ -3862,6 +3865,14 @@ contains
             ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
                  nodes(actual(j))%kind == N_NAME .and. procs(pid)%drank(j) > 0
         end function harmless_alias
+
+        !> Whether dummy j is the handle of a CLASS(t) dummy (not
+        !> ALLOCATABLE or a POINTER), which refers to the actual's object.
+        logical function class_handle(j) result(yes)
+            integer, value :: j
+            yes = procs(pid)%dcls(j) .and. procs(pid)%dptr_dt(j) > 0 .and. procs(pid)%drank(j) == 0 .and. &
+                  .not. procs(pid)%dalloc(j) .and. .not. procs(pid)%dpointer(j)
+        end function class_handle
 
         !> Whether actual argument k is a reference to a function whose
         !> result is a POINTER array.

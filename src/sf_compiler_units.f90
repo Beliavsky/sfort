@@ -3240,7 +3240,9 @@ contains
         ! (The object's ALLOCATABLE components, through windows on its boxes,
         ! are written back now, before the call, not at the statement's end.)
         wmark = nbound
+        copy_undefined = .true.
         call emit_assignment(heap_element(dt, name_node_of(hid)), k)
+        copy_undefined = .false.
         call unbind_windows(wmark)
         if (ncopyback == size(copybacks)) call error('too many structures are passed to CLASS dummies at once')
         ncopyback = ncopyback + 1

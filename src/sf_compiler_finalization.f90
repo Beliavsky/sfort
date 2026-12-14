@@ -1443,8 +1443,12 @@ contains
             do i = 1, nkids(comp)
                 args(i) = kid(comp, i)
                 ! (Its type is needed: a reference to a binding, such as
-                ! obj%getl("a"), becomes a call first.)
+                ! obj%getl("a"), becomes a call first, and a component of a
+                ! CLASS object an element of its heap.)
                 call canon_tree(args(i))
+                j = canon_leaf(args(i))
+                args(i) = j
+                nodes(comp)%kids(i) = j
             end do
             bn = choose_tbinding(dt, g, nodes(comp)%a, args)
             call locate(comp)

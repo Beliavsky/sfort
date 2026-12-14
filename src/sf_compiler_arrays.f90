@@ -794,6 +794,12 @@ contains
         v = gen_expr(rhs)
         call locate(t)
         call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
+        if (copy_undefined .and. v%ty == syms(id)%ty .and. nodes(rhs)%kind == N_NAME) then
+            ! (A copy for a CLASS dummy: the value and whether it is defined.)
+            idx = gen_index(t, id)
+            pc = emit(OP_ASTOREX, 0, syms(id)%arr, idx, v%slot, 0, at_line, at_col)
+            return
+        end if
         v = convert(v, syms(id)%ty)
         v = fit_to_array(v, id)
         idx = gen_index(t, id)
