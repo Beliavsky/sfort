@@ -8,7 +8,7 @@ module sf_driver
     use sf_compiler, only: compile_program, implicit_typing, complex_as_real, repl_skip_line, repl_storage, add_native_module, &
         probe_name, probe_decl, &
                            native_probe, native_external, name_t
-    use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, &
+    use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag, &
                          build_libraries
     use sf_typing, only: type_file, typing_implicit
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics
@@ -625,7 +625,7 @@ contains
         character(:), allocatable :: d, tmp, text
         integer :: es, cs, k
         call make_dir(cache_dir())
-        tmp = cache_dir()//sep()//'cwd_'//hash_hex(program_name)//'.txt'
+        tmp = cache_dir()//sep()//'cwd_'//process_tag()//'.txt'
         if (windows()) then
             call execute_command_line('cd > "'//tmp//'"', exitstat=es, cmdstat=cs)
         else
@@ -1102,7 +1102,7 @@ contains
         dd = d
         if (len(dd) == 0) dd = '.'
         call make_dir(cache_dir())
-        tmp = cache_dir()//sep()//'dir_'//hash_hex(dd//merge('d', 'f', dirs))//'.txt'
+        tmp = cache_dir()//sep()//'dir_'//hash_hex(dd//merge('d', 'f', dirs))//'_'//process_tag()//'.txt'
         if (windows()) then
             cmd = '"dir /b '//merge('/ad ', '/a-d', dirs)//' "'//dd//'" > "'//tmp//'" 2> nul"'
         else

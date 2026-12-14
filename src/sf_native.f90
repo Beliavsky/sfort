@@ -20,7 +20,7 @@ module sf_native
     private
     public :: scan_native, native_call, native_verbose, build_libraries
     ! (Also used by the Fortran backend's --compile.)
-    public :: make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex
+    public :: make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag
 
     !> `--verbose`: report the compile commands run and the libraries loaded.
     logical :: native_verbose = .false.
@@ -406,6 +406,25 @@ contains
         write (buf, '(z8.8,z8.8)') a, b
         h = lower(buf)
     end function hash_hex
+
+    !> A tag for this run of sfort, the same for each call: part of the names
+    !> of temporary files in the cache directory, which runs of sfort at the
+    !> same time share: from the clock's count and the time of day (not the
+    !> random numbers, which the program being run may rely on).
+    function process_tag() result(tag)
+        character(:), allocatable :: tag
+        character(:), allocatable, save :: saved
+        integer(i8) :: count
+        integer :: v(8)
+        character(80) :: buf
+        if (.not. allocated(saved)) then
+            call system_clock(count)
+            call date_and_time(values=v)
+            write (buf, '(i0,8("_",i0))') count, v
+            saved = hash_hex(trim(buf))
+        end if
+        tag = saved
+    end function process_tag
 
     logical function windows()
         windows = os_windows() == 1
