@@ -10,7 +10,7 @@
 !> main program, each external procedure, each module procedure and each
 !> module's specification part. An internal procedure belongs to its host.
 module sf_typing
-    use sf_base, only: i8, int_str, fixed_line
+    use sf_base, only: i8, int_str, fixed_line, real_kind_for, int_kind_for, logical_kind_for
     use sf_ast
     use sf_format, only: format_t, parse_format, data_edits_for
     implicit none
@@ -833,7 +833,7 @@ contains
                                                  'stat_failed_image', 'stat_stopped_image', 'stat_locked', &
                                                  'stat_locked_other_image', 'stat_unlocked', 'numeric_storage_size', &
                                                  'file_storage_size']
-        integer, parameter :: values(25) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2, 6001, 6000, &
+        integer, parameter :: values(25) = [1, 2, 4, 8, 4, 8, -1, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2, 6001, 6000, &
                                             1, 2, 0, 32, 8]
         integer :: i, k, id
         character(:), allocatable :: want, local
@@ -3056,31 +3056,12 @@ contains
                 if (nkids(e) /= 1) return
                 call const_int(plain(kid(e, 1)), s, x, ok)
                 if (.not. ok) return
-                if (x <= 2) then
-                    v = 1
-                else if (x <= 4) then
-                    v = 2
-                else if (x <= 9) then
-                    v = 4
-                else if (x <= 18) then
-                    v = 8
-                else if (x <= 38) then
-                    v = 16
-                else
-                    v = -1
-                end if
+                v = int_kind_for(x)
             case ('selected_logical_kind')
                 if (nkids(e) /= 1) return
                 call const_int(plain(kid(e, 1)), s, x, ok)
                 if (.not. ok) return
-                select case (x)
-                case (:8); v = 1
-                case (9:16); v = 2
-                case (17:32); v = 4
-                case (33:64); v = 8
-                case (65:128); v = 16
-                case default; v = -1
-                end select
+                v = logical_kind_for(x)
             end select
         end select
     end subroutine const_int
@@ -3091,15 +3072,16 @@ contains
         if (nodes(k)%kind == N_KWARG) plain = nodes(k)%a
     end function plain
 
-    !> SELECTED_REAL_KIND(p, r), as gfortran's kinds 4, 8, 10 and 16.
+    !> SELECTED_REAL_KIND(p, r, radix), of sfort's kinds 4 and 8.
     recursive subroutine real_kind(e, s, v, ok)
         integer, value :: e, s
         integer(i8), intent(out) :: v
         logical, intent(out) :: ok
-        integer(i8) :: p, r
+        integer(i8) :: p, r, radix
         integer :: j, k, npos
         p = 0
         r = 0
+        radix = 2
         npos = 0
         ok = .true.
         do j = 1, nkids(e)
@@ -3107,17 +3089,16 @@ contains
             if (nodes(k)%kind == N_KWARG) then
                 if (nodes(k)%name == 'p') call const_int(nodes(k)%a, s, p, ok)
                 if (nodes(k)%name == 'r') call const_int(nodes(k)%a, s, r, ok)
-                if (nodes(k)%name == 'radix') ok = .false.
+                if (nodes(k)%name == 'radix') call const_int(nodes(k)%a, s, radix, ok)
             else
                 npos = npos + 1
                 if (npos == 1) call const_int(k, s, p, ok)
                 if (npos == 2) call const_int(k, s, r, ok)
-                if (npos == 3) ok = .false.
+                if (npos == 3) call const_int(k, s, radix, ok)
             end if
             if (.not. ok) return
         end do
-        ! (As gfortran gives it on this system: see selected_real_kind_value.)
-        v = selected_real_kind(int(max(-99999_i8, min(p, 99999_i8))), int(max(-99999_i8, min(r, 99999_i8))))
+        v = real_kind_for(p, r, radix)
     end subroutine real_kind
 
 end module sf_typing

@@ -1745,7 +1745,9 @@ contains
     contains
         !> The type of guard gg (a wrapper type for an intrinsic type), or
         !> NO_SUCH_KIND for an intrinsic type of a kind that gfortran has and
-        !> sfort lacks, real(real128), which no value can have.
+        !> sfort lacks, which no value can have: real(16), or real(real128),
+        !> whose kind is -1 in sfort. (An extension: a processor rejects a kind
+        !> it lacks, so with -std= it is an error. M_io has such guards.)
         integer function guard_type(gg) result(gty)
             integer, value :: gg
             integer :: bt, ity
@@ -1765,8 +1767,11 @@ contains
             if (bt /= BASE_CHARACTER .and. nodes(gg)%a /= 0) then
                 kk = const_int(nodes(gg)%a)
                 gty = NO_SUCH_KIND
-                if ((bt == BASE_REAL .or. bt == BASE_COMPLEX) .and. (kk == 10 .or. kk == 16)) return
-                if (bt == BASE_INTEGER .and. kk == 16) return
+                if (((bt == BASE_REAL .or. bt == BASE_COMPLEX) .and. (kk == 10 .or. kk == 16 .or. kk < 0)) .or. &
+                    ((bt == BASE_INTEGER .or. bt == BASE_LOGICAL) .and. (kk == 16 .or. kk < 0))) then
+                    call std_extension('a TYPE IS guard of a kind sfort lacks', at_line, at_col)
+                    return
+                end if
             end if
             if (bt == BASE_CHARACTER) then
                 ity = TY_STR

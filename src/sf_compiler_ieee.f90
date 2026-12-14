@@ -619,19 +619,7 @@ contains
             if (sel(3) /= 0) radix = const_int(sel(3))
             call locate(n)
             if (all(sel == 0)) call error(uname//' requires at least one of P, R and RADIX')
-            if (radix /= 2) then
-                r = constant_int(-5_i8, TY_I4)
-            else if (prec <= 6 .and. rng <= 37) then
-                r = constant_int(4_i8, TY_I4)
-            else if (prec <= 15 .and. rng <= 307) then
-                r = constant_int(8_i8, TY_I4)
-            else if (prec > 15 .and. rng > 307) then
-                r = constant_int(-3_i8, TY_I4)
-            else if (prec > 15) then
-                r = constant_int(-1_i8, TY_I4)
-            else
-                r = constant_int(-2_i8, TY_I4)
-            end if
+            r = constant_int(int(real_kind_for(prec, rng, radix), i8), TY_I4)
         end function selected_kind
     end function gen_ieee
 

@@ -8,6 +8,7 @@
 ! gfortran's run-time ones are not always (tanpi(0.25d0) is
 ! 0.99999999999999989, cospi(0.5d0) 6.1e-17 with gfortran 17 on Windows),
 ! and gfortran built with a C library without sinpi (C23) cannot link it.
+! SELECTED_LOGICAL_KIND(65) is -1, as sfort's largest LOGICAL is kind 8 (gfortran: 16).
 ! BACKEND-SKIP: the generated code calls gfortran's SINPI ... ATAN2PI, which are not correctly rounded
 program trig_degrees_pi
 use, intrinsic :: iso_fortran_env, only: logical8, logical16, logical32, logical64, real16

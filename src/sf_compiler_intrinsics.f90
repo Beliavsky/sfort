@@ -1327,8 +1327,8 @@ contains
                     if (nargs == size(args)) call error('too many arguments')
                     nargs = nargs + 1
                     args(nargs) = nodes(a)%a
-                case ('p', 'r')
-                    ! P= and R= are read directly by SELECTED_REAL_KIND.
+                case ('p', 'r', 'radix')
+                    ! P=, R= and RADIX= are read directly by SELECTED_REAL_KIND.
                     if (name /= 'selected_real_kind') call error_at(a, 'keyword argument '// &
                         upper(nodes(a)%name)//'= is not supported for '//upper(name))
                 case default
@@ -1663,17 +1663,8 @@ contains
             v = real_pair(OP_RATAN2PI, folds())
 
         case ('selected_logical_kind')
-            ! (gfortran's kinds; sfort has only LOGICAL(4), and a declaration
-            ! of another kind says so.)
             call want_args(1)
-            select case (int_arg_const(1))
-            case (:8); v = constant_int(1_i8, TY_I4)
-            case (9:16); v = constant_int(2_i8, TY_I4)
-            case (17:32); v = constant_int(4_i8, TY_I4)
-            case (33:64); v = constant_int(8_i8, TY_I4)
-            case (65:128); v = constant_int(16_i8, TY_I4)
-            case default; v = constant_int(-1_i8, TY_I4)
-            end select
+            v = constant_int(int(logical_kind_for(int_arg_const(1)), i8), TY_I4)
 
         case ('mod', 'modulo', 'sign', 'dim')
             call want_args(2)
@@ -1768,21 +1759,7 @@ contains
 
         case ('selected_int_kind')
             call want_args(1)
-            if (int_arg_const(1) <= 2) then
-                v = constant_int(1_i8, TY_I4)
-            else if (int_arg_const(1) <= 4) then
-                v = constant_int(2_i8, TY_I4)
-            else if (int_arg_const(1) <= 9) then
-                v = constant_int(4_i8, TY_I4)
-            else if (int_arg_const(1) <= 18) then
-                v = constant_int(8_i8, TY_I4)
-            else if (int_arg_const(1) <= 38) then
-                ! (gfortran's INTEGER(16), which sfort does not have: a
-                ! declaration of that kind says so.)
-                v = constant_int(16_i8, TY_I4)
-            else
-                v = constant_int(-1_i8, TY_I4)
-            end if
+            v = constant_int(int(int_kind_for(int_arg_const(1)), i8), TY_I4)
 
         case ('selected_real_kind')
             v = selected_real_kind_value()
@@ -2223,28 +2200,27 @@ contains
 
         function selected_real_kind_value() result(r)
             type(val_t) :: r
-            integer(i8) :: prec, rng
+            integer(i8) :: prec, rng, radix
             integer :: j, ak
             prec = 0
             rng = 0
-            if (nargs > 2) call error('SELECTED_REAL_KIND accepts at most P and R')
+            radix = 2
+            if (nargs > 3) call error('SELECTED_REAL_KIND accepts at most P, R and RADIX')
             if (nargs >= 1) prec = const_int(args(1))
-            if (nargs == 2) rng = const_int(args(2))
+            if (nargs >= 2) rng = const_int(args(2))
+            if (nargs == 3) radix = const_int(args(3))
             do j = 1, nkids(n)
                 ak = kid(n, j)
                 if (nodes(ak)%kind == N_KWARG) then
                     select case (nodes(ak)%name)
                     case ('p'); prec = const_int(nodes(ak)%a)
                     case ('r'); rng = const_int(nodes(ak)%a)
+                    case ('radix'); radix = const_int(nodes(ak)%a)
                     end select
                 end if
             end do
             call locate(n)
-            ! gfortran's value on this system, as the gfortran that built sfort
-            ! gives it: on x86-64 18 digits are kind 10, on ARM kind 16. (Kinds
-            ! 10 and 16 sfort has no variables of: a declaration says so.)
-            r = constant_int(int(selected_real_kind(int(max(-99999_i8, min(prec, 99999_i8))), &
-                                                    int(max(-99999_i8, min(rng, 99999_i8)))), i8), TY_I4)
+            r = constant_int(int(real_kind_for(prec, rng, radix), i8), TY_I4)
         end function selected_real_kind_value
 
     end function gen_call

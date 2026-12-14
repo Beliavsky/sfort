@@ -11,6 +11,7 @@ module sf_base
     character(*), parameter :: SFORT_VERSION = '0.1.0'
     public :: i4, i8, sp, dp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
+    public :: real_kind_for, int_kind_for, logical_kind_for
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     integer, parameter :: EXIT_SOURCE_ERROR = 1, EXIT_RUNTIME_ERROR = 2
@@ -117,6 +118,60 @@ contains
             if (c >= iachar('A') .and. c <= iachar('Z')) r(i:i) = achar(c + 32)
         end do
     end function lower
+
+    !> SELECTED_REAL_KIND(P, R, RADIX) for sfort's REAL kinds, 4 and 8 (the
+    !> standard requires only two, default REAL and double precision): the
+    !> smaller kind with precision p and range r, else -1 if no kind has
+    !> the precision, -2 if none has the range, -3 if neither, -5 if the
+    !> radix is not 2. (-4, each but not both, cannot happen: kind 8 has
+    !> more of both than kind 4.)
+    pure integer function real_kind_for(p, r, radix) result(k)
+        integer(i8), intent(in) :: p, r, radix
+        if (radix /= 2) then
+            k = -5
+        else if (p <= 6 .and. r <= 37) then
+            k = 4
+        else if (p <= 15 .and. r <= 307) then
+            k = 8
+        else if (p > 15 .and. r > 307) then
+            k = -3
+        else if (p > 15) then
+            k = -1
+        else
+            k = -2
+        end if
+    end function real_kind_for
+
+    !> SELECTED_INT_KIND(R) for sfort's INTEGER kinds, 1, 2, 4 and 8: the
+    !> smallest with range r, else -1.
+    pure integer function int_kind_for(r) result(k)
+        integer(i8), intent(in) :: r
+        if (r <= 2) then
+            k = 1
+        else if (r <= 4) then
+            k = 2
+        else if (r <= 9) then
+            k = 4
+        else if (r <= 18) then
+            k = 8
+        else
+            k = -1
+        end if
+    end function int_kind_for
+
+    !> SELECTED_LOGICAL_KIND(BITS) for sfort's LOGICAL kinds, 1, 2, 4 and 8
+    !> (of 8, 16, 32 and 64 bits): the smallest of at least that many bits,
+    !> else -1.
+    pure integer function logical_kind_for(bits) result(k)
+        integer(i8), intent(in) :: bits
+        select case (bits)
+        case (:8); k = 1
+        case (9:16); k = 2
+        case (17:32); k = 4
+        case (33:64); k = 8
+        case default; k = -1
+        end select
+    end function logical_kind_for
 
     function int_str(i) result(s)
         integer(i8), intent(in) :: i

@@ -1,6 +1,8 @@
-! SELECTED_REAL_KIND and SELECTED_INT_KIND give gfortran's values (x86-64),
-! including kinds 10 and 16, which sfort has no variables of, and the
-! negative values for no kind.
+! SELECTED_REAL_KIND and SELECTED_INT_KIND give sfort's kinds (REAL 4 and 8,
+! INTEGER 1 to 8) and the standard's negative values for no kind: not
+! gfortran's, which has REAL kinds 10 and 16 and INTEGER 16, so the output
+! is in selected_kinds.out.
+! BACKEND-SKIP: the compiled program has gfortran's kinds
 program selected_kinds
 implicit none
 integer, parameter :: ep = selected_real_kind(18), qp = selected_real_kind(30)
