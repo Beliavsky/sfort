@@ -306,7 +306,7 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 40 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 44 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
@@ -319,14 +319,17 @@ array bounds, CLASS INTENT(OUT) dummies), yaftree (7 of 7 since
 procedure pointer component defaults, TRANSFER of CLASS(*), implied-shape
 PARAMETER arrays of derived type, ASSOCIATE with arrays of derived type,
 arrays of structures with CLASS(*) components, MOVE_ALLOC to CLASS(*)), VectorClass (1 of 1; RETURN in its main
-program since 2026-12-14), mheap (1 of 1), enumul's `openclose` and `readwrite` (since 2026-12-14:
+program since 2026-12-14), mheap (1 of 1), farena (1 of 1 since 2026-12-14: SIZE(KIND=), and pointers
+into the arena's ALLOCATABLE components, which CLASS dummies of a TARGET
+variable passed whole now point into), enumul (4 of 4; `openclose` and `readwrite` since 2026-12-14:
 initial values from components of named constants, implied-shape arrays
-with lower bounds), and one or two programs each of
-Fortran-Linked-List, gFTL, list, collections and
+with lower bounds), gFTL's two cmake probes (scalar POINTER
+function results into a CLASS dummy's component, by 2026-12-14), and one or
+two programs each of Fortran-Linked-List, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 65, by cause (the number of programs, and examples):
+The other 61, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
@@ -340,8 +343,6 @@ The other 65, by cause (the number of programs, and examples):
     (fortran-elements' `test_list`, whose CLASS(*) components of elements
     of an ALLOCATABLE array component work since 2026-12-14), arrays of
     CLASS(*) (2: any).
-  - Scalar POINTER function results of intrinsic type (2: gFTL's cmake
-    probes, which point into a CLASS dummy's component).
   - Pointers to components of derived type (`data => node%value`), and
     CLASS(*) pointers to CLASS(*) dummies and to variables that are not
     CLASS(*) (5: fhash, whose array components, pointers and CLASS objects
@@ -362,9 +363,7 @@ The other 65, by cause (the number of programs, and examples):
     with `-fwrapv` it matches), its other 2 programs pass.
   - A type with a component of its own type other than a pointer, that is
     an ALLOCATABLE one (2: quadtree-fortran).
-  - Pointers into ALLOCATABLE components of a CLASS dummy,
-    `ptr(1:n) => self%data(i:j)` (1: farena, whose `SIZE(KIND=)` works
-    since 2026-12-14). Finalization of objects held by CLASS(*) pointers
+  - Finalization of objects held by CLASS(*) pointers
     when they are deallocated (1: flist's `linked_list_test`, whose values
     are right since ALLOCATE of an associated CLASS(*) pointer stopped
     freeing the old target, 2026-12-14; only its finalizer messages are

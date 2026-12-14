@@ -345,9 +345,12 @@ contains
     end subroutine note_ptr_inits
 
     !> The names of the variables that are targets of => anywhere in the
-    !> program (also of pointer initialization), for heap_target.
+    !> program (also of pointer initialization), for heap_target; and those
+    !> given to procedures, as whole arguments or as the object of a CALL of
+    !> a binding, whose TARGET dummies may point into them (held in a heap,
+    !> a CLASS dummy is the object itself, not a copy).
     subroutine note_ptr_targets()
-        integer :: k, x
+        integer :: k, x, j
         ptr_target_names = '|'
         do k = 1, size(nodes)
             x = 0
@@ -355,12 +358,28 @@ contains
                 x = nodes(k)%b
             else if (nodes(k)%kind == N_ENTITY .and. nodes(k)%ival == 1) then
                 x = nodes(k)%a
+            else if (nodes(k)%kind == N_CALL_STMT .or. nodes(k)%kind == N_CALL) then
+                do j = 1, nkids(k)
+                    x = kid(k, j)
+                    if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+                    if (x > 0) call note(x)
+                end do
+                x = 0
+                if (nodes(k)%kind == N_CALL_STMT) x = nodes(k)%a
             end if
             if (x <= 0) cycle
-            if (nodes(x)%kind /= N_NAME) cycle
-            if (index(ptr_target_names, '|'//nodes(x)%name//'|') > 0) cycle
-            ptr_target_names = ptr_target_names//nodes(x)%name//'|'
+            do while (nodes(x)%kind == N_COMPONENT)
+                x = nodes(x)%a
+            end do
+            call note(x)
         end do
+    contains
+        subroutine note(n)
+            integer, value :: n
+            if (nodes(n)%kind /= N_NAME) return
+            if (index(ptr_target_names, '|'//nodes(n)%name//'|') > 0) return
+            ptr_target_names = ptr_target_names//nodes(n)%name//'|'
+        end subroutine note
     end subroutine note_ptr_targets
 
     !> At the end of a specification part: a type that a POINTER component

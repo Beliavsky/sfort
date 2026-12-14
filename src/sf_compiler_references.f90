@@ -716,6 +716,10 @@ contains
         syms(w)%alloc_scalar = syms(sid)%box_scalar
         syms(w)%own_lengths = syms(sid)%box_own
         syms(w)%is_any = syms(sid)%box_any
+        ! (A component of an object in a heap, one allocated through a pointer
+        ! or a CLASS dummy's object, can be a target: its storage is the
+        ! box's, which the window shares.)
+        syms(w)%is_target = index(syms(sid)%name, '$heap#') == 1
         prog%arrays(syms(w)%arr)%is_scalar = syms(sid)%box_scalar
         if (whole) then
             r = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
