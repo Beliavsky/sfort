@@ -306,7 +306,7 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 44 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 45 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
@@ -319,7 +319,9 @@ array bounds, CLASS INTENT(OUT) dummies), yaftree (7 of 7 since
 procedure pointer component defaults, TRANSFER of CLASS(*), implied-shape
 PARAMETER arrays of derived type, ASSOCIATE with arrays of derived type,
 arrays of structures with CLASS(*) components, MOVE_ALLOC to CLASS(*)), VectorClass (1 of 1; RETURN in its main
-program since 2026-12-14), mheap (1 of 1), farena (1 of 1 since 2026-12-14: SIZE(KIND=), and pointers
+program since 2026-12-14), mheap (1 of 1), flist's `linked_list_test` (since 2026-12-14: ALLOCATE of
+an associated CLASS(*) pointer keeps the old target, finalization of
+CLASS(*) objects by their dynamic type), farena (1 of 1 since 2026-12-14: SIZE(KIND=), and pointers
 into the arena's ALLOCATABLE components, which CLASS dummies of a TARGET
 variable passed whole now point into), enumul (4 of 4; `openclose` and `readwrite` since 2026-12-14:
 initial values from components of named constants, implied-shape arrays
@@ -329,7 +331,7 @@ two programs each of Fortran-Linked-List, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 61, by cause (the number of programs, and examples):
+The other 60, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
@@ -363,11 +365,7 @@ The other 61, by cause (the number of programs, and examples):
     with `-fwrapv` it matches), its other 2 programs pass.
   - A type with a component of its own type other than a pointer, that is
     an ALLOCATABLE one (2: quadtree-fortran).
-  - Finalization of objects held by CLASS(*) pointers
-    when they are deallocated (1: flist's `linked_list_test`, whose values
-    are right since ALLOCATE of an associated CLASS(*) pointer stopped
-    freeing the old target, 2026-12-14; only its finalizer messages are
-    missing). Defined input/output (1: flinkedlist; its
+  - Defined input/output (1: flinkedlist; its
     other program, whose POINTER component names a type defined later,
     which works since 2026-12-14, stops at array results of a type with
     POINTER components).

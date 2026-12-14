@@ -762,6 +762,13 @@ module sf_compiler
     type(name_t), allocatable :: pfwd_names(:)
     integer, allocatable :: pfwd_sc(:), pfwd_node(:), pfwd_iface(:)
     integer :: npfwd = 0
+    !> Finalization of CLASS(*) objects, by their dynamic types: each
+    !> deallocation moves the value into slot anyfin_slot and calls the
+    !> dispatcher (gen_any_finalizer), made once every unit is compiled, as
+    !> types with FINAL subroutines may come later; anyfin_pcs are those
+    !> calls, patched to its entry.
+    integer :: anyfin_slot = 0, nanyfin = 0
+    integer, allocatable :: anyfin_pcs(:)
     integer :: ncommon_obj = 0
     type(name_t), allocatable :: common_key(:)
     integer, allocatable :: common_slot(:), common_ty(:)
@@ -1870,6 +1877,13 @@ module sf_compiler
         module logical function any_pointer(t)
             integer, value :: t
         end function any_pointer
+
+        module subroutine finalize_any(slot)
+            integer, value :: slot
+        end subroutine finalize_any
+
+        module subroutine gen_any_finalizer()
+        end subroutine gen_any_finalizer
 
         module recursive subroutine any_array_assign(t, v)
             integer, value :: t, v

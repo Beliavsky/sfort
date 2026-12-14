@@ -866,6 +866,18 @@ of type t needs that of another object of type t (a recursive type), it
 calls an out-of-line copy compiled once, which keeps the handles on a
 stack of its own, so that it can call itself.
 
+An object held by a CLASS(*) variable or component may be of any type,
+including one declared after the code that deallocates it (a container
+module compiled before its user's types). So its finalization is found at
+run time: each deallocation (DEALLOCATE, assignment over an allocated value,
+an INTENT(OUT) dummy, a local at RETURN) moves the value into one global slot
+and calls (OP_CALL) a dispatcher compiled after every unit
+(`gen_any_finalizer`), whose entry patches those calls. The dispatcher splits
+the value into its dynamic type and its object, compares the type with every
+type that has FINAL subroutines, and finalizes the object as that type. Its
+slots are a frame of their own (OP_FRAME_SAVE, as a recursive procedure's), so
+a FINAL subroutine can deallocate another CLASS(*) object.
+
 An ELEMENTAL subroutine called with arrays is called in a loop over the
 first array's elements; other arrays are indexed at the same offset from
 their lower bounds, and an array expression is first stored in a hidden

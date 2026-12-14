@@ -429,6 +429,7 @@ contains
             type(val_t) :: z
             jp = 0
             if (procs(pid)%dopt(i)) jp = emit(OP_JMPF, 0, procs(pid)%dpres(i), 0, 0, 0, at_line, at_col)
+            call finalize_any(procs(pid)%dstore(i))
             ipc = emit(OP_ANY_FREE, 0, procs(pid)%dstore(i), 0, 0, 0, at_line, at_col)
             z = constant_int(0_i8, TY_I8)
             ipc = emit(OP_MOVI, procs(pid)%dstore(i), z%slot, 0, 0, 0, at_line, at_col)

@@ -11,6 +11,8 @@ contains
         integer, value :: root
         integer :: i, u, pc, main, start
         allocate (cstack(64))
+        anyfin_slot = 0
+        nanyfin = 0
         allocate (prep_loop(size(nodes)), prep_kind(size(nodes)), prep_slot(size(nodes)), prep_ty(size(nodes)))
         prep_loop = 0
         allocate (leaves(256))
@@ -57,6 +59,11 @@ contains
         end do
         call patch_target(start, prog%nc + 1)
         call compile_main(main)
+        ! (After the main program's end: reached only by its calls.)
+        cur_scope = ext_scope
+        unit_scope = ext_scope
+        cur_proc = 0
+        call gen_any_finalizer()
         call check_recursion()
         call check_finals()
         call build_dispatch()

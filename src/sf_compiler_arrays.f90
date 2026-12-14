@@ -1264,6 +1264,7 @@ contains
                 else
                     lo = gen_expr(k)
                     call locate(k)
+                    call finalize_any(lo%slot)
                     pc = emit(OP_ANY_FREE, 0, lo%slot, 0, 0, 0, at_line, at_col)
                     spec = new_node(N_INT, nodes(k)%line, nodes(k)%col)
                     nodes(spec)%name = '0'

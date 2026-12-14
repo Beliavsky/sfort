@@ -278,6 +278,84 @@ contains
 
     !> Finalization of the object with handle h (none when h is 0), by its
     !> dynamic type if poly.
+    !> Finalization of the object of the CLASS(*) value in slot (0: none),
+    !> before it is freed (F2018 7.5.6.3): a call of the dispatcher, which
+    !> runs the FINAL subroutines of its dynamic type.
+    module subroutine finalize_any(slot)
+        integer, value :: slot
+        integer :: pc
+        integer, allocatable :: tmp(:)
+        if (anyfin_slot == 0) then
+            anyfin_slot = new_slot(BANK_INT, '', .false.)
+            allocate (anyfin_pcs(16))
+            nanyfin = 0
+        end if
+        pc = emit(OP_MOVI, anyfin_slot, slot, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_CALL, 0, 0, 0, 0, 0, at_line, at_col)
+        if (nanyfin == size(anyfin_pcs)) then
+            allocate (tmp(2*nanyfin))
+            tmp(1:nanyfin) = anyfin_pcs
+            call move_alloc(tmp, anyfin_pcs)
+        end if
+        nanyfin = nanyfin + 1
+        anyfin_pcs(nanyfin) = pc
+    end subroutine finalize_any
+
+    !> The dispatcher that finalize_any calls, after all units are compiled:
+    !> for the value in anyfin_slot (dynamic type * ANY_SHIFT + object), the
+    !> finalization of its object by its type's FINAL subroutines. Its slots
+    !> are a frame of their own, saved when a FINAL subroutine deallocates
+    !> another CLASS(*) object.
+    module subroutine gen_any_finalizer()
+        integer :: entry, fid, t, pc, jt, row, k, nend
+        integer, allocatable :: ends(:)
+        type(val_t) :: v, tv, cv, tc, c
+        if (anyfin_slot == 0) return
+        entry = prog%nc + 1
+        do k = 1, nanyfin
+            prog%a(anyfin_pcs(k)) = entry
+        end do
+        fid = new_frame()
+        prog%frames(fid)%ilo = prog%ni + 1
+        prog%frames(fid)%rlo = prog%nr + 1
+        prog%frames(fid)%llo = prog%nl + 1
+        prog%frames(fid)%clo = prog%ncs + 1
+        prog%frames(fid)%zlo = prog%nz + 1
+        prog%frames(fid)%alo = prog%narr + 1
+        pc = emit(OP_FRAME_SAVE, 0, fid, 0, 0, 0, at_line, at_col)
+        v = temp(TY_I8)
+        pc = emit(OP_MOVI, v%slot, anyfin_slot, 0, 0, 0, at_line, at_col)
+        cv = constant_int(ANY_SHIFT, TY_I8)
+        tv = temp(TY_I8)
+        pc = emit(OP_IDIV, tv%slot, v%slot, cv%slot, 0, 8, at_line, at_col)
+        row = hidden_handle()
+        pc = emit(OP_IMOD, syms(row)%slot, v%slot, cv%slot, 0, 8, at_line, at_col)
+        allocate (ends(max(ndtypes, 1)))
+        nend = 0
+        do t = 1, ndtypes
+            if (.not. fin_static(t)) cycle
+            tc = constant_int(int(t, i8), TY_I8)
+            c = temp(TY_L)
+            pc = emit(OP_IEQ, c%slot, tv%slot, tc%slot, 0, 0, at_line, at_col)
+            jt = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            call finalize_row(name_node_of(row), t)
+            nend = nend + 1
+            ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+            call patch_target(jt, prog%nc + 1)
+        end do
+        do k = 1, nend
+            call patch_target(ends(k), prog%nc + 1)
+        end do
+        pc = emit(OP_FRAME_RESTORE, 0, fid, 0, 0, 0, at_line, at_col)
+        pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
+        prog%frames(fid)%ihi = prog%ni
+        prog%frames(fid)%rhi = prog%nr
+        prog%frames(fid)%lhi = prog%nl
+        prog%frames(fid)%chi = prog%ncs
+        prog%frames(fid)%zhi = prog%nz
+        prog%frames(fid)%ahi = prog%narr
+    end subroutine gen_any_finalizer
+
     module recursive subroutine finalize_handle(h, dt, poly, mode)
         integer, value :: h, dt
         logical, intent(in) :: poly
@@ -336,6 +414,13 @@ contains
         type(val_t) :: v
         id = lookup(name)
         if (id == 0) return
+        if (syms(id)%is_any .and. syms(id)%rank == 0) then
+            ! (An ALLOCATABLE CLASS(*) scalar: also freed.)
+            v = gen_expr(name_node_of(id))
+            call finalize_any(v%slot)
+            pc = emit(OP_ANY_FREE, 0, v%slot, 0, 0, 0, at_line, at_col)
+            return
+        end if
         if (syms(id)%ptr_dt > 0 .and. syms(id)%rank == 0) then
             call finalize_handle(name_node_of(lookup(name//'$h')), syms(id)%ptr_dt, syms(id)%is_class)
         else if (syms(id)%ptr_dt > 0) then
@@ -396,16 +481,20 @@ contains
     end subroutine finalize_target
 
     !> Local variable name of type dt is finalized on leaving its procedure
-    !> (or BLOCK), unless it is saved.
+    !> (or BLOCK), unless it is saved. dt = -1: an ALLOCATABLE CLASS(*)
+    !> scalar, whose object is finalized by its dynamic type (FINAL
+    !> subroutines may be declared later) and freed.
     module subroutine register_local(name, dt, poly, attrs)
         character(*), intent(in) :: name
         integer, value :: dt, attrs
         logical, intent(in) :: poly
         type(name_t), allocatable :: tmp(:)
-        if (nfinals_total == 0) return
+        if (dt /= -1 .and. nfinals_total == 0) return
         if (cur_proc == 0 .and. fin_blocks == 0) return
         if (iand(attrs, DECL_SAVE + DECL_POINTER) /= 0) return
-        if (.not. needs_final(dt, poly)) return
+        if (dt /= -1) then
+            if (.not. needs_final(dt, poly)) return
+        end if
         if (.not. allocated(finloc)) allocate (finloc(16))
         if (nfinloc == size(finloc)) then
             allocate (tmp(2*nfinloc))
@@ -1005,6 +1094,7 @@ contains
             syms(id)%is_alloc = iand(attrs, DECL_ALLOCATABLE) /= 0
             syms(id)%is_pointer = iand(attrs, DECL_POINTER) /= 0
             call set_access(nodes(e)%name, attrs)
+            if (syms(id)%is_alloc) call register_local(nodes(e)%name, -1, .false., attrs)
         end do
     end subroutine declare_any
 

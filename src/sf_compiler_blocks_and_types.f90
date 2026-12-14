@@ -2257,6 +2257,7 @@ contains
         if (.not. keep) then
             old = gen_expr(t)
             call locate(t)
+            call finalize_any(old%slot)
             pc = emit(OP_ANY_FREE, 0, old%slot, 0, 0, 0, at_line, at_col)
         end if
         call raw_store(t, name_node_of(hid))
