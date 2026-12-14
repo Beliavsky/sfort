@@ -1711,7 +1711,13 @@ contains
         c = 0
         if (.not. procs(pid)%dopt(i)) return
         if (procs(pid)%dalloc(i) .or. procs(pid)%dpointer(i) .or. procs(pid)%dptr_dt(i) /= 0 .or. &
-            procs(pid)%dproc(i) /= 0 .or. procs(pid)%dany(i)) return
+            procs(pid)%dproc(i) /= 0 .or. procs(pid)%dany(i)) then
+            ! (An OPTIONAL dummy of the caller passes its absence on.)
+            if (nodes(k)%kind /= N_NAME) return
+            id = lookup(nodes(k)%name)
+            if (id > 0) c = syms(id)%pres
+            return
+        end if
         if (nodes(k)%kind == N_CALL .and. index(nodes(k)%name, '$heap#') == 1 .and. nkids(k) >= 1) then
             ! A leaf of an ALLOCATABLE or POINTER structure: its handle.
             h = kid(k, 1)

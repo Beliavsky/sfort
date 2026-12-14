@@ -1,3 +1,5 @@
+! A CLASS(a) POINTER component pointing to a TARGET variable of an
+! extension of a, then SELECT TYPE on it.
 module m
 type :: a
   integer :: v = 1
@@ -9,7 +11,7 @@ type :: holder
   class(a), pointer :: p => null()
 end type holder
 end module m
-program p
+program class_ptr_component_to_target
 use m
 type(holder) :: h
 type(b), target :: x
@@ -18,6 +20,4 @@ select type (q => h%p)
 type is (b)
   print *, q%w
 end select
-end program p
-! EXPECT-EXIT: 1
-! EXPECT-STDERR: unsupported_poly_ptr_comp.f90:16:8: error: pointing to a type(b) variable is not supported yet; only to objects allocated through pointers
+end program class_ptr_component_to_target

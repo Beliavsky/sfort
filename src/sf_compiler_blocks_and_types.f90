@@ -1432,10 +1432,11 @@ contains
                     lo = 1
                     ext = 0
                     slot = 0
-                    if (nodes(e)%a /= 0) slot = new_slot(BANK_INT, '', .true., ival=0_i8)
+                    k = new_ppc(nodes(d)%name)
+                    if (nodes(e)%a /= 0) slot = new_slot(BANK_INT, '', .true., ival=ppc_default(e, k))
                     call add_component(dt, nodes(e)%name, TY_I8, 0, 0, lo, ext, -1, slot, .false., .false., &
                                        .false., .false.)
-                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%pproc = new_ppc(nodes(d)%name)
+                    dtypes(dt)%leaves(dtypes(dt)%nleaf)%pproc = k
                     dtypes(dt)%leaves(dtypes(dt)%nleaf)%nopass = iand(attrs, DECL_NOPASS) /= 0
                 end do
                 cycle

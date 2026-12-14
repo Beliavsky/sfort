@@ -2149,8 +2149,10 @@ contains
                 z = new_node(N_INT, nodes(v)%line, nodes(v)%col)
                 nodes(z)%name = '0'
             else
-                if (.not. is_any_node(v)) &
-                    call error('pointers of CLASS(*) to targets that are not CLASS(*) are not supported yet')
+                if (.not. is_any_node(v)) then
+                    call ptr_to_object()
+                    return
+                end if
                 bid = lookup(nodes(v)%name)
                 if (nodes(v)%kind == N_CALL .and. syms(bid)%proc > 0) then
                     if (any_attr(v) /= 2) call error('the target of => must be a variable, a pointer or null(); "'// &
@@ -2170,6 +2172,64 @@ contains
             call emit_assignment(t, z)
             raw_any = .false.
         end subroutine any_ptr_assign
+
+        !> A CLASS(*) pointer t => v, v an object of derived type in a heap
+        !> (a pointer, an ALLOCATABLE scalar, a TARGET variable held there, or
+        !> such a component): t's value is v's dynamic type and v's own object,
+        !> not a copy, so that both designate the same object.
+        subroutine ptr_to_object()
+            integer :: hv, vdt, hid, row, q, vid, pc, jf
+            logical :: poly
+            type(val_t) :: tv, c, zero
+            hv = dt_handle(v, vdt, poly)
+            if (hv == 0) then
+                if (.not. is_struct(v, vdt)) call error('pointers of CLASS(*) to targets of intrinsic type are not '// &
+                                                       'supported yet')
+                if (nodes(v)%kind == N_NAME) then
+                    vid = lookup(nodes(v)%name)
+                    if (vid > 0) then
+                        if (.not. (syms(vid)%is_target .or. is_dummy_symbol(vid))) &
+                            call error('"'//syms(vid)%name//'" needs the TARGET attribute to be the target of a pointer')
+                    end if
+                end if
+                call error('pointing to a '//dt_name(vdt)//' variable is not supported yet, except to a TARGET '// &
+                           'scalar of a module or the main program')
+            end if
+            if (nodes(v)%kind == N_NAME .or. nodes(v)%kind == N_CALL) then
+                vid = lookup(nodes(v)%name)
+                if (vid > 0) then
+                    if (syms(vid)%proc > 0 .and. nodes(v)%kind == N_CALL) then
+                        continue
+                    else if (nodes(v)%kind == N_NAME .and. .not. (syms(vid)%is_pointer .or. syms(vid)%is_target &
+                             .or. is_dummy_symbol(vid))) then
+                        call error('"'//syms(vid)%name//'" needs the TARGET attribute to be the target of a pointer')
+                    end if
+                end if
+            end if
+            row = hidden_handle()
+            call emit_assignment(name_node_of(row), hv)
+            call locate(v)
+            hid = hidden_handle()
+            ! (A disassociated pointer: 0, a disassociated CLASS(*) pointer.)
+            zero = constant_int(0_i8, TY_I8)
+            pc = emit(OP_MOVI, syms(hid)%slot, zero%slot, 0, 0, 0, at_line, at_col)
+            c = temp(TY_L)
+            pc = emit(OP_INE, c%slot, syms(row)%slot, zero%slot, 0, 8, at_line, at_col)
+            jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+            if (poly) then
+                q = new_node(N_CALL, at_line, at_col)
+                nodes(q)%name = tid_name(vdt)
+                call add_kid(q, name_node_of(row))
+                tv = gen_expr(q)
+            else
+                tv = constant_int(int(vdt, i8), TY_I8)
+            end if
+            call any_combine(hid, tv, row)
+            call patch_target(jf, prog%nc + 1)
+            raw_any = .true.
+            call emit_assignment(t, name_node_of(hid))
+            raw_any = .false.
+        end subroutine ptr_to_object
     end subroutine gen_ptr_assign
 
     module logical function is_dummy_symbol(id)
@@ -2270,6 +2330,12 @@ contains
                     end if
                     x = gen_expr(h)
                     call locate(n)
+                    if (syms(id)%pslot == 0) then
+                        ! (A component's default may be a forward value.)
+                        y = temp(TY_I8)
+                        pc = emit(OP_CALL_INTRINSIC, y%slot, x%slot, 0, S_PROC_VALUE, 0, at_line, at_col)
+                        x = y
+                    end if
                     if (nkids(n) == 2) then
                         t = kid(n, 2)
                         if (nodes(t)%kind == N_KWARG) t = nodes(t)%a

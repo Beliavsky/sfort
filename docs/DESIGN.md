@@ -686,6 +686,17 @@ leaf. Canonicalization turns `p` into the heap element `$heap(p$h)`, so
 machinery for arrays of structures compiles; pointer assignment,
 ALLOCATE, NULLIFY and ASSOCIATED work on the handles.
 
+A TARGET scalar of derived type that pointers point to must then be an
+object of the heap too. Before compiling, `note_ptr_targets` collects the
+names of the targets of every `=>` (and pointer initialization) in the
+program; a TARGET scalar of a module or the main program with such a name
+(`heap_target`) is declared as an ALLOCATABLE scalar is, a handle `x$h`,
+and allocated with its type's default values: where it is declared in the
+main program, at the start of the main program for a module's. Its uses
+are those of a heap element, so `p => x` stores its handle and the
+pointer aliases it. (Locals of procedures are not yet held this way: they
+would need freeing on return.)
+
 An array of pointers to a derived type, `type(t), pointer :: p(:)`, is
 instead a structure whose leaves are array pointers: `p%c` is a POINTER
 array of the component's rank plus `p`'s. `p => x` (an array of structures,
@@ -797,6 +808,11 @@ pointer variable is: in the function, the result is a pointer whose handle
 is the result's slot, and `dt_handle` takes a reference to the function as
 that handle, so `p => f(x)`, ASSOCIATED and actual arguments work on it.
 
+A CLASS(*) pointer pointed to an object of derived type that lives in a
+heap (`p => q` for a TYPE or CLASS pointer q, an ALLOCATABLE TARGET, a
+TARGET variable held in a heap) takes that object's own row with its
+dynamic type, not a copy, so the two alias.
+
 SAME_TYPE_AS and EXTENDS_TYPE_OF compare dynamic types as type numbers: a
 CLASS(*) value's type, a CLASS handle's type column (the declared type when
 the handle is 0), or the declared type. EXTENDS_TYPE_OF follows the parents
@@ -873,6 +889,12 @@ to, as gfortran does. A call `obj%f(x)` of a component is rewritten into a
 call of its interface with `obj` first (unless NOPASS), made through the
 component's value.
 
+A component's default `=> f` may name a module procedure defined after
+the type, not yet declared when the type is compiled. Its default value is
+then -k, a forward value: `resolve_ppc_defaults` checks f after compiling
+and records its number in `prog%pfwd(k)`, which `OP_CALLP` and ASSOCIATED
+(`S_PROC_VALUE`) use in place of -k.
+
 A dummy procedure with an implicit interface (EXTERNAL, or only called) has
 a placeholder interface that agrees with any procedure. Each call through
 it makes an interface from the call's arguments (types, kinds, ranks; the
@@ -884,7 +906,9 @@ An OPTIONAL dummy has a LOGICAL slot telling whether it is present, which
 the caller sets. An OPTIONAL dummy of the caller passed on to another
 passes its own flag and its value (whether defined or not), and a scalar
 given to a dummy that may change it is copied back, so an absent one stays
-absent. An ALLOCATABLE or POINTER actual argument of an OPTIONAL dummy that
+absent. An OPTIONAL dummy of the caller given to an ALLOCATABLE, POINTER, CLASS(*)
+or procedure OPTIONAL dummy passes its flag the same way (`present_actual`).
+An ALLOCATABLE or POINTER actual argument of an OPTIONAL dummy that
 is neither (`present_actual`) gives a flag computed at run time
 (ALLOCATED, ASSOCIATED, or a nonzero handle); the code that evaluates the
 argument, passes it and copies it back is skipped when the flag is false,
@@ -1101,6 +1125,9 @@ declared kind (LOGICAL as gfortran's 0 and 1), concatenates them, and
 decodes them as the elements of a rank-1 array of MOLD's type: SIZE of them,
 or one for a scalar result, or as many as the bytes fill, zero bytes making
 up the rest. Only MOLD's type is used, and its length for CHARACTER.
+A CLASS(*) scalar source has no type at compile time: the code tests its
+dynamic type against each intrinsic type's wrapper and transfers the
+wrapped value of the one it holds.
 
 ## Assumed rank
 

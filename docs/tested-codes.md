@@ -306,27 +306,29 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 29 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 33 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1), fortranDF (2 of 2), M_flatten (7 of 7: `alt4` since
 fixes of 2026-12-12, the other 6 since POINTER results that alias their
 target, 2026-12-14), MAC (5 of 6 since 2026-12-14: type-bound calls in
-array bounds, CLASS INTENT(OUT) dummies), and one or two programs each of
+array bounds, CLASS INTENT(OUT) dummies), yaftree (4 of 7 since
+2026-12-14: CLASS(*) function results and pointers to objects, SAME_TYPE_AS,
+procedure pointer component defaults, TRANSFER of CLASS(*)), and one or two programs each of
 Fortran-Linked-List, gFTL, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 76, by cause (the number of programs, and examples):
+The other 72, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
     which uses it unless built by flang or NVIDIA's compiler; it stopped
     at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13).
-  - CLASS(*) pointers to targets that are not CLASS(*) (7: yaftree's
-    `ptr => not_found`; its CLASS(*) and derived-type POINTER results,
-    SAME_TYPE_AS and its recursive ALLOCATABLE components work since
-    2026-12-14).
+  - yaftree's other 3: an implied-shape PARAMETER array of derived type
+    (`benchmark`), ASSOCIATE with an array of derived type (`traverse`),
+    MOVE_ALLOC to a CLASS(*) component of an object reached through a
+    pointer (`node_ref`).
   - C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
     prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
     to its argument that callers change it through, pass since

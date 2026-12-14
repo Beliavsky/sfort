@@ -1126,10 +1126,16 @@ contains
         type(val_t) :: av
         type(val_t) :: src, sz, ln
         integer :: mty, t, pc, sdt, lenode, szslot, lnslot
+        logical :: any_source
         if (is_struct(actual(1), sdt) .or. is_struct(actual(2), sdt)) &
             call error_at(n, 'TRANSFER of derived types is not supported yet')
         mty = value_type(actual(2))
-        src = assumed_rank_actual(actual(1))
+        any_source = is_any_node(actual(1)) .and. rank_of(actual(1)) == 0
+        if (any_source) then
+            src = gen_expr(actual(1))
+        else
+            src = assumed_rank_actual(actual(1))
+        end if
         szslot = 0
         if (actual(3) /= 0) then
             if (rank_of(actual(3)) > 0) call error_at(actual(3), 'the SIZE argument of TRANSFER must be a scalar')
@@ -1149,8 +1155,46 @@ contains
         call locate(n)
         t = new_temp_array(1, mty)
         if (mty == TY_STR) prog%arrays(t)%clen = -1
-        pc = emit(OP_TRANSFER, t, src%slot, szslot, merge(1, 0, one .and. actual(3) == 0), lnslot, at_line, at_col)
+        if (any_source) then
+            call transfer_any()
+        else
+            pc = emit(OP_TRANSFER, t, src%slot, szslot, merge(1, 0, one .and. actual(3) == 0), lnslot, at_line, at_col)
+        end if
         av = val_t(t, mty)
+    contains
+        !> A CLASS(*) scalar SOURCE: the bits of the value it holds, by its
+        !> dynamic type, an intrinsic one (a derived type is a run-time error).
+        subroutine transfer_any()
+            integer :: row, ty, jf, nend, q
+            integer :: ends(TY_LAST_INTRINSIC)
+            type(val_t) :: sh, dyn, w, c, sv
+            sh = constant_int(ANY_SHIFT, TY_I8)
+            dyn = temp(TY_I8)
+            pc = emit(OP_IDIV, dyn%slot, src%slot, sh%slot, 0, 8, at_line, at_col)
+            row = hidden_handle()
+            pc = emit(OP_IMOD, syms(row)%slot, src%slot, sh%slot, 0, 8, at_line, at_col)
+            nend = 0
+            do ty = 1, TY_LAST_INTRINSIC
+                if (ty == TY_DT .or. wrapper(ty) == 0) cycle
+                call locate(n)
+                w = constant_int(int(wrapper(ty), i8), TY_I8)
+                c = temp(TY_L)
+                pc = emit(OP_IEQ, c%slot, dyn%slot, w%slot, 0, 8, at_line, at_col)
+                jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
+                sv = assumed_rank_actual(wrapper_value(wrapper(ty), name_node_of(row)))
+                call locate(n)
+                pc = emit(OP_TRANSFER, t, sv%slot, szslot, merge(1, 0, one .and. actual(3) == 0), lnslot, &
+                          at_line, at_col)
+                nend = nend + 1
+                ends(nend) = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
+                call patch_target(jf, prog%nc + 1)
+            end do
+            pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='TRANSFER of a CLASS(*) value of '// &
+                      'a derived type is not supported yet'), 0, 0, 0, at_line, at_col)
+            do q = 1, nend
+                call patch_target(ends(q), prog%nc + 1)
+            end do
+        end subroutine transfer_any
     end function transfer_array
 
     ! ------------------------------------------------------------ intrinsic functions

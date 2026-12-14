@@ -250,6 +250,10 @@ module sf_bytecode
     !> for none) is mold's, ib(b), or an extension of it (always, when b is
     !> 0: an unallocated CLASS(*) mold), as EXTENDS_TYPE_OF gives it.
     integer, parameter, public :: S_EXTENDS = 71
+    !> `S_PROC_VALUE`: INTEGER d = procedure value ib(a), a forward one (-k,
+    !> the default of a procedure pointer component naming a procedure
+    !> declared later) replaced by its procedure, prog%pfwd(k).
+    integer, parameter, public :: S_PROC_VALUE = 72
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*16 + kind, are smaller).
@@ -406,6 +410,8 @@ module sf_bytecode
         integer, allocatable :: type_root(:), root_count(:)
         !> The parent type of each type (0 for none), for S_EXTENDS.
         integer, allocatable :: type_parent(:)
+        !> The procedures of forward procedure values -k (see S_PROC_VALUE).
+        integer, allocatable :: pfwd(:)
         ! Native procedures and the libraries holding them.
         type(native_t), allocatable :: natives(:)
         integer :: nnative = 0

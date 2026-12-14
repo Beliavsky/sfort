@@ -372,8 +372,13 @@ The plan, in order:
      copied into heap rows for CLASS dummies.
 4. **CLASS(*) pointers to variables that are not CLASS(*), and to CLASS(*)
    dummies** (fhash's `pointer=.true.` mode, `fhash_container_scalar` in
-   `fhash_data_container.f90`): today an error, and a CLASS(*) dummy holds
-   a copy of its actual.
+   `fhash_data_container.f90`). Done (2026-12-14) for objects of derived
+   type in a heap, TARGET scalars of a module or the main program among
+   them (held in a heap when some `=>` targets their name, which also lets
+   TYPE and CLASS pointers point to them). Still an error: targets of
+   intrinsic type, CLASS(*) dummies (which hold a copy of their actual),
+   and TARGET locals of procedures (which, held in a heap, would need
+   freeing on return).
 5. **fhash:** run it, and record the result in
    [tested-codes.md](tested-codes.md).
 

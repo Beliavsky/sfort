@@ -1143,6 +1143,7 @@ contains
     module recursive subroutine gen_dt_ptr_assign(h, dt, v)
         integer, value :: h, dt, v
         integer :: hv, vdt, z, id, hid
+        logical :: cls
         call locate(v)
         id = lookup(nodes(h)%name)
         if (syms(id)%intent_in) call error('cannot change the association of an INTENT(IN) pointer')
@@ -1158,12 +1159,15 @@ contains
             if (is_struct(v, vdt)) then
                 if (aliasable(vdt)) call error('pointing to a '//dt_name(vdt)//' variable is not supported '// &
                                                       'yet; only to elements of a rank-1 array of the type')
-                call error('pointing to a '//dt_name(vdt)//' variable is not supported yet; '// &
-                           'only to objects allocated through pointers')
+                call error('pointing to a '//dt_name(vdt)//' variable is not supported yet, except to a TARGET '// &
+                           'scalar of a module or the main program')
             end if
             call error('the target of a pointer to '//dt_name(dt)//' must be such a pointer or null()')
         end if
-        if (syms(id)%is_class) then
+        ! (h may be the pointer's handle, p$h: whether p is CLASS.)
+        cls = syms(id)%is_class
+        if (lookup(handle_owner(nodes(h)%name)) > 0) cls = cls .or. syms(lookup(handle_owner(nodes(h)%name)))%is_class
+        if (cls) then
             if (.not. extends_type(vdt, dt)) call error('a CLASS('//dtypes(dt)%name//') pointer cannot point to a '// &
                                                         dt_name(vdt))
         else if (vdt /= dt) then
@@ -1611,6 +1615,69 @@ contains
         k = size(ppc_names)
     end function new_ppc
 
+    !> The default of a procedure pointer component (entity e, interface k):
+    !> 0 for => null(); for => f, f's number, or when f is not declared yet
+    !> (a module procedure, declared after the type) a forward value -j,
+    !> resolved by resolve_ppc_defaults.
+    module integer(i8) function ppc_default(e, k) result(v)
+        integer, value :: e, k
+        integer :: x, id
+        integer, allocatable :: itmp(:)
+        type(name_t), allocatable :: ntmp(:)
+        v = 0
+        x = nodes(e)%a
+        if (nodes(x)%kind == N_CALL .and. nodes(x)%name == 'null' .and. nkids(x) == 0) return
+        if (nodes(x)%kind /= N_NAME) call error_at(x, 'the default of a procedure pointer component must be '// &
+                                                   'a procedure or null()')
+        id = lookup(nodes(x)%name)
+        if (id > 0) then
+            if (syms(id)%proc > 0) then
+                if (.not. procs(syms(id)%proc)%abstract_iface) then
+                    call add_ptarget(syms(id)%proc)
+                    v = syms(id)%proc
+                    return
+                end if
+            end if
+        end if
+        if (.not. allocated(pfwd_names)) allocate (pfwd_names(0), pfwd_sc(0), pfwd_node(0), pfwd_iface(0))
+        ntmp = [pfwd_names, name_t(nodes(x)%name)]
+        call move_alloc(ntmp, pfwd_names)
+        itmp = [pfwd_sc, cur_scope]
+        call move_alloc(itmp, pfwd_sc)
+        itmp = [pfwd_node, x]
+        call move_alloc(itmp, pfwd_node)
+        itmp = [pfwd_iface, k]
+        call move_alloc(itmp, pfwd_iface)
+        npfwd = size(pfwd_names)
+        v = -npfwd
+    end function ppc_default
+
+    !> After compiling: the procedures of forward defaults of procedure
+    !> pointer components (see ppc_default), which must have the
+    !> component's interface.
+    module subroutine resolve_ppc_defaults()
+        integer :: k, id, pid, saved
+        allocate (prog%pfwd(max(npfwd, 1)))
+        prog%pfwd = 0
+        saved = cur_scope
+        do k = 1, npfwd
+            cur_scope = pfwd_sc(k)
+            id = lookup(pfwd_names(k)%s)
+            pid = 0
+            if (id > 0) pid = syms(id)%proc
+            if (pid > 0) then
+                if (procs(pid)%abstract_iface) pid = 0
+            end if
+            if (pid == 0) call error_at(pfwd_node(k), '"'//pfwd_names(k)%s//'" is not a procedure')
+            if (.not. same_interface(ppc_proc(pfwd_iface(k)), pid)) &
+                call error_at(pfwd_node(k), 'the interface of "'//pfwd_names(k)%s//'" does not match that of '// &
+                              'the procedure pointer component')
+            call add_ptarget(pid)
+            prog%pfwd(k) = pid
+        end do
+        cur_scope = saved
+    end subroutine resolve_ppc_defaults
+
     module integer function ppc_proc(k) result(pid)
         integer, value :: k
         integer :: saved, id
@@ -1632,19 +1699,37 @@ contains
         integer, intent(out) :: dt
         type(sref_t) :: parent
         logical :: found
-        integer :: k
+        integer :: k, pdt, off
         m = 0
         dt = 0
         if (nodes(n)%kind /= N_COMPONENT) return
         call resolve(nodes(n)%a, parent, found)
         if (.not. found .or. parent%dt == 0) return
         dt = parent%dt
-        do k = 1, dtypes(dt)%ncomp
-            if (dtypes(dt)%comps(k)%name == nodes(n)%name) then
-                if (dtypes(dt)%comps(k)%ty /= TY_I8 .or. dtypes(dt)%comps(k)%dt /= 0) return
-                if (dtypes(dt)%leaves(dtypes(dt)%comps(k)%leaf0)%pproc > 0) m = dtypes(dt)%comps(k)%leaf0
-                return
-            end if
+        ! (A component of a parent type: by the parent component, whose
+        ! leaves are those of the parent type from its first leaf on.)
+        pdt = dt
+        off = 0
+        do
+            do k = 1, dtypes(pdt)%ncomp
+                if (dtypes(pdt)%comps(k)%name == nodes(n)%name) then
+                    if (dtypes(pdt)%comps(k)%ty /= TY_I8 .or. dtypes(pdt)%comps(k)%dt /= 0) return
+                    if (dtypes(dt)%leaves(off + dtypes(pdt)%comps(k)%leaf0)%pproc > 0) &
+                        m = off + dtypes(pdt)%comps(k)%leaf0
+                    return
+                end if
+            end do
+            if (dtypes(pdt)%parent == 0) return
+            found = .false.
+            do k = 1, dtypes(pdt)%ncomp
+                if (dtypes(pdt)%comps(k)%name == dtypes(dtypes(pdt)%parent)%name) then
+                    off = off + dtypes(pdt)%comps(k)%leaf0 - 1
+                    found = .true.
+                    exit
+                end if
+            end do
+            if (.not. found) return
+            pdt = dtypes(pdt)%parent
         end do
     end function ppc_leaf
 
@@ -1933,6 +2018,7 @@ contains
             static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0
             if (in_pure() .and. .not. is_param .and. (iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0)) &
                 call error('local variable "'//name//'" of '//unit_name()//' cannot have SAVE or an initial value')
+            if (heap_target()) cycle
             call declare_dt_var(name, dt, shape, iand(attrs, DECL_ALLOCATABLE) /= 0)
             if (pdt_runtime_list(s) /= 0) then
                 ! Type parameters known only at run time: set on entry.
@@ -1965,6 +2051,49 @@ contains
             call register_local(name, dt, .false., attrs)
         end do
     contains
+        !> A TARGET scalar of the module or the main program that is the
+        !> target of some => in the program: held as an object of t's heap,
+        !> as an ALLOCATABLE scalar is (a handle, name$h), always allocated,
+        !> so that pointers, CLASS(*) ones too, can designate it. A module's
+        !> is allocated at the start of the main program.
+        logical function heap_target() result(yes)
+            integer :: id
+            type(name_t), allocatable :: tmp(:)
+            yes = .false.
+            if (.not. allocated(ptr_target_names)) return
+            if (iand(attrs, DECL_TARGET) == 0 .or. shape /= 0 .or. nodes(e)%a /= 0) return
+            if (cur_proc /= 0 .or. cur_scope /= unit_scope) return
+            if (dtypes(dt)%heap == 0 .or. dtypes(dt)%abstract) return
+            if (pdt_runtime_list(s) /= 0) return
+            if (nfinals_total > 0) then
+                if (needs_final(dt, .false.)) return
+            end if
+            if (index(ptr_target_names, '|'//name//'|') == 0) return
+            yes = .true.
+            call declare_dtptr(e, name, dt)
+            id = lookup(name)
+            syms(id)%is_pointer = .false.
+            syms(id)%is_target = .true.
+            if (decl_in_module) then
+                if (.not. allocated(htarget_names)) allocate (htarget_names(8), htarget_sc(8), htarget_dt(8))
+                if (nhtarget == size(htarget_names)) then
+                    allocate (tmp(2*nhtarget))
+                    tmp(1:nhtarget) = htarget_names(1:nhtarget)
+                    call move_alloc(tmp, htarget_names)
+                    htarget_sc = [htarget_sc, htarget_sc]
+                    htarget_dt = [htarget_dt, htarget_dt]
+                end if
+                nhtarget = nhtarget + 1
+                htarget_names(nhtarget)%s = name
+                htarget_sc(nhtarget) = cur_scope
+                htarget_dt(nhtarget) = dt
+            else
+                call heap_new(name_node_of(lookup(name//'$h')), dt)
+            end if
+            call set_access(name, attrs)
+            call set_protected(name, attrs)
+        end function heap_target
+
         !> The initial value of structure prefix (an array of them, or a
         !> scalar of an extended type or with array components): the
         !> assignment of ex (a structure constructor, for an array one for

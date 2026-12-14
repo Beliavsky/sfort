@@ -741,6 +741,24 @@ module sf_compiler
     integer, allocatable :: pinit_e(:), pinit_sc(:)
     logical, allocatable :: pinit_mod(:), pinit_done(:)
     integer :: npinit = 0
+    !> The names of the targets of => in the whole program, as |a|b|: a
+    !> TARGET scalar of derived type named there, in a module or the main
+    !> program, is held as an object of its type's heap (see heap_target).
+    character(:), allocatable :: ptr_target_names
+    !> TARGET module variables held in a heap: their names, scopes and
+    !> types, their objects allocated at the start of the main program.
+    type(name_t), allocatable :: htarget_names(:)
+    integer, allocatable :: htarget_sc(:), htarget_dt(:)
+    integer :: nhtarget = 0
+    !> Whether the declaration being compiled is in a module's
+    !> specification part.
+    logical :: decl_in_module = .false.
+    !> Defaults of procedure pointer components naming a procedure not yet
+    !> declared (=> f): the name, the scope, the node and the component's
+    !> interface; the default is -k, resolved after compiling (prog%pfwd).
+    type(name_t), allocatable :: pfwd_names(:)
+    integer, allocatable :: pfwd_sc(:), pfwd_node(:), pfwd_iface(:)
+    integer :: npfwd = 0
     integer :: ncommon_obj = 0
     type(name_t), allocatable :: common_key(:)
     integer, allocatable :: common_slot(:), common_ty(:)
@@ -2120,6 +2138,11 @@ module sf_compiler
             character(*), intent(in) :: name
         end function new_ppc
 
+        module integer(i8) function ppc_default(e, k) result(v)
+            integer, value :: e, k
+        end function ppc_default
+        module subroutine resolve_ppc_defaults()
+        end subroutine resolve_ppc_defaults
         module integer function ppc_proc(k) result(pid)
             integer, value :: k
         end function ppc_proc

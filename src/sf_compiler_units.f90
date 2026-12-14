@@ -18,6 +18,7 @@ contains
         allocate (procs(16), mods(8), edges(4, 64))
         nscopes = 0
         call mark_recursive_cycles(root)
+        call note_ptr_targets()
         root_node = root
         start = emit(OP_JMP, 0, 0, 0, 0, 0, 1, 1)
         ! External procedures are in a scope that encloses all program units.
@@ -59,6 +60,7 @@ contains
         call check_recursion()
         call check_finals()
         call build_dispatch()
+        call resolve_ppc_defaults()
         call build_ptabs()
         call finish_native()
     end subroutine compile_program
@@ -342,6 +344,25 @@ contains
         end do
     end subroutine note_ptr_inits
 
+    !> The names of the variables that are targets of => anywhere in the
+    !> program (also of pointer initialization), for heap_target.
+    subroutine note_ptr_targets()
+        integer :: k, x
+        ptr_target_names = '|'
+        do k = 1, size(nodes)
+            x = 0
+            if (nodes(k)%kind == N_PTR_ASSIGN) then
+                x = nodes(k)%b
+            else if (nodes(k)%kind == N_ENTITY .and. nodes(k)%ival == 1) then
+                x = nodes(k)%a
+            end if
+            if (x <= 0) cycle
+            if (nodes(x)%kind /= N_NAME) cycle
+            if (index(ptr_target_names, '|'//nodes(x)%name//'|') > 0) cycle
+            ptr_target_names = ptr_target_names//nodes(x)%name//'|'
+        end do
+    end subroutine note_ptr_targets
+
     !> At the end of a specification part: a type that a POINTER component
     !> named before its definition must have been defined in it.
     module subroutine check_forward_types()
@@ -394,6 +415,13 @@ contains
     module subroutine module_ptr_inits()
         integer :: k, saved
         saved = cur_scope
+        ! (First the objects of TARGET variables held in a heap, which
+        ! the pointers may point to.)
+        do k = 1, nhtarget
+            cur_scope = htarget_sc(k)
+            call heap_new(name_node_of(lookup(htarget_names(k)%s//'$h')), htarget_dt(k))
+        end do
+        nhtarget = 0
         do k = 1, npinit
             if (pinit_done(k) .or. .not. pinit_mod(k)) cycle
             pinit_done(k) = .true.
@@ -528,7 +556,9 @@ contains
                 call intrinsic_stmt(s)
             case (N_DECL)
                 seen_decl = .true.
+                decl_in_module = .true.
                 call declare(s)
+                decl_in_module = .false.
                 call note_ptr_inits(s, .true.)
             case (N_DATA)
                 call gen_data(s)
@@ -3219,7 +3249,7 @@ contains
             type(leaf_t), intent(in) :: lf
             yes = lf%rank == 0 .and. .not. (lf%ragged .or. lf%alloc .or. lf%pointer .or. lf%deferred .or. &
                                            lf%alloc_scalar .or. lf%is_any .or. lf%owned .or. lf%is_class) .and. &
-                  lf%ptr_dt == 0 .and. lf%ty /= TY_DT
+                  lf%ptr_dt == 0 .and. lf%ty /= TY_DT .and. lf%pproc == 0
         end function target_leaf
     end subroutine expand_dummies
 

@@ -756,6 +756,7 @@ contains
                 ! Call through a procedure value: slot a holds the procedure's number in
                 ! table b (prog%ptabs); c = message string when it is null
                 x = geti(a)
+                if (x < 0) x = prog%pfwd(-x)
                 if (x <= 0) call fail(prog%strings(c)%s)
                 if (prog%ptabs(b)%pc(x) == 0) call fail(prog%ptabs(b)%what)
                 if (csp == size(call_stack)) call grow_call_stack()
@@ -993,6 +994,13 @@ contains
                 end do
                 call setl(s, yes)
             end block
+        case (S_PROC_VALUE)
+            ! A procedure value, a forward one replaced (see sf_bytecode).
+            if (geti(a) < 0) then
+                call seti(s, int(prog%pfwd(-geti(a)), i8))
+            else
+                call seti(s, geti(a))
+            end if
         case (S_ARR_TYPE)
             ! The dynamic type of CLASS(*) array a: its bank*16 + its kind, or
             ! ANY_ARR_DT + the derived type of the objects of its handles.
