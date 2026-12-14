@@ -51,6 +51,7 @@ gfortran 16.2.0 (MinGW-W64 build by Brecht Sanders), the version CI used.
 | Bug | Reproducer | Expected | gfortran 16.2 | gfortran 17 | sfort |
 |---|---|---|---|---|---|
 | A structure constructor given the result of a CHARACTER(:), ALLOCATABLE function called with an assumed-length dummy argument (`x = string_t(f(d))`) crashes the compiler: "internal compiler error: in expand_expr_real_1, at expr.cc:11648". It broke CI's build of sfort in four places (`with_sep` in [src/sf_driver.f90](../src/sf_driver.f90), `native_wrapper` in [src/sf_compiler_units.f90](../src/sf_compiler_units.f90)), which now assign the result to a variable first | [gfortran16_constructor_deferred_result.f90](compiler-bugs/gfortran16_constructor_deferred_result.f90) | `a/` | internal compiler error | `a/` | `a/` |
+| A typed array constructor whose CHARACTER length is a variable, `[character(len=n) :: 'a', 'bcdef']`, is rejected: "Error: size of variable 'A.0' is too large" (also on CI's Linux gfortran 16) | [constructor_char_len_runtime.f90](../tests/programs/constructor_char_len_runtime.f90) (its output in the `.out` file) | `[a  bcd]` | compile error | `[a  bcd]` | `[a  bcd]` |
 
 ## Older gfortran versions (fixed in 17)
 
