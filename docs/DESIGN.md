@@ -960,10 +960,28 @@ ALL and PARITY that of their mask, and comparisons LOGICAL(4).
 `intrinsic_cbind` makes the module on first use: named INTEGER constants
 for the C kinds, with gfortran's values for the system (C_LONG is 4 on
 Windows), CHARACTER constants for the special characters, and symbols for
-its procedures and types marked with a negative `syms%ieee` (-1 C_SIZEOF;
-the C-pointer ones, which give an error where used). `ieee_resolve` turns a
-call of C_SIZEOF, under any local name, into `$c_sizeof`, compiled as
-`storage_size(x, 8)/8`, times `int(size(x), 8)` for an array. BIND(C) is
+its procedures marked with a negative `syms%ieee` (an index into
+`CBIND_NAMES`). `ieee_resolve` turns a call of one, under any local name,
+into its hidden name: `$c_sizeof`, compiled as `storage_size(x, 8)/8`,
+times `int(size(x), 8)` for an array; `$c_loc`, `$c_associated`,
+`$c_funloc` (`gen_c_pointer_fn`) and `$c_f_pointer`, `$c_f_procpointer`
+(`gen_c_pointer_sub`).
+
+C pointers point into sfort's own storage. TYPE(C_PTR) and TYPE(C_FUNPTR)
+are opaque types (`add_opaque_type`, with `enum_t%c_pointer` set, which
+makes `==` on them an error) whose value is an INTEGER(8) slot: for C_PTR a
+machine address, of a scalar's slot in its bank or of an array element
+(S_CLOC_SLOT, S_CLOC_ELEM), for C_FUNPTR the procedure's number, as a
+procedure pointer holds; 0 is C_NULL_PTR and C_NULL_FUNPTR. The banks and
+array storage do not move while a variable lives (heap columns are
+re-pointed when they grow, but a C pointer into one is not), so an address
+stays valid as long as its object does. C_F_POINTER (S_CF_POINTER) makes
+the pointer array's storage a Fortran pointer to that address
+(`c_f_pointer` in the VM), with the bounds OP_ADIM gave. The VM remembers
+the type code (`any_type_code`) of each address C_LOC gave, in a small
+table hashed by address, and stops when C_F_POINTER is given a pointer of
+another type or kind. C_LOC marks its object defined and untracked, as `=>`
+does, since changes made through the pointer are not seen. BIND(C) is
 parsed and recorded (FN_BIND, DECL_BIND, N_TYPEDEF d = 1) but changes
 nothing: a program run by sfort has no C code to share names or layouts
 with. The backend copies units with BIND(C) or ISO_C_BINDING as written.

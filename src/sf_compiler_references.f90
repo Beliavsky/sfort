@@ -4117,6 +4117,12 @@ contains
             call gen_move_alloc(s)
             return
         end if
+        if (name == '$c_f_pointer' .or. name == '$c_f_procpointer') then
+            call gen_c_pointer_sub(s)
+            return
+        end if
+        if (any(name == ['$c_loc       ', '$c_associated', '$c_funloc    ', '$c_sizeof    '])) &
+            call error(upper(name(2:))//' is a function, not a subroutine')
         if (name == 'tokenize') then
             call gen_tokenize(s)
             return

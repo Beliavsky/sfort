@@ -67,21 +67,9 @@ contains
     contains
         integer function opaque_type(name, values) result(eid)
             character(*), intent(in) :: name, values(:)
-            type(enum_t), allocatable :: tmp(:)
             integer :: j, id
-            if (.not. allocated(enums)) allocate (enums(8))
-            if (nenums == size(enums)) then
-                allocate (tmp(2*nenums))
-                tmp(1:nenums) = enums(1:nenums)
-                call move_alloc(tmp, enums)
-            end if
-            nenums = nenums + 1
-            eid = nenums
-            enums(eid)%name = name
+            eid = add_opaque_type(name)
             enums(eid)%n = size(values)
-            enums(eid)%opaque = .true.
-            id = add_symbol(name, TY_NONE, 0, .false.)
-            syms(id)%enum = eid
             do j = 1, size(values)
                 id = enumerator(trim(values(j)), eid, j)
             end do
@@ -93,6 +81,28 @@ contains
             id = add_symbol(name, TY_ENUM0 + eid, new_slot(BANK_INT, name, .true., ival=int(ordinal, i8)), .true.)
         end function enumerator
     end function intrinsic_ieee
+
+    !> A new opaque type, name, in the current scope (of an intrinsic
+    !> module): its values can be assigned (and, unless it is a C pointer
+    !> type, compared with == and /=).
+    module integer function add_opaque_type(name) result(eid)
+        character(*), intent(in) :: name
+        type(enum_t), allocatable :: tmp(:)
+        integer :: id
+        if (.not. allocated(enums)) allocate (enums(8))
+        if (nenums == size(enums)) then
+            allocate (tmp(2*nenums))
+            tmp(1:nenums) = enums(1:nenums)
+            call move_alloc(tmp, enums)
+        end if
+        nenums = nenums + 1
+        eid = nenums
+        enums(eid)%name = name
+        enums(eid)%n = 0
+        enums(eid)%opaque = .true.
+        id = add_symbol(name, TY_NONE, 0, .false.)
+        syms(id)%enum = eid
+    end function add_opaque_type
 
     !> A call of an IEEE_ARITHMETIC procedure, by whatever local name: its
     !> hidden name, '$ieee_...'.
@@ -115,19 +125,257 @@ contains
             return
         end if
         if (syms(id)%ieee < 0) then
-            ! ISO_C_BINDING: C_SIZEOF, or a part of C pointers.
-            if (syms(id)%ieee /= -1) call error_at(n, c_pointer_message(-syms(id)%ieee))
-            nodes(n)%name = '$c_sizeof'
+            ! ISO_C_BINDING: C_SIZEOF, C_LOC, C_F_POINTER, ...
+            if (-syms(id)%ieee == findloc(CBIND_NAMES, 'c_f_strpointer', 1)) &
+                call error_at(n, c_pointer_message(-syms(id)%ieee))
+            nodes(n)%name = '$'//trim(CBIND_NAMES(-syms(id)%ieee))
             return
         end if
         if (syms(id)%ieee <= 0) return
         nodes(n)%name = '$'//trim(IEEE_NAMES(syms(id)%ieee))
     end subroutine ieee_resolve
 
+    !> C_LOC(X), C_ASSOCIATED(C_PTR_1 [, C_PTR_2]) and C_FUNLOC(X) (n, the
+    !> call by its hidden name). A C pointer is the address of a slot or an
+    !> array element in sfort's own storage (S_CLOC_SLOT, S_CLOC_ELEM), so it
+    !> can only point to sfort's variables; a C function pointer is the
+    !> procedure's number, as a procedure pointer's value is.
+    module recursive function gen_c_pointer_fn(n) result(v)
+        integer, value :: n
+        type(val_t) :: v
+        character(:), allocatable :: uname
+        integer :: x, y, id, pid, pc, jump, w
+        type(val_t) :: cx, cy, z
+        uname = upper(nodes(n)%name(2:))
+        call locate(n)
+        select case (nodes(n)%name)
+        case ('$c_loc')
+            call c_args(n, uname, ['x'], 1, x)
+            v = c_address(x, uname)
+        case ('$c_associated')
+            call c_args(n, uname, ['c_ptr_1', 'c_ptr_2'], 1, x, y)
+            cx = gen_expr(x)
+            call locate(x)
+            if (.not. c_pointer_type(cx%ty)) &
+                call error('the C_PTR_1 argument of C_ASSOCIATED must be TYPE(c_ptr) or TYPE(c_funptr), not '// &
+                           type_name(cx%ty))
+            z = constant_int(0_i8, TY_I8)
+            v = temp(TY_L)
+            pc = emit(compare_op(OP_NE, .true.), v%slot, cx%slot, z%slot, 0, 0, at_line, at_col)
+            if (y /= 0) then
+                cy = gen_expr(y)
+                call locate(y)
+                if (cy%ty /= cx%ty) call error('the C_PTR_2 argument of C_ASSOCIATED must be '// &
+                                               type_name(cx%ty)//', as C_PTR_1 is, not '//type_name(cy%ty))
+                ! (Associated, and with the same target.)
+                jump = emit(OP_JMPF, 0, v%slot, 0, 0, 0, at_line, at_col)
+                pc = emit(compare_op(OP_EQ, .true.), v%slot, cx%slot, cy%slot, 0, 0, at_line, at_col)
+                call patch_target(jump, prog%nc + 1)
+            end if
+        case ('$c_funloc')
+            call c_args(n, uname, ['x'], 1, x)
+            id = 0
+            if (nodes(x)%kind == N_NAME) id = lookup(nodes(x)%name)
+            pid = 0
+            if (id > 0) pid = syms(id)%proc
+            if (pid == 0) call error_at(x, 'the argument of C_FUNLOC must be a procedure')
+            w = proc_value(x, pid, 'the argument of C_FUNLOC')
+            cx = gen_expr(w)
+            call locate(n)
+            v = temp(TY_ENUM0 + cfunptr_eid)
+            pc = emit(OP_MOVI, v%slot, cx%slot, 0, 0, 0, at_line, at_col)
+        end select
+    end function gen_c_pointer_fn
+
+    !> C_F_POINTER(CPTR, FPTR [, SHAPE [, LOWER]]) and
+    !> C_F_PROCPOINTER(CPTR, FPTR) (s, the call by its hidden name).
+    module recursive subroutine gen_c_pointer_sub(s)
+        integer, value :: s
+        character(:), allocatable :: uname
+        integer :: cp, fp, sh, lw, id, r, dm, pc, hid, rid
+        type(val_t) :: cx, shv, lwv, e, lo, hi, one
+        logical :: result_copy
+        uname = upper(nodes(s)%name(2:))
+        call locate(s)
+        if (nodes(s)%name == '$c_f_procpointer') then
+            call c_args(s, uname, ['cptr', 'fptr'], 2, cp, fp)
+            cx = gen_expr(cp)
+            call locate(cp)
+            if (cx%ty /= TY_ENUM0 + cfunptr_eid) &
+                call error('the CPTR argument of C_F_PROCPOINTER must be TYPE(c_funptr), not '//type_name(cx%ty))
+            id = 0
+            if (nodes(fp)%kind == N_NAME) id = lookup(nodes(fp)%name)
+            if (id > 0) then
+                if (syms(id)%pslot == 0 .or. .not. syms(id)%is_pointer) id = 0
+            end if
+            if (id == 0) call error_at(fp, 'the FPTR argument of C_F_PROCPOINTER must be a procedure pointer')
+            hid = lookup(nodes(fp)%name//'$pv')
+            if (syms(hid)%intent_in) &
+                call error_at(fp, 'cannot change the association of INTENT(IN) pointer "'//nodes(fp)%name//'"')
+            call locate(s)
+            pc = emit(OP_MOVI, syms(hid)%slot, cx%slot, 0, 0, 0, at_line, at_col)
+            return
+        end if
+        call c_args(s, uname, ['cptr ', 'fptr ', 'shape', 'lower'], 2, cp, fp, sh, lw)
+        cx = gen_expr(cp)
+        call locate(cp)
+        if (cx%ty /= TY_ENUM0 + cptr_eid) &
+            call error('the CPTR argument of C_F_POINTER must be TYPE(c_ptr), not '//type_name(cx%ty))
+        id = pointer_of(fp)
+        call locate(fp)
+        result_copy = .false.
+        if (id == 0 .and. nodes(fp)%kind == N_NAME .and. cur_proc > 0) then
+            if (procs(cur_proc)%rpointer .and. nodes(fp)%name == procs(cur_proc)%rname) then
+                ! The POINTER array result of the function being compiled,
+                ! kept as an allocatable array: a hidden pointer is
+                ! associated, and its values copied into the result, as
+                ! => does for such a result.
+                rid = lookup(nodes(fp)%name)
+                nhidden = nhidden + 1
+                id = add_symbol('$cfp'//int_str(int(nhidden, i8)), syms(rid)%ty, 0, .false.)
+                syms(id)%rank = syms(rid)%rank
+                syms(id)%arr = new_array(syms(id)%name, syms(rid)%rank)
+                call set_array_type(syms(id)%arr, syms(rid)%ty)
+                prog%arrays(syms(id)%arr)%clen = prog%arrays(syms(rid)%arr)%clen
+                prog%arrays(syms(id)%arr)%is_pointer = .true.
+                syms(id)%is_pointer = .true.
+                result_copy = .true.
+            end if
+        end if
+        if (id == 0) call error('the FPTR argument of C_F_POINTER must be a pointer')
+        if (syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0 .or. syms(id)%is_any) &
+            call error('C_F_POINTER to a pointer of derived type or CLASS(*) is not supported yet')
+        if (syms(id)%intent_in) call error('cannot change the association of INTENT(IN) pointer "'//syms(id)%name//'"')
+        r = 0
+        if (syms(id)%ptr_scalar) then
+            if (sh /= 0) call error_at(sh, 'C_F_POINTER takes no SHAPE for a scalar pointer')
+        else
+            r = syms(id)%rank
+            if (sh == 0) call error('C_F_POINTER needs the SHAPE argument for the array pointer "'// &
+                                    syms(id)%name//'"')
+            shv = gen_array(sh, TY_NONE)
+            call locate(sh)
+            if (rank_of(sh) /= 1 .or. .not. is_int(shv%ty)) &
+                call error('the SHAPE argument of C_F_POINTER must be an INTEGER array of rank 1')
+            if (lw /= 0) then
+                lwv = gen_array(lw, TY_NONE)
+                call locate(lw)
+                if (rank_of(lw) /= 1 .or. .not. is_int(lwv%ty)) &
+                    call error('the LOWER argument of C_F_POINTER must be an INTEGER array of rank 1')
+                call std_require(2023, 'the LOWER argument of C_F_POINTER', at_line, at_col)
+            end if
+            one = constant_int(1_i8, TY_I8)
+            do dm = 1, r
+                ! (Bounds lower(dm) or 1 to that plus shape(dm) - 1.)
+                e = temp(TY_I8)
+                z_index: block
+                    type(val_t) :: q
+                    q = constant_int(int(dm - 1, i8), TY_I8)
+                    pc = emit(OP_ALOAD, e%slot, shv%slot, q%slot, 0, 0, at_line, at_col)
+                    lo = one
+                    if (lw /= 0) then
+                        lo = temp(TY_I8)
+                        pc = emit(OP_ALOAD, lo%slot, lwv%slot, q%slot, 0, 0, at_line, at_col)
+                    end if
+                end block z_index
+                hi = temp(TY_I8)
+                pc = emit(OP_IADD, hi%slot, lo%slot, e%slot, 0, 8, at_line, at_col)
+                pc = emit(OP_ISUB, hi%slot, hi%slot, one%slot, 0, 8, at_line, at_col)
+                pc = emit(OP_ADIM, 0, dm, lo%slot, hi%slot, 0, at_line, at_col)
+            end do
+        end if
+        call locate(s)
+        pc = emit(OP_CALL_INTRINSIC, syms(id)%arr, cx%slot, r, S_CF_POINTER, any_type_code(syms(id)%ty), &
+                  at_line, at_col)
+        if (result_copy) call emit_assignment(fp, name_node_of(id))
+    end subroutine gen_c_pointer_sub
+
+    !> Whether ty is TYPE(C_PTR) or TYPE(C_FUNPTR).
+    logical function c_pointer_type(ty) result(yes)
+        integer, value :: ty
+        yes = .false.
+        if (.not. is_enum(ty)) return
+        yes = enums(ty - TY_ENUM0)%c_pointer
+    end function c_pointer_type
+
+    !> The address of variable x, for C_LOC: of a scalar's slot, or of an
+    !> element of an array (the first of a whole array).
+    recursive function c_address(x, what) result(v)
+        integer, value :: x
+        character(*), intent(in) :: what
+        type(val_t) :: v
+        integer :: id, idx, pc
+        type(val_t) :: z
+        call locate(x)
+        id = 0
+        if (nodes(x)%kind == N_NAME .or. nodes(x)%kind == N_CALL) id = lookup(nodes(x)%name)
+        if (id > 0) then
+            if (syms(id)%proc /= 0 .or. syms(id)%is_param .or. syms(id)%is_type) id = 0
+        end if
+        if (id == 0) call error('the argument of '//what//' must be a variable')
+        if (syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0 .or. syms(id)%is_any) &
+            call error(what//' of a variable of derived type or CLASS(*) is not supported yet')
+        if (.not. (syms(id)%is_target .or. syms(id)%is_pointer .or. is_dummy_symbol(id))) &
+            call error('the argument of '//what//' must have the TARGET or POINTER attribute')
+        v = temp(TY_ENUM0 + cptr_eid)
+        if (nodes(x)%kind == N_NAME .and. syms(id)%rank == 0 .and. syms(id)%slot > 0) then
+            pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%slot, bank_of(syms(id)%ty), S_CLOC_SLOT, &
+                      any_type_code(syms(id)%ty), at_line, at_col)
+            return
+        end if
+        if (syms(id)%arr == 0) call error('the argument of '//what//' must be a variable')
+        if (nodes(x)%kind == N_NAME .or. nodes(x)%ival == -1) then
+            ! A whole array (its first element), or a scalar held as an
+            ! array of one element (a pointer, an ALLOCATABLE scalar).
+            z = constant_int(0_i8, TY_I8)
+            idx = z%slot
+        else
+            if (rank_of(x) > 0) call error(what//' of an array section is not supported yet')
+            idx = gen_index(x, id)
+            call locate(x)
+        end if
+        pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%arr, idx, S_CLOC_ELEM, any_type_code(syms(id)%ty), &
+                  at_line, at_col)
+    end function c_address
+
+    !> The arguments of call n of ISO_C_BINDING procedure what, by position or
+    !> by keyword (names), the first nreq required: a1, ... (0 when absent).
+    subroutine c_args(n, what, names, nreq, a1, a2, a3, a4)
+        integer, value :: n, nreq
+        character(*), intent(in) :: what, names(:)
+        integer, intent(out) :: a1
+        integer, intent(out), optional :: a2, a3, a4
+        integer :: got(4), q, j, arg
+        logical :: kw
+        got = 0
+        kw = .false.
+        if (nkids(n) > size(names)) call error_at(n, 'too many arguments to '//what)
+        do q = 1, nkids(n)
+            arg = kid(n, q)
+            if (nodes(arg)%kind == N_KWARG) then
+                kw = .true.
+                j = findloc(names, nodes(arg)%name, 1)
+                if (j == 0) call error_at(arg, what//' has no argument '//upper(nodes(arg)%name)//'=')
+                if (got(j) /= 0) call error_at(arg, 'argument '//upper(trim(names(j)))//' is given twice')
+                got(j) = nodes(arg)%a
+            else
+                if (kw) call error_at(arg, 'a positional argument cannot follow a keyword argument')
+                got(q) = arg
+            end if
+        end do
+        do q = 1, nreq
+            if (got(q) == 0) call error_at(n, what//' requires the '//upper(trim(names(q)))//' argument')
+        end do
+        a1 = got(1)
+        if (present(a2)) a2 = got(2)
+        if (present(a3)) a3 = got(3)
+        if (present(a4)) a4 = got(4)
+    end subroutine c_args
+
     module function c_pointer_message(k) result(msg)
         integer, value :: k
         character(:), allocatable :: msg
-        msg = upper(trim(CBIND_NAMES(k)))//': C pointers (C_PTR, C_LOC, C_F_POINTER, ...) are not supported yet'
+        msg = upper(trim(CBIND_NAMES(k)))//' (Fortran 2023) is not supported yet'
     end function c_pointer_message
 
     module logical function is_ieee_call(name)

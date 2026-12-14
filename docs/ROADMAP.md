@@ -101,10 +101,12 @@ To do:
   the buffer made while the next line is typed, and the procedures entered
   run as native code in every line once built, with the session's
   PARAMETER constants and derived types.
-- ISO_C_BINDING kinds, characters and C_SIZEOF; BIND(C) accepted. Next:
-  C_PTR and C_FUNPTR as handles to sfort's objects (C_LOC, C_F_POINTER,
-  C_ASSOCIATED, ...); later, calling C functions through generated
-  wrappers, as native modules are built.
+- ISO_C_BINDING kinds, characters and C_SIZEOF; BIND(C) accepted; C_PTR
+  and C_FUNPTR pointing into sfort's own storage (C_LOC, C_F_POINTER,
+  C_ASSOCIATED, C_FUNLOC, C_F_PROCPOINTER) for objects of intrinsic type.
+  Next: C_LOC of derived-type objects, C_F_POINTER to pointers of derived
+  type; later, calling C functions through generated wrappers, as native
+  modules are built.
 - FORTRAN 77 forms: IMPLICIT statements, sized types (REAL*8, ...),
   statement functions, fixed source form. Next: COMMON and BLOCK DATA,
   then EQUIVALENCE, ENTRY, ASSIGN, Hollerith constants; --dep finding the

@@ -1173,6 +1173,10 @@ contains
             v = gen_ieee(n)
             return
         end if
+        if (any(name == ['$c_loc       ', '$c_associated', '$c_funloc    '])) then
+            v = gen_c_pointer_fn(n)
+            return
+        end if
         id = lookup(name)
         if (id > 0) then
             ! (A generic that extends an intrinsic falls back to the intrinsic.)

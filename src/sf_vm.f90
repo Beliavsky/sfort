@@ -19,7 +19,7 @@ module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, int8, int16, int32, int64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_positive_inf, ieee_negative_inf
     use, intrinsic :: iso_fortran_env, only: real128
-    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t, c_intptr_t
+    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t, c_intptr_t, c_f_pointer
     use sf_base
     use sf_bytecode
     use sf_listfmt
@@ -239,6 +239,12 @@ module sf_vm
 
     !> Bounds given by OP_ADIM for the next OP_ALLOC.
     integer(i8) :: pend_lo(MAX_RANK), pend_hi(MAX_RANK)
+    !> The type codes of the objects whose addresses C_LOC gave (a table
+    !> hashed by address, newer entries replacing older ones), so that
+    !> C_F_POINTER can reject a pointer of another type or kind.
+    integer, parameter :: NCLOC = 4096
+    integer(i8) :: cloc_addr(0:NCLOC - 1) = 0
+    integer :: cloc_code(0:NCLOC - 1) = 0
 
     !> Section being described by OP_SEC_BEGIN and the per-dimension ops.
     !> sec_kind: 1 = scalar subscript, 2 = triplet, 3 = vector subscript.
@@ -1091,10 +1097,103 @@ contains
             idf(s) = .true.
         case (S_IEEE_IS_NAN:S_IEEE_MIN_MAG)
             call ieee_op(which, s, k, a, b)
+        case (S_CLOC_SLOT, S_CLOC_ELEM, S_CF_POINTER)
+            call c_pointer_op(which, s, k, a, b)
         case default
             call fail('internal error: unknown intrinsic subroutine')
         end select
     end subroutine call_intrinsic
+
+    !> C_LOC and C_F_POINTER (see S_CLOC_SLOT): a C pointer is the address of
+    !> a slot or of an array element in sfort's own storage, which C_F_POINTER
+    !> makes the storage of a Fortran pointer.
+    subroutine c_pointer_op(which, s, k, a, b)
+        !GCC$ ATTRIBUTES NOINLINE :: c_pointer_op
+        integer, intent(in) :: which, s, k, a, b
+        integer(i8) :: addr, off, n
+        integer :: dm, h, code
+        type(c_ptr) :: cp
+        select case (which)
+        case (S_CLOC_SLOT)
+            ! (Changes through a pointer C_F_POINTER gives are not seen, so
+            ! the object counts as defined from now on, as a pointer's
+            ! target does.)
+            select case (b)
+            case (BANK_INT); cp = c_loc(ib(a)); idf(a) = .true.
+            case (BANK_REAL); cp = c_loc(rb(a)); rdf(a) = .true.
+            case (BANK_COMPLEX); cp = c_loc(zb(a)); zdf(a) = .true.
+            case (BANK_CHAR); cp = c_loc(cb(a)); cdf(a) = .true.
+            case default; cp = c_loc(lb(a)); ldf(a) = .true.
+            end select
+            addr = transfer(cp, addr)
+            call remember(addr, k)
+            ib(s) = addr
+            idf(s) = .true.
+        case (S_CLOC_ELEM)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            off = geti(b) + 1
+            if (off < 1 .or. off > arrs(a)%n) call fail('the argument of C_LOC is outside its array')
+            call untrack(a)
+            select case (arrs(a)%bank)
+            case (BANK_INT); cp = c_loc(arrs(a)%iv(off))
+            case (BANK_REAL); cp = c_loc(arrs(a)%rv(off))
+            case (BANK_COMPLEX); cp = c_loc(arrs(a)%zv(off))
+            case (BANK_CHAR); cp = c_loc(arrs(a)%sv(off))
+            case default; cp = c_loc(arrs(a)%lv(off))
+            end select
+            addr = transfer(cp, addr)
+            call remember(addr, k)
+            ib(s) = addr
+            idf(s) = .true.
+        case (S_CF_POINTER)
+            addr = geti(a)
+            call reset_entry(s)
+            ! (C_NULL_PTR: the pointer is disassociated.)
+            if (addr == 0) return
+            h = int(modulo(addr/8, int(NCLOC, i8)))
+            if (cloc_addr(h) == addr) then
+                code = cloc_code(h)
+                if (code /= k) call fail('C_F_POINTER: the pointer''s type or kind differs from that of the object '// &
+                                         'whose address C_LOC gave')
+            end if
+            n = 1
+            arrs(s)%lo = 1
+            arrs(s)%ext = 1
+            if (b > 0) then
+                do dm = 1, b
+                    arrs(s)%lo(dm) = pend_lo(dm)
+                    arrs(s)%ext(dm) = max(pend_hi(dm) - pend_lo(dm) + 1, 0_i8)
+                end do
+            end if
+            do dm = 1, max(b, 1)
+                arrs(s)%mult(dm) = n
+                n = n*arrs(s)%ext(dm)
+            end do
+            cp = transfer(addr, cp)
+            select case (arrs(s)%bank)
+            case (BANK_INT); call c_f_pointer(cp, arrs(s)%iv, [n])
+            case (BANK_REAL); call c_f_pointer(cp, arrs(s)%rv, [n])
+            case (BANK_COMPLEX); call c_f_pointer(cp, arrs(s)%zv, [n])
+            case (BANK_CHAR); call c_f_pointer(cp, arrs(s)%sv, [n])
+            case default; call c_f_pointer(cp, arrs(s)%lv, [n])
+            end select
+            arrs(s)%clen = prog%arrays(s)%clen
+            arrs(s)%n = n
+            arrs(s)%ndef = n
+            arrs(s)%tracked = .false.
+            arrs(s)%owner = .false.
+            arrs(s)%alloc = .true.
+        end select
+    contains
+        subroutine remember(ad, cd)
+            integer(i8), intent(in) :: ad
+            integer, intent(in) :: cd
+            integer :: hh
+            hh = int(modulo(ad/8, int(NCLOC, i8)))
+            cloc_addr(hh) = ad
+            cloc_code(hh) = cd
+        end subroutine remember
+    end subroutine c_pointer_op
 
     !> A function of IEEE_ARITHMETIC, computed by the host's, of REAL slots a
     !> and b of kind k. A REAL(4) is kept as a REAL(8), whose class is its

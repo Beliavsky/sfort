@@ -1902,7 +1902,8 @@ contains
                 if (syms(id)%ieee > 0) call error('"'//syms(id)%name//'" is a procedure of IEEE_ARITHMETIC; '// &
                                                   'call it with arguments')
                 if (syms(id)%ieee == -1) call error('C_SIZEOF is a function; call it with an argument')
-                if (syms(id)%ieee < -1) call error(c_pointer_message(-syms(id)%ieee))
+                if (syms(id)%ieee < -1) call error(upper(trim(CBIND_NAMES(-syms(id)%ieee)))// &
+                                                   ' is a procedure of ISO_C_BINDING; call it with arguments')
             end if
             id = named(n)
             if (syms(id)%ty == TY_DT .and. syms(id)%proc == 0) &
@@ -2239,6 +2240,8 @@ contains
             if (is_enum(x%ty) .or. is_enum(y%ty)) then
                 ! Values of one enumeration type compare by their ordinals.
                 if (x%ty /= y%ty) call error('cannot compare '//type_name(x%ty)//' with '//type_name(y%ty))
+                if (enums(x%ty - TY_ENUM0)%c_pointer) &
+                    call error('values of '//type_name(x%ty)//' cannot be compared; C_ASSOCIATED compares them')
                 if (enums(x%ty - TY_ENUM0)%opaque) then
                     if (op /= OP_EQ .and. op /= OP_NE) &
                         call error('values of '//type_name(x%ty)//' can only be compared with == and /=')

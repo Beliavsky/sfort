@@ -1338,9 +1338,8 @@ contains
 
     !> The intrinsic module ISO_C_BINDING, created on first use: the kinds of
     !> the C types and the special characters, with gfortran's values (on this
-    !> system: C_LONG is 4 on Windows, 8 elsewhere), and C_SIZEOF; C_PTR,
-    !> C_LOC and the other parts of C pointers are there, to give a clear
-    !> error where they are used.
+    !> system: C_LONG is 4 on Windows, 8 elsewhere), C_SIZEOF, and C pointers
+    !> into sfort's own storage (C_PTR, C_LOC, C_F_POINTER, ...).
     module integer function intrinsic_cbind() result(sc)
         ! (The fast kinds as the C library of this system has them: 8, 8 for
         ! int_fast16_t and int_fast32_t on Linux, 2, 4 on Windows; long double
@@ -1378,6 +1377,15 @@ contains
                 sid = add_symbol(trim(CBIND_NAMES(k)), TY_NONE, 0, .false.)
                 syms(sid)%ieee = -k
             end do
+            ! C pointers: opaque values, an address or a procedure's number.
+            cptr_eid = add_opaque_type('c_ptr')
+            enums(cptr_eid)%c_pointer = .true.
+            sid = add_symbol('c_null_ptr', TY_ENUM0 + cptr_eid, new_slot(BANK_INT, 'c_null_ptr', .true., ival=0_i8), &
+                             .true.)
+            cfunptr_eid = add_opaque_type('c_funptr')
+            enums(cfunptr_eid)%c_pointer = .true.
+            sid = add_symbol('c_null_funptr', TY_ENUM0 + cfunptr_eid, &
+                             new_slot(BANK_INT, 'c_null_funptr', .true., ival=0_i8), .true.)
             cur_scope = saved
         end if
         sc = cbind_scope

@@ -239,6 +239,13 @@ module sf_bytecode
                                   S_ENUM_MAKE = 35, S_ENUM_NEXT = 36, S_ENUM_PREV = 37, S_EXEC_WAIT = 38, &
                                   S_ARR_TYPE = 39, S_ARR_SET_DT = 64, S_ARR_SET_TYPE = 65, &
                                   S_ARR_TYPE_LIKE = 66, S_ARR_ASSIGN_ANY = 67
+    !> C pointers (ISO_C_BINDING), whose values are addresses in sfort's own
+    !> storage: S_CLOC_SLOT, d = the address of slot a of bank b; S_CLOC_ELEM,
+    !> d = the address of element ib(b) (0-based) of array a; S_CF_POINTER,
+    !> pointer array d associated with the address in slot a, of rank b (0:
+    !> a scalar pointer) with the bounds given by OP_ADIM. k is the type code
+    !> (bank*16 + kind) of the object, or of the pointer.
+    integer, parameter, public :: S_CLOC_SLOT = 68, S_CLOC_ELEM = 69, S_CF_POINTER = 70
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*16 + kind, are smaller).

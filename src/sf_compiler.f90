@@ -762,11 +762,16 @@ module sf_compiler
     !> (While the expression of statement function k is expanded, only those
     !> defined before it are: stmt_fn_limit = k - 1.)
     integer :: nstmt_fns = 0, stmt_fn_limit = huge(1)
-    !> The procedures and types of ISO_C_BINDING (syms%ieee = -k): C_SIZEOF,
-    !> which sfort has, then those of C pointers, which it has not yet.
+    !> The procedures of ISO_C_BINDING (syms%ieee = -k), called through the
+    !> hidden names '$c_sizeof', '$c_loc', ...; C_F_STRPOINTER (Fortran 2023)
+    !> is not supported yet. (Its types C_PTR and C_FUNPTR are opaque types,
+    !> cptr_eid and cfunptr_eid.)
     character(len=*), parameter :: CBIND_NAMES(*) = [character(len=16) :: 'c_sizeof', 'c_loc', 'c_f_pointer', &
-        'c_associated', 'c_funloc', 'c_f_procpointer', 'c_f_strpointer', 'c_ptr', 'c_funptr', 'c_null_ptr', &
-        'c_null_funptr']
+        'c_associated', 'c_funloc', 'c_f_procpointer', 'c_f_strpointer']
+    !> The enumerations of TYPE(C_PTR) and TYPE(C_FUNPTR): opaque values
+    !> holding an address (C_PTR) or a procedure's number (C_FUNPTR), 0 for
+    !> C_NULL_PTR and C_NULL_FUNPTR.
+    integer :: cptr_eid = 0, cfunptr_eid = 0
     !> DO CONCURRENT constructs being compiled (their statements cannot call impure procedures).
     integer :: concurrent_depth = 0
     !> Compiling the specification part of a module.
@@ -789,6 +794,9 @@ module sf_compiler
         !> IEEE_CLASS_TYPE and IEEE_ROUND_TYPE: values that can only be
         !> assigned and compared with == and /=.
         logical :: opaque = .false.
+        !> C_PTR and C_FUNPTR: opaque values that cannot be compared either
+        !> (C_ASSOCIATED compares them).
+        logical :: c_pointer = .false.
     end type enum_t
     type(enum_t), allocatable :: enums(:)
     integer :: nenums = 0
@@ -1700,6 +1708,19 @@ module sf_compiler
         module subroutine ieee_resolve(n)
             integer, value :: n
         end subroutine ieee_resolve
+
+        module recursive function gen_c_pointer_fn(n) result(v)
+            integer, value :: n
+            type(val_t) :: v
+        end function gen_c_pointer_fn
+
+        module recursive subroutine gen_c_pointer_sub(s)
+            integer, value :: s
+        end subroutine gen_c_pointer_sub
+
+        module integer function add_opaque_type(name) result(eid)
+            character(*), intent(in) :: name
+        end function add_opaque_type
 
         module function c_pointer_message(k) result(msg)
             integer, value :: k

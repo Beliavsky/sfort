@@ -594,7 +594,9 @@ contains
             end if
             a = actual(j)
             r = rank_of(a)
-            if (r /= procs(pid)%orank(j) .and. .not. (procs(pid)%elemental .and. procs(pid)%orank(j) == 0)) return
+            ! (An assumed-rank dummy takes an actual of any rank.)
+            if (r /= procs(pid)%orank(j) .and. .not. (procs(pid)%elemental .and. procs(pid)%orank(j) == 0) .and. &
+                .not. procs(pid)%dassumed_rank(e)) return
             ! (A CLASS(*) dummy takes any type.)
             if (procs(pid)%odt(j) == 0 .and. procs(pid)%dany(e)) cycle
             ! (A dummy passed as a handle: CLASS, or a pointer to derived type.

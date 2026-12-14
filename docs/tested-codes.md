@@ -320,7 +320,11 @@ The other 86, by cause (the number of programs, and examples):
   - `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV (24: every M_anything
     program, through its module).
   - INTEGER kind 1 (7: yaftree).
-  - C pointers, C_PTR and C_F_POINTER (8: M_flatten, fortran-elements).
+  - Functions whose POINTER array result aliases its target (6:
+    M_flatten, whose `flatten` returns a pointer, through C_F_POINTER or
+    `p(1:n) => a`, that its callers change the argument through), and
+    C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
+    prints addresses).
   - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
     of CLASS(*) (2: any).
   - POINTER function results other than arrays of intrinsic type (5: gFTL).
@@ -388,16 +392,20 @@ above). One manifest per main program (examples, tests and apps), from
 M_strings needs `include/define_compiler.inc` beside its source.
 
 Of 347 programs, gfortran 17 builds and runs 296 the same way each time
-(most of the others are tests that need M_framework), and 115 pass:
+(most of the others are tests that need M_framework), and 212 pass:
 M_CLI2 25 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
-of 9, M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 2 of
-111, and one each of M_fixedform and M_ucs4. Since a package's module is in all
+of 9, M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 99
+of 113 (since C pointers, 2026-12-13; 2 programs were not run), and one each
+of M_fixedform and M_ucs4. Seven M_strings programs stop at sfort's run-time
+checks (INTEGER overflow in `demo_itri` and `test_atoi`, substrings out of
+range in `demo_paragraph` and `demo_percent_decode`, undefined variables in
+`demo_split2020` and `demo_string_to_value`, an actual array too small in
+`demo_delim`) and two print differently (`demo_notabs`, `gfortran_bug`):
+not yet examined for bugs in the code or in sfort. Since a package's module is in all
 its programs, one problem in it stops them all:
 
 - Not supported yet:
   - An internal READ from a CHARACTER array (1 of M_CLI2).
-  - C pointers (C_PTR, C_F_POINTER: 107 of M_strings, in its `c2s`).
-    A copy of M_strings without `c2s` stops next at REAL kind 16 (105).
   - CHARACTER kind 4, ISO 10646 (14 of M_ucs4).
   - Calls of C functions through BIND(C) interfaces (M_io's `getchar` and
     `putchar`: 3 of M_io).

@@ -1306,31 +1306,41 @@ contains
         type(val_t) :: sv, zero
         integer :: t, pc, id, src
         type(val_t) :: tv
+        logical :: plain
         if (rank_of(k) > 0 .or. is_assumed_rank_name(k)) then
             v = gen_array(k, TY_NONE)
             return
         end if
-        if (present(out)) then
-            if (out) then
-                call locate(k)
-                v%ty = value_type(k)
-                t = new_temp_array(0, v%ty)
-                if (v%ty == TY_STR) prog%arrays(t)%clen = -1
-                pc = emit(OP_AFREE, 0, t, 0, 0, 0, at_line, at_col)
-                pc = emit(OP_ALLOC, 0, t, 0, 0, 0, at_line, at_col)
-                id = lookup(nodes(k)%name)
-                if (nodes(k)%kind == N_NAME) then
-                    src = syms(id)%slot
-                else
-                    tv = temp(v%ty)
-                    src = tv%slot
-                    pc = emit(OP_ALOADX, src, syms(id)%arr, gen_index(k, id), 0, 0, at_line, at_col)
-                end if
-                zero = constant_int(0_i8, TY_I8)
-                pc = emit(OP_ASTOREX, 0, t, zero%slot, src, 0, at_line, at_col)
-                v%slot = t
-                return
+        ! (A scalar variable need not be defined: its value and whether it
+        ! is defined are copied, as for an INTENT(OUT) dummy.)
+        plain = .false.
+        if (present(out)) plain = out
+        if (nodes(k)%kind == N_NAME) then
+            id = lookup(nodes(k)%name)
+            if (id > 0) then
+                if (syms(id)%slot > 0 .and. syms(id)%rank == 0 .and. .not. syms(id)%is_param .and. &
+                    syms(id)%proc == 0 .and. syms(id)%ty /= TY_DT .and. .not. is_enum(syms(id)%ty)) plain = .true.
             end if
+        end if
+        if (plain) then
+            call locate(k)
+            v%ty = value_type(k)
+            t = new_temp_array(0, v%ty)
+            if (v%ty == TY_STR) prog%arrays(t)%clen = -1
+            pc = emit(OP_AFREE, 0, t, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_ALLOC, 0, t, 0, 0, 0, at_line, at_col)
+            id = lookup(nodes(k)%name)
+            if (nodes(k)%kind == N_NAME) then
+                src = syms(id)%slot
+            else
+                tv = temp(v%ty)
+                src = tv%slot
+                pc = emit(OP_ALOADX, src, syms(id)%arr, gen_index(k, id), 0, 0, at_line, at_col)
+            end if
+            zero = constant_int(0_i8, TY_I8)
+            pc = emit(OP_ASTOREX, 0, t, zero%slot, src, 0, at_line, at_col)
+            v%slot = t
+            return
         end if
         sv = gen_expr(k)
         call locate(k)
@@ -1903,6 +1913,28 @@ contains
                     call ptr_with_bounds(id)
                     return
                 end if
+                if (cur_proc > 0) then
+                    if (procs(cur_proc)%rpointer .and. nodes(t)%name == procs(cur_proc)%rname .and. &
+                        syms(id)%rank > 0) then
+                        ! The POINTER array result of the function being
+                        ! compiled, kept as an allocatable array: a hidden
+                        ! pointer with these bounds, whose values the result
+                        ! takes (as => does for such a result).
+                        nhidden = nhidden + 1
+                        vid = add_symbol('$rp'//int_str(int(nhidden, i8)), syms(id)%ty, 0, .false.)
+                        syms(vid)%rank = syms(id)%rank
+                        syms(vid)%arr = new_array(syms(vid)%name, syms(id)%rank)
+                        call set_array_type(syms(vid)%arr, syms(id)%ty)
+                        prog%arrays(syms(vid)%arr)%clen = prog%arrays(syms(id)%arr)%clen
+                        prog%arrays(syms(vid)%arr)%is_pointer = .true.
+                        syms(vid)%is_pointer = .true.
+                        call ptr_with_bounds(vid)
+                        hd = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
+                        nodes(hd)%name = nodes(t)%name
+                        call emit_assignment(hd, name_node_of(vid))
+                        return
+                    end if
+                end if
             end if
         end if
         if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) then
@@ -2078,8 +2110,14 @@ contains
                                                                          'must be an array')
                 if (.not. (syms(tid)%is_pointer .or. syms(tid)%is_target .or. is_dummy_symbol(tid))) &
                     call error('"'//syms(tid)%name//'" needs the TARGET attribute to be the target of a pointer')
-                if (rank_of(v) > 1) call error('the target of a pointer with lower and upper bounds must have '// &
-                                               'rank 1 (sfort does not remap other targets yet)')
+                ! (A whole array of any rank, whose elements in array element
+                ! order are the pointer's; a section only of rank 1.)
+                if (rank_of(v) > 1 .and. nodes(v)%kind /= N_NAME) &
+                    call error('the target of a pointer with lower and upper bounds must have rank 1, or be a '// &
+                               'whole array (sfort does not remap other sections yet)')
+                if (rank_of(v) > 1 .and. syms(tid)%is_pointer .and. .not. syms(tid)%contiguous) &
+                    call error('the target of a pointer with lower and upper bounds must have rank 1 or be '// &
+                               'simply contiguous; pointer "'//syms(tid)%name//'" is not CONTIGUOUS')
                 if (nodes(v)%kind == N_NAME) then
                     pc = emit(OP_PASSOC, syms(id)%arr, syms(tid)%arr, 0, 0, 0, at_line, at_col)
                 else
