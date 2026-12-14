@@ -308,7 +308,10 @@ contains
             id = add_symbol(procs(pid)%rname, ty, 0, .false.)
             syms(id)%rank = procs(pid)%rrank
             syms(id)%arr = procs(pid)%rstore
-            syms(id)%is_alloc = procs(pid)%ralloc
+            ! (A POINTER result is a pointer in the function, which callers
+            ! take over: it may point to a target, an argument say.)
+            syms(id)%is_pointer = procs(pid)%rpointer
+            syms(id)%is_alloc = procs(pid)%ralloc .and. .not. procs(pid)%rpointer
             pc = emit(OP_AFREE, 0, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
         end if
         in_spec = .true.
@@ -950,6 +953,7 @@ contains
         type(val_t) :: v
         integer :: nd, i, k, pc, t, mark, id6, jf6, jg, jp, jq
         type(val_t) :: v6
+        type(subs_t) :: ss_unused
         integer, allocatable :: actual(:), how(:), idx_of(:), cond(:), tg(:)
         type(val_t), allocatable :: vals(:)
         character(len=63), allocatable :: dn(:)
@@ -1030,6 +1034,15 @@ contains
                     how(i) = -3
                     vals(i) = val_t(alloc_actual(k, pid, i, 'function "'//fname//'"'), procs(pid)%dty(i))
                     cycle
+                end if
+                if (procs(pid)%dtarget_arr(i)) then
+                    ! (A TARGET dummy array: sharing the actual's storage when
+                    ! it can, as in gen_sub_call.)
+                    t = shared_actual(k, pid, i, ss_unused)
+                    if (t > 0) then
+                        vals(i) = val_t(t, procs(pid)%dty(i))
+                        cycle
+                    end if
                 end if
                 if (procs(pid)%dassumed_rank(i)) then
                     vals(i) = assumed_rank_actual(k)

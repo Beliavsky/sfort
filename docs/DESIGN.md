@@ -661,6 +661,21 @@ TARGET dummy of derived type has its scalar components of intrinsic type
 passed that way (`expand_dummies`); its CLASS(*), POINTER, ALLOCATABLE and
 array components are still copies.
 
+An array TARGET dummy (`procs%dtarget_arr`) given a section of a variable
+shares the section's storage when the section turns out to be contiguous
+(`shared_actual`; OP_SEC_GETX with k = 1), and is given a copy otherwise,
+copied back as for other dummies; an assumed-rank one given a scalar
+variable or element shares its storage as a pointer to it does. So a
+pointer the procedure associates with the dummy points to the actual.
+
+A POINTER array result is a pointer in the function: `r => t` associates
+it, also with a TARGET argument, and the caller's temporary takes over its
+descriptor (OP_TAKE with k = 1, which keeps the result's bounds), so
+`p => f(x)` and changes through `p` reach `t`. A reference to such a
+function is a variable: `f(x) = v` assigns through a hidden pointer
+associated with the result, and it may be the actual argument of an
+INTENT(OUT) dummy, which is bound to the temporary.
+
 A recursive type cannot be flattened into leaves, so objects of a derived
 type that pointers point to live in a heap: a hidden allocatable array of
 the type, created with the type, whose leaf arrays grow (by doubling) as

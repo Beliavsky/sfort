@@ -312,6 +312,11 @@ module sf_compiler
         !> An assumed-rank dummy array, x(..): its storage takes the rank of
         !> the actual argument (rank 0 for a scalar, passed in a temporary).
         logical, allocatable :: dassumed_rank(:)
+        !> An array dummy with the TARGET attribute (not POINTER or
+        !> ALLOCATABLE): a contiguous section, or for an assumed-rank one a
+        !> scalar variable, passed to it is not copied but shared, so that
+        !> pointers to the dummy (=>, C_LOC) point to the actual argument.
+        logical, allocatable :: dtarget_arr(:)
         !> Pointers to derived type dptr_dt: the dummy is the handle; dcls for
         !> CLASS(t) dummies, which are handles as well.
         integer, allocatable :: dptr_dt(:)
@@ -2191,6 +2196,11 @@ module sf_compiler
         module integer function pointer_of(n) result(id)
             integer, value :: n
         end function pointer_of
+
+        module recursive integer function shared_actual(k, pid, i, ss) result(t)
+            integer, value :: k, pid, i
+            type(subs_t), intent(out) :: ss
+        end function shared_actual
 
         module recursive logical function is_struct(n, dt) result(yes)
             integer, value :: n

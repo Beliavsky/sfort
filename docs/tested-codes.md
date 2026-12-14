@@ -306,26 +306,27 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 19 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 25 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
-Euler-37 (1 of 1), fortranDF (2 of 2), and one or two programs each of
-Fortran-Linked-List, gFTL, list, MAC, collections, M_flatten and
-ClassicalDataStructuresF95 (the last three, fortranDF's `main` and
-M_flatten's `alt4` since fixes of 2026-12-12).
+Euler-37 (1 of 1), fortranDF (2 of 2), M_flatten (7 of 7: `alt4` since
+fixes of 2026-12-12, the other 6 since POINTER results that alias their
+target, 2026-12-14), and one or two programs each of
+Fortran-Linked-List, gFTL, list, MAC, collections and
+ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
+fixes of 2026-12-12).
 
-The other 86, by cause (the number of programs, and examples):
+The other 80, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
     which uses it unless built by flang or NVIDIA's compiler; it stopped
     at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13).
   - INTEGER kind 1 (7: yaftree).
-  - Functions whose POINTER array result aliases its target (6:
-    M_flatten, whose `flatten` returns a pointer, through C_F_POINTER or
-    `p(1:n) => a`, that its callers change the argument through), and
-    C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
-    prints addresses).
+  - C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
+    prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
+    to its argument that callers change it through, pass since
+    2026-12-14.)
   - CLASS(*) function results (5: Fortran-Linked-List and others), arrays
     of CLASS(*) (2: any).
   - POINTER function results other than arrays of intrinsic type (5: gFTL).

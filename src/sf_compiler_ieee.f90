@@ -194,7 +194,6 @@ contains
         character(:), allocatable :: uname
         integer :: cp, fp, sh, lw, id, r, dm, pc, hid, rid
         type(val_t) :: cx, shv, lwv, e, lo, hi, one
-        logical :: result_copy
         uname = upper(nodes(s)%name(2:))
         call locate(s)
         if (nodes(s)%name == '$c_f_procpointer') then
@@ -223,25 +222,6 @@ contains
             call error('the CPTR argument of C_F_POINTER must be TYPE(c_ptr), not '//type_name(cx%ty))
         id = pointer_of(fp)
         call locate(fp)
-        result_copy = .false.
-        if (id == 0 .and. nodes(fp)%kind == N_NAME .and. cur_proc > 0) then
-            if (procs(cur_proc)%rpointer .and. nodes(fp)%name == procs(cur_proc)%rname) then
-                ! The POINTER array result of the function being compiled,
-                ! kept as an allocatable array: a hidden pointer is
-                ! associated, and its values copied into the result, as
-                ! => does for such a result.
-                rid = lookup(nodes(fp)%name)
-                nhidden = nhidden + 1
-                id = add_symbol('$cfp'//int_str(int(nhidden, i8)), syms(rid)%ty, 0, .false.)
-                syms(id)%rank = syms(rid)%rank
-                syms(id)%arr = new_array(syms(id)%name, syms(rid)%rank)
-                call set_array_type(syms(id)%arr, syms(rid)%ty)
-                prog%arrays(syms(id)%arr)%clen = prog%arrays(syms(rid)%arr)%clen
-                prog%arrays(syms(id)%arr)%is_pointer = .true.
-                syms(id)%is_pointer = .true.
-                result_copy = .true.
-            end if
-        end if
         if (id == 0) call error('the FPTR argument of C_F_POINTER must be a pointer')
         if (syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0 .or. syms(id)%is_any) &
             call error('C_F_POINTER to a pointer of derived type or CLASS(*) is not supported yet')
@@ -287,7 +267,6 @@ contains
         call locate(s)
         pc = emit(OP_CALL_INTRINSIC, syms(id)%arr, cx%slot, r, S_CF_POINTER, any_type_code(syms(id)%ty), &
                   at_line, at_col)
-        if (result_copy) call emit_assignment(fp, name_node_of(id))
     end subroutine gen_c_pointer_sub
 
     !> Whether ty is TYPE(C_PTR) or TYPE(C_FUNPTR).

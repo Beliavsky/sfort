@@ -1471,6 +1471,54 @@ contains
         end if
     end function pointer_of
 
+    !> Actual argument k of TARGET dummy array i of pid, when it is a
+    !> variable whose storage the dummy can share, so that pointers to the
+    !> dummy point to the actual (F2018 15.5.2.4): a temporary array that
+    !> shares it, else 0. A scalar variable or array element (for an
+    !> assumed-rank dummy) is shared as a pointer to it is; a section of an
+    !> array variable (ss, its subscripts) when it turns out contiguous at
+    !> run time (OP_SEC_GETX with k = 1), else copied, as for other dummies.
+    module recursive integer function shared_actual(k, pid, i, ss) result(t)
+        integer, value :: k, pid, i
+        type(subs_t), intent(out) :: ss
+        integer :: vid, ipc
+        t = 0
+        if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) return
+        if (nodes(k)%kind == N_CALL .and. nodes(k)%ival == -1) return
+        if (index(nodes(k)%name, '%') /= 0) return
+        vid = lookup(nodes(k)%name)
+        if (vid == 0) return
+        if (syms(vid)%ty /= procs(pid)%dty(i) .or. syms(vid)%is_param .or. syms(vid)%proc /= 0) return
+        if (syms(vid)%ty == TY_DT .or. is_enum(syms(vid)%ty) .or. syms(vid)%ptr_scalar) return
+        if (rank_of(k) == 0) then
+            if (.not. procs(pid)%dassumed_rank(i)) return
+            if (nodes(k)%kind == N_NAME) then
+                if (syms(vid)%rank /= 0 .or. syms(vid)%slot <= 0) return
+                t = new_temp_array(0, syms(vid)%ty)
+                if (syms(vid)%ty == TY_STR) prog%arrays(t)%clen = -1
+                call locate(k)
+                ipc = emit(OP_PASSOC_SLOT, t, syms(vid)%slot, bank_of(syms(vid)%ty), 0, 0, at_line, at_col)
+            else
+                if (syms(vid)%rank == 0 .or. syms(vid)%arr <= 0) return
+                t = new_temp_array(0, syms(vid)%ty)
+                if (syms(vid)%ty == TY_STR) prog%arrays(t)%clen = prog%arrays(syms(vid)%arr)%clen
+                ipc = gen_index(k, vid)
+                call locate(k)
+                ipc = emit(OP_PASSOC_ELEM, t, syms(vid)%arr, ipc, 0, 0, at_line, at_col)
+            end if
+            return
+        end if
+        ! (A whole array is bound to the dummy as it is.)
+        if (nodes(k)%kind /= N_CALL .or. procs(pid)%dshape(i) /= 0) return
+        if (syms(vid)%rank == 0 .or. syms(vid)%arr <= 0) return
+        if (.not. procs(pid)%dassumed_rank(i) .and. rank_of(k) /= procs(pid)%drank(i)) return
+        ss = eval_subscripts(k, vid)
+        t = new_temp_array(rank_of(k), syms(vid)%ty)
+        call locate(k)
+        call emit_section(syms(vid)%arr, ss)
+        ipc = emit(OP_SEC_GETX, t, 0, 0, 0, 1, at_line, at_col)
+    end function shared_actual
+
     !> Actual argument k of scalar TARGET dummy i of pid: the storage the
     !> dummy is to point to. kind 1: slot tgt (of bank tidx); 2: element of
     !> array tgt at the index in slot tidx; 3: the target of scalar pointer
@@ -3516,10 +3564,31 @@ contains
                     cycle
                 end if
             end if
+            if (procs(pid)%dtarget_arr(i)) then
+                ! A TARGET dummy array: a temporary that shares the actual's
+                ! storage, when it can (see shared_actual), copied back
+                ! after the call if it was copied after all (a section that
+                ! is not contiguous) and the procedure may change it.
+                t = shared_actual(k, pid, i, ss(i))
+                if (t > 0) then
+                    if (procs(pid)%dintent(i) == INTENT_OUT .or. procs(pid)%dintent(i) == INTENT_INOUT) &
+                        id = defined_variable(k)
+                    vals(i) = val_t(t, procs(pid)%dty(i))
+                    if (rank_of(k) > 0 .and. procs(pid)%dintent(i) /= INTENT_IN .and. definable_actual(k)) then
+                        how(i) = 4
+                        target(i) = syms(lookup(nodes(k)%name))%arr
+                    end if
+                    cycle
+                end if
+            end if
             ! An argument without INTENT is passed in and out when the actual
             ! argument is a variable, and only in otherwise.
             in_only = procs(pid)%dintent(i) == INTENT_IN
             if (procs(pid)%dintent(i) == 0) in_only = .not. definable_actual(k) .or. dummy_unchanged(pid, i)
+            ! A reference to a function with a POINTER result is a variable
+            ! (F2008): the temporary that holds the result shares its target,
+            ! which the procedure defines through the dummy.
+            if (pointer_result_ref(k)) in_only = .true.
             if (complex_as_real) then
                 id = complex_real_actual(k, pid, i)
                 if (id > 0) then
@@ -3793,6 +3862,19 @@ contains
             ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
                  nodes(actual(j))%kind == N_NAME .and. procs(pid)%drank(j) > 0
         end function harmless_alias
+
+        !> Whether actual argument k is a reference to a function whose
+        !> result is a POINTER array.
+        logical function pointer_result_ref(k) result(yes)
+            integer, value :: k
+            integer :: fid
+            yes = .false.
+            if (nodes(k)%kind /= N_CALL) return
+            fid = lookup(nodes(k)%name)
+            if (fid == 0) return
+            if (syms(fid)%proc <= 0) return
+            yes = procs(syms(fid)%proc)%rpointer
+        end function pointer_result_ref
 
         subroutine not_variable()
             call error('argument "'//dname//'" of "'//sname//'" is INTENT('//intent_word(i)// &

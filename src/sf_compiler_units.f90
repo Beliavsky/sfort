@@ -1879,9 +1879,10 @@ contains
         allocate (procs(pid)%dpointer(nd), procs(pid)%dptr_scalar(nd), procs(pid)%dptr_dt(nd), procs(pid)%dcls(nd))
         procs(pid)%dpointer = .false.
         procs(pid)%dptr_scalar = .false.
-        allocate (procs(pid)%dalloc_scalar(nd), procs(pid)%dassumed_rank(nd))
+        allocate (procs(pid)%dalloc_scalar(nd), procs(pid)%dassumed_rank(nd), procs(pid)%dtarget_arr(nd))
         procs(pid)%dalloc_scalar = .false.
         procs(pid)%dassumed_rank = .false.
+        procs(pid)%dtarget_arr = .false.
         procs(pid)%dptr_dt = 0
         procs(pid)%dcls = .false.
         allocate (procs(pid)%dany(nd), procs(pid)%dany_ptr(nd), procs(pid)%dtarget(nd))
@@ -2231,6 +2232,8 @@ contains
                     end if
                     is_ar = .false.
                     if (shape /= 0) is_ar = nodes(shape)%ival == 1
+                    if (shape /= 0) procs(pid)%dtarget_arr(j) = iand(attrs, DECL_TARGET) /= 0 .and. &
+                        iand(attrs, DECL_POINTER + DECL_ALLOCATABLE) == 0
                     if (is_ar) then
                         ! Assumed rank, x(..): rank 1 for the compiler, which
                         ! uses it only where the rank does not matter (and in
@@ -2407,7 +2410,8 @@ contains
         else
             a = new_array(procs(pid)%rname, procs(pid)%rrank)
             call set_array_type(a, ty)
-            prog%arrays(a)%is_allocatable = procs(pid)%ralloc
+            prog%arrays(a)%is_allocatable = procs(pid)%ralloc .and. .not. procs(pid)%rpointer
+            prog%arrays(a)%is_pointer = procs(pid)%rpointer
             procs(pid)%rstore = a
         end if
         ! The storage that callers bind to.
@@ -3032,7 +3036,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nanyp(:), ntgt(:)
+        logical, allocatable :: nanyp(:), ntgt(:), nart(:)
         logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:), &
                                 nar(:)
         integer, allocatable :: nshape(:), nptrdt(:)
@@ -3060,7 +3064,8 @@ contains
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
                   nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
                   nascal(ne), nar(ne))
-        allocate (nanyp(ne), ntgt(ne))
+        allocate (nanyp(ne), ntgt(ne), nart(ne))
+        nart = .false.
         nany = .false.
         nanyp = .false.
         ntgt = .false.
@@ -3089,6 +3094,7 @@ contains
                 nptrs(k) = procs(pid)%dptr_scalar(j)
                 nascal(k) = procs(pid)%dalloc_scalar(j)
                 nar(k) = procs(pid)%dassumed_rank(j)
+                nart(k) = procs(pid)%dtarget_arr(j)
                 nptrdt(k) = procs(pid)%dptr_dt(j)
                 ncls(k) = procs(pid)%dcls(j)
                 nany(k) = procs(pid)%dany(j)
@@ -3162,6 +3168,7 @@ contains
         call move_alloc(nptrs, procs(pid)%dptr_scalar)
         call move_alloc(nascal, procs(pid)%dalloc_scalar)
         call move_alloc(nar, procs(pid)%dassumed_rank)
+        call move_alloc(nart, procs(pid)%dtarget_arr)
         call move_alloc(nptrdt, procs(pid)%dptr_dt)
         call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nany, procs(pid)%dany)

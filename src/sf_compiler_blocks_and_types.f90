@@ -691,7 +691,13 @@ contains
         if (nodes(t)%kind == N_CALL) then
             id = lookup(nodes(t)%name)
             if (id == 0) call error('"'//nodes(t)%name//'" is not an array')
-            if (syms(id)%proc > 0) call error('cannot assign to function "'//nodes(t)%name//'"')
+            if (syms(id)%proc > 0) then
+                if (procs(syms(id)%proc)%rpointer) then
+                    call assign_to_pointer_result()
+                    return
+                end if
+                call error('cannot assign to function "'//nodes(t)%name//'"')
+            end if
             if (syms(id)%rank == 0) call error('"'//nodes(t)%name//'" is not an array (if this is a '// &
                                                 'statement function, those are not supported yet)')
             if (syms(id)%is_param) call error('cannot assign to PARAMETER "'//object_of(syms(id)%name)//'"')
@@ -730,6 +736,27 @@ contains
             pc = emit(OP_CSET, syms(id)%slot, v%slot, merge(0, 1, syms(id)%cdeferred), 0, 0, at_line, at_col)
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
+    contains
+        !> f(...) = x, for a function f with a POINTER array result (F2008:
+        !> the reference is a variable): x goes to the result's target,
+        !> through a hidden pointer associated with it.
+        subroutine assign_to_pointer_result()
+            integer :: fp, rp
+            type(val_t) :: av
+            fp = syms(id)%proc
+            nhidden = nhidden + 1
+            rp = add_symbol('$pfr'//int_str(int(nhidden, i8)), procs(fp)%rty, 0, .false.)
+            syms(rp)%rank = procs(fp)%rrank
+            syms(rp)%arr = new_array(syms(rp)%name, procs(fp)%rrank)
+            call set_array_type(syms(rp)%arr, procs(fp)%rty)
+            if (procs(fp)%rty == TY_STR) prog%arrays(syms(rp)%arr)%clen = -1
+            prog%arrays(syms(rp)%arr)%is_pointer = .true.
+            syms(rp)%is_pointer = .true.
+            av = gen_array(t, TY_NONE)
+            call locate(t)
+            pc = emit(OP_PASSOC, syms(rp)%arr, av%slot, 0, 0, 0, at_line, at_col)
+            call emit_assignment(name_node_of(rp), nodes(s)%b)
+        end subroutine assign_to_pointer_result
     end subroutine gen_assign
 
     ! ------------------------------------------------------------ derived types

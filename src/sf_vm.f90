@@ -2257,8 +2257,15 @@ contains
             ! (a deferred-length array)
             call sec_set(a, b, c == 1)
         case (OP_SEC_GETX)
-            ! As OP_SEC_GET, keeping which elements are defined (for arguments)
-            call sec_getx(d)
+            ! As OP_SEC_GET, keeping which elements are defined (for arguments);
+            ! k = 1 (for a TARGET dummy): d shares the section's storage instead
+            ! when it is contiguous
+            if (k == 1 .and. sec_contiguous()) then
+                if (arrs(d)%alloc) call arr_free(d)
+                call pointer_op(OP_PASSOC_SEC, d, 0, 0, 0, 0)
+            else
+                call sec_getx(d)
+            end if
         case (OP_SEC_SETX)
             ! The current section = array a, with its defined flags (arguments back)
             call sec_setx(a)
@@ -2813,7 +2820,12 @@ contains
         end if
         arrs(d)%ext(1:r) = arrs(a)%ext(1:r)
         arrs(d)%mult(1:r) = arrs(a)%mult(1:r)
-        arrs(d)%lo(1:r) = 1
+        ! (A POINTER result has the bounds of its target, p(0:) => x say.)
+        if (keep) then
+            arrs(d)%lo(1:r) = arrs(a)%lo(1:r)
+        else
+            arrs(d)%lo(1:r) = 1
+        end if
         arrs(d)%alloc = .true.
         nullify (arrs(a)%iv, arrs(a)%rv, arrs(a)%lv, arrs(a)%sv, arrs(a)%zv, arrs(a)%def)
         arrs(a)%owner = .true.
@@ -3594,6 +3606,28 @@ contains
             call sec_advance(pos)
         end do
     end subroutine sec_getx
+
+    !> Whether the current section has elements, no vector subscript, and
+    !> its first and last elements as far apart as its size says (so that a
+    !> pointer can share its storage).
+    logical function sec_contiguous() result(yes)
+        integer(i8) :: pos(MAX_RANK), off, last, n
+        integer :: dm
+        yes = .false.
+        if (.not. arrs(sec_arr)%alloc) return
+        n = sec_size()
+        if (n == 0) return
+        do dm = 1, arrs(sec_arr)%rank
+            if (sec_kind(dm) == 3) return
+        end do
+        pos = 0
+        off = sec_offset(pos) + 1
+        do dm = 1, arrs(sec_arr)%rank
+            pos(dm) = sec_cnt(dm) - 1
+        end do
+        last = sec_offset(pos) + 1
+        yes = last - off + 1 == n
+    end function sec_contiguous
 
     !> Copy temporary src back into the current section, with defined flags.
     subroutine sec_setx(src)

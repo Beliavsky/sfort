@@ -1918,28 +1918,6 @@ contains
                     call ptr_with_bounds(id)
                     return
                 end if
-                if (cur_proc > 0) then
-                    if (procs(cur_proc)%rpointer .and. nodes(t)%name == procs(cur_proc)%rname .and. &
-                        syms(id)%rank > 0) then
-                        ! The POINTER array result of the function being
-                        ! compiled, kept as an allocatable array: a hidden
-                        ! pointer with these bounds, whose values the result
-                        ! takes (as => does for such a result).
-                        nhidden = nhidden + 1
-                        vid = add_symbol('$rp'//int_str(int(nhidden, i8)), syms(id)%ty, 0, .false.)
-                        syms(vid)%rank = syms(id)%rank
-                        syms(vid)%arr = new_array(syms(vid)%name, syms(id)%rank)
-                        call set_array_type(syms(vid)%arr, syms(id)%ty)
-                        prog%arrays(syms(vid)%arr)%clen = prog%arrays(syms(id)%arr)%clen
-                        prog%arrays(syms(vid)%arr)%is_pointer = .true.
-                        syms(vid)%is_pointer = .true.
-                        call ptr_with_bounds(vid)
-                        hd = new_node(N_NAME, nodes(t)%line, nodes(t)%col)
-                        nodes(hd)%name = nodes(t)%name
-                        call emit_assignment(hd, name_node_of(vid))
-                        return
-                    end if
-                end if
             end if
         end if
         if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) then
@@ -1980,21 +1958,6 @@ contains
         if (hd /= 0) then
             call gen_dt_ptr_assign(hd, hdt, v)
             return
-        end if
-        if (nodes(t)%kind == N_NAME .and. cur_proc > 0) then
-            if (procs(cur_proc)%rpointer .and. nodes(t)%name == procs(cur_proc)%rname) then
-                ! The POINTER array result of the function being compiled,
-                ! kept as an allocatable array: => null() leaves it
-                ! unallocated, => target copies the target's values.
-                call locate(v)
-                if (nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null' .and. nkids(v) == 0) then
-                    id = lookup(nodes(t)%name)
-                    pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
-                else
-                    call emit_assignment(t, v)
-                end if
-                return
-            end if
         end if
         id = pointer_of(t)
         if (id == 0) call error('the left side of => must be a pointer')
@@ -2244,7 +2207,7 @@ contains
     module recursive function gen_associated(n) result(v)
         integer, value :: n
         type(val_t) :: v
-        integer :: p, t, id, tid, pc, idx, h, hdt, ht, tdt
+        integer :: p, t, id, tid, pc, idx, h, hdt, ht, tdt, parr, pty, fid
         type(val_t) :: x, y, z, c
         if (nkids(n) < 1 .or. nkids(n) > 2) call error_at(n, 'ASSOCIATED requires 1 or 2 arguments')
         p = kid(n, 1)
@@ -2353,11 +2316,29 @@ contains
             return
         end if
         id = pointer_of(p)
-        if (id == 0) call error_at(p, 'the first argument of ASSOCIATED must be a pointer')
+        if (id > 0) then
+            parr = syms(id)%arr
+            pty = syms(id)%ty
+        else
+            ! A reference to a function with a POINTER array result: the
+            ! temporary that takes it over has its association.
+            fid = 0
+            if (nodes(p)%kind == N_CALL) fid = lookup(nodes(p)%name)
+            if (fid > 0) then
+                if (syms(fid)%proc <= 0) fid = 0
+            end if
+            if (fid > 0) then
+                if (.not. procs(syms(fid)%proc)%rpointer) fid = 0
+            end if
+            if (fid == 0) call error_at(p, 'the first argument of ASSOCIATED must be a pointer')
+            x = gen_array(p, TY_NONE)
+            parr = x%slot
+            pty = x%ty
+        end if
         v = temp(TY_L)
         call locate(n)
         if (nkids(n) == 1) then
-            pc = emit(OP_ALLOCATED, v%slot, syms(id)%arr, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_ALLOCATED, v%slot, parr, 0, 0, 0, at_line, at_col)
             return
         end if
         t = kid(n, 2)
@@ -2365,17 +2346,17 @@ contains
         tid = 0
         if (nodes(t)%kind == N_NAME .or. nodes(t)%kind == N_CALL) tid = lookup(nodes(t)%name)
         if (tid == 0) call error_at(t, 'the TARGET argument of ASSOCIATED must be a variable or a pointer')
-        if (syms(tid)%ty /= syms(id)%ty) call error_at(t, 'the arguments of ASSOCIATED must have the same type')
+        if (syms(tid)%ty /= pty) call error_at(t, 'the arguments of ASSOCIATED must have the same type')
         call locate(n)
         if (syms(tid)%is_pointer .or. (nodes(t)%kind == N_NAME .and. syms(tid)%rank > 0)) then
-            pc = emit(OP_PASSOC_TEST, v%slot, syms(id)%arr, syms(tid)%arr, 0, 1, at_line, at_col)
+            pc = emit(OP_PASSOC_TEST, v%slot, parr, syms(tid)%arr, 0, 1, at_line, at_col)
         else if (nodes(t)%kind == N_NAME) then
-            pc = emit(OP_PASSOC_TEST, v%slot, syms(id)%arr, syms(tid)%slot, bank_of(syms(tid)%ty), 2, at_line, at_col)
+            pc = emit(OP_PASSOC_TEST, v%slot, parr, syms(tid)%slot, bank_of(syms(tid)%ty), 2, at_line, at_col)
         else
             if (rank_of(t) > 0) call error_at(t, 'a section as the TARGET of ASSOCIATED is not supported yet')
             idx = gen_index(t, tid)
             call locate(n)
-            pc = emit(OP_PASSOC_TEST, v%slot, syms(id)%arr, syms(tid)%arr, idx, 3, at_line, at_col)
+            pc = emit(OP_PASSOC_TEST, v%slot, parr, syms(tid)%arr, idx, 3, at_line, at_col)
         end if
     end function gen_associated
 
