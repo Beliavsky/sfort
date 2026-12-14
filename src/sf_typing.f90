@@ -826,14 +826,15 @@ contains
     !> The constants of ISO_FORTRAN_ENV that kinds and units use.
     subroutine intrinsic_module_env(st, s)
         integer, value :: st, s
-        character(23), parameter :: names(23) = [character(23) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
+        character(23), parameter :: names(25) = [character(23) :: 'int8', 'int16', 'int32', 'int64', 'real32', &
                                                  'real64', 'real128', 'input_unit', 'output_unit', 'error_unit', &
                                                  'iostat_end', 'iostat_eor', 'character_storage_size', &
                                                  'logical8', 'logical16', 'logical32', 'logical64', 'real16', &
                                                  'stat_failed_image', 'stat_stopped_image', 'stat_locked', &
-                                                 'stat_locked_other_image', 'stat_unlocked']
-        integer, parameter :: values(23) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2, 6001, 6000, &
-                                            1, 2, 0]
+                                                 'stat_locked_other_image', 'stat_unlocked', 'numeric_storage_size', &
+                                                 'file_storage_size']
+        integer, parameter :: values(25) = [1, 2, 4, 8, 4, 8, 16, 5, 6, 0, -1, -2, 8, 1, 2, 4, 8, -2, 6001, 6000, &
+                                            1, 2, 0, 32, 8]
         integer :: i, k, id
         character(:), allocatable :: want, local
         if (nodes(st)%ival == 1) then

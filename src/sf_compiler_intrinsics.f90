@@ -2291,7 +2291,7 @@ contains
         integer, value :: n
         type(val_t) :: v
         character(len=9) :: d(4)
-        integer :: actual(4), nd, f, pc, i, back, kk
+        integer :: actual(4), nd, f, pc, i, back, kk, id
         type(val_t) :: x, y, b
         character(:), allocatable :: name
         name = nodes(n)%name
@@ -2326,6 +2326,19 @@ contains
                 return
             end if
         end do
+        if (name == 'len' .and. nodes(actual(1))%kind == N_NAME) then
+            ! LEN of an OPTIONAL dummy that is absent: an error (its length is
+            ! not that of any actual argument).
+            id = lookup(nodes(actual(1))%name)
+            if (id > 0) then
+                if (syms(id)%pres /= 0) then
+                    f = emit(OP_JMPT, 0, syms(id)%pres, 0, 0, 0, at_line, at_col)
+                    pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='OPTIONAL argument "'// &
+                                                        syms(id)%name//'" is not present'), 0, 0, 0, at_line, at_col)
+                    call patch_target(f, prog%nc + 1)
+                end if
+            end if
+        end if
         ! LEN of an array is the length of its elements.
         if (name == 'len' .and. rank_of(actual(1)) > 0) then
             if (nodes(actual(1))%kind == N_NAME) then

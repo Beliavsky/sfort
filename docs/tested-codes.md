@@ -317,8 +317,9 @@ M_flatten's `alt4` since fixes of 2026-12-12).
 The other 86, by cause (the number of programs, and examples):
 
 - Not supported yet:
-  - `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV (24: every M_anything
-    program, through its module).
+  - REAL kind 16 (24: every M_anything program, through its module,
+    which uses it unless built by flang or NVIDIA's compiler; it stopped
+    at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13).
   - INTEGER kind 1 (7: yaftree).
   - Functions whose POINTER array result aliases its target (6:
     M_flatten, whose `flatten` returns a pointer, through C_F_POINTER or
@@ -396,12 +397,15 @@ Of 347 programs, gfortran 17 builds and runs 296 the same way each time
 M_CLI2 25 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
 of 9, M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 99
 of 113 (since C pointers, 2026-12-13; 2 programs were not run), and one each
-of M_fixedform and M_ucs4. Seven M_strings programs stop at sfort's run-time
-checks (INTEGER overflow in `demo_itri` and `test_atoi`, substrings out of
-range in `demo_paragraph` and `demo_percent_decode`, undefined variables in
-`demo_split2020` and `demo_string_to_value`, an actual array too small in
-`demo_delim`) and two print differently (`demo_notabs`, `gfortran_bug`):
-not yet examined for bugs in the code or in sfort. Since a package's module is in all
+of M_fixedform and M_ucs4. Eight M_strings programs stop at sfort's
+run-time checks, all for bugs in M_strings (see
+[code-bugs.md](code-bugs.md)): INTEGER overflow in `demo_itri` and
+`test_atoi`, substrings out of range in `demo_paragraph` and
+`demo_percent_decode`, undefined variables in `demo_split2020` and
+`demo_string_to_value`, an actual array too small in `demo_delim`, LEN of an
+absent argument in `demo_notabs`. `gfortran_bug` prints differently because
+gfortran is wrong (see [compiler-bugs.md](compiler-bugs.md)); sfort's output
+is the one the program's comments give as right. Since a package's module is in all
 its programs, one problem in it stops them all:
 
 - Not supported yet:
