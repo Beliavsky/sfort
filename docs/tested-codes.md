@@ -309,7 +309,9 @@ Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
 the same way each time, and 33 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
-Euler-37 (1 of 1), fortranDF (2 of 2), M_flatten (7 of 7: `alt4` since
+Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
+quadratic `x=[x,i]` loop), fortranDF (2 of 2; `main` crashed sfort, a freed
+component's storage reused with a stale rank, until 2026-12-14), M_flatten (7 of 7: `alt4` since
 fixes of 2026-12-12, the other 6 since POINTER results that alias their
 target, 2026-12-14), MAC (5 of 6 since 2026-12-14: type-bound calls in
 array bounds, CLASS INTENT(OUT) dummies), yaftree (4 of 7 since

@@ -2736,6 +2736,12 @@ contains
         if (boxes(b)%owner) call storage_free(boxes(b))
         boxes(b)%alloc = .false.
         boxes(b)%ver = boxes(b)%ver + 1
+        ! (Reused for any component: its type and rank come from the next
+        ! array written to it, see share.)
+        boxes(b)%bank = 0
+        boxes(b)%kind = 0
+        boxes(b)%rank = 0
+        boxes(b)%clen = 0
         if (.not. allocated(box_free)) allocate (box_free(64))
         if (nbox_free == size(box_free)) then
             allocate (tmp(2*nbox_free))
