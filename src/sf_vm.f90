@@ -5583,6 +5583,28 @@ contains
             do j = 1, nnml
                 if (lower(nml_ents(j)%name) == base) e = j
             end do
+            if (e == 0 .and. len(subs) == 0) then
+                ! A whole structure, p = 1, 2, "c": its components (the
+                ! objects p%...) in order (F2018 13.11.3.3).
+                do j = 1, nnml
+                    if (index(lower(nml_ents(j)%name), base//'%') /= 1) cycle
+                    e = j
+                    call positions(j, '', pos)
+                    if (rd_failed) return
+                    do k = 1, size(pos)
+                        if (.not. nml_value_ahead()) exit
+                        call read_one(j, pos(k))
+                        if (rd_failed) return
+                    end do
+                end do
+                if (e /= 0) then
+                    if (nml_value_ahead()) then
+                        call read_error(IOSTAT_BAD_VALUE, 'too many values for the namelist object '//base)
+                        return
+                    end if
+                    cycle
+                end if
+            end if
             if (e == 0) then
                 call read_error(IOSTAT_BAD_VALUE, '"'//base//'" is not an object of namelist group '//grp)
                 return

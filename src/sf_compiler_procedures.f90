@@ -371,6 +371,7 @@ contains
                     call apply_commons()
                     call late_rebounds()
                     call flush_ptr_inits()
+                    call check_forward_types()
                 end if
                 in_spec = .false.
                 call gen_stmt(s)
@@ -386,6 +387,7 @@ contains
             call apply_commons()
             call late_rebounds()
             call flush_ptr_inits()
+            call check_forward_types()
         end if
         call locate(f)
         call emit_return()

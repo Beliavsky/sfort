@@ -844,7 +844,8 @@ contains
         const_mode = .true.
         call locate(n)
         if (rank_of(n) > 0) call error_at(n, 'an array cannot initialize the scalar "'//name//'"')
-        v = gen_expr(boz_as(n, ty))
+        ! (A component of a structure constant, t%n, is its leaf.)
+        v = gen_expr(canon_expr(boz_as(n, ty)))
         if ((ty == TY_STR) .neqv. (v%ty == TY_STR)) &
             call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
         if (is_logical(ty) .neqv. is_logical(v%ty)) &
@@ -880,7 +881,7 @@ contains
         cur_loop = 0
         const_mode = .true.
         call locate(n)
-        v = gen_expr(n)
+        v = gen_expr(canon_expr(n))
         if (.not. is_int(v%ty)) call error_at(n, 'a constant INTEGER expression is required here')
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
         call vm_run(saved + 1, .true.)

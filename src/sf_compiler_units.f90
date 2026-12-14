@@ -253,6 +253,7 @@ contains
                 if (in_spec) call declare_internals(root, msc)
                 if (in_spec) call apply_commons()
                 if (in_spec) call flush_ptr_inits()
+                if (in_spec) call check_forward_types()
                 in_spec = .false.
                 if (repl_skip_line > 0) then
                     if (nodes(s)%line < repl_skip_line .and. jskip == 0) then
@@ -269,6 +270,7 @@ contains
         if (in_spec) call declare_internals(root, msc)
         if (in_spec) call apply_commons()
         if (in_spec) call flush_ptr_inits()
+        if (in_spec) call check_forward_types()
         call locate(root)
         if (jskip > 0) call patch_target(jskip, prog%nc + 1)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
@@ -339,6 +341,15 @@ contains
             npinit = size(pinit_e)
         end do
     end subroutine note_ptr_inits
+
+    !> At the end of a specification part: a type that a POINTER component
+    !> named before its definition must have been defined in it.
+    module subroutine check_forward_types()
+        integer :: k
+        do k = 1, nfwd
+            if (fwd_scopes(k) == cur_scope) call error_at(fwd_nodes(k), '"'//fwd_names(k)%s//'" is not a derived type')
+        end do
+    end subroutine check_forward_types
 
     !> The pointers of the unit being compiled initialized with targets,
     !> associated here, at the end of its specification part: in a procedure,
@@ -540,6 +551,7 @@ contains
         end do
         in_module = .false.
         ! Signatures first, so that the functions may call each other in any order.
+        call check_forward_types()
         do i = first_fn, nkids(m)
             call declare_function(kid(m, i), sc)
         end do

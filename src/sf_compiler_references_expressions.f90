@@ -1889,6 +1889,11 @@ contains
             end if
             v%slot = new_slot(BANK_LOGICAL, '', .true., lval=nodes(n)%ival == 1)
         case (N_STR)
+            ! (Its kind, b of kind_'text', must be 1: sfort has no other.)
+            if (nodes(n)%b /= 0) then
+                k = literal_kind(nodes(nodes(n)%b)%name)
+                if (k /= 1) call error_at(n, 'CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+            end if
             v%ty = TY_STR
             v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
         case (N_COND)

@@ -1468,6 +1468,9 @@ contains
                 ! handle, an INTEGER.
                 if (nodes(d)%name == nodes(n)%name) then
                     pdt = dt
+                else if (is_ptr .and. .not. owned .and. .not. type_known(nodes(d)%name)) then
+                    ! A type defined later in the scoping unit.
+                    pdt = forward_type(nodes(d)%name, d)
                 else
                     pdt = find_type(nodes(d)%name)
                 end if
@@ -1488,9 +1491,11 @@ contains
                     dtypes(dt)%leaves(dtypes(dt)%nleaf)%ptr_dt = pdt
                     dtypes(dt)%leaves(dtypes(dt)%nleaf)%is_class = iand(attrs, DECL_CLASS) /= 0
                     dtypes(dt)%leaves(dtypes(dt)%nleaf)%owned = owned
-                    if (owned .and. dtypes(pdt)%heap == 0 .and. pdt /= dt) &
-                        call error(dt_name(pdt)//' cannot be an ALLOCATABLE component yet, since it has '// &
-                                   'ALLOCATABLE or POINTER components')
+                    if (owned) then
+                        if (dtypes(pdt)%heap == 0 .and. pdt /= dt) &
+                            call error(dt_name(pdt)//' cannot be an ALLOCATABLE component yet, since it has '// &
+                                       'ALLOCATABLE or POINTER components')
+                    end if
                 end do
                 cycle
             end if
@@ -1632,7 +1637,68 @@ contains
         call make_heap(dt)
         if (nodes(n)%ival == 1) syms(sid)%access = 2
         if (nodes(n)%ival == 2) syms(sid)%access = 1
+        call resolve_forward(nodes(n)%name, dt)
     contains
+        !> Whether name is a derived type here.
+        logical function type_known(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: id
+            id = lookup(name)
+            yes = .false.
+            if (id > 0) yes = syms(id)%is_type
+        end function type_known
+
+        !> -k for type name, to be defined later in this scope (fwd_names).
+        integer function forward_type(name, decl) result(k)
+            character(*), intent(in) :: name
+            integer, value :: decl
+            type(name_t), allocatable :: tn(:)
+            integer, allocatable :: ts(:), tnd(:)
+            integer :: j
+            do j = 1, nfwd
+                if (fwd_scopes(j) == cur_scope .and. fwd_names(j)%s == name) then
+                    k = -j
+                    return
+                end if
+            end do
+            if (.not. allocated(fwd_names)) allocate (fwd_names(8), fwd_scopes(8), fwd_nodes(8))
+            if (nfwd == size(fwd_names)) then
+                allocate (tn(2*nfwd), ts(2*nfwd), tnd(2*nfwd))
+                tn(1:nfwd) = fwd_names(1:nfwd)
+                ts(1:nfwd) = fwd_scopes(1:nfwd)
+                tnd(1:nfwd) = fwd_nodes(1:nfwd)
+                call move_alloc(tn, fwd_names)
+                call move_alloc(ts, fwd_scopes)
+                call move_alloc(tnd, fwd_nodes)
+            end if
+            nfwd = nfwd + 1
+            fwd_names(nfwd)%s = name
+            fwd_scopes(nfwd) = cur_scope
+            fwd_nodes(nfwd) = decl
+            k = -nfwd
+        end function forward_type
+
+        !> Type name, just defined as dt: the pointer components that named
+        !> it before (in this type or any that copied their leaves) now point
+        !> to it.
+        subroutine resolve_forward(name, dt)
+            character(*), intent(in) :: name
+            integer, value :: dt
+            integer :: k, t, m
+            do k = 1, nfwd
+                if (fwd_scopes(k) /= cur_scope .or. fwd_names(k)%s /= name) cycle
+                fwd_scopes(k) = 0
+                do t = 1, ndtypes
+                    do m = 1, dtypes(t)%ncomp
+                        if (dtypes(t)%comps(m)%ptr_dt == -k) dtypes(t)%comps(m)%ptr_dt = dt
+                    end do
+                    do m = 1, dtypes(t)%nleaf
+                        if (dtypes(t)%leaves(m)%ptr_dt == -k) dtypes(t)%leaves(m)%ptr_dt = dt
+                    end do
+                end do
+            end do
+        end subroutine resolve_forward
+
         !> Default x of a scalar component of type sdt (named cname), whose
         !> leaves in dt follow leaf base: x is a structure constructor whose
         !> values are constants (or constructors of such), each the default

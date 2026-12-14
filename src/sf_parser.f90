@@ -1477,7 +1477,7 @@ contains
         select case (tk(0))
         case (T_EOS); s = ', found end of statement'
         case (T_EOF); s = ', found end of file'
-        case (T_STR); s = ', found a character literal'
+        case (T_STR, T_CKIND); s = ', found a character literal'
         case (T_BOZ); s = ', found a BOZ literal constant'
         case default; s = ', found "'//tx(0)//'"'
         end select
@@ -4929,7 +4929,7 @@ contains
     !> implied DO, a conditional expression (F2023), or a defined unary
     !> operation.
     recursive integer function parse_primary() result(e)
-        integer :: l, c, sub, r
+        integer :: l, c, sub, r, kn
         integer :: k_operand
         integer :: save_p, re, im
         l = cur_line(); c = cur_col()
@@ -4974,9 +4974,21 @@ contains
                 if (index(w, '_') > 0) nodes(e)%name = w(index(w, '_') + 1:)
             end block
             p = p + 1
-        case (T_STR)
+        case (T_STR, T_CKIND)
+            kn = 0
+            if (tk(0) == T_CKIND) then
+                ! The kind of kind_'text': 1 or a named constant.
+                if (verify(tx(0), '0123456789') == 0) then
+                    kn = new_node(N_INT, l, c)
+                else
+                    kn = new_node(N_NAME, l, c)
+                end if
+                nodes(kn)%name = tx(0)
+                p = p + 1
+            end if
             e = new_node(N_STR, l, c)
             nodes(e)%name = tx(0)
+            nodes(e)%b = kn
             p = p + 1
             if (tk(0) == T_OP .and. is_op(0, '(')) then
                 ! A substring of a constant, as in "0123456789"(d:d).

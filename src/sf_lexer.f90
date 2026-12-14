@@ -6,10 +6,12 @@ module sf_lexer
     use sf_base, only: lower, die, EXIT_SOURCE_ERROR
     implicit none
     private
-    public :: token_list_t, tokenize, T_EOF, T_EOS, T_NAME, T_INT, T_REAL, T_STR, T_OP, T_LOGIC, T_BOZ
+    public :: token_list_t, tokenize, T_EOF, T_EOS, T_NAME, T_INT, T_REAL, T_STR, T_OP, T_LOGIC, T_BOZ, T_CKIND
 
     integer, parameter :: T_EOF = 0, T_EOS = 1, T_NAME = 2, T_INT = 3, T_REAL = 4, &
-                          T_STR = 5, T_OP = 6, T_LOGIC = 7, T_BOZ = 8
+                          T_STR = 5, T_OP = 6, T_LOGIC = 7, T_BOZ = 8, &
+                          !> The kind of the CHARACTER literal after it: 1 of 1_'a', tfc of tfc_'a'.
+                          T_CKIND = 9
 
     !> Token texts live in one buffer; token i is text(first(i):last(i)).
     type :: token_list_t
@@ -265,7 +267,12 @@ contains
                     end if
                 end if
                 if (i < n) then
-                    if (src(i:i) == '_' .and. is_name_char(src(i + 1:i + 1))) then
+                    if (src(i:i) == '_' .and. (src(i + 1:i + 1) == '"' .or. src(i + 1:i + 1) == "'") &
+                        .and. .not. is_real) then
+                        ! (The kind of a CHARACTER literal, 1_'a': the
+                        ! literal's code below takes it.)
+                        i = i + 1
+                    else if (src(i:i) == '_' .and. is_name_char(src(i + 1:i + 1))) then
                         i = i + 1
                         do while (i <= n)
                             if (.not. is_name_char(src(i:i))) exit
@@ -279,6 +286,16 @@ contains
                     call push(tl, T_INT, lower(src(start:i - 1)), line, col)
                 end if
             else if (c == '"' .or. c == "'") then
+                if (i > 1 .and. tl%n > 0) then
+                    if (src(i - 1:i - 1) == '_' .and. (tl%kind(tl%n) == T_NAME .or. tl%kind(tl%n) == T_INT)) then
+                        ! A kind before the literal, kind_'text': the token
+                        ! before it, without its "_", is the kind.
+                        if (tl%text(tl%last(tl%n):tl%last(tl%n)) == '_' .and. tl%last(tl%n) > tl%first(tl%n)) then
+                            tl%kind(tl%n) = T_CKIND
+                            tl%last(tl%n) = tl%last(tl%n) - 1
+                        end if
+                    end if
+                end if
                 q = c
                 buf = ''
                 i = i + 1
@@ -295,7 +312,7 @@ contains
                         end if
                         i = i + 1
                         exit
-                    else if (src(i:i) == '&' .and. rest_blank(src, i + 1)) then
+                    else if (src(i:i) == '&' .and. string_end(i + 1)) then
                         call continue_line(src, i, line, line_start, .true.)
                     else
                         buf = buf//src(i:i)
@@ -403,6 +420,23 @@ contains
             call die(line, col, 'a BOZ literal constant is written with its letter first, as in z''ff'', '// &
                      'not in the nonstandard form ''ff''z', EXIT_SOURCE_ERROR)
         end subroutine postfix_boz
+
+        !> Whether only blanks follow index j on its line: an '&' in a
+        !> character literal continues it only when it is the last nonblank
+        !> character, with no comment after it (F2018 6.3.2.4), since a '!'
+        !> there is part of the literal.
+        logical function string_end(j) result(yes)
+            integer, value :: j
+            integer :: m
+            yes = .true.
+            do m = j, n
+                if (src(m:m) == LF .or. src(m:m) == achar(13)) return
+                if (src(m:m) /= ' ' .and. src(m:m) /= TAB) then
+                    yes = .false.
+                    return
+                end if
+            end do
+        end function string_end
     end subroutine tokenize
 
 end module sf_lexer

@@ -349,7 +349,10 @@ The other 76, by cause (the number of programs, and examples):
     with `-fwrapv` it matches), its other 2 programs pass.
   - A type with a component of its own type other than a pointer, that is
     an ALLOCATABLE one (2: quadtree-fortran).
-  - `SIZE(KIND=)` (1: farena); defined input/output (1: flinkedlist);
+  - `SIZE(KIND=)` (1: farena); defined input/output (1: flinkedlist; its
+    other program, whose POINTER component names a type defined later,
+    which works since 2026-12-14, stops at array results of a type with
+    POINTER components);
     intrinsic functions enumul uses (2).
   - Finalization of a function result in a specification expression (1:
     smart-pointers' `specification_expression_finalization`, which tests
@@ -397,11 +400,11 @@ above). One manifest per main program (examples, tests and apps), from
 M_strings needs `include/define_compiler.inc` beside its source.
 
 Of 347 programs, gfortran 17 builds and runs 296 the same way each time
-(most of the others are tests that need M_framework), and 212 pass:
-M_CLI2 25 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
+(most of the others are tests that need M_framework), and 214 pass:
+M_CLI2 26 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
 of 9, M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 99
-of 113 (since C pointers, 2026-12-13; 2 programs were not run), and one each
-of M_fixedform and M_ucs4. Eight M_strings programs stop at sfort's
+of 113 (since C pointers, 2026-12-13; 2 programs were not run), M_fixedform
+2 of 4, and one of M_ucs4. Eight M_strings programs stop at sfort's
 run-time checks, all for bugs in M_strings (see
 [code-bugs.md](code-bugs.md)): INTEGER overflow in `demo_itri` and
 `test_atoi`, substrings out of range in `demo_paragraph` and
@@ -413,7 +416,14 @@ is the one the program's comments give as right. Since a package's module is in 
 its programs, one problem in it stops them all:
 
 - Not supported yet:
-  - An internal READ from a CHARACTER array (1 of M_CLI2).
+  - POINTER components of deferred-length CHARACTER (M_fixedform's
+    bootstrap `fpm.F90`; `prep.f90` has preprocessor lines in a `.f90`
+    file).
+- Added on 2026-12-14: namelist input of a whole structure, `dot=10,20,"green"`
+  (M_CLI2's `demo11`); CHARACTER literals with a kind, `tfc_'\'`, components
+  of a structure constant in another constant's value, and an `&` followed
+  by `! ...` inside a literal, which is part of it (M_fixedform's bootstrap
+  `fpm-man.f90` passes, `fpm.F90` stops at the gap above).
   - CHARACTER kind 4, ISO 10646 (14 of M_ucs4).
   - Calls of C functions through BIND(C) interfaces (M_io's `getchar` and
     `putchar`: 3 of M_io).

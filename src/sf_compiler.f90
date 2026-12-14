@@ -542,6 +542,13 @@ module sf_compiler
     integer, allocatable :: pdt_inst_node(:), pdt_inst_dt(:)
     type(name_t), allocatable :: pdt_inst_key(:)
     integer :: npdt_inst = 0
+    !> Types that POINTER components name before their definition (a forward
+    !> reference, which pointers may make): such a component's ptr_dt is -k
+    !> until type fwd_names(k) is defined in scope fwd_scopes(k) (0 once it
+    !> is); fwd_nodes(k) is the first declaration that names it.
+    type(name_t), allocatable :: fwd_names(:)
+    integer, allocatable :: fwd_scopes(:), fwd_nodes(:)
+    integer :: nfwd = 0
     !> While an instance is compiled (in a scope of its own, where its type
     !> parameters are named constants): the scope its type is defined in, and
     !> its LEN parameters, which each object carries as a hidden INTEGER
@@ -2858,6 +2865,9 @@ module sf_compiler
 
         module subroutine flush_ptr_inits()
         end subroutine flush_ptr_inits
+
+        module subroutine check_forward_types()
+        end subroutine check_forward_types
 
         module subroutine module_ptr_inits()
         end subroutine module_ptr_inits
