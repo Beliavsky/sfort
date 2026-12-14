@@ -369,11 +369,20 @@ contains
         character(*), intent(in) :: an
         integer, value :: sel
         logical, intent(in) :: readonly
-        integer :: ty, r, id, arr, pc, dt, t
+        integer :: ty, r, id, arr, pc, dt, t, shp, i
         r = rank_of(sel)
         if (is_struct(sel, dt)) then
-            if (r > 0) call error_at(sel, 'associating a name with an array of derived type is not supported yet')
-            call declare_dt_var(an, dt, 0, .false.)
+            if (r > 0) then
+                ! An array: an ALLOCATABLE array of the type, given the
+                ! value's shape and bounds by the assignment.
+                shp = new_node(N_SHAPE, nodes(sel)%line, nodes(sel)%col)
+                do i = 1, r
+                    call add_kid(shp, new_node(N_RANGE, nodes(sel)%line, nodes(sel)%col))
+                end do
+                call declare_dt_var(an, dt, shp, .true.)
+            else
+                call declare_dt_var(an, dt, 0, .false.)
+            end if
             id = lookup(an)
         else
             ty = value_type(sel)

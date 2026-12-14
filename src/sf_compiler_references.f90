@@ -1140,7 +1140,14 @@ contains
         if (nodes(n)%kind == N_SELECT_TYPE) then
             ! The selector, but not the blocks, whose names come later.
             if (len(nodes(n)%name) < 0) continue
+            ! (A function reference's arguments are values as anywhere else.)
             keep_pointers = .true.
+            if (nodes(nodes(n)%a)%kind == N_CALL) then
+                i = lookup(nodes(nodes(n)%a)%name)
+                if (i > 0) then
+                    if (syms(i)%proc > 0 .or. (syms(i)%gen > 0 .and. syms(i)%rank == 0)) keep_pointers = .false.
+                end if
+            end if
             call canon_tree(nodes(n)%a)
             r = canon_leaf(nodes(n)%a)
             nodes(n)%a = r

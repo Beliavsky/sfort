@@ -2014,6 +2014,7 @@ contains
             if (is_param .and. nodes(e)%a == 0) call error('PARAMETER "'//name//'" needs a value')
             shape = nodes(e)%b
             if (shape == 0) shape = nodes(s)%b
+            if (shape /= 0 .and. is_param) shape = implied_shape(shape)
             ! An initial value implies SAVE.
             static_decl = cur_proc == 0 .or. iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0
             if (in_pure() .and. .not. is_param .and. (iand(attrs, DECL_SAVE) /= 0 .or. nodes(e)%a /= 0)) &
@@ -2051,6 +2052,74 @@ contains
             call register_local(name, dt, .false., attrs)
         end do
     contains
+        !> An implied-shape named constant, (*) or (*, *): its shape, each *
+        !> replaced by the extent of its value along that dimension (a new
+        !> shape node, entity e's own).
+        integer function implied_shape(sh) result(ns)
+            integer, value :: sh
+            integer :: dm, spec, q, nimp
+            integer(i8) :: n
+            ns = sh
+            nimp = 0
+            do dm = 1, nkids(sh)
+                spec = kid(sh, dm)
+                if (nodes(spec)%kind == N_RANGE) then
+                    if (nodes(spec)%ival == 1) nimp = nimp + 1
+                end if
+            end do
+            if (nimp == 0) return
+            call std_require(2008, 'an implied-shape array', at_line, at_col)
+            if (nimp /= nkids(sh)) call error_at(e, 'every bound of implied-shape array "'//name//'" must be "*"')
+            if (rank_of(nodes(e)%a) /= nkids(sh)) &
+                call error_at(e, 'the value of implied-shape array "'//name//'" must have rank '// &
+                              int_str(int(nkids(sh), i8)))
+            ns = new_node(N_SHAPE, nodes(sh)%line, nodes(sh)%col)
+            q = nodes(e)%a
+            if (nkids(sh) > 1) call error_at(e, 'implied-shape arrays of derived type of rank above 1 are not '// &
+                                             'supported yet')
+            n = n_elems(q)
+            call add_kid(ns, int_node(int(n)))
+            call set_b(e, ns)
+        end function implied_shape
+
+        !> The number of elements of constant x: an array constructor (its
+        !> items, an implied DO's times its trip count), or another array
+        !> whose SIZE is a constant.
+        recursive function n_elems(x) result(n)
+            integer, value :: x
+            integer(i8) :: n, lo, hi, st
+            integer :: j, q
+            if (nodes(x)%kind == N_ARRAY_CONS .or. nodes(x)%kind == N_IMPLIED_DO) then
+                n = 0
+                do j = 1, nkids(x)
+                    n = n + n_elems(kid(x, j))
+                end do
+                if (nodes(x)%kind == N_IMPLIED_DO) then
+                    lo = const_int(nodes(x)%b)
+                    hi = const_int(nodes(x)%c)
+                    st = 1
+                    if (nodes(x)%d /= 0) st = const_int(nodes(x)%d)
+                    if (st == 0) call error_at(x, 'the step of an implied DO cannot be 0')
+                    n = n*max(0_i8, (hi - lo + st)/st)
+                end if
+            else if (rank_of(x) == 0) then
+                n = 1
+            else
+                q = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
+                nodes(q)%name = 'size'
+                call add_kid(q, x)
+                n = const_int(q)
+            end if
+        end function n_elems
+
+        !> A node of integer constant v.
+        integer function int_node(v) result(k)
+            integer, value :: v
+            k = new_node(N_INT, nodes(e)%line, nodes(e)%col)
+            nodes(k)%name = int_str(int(v, i8))
+            nodes(k)%ival = v
+        end function int_node
+
         !> A TARGET scalar of the module or the main program that is the
         !> target of some => in the program: held as an object of t's heap,
         !> as an ALLOCATABLE scalar is (a handle, name$h), always allocated,
