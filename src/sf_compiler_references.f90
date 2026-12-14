@@ -715,6 +715,7 @@ contains
         ! (A window on an ALLOCATABLE scalar component is one too.)
         syms(w)%alloc_scalar = syms(sid)%box_scalar
         syms(w)%own_lengths = syms(sid)%box_own
+        syms(w)%is_any = syms(sid)%box_any
         prog%arrays(syms(w)%arr)%is_scalar = syms(sid)%box_scalar
         if (whole) then
             r = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
@@ -2859,22 +2860,11 @@ contains
         integer, value :: t, v
         type(leaf_t), intent(in) :: lf
         integer :: pc, it, iv
+        if (lf%owned .and. lf%is_any .and. .not. raw_any .and. rank_of(t) > 0) then
+            call any_array_assign(t, v)
+            return
+        end if
         if (lf%owned .and. lf%is_any .and. .not. raw_any) then
-            if (nodes(t)%kind == N_NAME) then
-                it = lookup(nodes(t)%name)
-                if (it > 0) then
-                    if (syms(it)%rank > 0) then
-                        ! Of an array of structures: a copy of every value.
-                        if (nodes(v)%kind /= N_NAME) call error_at(v, 'only a whole array of structures with '// &
-                                                                   'CLASS(*) components can be assigned to one yet')
-                        iv = lookup(nodes(v)%name)
-                        call locate(t)
-                        call check_not_intent_in(it)
-                        pc = emit(OP_BOX_COPY, syms(it)%arr, syms(iv)%arr, 0, 0, 1, at_line, at_col)
-                        return
-                    end if
-                end if
-            end if
             ! A CLASS(*) ALLOCATABLE component: a copy of the value.
             call any_store(t, v)
             return
@@ -2943,6 +2933,53 @@ contains
         end if
         call emit_assignment(t, v)
     end subroutine assign_leaf
+
+    !> t = v for arrays of CLASS(*) values (a CLASS(*) component of an array
+    !> of structures, or a section of one): each value copied, and the
+    !> target's old objects freed. The values themselves are moved as
+    !> INTEGER(8) arrays, through a hidden array.
+    module recursive subroutine any_array_assign(t, v)
+        integer, value :: t, v
+        integer :: h, o, pc, it
+        if (nodes(t)%kind == N_NAME) then
+            ! A whole ALLOCATABLE array: given v's shape, or unallocated if
+            ! a whole array v is (see any_array_copy).
+            if (nodes(v)%kind == N_NAME) then
+                h = lookup(nodes(v)%name)
+            else
+                h = raw_array(v)
+            end if
+            it = lookup(nodes(t)%name)
+            call locate(t)
+            call check_not_intent_in(it)
+            pc = emit(OP_BOX_COPY, syms(it)%arr, syms(h)%arr, 0, 0, 1, at_line, at_col)
+            return
+        end if
+        h = raw_array(v)
+        call locate(t)
+        pc = emit(OP_BOX_COPY, syms(h)%arr, syms(h)%arr, 0, 0, 2, at_line, at_col)
+        o = raw_array(t)
+        call locate(t)
+        pc = emit(OP_BOX_COPY, 0, syms(o)%arr, 0, 0, 3, at_line, at_col)
+        call raw_store(t, name_node_of(h))
+    contains
+        !> A hidden ALLOCATABLE INTEGER(8) array holding the values of x.
+        integer function raw_array(x) result(id)
+            integer, value :: x
+            integer :: arr, r
+            r = rank_of(x)
+            nhidden = nhidden + 1
+            arr = new_array('$k'//int_str(int(nhidden, i8)), r)
+            call set_array_type(arr, TY_I8)
+            prog%arrays(arr)%is_allocatable = .true.
+            id = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, 0, .false.)
+            syms(id)%rank = r
+            syms(id)%arr = arr
+            syms(id)%is_alloc = .true.
+            pc = emit(OP_AFREE, 0, arr, 0, 0, 0, at_line, at_col)
+            call raw_store(name_node_of(id), x)
+        end function raw_array
+    end subroutine any_array_assign
 
     !> Whether constructor argument v, for a component of leaf lf, is an
     !> ALLOCATABLE array or deferred-length CHARACTER variable for an
@@ -4128,7 +4165,9 @@ contains
             if (actual(j) == 0) call error_at(s, 'MOVE_ALLOC requires the '//upper(trim(dn(j)))//' argument')
             ids(j) = alloc_handle_of(actual(j))
         end do
-        if (is_any_node(actual(1)) .or. is_any_node(actual(2))) then
+        if (rank_of(actual(1)) > 0 .and. is_struct(actual(1), j)) then
+            call move_structs()
+        else if (is_any_node(actual(1)) .or. is_any_node(actual(2))) then
             call move_any()
         else if (ids(1) /= 0 .or. ids(2) /= 0) then
             call move_handles()
@@ -4238,6 +4277,52 @@ contains
             call gen_allocate(q)
             call patch_target(jf, prog%nc + 1)
         end subroutine move_any
+
+        !> ALLOCATABLE arrays of derived type: leaf by leaf, each leaf's
+        !> storage moved (TO's ALLOCATABLE components released first).
+        subroutine move_structs()
+            type(sref_t) :: sf, st
+            integer :: dtf, dtt, m, fn, tn, fid, tid
+            type(leaf_t) :: lf
+            call locate(actual(2))
+            if (.not. is_struct(actual(2), dtt)) &
+                call error('the arguments of MOVE_ALLOC must have the same type, kind and rank')
+            dtf = 0
+            if (is_struct(actual(1), dtf)) continue
+            if (dtf /= dtt .or. rank_of(actual(1)) /= rank_of(actual(2))) &
+                call error_at(s, 'the arguments of MOVE_ALLOC must have the same type, kind and rank')
+            call struct_ref(actual(1), sf)
+            call struct_ref(actual(2), st)
+            do m = 1, dtypes(dtt)%nleaf
+                lf = dtypes(dtt)%leaves(m)
+                fn = leaf_node(sf, m)
+                tn = leaf_node(st, m)
+                call locate(actual(2))
+                if (nodes(fn)%kind /= N_NAME .or. nodes(tn)%kind /= N_NAME) &
+                    call error('MOVE_ALLOC needs whole ALLOCATABLE arrays')
+                fid = lookup(nodes(fn)%name)
+                tid = lookup(nodes(tn)%name)
+                if (fid == 0 .or. tid == 0) call error('MOVE_ALLOC needs whole ALLOCATABLE arrays')
+                if (syms(fid)%arr <= 0 .or. syms(tid)%arr <= 0 .or. .not. syms(tid)%is_alloc) &
+                    call error('MOVE_ALLOC of arrays of '//dt_name(dtt)//' is not supported yet')
+                if (lf%owned .and. .not. lf%is_any) &
+                    call error('MOVE_ALLOC of arrays of a type with ALLOCATABLE scalar components of derived '// &
+                               'type is not supported yet')
+                if (m == 1) then
+                    call check_not_intent_in(fid)
+                    call check_not_intent_in(tid)
+                end if
+                call locate(s)
+                if (lf%owned .and. lf%is_any) then
+                    ! (TO's CLASS(*) values freed.)
+                    pc = emit(OP_BOX_COPY, 0, syms(tid)%arr, 0, 0, 3, at_line, at_col)
+                else if (syms(tid)%ragged) then
+                    ! (TO's boxes released.)
+                    pc = emit(OP_BOX_CLEAR, 0, syms(tid)%arr, 0, 0, 0, at_line, at_col)
+                end if
+                pc = emit(OP_AMOVE, syms(tid)%arr, syms(fid)%arr, 1, 0, 0, at_line, at_col)
+            end do
+        end subroutine move_structs
 
         subroutine move_arrays()
             do j = 1, 2

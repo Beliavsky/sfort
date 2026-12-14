@@ -306,7 +306,7 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 36 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 40 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
@@ -318,12 +318,15 @@ array bounds, CLASS INTENT(OUT) dummies), yaftree (7 of 7 since
 2026-12-14: CLASS(*) function results and pointers to objects, SAME_TYPE_AS,
 procedure pointer component defaults, TRANSFER of CLASS(*), implied-shape
 PARAMETER arrays of derived type, ASSOCIATE with arrays of derived type,
-arrays of structures with CLASS(*) components, MOVE_ALLOC to CLASS(*)), and one or two programs each of
+arrays of structures with CLASS(*) components, MOVE_ALLOC to CLASS(*)), VectorClass (1 of 1; RETURN in its main
+program since 2026-12-14), mheap (1 of 1), enumul's `openclose` and `readwrite` (since 2026-12-14:
+initial values from components of named constants, implied-shape arrays
+with lower bounds), and one or two programs each of
 Fortran-Linked-List, gFTL, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 69, by cause (the number of programs, and examples):
+The other 65, by cause (the number of programs, and examples):
 
 - Not supported yet:
   - REAL kind 16 (24: every M_anything program, through its module,
@@ -333,9 +336,9 @@ The other 69, by cause (the number of programs, and examples):
     prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
     to its argument that callers change it through, pass since
     2026-12-14.)
-  - CLASS(*) components of elements of ALLOCATABLE array components
-    (`self%items(i)%value`: fortran-elements' `test_list`, and
-    Fortran-Linked-List, whose programs are not comparable), arrays of
+  - Pointers to elements of array components, `item_at => self%items(i)`
+    (fortran-elements' `test_list`, whose CLASS(*) components of elements
+    of an ALLOCATABLE array component work since 2026-12-14), arrays of
     CLASS(*) (2: any).
   - Scalar POINTER function results of intrinsic type (2: gFTL's cmake
     probes, which point into a CLASS dummy's component).
@@ -359,20 +362,20 @@ The other 69, by cause (the number of programs, and examples):
     with `-fwrapv` it matches), its other 2 programs pass.
   - A type with a component of its own type other than a pointer, that is
     an ALLOCATABLE one (2: quadtree-fortran).
-  - `SIZE(KIND=)` (1: farena); defined input/output (1: flinkedlist; its
+  - Pointers into ALLOCATABLE components of a CLASS dummy,
+    `ptr(1:n) => self%data(i:j)` (1: farena, whose `SIZE(KIND=)` works
+    since 2026-12-14). Finalization of objects held by CLASS(*) pointers
+    when they are deallocated (1: flist's `linked_list_test`, whose values
+    are right since ALLOCATE of an associated CLASS(*) pointer stopped
+    freeing the old target, 2026-12-14; only its finalizer messages are
+    missing). Defined input/output (1: flinkedlist; its
     other program, whose POINTER component names a type defined later,
     which works since 2026-12-14, stops at array results of a type with
-    POINTER components);
-    intrinsic functions enumul uses (2).
+    POINTER components).
   - Finalization of a function result in a specification expression (1:
     smart-pointers' `specification_expression_finalization`, which tests
     just that).
 - Possible bugs, to be checked:
-  - enumul: an initial value that is not a structure constructor is
-    rejected (2).
-  - flist: "argument of subroutine is a POINTER, so it must be a pointer".
-  - mheap: "the left side of => must be a pointer".
-  - VectorClass: "RETURN is only allowed in a function".
   - smart-pointers: "an abstract interface, not a procedure", and a DEFERRED
     binding called through an object.
 - Not errors in sfort:

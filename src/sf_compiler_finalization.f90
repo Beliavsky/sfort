@@ -2030,7 +2030,8 @@ contains
             end if
             if (nodes(e)%a /= 0) then
                 if (iand(attrs, DECL_ALLOCATABLE) /= 0) call error('an ALLOCATABLE variable cannot have an initial value')
-                if (shape /= 0) then
+                if (shape /= 0 .or. constant_part(nodes(e)%a)) then
+                    ! (A component of a named constant, lst%keep: also run.)
                     call initial_by_run(name, dt, nodes(e)%a)
                 else if (run_needed(dt)) then
                     ! (A constructor checked, then run: see initial_by_run.)
@@ -2058,7 +2059,7 @@ contains
         integer function implied_shape(sh) result(ns)
             integer, value :: sh
             integer :: dm, spec, q, nimp
-            integer(i8) :: n
+            integer(i8) :: n, lo
             ns = sh
             nimp = 0
             do dm = 1, nkids(sh)
@@ -2078,7 +2079,17 @@ contains
             if (nkids(sh) > 1) call error_at(e, 'implied-shape arrays of derived type of rank above 1 are not '// &
                                              'supported yet')
             n = n_elems(q)
-            call add_kid(ns, int_node(int(n)))
+            spec = kid(sh, 1)
+            if (nodes(spec)%a /= 0) then
+                ! (lo:*: lo to lo + n - 1.)
+                lo = const_int(nodes(spec)%a)
+                q = new_node(N_RANGE, nodes(spec)%line, nodes(spec)%col)
+                call set_a(q, int_node(int(lo)))
+                call set_b(q, int_node(int(lo + n - 1)))
+                call add_kid(ns, q)
+            else
+                call add_kid(ns, int_node(int(n)))
+            end if
             call set_b(e, ns)
         end function implied_shape
 
@@ -2115,9 +2126,16 @@ contains
         !> A node of integer constant v.
         integer function int_node(v) result(k)
             integer, value :: v
+            integer :: m
             k = new_node(N_INT, nodes(e)%line, nodes(e)%col)
-            nodes(k)%name = int_str(int(v, i8))
-            nodes(k)%ival = v
+            nodes(k)%name = int_str(int(abs(v), i8))
+            nodes(k)%ival = abs(v)
+            if (v < 0) then
+                m = new_node(N_UNARY, nodes(e)%line, nodes(e)%col)
+                nodes(m)%op = OP_NEG
+                nodes(m)%a = k
+                k = m
+            end if
         end function int_node
 
         !> A TARGET scalar of the module or the main program that is the
@@ -2252,6 +2270,24 @@ contains
                 if (dtypes(t)%comps(c)%dt /= 0 .and. dtypes(t)%comps(c)%dt /= t) yes = run_needed(dtypes(t)%comps(c)%dt)
             end do
         end function run_needed
+
+        !> Whether x is a component (of a component ...) of a named
+        !> constant, such as lst%keep: a constant expression.
+        logical function constant_part(x) result(yes)
+            integer, value :: x
+            integer :: b, sid
+            yes = .false.
+            if (nodes(x)%kind /= N_COMPONENT) return
+            b = x
+            do while (nodes(b)%kind == N_COMPONENT)
+                if (nkids(b) > 0) return
+                b = nodes(b)%a
+            end do
+            if (nodes(b)%kind /= N_NAME) return
+            sid = lookup(nodes(b)%name)
+            if (sid == 0) return
+            yes = syms(sid)%is_param .and. syms(sid)%ty == TY_DT
+        end function constant_part
 
         !> Whether x is a reference to NULL().
         logical function is_null_ref(x)
@@ -2485,6 +2521,7 @@ contains
             syms(id)%box_clen = lf%clen
             syms(id)%box_scalar = lf%alloc_scalar
             syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
+            syms(id)%box_any = lf%is_any
             return
         end if
         if (lf%alloc .and. r > 0 .and. lf%ptr_dt == 0) then
@@ -2514,6 +2551,7 @@ contains
             syms(id)%box_clen = lf%clen
             syms(id)%box_scalar = lf%alloc_scalar
             syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
+            syms(id)%box_any = lf%is_any
             return
         end if
         if (lf%alloc .and. r > 0) &
@@ -2545,6 +2583,9 @@ contains
             syms(id)%arr = arr
             syms(id)%is_alloc = .true.
             syms(id)%alloc_scalar = lf%alloc_scalar
+            ! (A CLASS(*) component of an ALLOCATABLE array component: its
+            ! values.)
+            syms(id)%is_any = lf%is_any
             ! (A deferred-length CHARACTER component of an ALLOCATABLE array
             ! component: its elements keep lengths of their own.)
             syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR

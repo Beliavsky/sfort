@@ -701,7 +701,6 @@ contains
             if (nodes(spec)%kind == N_RANGE) then
                 if (nodes(spec)%ival == 1) then
                     nimplied = nimplied + 1
-                    if (nodes(spec)%a /= 0) call error_at(spec, 'lower bounds of implied-shape arrays are not supported yet')
                 else if (nodes(spec)%a == 0 .and. nodes(spec)%b == 0) then
                     ndeferred = ndeferred + 1
                 else if (nodes(spec)%b == 0) then
@@ -754,6 +753,16 @@ contains
         end if
         call locate(e)
         if (nodes(e)%a /= 0) call init_array(arr, ty, r, nodes(e)%a, name, nimplied > 0)
+        if (nimplied > 0) then
+            ! Its lower bounds are those declared, (0:*), else 1; its
+            ! extents are the value's.
+            do dm = 1, r
+                spec = kid(shape, dm)
+                lo = 1
+                if (nodes(spec)%a /= 0) lo = const_int(nodes(spec)%a)
+                prog%arrays(arr)%lo(dm) = lo
+            end do
+        end if
         id = add_symbol(name, ty, 0, is_param)
         syms(id)%rank = r
         syms(id)%arr = arr
@@ -1040,8 +1049,14 @@ contains
                 call gen_call_stmt(s)
             end if
         case (N_RETURN)
-            if (cur_proc == 0) call error('RETURN is only allowed in a function')
-            call emit_return()
+            if (cur_proc == 0) then
+                ! In the main program (an extension of gfortran's and ifx's):
+                ! the program ends, as at its END statement.
+                call std_extension('RETURN in a main program', at_line, at_col)
+                id = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
+            else
+                call emit_return()
+            end if
         case (N_USE)
             call error('USE statements must come first')
         case (N_ACCESS)

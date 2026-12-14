@@ -142,6 +142,9 @@ module sf_compiler
         !> (Each box a deferred-length CHARACTER scalar component of the
         !> elements of an array component: its elements keep their own lengths.)
         logical :: box_own = .false.
+        !> (Each box the CLASS(*) values of a CLASS(*) component of the
+        !> elements of an array component.)
+        logical :: box_any = .false.
         !> A parameterized derived type (as written, not an instance): its
         !> TYPE definition, and the scope it is defined in.
         integer :: pdt_node = 0, pdt_scope = 0
@@ -1859,9 +1862,18 @@ module sf_compiler
             logical, intent(in), optional :: out
         end function any_value
 
-        module recursive subroutine any_store(t, e)
+        module recursive subroutine any_store(t, e, keep_old)
             integer, value :: t, e
+            logical, intent(in), optional :: keep_old
         end subroutine any_store
+
+        module logical function any_pointer(t)
+            integer, value :: t
+        end function any_pointer
+
+        module recursive subroutine any_array_assign(t, v)
+            integer, value :: t, v
+        end subroutine any_array_assign
 
         module recursive subroutine raw_store(t, v)
             integer, value :: t, v

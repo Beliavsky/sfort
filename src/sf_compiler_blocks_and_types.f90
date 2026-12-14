@@ -2242,17 +2242,58 @@ contains
         pc = emit(OP_ASTOREX, 0, syms(col)%arr, idx%slot, src%slot, 0, at_line, at_col)
     end subroutine wrapper_store_defined
 
-    !> t = e for a CLASS(*) entity t: a copy of e (the old object is freed).
-    module recursive subroutine any_store(t, e)
+    !> t = e for a CLASS(*) entity t: a copy of e (the old object is freed,
+    !> unless keep_old: ALLOCATE of a pointer, whose old target others may
+    !> point to).
+    module recursive subroutine any_store(t, e, keep_old)
         integer, value :: t, e
+        logical, intent(in), optional :: keep_old
         integer :: hid, row, w, pc
         type(val_t) :: old
+        logical :: keep
+        keep = .false.
+        if (present(keep_old)) keep = keep_old
         hid = any_value(e, row, w)
-        old = gen_expr(t)
-        call locate(t)
-        pc = emit(OP_ANY_FREE, 0, old%slot, 0, 0, 0, at_line, at_col)
+        if (.not. keep) then
+            old = gen_expr(t)
+            call locate(t)
+            pc = emit(OP_ANY_FREE, 0, old%slot, 0, 0, 0, at_line, at_col)
+        end if
         call raw_store(t, name_node_of(hid))
     end subroutine any_store
+
+    !> Whether CLASS(*) entity t (a variable, or a component leaf named
+    !> prefix%path) is a POINTER.
+    module logical function any_pointer(t) result(yes)
+        integer, value :: t
+        integer :: id, i, pid, dt, m
+        character(:), allocatable :: nm
+        yes = .false.
+        if (nodes(t)%kind /= N_NAME .and. nodes(t)%kind /= N_CALL) return
+        nm = nodes(t)%name
+        id = lookup(nm)
+        if (id > 0) then
+            if (syms(id)%is_pointer) then
+                yes = .true.
+                return
+            end if
+        end if
+        ! (The longest prefix that is an object of derived type.)
+        do i = len(nm), 2, -1
+            if (nm(i:i) /= '%') cycle
+            pid = lookup(nm(1:i - 1))
+            if (pid == 0) cycle
+            if (syms(pid)%ty /= TY_DT) cycle
+            dt = syms(pid)%dt
+            if (dt <= 0) cycle
+            do m = 1, dtypes(dt)%nleaf
+                if (dtypes(dt)%leaves(m)%path == nm(i + 1:)) then
+                    yes = dtypes(dt)%leaves(m)%pointer
+                    return
+                end if
+            end do
+        end do
+    end function any_pointer
 
     !> t = v, storing the value v itself in CLASS(*) t.
     module recursive subroutine raw_store(t, v)

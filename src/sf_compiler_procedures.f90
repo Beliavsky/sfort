@@ -176,6 +176,7 @@ contains
                     syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
                     syms(j)%box_own = dtypes(procs(pid)%odt(i))%leaves(k)%deferred .and. &
                                       dtypes(procs(pid)%odt(i))%leaves(k)%ty == TY_STR
+                    syms(j)%box_any = dtypes(procs(pid)%odt(i))%leaves(k)%is_any
                 end do
             else
                 ! An array of structures: its ALLOCATABLE array leaves are box numbers.
@@ -190,6 +191,7 @@ contains
                     syms(j)%box_scalar = dtypes(procs(pid)%odt(i))%leaves(k)%alloc_scalar
                     syms(j)%box_own = dtypes(procs(pid)%odt(i))%leaves(k)%deferred .and. &
                                       dtypes(procs(pid)%odt(i))%leaves(k)%ty == TY_STR
+                    syms(j)%box_any = dtypes(procs(pid)%odt(i))%leaves(k)%is_any
                 end do
             end if
         end do
@@ -749,6 +751,7 @@ contains
                     syms(id)%box_clen = lf%clen
                     syms(id)%box_scalar = lf%alloc_scalar
                     syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
+                    syms(id)%box_any = lf%is_any
                     pc = emit(OP_AFREE, 0, procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
                     cycle
                 end if

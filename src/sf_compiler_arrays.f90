@@ -1250,14 +1250,16 @@ contains
                 if (nodes(s)%kind == N_ALLOCATE) then
                     if (source == 0 .and. nodes(s)%name == '') &
                         call error('ALLOCATE of CLASS(*) "'//nodes(k)%name//'" needs a type or SOURCE=')
+                    ! (A pointer's old target is not freed: other pointers may
+                    ! point to it.)
                     if (source /= 0) then
-                        call any_store(k, source)
+                        call any_store(k, source, any_pointer(k))
                     else
                         ! ALLOCATE (t :: x): a new object of t, with its default values.
                         adt = find_type(nodes(s)%name)
                         spec = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
                         nodes(spec)%name = nodes(s)%name
-                        call any_store(k, spec)
+                        call any_store(k, spec, any_pointer(k))
                     end if
                 else
                     lo = gen_expr(k)

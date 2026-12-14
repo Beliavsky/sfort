@@ -40,7 +40,18 @@ contains
         call locate(n)
         select case (name)
         case ('size', 'lbound', 'ubound')
-            if (actual(3) /= 0) call error('KIND= is not supported yet for '//upper(name))
+            if (actual(3) /= 0) then
+                ! KIND=: the value of the reference without it, of that kind.
+                h = int(const_int(actual(3)))
+                call locate(n)
+                if (h /= 1 .and. h /= 2 .and. h /= 4 .and. h /= 8) call error(kind_message('INTEGER', h))
+                first = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                nodes(first)%name = name
+                call add_kid(first, actual(1))
+                if (actual(2) /= 0) call add_kid(first, actual(2))
+                v = convert(gen_expr(first), int_type(h))
+                return
+            end if
             if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
             v = array_inquiry(name, struct_value(actual(1)), actual(2))
         case ('allocated')

@@ -555,13 +555,20 @@ contains
                 ! Window d back into the box of element ib(b) + 1 of array a
                 call box_unbind(d, a, ib(b) + 1)
             case (OP_BOX_COPY)
-                ! Array of boxes d = a deep copy of the boxes of array a (k = 1:
-                ! arrays of CLASS(*) values, each value's object copied)
-                if (k == 1) then
+                ! Array of boxes d = a deep copy of the boxes of array a. Arrays
+                ! of CLASS(*) values: k = 1, d = a with each value's object
+                ! copied; k = 2, each object of d (= a) replaced by a copy;
+                ! k = 3, each object of a freed
+                select case (k)
+                case (1)
                     call any_array_copy(d, a)
-                else
+                case (2)
+                    call any_array_each(d, .true.)
+                case (3)
+                    call any_array_each(a, .false.)
+                case default
                     call box_copy(d, a)
-                end if
+                end select
             case (OP_BOX_CLEAR)
                 ! Release every box of array a
                 call box_clear(a)
@@ -3169,13 +3176,28 @@ contains
         nv = t*ANY_SHIFT + nh
     end function any_clone
 
+    !> Each CLASS(*) value of array a replaced by a copy (clone), or its
+    !> object freed.
+    subroutine any_array_each(a, clone)
+        integer, intent(in) :: a
+        logical, intent(in) :: clone
+        integer(i8) :: i
+        if (.not. arrs(a)%alloc) return
+        do i = 1, arrs(a)%n
+            if (clone) then
+                arrs(a)%iv(i) = any_clone(arrs(a)%iv(i))
+            else
+                call any_free(arrs(a)%iv(i))
+            end if
+        end do
+    end subroutine any_array_each
+
     !> Array d of CLASS(*) values = array a: d's objects freed, d given a's
-    !> shape, and each value's object copied.
+    !> shape (unallocated if a is), and each value's object copied.
     subroutine any_array_copy(d, a)
         integer, intent(in) :: d, a
         integer(i8) :: i
         if (d == a) return
-        if (.not. arrs(a)%alloc) call not_allocated(a)
         if (arrs(d)%alloc) then
             do i = 1, arrs(d)%n
                 call any_free(arrs(d)%iv(i))
