@@ -371,9 +371,6 @@ The other 57, by cause (the number of programs, and examples):
   - Finalization of a function result in a specification expression (1:
     smart-pointers' `specification_expression_finalization`, which tests
     just that).
-- Possible bugs, to be checked:
-  - smart-pointers: "an abstract interface, not a procedure", and a DEFERRED
-    binding called through an object.
 - Not errors in sfort:
   - fxarray `test_Topology` assigns a function result of 2 elements to an
     array of 3 (`mem_shape = topo%get_memory_shape()`): "array shapes do
@@ -400,6 +397,10 @@ the project's build (gFTL, FTL, formal, FortranTemplates); C sources (the
 bindings of jordan4ibanez, enhanced-allocatables); or they are rejected by
 gfortran 17 itself (pure functions with polymorphic allocatable results,
 C_LOC of a polymorphic object, the F202Y syntax of Traits-for-Fortran).
+The programs gfortran 17 builds but crashes on include smart-pointers'
+other 2 (heap corruption); sfort runs their DEFERRED NOPASS bindings
+since 2026-12-15 and stops at CLASS pointer components to types with
+POINTER components.
 
 ## urbanjost's packages
 

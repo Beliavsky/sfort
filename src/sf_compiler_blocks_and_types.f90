@@ -2542,7 +2542,7 @@ contains
             return
         end if
         if (syms(id)%ptr_dt == 0) return
-        if (syms(id)%rank > 0) then
+        if (syms(id)%rank > 0 .and. .not. (syms(id)%ptr_scalar .and. syms(id)%target_dummy)) then
             ! An array of handles (a CLASS array): only an element is a handle.
             if (nodes(n)%kind /= N_CALL) return
             if (nkids(n) /= syms(id)%rank) return
@@ -2557,6 +2557,9 @@ contains
         if (syms(id)%ty == TY_DT) then
             h = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
             nodes(h)%name = syms(id)%name//'$h'
+        else if (syms(id)%ptr_scalar .and. syms(id)%target_dummy) then
+            ! (A component of a TARGET structure dummy: the actual's handle.)
+            h = deref(n)
         else
             h = n
         end if

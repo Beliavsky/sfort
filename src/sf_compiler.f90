@@ -650,6 +650,7 @@ module sf_compiler
     !> index of the passed-object argument.
     type :: dispatch_t
         integer :: table = 0, dt = 0, base = 0, pass = 0
+        integer :: obj = 0 !! For a NOPASS binding (pass 0): the object's node, whose dynamic type picks the procedure
         character(:), allocatable :: binding
     end type dispatch_t
     type(dispatch_t), allocatable :: dispatches(:)

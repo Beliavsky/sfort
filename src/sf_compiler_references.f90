@@ -2015,9 +2015,12 @@ contains
         done = .false.
         by_user = assign_user
         h = kid(t, 1)
-        if (nodes(h)%kind /= N_NAME) return
+        if (nodes(h)%kind /= N_NAME .and. .not. (nodes(h)%kind == N_CALL .and. nodes(h)%ival == -1)) return
         id = lookup(nodes(h)%name)
         if (id == 0) return
+        ! (The element of a pointer: a component of a TARGET structure dummy,
+        ! the actual's handle.)
+        if (nodes(h)%kind == N_CALL .and. .not. (syms(id)%ptr_scalar .and. syms(id)%target_dummy)) return
         nm = nodes(h)%name
         tdt = 0
         cls = .false.

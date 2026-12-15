@@ -1921,6 +1921,13 @@ contains
                 call error('"'//syms(id)%name//'" is a function; call it with arguments, as in '// &
                            syms(id)%name//'(...)')
             end if
+            if (syms(id)%ptr_scalar .and. syms(id)%target_dummy) then
+                ! A component of a TARGET structure dummy, a pointer to the
+                ! actual's (a handle or CLASS(*) value, where the variable
+                ! itself is taken): its value.
+                v = gen_expr(deref(n))
+                return
+            end if
             if (syms(id)%rank > 0) call error('the array "'//syms(id)%name//'" cannot be used here; a scalar is required')
             v = val_t(syms(id)%slot, syms(id)%ty)
         case (N_UNARY)

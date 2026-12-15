@@ -658,8 +658,13 @@ the actual argument's slot, element or pointer target, so a pointer to the
 dummy points to the actual and nothing is copied back. To callers it is
 still a scalar (`orank` 0), and to the program not a pointer. A scalar
 TARGET dummy of derived type has its scalar components of intrinsic type
-passed that way (`expand_dummies`); its CLASS(*), POINTER, ALLOCATABLE and
-array components are still copies.
+passed that way (`expand_dummies`), and so are its CLASS(*) components and
+POINTER and ALLOCATABLE scalar components of derived type, which are
+handles: such a pointer leaf is a scalar to `rank_of`, `gen_expr` and
+`dt_handle` take its element, and an assignment to the component stores
+through it, so ALLOCATE and assignment in the procedure change the
+actual's component. Its POINTER and ALLOCATABLE components of intrinsic
+type, deferred-length CHARACTER and array components are still copies.
 
 An array TARGET dummy (`procs%dtarget_arr`) given a section of a variable
 shares the section's storage when the section turns out to be contiguous

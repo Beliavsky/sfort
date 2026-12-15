@@ -1,5 +1,5 @@
 ! A TARGET dummy of derived type with CLASS(*), POINTER and ALLOCATABLE
-! components (which are still passed as copies, in and back).
+! components (pointers to the actual's).
 module mts2
   implicit none
   type :: key_t

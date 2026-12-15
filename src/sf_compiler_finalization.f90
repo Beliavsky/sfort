@@ -1630,6 +1630,19 @@ contains
             do i = 1, size(args)
                 call add_kid(n, args(i))
             end do
+            ! Of a CLASS object, the procedure of its dynamic type, though the
+            ! object is not passed.
+            poly = .false.
+            if (nodes(obj)%kind == N_CALL) poly = nodes(obj)%ival == -3
+            if (poly) then
+                call new_dispatch(n, dt0, nodes(comp)%name, pid, 0)
+                dispatches(ndispatch)%obj = obj
+            else if (dtypes(dt0)%binds(b)%deferred) then
+                call error('binding "'//nodes(comp)%name//'" of '//dt_name(dt0)//' is DEFERRED, so it needs an '// &
+                           'object of a type that gives it')
+            end if
+            if (stmt .and. .not. procs(pid)%is_sub) &
+                call error('"'//nodes(comp)%name//'" is a function binding; use it in an expression, not with CALL')
             return
         end if
         ! The PASS argument: the first dummy, or the one named.

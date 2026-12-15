@@ -317,7 +317,7 @@ the object's row in t's heap, which can name only a whole object of that
 heap, and the targets above are errors ("only to objects allocated through
 pointers").
 
-Done so far (2026-12-13):
+Done so far (2026-12-13 to 2026-12-15):
 
 - A heap's growth moves every descriptor that points into its old storage,
   including those saved for recursive calls (`heap_grow` in `sf_vm.f90`;
@@ -327,11 +327,16 @@ Done so far (2026-12-13):
   the actual's storage (`procs%dtarget`, `syms%target_dummy`,
   `target_actual` and `pass_target` in `sf_compiler_references.f90`,
   `target_leaf` in `expand_dummies`).
+- Steps 1 and 2 below (2026-12-15), for TARGET structure dummies: their
+  CLASS(*) components and POINTER and ALLOCATABLE scalar components of
+  derived type are pointers to the actual's, whose element ALLOCATED,
+  ASSOCIATED, SELECT TYPE, ALLOCATE, DEALLOCATE, assignment and pointer
+  chains use (`rank_of`, `gen_expr`, `dt_handle`, `assign_polymorphic`).
 
 The plan, in order:
 
-1. **CLASS(*) values, handles and owned components reached through a
-   scalar pointer.** A component that is a CLASS(*) value (`is_any`), a
+1. **(Done for TARGET structure dummies.) CLASS(*) values, handles and
+   owned components reached through a scalar pointer.** A component that is a CLASS(*) value (`is_any`), a
    handle of a POINTER component (`ptr_dt`) or an owned ALLOCATABLE scalar
    (`owned`, `is_class`) is compiled from a scalar slot in many places.
    Made a scalar pointer (as `target_leaf` would make the components of a
@@ -341,7 +346,7 @@ The plan, in order:
    has components"). Those places must accept the pointer's element (the
    N_CALL with ival -1 that dereferences a scalar pointer). Steps 2 and 3
    both need this, since fhash's container type has CLASS(*) components.
-2. **The other components of TARGET structure dummies:** allow CLASS(*),
+2. **(Done.) The other components of TARGET structure dummies:** allow CLASS(*),
    handle and owned components in `target_leaf`, once step 1 is done; so
    `data => node%value` points into the caller's object, not into the
    callee's copy, which is gone after the call.

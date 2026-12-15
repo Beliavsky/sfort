@@ -3312,13 +3312,19 @@ contains
     contains
         !> Whether leaf lf of a scalar TARGET structure dummy is passed as a
         !> TARGET dummy, a pointer to the actual's component: a scalar of
-        !> intrinsic type that is not ALLOCATABLE, a POINTER, of deferred
-        !> length, a CLASS(*) value or a handle. (The others are copies.)
+        !> intrinsic type that is not ALLOCATABLE, a POINTER or of deferred
+        !> length; or a CLASS(*) value or a handle (of a POINTER or
+        !> ALLOCATABLE component of derived type), whose uses take the
+        !> pointer's element. (The others are copies.)
         logical function target_leaf(lf) result(yes)
             type(leaf_t), intent(in) :: lf
-            yes = lf%rank == 0 .and. .not. (lf%ragged .or. lf%alloc .or. lf%pointer .or. lf%deferred .or. &
-                                           lf%alloc_scalar .or. lf%is_any .or. lf%owned .or. lf%is_class) .and. &
-                  lf%ptr_dt == 0 .and. lf%ty /= TY_DT .and. lf%pproc == 0
+            yes = .false.
+            if (lf%rank /= 0 .or. lf%ragged .or. lf%deferred .or. lf%alloc_scalar .or. lf%pproc /= 0) return
+            if (lf%is_any .or. lf%owned .or. lf%ptr_dt /= 0) then
+                yes = .true.
+            else
+                yes = .not. (lf%alloc .or. lf%pointer .or. lf%is_class) .and. lf%ty /= TY_DT
+            end if
         end function target_leaf
     end subroutine expand_dummies
 

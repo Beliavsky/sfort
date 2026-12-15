@@ -79,7 +79,11 @@ contains
                 syms(id)%slot = 0
                 syms(id)%is_pointer = procs(pid)%dprocptr(i)
             end if
-            if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) > 0) then
+            if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%dtarget(i)) then
+                ! A handle component of a TARGET structure dummy, a pointer to
+                ! the actual's (is_class is set with the structure, below).
+                continue
+            else if (procs(pid)%dptr_dt(i) > 0 .and. procs(pid)%drank(i) > 0) then
                 ! A CLASS array: its handles, and their alias.
                 syms(id)%is_class = procs(pid)%dcls(i)
                 k = add_symbol(procs(pid)%dname(i)%s//'$h', TY_I8, 0, .false.)
@@ -1432,7 +1436,9 @@ contains
             end do
             return
         end if
-        if (nodes(h)%kind == N_NAME) then
+        ! (Or the element of a pointer to it: a component of a TARGET
+        ! structure dummy.)
+        if (nodes(h)%kind == N_NAME .or. (nodes(h)%kind == N_CALL .and. nodes(h)%ival == -1)) then
             nm = handle_owner(nodes(h)%name)
             p = index(nm, '%')
             if (p == 0) return
@@ -1510,7 +1516,7 @@ contains
     module recursive subroutine emit_call(n, pid, actual)
         integer, value :: n, pid
         integer, intent(in) :: actual(:)
-        integer :: pc, d, t, h
+        integer :: pc, d, t, h, odt
         type(val_t) :: tid
         if (procs(pid)%missing) then
             ! A C function, BIND(C): an error only if the call is reached
@@ -1528,7 +1534,11 @@ contains
         end if
         if (nodes(n)%branches > 0) then
             d = nodes(n)%branches
-            h = actual(procs(pid)%ofirst(dispatches(d)%pass))
+            if (dispatches(d)%pass == 0) then
+                h = dt_handle(dispatches(d)%obj, odt)
+            else
+                h = actual(procs(pid)%ofirst(dispatches(d)%pass))
+            end if
             t = new_node(N_CALL, at_line, at_col)
             nodes(t)%name = tid_name(dispatches(d)%dt)
             call add_kid(t, h)

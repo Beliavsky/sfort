@@ -168,6 +168,13 @@ contains
         case (N_NAME)
             id = lookup(nodes(n)%name)
             if (id > 0) r = syms(id)%rank
+            ! (A handle or CLASS(*) value component of a TARGET structure
+            ! dummy, a pointer to the actual's, is a scalar: gen_expr takes
+            ! its element.)
+            if (id > 0) then
+                if (syms(id)%ptr_scalar .and. syms(id)%target_dummy .and. &
+                    (syms(id)%ptr_dt /= 0 .or. syms(id)%is_any)) r = 0
+            end if
         case (N_UNARY)
             r = rank_of(nodes(n)%a)
         case (N_BINARY)
