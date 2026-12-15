@@ -2009,10 +2009,11 @@ contains
     module recursive logical function assign_polymorphic(t, v) result(done)
         integer, value :: t, v
         integer :: h, id, vdt, pc, hd, ddt, tdt, q, bid, z
-        logical :: cls
+        logical :: cls, by_user
         character(:), allocatable :: nm, tname
         type(val_t) :: old
         done = .false.
+        by_user = assign_user
         h = kid(t, 1)
         if (nodes(h)%kind /= N_NAME) return
         id = lookup(nodes(h)%name)
@@ -2064,7 +2065,12 @@ contains
                 call error('cannot assign a value of '//dt_name(ddt)//' to "'//tname//'" of '// &
                            dt_name(tdt))
             call locate(t)
-            call copy_owned(h, hd, ddt)
+            if (by_user) then
+                ! (The user's assignment: its right side must be allocated.)
+                call copy_owned(h, hd, ddt, unset_message())
+            else
+                call copy_owned(h, hd, ddt)
+            end if
             done = .true.
             return
         end if
@@ -2081,6 +2087,33 @@ contains
         call emit_assignment(heap_element(vdt, h), v)
         into_object = .false.
         done = .true.
+    contains
+        !> The message for a right side (its handle node hd) that is not
+        !> allocated (or, a pointer, not associated).
+        function unset_message() result(msg)
+            character(:), allocatable :: msg
+            integer :: vid
+            character(:), allocatable :: vn
+            msg = 'the right side of the assignment is not allocated'
+            if (nodes(hd)%kind /= N_NAME .and. nodes(hd)%kind /= N_CALL) return
+            vn = handle_owner(nodes(hd)%name)
+            if (vn(1:1) == '$') return
+            vid = lookup(vn)
+            if (vid == 0) return
+            if (syms(vid)%proc > 0) then
+                if (procs(syms(vid)%proc)%ralloc_cls) then
+                    msg = 'the result of function "'//vn//'" is not allocated'
+                else
+                    msg = 'the result of function "'//vn//'" is not associated'
+                end if
+            else if (syms(vid)%is_pointer) then
+                msg = 'pointer "'//vn//'" is not associated'
+            else if (index(vn, '%') > 0) then
+                msg = 'ALLOCATABLE component "'//vn//'" is not allocated'
+            else
+                msg = 'ALLOCATABLE variable "'//vn//'" is not allocated'
+            end if
+        end function unset_message
     end function assign_polymorphic
 
     !> t = [s1, s2, (s(i), i = 1, n), ...] for a rank-1 array t of derived

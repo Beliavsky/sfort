@@ -4000,8 +4000,22 @@ contains
     function aname(id) result(s)
         integer, intent(in) :: id
         character(:), allocatable :: s
+        integer :: k, dt, ios
         s = prog%arrays(id)%name
         if (len(s) == 0) s = '(temporary)'
+        ! (A column of the heap of type dt, $heap#dt%c: the component c of an
+        ! object of that type, which no variable names.)
+        if (len(s) > 6 .and. allocated(prog%type_names)) then
+            if (s(1:6) == '$heap#') then
+                k = index(s, '%')
+                if (k == 0) k = len(s) + 1
+                read (s(7:k - 1), *, iostat=ios) dt
+                if (ios /= 0) return
+                if (dt < 1 .or. dt > size(prog%type_names)) return
+                if (index(prog%type_names(dt)%s, '$') > 0) return
+                s = '('//prog%type_names(dt)%s//' object)'//s(k:)
+            end if
+        end if
     end function aname
 
     function shape_str(id) result(s)
@@ -4020,7 +4034,7 @@ contains
         integer, intent(in) :: id
         call check_absent(0, id)
         if (prog%arrays(id)%is_pointer) call fail('pointer "'//aname(id)//'" is not associated')
-        if (index(aname(id), '$heap#') == 1) call fail('a pointer to a derived type is null (not associated)')
+        if (index(prog%arrays(id)%name, '$heap#') == 1) call fail('a pointer to a derived type is null (not associated)')
         if (prog%arrays(id)%is_scalar) call fail('ALLOCATABLE variable "'//aname(id)//'" is not allocated')
         call fail('array "'//aname(id)//'" is not allocated')
     end subroutine not_allocated
@@ -4029,7 +4043,7 @@ contains
         integer, intent(in) :: id, dm
         integer(i8), intent(in) :: x
         character(:), allocatable :: where
-        if (dm == arrs(id)%rank .and. index(aname(id), '$heap#') == 1) then
+        if (dm == arrs(id)%rank .and. index(prog%arrays(id)%name, '$heap#') == 1) then
             ! The handle of a pointer to a derived type.
             if (x == 0) call fail('a pointer to a derived type is null (not associated)')
             call fail('a pointer to a derived type is not associated with an object')

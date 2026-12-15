@@ -2421,10 +2421,13 @@ contains
 
     !> An ALLOCATABLE component (handle t) takes a copy of the object of handle
     !> v, or none when v is 0; its old object is freed. v is evaluated once
-    !> (a function reference is called once).
-    module recursive subroutine copy_owned(t, v, dt)
+    !> (a function reference is called once). With unset, v must not be 0:
+    !> the program stops with that message (the right side of an intrinsic
+    !> assignment must be allocated, F2018 10.2.1.3).
+    module recursive subroutine copy_owned(t, v, dt, unset)
         integer, value :: t, v, dt
-        integer :: hid, pc, j, sid
+        character(*), intent(in), optional :: unset
+        integer :: hid, pc, j, sid, jok
         type(val_t) :: sv, old, z, c
         hid = hidden_handle()
         z = constant_int(0_i8, TY_I8)
@@ -2433,6 +2436,13 @@ contains
         call locate(v)
         sid = hidden_handle()
         pc = emit(OP_MOVI, syms(sid)%slot, sv%slot, 0, 0, 0, at_line, at_col)
+        if (present(unset)) then
+            c = temp(TY_L)
+            pc = emit(OP_INE, c%slot, sv%slot, z%slot, 0, 0, at_line, at_col)
+            jok = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval=unset), 0, 0, 0, at_line, at_col)
+            call patch_target(jok, prog%nc + 1)
+        end if
         c = temp(TY_L)
         pc = emit(OP_INE, c%slot, sv%slot, z%slot, 0, 0, at_line, at_col)
         j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)

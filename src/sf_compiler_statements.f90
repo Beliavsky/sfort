@@ -926,7 +926,9 @@ contains
         integer, value :: s
         integer :: mark
         mark = npend_fin
-        user_assign = nodes(s)%kind == N_ASSIGN .and. nfinals_total > 0
+        ! (An assignment the program writes, not one the compiler makes: what
+        ! finalization and the check of its right side apply to.)
+        user_assign = nodes(s)%kind == N_ASSIGN
         call gen_stmt1(s)
         user_assign = .false.
         if (npend_fin > mark) call flush_results(mark)

@@ -1931,8 +1931,9 @@ module sf_compiler
             integer, value :: hsym, src, dt
         end subroutine clone_object
 
-        module recursive subroutine copy_owned(t, v, dt)
+        module recursive subroutine copy_owned(t, v, dt, unset)
             integer, value :: t, v, dt
+            character(*), intent(in), optional :: unset
         end subroutine copy_owned
 
         module integer function hidden_handle() result(hid)

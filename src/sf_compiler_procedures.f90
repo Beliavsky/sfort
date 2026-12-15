@@ -1589,11 +1589,13 @@ contains
                 allocate (prog%hier(t)%v(0))
             end if
         end do
-        if (ndispatch == 0) return
+        ! (The names of the types, for messages: of dynamic types, and of
+        ! the components of objects in heaps.)
         allocate (prog%type_names(ndtypes))
         do t = 1, ndtypes
             prog%type_names(t)%s = dt_name(t)
         end do
+        if (ndispatch == 0) return
         do d = 1, ndispatch
             base = dispatches(d)%base
             allocate (prog%dtabs(dispatches(d)%table)%pc(ndtypes))
