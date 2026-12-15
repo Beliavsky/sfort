@@ -1286,10 +1286,22 @@ contains
         if (hv == 0) then
             if (alias_assign(id, dt, v)) return
             if (is_struct(v, vdt)) then
-                if (aliasable(vdt)) call error('pointing to a '//dt_name(vdt)//' variable is not supported '// &
-                                                      'yet; only to elements of a rank-1 array of the type')
-                call error('pointing to a '//dt_name(vdt)//' variable is not supported yet, except to a TARGET '// &
-                           'scalar of a module or the main program')
+                if (view_target(vdt)) then
+                    call gen_view()
+                    return
+                end if
+                if (.not. extends_type(vdt, dt) .or. (vdt /= dt .and. .not. pointer_is_class())) &
+                    call error('a pointer to '//dt_name(dt)//' cannot point to a '//dt_name(vdt))
+                if (syms(id)%alias_of /= 0) &
+                    call error('pointer "'//pointer_name(id)//'" points to elements of "'// &
+                               syms(syms(id)%alias_of)%name//'", so it can only be associated with them')
+                ! (An error when reached, so that a program whose library has
+                ! such a statement runs where it does not use it.)
+                call locate(v)
+                z = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='pointing to a '//dt_name(vdt)// &
+                         ' variable is not supported yet, since it has array, deferred-length CHARACTER or '// &
+                         'ALLOCATABLE components of its own'), 0, 0, 0, at_line, at_col)
+                return
             end if
             call error('the target of a pointer to '//dt_name(dt)//' must be such a pointer or null()')
         end if
@@ -1318,6 +1330,130 @@ contains
         end if
         call emit_assignment(h, hv)
     contains
+        !> Whether the structure v of type vdt can be the target as a view:
+        !> the pointer does not point into an array (alias_of), and each
+        !> component of vdt is a scalar whose heap column is a plain array
+        !> (not of boxes or of deferred-length CHARACTER).
+        logical function view_target(vdt) result(yes)
+            integer, value :: vdt
+            integer :: m, col
+            yes = .false.
+            if (syms(id)%alias_of /= 0) return
+            if (dtypes(vdt)%heap == 0) return
+            if (.not. extends_type(vdt, dt)) return
+            if (vdt /= dt .and. .not. pointer_is_class()) return
+            do m = 1, dtypes(vdt)%nleaf
+                if (dtypes(vdt)%leaves(m)%rank /= 0 .or. dtypes(vdt)%leaves(m)%deferred) return
+                col = heap_col(vdt, m)
+                if (col == 0) return
+                if (prog%arrays(col)%boxes .or. prog%arrays(col)%rank /= 1) return
+            end do
+            yes = .true.
+        end function view_target
+
+        logical function pointer_is_class() result(yes)
+            integer :: oid
+            yes = syms(id)%is_class
+            oid = lookup(handle_owner(nodes(h)%name))
+            if (oid > 0) yes = yes .or. syms(oid)%is_class
+        end function pointer_is_class
+
+        !> The heap column of leaf m of type t.
+        integer function heap_col(t, m) result(col)
+            integer, value :: t, m
+            integer :: hid, lid
+            col = 0
+            hid = dtypes(t)%heap
+            lid = find_in_scope(syms(hid)%scope, syms(hid)%name//'%'//dtypes(t)%leaves(m)%path)
+            if (lid > 0) col = syms(lid)%arr
+        end function heap_col
+
+        !> p => v, v a structure of type vdt that is not an object of its
+        !> heap: a view of v (OP_VIEW), one array pointer to each component,
+        !> whose negative handle p takes; the VM sends p's accesses to the
+        !> heap's columns to the view's pointers.
+        subroutine gen_view()
+            type(sref_t) :: sr
+            logical :: found
+            integer :: m, n, first, arr, lid, tl, one, pc2
+            integer, allocatable :: cols(:)
+            character(:), allocatable :: base
+            integer, save :: nviews = 0
+            call resolve(v, sr, found)
+            call check_view_target(v)
+            if (prog%view_scratch == 0) then
+                prog%view_scratch = new_array('$view', 1)
+                call set_array_type(prog%view_scratch, TY_I8)
+                prog%arrays(prog%view_scratch)%is_pointer = .true.
+            end if
+            n = dtypes(vdt)%nleaf
+            nviews = nviews + 1
+            base = '$view#'//int_str(int(nviews, i8))
+            allocate (cols(n))
+            first = 0
+            do m = 1, n
+                arr = new_array(base//'%'//dtypes(vdt)%leaves(m)%path, 1)
+                call set_array_type(arr, dtypes(vdt)%leaves(m)%ty)
+                if (dtypes(vdt)%leaves(m)%ty == TY_STR) prog%arrays(arr)%clen = dtypes(vdt)%leaves(m)%clen
+                prog%arrays(arr)%is_pointer = .true.
+                if (m == 1) first = arr
+                if (arr /= first + m - 1) call error('internal error: the pointers of a view are not consecutive')
+                lid = add_symbol(base//'%'//dtypes(vdt)%leaves(m)%path, dtypes(vdt)%leaves(m)%ty, 0, .false.)
+                syms(lid)%rank = 1
+                syms(lid)%arr = arr
+                syms(lid)%is_pointer = .true.
+                syms(lid)%ptr_scalar = .true.
+                cols(m) = heap_col(vdt, m)
+            end do
+            do m = 1, n
+                tl = new_node(N_NAME, nodes(v)%line, nodes(v)%col)
+                nodes(tl)%name = base//'%'//dtypes(vdt)%leaves(m)%path
+                leaf_ptr_assign = .true.
+                call gen_ptr_assign(tl, leaf_node(sr, m))
+                leaf_ptr_assign = .false.
+            end do
+            call set_view_cols(vdt, cols)
+            one = hidden_handle()
+            call locate(v)
+            pc2 = emit(OP_VIEW, syms(one)%slot, vdt, first, n, 0, at_line, at_col)
+            call emit_assignment(h, name_node_of(one))
+        end subroutine gen_view
+
+        !> The variable at the base of the target must be a TARGET, a pointer
+        !> or a dummy argument.
+        subroutine check_view_target(x)
+            integer, value :: x
+            integer :: b, bid, k
+            b = x
+            do while (nodes(b)%kind == N_COMPONENT)
+                b = nodes(b)%a
+            end do
+            if (nodes(b)%kind /= N_NAME .and. nodes(b)%kind /= N_CALL) return
+            bid = lookup(nodes(b)%name)
+            if (bid == 0) return
+            if (syms(bid)%name(1:1) == '$') return
+            if (cur_proc > 0) then
+                if (any([(procs(cur_proc)%oname(k)%s == syms(bid)%name, k = 1, procs(cur_proc)%ono)])) return
+            end if
+            if (.not. (syms(bid)%is_pointer .or. syms(bid)%is_target .or. syms(bid)%intent_in .or. &
+                       is_dummy_symbol(bid))) &
+                call error('"'//syms(bid)%name//'" needs the TARGET attribute to be the target of a pointer')
+        end subroutine check_view_target
+
+        !> prog%view_cols(t): the heap columns of t's components, once.
+        subroutine set_view_cols(t, cols)
+            integer, value :: t
+            integer, intent(in) :: cols(:)
+            type(int_list_t), allocatable :: tmp(:)
+            if (.not. allocated(prog%view_cols)) allocate (prog%view_cols(max(ndtypes, 16)))
+            if (size(prog%view_cols) < t) then
+                allocate (tmp(max(2*size(prog%view_cols), t)))
+                tmp(1:size(prog%view_cols)) = prog%view_cols
+                call move_alloc(tmp, prog%view_cols)
+            end if
+            if (.not. allocated(prog%view_cols(t)%v)) prog%view_cols(t)%v = cols
+        end subroutine set_view_cols
+
         function pointer_name(k) result(nm)
             integer, value :: k
             character(:), allocatable :: nm
@@ -1658,7 +1794,9 @@ contains
         if (procs(pid)%ono < j) call error('procedure "'//procs(pid)%name//'", bound to "'//nodes(comp)%name// &
                                            '", needs an argument for the object, or NOPASS')
         poly = .false.
-        if (procs(pid)%dptr_dt(procs(pid)%ofirst(j)) > 0) then
+        ! (Not a dummy of a type without a heap, passed as its components, the
+        ! first of which may be a handle.)
+        if (procs(pid)%odt(j) == 0 .and. procs(pid)%dptr_dt(procs(pid)%ofirst(j)) > 0) then
             ! A CLASS dummy: the object's handle, for any extension.
             if (.not. extends_type(dt, procs(pid)%dptr_dt(procs(pid)%ofirst(j)))) &
                 call error('the passed-object argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name// &

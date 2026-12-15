@@ -356,7 +356,9 @@ The other 57, by cause (the number of programs, and examples):
     of types with ALLOCATABLE components, CLASS(*) pointers to CLASS(*)
     objects, CLASS(*) ALLOCATABLE and POINTER scalar dummies, deferred-length
     CHARACTER pointers and polymorphic assignment to components work since
-    2026-12-13; the design and plan for the rest are in
+    2026-12-13, and pointers to components of structures since 2026-12-15;
+    every program now stops at pointers to its table type, which has no
+    heap: see
     [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-designed-not-done)).
     Array components of
     types with deferred-length CHARACTER or ALLOCATABLE derived-type

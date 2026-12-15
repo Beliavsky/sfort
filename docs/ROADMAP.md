@@ -350,7 +350,9 @@ The plan, in order:
    handle and owned components in `target_leaf`, once step 1 is done; so
    `data => node%value` points into the caller's object, not into the
    callee's copy, which is gone after the call.
-3. **View pointers.** A scalar pointer to a type t becomes, besides its
+3. **(Done otherwise, 2026-12-15: views in the VM, which keep every
+   pointer a handle; see DESIGN.md, Pointers. The plan was:) View
+   pointers.** A scalar pointer to a type t becomes, besides its
    handle, one hidden scalar pointer per leaf of t (`p%c`), each pointing
    at the same leaf of the target, as arrays of pointers to derived types
    already are. The handle is the row when the target is an object of t's
@@ -381,16 +383,22 @@ The plan, in order:
    type in a heap, TARGET scalars of a module or the main program among
    them (held in a heap when some `=>` targets their name, which also lets
    TYPE and CLASS pointers point to them). Still an error: targets of
-   intrinsic type, CLASS(*) dummies (which hold a copy of their actual),
-   and TARGET locals of procedures (which, held in a heap, would need
-   freeing on return).
+   intrinsic type and CLASS(*) dummies (which hold a copy of their
+   actual), the latter an error when the statement is reached (since
+   2026-12-15), so that a program whose library has one runs. TARGET
+   locals of procedures are targets since 2026-12-15, as views.
 5. **fhash:** run it, and record the result in
    [tested-codes.md](tested-codes.md).
 
-Testing fhash meanwhile: on a scratch copy, the `scalar_ptr =>` lines at
-`fhash_data_container.f90:45` and `fhash_sll.f90:76` replaced by
-`allocate (... , source=...)` copies (otherwise it stops earlier, at step
-4); with those, it stops at `fhash_sll.f90:115`, `data => node%value`.
+fhash after step 3 (2026-12-15): `data => node%value` works. Every
+program now stops at its iterator (`fhash_tbl_iter.f90`, which only
+`4-iter-demo` uses): pointers to `fhash_tbl_t`, which has no heap since
+its ALLOCATABLE array component `buckets` is of a type with a CLASS
+component. On a scratch copy without the iterator the other programs stop
+at the same thing, binding calls on a table passed to a CLASS dummy. So
+the next step for fhash is heaps (and so pointers and CLASS objects) for
+types with ALLOCATABLE array components of types with CLASS or POINTER
+components.
 
 ## Later
 

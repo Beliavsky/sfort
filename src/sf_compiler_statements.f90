@@ -2186,8 +2186,13 @@ contains
                     if (any_attr(v) /= 2) call error('the target of => must be a variable, a pointer or null(); "'// &
                                                      nodes(v)%name//'" does not return a pointer')
                 end if
-                if (any_attr(v) == 0) &
-                    call error('a pointer to the CLASS(*) dummy "'//syms(bid)%name//'" is not supported yet')
+                if (any_attr(v) == 0) then
+                    ! (An error when reached, so that a program whose library
+                    ! has such a statement runs where it does not use it.)
+                    pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='a pointer to the CLASS(*) '// &
+                              'dummy "'//syms(bid)%name//'" is not supported yet'), 0, 0, 0, at_line, at_col)
+                    return
+                end if
                 z = v
                 if (nodes(v)%kind == N_CALL .and. syms(bid)%proc > 0) then
                     ! (The call first: its arguments are copied as usual.)
@@ -2406,6 +2411,12 @@ contains
             t = kid(n, 2)
             if (nodes(t)%kind == N_KWARG) t = nodes(t)%a
             ht = dt_handle(t, tdt)
+            if (ht == 0 .and. is_struct(t, tdt)) then
+                ! A structure: its view, which is the pointer's when the
+                ! pointer points to it (views of a target are reused).
+                ht = name_node_of(hidden_handle())
+                call gen_dt_ptr_assign(ht, hdt, t)
+            end if
             if (ht == 0) call error_at(t, 'the TARGET argument of ASSOCIATED must be a pointer to '//dt_name(hdt))
             y = gen_expr(ht)
             z = constant_int(0_i8, x%ty)

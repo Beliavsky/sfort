@@ -77,6 +77,23 @@ module sf_vm
 
     type(arr_t), allocatable, target :: arrs(:)
 
+    !> Views (OP_VIEW): pointers to structures that are not objects of a
+    !> heap. A view's handle is -(its number); an access to a heap column
+    !> with it goes to the view's pointer for that column (view_elem).
+    type :: view_t
+        integer :: dt = 0
+        type(arr_t), allocatable :: d(:)
+    end type view_t
+    type(view_t), allocatable :: views(:)
+    integer :: nviews = 0
+    !> Views by the address of their first component, to reuse one for the
+    !> same target (open addressing; 0 is empty).
+    integer, allocatable :: view_hash(:)
+    !> Whether each array is a heap column (which a view may stand for).
+    logical, allocatable :: heap_col(:)
+    !> The dynamic type of a view, as its type column gives it.
+    integer(i8), target :: view_tid(1) = 0
+
     ! Boxes: the storage of the ALLOCATABLE array components of the elements
     ! of arrays of structures, by number (free ones are reused).
     type(arr_t), allocatable, target :: boxes(:)
@@ -821,7 +838,10 @@ contains
             case (OP_FAIL_MSG)
                 ! Stop with the run-time error message in string slot a
                 call fail(cb(a)%s)
-            case (OP_ZASREAL)
+            case (OP_VIEW)
+            ! d = handle slot, a = type, b = first of c array pointers: a view
+            call make_view(d, a, b, c)
+        case (OP_ZASREAL)
                 ! (--complex-as-real) Array d from array a, COMPLEX as REAL pairs or the
                 ! reverse; k = mode: see complex_as_real
                 call complex_as_real(d, a, k)
@@ -2178,46 +2198,70 @@ contains
         case (OP_ALOAD)
             ! d = destination slot, a = array, b = index slot
             i = ib(b) + 1
-            if (arrs(a)%tracked) then
-                if (arrs(a)%ndef < arrs(a)%n) then
-                    if (.not. arrs(a)%def(i)) call undefined_element(a, i - 1)
+            if (i <= 0) then
+                ! (A component of the target of a view.)
+                call view_load(d, a, i)
+            else
+                if (arrs(a)%tracked) then
+                    if (arrs(a)%ndef < arrs(a)%n) then
+                        if (.not. arrs(a)%def(i)) call undefined_element(a, i - 1)
+                    end if
                 end if
+                select case (arrs(a)%bank)
+                case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = .true.
+                case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = .true.
+                case (BANK_COMPLEX); zb(d) = arrs(a)%zv(i); zdf(d) = .true.
+                case (BANK_CHAR); cb(d)%s = arrs(a)%sv(i)%s; cdf(d) = .true.
+                case default; lb(d) = arrs(a)%lv(i); ldf(d) = .true.
+                end select
             end if
-            select case (arrs(a)%bank)
-            case (BANK_INT); ib(d) = arrs(a)%iv(i); idf(d) = .true.
-            case (BANK_REAL); rb(d) = arrs(a)%rv(i); rdf(d) = .true.
-            case (BANK_COMPLEX); zb(d) = arrs(a)%zv(i); zdf(d) = .true.
-            case (BANK_CHAR); cb(d)%s = arrs(a)%sv(i)%s; cdf(d) = .true.
-            case default; lb(d) = arrs(a)%lv(i); ldf(d) = .true.
-            end select
         case (OP_ASTORE)
             ! a = array, b = index slot, c = value slot
             i = ib(b) + 1
-            select case (arrs(a)%bank)
-            case (BANK_INT); arrs(a)%iv(i) = geti(c)
-            case (BANK_REAL); arrs(a)%rv(i) = getr(c)
-            case (BANK_COMPLEX); arrs(a)%zv(i) = getz(c)
-            case (BANK_CHAR); arrs(a)%sv(i)%s = fit(getc(c), arrs(a)%clen)
-            case default; arrs(a)%lv(i) = getl(c)
-            end select
-            if (arrs(a)%tracked) call mark_defined(a, i)
+            if (i <= 0) then
+                call view_store(a, i, c)
+            else
+                select case (arrs(a)%bank)
+                case (BANK_INT); arrs(a)%iv(i) = geti(c)
+                case (BANK_REAL); arrs(a)%rv(i) = getr(c)
+                case (BANK_COMPLEX); arrs(a)%zv(i) = getz(c)
+                case (BANK_CHAR); arrs(a)%sv(i)%s = fit(getc(c), arrs(a)%clen)
+                case default; arrs(a)%lv(i) = getl(c)
+                end select
+                if (arrs(a)%tracked) call mark_defined(a, i)
+            end if
         case (OP_ALOADX)
             ! d = slot, a = array, b = index slot: copy the element and whether
             ! it is defined
             i = ib(b) + 1
-            call load_with_def(d, a, i)
+            if (i <= 0) then
+                call view_load(d, a, i)
+            else
+                call load_with_def(d, a, i)
+            end if
         case (OP_ASTOREX)
             ! a = array, b = index slot, c = slot: store the value and whether it is defined
             i = ib(b) + 1
-            call store_with_def(a, i, c)
+            if (i <= 0) then
+                call view_store(a, i, c)
+            else
+                call store_with_def(a, i, c)
+            end if
         case (OP_SUBSCRIPT)
             ! d = index slot, a = array, b = subscript slot, c = dimension
-            if (c == 1) then
-                if (.not. arrs(a)%alloc) call not_allocated(a)
-            end if
             x = geti(b)
+            if (c == 1) then
+                if (.not. arrs(a)%alloc .and. .not. (x < 0 .and. heap_col(a))) call not_allocated(a)
+            end if
             y = x - arrs(a)%lo(c)
-            if (y < 0 .or. y >= arrs(a)%ext(c)) call out_of_bounds(a, c, x)
+            if (y < 0 .or. y >= arrs(a)%ext(c)) then
+                ! (A view's handle, -v, for a column of rank 1: index -v.)
+                if (x < 0 .and. arrs(a)%rank == 1 .and. heap_col(a)) then
+                    y = x - 1
+                else
+                    call out_of_bounds(a, c, x)
+                end if
+            end if
             if (c == 1) then
                 ib(d) = y
             else
@@ -2466,6 +2510,16 @@ contains
             deallocate (arrs)
         end if
         allocate (arrs(prog%narr))
+        if (allocated(heap_col)) deallocate (heap_col)
+        allocate (heap_col(prog%narr))
+        heap_col = .false.
+        if (allocated(prog%hier)) then
+            do id = 1, size(prog%hier)
+                if (allocated(prog%hier(id)%v)) heap_col(prog%hier(id)%v) = .true.
+            end do
+        end if
+        nviews = 0
+        if (allocated(view_hash)) deallocate (view_hash)
         do id = 1, prog%narr
             arrs(id)%bank = prog%arrays(id)%bank
             arrs(id)%kind = prog%arrays(id)%kind
@@ -2978,12 +3032,18 @@ contains
             call one_element(d)
         case (OP_PASSOC_ELEM)
             ! d => element ib(b) (0-based) of array a
-            if (.not. arrs(a)%alloc) call not_allocated(a)
-            call untrack(a)
-            off = geti(b) + 1
-            call reset_entry(d)
-            call slice(d, a, off, off)
-            call one_element(d)
+            block
+                integer :: ea
+                ea = a
+                off = geti(b) + 1
+                ! (A component of the target of a view.)
+                if (off <= 0) call view_elem(ea, off)
+                if (.not. arrs(ea)%alloc) call not_allocated(ea)
+                call untrack(ea)
+                call reset_entry(d)
+                call slice(d, ea, off, off)
+                call one_element(d)
+            end block
         case (OP_PASSOC_SEC)
             ! d => the current section, which must be contiguous
             if (.not. arrs(sec_arr)%alloc) call not_allocated(sec_arr)
@@ -3276,6 +3336,10 @@ contains
         integer(i8) :: per, d0, s0, e, h
         integer, allocatable :: owns(:, :)
         if (dst == src) return
+        if (src < 0) then
+            call row_from_view(a, dst, int(-src))
+            return
+        end if
         nown = 0
         do c = 1, size(prog%hier(a)%v)
             col = prog%hier(a)%v(c)
@@ -3510,6 +3574,11 @@ contains
                 if (.not. allocated(fstack(k)%av)) cycle
                 do j = 1, size(fstack(k)%av)
                     call move_alias(fstack(k)%av(j), base, esz)
+                end do
+            end do
+            do k = 1, nviews
+                do j = 1, size(views(k)%d)
+                    call move_alias(views(k)%d(j), base, esz)
                 end do
             end do
         end subroutine move_aliases
@@ -4038,6 +4107,186 @@ contains
         if (prog%arrays(id)%is_scalar) call fail('ALLOCATABLE variable "'//aname(id)//'" is not allocated')
         call fail('array "'//aname(id)//'" is not allocated')
     end subroutine not_allocated
+
+    !> Element i (<= 0) of array a, for an access with the handle i = -v of
+    !> view v: the view's pointer for heap column a, through the scratch
+    !> array (a and i become it and 1); the type column gives the view's type.
+    subroutine view_elem(a, i)
+        !GCC$ ATTRIBUTES NOINLINE :: view_elem
+        integer, intent(inout) :: a
+        integer(i8), intent(inout) :: i
+        integer :: v, k, t, s
+        v = int(-i)
+        if (.not. heap_col(a)) call fail('internal error: index '//int_str(i - 1)//' of array "'//aname(a)//'"')
+        if (v < 1 .or. v > nviews) call fail('internal error: no view '//int_str(int(v, i8)))
+        t = views(v)%dt
+        s = prog%view_scratch
+        if (a == prog%hier(prog%type_root(t))%v(1)) then
+            view_tid(1) = t
+            call reset_entry(s)
+            arrs(s)%bank = BANK_INT
+            arrs(s)%iv => view_tid
+            arrs(s)%n = 1
+            arrs(s)%ndef = 1
+            arrs(s)%lo(1) = 1
+            arrs(s)%ext(1) = 1
+            arrs(s)%mult(1) = 1
+            arrs(s)%owner = .false.
+            arrs(s)%alloc = .true.
+        else
+            do k = 1, size(prog%view_cols(t)%v)
+                if (prog%view_cols(t)%v(k) == a) exit
+            end do
+            if (k > size(prog%view_cols(t)%v)) &
+                call fail('a pointer to a '//prog%type_names(t)%s//' variable has no component "'//aname(a)//'"')
+            arrs(s) = views(v)%d(k)
+        end if
+        a = s
+        i = 1
+    end subroutine view_elem
+
+    !> Slot d = element i (<= 0, a view's) of heap column a, as OP_ALOADX.
+    subroutine view_load(d, a, i)
+        integer, intent(in) :: d, a
+        integer(i8), intent(in) :: i
+        integer :: ea
+        integer(i8) :: ei
+        ea = a
+        ei = i
+        call view_elem(ea, ei)
+        call load_with_def(d, ea, ei)
+    end subroutine view_load
+
+    !> Element i (<= 0, a view's) of heap column a = slot c, as OP_ASTOREX.
+    subroutine view_store(a, i, c)
+        integer, intent(in) :: a, c
+        integer(i8), intent(in) :: i
+        integer :: ea
+        integer(i8) :: ei
+        ea = a
+        ei = i
+        call view_elem(ea, ei)
+        call store_with_def(ea, ei, c)
+    end subroutine view_store
+
+    !> `OP_VIEW`: slot d = the handle of a view of type t whose pointers are
+    !> arrays b to b + n - 1 (an existing view with the same pointers, or a
+    !> new one).
+    subroutine make_view(d, t, b, n)
+        !GCC$ ATTRIBUTES NOINLINE :: make_view
+        integer, intent(in) :: d, t, b, n
+        integer :: k, v, sz, slot
+        integer(c_intptr_t) :: key
+        type(view_t), allocatable :: tmp(:)
+        key = 0
+        if (n > 0) key = elem_addr(arrs(b))
+        if (.not. allocated(view_hash)) then
+            allocate (view_hash(1024))
+            view_hash = 0
+        end if
+        sz = size(view_hash)
+        slot = int(modulo(ieor(key/8, int(t, c_intptr_t)*40503_c_intptr_t), int(sz, c_intptr_t))) + 1
+        do
+            v = view_hash(slot)
+            if (v == 0) exit
+            if (same_view(v)) then
+                call seti(d, -int(v, i8))
+                return
+            end if
+            slot = modulo(slot, sz) + 1
+        end do
+        if (.not. allocated(views)) allocate (views(64))
+        if (nviews == size(views)) then
+            allocate (tmp(2*nviews))
+            tmp(1:nviews) = views(1:nviews)
+            call move_alloc(tmp, views)
+        end if
+        nviews = nviews + 1
+        views(nviews)%dt = t
+        allocate (views(nviews)%d(n))
+        do k = 1, n
+            views(nviews)%d(k) = arrs(b + k - 1)
+            views(nviews)%d(k)%owner = .false.
+        end do
+        view_hash(slot) = nviews
+        if (2*nviews > sz) call rehash()
+        call seti(d, -int(nviews, i8))
+    contains
+        logical function same_view(v) result(yes)
+            integer, intent(in) :: v
+            integer :: j
+            yes = .false.
+            if (views(v)%dt /= t .or. size(views(v)%d) /= n) return
+            do j = 1, n
+                if (views(v)%d(j)%bank /= arrs(b + j - 1)%bank) return
+                if (elem_addr(views(v)%d(j)) /= elem_addr(arrs(b + j - 1))) return
+            end do
+            yes = .true.
+        end function same_view
+
+        subroutine rehash()
+            integer :: j, s2, nsz
+            integer(c_intptr_t) :: kk
+            nsz = 2*size(view_hash)
+            deallocate (view_hash)
+            allocate (view_hash(nsz))
+            view_hash = 0
+            do j = 1, nviews
+                kk = 0
+                if (size(views(j)%d) > 0) kk = elem_addr(views(j)%d(1))
+                s2 = int(modulo(ieor(kk/8, int(views(j)%dt, c_intptr_t)*40503_c_intptr_t), int(nsz, c_intptr_t))) + 1
+                do while (view_hash(s2) /= 0)
+                    s2 = modulo(s2, nsz) + 1
+                end do
+                view_hash(s2) = j
+            end do
+        end subroutine rehash
+    end subroutine make_view
+
+    !> The address of the first element of x's storage (0 if none).
+    integer(c_intptr_t) function elem_addr(x) result(ad)
+        type(arr_t), intent(in) :: x
+        ad = 0
+        select case (x%bank)
+        case (BANK_INT); if (associated(x%iv)) ad = transfer(c_loc(x%iv(1)), ad)
+        case (BANK_REAL); if (associated(x%rv)) ad = transfer(c_loc(x%rv(1)), ad)
+        case (BANK_COMPLEX); if (associated(x%zv)) ad = transfer(c_loc(x%zv(1)), ad)
+        case (BANK_CHAR); if (associated(x%sv)) ad = transfer(c_loc(x%sv(1)), ad)
+        case default; if (associated(x%lv)) ad = transfer(c_loc(x%lv(1)), ad)
+        end select
+    end function elem_addr
+
+    !> Object dst of the hierarchy of root type a takes the values of view v
+    !> (a copy of the structure the view points to).
+    subroutine row_from_view(a, dst, v)
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: dst
+        integer, intent(in) :: v
+        integer :: c, col, k, t
+        t = views(v)%dt
+        do c = 1, size(prog%hier(a)%v)
+            col = prog%hier(a)%v(c)
+            if (.not. arrs(col)%alloc) cycle
+            if (arrs(col)%ext(arrs(col)%rank) < dst) cycle
+            if (c == 1) then
+                arrs(col)%iv(dst) = t
+                cycle
+            end if
+            do k = 1, size(prog%view_cols(t)%v)
+                if (prog%view_cols(t)%v(k) == col) exit
+            end do
+            if (k > size(prog%view_cols(t)%v)) cycle
+            associate (x => views(v)%d(k))
+                select case (arrs(col)%bank)
+                case (BANK_INT); arrs(col)%iv(dst) = x%iv(1)
+                case (BANK_REAL); arrs(col)%rv(dst) = x%rv(1)
+                case (BANK_COMPLEX); arrs(col)%zv(dst) = x%zv(1)
+                case (BANK_CHAR); arrs(col)%sv(dst) = x%sv(1)
+                case default; arrs(col)%lv(dst) = x%lv(1)
+                end select
+            end associate
+        end do
+    end subroutine row_from_view
 
     subroutine out_of_bounds(id, dm, x)
         integer, intent(in) :: id, dm

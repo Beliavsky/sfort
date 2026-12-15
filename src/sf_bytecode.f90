@@ -168,6 +168,11 @@ module sf_bytecode
         ! COMPLEX a into new REAL d, 2 REAL a back into COMPLEX d, 3 REAL a
         ! into new COMPLEX d, 4 COMPLEX a back into REAL d
         OP_ZASREAL = 295, &
+        ! A view of a structure of type a that is not an object of a heap
+        ! (p => x%c): its handle, negative, into slot d; b = the first of c
+        ! array pointers, one for each column of prog%view_cols(a), each
+        ! associated with that component of the structure
+        OP_VIEW = 296, &
         ! file control: OP_IOSPEC gives a specifier, OP_IOCTL runs the statement
         OP_IOSPEC = 240, OP_IOCTL = 241
 
@@ -413,6 +418,11 @@ module sf_bytecode
         type(string_t), allocatable :: type_names(:)
         ! The arrays of each hierarchy of types (by root type), for copies.
         type(int_list_t), allocatable :: hier(:)
+        !> The heap columns of the components of each type that views are
+        !> made of (OP_VIEW), in the order of the view's array pointers.
+        type(int_list_t), allocatable :: view_cols(:)
+        !> The array through which an access to a view's component goes.
+        integer :: view_scratch = 0
         !> The root type of each type, and the object count slot of each root.
         integer, allocatable :: type_root(:), root_count(:)
         !> The parent type of each type (0 for none), for S_EXTENDS.

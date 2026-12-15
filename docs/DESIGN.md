@@ -713,11 +713,28 @@ still points there after the statement that bound the window ends. The
 TARGET attribute is checked on the structure, not its leaves; NULLIFY
 nullifies every leaf, and ASSOCIATED looks at the first.
 
+A pointer to a structure that is not an object of a heap (`p => x%c`, a
+variable, an element of an array, a TARGET dummy) is a *view*:
+`gen_dt_ptr_assign` associates one hidden scalar pointer with each
+component of the target and OP_VIEW makes a view of them in the VM, whose
+negative handle `-v` the pointer takes; the views of the same storage are
+one (found by the address of the first component), so ASSOCIATED(p, x)
+compares handles. Every use of a handle is unchanged: an access to a heap
+column with row `-v` (OP_SUBSCRIPT passes it through for a column of rank
+1) goes to the view's pointer for that column (`view_elem`, through the
+scratch array `prog%view_scratch`; the type column gives the view's
+type), and copying the object (OP_HROW_COPY) copies the view's values. So
+pointer dummies and results, CLASS dummies, dispatch, SELECT TYPE and
+POINTER components holding a view need nothing new. A type whose
+components are not all scalars with plain heap columns (an array, a
+deferred-length CHARACTER or an ALLOCATABLE array component) has no views
+yet: such a `=>` is an error when it is reached.
+
 A heap's leaf arrays move when they grow, and the program cannot see
 that, so `heap_grow` moves every other descriptor whose elements are in
 the old storage (a scalar pointer to an object's component, a TYPE IS
-associate name, a TARGET dummy, a bound dummy, a window), also those saved
-for recursive calls, to the same elements of the new storage. Storage
+associate name, a TARGET dummy, a bound dummy, a window, a view's
+pointer), also those saved for recursive calls, to the same elements of the new storage. Storage
 doubles, so this scan of all descriptors runs a logarithmic number of
 times.
 
