@@ -23,6 +23,7 @@ end type point
 let p = point(1, 2)
 let ps = [point(1, 2), point(3, 4)]
 let xs = ps%x
+let a12 = a(1, 2)
 function sq(q) result(y)
    real, intent(in) :: q(:)
    real :: y(size(q))

@@ -1,0 +1,43 @@
+! The matrix product operator @ (as NumPy's): stored as matmul, or as
+! dot_product when both operands are of rank 1; it binds as * does.
+real :: a(2,2), b(2,2), x(2), y(2)
+integer :: i
+complex :: z(2) = [(1.0, 2.0), (3.0, -1.0)]
+integer :: v(2) = [2, 1]
+a = reshape([1., 2., 3., 4.], [2, 2])
+b = a + 1
+x = [1., 2.]
+y = [3., 4.]
+a @ b
+x @ y
+a @ x
+x @ a
+2*a @ b
+-a @ b
+a @ b @ a
+a @ (b @ a)
+a @ transpose(b)
+a(:, 1) @ b(1, :)
+a @ b**2
+1.5e-1*a @ b
+(/1., 2./) @ y
+a(@v)
+z @ z
+x @ y ! a comment with @ and 'quotes'
+print *, 'a @ b', a @ x
+let c = a @ b
+let d = x @ y + 1
+c
+d
+do i = 1, 2
+print *, i, x @ y
+end do
+! In a procedure, the declared ranks of its dummies (v shadows the session's).
+function quad(m, v) result(q)
+real, intent(in) :: m(:,:)
+real, dimension(:), intent(in) :: v
+real :: q
+q = v @ (m @ v)
+end function quad
+quad(a, x)
+.list

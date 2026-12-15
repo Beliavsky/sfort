@@ -16,7 +16,7 @@ abcd
 14.0625000       39.0625000
 3
 note: m was 10**3 (line 4), now 2000
-warning: 18 executable lines already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
+warning: 19 executable lines already ran with the earlier declaration (a value that no longer fits is now undefined); "." runs the buffer again
 2000
    1  real :: x
    2  real(8) :: d
@@ -41,27 +41,29 @@ warning: 18 executable lines already ran with the earlier declaration (a value t
   21  type(point) :: p
   22  type(point), allocatable :: ps(:)
   23  real, allocatable :: xs(:)
-  24  real, allocatable :: y(:)
-  25  x = 2.5
-  26  d = 1.0d0 / 3
-  27  n = 7
-  28  w = [1.5, 2.5] * x
-  29  s = 'hello'
-  30  t = trim(s) // ' world'
-  31  z = (1.0, 2.0)
-  32  ok = x > 2
-  33  a = reshape([1, 2, 3, 4], [2, 2])
-  34  u = 0.0
-  35  i8 = int(5, kind=8)
-  36  r = 1.0_k
-  37  e = 'it''s'
-  38  p = point(1, 2)
-  39  ps = [point(1, 2), point(3, 4)]
-  40  xs = ps%x
-  41  y = sq(w)
-  42  w = [w, 9.0]
-  43  function sq(q) result(y)
-  44     real, intent(in) :: q(:)
-  45     real :: y(size(q))
-  46     y = q**2
-  47  end function sq
+  24  integer :: a12
+  25  real, allocatable :: y(:)
+  26  x = 2.5
+  27  d = 1.0d0 / 3
+  28  n = 7
+  29  w = [1.5, 2.5] * x
+  30  s = 'hello'
+  31  t = trim(s) // ' world'
+  32  z = (1.0, 2.0)
+  33  ok = x > 2
+  34  a = reshape([1, 2, 3, 4], [2, 2])
+  35  u = 0.0
+  36  i8 = int(5, kind=8)
+  37  r = 1.0_k
+  38  e = 'it''s'
+  39  p = point(1, 2)
+  40  ps = [point(1, 2), point(3, 4)]
+  41  xs = ps%x
+  42  a12 = a(1, 2)
+  43  y = sq(w)
+  44  w = [w, 9.0]
+  45  function sq(q) result(y)
+  46     real, intent(in) :: q(:)
+  47     real :: y(size(q))
+  48     y = q**2
+  49  end function sq

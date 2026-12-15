@@ -132,6 +132,7 @@ contains
                 if (npend > 0) write (error_unit, '(a)') 'error: input ended inside an unfinished construct'
                 exit
             end if
+            if (index(line, '@') > 0 .and. .not. is_command(line)) line = matrix_ops(line)
             if (npend > 0) then
                 call add_pending(line)
                 cycle
@@ -295,9 +296,8 @@ contains
     !> one of these.
     logical function shorthand(line) result(yes)
         character(*), intent(in) :: line
-        character(:), allocatable :: t, kw, nm, shape, rhs, decl, ty, text, dims, low
-        integer :: i, d, rank, rc, skip, u, ios, bar
-        character(256) :: buf
+        character(:), allocatable :: t, kw, nm, shape, rhs, decl, ty, dims, low
+        integer :: i, d, rank, rc, bar
         logical :: ok, is_param
         type(section_t) :: backup
         yes = .false.
@@ -366,30 +366,15 @@ contains
             return
         end if
         ! The type of the value.
-        text = program_text(sec(S_EXEC)%n + 1, 'associate (sfort_probe_ => '//rhs//'); end associate', skip, &
-                            .false.)
-        call write_file(src_file, text)
-        call delete_file(probe_file)
-        call run_child('type', skip, .true., rc)
+        call probe_value(rhs, ty, rank, rc)
         if (rc /= 0) then
             call report_errors(0, 0)
             return
         end if
-        ty = ''
-        open (newunit=u, file=probe_file, status='old', action='read', iostat=ios)
-        if (ios == 0) then
-            read (u, '(a)', iostat=ios) buf
-            if (ios == 0) ty = trim(buf)
-            close (u)
-        end if
-        call delete_file(probe_file)
-        bar = index(ty, '|')
-        if (bar == 0) then
+        if (len(ty) == 0) then
             write (error_unit, '(a)') 'error: cannot infer the type for '//kw//'; use an explicit declaration'
             return
         end if
-        read (ty(bar + 1:), *) rank
-        ty = ty(1:bar - 1)
         dims = ''
         do i = 1, rank
             if (i > 1) dims = dims//','
@@ -444,6 +429,484 @@ contains
             end do
         end subroutine find_declared
     end function shorthand
+
+    !> The type-spec (without length) and rank of expression expr in the
+    !> session's program, from the compiler (a child step of mode "type",
+    !> compiled, not run, an ASSOCIATE with expr); rc, the child's exit
+    !> status; ty empty when it gives none.
+    subroutine probe_value(expr, ty, rank, rc)
+        character(*), intent(in) :: expr
+        character(:), allocatable, intent(out) :: ty
+        integer, intent(out) :: rank, rc
+        character(:), allocatable :: text
+        character(256) :: buf
+        integer :: skip, u, ios, bar
+        ty = ''
+        rank = -1
+        text = program_text(sec(S_EXEC)%n + 1, 'associate (sfort_probe_ => '//expr//'); end associate', skip, &
+                            .false.)
+        call write_file(src_file, text)
+        call delete_file(probe_file)
+        call run_child('type', skip, .true., rc)
+        if (rc /= 0) return
+        open (newunit=u, file=probe_file, status='old', action='read', iostat=ios)
+        if (ios == 0) then
+            read (u, '(a)', iostat=ios) buf
+            if (ios == 0) ty = trim(buf)
+            close (u)
+        end if
+        call delete_file(probe_file)
+        bar = index(ty, '|')
+        if (bar == 0) then
+            ty = ''
+            return
+        end if
+        read (ty(bar + 1:), *, iostat=ios) rank
+        if (ios /= 0) then
+            ty = ''
+            return
+        end if
+        ty = ty(1:bar - 1)
+    end subroutine probe_value
+
+    !> The matrix product operator of the prompt (as NumPy's), stored as
+    !> standard Fortran: a @ b is matmul(a, b), or dot_product(a, b) when
+    !> both are of rank 1 (which for COMPLEX conjugates a, unlike NumPy).
+    !> @ binds as * does, from the left: 2*a @ b is matmul(2*a, b), -a @ b
+    !> is -matmul(a, b), a @ b @ c is matmul(matmul(a, b), c), and its right
+    !> operand is a primary, or one raised to a power. A prefix @ (F2023's
+    !> multiple subscript, a(@v)) is left alone. The ranks are the
+    !> compiler's (probe_value); in a construct being entered, a name
+    !> declared in it has the rank declared there (a dummy, a local); where
+    !> no rank is found, matmul, whose arguments the compiler then checks.
+    !> Shown, at a prompt, as it is stored.
+    function matrix_ops(line) result(t)
+        character(*), intent(in) :: line
+        character(:), allocatable :: t, lhs, rhs, fn
+        integer, allocatable :: m(:)
+        integer :: i, at, l0, r1, rl, rr
+        ! (The products made, and their ranks, -1 if not known.)
+        type(line_t), allocatable :: made(:)
+        integer, allocatable :: made_rank(:)
+        allocate (made(0), made_rank(0))
+        t = line
+        do
+            call mark(t, m)
+            ! (The first binary @ whose operands have none.)
+            at = 0
+            do i = 1, len(t)
+                if (m(i) /= 0 .or. t(i:i) /= '@') cycle
+                if (.not. binary_at(i)) cycle
+                l0 = left_start(i - 1)
+                r1 = right_end(i + 1)
+                if (l0 == 0 .or. r1 == 0) cycle
+                if (has_at(l0, i - 1) .or. has_at(i + 1, r1)) cycle
+                at = i
+                exit
+            end do
+            if (at == 0) exit
+            ! (Without parentheses enclosing a whole operand, which the
+            ! argument does not need.)
+            lhs = unparen(t(l0:at - 1))
+            rhs = unparen(t(at + 1:r1))
+            fn = 'matmul'
+            rl = rank_of(lhs)
+            rr = -1
+            if (rl == 1 .or. (rl >= 0 .and. npend > 0)) rr = rank_of(rhs)
+            if (rl == 1 .and. rr == 1) fn = 'dot_product'
+            made = [made, line_t(fn//'('//lhs//', '//rhs//')')]
+            if (fn == 'dot_product') then
+                made_rank = [made_rank, 0]
+            else if (rl >= 0 .and. rr >= 0) then
+                made_rank = [made_rank, rl + rr - 2]
+            else
+                made_rank = [made_rank, -1]
+            end if
+            t = t(1:l0 - 1)//made(size(made))%s//t(r1 + 1:)
+        end do
+        if (t /= line .and. len(prompt) > 0) write (output_unit, '(a)') '! '//trim(adjustl(t))
+    contains
+        !> The rank of expression e: a product made here, a name declared in
+        !> the construct being entered, or the compiler's; -1 if not known.
+        integer function rank_of(e) result(r)
+            character(*), intent(in) :: e
+            character(:), allocatable :: x, ty
+            integer :: j, rc
+            x = unparen(e)
+            do j = 1, size(made)
+                if (made(j)%s == x) then
+                    r = made_rank(j)
+                    return
+                end if
+            end do
+            if (npend > 0 .and. is_name(x)) then
+                r = declared_rank(lower(x))
+                if (r >= 0) return
+            end if
+            call probe_value(x, ty, r, rc)
+            if (rc /= 0 .or. len(ty) == 0) r = -1
+        end function rank_of
+
+        !> Expression e without blanks around it and parentheses enclosing
+        !> it ((/ ... /) is kept).
+        function unparen(e) result(x)
+            character(*), intent(in) :: e
+            character(:), allocatable :: x
+            x = trim(adjustl(e))
+            do while (len(x) > 2)
+                if (x(1:1) /= '(' .or. x(2:2) == '/' .or. x(len(x):len(x)) /= ')') exit
+                if (closing(x) /= len(x)) exit
+                x = trim(adjustl(x(2:len(x) - 1)))
+            end do
+        end function unparen
+
+        !> The position of the parenthesis closing the one that starts x.
+        integer function closing(x) result(j)
+            character(*), intent(in) :: x
+            integer :: d
+            d = 0
+            do j = 1, len(x)
+                if (x(j:j) == '(') d = d + 1
+                if (x(j:j) == ')') d = d - 1
+                if (d == 0) return
+            end do
+            j = 0
+        end function closing
+
+        !> The rank declared for name n by a line of the construct being
+        !> entered (its shape, or a DIMENSION attribute), or -1.
+        integer function declared_rank(n) result(r)
+            character(*), intent(in) :: n
+            type(line_t), allocatable :: ents(:)
+            character(:), allocatable :: e, attrs
+            integer :: j, k, start, p
+            r = -1
+            do j = 1, npend
+                call decl_entities(pend(j)%s, ents, start)
+                do k = 1, size(ents)
+                    if (entity_name(ents(k)%s) /= n) cycle
+                    e = trim(adjustl(ents(k)%s))
+                    e = adjustl(e(len(n) + 1:))
+                    if (len_trim(e) > 0) then
+                        if (e(1:1) == '(') then
+                            r = shape_rank(e)
+                            return
+                        end if
+                    end if
+                    attrs = lower(pend(j)%s(1:max(start - 1, 0)))
+                    p = index(attrs, 'dimension')
+                    r = 0
+                    if (p > 0) then
+                        attrs = adjustl(attrs(p + 9:))
+                        if (len(attrs) > 0) then
+                            if (attrs(1:1) == '(') r = shape_rank(attrs)
+                        end if
+                    end if
+                    return
+                end do
+            end do
+        end function declared_rank
+
+        !> The rank of the array spec that starts s: its commas at depth 1,
+        !> plus 1.
+        integer function shape_rank(s) result(r)
+            character(*), intent(in) :: s
+            integer :: j, d
+            r = 1
+            d = 0
+            do j = 1, len(s)
+                if (s(j:j) == '(' .or. s(j:j) == '[') d = d + 1
+                if (s(j:j) == ')' .or. s(j:j) == ']') d = d - 1
+                if (d == 1 .and. s(j:j) == ',') r = r + 1
+                if (d == 0) return
+            end do
+        end function shape_rank
+
+        !> For each character of s: 0 code, 1 in a character literal, 2 in
+        !> a comment.
+        subroutine mark(s, k)
+            character(*), intent(in) :: s
+            integer, allocatable, intent(out) :: k(:)
+            integer :: j
+            character :: q
+            allocate (k(len(s)))
+            k = 0
+            q = ' '
+            do j = 1, len(s)
+                if (q /= ' ') then
+                    k(j) = 1
+                    if (s(j:j) == q) q = ' '
+                    cycle
+                end if
+                if (s(j:j) == '"' .or. s(j:j) == "'") then
+                    q = s(j:j)
+                    k(j) = 1
+                else if (s(j:j) == '!') then
+                    k(j:) = 2
+                    exit
+                end if
+            end do
+        end subroutine mark
+
+        !> Whether the @ at j is binary: it follows an operand, not "(" or
+        !> "," (a multiple subscript) nor the start.
+        logical function binary_at(j) result(yes)
+            integer, intent(in) :: j
+            integer :: k
+            k = back_blank(j - 1)
+            yes = .false.
+            if (k < 1) return
+            yes = index('(,[=', t(k:k)) == 0
+        end function binary_at
+
+        logical function has_at(a, b) result(yes)
+            integer, intent(in) :: a, b
+            integer :: j
+            yes = .false.
+            do j = a, b
+                if (m(j) == 0 .and. t(j:j) == '@') then
+                    if (binary_at(j)) yes = .true.
+                end if
+            end do
+        end function has_at
+
+        !> The last non-blank character at or before j (0 if none).
+        integer function back_blank(j) result(k)
+            integer, intent(in) :: j
+            k = j
+            do while (k >= 1)
+                if (t(k:k) /= ' ') exit
+                k = k - 1
+            end do
+        end function back_blank
+
+        !> The first non-blank character at or after j (len(t) + 1 if none).
+        integer function fwd_blank(j) result(k)
+            integer, intent(in) :: j
+            k = j
+            do while (k <= len(t))
+                if (t(k:k) /= ' ') exit
+                k = k + 1
+            end do
+        end function fwd_blank
+
+        !> The start of the left operand of an @ just after e: primaries
+        !> joined by *, / and ** (0 if there is none).
+        integer function left_start(e) result(s)
+            integer, intent(in) :: e
+            integer :: k, b
+            s = 0
+            k = back_blank(e)
+            do
+                if (k < 1) exit
+                b = prim_start(k)
+                if (b == 0) exit
+                s = b
+                k = back_blank(b - 1)
+                if (k < 1) exit
+                if (t(k:k) == '*') then
+                    k = k - 1
+                    if (k >= 1) then
+                        if (t(k:k) == '*') k = k - 1
+                    end if
+                else if (t(k:k) == '/' .and. k > 1) then
+                    if (t(k - 1:k - 1) == '/' .or. t(k - 1:k - 1) == '(') exit
+                    k = k - 1
+                else
+                    exit
+                end if
+                k = back_blank(k)
+            end do
+        end function left_start
+
+        !> The start of the primary (with its subscripts and components)
+        !> ending at k, or 0.
+        integer function prim_start(k) result(b)
+            integer, intent(in) :: k
+            integer :: j
+            b = 0
+            if (m(k) == 1) then
+                b = k
+                do while (b > 1)
+                    if (m(b - 1) /= 1) exit
+                    b = b - 1
+                end do
+                return
+            end if
+            j = k
+            do
+                if (t(j:j) == ')' .or. t(j:j) == ']') then
+                    j = match_back(j)
+                    if (j == 0) return
+                else
+                    j = word_back(j)
+                    if (j == 0) return
+                end if
+                b = j
+                if (j == 1) return
+                ! (A name before (...), (...) before (...), a component.)
+                if (t(b:b) == '(' .and. (is_name_char(t(j - 1:j - 1)) .or. t(j - 1:j - 1) == ')')) then
+                    j = j - 1
+                else if (t(j - 1:j - 1) == '%' .and. j > 2) then
+                    j = j - 2
+                else
+                    return
+                end if
+            end do
+        end function prim_start
+
+        !> The bracket opening the one at k, or 0.
+        integer function match_back(k) result(j)
+            integer, intent(in) :: k
+            integer :: d
+            d = 0
+            do j = k, 1, -1
+                if (m(j) /= 0) cycle
+                if (t(j:j) == ')' .or. t(j:j) == ']') d = d + 1
+                if (t(j:j) == '(' .or. t(j:j) == '[') d = d - 1
+                if (d == 0) return
+            end do
+            j = 0
+        end function match_back
+
+        !> The start of the name or literal constant ending at k, or 0.
+        integer function word_back(k) result(b)
+            integer, intent(in) :: k
+            character :: c
+            b = k
+            do while (b >= 1)
+                c = t(b:b)
+                if (is_name_char(c)) then
+                    b = b - 1
+                else if (c == '.' .and. digit_next_to(b)) then
+                    b = b - 1
+                else if ((c == '+' .or. c == '-') .and. exponent_sign(b)) then
+                    b = b - 1
+                else
+                    exit
+                end if
+            end do
+            b = b + 1
+            if (b > k) b = 0
+        end function word_back
+
+        logical function digit_next_to(j) result(yes)
+            integer, intent(in) :: j
+            yes = .false.
+            if (j > 1) yes = is_digit(t(j - 1:j - 1))
+            if (j < len(t)) yes = yes .or. is_digit(t(j + 1:j + 1))
+        end function digit_next_to
+
+        !> Whether the sign at j is that of the exponent of a REAL literal
+        !> (1.5e-3).
+        logical function exponent_sign(j) result(yes)
+            integer, intent(in) :: j
+            integer :: k
+            yes = .false.
+            if (j < 3 .or. j >= len(t)) return
+            if (.not. is_digit(t(j + 1:j + 1))) return
+            if (index('eEdDqQ', t(j - 1:j - 1)) == 0) return
+            k = j - 2
+            if (.not. (is_digit(t(k:k)) .or. t(k:k) == '.')) return
+            do while (k >= 1)
+                if (.not. (is_digit(t(k:k)) .or. t(k:k) == '.')) exit
+                k = k - 1
+            end do
+            yes = .true.
+            if (k >= 1) yes = .not. is_name_char(t(k:k))
+        end function exponent_sign
+
+        !> The end of the right operand of an @ just before s: a primary,
+        !> or one raised to a power (0 if there is none).
+        integer function right_end(s) result(e)
+            integer, intent(in) :: s
+            integer :: k
+            e = 0
+            k = fwd_blank(s)
+            do
+                if (k > len(t)) return
+                k = prim_end(k)
+                if (k == 0) return
+                e = k
+                k = fwd_blank(k + 1)
+                if (k + 1 > len(t)) return
+                if (t(k:k + 1) /= '**') return
+                k = fwd_blank(k + 2)
+            end do
+        end function right_end
+
+        !> The end of the primary (with its subscripts and components)
+        !> starting at k, or 0.
+        integer function prim_end(k) result(e)
+            integer, intent(in) :: k
+            integer :: j
+            e = 0
+            if (m(k) == 1) then
+                e = k
+                do while (e < len(t))
+                    if (m(e + 1) /= 1) exit
+                    e = e + 1
+                end do
+                return
+            end if
+            j = k
+            do
+                if (t(j:j) == '(' .or. t(j:j) == '[') then
+                    j = match_fwd(j)
+                else
+                    j = word_fwd(j)
+                end if
+                if (j == 0) return
+                e = j
+                if (j == len(t)) return
+                if (t(j + 1:j + 1) == '(') then
+                    j = j + 1
+                else if (t(j + 1:j + 1) == '%' .and. j + 2 <= len(t)) then
+                    j = j + 2
+                else
+                    return
+                end if
+            end do
+        end function prim_end
+
+        !> The bracket closing the one at k, or 0.
+        integer function match_fwd(k) result(j)
+            integer, intent(in) :: k
+            integer :: d
+            d = 0
+            do j = k, len(t)
+                if (m(j) /= 0) cycle
+                if (t(j:j) == '(' .or. t(j:j) == '[') d = d + 1
+                if (t(j:j) == ')' .or. t(j:j) == ']') d = d - 1
+                if (d == 0) return
+            end do
+            j = 0
+        end function match_fwd
+
+        !> The end of the name or literal constant starting at k, or 0.
+        integer function word_fwd(k) result(e)
+            integer, intent(in) :: k
+            character :: c
+            logical :: number
+            number = is_digit(t(k:k)) .or. t(k:k) == '.'
+            e = k
+            do while (e <= len(t))
+                c = t(e:e)
+                if (is_name_char(c)) then
+                    e = e + 1
+                else if (c == '.' .and. digit_next_to(e)) then
+                    e = e + 1
+                else if ((c == '+' .or. c == '-') .and. number .and. e > k .and. e < len(t)) then
+                    if (index('eEdDqQ', t(e - 1:e - 1)) == 0 .or. .not. is_digit(t(e + 1:e + 1))) exit
+                    e = e + 1
+                else
+                    exit
+                end if
+            end do
+            e = e - 1
+            if (e < k) e = 0
+        end function word_fwd
+    end function matrix_ops
 
     !> Text t up to a comment (! outside quotes).
     function without_comment(t) result(r)
@@ -1575,7 +2038,8 @@ contains
         write (output_unit, '(a)') 'procedures and modules. A statement runs when entered; an expression on its'
         write (output_unit, '(a)') 'own line shows its value. "let x = value" declares x with the type, kind and'
         write (output_unit, '(a)') 'rank of the value and assigns it; "const n = value" declares a named constant;'
-        write (output_unit, '(a)') '"reconst n = value" replaces one. Commands:'
+        write (output_unit, '(a)') '"reconst n = value" replaces one. a @ b is matmul(a, b), or dot_product(a, b)'
+        write (output_unit, '(a)') 'for two vectors. Commands:'
         write (output_unit, '(a)') '  . or .run       run the whole buffer from the start'
         write (output_unit, '(a)') '  .list [-n]      show the buffer (-n: the whole program, without numbers)'
         write (output_unit, '(a)') '  .del n[:m]      delete lines (also :m and n:)'

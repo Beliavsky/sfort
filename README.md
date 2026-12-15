@@ -160,6 +160,21 @@ that exists are errors (assign to a variable; `reconst` a named constant), as
 is a polymorphic value. A variable named `let` or `const` is unaffected: only
 `let name = value` (with an optional shape) is the shorthand.
 
+The matrix product operator `@`, as in NumPy, is stored the same way:
+
+| Entered | Stored as |
+| --- | --- |
+| `c = a @ b` | `c = matmul(a, b)` |
+| `x @ y` (both of rank 1) | `dot_product(x, y)` |
+| `2*a @ b @ x` | `matmul(matmul(2*a, b), x)` |
+
+`@` binds as `*` does, from the left; its right operand is a primary (or a
+power of one), so `a @ b + c` is `matmul(a, b) + c`. The ranks are the
+compiler's, or, in a procedure being entered, those declared there. For
+COMPLEX vectors `dot_product` conjugates its first argument, unlike NumPy's
+`@`. At a prompt, the line is shown as stored. In a source file `@` is an
+error; the multiple subscript `a(@v)` of Fortran 2023 is unaffected.
+
 | Command | Purpose |
 | --- | --- |
 | `.` or `.run` | Run the whole buffer from the start |

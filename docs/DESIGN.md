@@ -471,6 +471,19 @@ assignment entered as a statement (the declaration removed if it fails);
 `const` and `reconst` enter a PARAMETER declaration, which replaces an
 earlier one in its place.
 
+The matrix product operator `@` is rewritten the same way, before
+`shorthand`, on every line entered (in constructs too): `matrix_ops` marks
+character literals and comments, takes a binary `@` (one not after `(` or
+`,`, which would be a multiple subscript) whose operands have none, finds
+its left operand (primaries joined by `*`, `/` and `**`, scanning back) and
+its right one (a primary, or a power of one), and replaces them by
+`matmul(l, r)`, or `dot_product(l, r)` when both are of rank 1, until no `@`
+is left. The ranks come from the same probe as `let`'s (`probe_value`); in
+a construct being entered a name declared by its lines (a dummy, which may
+hide a session variable) has the rank declared there, and a product made
+for an earlier `@` of the line the rank it gives; with no rank, `matmul`,
+whose arguments the compiler then checks.
+
 ## Modules of gfortran module files
 
 When a program uses a module that no source file defines, the driver looks
@@ -728,7 +741,28 @@ pointer dummies and results, CLASS dummies, dispatch, SELECT TYPE and
 POINTER components holding a view need nothing new. A type whose
 components are not all scalars with plain heap columns (an array, a
 deferred-length CHARACTER or an ALLOCATABLE array component) has no views
-yet: such a `=>` is an error when it is reached.
+yet. For such a type, a scalar TARGET dummy that some `=>` targets
+(`target_handle_dummy`) is passed as a handle, like a CLASS dummy, and the
+type is marked `target_handles`: then `heap_target` holds in the heap the
+main program's and modules' variables of the type given to procedures,
+TARGET or not (compilers passing by reference let a pointer to the dummy
+outlive the call, though the standard leaves it undefined), and the
+procedures' TARGET locals of such types (and every local, for a
+`target_handles` type), a new object on each entry, finalized and freed on
+return (`heap_locals`). A pointer to such a structure that is a component,
+a SAVE local or a local of a RECURSIVE procedure is still an error when
+the `=>` is reached.
+
+A TARGET CLASS(*) scalar dummy (`dany_target`) given a variable of
+intrinsic type takes a view of the variable (`any_view`, through
+`emit_view`, of the type's wrapper), not a copy, so a CLASS(*) pointer to
+the dummy points to the variable, also after the call, and the dummy needs
+no copying back. The CLASS(*) value holds the view's handle `h` (<= 0) as
+the row `ANY_SHIFT + h`, from `VIEW_ROW` up, so that dividing by
+ANY_SHIFT still gives the type; the VM turns such a row back into `h`
+where it reaches a heap column (OP_SUBSCRIPT, `view_elem` for the element
+ops and OP_PASSOC_ELEM), and `any_clone` and `any_free` copy from the view
+and free nothing.
 
 A heap's leaf arrays move when they grow, and the program cannot see
 that, so `heap_grow` moves every other descriptor whose elements are in
