@@ -313,6 +313,10 @@ module sf_compiler
         !> (rty is TY_I8).
         integer :: rptr_dt = 0
         logical :: rcls = .false.
+        !> An ALLOCATABLE CLASS(t) scalar result: a handle, as rptr_dt and rcls
+        !> say, but the object is the result's own: unallocated on entry, and
+        !> freed after the statement that references the function.
+        logical :: ralloc_cls = .false.
         !> Declared from an interface body (in a module) for an external
         !> procedure not declared yet: replaced by the procedure when it is
         !> (fix_forward_interfaces); missing, when the program lacks it.

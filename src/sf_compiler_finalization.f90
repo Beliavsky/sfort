@@ -548,7 +548,8 @@ contains
 
     !> A function result (hidden structure name, type dt) to finalize after
     !> the statement; dt = -1 for an ALLOCATABLE CLASS(*) result (a hidden
-    !> variable holding its value), whose object is freed.
+    !> variable holding its value), whose object is freed, and -1 - t for an
+    !> ALLOCATABLE CLASS(t) one (a hidden handle), finalized and freed.
     module subroutine pend_result(name, dt)
         character(*), intent(in) :: name
         integer, value :: dt
@@ -578,6 +579,12 @@ contains
             dt = pend_fin_dt(k)
             if (dt == -1) then
                 pc = emit(OP_ANY_FREE, 0, syms(lookup(nm))%slot, 0, 0, 0, at_line, at_col)
+                cycle
+            end if
+            if (dt < -1) then
+                dt = -1 - dt
+                if (needs_final(dt, .true.)) call finalize_handle(name_node_of(lookup(nm)), dt, .true.)
+                pc = emit(OP_HFREE, 0, dtypes(dt)%root, syms(lookup(nm))%slot, 0, 0, at_line, at_col)
                 cycle
             end if
             n = new_node(N_NAME, at_line, at_col)

@@ -306,7 +306,7 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 47 of those pass with sfort: rearrayfx (1 of
+the same way each time, and 48 of those pass with sfort: rearrayfx (1 of
 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
@@ -324,7 +324,9 @@ ALLOCATABLE array component of the type's own type), flist's `linked_list_test` 
 an associated CLASS(*) pointer keeps the old target, finalization of
 CLASS(*) objects by their dynamic type), farena (1 of 1 since 2026-12-14: SIZE(KIND=), and pointers
 into the arena's ALLOCATABLE components, which CLASS dummies of a TARGET
-variable passed whole now point into), enumul (4 of 4; `openclose` and `readwrite` since 2026-12-14:
+variable passed whole now point into), fxarray's `test_Parallel_Kinds` (since 2026-12-14: the
+handle of a module's TARGET variable held in a heap comes with it through
+USE ONLY and a default PRIVATE), enumul (4 of 4; `openclose` and `readwrite` since 2026-12-14:
 initial values from components of named constants, implied-shape arrays
 with lower bounds), gFTL's two cmake probes (scalar POINTER
 function results into a CLASS dummy's component, by 2026-12-14), and one or
@@ -332,12 +334,14 @@ two programs each of Fortran-Linked-List, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 58, by cause (the number of programs, and examples):
+The other 57, by cause (the number of programs, and examples):
 
 - Not supported yet:
-  - REAL kind 16 (24: every M_anything program, through its module,
+  - REAL kind 16 (25: every M_anything program, through its module,
     which uses it unless built by flang or NVIDIA's compiler; it stopped
-    at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13).
+    at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13; and
+    PolyCon's `container_test`, COMPLEX of kind 16, which stopped at
+    gfortran's BACKTRACE extension until 2026-12-14).
   - C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
     prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
     to its argument that callers change it through, pass since
@@ -354,11 +358,7 @@ The other 58, by cause (the number of programs, and examples):
     CHARACTER pointers and polymorphic assignment to components work since
     2026-12-13; the design and plan for the rest are in
     [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-designed-not-done)).
-    Pointers to variables of types with POINTER
-    components (1: fxarray); ALLOCATABLE components and pointers of types
-    with ALLOCATABLE or POINTER components (2: PolyCon, which now, with
-    SAME_TYPE_AS since 2026-12-14, first stops at gfortran's BACKTRACE
-    extension, called under `#ifdef __GFORTRAN__`). Array components of
+    Array components of
     types with deferred-length CHARACTER or ALLOCATABLE derived-type
     components work since 2026-12-13: fortran-elements' `test_dict` now
     passes, and fortran_hash_table's `test_01` stops at a bug in the code
@@ -385,6 +385,10 @@ The other 58, by cause (the number of programs, and examples):
     container's size relies on PRODUCT wrapping around (see
     [code-bugs.md](code-bugs.md)); with `-fwrapv` it matches.
   - M_anything's `fid` programs print the compiler's version and options.
+  - PolyCon's `stack` (which needed BACKTRACE, MOLD= for a CLASS component
+    of an object in a heap and ALLOCATABLE CLASS function results, all
+    since 2026-12-14) copies a container's storage before anything is
+    stored in it (see [code-bugs.md](code-bugs.md)).
   - FTObjectLibrary has preprocessor lines in a `.f90` file (sfort
     needs `-cpp` or a `.F90` name).
 

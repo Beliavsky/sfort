@@ -2420,20 +2420,23 @@ contains
     end subroutine clone_object
 
     !> An ALLOCATABLE component (handle t) takes a copy of the object of handle
-    !> v, or none when v is 0; its old object is freed.
+    !> v, or none when v is 0; its old object is freed. v is evaluated once
+    !> (a function reference is called once).
     module recursive subroutine copy_owned(t, v, dt)
         integer, value :: t, v, dt
-        integer :: hid, pc, j
+        integer :: hid, pc, j, sid
         type(val_t) :: sv, old, z, c
         hid = hidden_handle()
         z = constant_int(0_i8, TY_I8)
         pc = emit(OP_MOVI, syms(hid)%slot, z%slot, 0, 0, 0, at_line, at_col)
         sv = gen_expr(v)
         call locate(v)
+        sid = hidden_handle()
+        pc = emit(OP_MOVI, syms(sid)%slot, sv%slot, 0, 0, 0, at_line, at_col)
         c = temp(TY_L)
         pc = emit(OP_INE, c%slot, sv%slot, z%slot, 0, 0, at_line, at_col)
         j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
-        call clone_object(hid, v, dt)
+        call clone_object(hid, name_node_of(sid), dt)
         call patch_target(j, prog%nc + 1)
         old = gen_expr(t)
         call locate(t)

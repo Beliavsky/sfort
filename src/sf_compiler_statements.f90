@@ -1965,6 +1965,17 @@ contains
                 end if
             end if
         end if
+        if (nodes(v)%kind == N_CALL) then
+            ! (An ALLOCATABLE CLASS result is not a pointer.)
+            vid = lookup(nodes(v)%name)
+            if (vid > 0) then
+                if (syms(vid)%proc > 0) then
+                    if (procs(syms(vid)%proc)%ralloc_cls) &
+                        call error_at(v, 'the target of => must be a variable, a pointer or null(); "'// &
+                                      nodes(v)%name//'" does not return a pointer')
+                end if
+            end if
+        end if
         if (is_any_node(t)) then
             call any_ptr_assign()
             return

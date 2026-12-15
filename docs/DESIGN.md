@@ -819,6 +819,11 @@ A scalar POINTER result of a derived type (`rptr_dt`) is a handle, as a
 pointer variable is: in the function, the result is a pointer whose handle
 is the result's slot, and `dt_handle` takes a reference to the function as
 that handle, so `p => f(x)`, ASSOCIATED and actual arguments work on it.
+An ALLOCATABLE CLASS(t) scalar result (`ralloc_cls`) is such a handle too,
+0 on entry; its object belongs to the result, so the statement that
+references the function copies it where it is kept and then finalizes and
+frees it (`pend_result` with type -1 - t). `copy_owned` evaluates its
+source once, so the function is called once.
 
 A CLASS(*) pointer pointed to an object of derived type that lives in a
 heap (`p => q` for a TYPE or CLASS pointer q, an ALLOCATABLE TARGET, a

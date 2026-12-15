@@ -326,7 +326,14 @@ contains
             syms(id)%ptr_dt = procs(pid)%rptr_dt
             k = add_symbol(procs(pid)%rname//'$h', TY_I8, procs(pid)%rstore, .false.)
             syms(k)%ptr_dt = procs(pid)%rptr_dt
-            pc = emit(OP_UNDEF, 0, procs(pid)%rstore, BANK_INT, 0, 0, at_line, at_col)
+            if (procs(pid)%ralloc_cls) then
+                ! (An ALLOCATABLE CLASS result: unallocated on entry.)
+                syms(id)%is_alloc = .true.
+                pc = emit(OP_MOVI, procs(pid)%rstore, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, &
+                          at_line, at_col)
+            else
+                pc = emit(OP_UNDEF, 0, procs(pid)%rstore, BANK_INT, 0, 0, at_line, at_col)
+            end if
         else if (procs(pid)%rany) then
             ! A CLASS(*) result: a value, unallocated (or null) on entry.
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
@@ -1328,6 +1335,13 @@ contains
             t = hidden_handle()
             pc = emit(OP_MOVI, syms(t)%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
             call pend_result(syms(t)%name, -1)
+            v = val_t(syms(t)%slot, TY_I8)
+        else if (procs(pid)%ralloc_cls) then
+            ! An ALLOCATABLE CLASS result: its object, which the statement
+            ! copies where it is kept, is freed after the statement.
+            t = hidden_handle()
+            pc = emit(OP_MOVI, syms(t)%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
+            call pend_result(syms(t)%name, -1 - procs(pid)%rptr_dt)
             v = val_t(syms(t)%slot, TY_I8)
         else if (procs(pid)%rrank == 0) then
             v = temp(procs(pid)%rty)

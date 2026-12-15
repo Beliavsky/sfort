@@ -380,6 +380,15 @@ contains
             end do
             call note(x)
         end do
+        ! (An entity renamed by a USE is a target under its module's name too.)
+        do k = 1, size(nodes)
+            if (nodes(k)%kind /= N_USE) cycle
+            do j = 1, nkids(k)
+                x = kid(k, j)
+                if (nodes(x)%a <= 0) cycle
+                if (index(ptr_target_names, '|'//nodes(x)%name//'|') > 0) call note(nodes(x)%a)
+            end do
+        end do
     contains
         subroutine note(n)
             integer, value :: n
@@ -1118,6 +1127,15 @@ contains
                 syms(id)%is_private = want == 2
             end do
         end do
+        ! (A hidden symbol of an entity, such as the handle name$h of a TARGET
+        ! variable held in a heap, is as accessible as the entity.)
+        do id = 1, nsyms
+            if (syms(id)%scope /= sc) cycle
+            j = index(syms(id)%name, '$')
+            if (j <= 1) cycle
+            i = find_in_scope(sc, syms(id)%name(1:j - 1))
+            if (i > 0) syms(id)%is_private = syms(i)%is_private
+        end do
     contains
         !> Whether name is in an INTRINSIC statement of the module.
         logical function intrinsic_here(name) result(yes)
@@ -1215,8 +1233,12 @@ contains
             do id = 1, nsyms
                 if (syms(id)%scope /= msc) cycle
                 if (syms(id)%is_private) cycle
-                ! Components come with their structure; hidden names stay hidden.
+                ! Components come with their structure; hidden names stay hidden,
+                ! or come with their entity (name$h).
                 if (index(syms(id)%name, '%') > 0 .or. syms(id)%name(1:1) == '$') cycle
+                if (index(syms(id)%name, '$') > 1) then
+                    if (find_in_scope(msc, syms(id)%name(1:index(syms(id)%name, '$') - 1)) > 0) cycle
+                end if
                 local = syms(id)%name
                 do k = 1, nkids(u)
                     j = kid(u, k)
@@ -1297,6 +1319,17 @@ contains
         syms(nid)%pdt_scope = s0%pdt_scope
         syms(nid)%box_ty = s0%box_ty
         syms(nid)%box_clen = s0%box_clen
+        ! An entity brings its hidden symbols (such as the handle name$h of a
+        ! TARGET variable held in a heap), under the local name.
+        if (index(s0%name, '$') == 0) then
+            n0 = nsyms
+            do lid = 1, n0
+                if (syms(lid)%scope /= s0%scope) cycle
+                if (index(syms(lid)%name, s0%name//'$') /= 1) cycle
+                if (find_in_scope(cur_scope, local//syms(lid)%name(len(s0%name) + 1:)) > 0) cycle
+                call import_symbol(lid, local//syms(lid)%name(len(s0%name) + 1:))
+            end do
+        end if
         ! A structure variable brings its components, under the local name,
         ! and the symbols of its ALLOCATABLE array components of derived type.
         if (s0%ty == TY_DT .and. .not. s0%is_type .and. s0%proc == 0) then
@@ -2364,14 +2397,21 @@ contains
                         procs(pid)%rany_ptr = iand(attrs, DECL_POINTER) /= 0
                         cycle
                     end if
-                    if (iand(attrs, DECL_POINTER) /= 0 .and. shape == 0 .and. sdt /= 0) then
+                    if ((iand(attrs, DECL_POINTER) /= 0 .or. iand(attrs, DECL_ALLOCATABLE + DECL_CLASS) == &
+                         DECL_ALLOCATABLE + DECL_CLASS) .and. shape == 0 .and. sdt /= 0) then
+                        ! (A POINTER result of derived type, or an ALLOCATABLE
+                        ! CLASS one: a handle into the type's heap.)
                         if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
                         if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
-                        if (dtypes(sdt)%heap == 0) &
-                            call error('pointer function results of '//dt_name(sdt)//' are not supported yet')
+                        if (dtypes(sdt)%heap == 0) then
+                            if (iand(attrs, DECL_POINTER) /= 0) &
+                                call error('pointer function results of '//dt_name(sdt)//' are not supported yet')
+                            call error('ALLOCATABLE CLASS function results of '//dt_name(sdt)//' are not supported yet')
+                        end if
                         procs(pid)%rty = TY_I8
                         procs(pid)%rptr_dt = sdt
                         procs(pid)%rcls = iand(attrs, DECL_CLASS) /= 0
+                        procs(pid)%ralloc_cls = iand(attrs, DECL_POINTER) == 0
                         cycle
                     end if
                     if (iand(attrs, DECL_POINTER) /= 0) then

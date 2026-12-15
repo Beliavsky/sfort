@@ -1013,6 +1013,20 @@ contains
             else
                 call seti(s, geti(a))
             end if
+        case (S_BACKTRACE)
+            ! The line of this call and of each active call, innermost first.
+            block
+                character(:), allocatable :: where
+                integer :: f, at
+                flush (output_unit)
+                call place(prog%line(pc), where, at)
+                write (error_unit, '(a)') '#0  '//where//':'//int_str(int(at, i8))
+                do f = csp, 1, -1
+                    call place(prog%line(call_stack(f)), where, at)
+                    write (error_unit, '(a)') '#'//int_str(int(csp - f + 1, i8))//'  '//where//':'// &
+                        int_str(int(at, i8))
+                end do
+            end block
         case (S_ARR_TYPE)
             ! The dynamic type of CLASS(*) array a: its bank*16 + its kind, or
             ! ANY_ARR_DT + the derived type of the objects of its handles.

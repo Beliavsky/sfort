@@ -1201,7 +1201,9 @@ contains
             if (mold /= 0 .and. (nodes(k)%kind == N_NAME .or. nodes(k)%kind == N_CALL)) then
                 id = lookup(nodes(k)%name)
                 if (id > 0) then
-                    if (syms(id)%is_class .and. syms(id)%rank > 0) &
+                    ! (A column of a heap, $heap#t%c, is a scalar component
+                    ! of the object its subscript designates.)
+                    if (syms(id)%is_class .and. syms(id)%rank > 0 .and. syms(id)%name(1:1) /= '$') &
                         call error('MOLD= for a CLASS array is not supported yet')
                     if ((syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0) .and. .not. syms(id)%is_class) then
                         ! TYPE(t): MOLD gives only the shape (its type must

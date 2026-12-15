@@ -55,6 +55,13 @@ contains
             if (rank_of(actual(1)) == 0) call error('the ARRAY argument of '//upper(name)//' must be an array')
             v = array_inquiry(name, struct_value(actual(1)), actual(2))
         case ('allocated')
+            if (nodes(actual(1))%kind == N_CALL) then
+                id = lookup(nodes(actual(1))%name)
+                if (id > 0) then
+                    if (syms(id)%proc > 0) call error_at(actual(1), 'the argument of ALLOCATED must be a variable, '// &
+                                                         'not a function reference')
+                end if
+            end if
             h = dt_handle(actual(1), hdt)
             if (is_any_node(actual(1))) h = actual(1)
             if (h /= 0) then

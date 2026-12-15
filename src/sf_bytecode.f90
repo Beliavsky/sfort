@@ -254,6 +254,9 @@ module sf_bytecode
     !> the default of a procedure pointer component naming a procedure
     !> declared later) replaced by its procedure, prog%pfwd(k).
     integer, parameter, public :: S_PROC_VALUE = 72
+    !> `S_BACKTRACE`: gfortran's extension BACKTRACE: the source line of each
+    !> active call, innermost first, on standard error.
+    integer, parameter, public :: S_BACKTRACE = 73
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*16 + kind, are smaller).

@@ -10,7 +10,7 @@ module sf_base
     !> sfort's version (--version, and COMPILER_VERSION of ISO_FORTRAN_ENV).
     character(*), parameter :: SFORT_VERSION = '0.1.0'
     public :: i4, i8, sp, dp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
-              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc
+              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place
     public :: real_kind_for, int_kind_for, logical_kind_for
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64

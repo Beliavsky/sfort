@@ -4556,6 +4556,11 @@ contains
             dummies(1:2) = [character(10) :: 'command', 'status']
             ndummy = 2; nrequired = 1
             call std_extension('the subroutine SYSTEM', at_line, at_col)
+        case ('backtrace')
+            ! (gfortran's extension BACKTRACE: the active calls, on standard
+            ! error.)
+            ndummy = 0; nrequired = 0
+            call std_extension('the subroutine BACKTRACE', at_line, at_col)
         case default
             if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
@@ -4667,6 +4672,9 @@ contains
             pc = emit(OP_CALL_INTRINSIC, 0, v%slot, 0, S_EXEC_RUN, 1, at_line, at_col)
             call get_environment_variable('OS', os_name)
             call give(actual(2), TY_I8, merge(S_EXEC_EXIT, S_EXEC_WAIT, os_name(1:7) == 'Windows'), 0)
+        case ('backtrace')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_BACKTRACE, 0, at_line, at_col)
         case ('mvbits')
             ! to = $mvbits(from, frompos, len, to, topos), an elemental function
             ! of the five arguments, assigned like any other value.
