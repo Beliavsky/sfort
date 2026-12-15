@@ -32,6 +32,7 @@ contains
         unit_scope = sc
         procs(pid)%body_scope = sc
         nfinloc = 0
+        nheap_locals = 0
         call locate(f)
         if (procs(pid)%recursive) call open_frame(pid)
         do i = 1, procs(pid)%nd
@@ -921,10 +922,15 @@ contains
     !> function result where callers take it (checking that it is defined),
     !> restore a recursive procedure's frame, and OP_RET.
     module recursive subroutine emit_return()
-        integer :: pc, msg
+        integer :: pc, msg, k
         type(val_t) :: zero
         character(:), allocatable :: what
         if (nfinloc > 0) call finalize_locals(0)
+        ! (The objects of locals held in a heap, after their finalization.)
+        do k = 1, nheap_locals
+            pc = emit(OP_HFREE, 0, dtypes(heap_locals_dt(k))%root, syms(lookup(heap_locals(k)%s//'$h'))%slot, 0, 0, &
+                      at_line, at_col)
+        end do
         if (procs(cur_proc)%is_sub .or. procs(cur_proc)%rty == TY_DT) then
             if (procs(cur_proc)%recursive) call frame_epilogue(cur_proc)
             pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)

@@ -350,6 +350,10 @@ module sf_compiler
         !> CLASS(*) POINTER scalar dummies: their value, like other CLASS(*)
         !> scalars (an ALLOCATABLE one is dalloc with rank 0).
         logical, allocatable :: dany_ptr(:)
+        !> CLASS(*) TARGET scalar dummies (not POINTER or ALLOCATABLE): given a
+        !> variable of intrinsic type, a view of it, so that pointers to the
+        !> dummy point to the actual.
+        logical, allocatable :: dany_target(:)
         !> Scalar TARGET dummies of intrinsic type: scalar pointers associated
         !> with the actual argument's own storage on entry, so that pointers
         !> to the dummy point to the actual (F2018 15.5.2.4).
@@ -480,6 +484,10 @@ module sf_compiler
         !> root of the hierarchy, and ABSTRACT.
         integer :: parent = 0, root = 0
         logical :: abstract = .false.
+        !> Some scalar TARGET dummy of the type is passed as a handle (a type
+        !> with array components that a pointer targets): variables of the
+        !> main program and modules given to procedures are held in its heap.
+        logical :: target_handles = .false.
         !> The root's heap: every leaf array of the hierarchy (which all grow
         !> together) and the dynamic type of each object.
         integer, allocatable :: cols(:)
@@ -745,6 +753,11 @@ module sf_compiler
     integer :: nfinals_total = 0, nfinloc = 0, npend_fin = 0, fin_blocks = 0, fin_depth = 0
     type(name_t), allocatable :: finloc(:), pend_fin(:)
     integer, allocatable :: pend_fin_dt(:)
+    !> Locals of the procedure being compiled held in a heap (heap_target),
+    !> and their types: their objects are freed on return.
+    type(name_t), allocatable :: heap_locals(:)
+    integer, allocatable :: heap_locals_dt(:)
+    integer :: nheap_locals = 0
     !> Explicit-shape dummy arrays of derived type, which are passed as
     !> assumed-shape ones: the procedure, the declared shape (node) and the
     !> dummy's name, whose extents are checked on entry.
@@ -1144,6 +1157,19 @@ module sf_compiler
             logical, intent(in) :: back
             logical, intent(in), optional :: out
         end function any_copy
+
+        module logical function any_view_ok(k) result(ok)
+            integer, value :: k
+        end function any_view_ok
+
+        module integer function any_view(k) result(h)
+            integer, value :: k
+        end function any_view
+
+        module subroutine emit_view(vdt, tgt, hsym)
+            integer, value :: vdt, hsym
+            integer, intent(in) :: tgt(:)
+        end subroutine emit_view
 
         module recursive subroutine finish_copies(mark)
             integer, value :: mark

@@ -305,7 +305,7 @@ To do:
 - Then: a lowering pass to a low-level IR, a runtime with BIND(C) entry
   points, and a C emitter (see docs/backend-options.md).
 
-## Pointers to derived-type components (designed, not done)
+## Pointers to derived-type components (done for fhash)
 
 Wanted: `p => x%c`, `p => x` and `p => a(i)` for a scalar `type(t),
 pointer :: p` whose target is not an object allocated through a pointer: a
@@ -374,7 +374,13 @@ The plan, in order:
      and is a run-time error when it is -1.
    - Not in a first version: types with ALLOCATABLE or POINTER array
      components, CLASS pointers (which stay handles, for the dynamic
-     type), types defined in the REPL.
+     type), types defined in the REPL. Since 2026-12-15 pointers to
+     structures of types with array components are handles instead: a
+     TARGET dummy of such a type that some `=>` targets is passed as its
+     object's handle, and the variables given to it (TARGET or not) and
+     TARGET locals of such types are held in the heap. Still an error when
+     reached: a pointer to such a structure that is a component, a SAVE
+     local or a local of a RECURSIVE procedure.
    - Risks: one operation per leaf for each `=>` to a view type; values
      copied into heap rows for CLASS dummies.
 4. **CLASS(*) pointers to variables that are not CLASS(*), and to CLASS(*)
@@ -382,11 +388,14 @@ The plan, in order:
    `fhash_data_container.f90`). Done (2026-12-14) for objects of derived
    type in a heap, TARGET scalars of a module or the main program among
    them (held in a heap when some `=>` targets their name, which also lets
-   TYPE and CLASS pointers point to them). Still an error: targets of
-   intrinsic type and CLASS(*) dummies (which hold a copy of their
-   actual), the latter an error when the statement is reached (since
-   2026-12-15), so that a program whose library has one runs. TARGET
-   locals of procedures are targets since 2026-12-15, as views.
+   TYPE and CLASS pointers point to them). TARGET locals of procedures
+   are targets since 2026-12-15, as views. Done (2026-12-15) for TARGET
+   CLASS(*) dummies: given a variable of intrinsic type, the dummy is a
+   view of it (any_view), so pointers to the dummy point to the variable.
+   Still not: `p => x` for a CLASS(*) pointer p and a variable x of
+   intrinsic type outside a call, and a pointer to a TARGET CLASS(*) dummy
+   given an expression (a copy, undefined after the call, as the standard
+   says).
 5. **fhash:** run it, and record the result in
    [tested-codes.md](tested-codes.md).
 
@@ -408,6 +417,11 @@ table: a view of a type with an ALLOCATABLE array component (step 3's
 exclusion). The test program passes its `fhash_fnv` and `fhash_key`
 suites and stops in `container-scalar-ptr`: a CLASS(*) pointer to a
 TARGET CLASS(*) dummy whose actual is an INTEGER variable (step 4).
+
+fhash after steps 3 and 4 for these cases (2026-12-15): every program
+matches gfortran with `-fwrapv`, the test program's suites included,
+except `5-benchmark`, which takes longer than the comparison allows under
+gfortran too.
 
 ## Later
 

@@ -1358,16 +1358,6 @@ contains
             if (oid > 0) yes = yes .or. syms(oid)%is_class
         end function pointer_is_class
 
-        !> The heap column of leaf m of type t.
-        integer function heap_col(t, m) result(col)
-            integer, value :: t, m
-            integer :: hid, lid
-            col = 0
-            hid = dtypes(t)%heap
-            lid = find_in_scope(syms(hid)%scope, syms(hid)%name//'%'//dtypes(t)%leaves(m)%path)
-            if (lid > 0) col = syms(lid)%arr
-        end function heap_col
-
         !> p => v, v a structure of type vdt that is not an object of its
         !> heap: a view of v (OP_VIEW), one array pointer to each component,
         !> whose negative handle p takes; the VM sends p's accesses to the
@@ -1375,47 +1365,17 @@ contains
         subroutine gen_view()
             type(sref_t) :: sr
             logical :: found
-            integer :: m, n, first, arr, lid, tl, one, pc2
-            integer, allocatable :: cols(:)
-            character(:), allocatable :: base
-            integer, save :: nviews = 0
+            integer :: m, one
+            integer, allocatable :: tgt(:)
             call resolve(v, sr, found)
             call check_view_target(v)
-            if (prog%view_scratch == 0) then
-                prog%view_scratch = new_array('$view', 1)
-                call set_array_type(prog%view_scratch, TY_I8)
-                prog%arrays(prog%view_scratch)%is_pointer = .true.
-            end if
-            n = dtypes(vdt)%nleaf
-            nviews = nviews + 1
-            base = '$view#'//int_str(int(nviews, i8))
-            allocate (cols(n))
-            first = 0
-            do m = 1, n
-                arr = new_array(base//'%'//dtypes(vdt)%leaves(m)%path, 1)
-                call set_array_type(arr, dtypes(vdt)%leaves(m)%ty)
-                if (dtypes(vdt)%leaves(m)%ty == TY_STR) prog%arrays(arr)%clen = dtypes(vdt)%leaves(m)%clen
-                prog%arrays(arr)%is_pointer = .true.
-                if (m == 1) first = arr
-                if (arr /= first + m - 1) call error('internal error: the pointers of a view are not consecutive')
-                lid = add_symbol(base//'%'//dtypes(vdt)%leaves(m)%path, dtypes(vdt)%leaves(m)%ty, 0, .false.)
-                syms(lid)%rank = 1
-                syms(lid)%arr = arr
-                syms(lid)%is_pointer = .true.
-                syms(lid)%ptr_scalar = .true.
-                cols(m) = heap_col(vdt, m)
+            allocate (tgt(dtypes(vdt)%nleaf))
+            do m = 1, dtypes(vdt)%nleaf
+                tgt(m) = leaf_node(sr, m)
             end do
-            do m = 1, n
-                tl = new_node(N_NAME, nodes(v)%line, nodes(v)%col)
-                nodes(tl)%name = base//'%'//dtypes(vdt)%leaves(m)%path
-                leaf_ptr_assign = .true.
-                call gen_ptr_assign(tl, leaf_node(sr, m))
-                leaf_ptr_assign = .false.
-            end do
-            call set_view_cols(vdt, cols)
             one = hidden_handle()
             call locate(v)
-            pc2 = emit(OP_VIEW, syms(one)%slot, vdt, first, n, 0, at_line, at_col)
+            call emit_view(vdt, tgt, one)
             call emit_assignment(h, name_node_of(one))
         end subroutine gen_view
 
@@ -1439,20 +1399,6 @@ contains
                        is_dummy_symbol(bid))) &
                 call error('"'//syms(bid)%name//'" needs the TARGET attribute to be the target of a pointer')
         end subroutine check_view_target
-
-        !> prog%view_cols(t): the heap columns of t's components, once.
-        subroutine set_view_cols(t, cols)
-            integer, value :: t
-            integer, intent(in) :: cols(:)
-            type(int_list_t), allocatable :: tmp(:)
-            if (.not. allocated(prog%view_cols)) allocate (prog%view_cols(max(ndtypes, 16)))
-            if (size(prog%view_cols) < t) then
-                allocate (tmp(max(2*size(prog%view_cols), t)))
-                tmp(1:size(prog%view_cols)) = prog%view_cols
-                call move_alloc(tmp, prog%view_cols)
-            end if
-            if (.not. allocated(prog%view_cols(t)%v)) prog%view_cols(t)%v = cols
-        end subroutine set_view_cols
 
         function pointer_name(k) result(nm)
             integer, value :: k
@@ -1504,6 +1450,76 @@ contains
             done = .true.
         end function alias_assign
     end subroutine gen_dt_ptr_assign
+
+    !> Symbol hsym = the handle of a new view of type vdt (OP_VIEW): one array
+    !> pointer to each component, pointed to tgt(m), the variable that is
+    !> component m. The VM sends accesses to the heap's columns through the
+    !> handle to the view's pointers.
+    module subroutine emit_view(vdt, tgt, hsym)
+        integer, value :: vdt, hsym
+        integer, intent(in) :: tgt(:)
+        integer :: m, n, first, arr, lid, tl, pc
+        integer, allocatable :: cols(:)
+        character(:), allocatable :: base
+        integer, save :: nviews = 0
+        if (prog%view_scratch == 0) then
+            prog%view_scratch = new_array('$view', 1)
+            call set_array_type(prog%view_scratch, TY_I8)
+            prog%arrays(prog%view_scratch)%is_pointer = .true.
+        end if
+        n = dtypes(vdt)%nleaf
+        nviews = nviews + 1
+        base = '$view#'//int_str(int(nviews, i8))
+        allocate (cols(n))
+        first = 0
+        do m = 1, n
+            arr = new_array(base//'%'//dtypes(vdt)%leaves(m)%path, 1)
+            call set_array_type(arr, dtypes(vdt)%leaves(m)%ty)
+            if (dtypes(vdt)%leaves(m)%ty == TY_STR) prog%arrays(arr)%clen = dtypes(vdt)%leaves(m)%clen
+            prog%arrays(arr)%is_pointer = .true.
+            if (m == 1) first = arr
+            if (arr /= first + m - 1) call error('internal error: the pointers of a view are not consecutive')
+            lid = add_symbol(base//'%'//dtypes(vdt)%leaves(m)%path, dtypes(vdt)%leaves(m)%ty, 0, .false.)
+            syms(lid)%rank = 1
+            syms(lid)%arr = arr
+            syms(lid)%is_pointer = .true.
+            syms(lid)%ptr_scalar = .true.
+            cols(m) = heap_col(vdt, m)
+        end do
+        do m = 1, n
+            tl = new_node(N_NAME, nodes(tgt(m))%line, nodes(tgt(m))%col)
+            nodes(tl)%name = base//'%'//dtypes(vdt)%leaves(m)%path
+            leaf_ptr_assign = .true.
+            call gen_ptr_assign(tl, tgt(m))
+            leaf_ptr_assign = .false.
+        end do
+        call set_view_cols(vdt, cols)
+        pc = emit(OP_VIEW, syms(hsym)%slot, vdt, first, n, 0, at_line, at_col)
+    end subroutine emit_view
+
+    !> The heap column of leaf m of type t.
+    integer function heap_col(t, m) result(col)
+        integer, value :: t, m
+        integer :: hid, lid
+        col = 0
+        hid = dtypes(t)%heap
+        lid = find_in_scope(syms(hid)%scope, syms(hid)%name//'%'//dtypes(t)%leaves(m)%path)
+        if (lid > 0) col = syms(lid)%arr
+    end function heap_col
+
+    !> prog%view_cols(t): the heap columns of t's components, once.
+    subroutine set_view_cols(t, cols)
+        integer, value :: t
+        integer, intent(in) :: cols(:)
+        type(int_list_t), allocatable :: tmp(:)
+        if (.not. allocated(prog%view_cols)) allocate (prog%view_cols(max(ndtypes, 16)))
+        if (size(prog%view_cols) < t) then
+            allocate (tmp(max(2*size(prog%view_cols), t)))
+            tmp(1:size(prog%view_cols)) = prog%view_cols
+            call move_alloc(tmp, prog%view_cols)
+        end if
+        if (.not. allocated(prog%view_cols(t)%v)) prog%view_cols(t)%v = cols
+    end subroutine set_view_cols
 
     !> ALLOCATE(p) for a pointer to type dt: a new object at the end of the
     !> heap, with the type's default values.
@@ -2422,22 +2438,36 @@ contains
         end function int_node
 
         !> A TARGET scalar of the module or the main program that is the
-        !> target of some => in the program: held as an object of t's heap,
-        !> as an ALLOCATABLE scalar is (a handle, name$h), always allocated,
-        !> so that pointers, CLASS(*) ones too, can designate it. A module's
-        !> is allocated at the start of the main program.
+        !> target of some => in the program, or given to a procedure: held as
+        !> an object of t's heap, as an ALLOCATABLE scalar is (a handle,
+        !> name$h), always allocated, so that pointers, CLASS(*) ones too, can
+        !> designate it. A module's is allocated at the start of the main
+        !> program. So is such a scalar without TARGET when TARGET dummies of
+        !> t are handles (target_handles), and a procedure's local when t has
+        !> array or deferred-length components or such dummies (its object
+        !> new on each entry, finalized and freed on return).
         logical function heap_target() result(yes)
             integer :: id
             type(name_t), allocatable :: tmp(:)
             yes = .false.
             if (.not. allocated(ptr_target_names)) return
-            if (iand(attrs, DECL_TARGET) == 0 .or. shape /= 0 .or. nodes(e)%a /= 0) return
-            if (cur_proc /= 0 .or. cur_scope /= unit_scope) return
-            if (dtypes(dt)%heap == 0 .or. dtypes(dt)%abstract) return
-            if (pdt_runtime_list(s) /= 0) return
-            if (nfinals_total > 0) then
-                if (needs_final(dt, .false.)) return
+            if (shape /= 0 .or. nodes(e)%a /= 0) return
+            if (cur_scope /= unit_scope) return
+            ! (A local of a procedure, not SAVE nor of a RECURSIVE one: TARGET
+            ! of a type with array or deferred-length components, which a
+            ! view cannot hold, or of a type some TARGET dummies of which are
+            ! handles; a new object on each entry, freed on return.)
+            if (cur_proc /= 0) then
+                if (iand(attrs, DECL_SAVE) /= 0 .or. procs(cur_proc)%recursive) return
+                if (.not. (dtypes(dt)%target_handles .or. (iand(attrs, DECL_TARGET) /= 0 .and. array_leaves()))) return
             end if
+            if (dtypes(dt)%heap == 0 .or. dtypes(dt)%abstract) return
+            ! (Or not TARGET, of a type some TARGET dummies of which are
+            ! handles: given to one, a pointer to the dummy points to it, as
+            ! compilers that pass by reference make it, though the standard
+            ! leaves such a pointer undefined after the call.)
+            if (iand(attrs, DECL_TARGET) == 0 .and. .not. dtypes(dt)%target_handles) return
+            if (pdt_runtime_list(s) /= 0) return
             if (index(ptr_target_names, '|'//name//'|') == 0) return
             yes = .true.
             call declare_dtptr(e, name, dt)
@@ -2460,9 +2490,31 @@ contains
             else
                 call heap_new(name_node_of(lookup(name//'$h')), dt)
             end if
+            if (cur_proc /= 0) then
+                call register_local(name, dt, .false., attrs)
+                if (.not. allocated(heap_locals)) allocate (heap_locals(8), heap_locals_dt(8))
+                if (nheap_locals == size(heap_locals)) then
+                    allocate (tmp(2*nheap_locals))
+                    tmp(1:nheap_locals) = heap_locals(1:nheap_locals)
+                    call move_alloc(tmp, heap_locals)
+                    heap_locals_dt = [heap_locals_dt, heap_locals_dt]
+                end if
+                nheap_locals = nheap_locals + 1
+                heap_locals(nheap_locals)%s = name
+                heap_locals_dt(nheap_locals) = dt
+            end if
             call set_access(name, attrs)
             call set_protected(name, attrs)
         end function heap_target
+
+        !> Whether type dt has array or deferred-length components.
+        logical function array_leaves() result(yes)
+            integer :: m
+            yes = .false.
+            do m = 1, dtypes(dt)%nleaf
+                if (dtypes(dt)%leaves(m)%rank /= 0 .or. dtypes(dt)%leaves(m)%deferred) yes = .true.
+            end do
+        end function array_leaves
 
         !> The initial value of structure prefix (an array of them, or a
         !> scalar of an extended type or with array components): the

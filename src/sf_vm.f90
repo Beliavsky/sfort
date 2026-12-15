@@ -2202,7 +2202,7 @@ contains
         case (OP_ALOAD)
             ! d = destination slot, a = array, b = index slot
             i = ib(b) + 1
-            if (i <= 0) then
+            if (i <= 0 .or. i >= VIEW_ROW) then
                 ! (A component of the target of a view.)
                 call view_load(d, a, i)
             else
@@ -2222,7 +2222,7 @@ contains
         case (OP_ASTORE)
             ! a = array, b = index slot, c = value slot
             i = ib(b) + 1
-            if (i <= 0) then
+            if (i <= 0 .or. i >= VIEW_ROW) then
                 call view_store(a, i, c)
             else
                 select case (arrs(a)%bank)
@@ -2238,7 +2238,7 @@ contains
             ! d = slot, a = array, b = index slot: copy the element and whether
             ! it is defined
             i = ib(b) + 1
-            if (i <= 0) then
+            if (i <= 0 .or. i >= VIEW_ROW) then
                 call view_load(d, a, i)
             else
                 call load_with_def(d, a, i)
@@ -2246,7 +2246,7 @@ contains
         case (OP_ASTOREX)
             ! a = array, b = index slot, c = slot: store the value and whether it is defined
             i = ib(b) + 1
-            if (i <= 0) then
+            if (i <= 0 .or. i >= VIEW_ROW) then
                 call view_store(a, i, c)
             else
                 call store_with_def(a, i, c)
@@ -2255,6 +2255,11 @@ contains
             ! d = index slot, a = array, b = subscript slot, c = dimension
             x = geti(b)
             if (c == 1) then
+                ! (The row of a view in a CLASS(*) value, ANY_SHIFT + h: the
+                ! view's handle h.)
+                if (x >= VIEW_ROW) then
+                    if (heap_col(a)) x = x - ANY_SHIFT
+                end if
                 if (.not. arrs(a)%alloc .and. .not. (x < 0 .and. heap_col(a))) call not_allocated(a)
             end if
             y = x - arrs(a)%lo(c)
@@ -3041,7 +3046,7 @@ contains
                 ea = a
                 off = geti(b) + 1
                 ! (A component of the target of a view.)
-                if (off <= 0) call view_elem(ea, off)
+                if (off <= 0 .or. off >= VIEW_ROW) call view_elem(ea, off)
                 if (.not. arrs(ea)%alloc) call not_allocated(ea)
                 call untrack(ea)
                 call reset_entry(d)
@@ -3276,24 +3281,29 @@ contains
     subroutine any_free(v)
         integer(i8), intent(in) :: v
         if (v <= 0) return
+        ! (A view's object is a variable's, not the heap's.)
+        if (mod(v, ANY_SHIFT) >= VIEW_ROW) return
         call push_free(prog%type_root(v/ANY_SHIFT), mod(v, ANY_SHIFT))
     end subroutine any_free
 
     !> A new CLASS(*) value, of a copy of the object of value v (0 stays 0).
     integer(i8) function any_clone(v) result(nv)
         integer(i8), intent(in) :: v
-        integer(i8) :: t, nh
+        integer(i8) :: t, nh, src
         integer :: root, c, cnt
         nv = 0
         if (v <= 0) return
         t = v/ANY_SHIFT
+        ! (A view's row, ANY_SHIFT + h: its handle h.)
+        src = mod(v, ANY_SHIFT)
+        if (src >= VIEW_ROW) src = src - ANY_SHIFT
         root = prog%type_root(t)
         cnt = prog%root_count(root)
         call take_object(root, cnt, nh)
         do c = 1, size(prog%hier(root)%v)
             call heap_grow(prog%hier(root)%v(c), ib(cnt))
         end do
-        call row_copy(root, nh, mod(v, ANY_SHIFT))
+        call row_copy(root, nh, src)
         nv = t*ANY_SHIFT + nh
     end function any_clone
 
@@ -4120,6 +4130,8 @@ contains
         integer, intent(inout) :: a
         integer(i8), intent(inout) :: i
         integer :: v, k, t, s
+        ! (A view's row in a CLASS(*) value, ANY_SHIFT + its handle.)
+        if (i >= VIEW_ROW) i = i - ANY_SHIFT
         v = int(-i)
         if (.not. heap_col(a)) call fail('internal error: index '//int_str(i - 1)//' of array "'//aname(a)//'"')
         if (v < 1 .or. v > nviews) call fail('internal error: no view '//int_str(int(v, i8)))

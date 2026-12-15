@@ -350,24 +350,6 @@ The other 57, by cause (the number of programs, and examples):
     (fortran-elements' `test_list`, whose CLASS(*) components of elements
     of an ALLOCATABLE array component work since 2026-12-14), arrays of
     CLASS(*) (2: any).
-  - Pointers to components of derived type (`data => node%value`), and
-    CLASS(*) pointers to CLASS(*) dummies and to variables that are not
-    CLASS(*) (5: fhash, whose array components, pointers and CLASS objects
-    of types with ALLOCATABLE components, CLASS(*) pointers to CLASS(*)
-    objects, CLASS(*) ALLOCATABLE and POINTER scalar dummies, deferred-length
-    CHARACTER pointers and polymorphic assignment to components work since
-    2026-12-13, and pointers to components of structures since 2026-12-15;
-    and its table type has a heap since 2026-12-15: with `-fwrapv`, 4 of
-    its 6 demos match gfortran; the iterator demo and the test program stop
-    at pointers to the table, as views, and CLASS(*) pointers to INTEGER
-    targets: see
-    [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-designed-not-done)).
-    Array components of
-    types with deferred-length CHARACTER or ALLOCATABLE derived-type
-    components work since 2026-12-13: fortran-elements' `test_dict` now
-    passes, and fortran_hash_table's `test_01` stops at a bug in the code
-    (an INTEGER overflow in its hash, see [code-bugs.md](code-bugs.md);
-    with `-fwrapv` it matches), its other 2 programs pass.
   - Defined input/output (1: flinkedlist; its
     other program, whose POINTER component names a type defined later,
     which works since 2026-12-14, stops at array results of a type with
@@ -384,7 +366,17 @@ The other 57, by cause (the number of programs, and examples):
     overflow, which sfort reports; `-fwrapv` gives gfortran's wrapping.
     So does MAC's `Integer_Overflow_Happens`, whose check of a
     container's size relies on PRODUCT wrapping around (see
-    [code-bugs.md](code-bugs.md)); with `-fwrapv` it matches.
+    [code-bugs.md](code-bugs.md)); with `-fwrapv` it matches. So do
+    fortran_hash_table's `test_01` and fhash's 6 programs (FNV hashes):
+    with `-fwrapv`, `test_01` and every fhash program match, except fhash's
+    benchmark, which takes longer than the comparison allows under gfortran
+    too. fhash needed, by 2026-12-15, pointers to components of structures
+    (`data => node%value`), heaps for its table type (an ALLOCATABLE array
+    component of nodes with CLASS and POINTER components), pointers to its
+    table through a TARGET dummy (its iterator) and CLASS(*) pointers to
+    INTEGER and CHARACTER variables through TARGET CLASS(*) dummies (its
+    pointer mode): see
+    [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-done-for-fhash).
   - M_anything's `fid` programs print the compiler's version and options.
   - PolyCon's `stack` (which needed BACKTRACE, MOLD= for a CLASS component
     of an object in a heap and ALLOCATABLE CLASS function results, all

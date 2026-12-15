@@ -3012,6 +3012,13 @@ contains
             call any_store(t, v)
             return
         end if
+        if (lf%is_any .and. .not. lf%owned .and. lf%rank == 0 .and. .not. raw_any) then
+            ! A CLASS(*) POINTER component: its association, the value itself.
+            raw_any = .true.
+            call emit_assignment(t, v)
+            raw_any = .false.
+            return
+        end if
         if (lf%owned_arr .and. .not. ragged_name(t)) then
             call assign_handles(t, v, lf%ptr_dt)
             return

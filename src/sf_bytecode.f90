@@ -25,6 +25,9 @@ module sf_bytecode
     integer, parameter :: MAX_RANK = 15
     !> A CLASS(*) value is its dynamic type times ANY_SHIFT plus the object.
     integer(i8), parameter, public :: ANY_SHIFT = 4294967296_i8
+    !> Rows of CLASS(*) values from VIEW_ROW up are views: ANY_SHIFT + the
+    !> view's handle (<= 0).
+    integer(i8), parameter, public :: VIEW_ROW = ANY_SHIFT/2
 
     !> Opcodes. Fields: d = destination slot, a/b/c = operand slots or targets,
     !> k = kind of the operation's type (4 or 8) where it matters.

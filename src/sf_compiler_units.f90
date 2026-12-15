@@ -2000,9 +2000,10 @@ contains
         procs(pid)%dtarget_arr = .false.
         procs(pid)%dptr_dt = 0
         procs(pid)%dcls = .false.
-        allocate (procs(pid)%dany(nd), procs(pid)%dany_ptr(nd), procs(pid)%dtarget(nd))
+        allocate (procs(pid)%dany(nd), procs(pid)%dany_ptr(nd), procs(pid)%dtarget(nd), procs(pid)%dany_target(nd))
         procs(pid)%dany = .false.
         procs(pid)%dany_ptr = .false.
+        procs(pid)%dany_target = .false.
         procs(pid)%dtarget = .false.
         procs(pid)%dalloc = .false.
         procs(pid)%ddefer = .false.
@@ -2284,6 +2285,8 @@ contains
                     ddt(j) = sdt
                     procs(pid)%oclass(j) = iand(attrs, DECL_CLASS) /= 0
                     procs(pid)%dany(j) = any_decl
+                    procs(pid)%dany_target(j) = any_decl .and. shape == 0 .and. iand(attrs, DECL_TARGET) /= 0 .and. &
+                                                iand(attrs, DECL_POINTER + DECL_ALLOCATABLE) == 0
                     if (any_decl .and. shape /= 0 .and. iand(attrs, DECL_POINTER) /= 0) &
                         call error('POINTER arrays of CLASS(*) are not supported yet')
                     ! A CLASS dummy of a type that cannot be in a heap is passed
@@ -2293,6 +2296,16 @@ contains
                     ! array leaves, as such a variable is, not handles.)
                     if (sdt /= 0 .and. shape /= 0 .and. iand(attrs, DECL_CLASS) == 0) use_handle = .false.
                     if (sdt /= 0 .and. iand(attrs, DECL_CLASS) /= 0) use_handle = dtypes(sdt)%heap /= 0
+                    if (target_handle_dummy()) then
+                        ! A scalar TARGET structure that a pointer may target,
+                        ! of a type whose array or deferred-length components
+                        ! a view cannot hold: the object, by its handle, as a
+                        ! CLASS dummy is (the actual's own when it is held in a
+                        ! heap).
+                        use_handle = .true.
+                        attrs = ior(attrs, DECL_CLASS)
+                        dtypes(sdt)%target_handles = .true.
+                    end if
                     if (sdt /= 0 .and. shape == 0 .and. iand(attrs, DECL_ALLOCATABLE) /= 0) then
                         ! An ALLOCATABLE scalar of derived type, which lives in
                         ! the type's heap as such a variable does: its handle.
@@ -2573,6 +2586,24 @@ contains
         syms(id)%proc = pid
         syms(id)%rank = procs(pid)%rrank
     contains
+        !> Whether the dummy being declared is a scalar TARGET structure
+        !> (TYPE, not POINTER, ALLOCATABLE or VALUE) that some => in the
+        !> program targets, of a type with a heap and with array or
+        !> deferred-length components: passed as a handle.
+        logical function target_handle_dummy() result(yes)
+            integer :: m
+            yes = .false.
+            if (sdt == 0 .or. shape /= 0 .or. procs(pid)%elemental) return
+            if (iand(attrs, DECL_TARGET) == 0) return
+            if (iand(attrs, DECL_CLASS + DECL_POINTER + DECL_ALLOCATABLE + DECL_VALUE) /= 0) return
+            if (dtypes(sdt)%heap == 0 .or. dtypes(sdt)%abstract) return
+            if (.not. allocated(ptr_target_names)) return
+            if (index(ptr_target_names, '|'//nm//'|') == 0) return
+            do m = 1, dtypes(sdt)%nleaf
+                if (dtypes(sdt)%leaves(m)%rank /= 0 .or. dtypes(sdt)%leaves(m)%deferred) yes = .true.
+            end do
+        end function target_handle_dummy
+
         !> Whether expression n names a variable not known here (in the
         !> scratch scope of PARAMETERs and USEs).
         recursive logical function unknown_names(n) result(yes)
@@ -3178,7 +3209,7 @@ contains
         integer :: no, ne, j, m, k, dt, r
         type(name_t), allocatable :: nname(:)
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
-        logical, allocatable :: nanyp(:), ntgt(:), nart(:)
+        logical, allocatable :: nanyp(:), ntgt(:), nart(:), nanyt(:)
         logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:), &
                                 nar(:)
         integer, allocatable :: nshape(:), nptrdt(:)
@@ -3206,10 +3237,11 @@ contains
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
                   nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
                   nascal(ne), nar(ne))
-        allocate (nanyp(ne), ntgt(ne), nart(ne))
+        allocate (nanyp(ne), ntgt(ne), nart(ne), nanyt(ne))
         nart = .false.
         nany = .false.
         nanyp = .false.
+        nanyt = .false.
         ntgt = .false.
         nascal = .false.
         nar = .false.
@@ -3241,6 +3273,7 @@ contains
                 ncls(k) = procs(pid)%dcls(j)
                 nany(k) = procs(pid)%dany(j)
                 nanyp(k) = procs(pid)%dany_ptr(j)
+                nanyt(k) = procs(pid)%dany_target(j)
                 ntgt(k) = procs(pid)%dtarget(j)
                 nlo(:, k) = dlo(:, j)
             else
@@ -3315,6 +3348,7 @@ contains
         call move_alloc(ncls, procs(pid)%dcls)
         call move_alloc(nany, procs(pid)%dany)
         call move_alloc(nanyp, procs(pid)%dany_ptr)
+        call move_alloc(nanyt, procs(pid)%dany_target)
         call move_alloc(ntgt, procs(pid)%dtarget)
         call move_alloc(nlo, dlo)
         procs(pid)%nd = ne
@@ -3558,6 +3592,14 @@ contains
                         cycle
                     end if
                     if (is_any_node(oact(j))) cycle
+                    if (procs(pid)%dany_target(e)) then
+                        if (any_view_ok(oact(j))) then
+                            ! A variable of intrinsic type given to a TARGET
+                            ! CLASS(*) dummy: a view of it, not a copy.
+                            actual(e) = any_view(oact(j))
+                            cycle
+                        end if
+                    end if
                     pres = optional_passed_on(oact(j), pid, e)
                     jf = 0
                     if (pres /= 0) jf = emit(OP_JMPF, 0, pres, 0, 0, 0, at_line, at_col)

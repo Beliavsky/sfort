@@ -208,7 +208,8 @@ contains
                 call error_at(at, 'the type of this value cannot be given to a new name')
             end if
         end select
-        probe_decl = t//'|'//int_str(int(syms(id)%rank, i8))
+        ! (An alias of an element, a(1, 2), is a pointer of rank 1 to it.)
+        probe_decl = t//'|'//int_str(int(merge(0, syms(id)%rank, syms(id)%ptr_scalar), i8))
     end subroutine probe_type
 
     !> An associate name for whole variable id (and, for a structure, its leaves).
@@ -2237,6 +2238,42 @@ contains
             nodes(nm)%name = syms(sid)%name
         end function element_name
     end function any_value
+
+    !> Whether actual argument k of a TARGET CLASS(*) dummy can be given as a
+    !> view (any_view): a scalar variable of intrinsic type, not a constant.
+    module logical function any_view_ok(k) result(ok)
+        integer, value :: k
+        integer :: id
+        ok = .false.
+        if (nodes(k)%kind /= N_NAME) return
+        id = lookup(nodes(k)%name)
+        if (id == 0) return
+        if (syms(id)%name(1:1) == '$' .or. syms(id)%is_param .or. syms(id)%proc /= 0) return
+        if (syms(id)%pres /= 0 .or. syms(id)%is_any .or. syms(id)%ptr_dt /= 0) return
+        if (syms(id)%ty == TY_NONE .or. syms(id)%ty > TY_LAST_INTRINSIC) return
+        if (rank_of(k) /= 0) return
+        ok = wrapper(syms(id)%ty) /= 0
+    end function any_view_ok
+
+    !> Variable k given to a TARGET CLASS(*) dummy: the node of a CLASS(*)
+    !> value whose object is a view of k (of k's wrapper type), so that the
+    !> dummy, and pointers to it, designate k itself. The view's handle h
+    !> (<= 0) is held as the row ANY_SHIFT + h, above the rows of objects,
+    !> which the VM turns back into h.
+    module integer function any_view(k) result(h)
+        integer, value :: k
+        integer :: w, one, hid
+        type(val_t) :: tv
+        call locate(k)
+        w = wrapper(syms(lookup(nodes(k)%name))%ty)
+        one = hidden_handle()
+        call emit_view(w, [k], one)
+        hid = hidden_handle()
+        tv = constant_int(int(w, i8) + 1, TY_I8)
+        call any_combine(hid, tv, one)
+        syms(hid)%pres = 0
+        h = name_node_of(hid)
+    end function any_view
 
     !> The object in symbol row of wrapper type w gets variable e's value and
     !> whether it is defined (for an INTENT(OUT) CLASS(*) dummy, whose actual
