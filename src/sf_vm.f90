@@ -617,8 +617,12 @@ contains
             ! ---------------------------------------------------- conversions
             case (OP_CVT_I_I)
                 x = geti(a)
-                if (k < 8 .and. (x > int_max(k) .or. x < int_min(k))) &
-                    call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER('//int_str(int(k, i8))//')')
+                if (k < 8 .and. (x > int_max(k) .or. x < int_min(k))) then
+                    ! (With -fwrapv, its low-order bits, as gfortran keeps.)
+                    if (.not. wrap_ints) &
+                        call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER('//int_str(int(k, i8))//')')
+                    x = wrapped(int(x, i16), k)
+                end if
                 call seti(d, x)
             case (OP_CVT_I_R)
                 ! d = REAL(a, k) of INTEGER a

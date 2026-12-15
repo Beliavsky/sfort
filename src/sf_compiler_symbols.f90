@@ -561,7 +561,7 @@ contains
     module recursive logical function specific_matches(pid, args) result(ok)
         integer, value :: pid
         integer, intent(in) :: args(:)
-        integer :: no, i, j, a, pos, dt, ty, r, e
+        integer :: no, i, j, a, pos, dt, ty, r, e, dr, id
         integer, allocatable :: actual(:)
         no = procs(pid)%ono
         ok = .false.
@@ -594,8 +594,18 @@ contains
             end if
             a = actual(j)
             r = rank_of(a)
+            dr = procs(pid)%orank(j)
+            ! (A POINTER scalar, dummy or actual, is held as an array of one
+            ! element: its rank as declared is 0.)
+            if (procs(pid)%dptr_scalar(e)) dr = 0
+            if (nodes(a)%kind == N_NAME) then
+                id = lookup(nodes(a)%name)
+                if (id > 0) then
+                    if (syms(id)%ptr_scalar) r = 0
+                end if
+            end if
             ! (An assumed-rank dummy takes an actual of any rank.)
-            if (r /= procs(pid)%orank(j) .and. .not. (procs(pid)%elemental .and. procs(pid)%orank(j) == 0) .and. &
+            if (r /= dr .and. .not. (procs(pid)%elemental .and. dr == 0) .and. &
                 .not. procs(pid)%dassumed_rank(e)) return
             ! (A CLASS(*) dummy takes any type.)
             if (procs(pid)%odt(j) == 0 .and. procs(pid)%dany(e)) cycle

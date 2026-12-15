@@ -400,6 +400,15 @@ the next step for fhash is heaps (and so pointers and CLASS objects) for
 types with ALLOCATABLE array components of types with CLASS or POINTER
 components.
 
+fhash after those heaps (2026-12-15, with `-fwrapv`, which its FNV hash
+needs): `0-simple-demo`, `1-methods-demo`, `2-derived-type-demo` and
+`3-custom-key-demo` match gfortran (`5-benchmark` takes longer than the
+comparison allows). `4-iter-demo` stops at its iterator's pointer to the
+table: a view of a type with an ALLOCATABLE array component (step 3's
+exclusion). The test program passes its `fhash_fnv` and `fhash_key`
+suites and stops in `container-scalar-ptr`: a CLASS(*) pointer to a
+TARGET CLASS(*) dummy whose actual is an INTEGER variable (step 4).
+
 ## Later
 
 - Derived types: allocatable components in arrays of structures, CLASS

@@ -805,6 +805,15 @@ freeing objects follow the handles in the VM: copying a row (`row_copy`) or
 a box of handles (`box_copy`) copies every object reached, and freeing one
 (`release_row_boxes`) frees them.
 
+The CLASS and POINTER components of derived type of the elements of an
+ALLOCATABLE array component (fhash's `buckets(:)`, each with a CLASS key
+and a `next` pointer) are handles the same way: in a variable, an array of
+handles of the array component's shape; in a heap, a column of boxes of
+handles. A window on such a box takes the component's type (`box_hdt`,
+CLASS when `box_class`), so an element's component is a handle like any
+other. Only those of ALLOCATABLE components are owned (`own_root`), copied
+with the structure and freed with it; a POINTER's are not.
+
 GENERIC bindings are lists of specific bindings per generic name (or
 `operator(+)`, `assignment(=)`), inherited and extended like other
 bindings. A call `x%norm(2)` is given the specific binding whose procedure

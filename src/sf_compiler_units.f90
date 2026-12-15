@@ -1314,6 +1314,8 @@ contains
         syms(nid)%box_own = s0%box_own
         syms(nid)%box_any = s0%box_any
         syms(nid)%box_ptr_dt = s0%box_ptr_dt
+        syms(nid)%box_hdt = s0%box_hdt
+        syms(nid)%box_class = s0%box_class
         syms(nid)%own_handles = s0%own_handles
         syms(nid)%pdt_node = s0%pdt_node
         syms(nid)%pdt_scope = s0%pdt_scope
@@ -1812,7 +1814,12 @@ contains
                 if (nodes(n)%name /= dn .and. (.not. is_elemental(nodes(n)%name) .or. &
                                                external_named(nodes(n)%name))) then
                     do q = 1, nkids(n)
-                        if (nodes(kid(n, q))%kind == N_NAME .or. nodes(kid(n, q))%kind == N_KWARG) then
+                        ! (A POINTER scalar's use, once compiled, is its
+                        ! dereference, ival -1; a structure's, its object in
+                        ! a heap, -2 or -3.)
+                        if (nodes(kid(n, q))%kind == N_NAME .or. nodes(kid(n, q))%kind == N_KWARG .or. &
+                            (nodes(kid(n, q))%kind == N_CALL .and. nodes(kid(n, q))%ival <= -1 .and. &
+                             nodes(kid(n, q))%ival >= -3)) then
                             if (base_is(kid(n, q))) found = .true.
                         end if
                     end do
@@ -1855,8 +1862,10 @@ contains
             select case (nodes(x)%kind)
             case (N_NAME, N_CALL)
                 ! (Or a leaf of it, x%v, named so once its procedure has been
-                ! compiled.)
-                same = nodes(x)%name == dn .or. index(nodes(x)%name, dn//'%') == 1
+                ! compiled; or its object in a heap, by its handle x$h.)
+                same = nodes(x)%name == dn .or. index(nodes(x)%name, dn//'%') == 1 .or. nodes(x)%name == dn//'$h'
+                if (.not. same .and. nodes(x)%kind == N_CALL .and. (nodes(x)%ival == -2 .or. nodes(x)%ival == -3) .and. &
+                    nkids(x) > 0) same = base_is(kid(x, 1))
             case (N_COMPONENT, N_SUBSTR)
                 same = base_is(nodes(x)%a)
             case (N_KWARG)

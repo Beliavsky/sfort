@@ -187,8 +187,13 @@ contains
                     end if
                 end do
             else
-                ! An array of structures: its ALLOCATABLE array leaves are box numbers.
+                ! An array of structures: its ALLOCATABLE array leaves are box
+                ! numbers (and a procedure pointer component has its interface).
                 do k = 1, dtypes(procs(pid)%odt(i))%nleaf
+                    if (dtypes(procs(pid)%odt(i))%leaves(k)%pproc > 0) then
+                        j = lookup(procs(pid)%oname(i)%s//'%'//dtypes(procs(pid)%odt(i))%leaves(k)%path)
+                        if (j > 0) syms(j)%ppc_iface = dtypes(procs(pid)%odt(i))%leaves(k)%pproc
+                    end if
                     if (.not. dtypes(procs(pid)%odt(i))%leaves(k)%alloc) cycle
                     if (dtypes(procs(pid)%odt(i))%leaves(k)%ptr_dt /= 0 .and. &
                         .not. dtypes(procs(pid)%odt(i))%leaves(k)%owned_arr) cycle
@@ -1322,7 +1327,9 @@ contains
             end if
             do i = 1, dtypes(procs(pid)%rdt)%nleaf
                 t = lookup(last_hidden//'%'//dtypes(procs(pid)%rdt)%leaves(i)%path)
-                if (dtypes(procs(pid)%rdt)%leaves(i)%deferred) then
+                ! (A deferred-length CHARACTER component of the elements of an
+                ! array component is an array of boxes.)
+                if (dtypes(procs(pid)%rdt)%leaves(i)%deferred .and. syms(t)%rank == 0) then
                     pc = emit(OP_MOVX, syms(t)%slot, procs(pid)%xrl(i), BANK_CHAR, 0, 0, at_line, at_col)
                 else if (syms(t)%rank == 0) then
                     pc = emit(mov_op(syms(t)%ty), syms(t)%slot, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)

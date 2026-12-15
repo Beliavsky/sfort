@@ -357,8 +357,10 @@ The other 57, by cause (the number of programs, and examples):
     objects, CLASS(*) ALLOCATABLE and POINTER scalar dummies, deferred-length
     CHARACTER pointers and polymorphic assignment to components work since
     2026-12-13, and pointers to components of structures since 2026-12-15;
-    every program now stops at pointers to its table type, which has no
-    heap: see
+    and its table type has a heap since 2026-12-15: with `-fwrapv`, 4 of
+    its 6 demos match gfortran; the iterator demo and the test program stop
+    at pointers to the table, as views, and CLASS(*) pointers to INTEGER
+    targets: see
     [ROADMAP.md](ROADMAP.md#pointers-to-derived-type-components-designed-not-done)).
     Array components of
     types with deferred-length CHARACTER or ALLOCATABLE derived-type

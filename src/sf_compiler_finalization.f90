@@ -1522,6 +1522,9 @@ contains
         call resolve(el, sr, found)
         do m = 1, dtypes(dt)%nleaf
             if (.not. has_default(dtypes(dt)%leaves(m))) cycle
+            ! (Not a component of the elements of an ALLOCATABLE array
+            ! component, which has none yet.)
+            if (dtypes(dt)%leaves(m)%alloc .and. dtypes(dt)%leaves(m)%rank > 0) cycle
             ! (A CLASS(*) component: unallocated or null, its value 0, not
             ! an object holding 0.)
             raw_any = dtypes(dt)%leaves(m)%is_any
@@ -2808,8 +2811,10 @@ contains
             end if
             return
         end if
-        if (lf%alloc .and. r > 0 .and. (lf%ptr_dt == 0 .or. lf%owned_arr)) then
+        if (lf%alloc .and. r > 0) then
             ! An ALLOCATABLE array of each element: box numbers, 0 (none) at first.
+            ! (Of handles too: of the type's own type, or of a CLASS or
+            ! POINTER component of an array component's type.)
             arr = new_array(full, r)
             call set_array_type(arr, TY_I8)
             if (is_alloc) then
@@ -2839,6 +2844,13 @@ contains
             if (lf%owned_arr) then
                 syms(id)%box_ptr_dt = lf%ptr_dt
                 if (syms(id)%arr > 0) prog%arrays(syms(id)%arr)%own_root = dtypes(lf%ptr_dt)%root
+            else if (lf%ptr_dt > 0 .and. .not. lf%is_any) then
+                ! (Handles of a CLASS or POINTER component of the array
+                ! component's elements; those of ALLOCATABLE ones, objects it
+                ! owns, are copied and freed with it.)
+                syms(id)%box_hdt = lf%ptr_dt
+                syms(id)%box_class = lf%is_class
+                if (lf%owned .and. syms(id)%arr > 0) prog%arrays(syms(id)%arr)%own_root = dtypes(lf%ptr_dt)%root
             end if
             return
         end if
@@ -2874,8 +2886,11 @@ contains
             ! (A CLASS(*) component of an ALLOCATABLE array component: its
             ! values.)
             syms(id)%is_any = lf%is_any
-            ! (An ALLOCATABLE array component of the type's own type: handles.)
-            if (lf%owned_arr) syms(id)%ptr_dt = lf%ptr_dt
+            ! (An ALLOCATABLE array component of the type's own type: handles;
+            ! a CLASS or POINTER component of an array component's elements:
+            ! handles too, each element's.)
+            if (lf%owned_arr .or. (lf%ptr_dt > 0 .and. .not. lf%is_any)) syms(id)%ptr_dt = lf%ptr_dt
+            if (lf%ptr_dt > 0 .and. .not. lf%is_any) syms(id)%is_class = lf%is_class
             syms(id)%own_handles = lf%owned_arr
             ! (A deferred-length CHARACTER component of an ALLOCATABLE array
             ! component: its elements keep lengths of their own.)

@@ -1816,8 +1816,6 @@ contains
         character(:), allocatable :: pname
         do m = 1, dtypes(dt)%nleaf
             if (dtypes(dt)%leaves(m)%pointer .or. dtypes(dt)%leaves(m)%ragged) return
-            if (dtypes(dt)%leaves(m)%alloc .and. dtypes(dt)%leaves(m)%ptr_dt /= 0 .and. &
-                .not. dtypes(dt)%leaves(m)%owned_arr) return
         end do
         sh = new_node(N_SHAPE, at_line, at_col)
         rg = new_node(N_RANGE, at_line, at_col)
@@ -1869,7 +1867,9 @@ contains
                 prog%arrays(syms(lid)%arr)%ext(1:k) = dtypes(dt)%leaves(m)%ext(1:k)
             end if
             prog%arrays(syms(lid)%arr)%boxes = dtypes(dt)%leaves(m)%alloc
-            if (dtypes(dt)%leaves(m)%owned_arr) &
+            if (dtypes(dt)%leaves(m)%owned_arr .or. (dtypes(dt)%leaves(m)%alloc .and. &
+                dtypes(dt)%leaves(m)%owned .and. dtypes(dt)%leaves(m)%ptr_dt > 0 .and. &
+                .not. dtypes(dt)%leaves(m)%is_any)) &
                 prog%arrays(syms(lid)%arr)%own_root = dtypes(dtypes(dt)%leaves(m)%ptr_dt)%root
             call add_col(syms(lid)%arr)
         end do

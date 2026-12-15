@@ -718,6 +718,11 @@ contains
         syms(w)%is_any = syms(sid)%box_any
         syms(w)%ptr_dt = syms(sid)%box_ptr_dt
         syms(w)%own_handles = syms(sid)%box_ptr_dt > 0
+        if (syms(sid)%box_hdt > 0) then
+            ! (Handles of a CLASS or POINTER component of the elements.)
+            syms(w)%ptr_dt = syms(sid)%box_hdt
+            syms(w)%is_class = syms(sid)%box_class
+        end if
         ! (A component of an object in a heap, one allocated through a pointer
         ! or a CLASS dummy's object, can be a target: its storage is the
         ! box's, which the window shares.)
@@ -2923,8 +2928,8 @@ contains
     !> then t takes v's allocation status, shape and a copy of each object.
     recursive subroutine assign_handles(t, v, dt)
         integer, value :: t, v, dt
-        integer :: it, iv, k, top, jexit, j, hid, pc
-        type(val_t) :: c, h
+        integer :: it, iv, k, top, jexit, j, hid, pc, jz
+        type(val_t) :: c, h, zv
         character(:), allocatable :: tn
         it = 0
         iv = 0
@@ -2949,9 +2954,16 @@ contains
         j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
         call emit_assignment(t, v)
         call loop_begin(tn, k, top, jexit)
+        ! (An element 0, unallocated, stays 0.)
+        h = gen_expr(element_of(tn, k))
+        c = temp(TY_L)
+        zv = constant_int(0_i8, TY_I8)
+        pc = emit(OP_INE, c%slot, h%slot, zv%slot, 0, 0, at_line, at_col)
+        jz = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
         hid = hidden_handle()
         call clone_object(hid, element_of(tn, k), dt)
         call emit_assignment(element_of(tn, k), name_node_of(hid))
+        call patch_target(jz, prog%nc + 1)
         call loop_end(k, top, jexit)
         call patch_target(j, prog%nc + 1)
         syms(it)%ptr_dt = dt
@@ -3004,7 +3016,15 @@ contains
             call assign_handles(t, v, lf%ptr_dt)
             return
         end if
-        if (lf%owned) then
+        if (lf%owned .and. lf%rank > 0 .and. lf%ptr_dt > 0 .and. .not. lf%is_any) then
+            ! An ALLOCATABLE CLASS component of the elements of an array
+            ! component: each element's object copied (a box of them: by the
+            ! box's copy).
+            if (.not. ragged_name(t) .and. nodes(t)%kind == N_NAME .and. nodes(v)%kind == N_NAME) then
+                call assign_handles(t, v, lf%ptr_dt)
+                return
+            end if
+        else if (lf%owned) then
             ! An ALLOCATABLE component of derived type: a copy of its object.
             call copy_owned(t, v, lf%ptr_dt)
             return

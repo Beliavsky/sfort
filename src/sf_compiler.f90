@@ -148,6 +148,11 @@ module sf_compiler
         !> (Each box the handles of an ALLOCATABLE array component of the
         !> type's own type, ptr_dt of its windows.)
         integer :: box_ptr_dt = 0
+        !> (Each box the handles of a CLASS or POINTER component of derived
+        !> type of the elements of an array component, ptr_dt of its windows,
+        !> CLASS when box_class.)
+        integer :: box_hdt = 0
+        logical :: box_class = .false.
         !> An ALLOCATABLE array component of a type's own type: handles of
         !> objects it owns (ptr_dt), not pointers.
         logical :: own_handles = .false.
