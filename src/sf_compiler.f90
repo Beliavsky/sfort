@@ -1244,6 +1244,10 @@ module sf_compiler
             type(val_t) :: v
         end function gen_user_call
 
+        module recursive subroutine gnu_parts(arr, count, ty)
+            integer, value :: arr, count, ty
+        end subroutine gnu_parts
+
         module recursive integer function pointer_result_target(n) result(ref)
             integer, value :: n
         end function pointer_result_target

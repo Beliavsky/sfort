@@ -38,6 +38,7 @@ Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortr
 | The ALLOCATABLE CLASS result of a function passed to a procedure, `call show(make(3))`, is not finalized (F2018 7.5.6.3: after the statement). 16.2 too. Test: class_alloc_result_final | [gfortran_final_result_actual.f90](compiler-bugs/gfortran_final_result_actual.f90) | `show 3`, `final 3`, `end` | `show 3`, `end` | as expected | as expected |
 | A deferred-length CHARACTER array component copied into a deferred-length array, `c = b%columns`, then `c(3) = 'abcdefgh'`: the copy's elements all become the first (not with a plain array as the source). 16.2 too. Test: deferred_char_array_component | [gfortran_deferred_char_component_copy.f90](compiler-bugs/gfortran_deferred_char_component_copy.f90) | `4 3 [longs   abcd]` | `4 3 [longlonglong]` | as expected | as expected |
 | A deferred-length array assigned a zero-size constructor, `s = [character(len=5) ::]`, gets length 0, not 5 (F2018 10.2.1.3). 16.2 too. Test: zero_size_char_length | [gfortran_zero_size_char_length.f90](compiler-bugs/gfortran_zero_size_char_length.f90) | `0 5` | `0 0` | `0 5` | `0 5` |
+| The extension DTIME (function or subroutine form) stops the program with SIGSEGV on Windows (MinGW-w64); 16.2 works. Test: gnu_dtime | [gfortran_dtime_crash.f90](compiler-bugs/gfortran_dtime_crash.f90) | `T T T` | SIGSEGV | not tried | `T T T` |
 
 Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
 

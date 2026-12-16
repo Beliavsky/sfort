@@ -537,7 +537,13 @@ standard form. AND, OR and XOR depend on their arguments' type
 (`gnu_bitwise`: IAND or .AND., ...), so the compiler rewrites them in
 `gen_call` and the backend once their first argument is typed. RAND, IRAND
 and SRAND run in the VM (S_IRAND, S_RAND, S_SRAND) with libgfortran's
-generator, so their numbers are gfortran's.
+generator, so their numbers are gfortran's. The time extensions (ETIME,
+CTIME, LTIME, ...) are S_GNU_CLOCK and its companions; what standard
+Fortran lacks, CPU times by user and system, conversion of a time to a
+local date with daylight saving, sleeping and C's abort, comes from
+`sf_dl.c`. A subroutine form, `call ctime(t, s)`, is compiled as the
+assignment `s = ctime(t)`; array arguments (ETIME's, LTIME's) are set
+element by element from the parts S_GNU_CLOCK computed (`gnu_parts`).
 
 ## FORTRAN 77 forms
 

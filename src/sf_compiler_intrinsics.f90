@@ -2090,6 +2090,40 @@ contains
             v = temp(merge(TY_I4, TY_R4, name == 'irand'))
             pc = emit(OP_CALL_INTRINSIC, v%slot, a, k, merge(S_IRAND, S_RAND, name == 'irand'), 4, at_line, at_col)
 
+        case ('etime', 'dtime')
+            ! gfortran's extensions: user plus system CPU time, VALUES(1:2)
+            ! the two (DTIME: since its last reference).
+            call want_args(1)
+            v = temp(TY_R4)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, 0, merge(1, 2, name == 'etime'), S_GNU_CLOCK, 4, at_line, at_col)
+            call gnu_parts(args(1), 2, TY_R4)
+
+        case ('second')
+            ! gfortran's extension: ETIME's total.
+            call want_args(0)
+            v = temp(TY_R4)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 1, S_GNU_CLOCK, 4, at_line, at_col)
+
+        case ('time', 'time8')
+            ! gfortran's extensions: seconds since 1970.
+            call want_args(0)
+            v = temp(merge(TY_I4, TY_I8, name == 'time'))
+            pc = emit(OP_CALL_INTRINSIC, v%slot, 0, 3, S_GNU_CLOCK, 0, at_line, at_col)
+
+        case ('ctime', 'fdate')
+            ! gfortran's extensions: a time (now, for FDATE) as C's ctime
+            ! writes it, without the new line.
+            a = 0
+            if (name == 'ctime') then
+                call want_args(1)
+                x = int_arg(1)
+                a = x%slot
+            else
+                call want_args(0)
+            end if
+            v = temp(TY_STR)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, a, merge(0, 1, name == 'ctime'), S_GNU_CTIME, 0, at_line, at_col)
+
         case default
             if (len(private_hint(name)) > 0) call error('unknown function "'//name//'"'//private_hint(name))
             if (index(STANDARD_FUNCTIONS, ' '//name//' ') > 0) &

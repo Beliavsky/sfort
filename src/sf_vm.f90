@@ -19,7 +19,8 @@ module sf_vm
     use, intrinsic :: iso_fortran_env, only: output_unit, error_unit, int8, int16, int32, int64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, ieee_positive_inf, ieee_negative_inf
     use, intrinsic :: iso_fortran_env, only: real128
-    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t, c_intptr_t, c_f_pointer
+    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int64_t, c_intptr_t, c_f_pointer, &
+                                           c_double, c_int
     use sf_base
     use sf_bytecode
     use sf_listfmt
@@ -124,6 +125,33 @@ module sf_vm
     !> libgfortran's 64-bit unsigned one, only ever negative just after a
     !> negative seed).
     integer(i8) :: gnu_rand_seed = 1
+    !> The parts S_GNU_CLOCK computed (see sf_bytecode), and the CPU times of
+    !> the last DTIME.
+    real(dp) :: gnu_rparts(2) = 0, gnu_dtime_last(2) = 0
+    integer :: gnu_iparts(9) = 0
+
+    !> The clock and calendar, from sf_dl.c.
+    interface
+        subroutine c_cpu_times(user, sys) bind(c, name='sf_cpu_times')
+            import :: c_double
+            real(c_double), intent(out) :: user, sys
+        end subroutine c_cpu_times
+        integer(c_int64_t) function c_time_now() bind(c, name='sf_time_now')
+            import :: c_int64_t
+        end function c_time_now
+        integer(c_int) function c_time_parts(t, local, v) bind(c, name='sf_time_parts')
+            import :: c_int, c_int64_t
+            integer(c_int64_t), value :: t
+            integer(c_int), value :: local
+            integer(c_int), intent(out) :: v(9)
+        end function c_time_parts
+        subroutine c_sleep_ms(ms) bind(c, name='sf_sleep_ms')
+            import :: c_int
+            integer(c_int), value :: ms
+        end subroutine c_sleep_ms
+        subroutine c_abort() bind(c, name='sf_abort')
+        end subroutine c_abort
+    end interface
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
     integer(i8), parameter :: MAX8 = huge(1_i8), MIN8 = -huge(1_i8) - 1_i8
 
@@ -967,7 +995,36 @@ contains
     !> The host compiler's own routines are called with arguments of the
     !> program's kinds, so results (and the random number sequence) are the same
     !> as in a program compiled by that compiler.
-    subroutine call_intrinsic(which, s, k, a, b)
+    !> S_GNU_CLOCK's parts (see sf_bytecode): what 1 ETIME, 2 DTIME (CPU
+    !> times, in single precision, as gfortran's), 4 LTIME or 5 GMTIME of the
+    !> time in the slot a, 6 ITIME, 7 IDATE; 3 (TIME) has none.
+    subroutine gnu_clock(what, a)
+        integer, intent(in) :: what
+        integer, intent(in), optional :: a
+        real(c_double) :: user, sys
+        integer :: v(8)
+        select case (what)
+        case (1, 2)
+            call c_cpu_times(user, sys)
+            gnu_rparts = [real(real(user, sp), dp), real(real(sys, sp), dp)]
+            if (what == 2 .and. user >= 0) then
+                gnu_rparts = gnu_rparts - gnu_dtime_last
+                gnu_dtime_last = [real(real(user, sp), dp), real(real(sys, sp), dp)]
+            end if
+        case (4, 5)
+            if (c_time_parts(int(geti(a), c_int64_t), merge(1_c_int, 0_c_int, what == 4), gnu_iparts) == 0) &
+                gnu_iparts = 0
+        case (6, 7)
+            call date_and_time(values=v)
+            if (what == 6) then
+                gnu_iparts(1:3) = v(5:7)
+            else
+                gnu_iparts(1:3) = [v(3), v(2), v(1)]
+            end if
+        end select
+    end subroutine gnu_clock
+
+    recursive subroutine call_intrinsic(which, s, k, a, b)
         !GCC$ ATTRIBUTES NOINLINE :: call_intrinsic
         ! a: the slot of an input (an argument number, a variable's name);
         ! b: a second one (or 0).
@@ -1072,6 +1129,50 @@ contains
                 rb(s) = real(iand(gnu_rand_seed - 1, not(511_i8)), dp)/2147483648.0_dp
                 rdf(s) = .true.
             end if
+        case (S_GNU_CLOCK)
+            call gnu_clock(b, a)
+            if (b <= 2) then
+                rb(s) = real(real(gnu_rparts(1), sp) + real(gnu_rparts(2), sp), dp)
+                rdf(s) = .true.
+            else if (b == 3) then
+                call seti(s, int(c_time_now(), i8))
+            end if
+        case (S_GNU_PART)
+            if (k == 4) then
+                rb(s) = gnu_rparts(b)
+                rdf(s) = .true.
+            else
+                call seti(s, int(gnu_iparts(b), i8))
+            end if
+        case (S_GNU_CTIME)
+            ! As C's asctime: "Wed Dec 16 08:04:38 2026", the day blank-padded.
+            block
+                character(3), parameter :: days(0:6) = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], &
+                    months(0:11) = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+                character(40) :: buf
+                integer(c_int) :: tp(9)
+                integer(c_int64_t) :: t
+                if (b == 1) then
+                    t = c_time_now()
+                else
+                    t = geti(a)
+                end if
+                if (c_time_parts(t, 1_c_int, tp) == 0) tp = 0
+                write (buf, '(a, 1x, a, i3, 1x, i2.2, ":", i2.2, ":", i2.2, 1x, i0)') days(modulo(tp(7), 7)), &
+                    months(modulo(tp(5), 12)), tp(4), tp(3), tp(2), tp(1), tp(6) + 1900
+                cb(s)%s = trim(buf)
+                cdf(s) = .true.
+            end block
+        case (S_GNU_SLEEP)
+            flush (output_unit)
+            if (geti(a) > 0) call c_sleep_ms(int(min(geti(a), 2000000_i8)*1000, c_int))
+        case (S_GNU_ABORT)
+            ! As libgfortran: a message on standard error, then C's abort.
+            flush (output_unit)
+            write (error_unit, '(/, a)') 'Program aborted. Backtrace:'
+            call call_intrinsic(S_BACKTRACE, 0, 0, 0, 0)
+            flush (error_unit)
+            call c_abort()
         case (S_BACKTRACE)
             ! The line of this call and of each active call, innermost first.
             block

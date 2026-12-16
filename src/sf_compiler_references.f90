@@ -4642,6 +4642,23 @@ contains
         case ('srand')
             ! (gfortran's extension SRAND(SEED): seeds RAND and IRAND.)
             dummies(1) = 'seed'; ndummy = 1; nrequired = 1
+        case ('etime', 'dtime')
+            ! (gfortran's time extensions, here and below: see gen_call.)
+            dummies(1:2) = [character(10) :: 'values', 'time']; ndummy = 2; nrequired = 2
+        case ('second')
+            dummies(1) = 'time'; ndummy = 1; nrequired = 1
+        case ('ctime')
+            dummies(1:2) = [character(10) :: 'time', 'result']; ndummy = 2; nrequired = 2
+        case ('fdate')
+            dummies(1) = 'date'; ndummy = 1; nrequired = 1
+        case ('itime', 'idate')
+            dummies(1) = 'values'; ndummy = 1; nrequired = 1
+        case ('ltime', 'gmtime')
+            dummies(1:2) = [character(10) :: 'time', 'values']; ndummy = 2; nrequired = 2
+        case ('sleep')
+            dummies(1) = 'seconds'; ndummy = 1; nrequired = 1
+        case ('abort')
+            ndummy = 0; nrequired = 0
         case default
             if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
@@ -4758,6 +4775,40 @@ contains
         case ('backtrace')
             call locate(s)
             pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_BACKTRACE, 0, at_line, at_col)
+        case ('etime', 'dtime', 'second', 'ctime', 'fdate')
+            ! The subroutine forms: the last argument = the function of the
+            ! others.
+            e = new_node(N_CALL, nodes(s)%line, nodes(s)%col)
+            nodes(e)%name = name
+            do i = 1, ndummy - 1
+                call add_kid(e, actual(i))
+            end do
+            asg = new_node(N_ASSIGN, nodes(s)%line, nodes(s)%col)
+            nodes(asg)%a = actual(ndummy)
+            nodes(asg)%b = e
+            call gen_assign(asg)
+        case ('itime', 'idate')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, 0, merge(6, 7, name == 'itime'), S_GNU_CLOCK, 0, at_line, at_col)
+            call gnu_parts(actual(1), 3, TY_I4)
+        case ('ltime', 'gmtime')
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (.not. is_int(v%ty) .or. rank_of(actual(1)) > 0) &
+                call error('the TIME argument of '//upper(name)//' must be an INTEGER scalar')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, v%slot, merge(4, 5, name == 'ltime'), S_GNU_CLOCK, 0, at_line, at_col)
+            call gnu_parts(actual(2), 9, TY_I4)
+        case ('sleep')
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (.not. is_int(v%ty) .or. rank_of(actual(1)) > 0) &
+                call error('the SECONDS argument of SLEEP must be an INTEGER scalar')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, v%slot, 0, S_GNU_SLEEP, 0, at_line, at_col)
+        case ('abort')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_GNU_ABORT, 0, at_line, at_col)
         case ('srand')
             v = gen_expr(actual(1))
             call locate(actual(1))

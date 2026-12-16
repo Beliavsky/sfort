@@ -1453,6 +1453,36 @@ contains
         yes = procs(syms(fid)%proc)%rptr_scalar
     end function scalar_pointer_call
 
+    !> Elements 1 to count of whole array arr (a node naming a rank-1 array
+    !> of type ty) set from the parts the last S_GNU_CLOCK computed, as
+    !> gfortran's ETIME, LTIME, ITIME and the like give them.
+    module recursive subroutine gnu_parts(arr, count, ty)
+        integer, value :: arr, count, ty
+        integer :: i, id, pc, hid, nm, el, one
+        type(val_t) :: v
+        call locate(arr)
+        if (nodes(arr)%kind /= N_NAME) call error('this argument must be a whole array')
+        id = variable(nodes(arr)%name)
+        if (syms(id)%rank /= 1) call error('"'//nodes(arr)%name//'" must be an array of rank 1')
+        if ((is_real(ty) .neqv. is_real(syms(id)%ty)) .or. (is_int(ty) .neqv. is_int(syms(id)%ty))) &
+            call error('"'//nodes(arr)%name//'" must be '//trim(merge('REAL   ', 'INTEGER', is_real(ty))))
+        do i = 1, count
+            v = temp(ty)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, 0, i, S_GNU_PART, merge(4, 0, is_real(ty)), at_line, at_col)
+            nhidden = nhidden + 1
+            hid = add_symbol('$g'//int_str(int(nhidden, i8)), ty, v%slot, .false.)
+            nm = new_node(N_NAME, nodes(arr)%line, nodes(arr)%col)
+            nodes(nm)%name = syms(hid)%name
+            el = new_node(N_CALL, nodes(arr)%line, nodes(arr)%col)
+            nodes(el)%name = nodes(arr)%name
+            one = new_node(N_INT, nodes(arr)%line, nodes(arr)%col)
+            nodes(one)%name = int_str(int(i, i8))
+            nodes(one)%ival = i
+            call add_kid(el, one)
+            call emit_assignment(el, nm)
+        end do
+    end subroutine gnu_parts
+
     !> f(...) with a scalar POINTER result, as a variable (F2008): the call
     !> now, its pointer kept in a hidden scalar pointer; the result is a
     !> reference to that pointer's target, which a statement may define

@@ -2230,7 +2230,8 @@ contains
         select case (name)
         case ('random_number', 'random_seed', 'cpu_time', 'system_clock', 'date_and_time', 'move_alloc', &
               'get_command_argument', 'get_command', 'get_environment_variable', 'execute_command_line', &
-              'mvbits', 'random_init', 'split', 'tokenize', 'srand')
+              'mvbits', 'random_init', 'split', 'tokenize', 'srand', 'etime', 'dtime', 'second', 'ctime', &
+              'fdate', 'itime', 'idate', 'ltime', 'gmtime', 'sleep', 'abort')
             yes = .true.
         case default
             yes = .false.
@@ -2998,10 +2999,16 @@ contains
             call gnu_bitwise(e, t1%ty == TT_LOGICAL)
             t = t1
             t%rank = maxr
-        case ('rand')
+        case ('rand', 'etime', 'dtime', 'second')
             ! (gfortran's extensions, kept: gfortran has them.)
             t%ty = TT_REAL
             t%kind = 4
+        case ('time', 'time8')
+            t%ty = TT_INT
+            t%kind = merge(4, 8, nm == 'time')
+        case ('ctime', 'fdate')
+            t%ty = TT_CHAR
+            t%kind = 1
         case ('irand')
             t%ty = TT_INT
             t%kind = 4

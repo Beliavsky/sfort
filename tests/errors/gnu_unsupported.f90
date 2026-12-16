@@ -1,6 +1,5 @@
 program p
-  real :: t(2)
-  print *, etime(t)
+  call flush()
 end program p
 ! EXPECT-EXIT: 1
-! EXPECT-STDERR: gnu_unsupported.f90:3:12: error: the GNU extension "etime" is not supported; the standard has CPU_TIME
+! EXPECT-STDERR: gnu_unsupported.f90:2:3: error: the GNU extension "flush" is not supported; the standard has the FLUSH statement

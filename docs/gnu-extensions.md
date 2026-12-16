@@ -14,8 +14,8 @@ standard Fortran for each one, and says what sfort does with it.
   gfortran runs it. `RAND` and `IRAND` give gfortran's numbers bit for bit,
   so output matches. The backend keeps the call, which gfortran compiles.
 - **Not supported.** sfort reports an error that names the standard
-  replacement, for example `the GNU extension "etime" is not supported;
-  the standard has CPU_TIME`.
+  replacement, for example `the GNU extension "flush" is not supported;
+  the standard has the FLUSH statement`.
 - **Under `-std=`**, every one of them is an error that names the
   replacement:
 
@@ -114,21 +114,21 @@ unknown to sfort, and so are reported as unknown procedures.
 | `call system(command [, status])` | `call execute_command_line(command, exitstat=status)` (F2008) | gfortran's `status` outside Windows is the C library's wait status, the exit status times 256 |
 | `call getcwd(c [, status])` | None. `call get_environment_variable('PWD', c)` works on POSIX shells | |
 | `call backtrace()` | None | |
+| `etime(t)`, `call etime(t, total)`, `second()`, `call second(total)` | `call cpu_time(total)` (F95) | `t(1)` is the user and `t(2)` the system CPU time, in seconds; the result is their sum. `CPU_TIME` gives only a total |
+| `dtime(t)`, `call dtime(t, total)` | The difference between two calls of `cpu_time` | As ETIME, but since the last DTIME. gfortran 17 crashes in it on Windows (see [compiler-bugs.md](compiler-bugs.md)) |
+| `time()`, `time8()` | `call system_clock(count, count_rate)` for intervals. For the date, `date_and_time` | Seconds since 1970 (UTC), as default INTEGER or INTEGER(8) |
+| `ctime(t)`, `call ctime(t, s)`, `fdate()`, `call fdate(s)` | `call date_and_time(date, time, zone)`, formatted as needed | Time `t` (now, for FDATE) as C's `ctime` writes it, in 24 characters: `Wed Dec 16 08:04:38 2026` |
+| `call itime(v)` | `call date_and_time(values=dt)`: `dt(5:7)` | Hour, minute and second |
+| `call idate(v)` | `call date_and_time(values=dt)`: `dt(3)`, `dt(2)`, `dt(1)` | Day, month and year |
+| `call ltime(t, v)`, `call gmtime(t, v)` | `call date_and_time(values=dt)`, for now only. `dt(4)` is the offset from UTC in minutes | The 9 fields of C's `struct tm` for time `t`, local or UTC: second, minute, hour, day, month from 0, year less 1900, weekday from 0 (Sunday), day of the year from 0, daylight saving (1, 0). Local times follow the system's time zone, with daylight saving, as gfortran's do. The standard has no conversion from a time to a date |
+| `call sleep(n)` | None. `call execute_command_line('sleep n')` on POSIX systems, or a loop on `system_clock` | `n` seconds |
+| `call abort()` | `error stop` (F2008) | `Program aborted.` and sfort's backtrace on standard error, then C's `abort`, so the exit status is gfortran's |
 
 ### Not supported
 
-| GNU | Standard Fortran |
-|---|---|
-| `etime(t)`, `dtime(t)`, `second()` | `call cpu_time(t)`. For `dtime`, the difference between two calls |
-| `time()`, `time8()` | `call system_clock(count, count_rate)` for intervals. For the date, `date_and_time` |
-| `ctime(t)`, `fdate()` | `call date_and_time(date, time, zone)`, formatted as needed |
-| `call itime(v)` (hour, minute, second) | `call date_and_time(values=dt)`: `dt(5:7)` |
-| `call idate(v)` (day, month, year) | `call date_and_time(values=dt)`: `dt(3)`, `dt(2)`, `dt(1)` |
-| `call ltime(t, v)`, `call gmtime(t, v)` | `call date_and_time(values=dt)`. `dt(4)` is the offset from UTC in minutes |
-| `call sleep(n)` | None. `call execute_command_line('sleep n')` on POSIX systems, or a loop on `system_clock` |
-| `call abort()` | `error stop` (F2008) |
-
-These have no counterpart in sfort, and no exact one in the standard:
+`call flush()` without a unit is reported as not supported. Its standard
+form is a `flush (u)` statement for each open unit. These have no
+counterpart in sfort, and no exact one in the standard:
 
 | GNU | Standard Fortran |
 |---|---|

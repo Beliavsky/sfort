@@ -269,6 +269,16 @@ module sf_bytecode
     !> b = 1 when FLAG, slot a, is given) and SRAND (a = the seed): Park and
     !> Miller's generator, as libgfortran's, so the numbers are gfortran's.
     integer, parameter, public :: S_IRAND = 74, S_RAND = 75, S_SRAND = 76
+    !> gfortran's time extensions. `S_GNU_CLOCK`, by b: 1 ETIME and 2 DTIME
+    !> (REAL d = user plus system CPU time; the two are parts 1 and 2), 3
+    !> TIME (INTEGER d = seconds since 1970), 4 LTIME and 5 GMTIME of time
+    !> ib(a) (parts 1 to 9, as C's struct tm), 6 ITIME (hour, minute, second)
+    !> and 7 IDATE (day, month, year). `S_GNU_PART`: d = part b of the last
+    !> S_GNU_CLOCK, REAL when k = 4. `S_GNU_CTIME`: CHARACTER d = CTIME of
+    !> time ib(a), or of now (FDATE) when b = 1. `S_GNU_SLEEP`: ib(a)
+    !> seconds. `S_GNU_ABORT`: ABORT.
+    integer, parameter, public :: S_GNU_CLOCK = 77, S_GNU_PART = 78, S_GNU_CTIME = 79, S_GNU_SLEEP = 80, &
+                                  S_GNU_ABORT = 81
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*16 + kind, are smaller).
