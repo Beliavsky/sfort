@@ -6,6 +6,7 @@
 ! deferred-length CHARACTER variable assigned. gfortran 17 copies such a
 ! component into a deferred-length variable wrongly ("longlonglong"), so
 ! the output, which ifx 2025 gives, is in the .out file.
+! BACKEND-SKIP: gfortran copies a deferred-length CHARACTER array component wrongly (ifx builds the translation right)
 module tm
 implicit none
 type :: table

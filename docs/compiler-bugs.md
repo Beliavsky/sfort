@@ -35,6 +35,9 @@ Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortr
 | Accuracy: TANPI(0.25d0) at run time is 0.99999999999999989 (exactly 1 in mathematics), ASINPI(0.5d0) is not correctly rounded; constant arguments, folded with MPFR, are exact | [gfortran_tanpi_runtime.f90](compiler-bugs/gfortran_tanpi_runtime.f90) | `1.0`, `0.16666666666666666` | `0.99999999999999989`, `0.16666666666666669` | | `1.0`, `0.16666666666666666` (computed in extended precision, quadruple near ties; see [src/sf_pi_math.F90](../src/sf_pi_math.F90)) |
 | Assigning a scalar of another length to an allocated deferred-length CHARACTER array (`p = ' '` after `allocate (character(len=10) :: p(2))`) keeps the old length; the array must be reallocated with the length of the scalar (F2018 10.2.1.3). gfortran 16.2 too. M_strings' `paragraph` relies on it (see [code-bugs.md](code-bugs.md)) | [gfortran_deferred_length_scalar_assign.f90](compiler-bugs/gfortran_deferred_length_scalar_assign.f90) | `1` | `10` | `1` | `1` |
 | ASSOCIATE with a function result that is an array of a type with a CLASS(*) component, then SELECT TYPE on `items(1)%key`, crashes the compiler (16.2 too) | [gfortran_associate_class_star_component.f90](compiler-bugs/gfortran_associate_class_star_component.f90) | `42` | internal compiler error | `42` | `42` |
+| The ALLOCATABLE CLASS result of a function passed to a procedure, `call show(make(3))`, is not finalized (F2018 7.5.6.3: after the statement). 16.2 too. Test: class_alloc_result_final | [gfortran_final_result_actual.f90](compiler-bugs/gfortran_final_result_actual.f90) | `show 3`, `final 3`, `end` | `show 3`, `end` | as expected | as expected |
+| A deferred-length CHARACTER array component copied into a deferred-length array, `c = b%columns`, then `c(3) = 'abcdefgh'`: the copy's elements all become the first (not with a plain array as the source). 16.2 too. Test: deferred_char_array_component | [gfortran_deferred_char_component_copy.f90](compiler-bugs/gfortran_deferred_char_component_copy.f90) | `4 3 [longs   abcd]` | `4 3 [longlonglong]` | as expected | as expected |
+| A deferred-length array assigned a zero-size constructor, `s = [character(len=5) ::]`, gets length 0, not 5 (F2018 10.2.1.3). 16.2 too. Test: zero_size_char_length | [gfortran_zero_size_char_length.f90](compiler-bugs/gfortran_zero_size_char_length.f90) | `0 5` | `0 0` | `0 5` | `0 5` |
 
 Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
 
@@ -72,6 +75,10 @@ get them wrong:
   the program built by gfortran 14 or 15 crashes.
 
 ## ifx 2025
+
+| Bug | Reproducer | Expected | ifx 2025 | gfortran 17 | sfort |
+|---|---|---|---|---|---|
+| The ASSOCIATE name of a zero-size CHARACTER constructor, `associate (c => [character(len=6) ::])`, has length 0, not its selector's 6. Test: zero_size_char_length | [ifx_associate_zero_size_char.f90](compiler-bugs/ifx_associate_zero_size_char.f90) | `0 6` | `0 0` | `0 6` | `0 6` |
 
 - The structure constructor bug in the table above: ifx says the component
   is allocated; on the fuller test,

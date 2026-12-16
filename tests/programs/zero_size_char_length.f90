@@ -3,6 +3,7 @@
 ! s = [character(len=5) ::] (the first line); ifx gives 5, as the standard
 ! requires (an allocatable takes the length of the value assigned). ifx 2025
 ! gives 0 for len(c) of the ASSOCIATE name, gfortran 6, its selector's length.
+! BACKEND-SKIP: gfortran gives 0 for len(s) after s = [character(len=5) ::]; ifx, 0 for len of the ASSOCIATE name
 program zero_size_char_length
 implicit none
 character(:), allocatable :: s(:), t(:)

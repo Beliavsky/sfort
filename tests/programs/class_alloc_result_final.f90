@@ -2,6 +2,7 @@
 ! CLASS(t) scalar is finalized after the statement (F2018 7.5.6.3), whatever
 ! uses it. gfortran 17 does not finalize the result passed to a procedure,
 ! `call describe(make('rect', 3.0))`; ifx does, and the .out is its output.
+! BACKEND-SKIP: gfortran does not finalize a function result passed to a procedure (ifx builds the translation right)
 module shapes
   implicit none
   type, abstract :: shape
