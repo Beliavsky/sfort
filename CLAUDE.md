@@ -39,6 +39,7 @@ python tests/run_tests.py -j 1                            # one test at a time (
 | `src/sf_vm.f90` | The VM: the dispatch loop and run-time checks |
 | `src/sf_typing.f90`, `sf_emit_fortran.f90` | The Fortran backend (`--compile`): types of the parsed tree, Fortran source from it |
 | `src/sf_std.f90` | `-std=` checks: the standard each intrinsic and feature belongs to |
+| `src/sf_gnu.f90` | gfortran's extension intrinsics rewritten into their standard equivalents (see `docs/gnu-extensions.md`) |
 | `src/sf_driver.f90` | Command line, reading and joining source files |
 | `tools/` | `compare_manifests.py` (compare sfort with gfortran on published code), `feature_status.py`, `ford_comments.py`, `stale_refs.py` |
 

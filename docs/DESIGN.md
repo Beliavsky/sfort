@@ -526,6 +526,19 @@ allows and reports it after compiling, so an earlier error comes first.
 `sfort -std=X --check` over the test programs and lists where they
 disagree.
 
+gfortran's extension intrinsics (see [gnu-extensions.md](gnu-extensions.md))
+are in `intrinsic_year` as year -1; `gnu_replacement` names the standard
+procedure the error message suggests. Those with an exact standard
+equivalent are rewritten in the tree by `sf_gnu` (`gnu_standard_form`:
+IARGC as COMMAND_ARGUMENT_COUNT, CALL EXIT as STOP with QUIET=, ...),
+where the name is not the program's own: in `canon_tree`, after the
+`-std` check, and in the backend's typing, so `--emit-fortran` writes the
+standard form. AND, OR and XOR depend on their arguments' type
+(`gnu_bitwise`: IAND or .AND., ...), so the compiler rewrites them in
+`gen_call` and the backend once their first argument is typed. RAND, IRAND
+and SRAND run in the VM (S_IRAND, S_RAND, S_SRAND) with libgfortran's
+generator, so their numbers are gfortran's.
+
 ## FORTRAN 77 forms
 
 Fixed source form is turned into free form by `sf_fixed` before the lexer,

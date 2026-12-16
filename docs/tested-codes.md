@@ -384,6 +384,14 @@ The other 57, by cause (the number of programs, and examples):
     stored in it (see [code-bugs.md](code-bugs.md)).
   - FTObjectLibrary has preprocessor lines in a `.f90` file (sfort
     needs `-cpp` or a `.F90` name).
+  - Fortran-Linked-List's `test` and `Test_Program_2` read a length from
+    standard input. Given one, they run since 2026-12-16, when sfort gained
+    gfortran's RAND and SRAND (with gfortran's numbers; see
+    [gnu-extensions.md](gnu-extensions.md)) and function results whose
+    array component has CLASS(*) elements. `test` prints only CPU times,
+    which differ from run to run. `Test_Program_2` takes `j = rand()*length`
+    as an index, which is 0 for small numbers: sfort stops with "index 0 is
+    outside the bounds", gfortran crashes (see [code-bugs.md](code-bugs.md)).
 
 The 286 programs that cannot be compared need what the manifests do not
 give: packages that fpm downloads (test-drive, fassert, M_framework,

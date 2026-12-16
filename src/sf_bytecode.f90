@@ -265,6 +265,10 @@ module sf_bytecode
     !> `S_BACKTRACE`: gfortran's extension BACKTRACE: the source line of each
     !> active call, innermost first, on standard error.
     integer, parameter, public :: S_BACKTRACE = 73
+    !> gfortran's extensions IRAND and RAND (d = the INTEGER or REAL result;
+    !> b = 1 when FLAG, slot a, is given) and SRAND (a = the seed): Park and
+    !> Miller's generator, as libgfortran's, so the numbers are gfortran's.
+    integer, parameter, public :: S_IRAND = 74, S_RAND = 75, S_SRAND = 76
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*16 + kind, are smaller).

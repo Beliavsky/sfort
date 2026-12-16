@@ -1140,6 +1140,13 @@ contains
                 end if
             end if
         end if
+        ! (gfortran's extensions with a standard equivalent: that equivalent,
+        ! where the name is not the program's own.)
+        if (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_CALL_STMT) then
+            if (len(nodes(n)%name) > 0) then
+                if (nodes(n)%name(1:1) /= '$' .and. lookup(nodes(n)%name) == 0) call gnu_standard_form(n)
+            end if
+        end if
         call stmt_function_expand(n)
         call ieee_resolve(n)
         ! Coarrays, run on one image: coindexed objects as the objects, and
@@ -4632,9 +4639,14 @@ contains
             ! error.)
             ndummy = 0; nrequired = 0
             call std_extension('the subroutine BACKTRACE', at_line, at_col)
+        case ('srand')
+            ! (gfortran's extension SRAND(SEED): seeds RAND and IRAND.)
+            dummies(1) = 'seed'; ndummy = 1; nrequired = 1
         case default
             if (index(STANDARD_SUBROUTINES, ' '//name//' ') > 0) &
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
+            if (len(gnu_replacement(name)) > 0) &
+                call error('the GNU extension "'//name//'" is not supported; the standard has '//gnu_replacement(name))
             call error('unknown subroutine "'//name//'"; a subroutine from a module needs a USE statement')
         end select
 
@@ -4746,6 +4758,13 @@ contains
         case ('backtrace')
             call locate(s)
             pc = emit(OP_CALL_INTRINSIC, 0, 0, 0, S_BACKTRACE, 0, at_line, at_col)
+        case ('srand')
+            v = gen_expr(actual(1))
+            call locate(actual(1))
+            if (.not. is_int(v%ty) .or. rank_of(actual(1)) > 0) &
+                call error('the SEED argument of SRAND must be an INTEGER scalar')
+            call locate(s)
+            pc = emit(OP_CALL_INTRINSIC, 0, v%slot, 0, S_SRAND, 0, at_line, at_col)
         case ('mvbits')
             ! to = $mvbits(from, frompos, len, to, topos), an elemental function
             ! of the five arguments, assigned like any other value.

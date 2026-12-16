@@ -105,6 +105,7 @@ supported); the notes say what is missing.
 | `SAME_TYPE_AS`, `EXTENDS_TYPE_OF` | F2003 | 🟡 | Of TYPE and CLASS scalars and TYPE arrays (an unallocated or null CLASS object has its declared type), and CLASS(*) scalars (an unallocated one has no type, so every type extends it); not CLASS or CLASS(*) arrays |
 | Array transformations (`PACK`, `UNPACK`, `SPREAD`, `RESHAPE`, `TRANSPOSE`, `CSHIFT`, `EOSHIFT`) | F90 | 🟡 | Array SHIFT and BOUNDARY for CSHIFT and EOSHIFT, PAD= and ORDER= for RESHAPE; of these, only PACK takes structures (an ARRAY of rank 1 for types with array, ALLOCATABLE or POINTER components) |
 | `STORAGE_SIZE` | F2008 | 🟡 | Intrinsic types, CHARACTER (also of run-time length) and derived types laid out as gfortran lays them out; not types with ALLOCATABLE or POINTER components |
+| gfortran's extension intrinsics (`RAND`, `IARGC`, `GETARG`, `CALL EXIT`, `AND`, `LSHIFT`, ...) | Extension | 🟡 | Those with an exact standard equivalent (IARGC, GETARG, GETENV, LNBLNK, DFLOAT, DREAL, LSHIFT, RSHIFT, AND, OR, XOR, EXIT, FLUSH with a unit) are rewritten into it, which `--emit-fortran` writes; RAND, IRAND and SRAND give gfortran's numbers. Not the time and date ones (ETIME, DTIME, SECOND, TIME, CTIME, FDATE, ITIME, IDATE, LTIME, GMTIME), SLEEP, ABORT or FLUSH without a unit: errors naming the standard replacement. A program's own procedure or variable of such a name is its own. Errors with `-std=`, naming the replacement. See [gnu-extensions.md](gnu-extensions.md) |
 
 ## Parallel features
 

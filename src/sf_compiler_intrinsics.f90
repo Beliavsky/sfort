@@ -1252,6 +1252,15 @@ contains
             v = gen_merge(n)
             return
         end if
+        if ((name == 'and' .or. name == 'or' .or. name == 'xor') .and. id == 0 .and. nkids(n) == 2) then
+            ! (gfortran's extensions: IAND, IOR and IEOR of INTEGER arguments,
+            ! .AND., .OR. and .NEQV. of LOGICAL ones.)
+            a = kid(n, 1)
+            if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+            call gnu_bitwise(n, is_logical(value_type(a)))
+            v = gen_expr(n)
+            return
+        end if
         if (name == 'associated') then
             v = gen_associated(n)
             return
@@ -2066,10 +2075,27 @@ contains
             pc = emit(OP_RMODEL, v%slot, x%slot, y%slot, merge(MD_BESSEL_JN, MD_BESSEL_YN, name == 'bessel_jn'), &
                       kind_of(y%ty), at_line, at_col)
 
+        case ('irand', 'rand')
+            ! gfortran's extensions: the next number of its generator (Park
+            ! and Miller's), which a FLAG of 1 restarts and another nonzero
+            ! one seeds; RAND a REAL in [0, 1).
+            if (nargs > 1) call error(upper(name)//' takes at most one argument')
+            a = 0
+            k = 0
+            if (nargs == 1) then
+                x = int_arg(1)
+                a = x%slot
+                k = 1
+            end if
+            v = temp(merge(TY_I4, TY_R4, name == 'irand'))
+            pc = emit(OP_CALL_INTRINSIC, v%slot, a, k, merge(S_IRAND, S_RAND, name == 'irand'), 4, at_line, at_col)
+
         case default
             if (len(private_hint(name)) > 0) call error('unknown function "'//name//'"'//private_hint(name))
             if (index(STANDARD_FUNCTIONS, ' '//name//' ') > 0) &
                 call error('the intrinsic function "'//name//'" is not supported yet')
+            if (len(gnu_replacement(name)) > 0) &
+                call error('the GNU extension "'//name//'" is not supported; the standard has '//gnu_replacement(name))
             call error('unknown function "'//name//'"; a function from a module needs a USE statement')
         end select
         if (spec_result /= TY_NONE) v = convert(v, spec_result)

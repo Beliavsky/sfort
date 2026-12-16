@@ -8,7 +8,7 @@ module sf_std
     implicit none
     private
     public :: std_level, intrinsic_year, std_set, std_require, std_extension, std_deleted, std_obsolescent, std_intrinsic, &
-              std_name, std_format, option_name
+              std_name, std_format, option_name, gnu_replacement
 
     !> The standard checked against, by its year (1990, 1995, 2003, 2008,
     !> 2018, 2023), or 0 for none.
@@ -175,7 +175,12 @@ contains
         if (std_level == 0) return
         year = intrinsic_year(name)
         if (year < 0) then
-            call std_extension('intrinsic "'//name//'"', line, col)
+            if (len(gnu_replacement(name)) > 0) then
+                call std_extension('intrinsic "'//name//'" (a GNU extension; the standard has '// &
+                                   gnu_replacement(name)//')', line, col)
+            else
+                call std_extension('intrinsic "'//name//'"', line, col)
+            end if
         else
             call std_require(year, 'intrinsic "'//name//'"', line, col)
         end if
@@ -209,11 +214,47 @@ contains
               'f_c_string', 'next', 'previous')
             y = 2023
         case ('isnan', 'dimag', 'dconjg', 'dcmplx', 'dreal', 'iargc', 'getarg', 'getenv', 'system', 'sleep', &
-              'flush_', 'rand', 'srand', 'irand', 'etime', 'dtime', 'fdate', 'time', 'ctime')
+              'flush', 'rand', 'srand', 'irand', 'etime', 'dtime', 'fdate', 'time', 'ctime', 'lnblnk', 'dfloat', &
+              'lshift', 'rshift', 'and', 'or', 'xor', 'exit', 'abort', 'second', 'time8', 'itime', 'idate', &
+              'ltime', 'gmtime')
             y = -1
         case default
             y = 1990
         end select
     end function intrinsic_year
+
+    !> The standard procedure or statement that replaces GNU extension name,
+    !> for messages and docs/gnu-extensions.md; '' when it is not one.
+    function gnu_replacement(name) result(s)
+        character(*), intent(in) :: name
+        character(:), allocatable :: s
+        select case (name)
+        case ('rand', 'irand'); s = 'RANDOM_NUMBER'
+        case ('srand'); s = 'RANDOM_SEED or RANDOM_INIT'
+        case ('iargc'); s = 'COMMAND_ARGUMENT_COUNT'
+        case ('getarg'); s = 'GET_COMMAND_ARGUMENT'
+        case ('getenv'); s = 'GET_ENVIRONMENT_VARIABLE'
+        case ('system'); s = 'EXECUTE_COMMAND_LINE'
+        case ('exit'); s = 'STOP'
+        case ('abort'); s = 'ERROR STOP'
+        case ('flush'); s = 'the FLUSH statement'
+        case ('lnblnk'); s = 'LEN_TRIM'
+        case ('dfloat'); s = 'DBLE'
+        case ('dreal'); s = 'REAL'
+        case ('dimag'); s = 'AIMAG'
+        case ('dconjg'); s = 'CONJG'
+        case ('dcmplx'); s = 'CMPLX with KIND='
+        case ('lshift'); s = 'SHIFTL'
+        case ('rshift'); s = 'SHIFTA'
+        case ('and'); s = 'IAND or .AND.'
+        case ('or'); s = 'IOR or .OR.'
+        case ('xor'); s = 'IEOR or .NEQV.'
+        case ('isnan'); s = 'IEEE_IS_NAN'
+        case ('etime', 'dtime', 'second'); s = 'CPU_TIME'
+        case ('time', 'time8', 'ctime', 'fdate', 'itime', 'idate', 'ltime', 'gmtime'); s = 'DATE_AND_TIME'
+        case ('sleep'); s = 'EXECUTE_COMMAND_LINE'
+        case default; s = ''
+        end select
+    end function gnu_replacement
 
 end module sf_std

@@ -305,6 +305,10 @@ expressions on arrays, enumeration types, TYPEOF, multiple subscripts, the
 AT edit descriptor, TOKENIZE and SPLIT), each with gfortran's errors on the
 original and the Fortran sfort writes for it. `python tools/showcase.py`
 regenerates the page from `examples/showcase`, checking every claim on it.
+It also translates gfortran's extension intrinsics that have a standard
+equivalent (`IARGC`, `GETARG`, `CALL EXIT`, `AND`, `LSHIFT`, ...):
+[docs/gnu-extensions.md](docs/gnu-extensions.md) lists them all, with the
+standard Fortran for each.
 
 - The compiler is gfortran, or the one given by `--fc name` or the
   `SFORT_FC` environment variable; `SFORT_FC_FLAGS` gives its options

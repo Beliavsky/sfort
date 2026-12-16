@@ -12,6 +12,7 @@
 module sf_typing
     use sf_base, only: i8, int_str, fixed_line, real_kind_for, int_kind_for, logical_kind_for
     use sf_ast
+    use sf_gnu, only: gnu_standard_form, gnu_bitwise
     use sf_format, only: format_t, parse_format, data_edits_for
     implicit none
     private
@@ -1744,6 +1745,15 @@ contains
                 return
             end if
             k = lookup(nodes(st)%name, cur_scope)
+            if (k == 0) then
+                ! (gfortran's extensions with a standard equivalent: that
+                ! equivalent, which may be another statement.)
+                call gnu_standard_form(st)
+                if (nodes(st)%kind /= N_CALL_STMT) then
+                    call type_stmt(st)
+                    return
+                end if
+            end if
             if (k > 0) then
                 if (syms(k)%what /= W_SUB .and. syms(k)%what /= W_EXT .and. syms(k)%what /= W_GENERIC) &
                     call fail(st, '"'//nodes(st)%name//'" is not a subroutine here')
@@ -2220,7 +2230,7 @@ contains
         select case (name)
         case ('random_number', 'random_seed', 'cpu_time', 'system_clock', 'date_and_time', 'move_alloc', &
               'get_command_argument', 'get_command', 'get_environment_variable', 'execute_command_line', &
-              'mvbits', 'random_init', 'split', 'tokenize')
+              'mvbits', 'random_init', 'split', 'tokenize', 'srand')
             yes = .true.
         case default
             yes = .false.
@@ -2670,6 +2680,8 @@ contains
                 return
             end select
         end if
+        ! (gfortran's extensions with a standard equivalent: that equivalent.)
+        call gnu_standard_form(e)
         t = type_intrinsic(e)
     end function type_call
 
@@ -2980,6 +2992,18 @@ contains
             t%rank = maxr
         case ('is_contiguous')
             t%ty = TT_LOGICAL
+            t%kind = 4
+        case ('and', 'or', 'xor')
+            ! (gfortran's extensions: IAND, IOR, IEOR, or .AND., .OR., .NEQV.)
+            call gnu_bitwise(e, t1%ty == TT_LOGICAL)
+            t = t1
+            t%rank = maxr
+        case ('rand')
+            ! (gfortran's extensions, kept: gfortran has them.)
+            t%ty = TT_REAL
+            t%kind = 4
+        case ('irand')
+            t%ty = TT_INT
             t%kind = 4
         case ('transfer')
             ! MOLD's type; a scalar for a scalar MOLD without SIZE.

@@ -120,6 +120,10 @@ module sf_vm
     !> The clock read by the last DATE_AND_TIME, for its arguments.
     character(10) :: dt_date = '', dt_time = '', dt_zone = ''
     integer :: dt_values(8) = 0
+    !> The state of gfortran's extension generator IRAND and RAND (as
+    !> libgfortran's 64-bit unsigned one, only ever negative just after a
+    !> negative seed).
+    integer(i8) :: gnu_rand_seed = 1
     integer(i8), parameter :: MIN4 = -2147483648_i8, MAX4 = 2147483647_i8
     integer(i8), parameter :: MAX8 = huge(1_i8), MIN8 = -huge(1_i8) - 1_i8
 
@@ -1036,6 +1040,37 @@ contains
                 call seti(s, int(prog%pfwd(-geti(a)), i8))
             else
                 call seti(s, geti(a))
+            end if
+        case (S_IRAND, S_RAND, S_SRAND)
+            ! gfortran's IRAND, RAND and SRAND (see sf_bytecode).
+            if (which == S_SRAND) then
+                n8 = int(geti(a), i4)
+                gnu_rand_seed = merge(n8, 123459876_i8, n8 /= 0)
+                return
+            end if
+            n8 = 0
+            if (b == 1) n8 = int(geti(a), i4)
+            if (n8 == 1) then
+                gnu_rand_seed = 123459876
+            else if (n8 /= 0) then
+                gnu_rand_seed = n8
+            end if
+            ! (16807 times the seed modulo 2**64, then modulo 2**31 - 1; a
+            ! negative seed s stands for 2**64 + s, and 2**64 is 4 modulo
+            ! 2**31 - 1.)
+            if (gnu_rand_seed >= 0) then
+                gnu_rand_seed = mod(16807_i8*gnu_rand_seed, MAX4)
+            else
+                gnu_rand_seed = modulo(4_i8 + 16807_i8*gnu_rand_seed, MAX4)
+            end if
+            if (which == S_IRAND) then
+                ib(s) = gnu_rand_seed
+                idf(s) = .true.
+            else
+                ! (The number less one, its low 9 bits cleared, over 2**31:
+                ! exact in single precision.)
+                rb(s) = real(iand(gnu_rand_seed - 1, not(511_i8)), dp)/2147483648.0_dp
+                rdf(s) = .true.
             end if
         case (S_BACKTRACE)
             ! The line of this call and of each active call, innermost first.

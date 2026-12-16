@@ -28,7 +28,9 @@
 !> may call each other in any order; recursion is reported at compile time.
 module sf_compiler
     use sf_base
-    use sf_std, only: std_level, intrinsic_year, std_require, std_intrinsic, std_extension, std_deleted, std_obsolescent, std_format
+    use sf_std, only: std_level, intrinsic_year, std_require, std_intrinsic, std_extension, std_deleted, std_obsolescent, std_format, &
+                      gnu_replacement
+    use sf_gnu, only: gnu_standard_form, gnu_bitwise
     use sf_ast
     use sf_bytecode
     use sf_vm, only: vm_run, ib, rb, lb, cb, zb, arrs

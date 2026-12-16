@@ -235,7 +235,9 @@ module sf_ast
     !>           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0,
     !>           op = IOMSG= variable or 0; name = 'unformatted' for an unformatted
     !>           WRITE or READ, 'parens' for another written with a control list
-    !>           (READ (*, *) and WRITE (*, *), which the backend keeps).  N_STOP: a = code (0 = none), b = QUIET= (0 = none), ival = 1 for ERROR STOP, 2 for PAUSE.
+    !>           (READ (*, *) and WRITE (*, *), which the backend keeps).
+    !>   N_STOP: a = code (0 = none), b = QUIET= (0 = none), ival = 1 for ERROR
+    !>           STOP, 2 for PAUSE.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0
