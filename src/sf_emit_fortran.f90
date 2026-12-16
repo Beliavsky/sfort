@@ -65,6 +65,21 @@ module sf_emit_fortran
     type :: str_t
         character(:), allocatable :: s
     end type str_t
+    !> - A variable a DATA statement gives its whole value (one set, every
+    !>   value a literal) becomes a named constant when nothing in its unit
+    !>   (or the unit's internal procedures) can define it, else a variable
+    !>   with that value as its initializer (which implies SAVE, as DATA
+    !>   does); in a module only the latter, as other units may define it.
+    !>   The DATA set is then left out. (find_data_inits; dinits for the unit
+    !>   being written, dsets the DATA sets left out.)
+    type :: dinit_t
+        character(:), allocatable :: name, init
+        !> Its declaration, or 0 for a name typed implicitly.
+        integer :: decl = 0
+        logical :: param = .false.
+    end type dinit_t
+    type(dinit_t), allocatable :: dinits(:)
+    integer, allocatable :: dsets(:)
     integer, allocatable :: enum_node(:), enum_host(:)
     type(str_t), allocatable :: enum_mod(:)
     !> (copy_unit: the lines of TYPEOF and CLASSOF declarations, rewritten.)
@@ -585,6 +600,7 @@ contains
         cur_u = m
         use_need = '|'
         use_seen = '|'
+        call find_data_inits(m, .false.)
         call emit_uses(m, use_at)
         do j = 1, nkids(m)
             if (nodes(kid(m, j))%kind == N_FUNCTION) then
@@ -593,6 +609,7 @@ contains
                 call emit_stmt(kid(m, j))
             end if
         end do
+        deallocate (dinits, dsets)
         call add_uses(use_at)
         cur_u = 0
         call specifics_public(m)
@@ -689,6 +706,8 @@ contains
         integer :: j, c, k, use_at, host_u
         character(:), allocatable :: host_need, host_seen
         logical :: started
+        type(dinit_t), allocatable :: host_dinits(:)
+        integer, allocatable :: host_dsets(:)
         ! (An internal procedure's are its own; its host's USE serves it.)
         host_u = cur_u
         host_need = '|'
@@ -697,6 +716,9 @@ contains
         host_seen = use_seen
         cur_u = u
         use_need = '|'
+        if (allocated(dinits)) call move_alloc(dinits, host_dinits)
+        if (allocated(dsets)) call move_alloc(dsets, host_dsets)
+        call find_data_inits(u, .true.)
         call emit_uses(u, use_at)
         started = .false.
         do j = 1, nkids(u)
@@ -728,6 +750,9 @@ contains
         cur_u = host_u
         use_need = host_need
         use_seen = host_seen
+        deallocate (dinits, dsets)
+        if (allocated(host_dinits)) call move_alloc(host_dinits, dinits)
+        if (allocated(host_dsets)) call move_alloc(host_dsets, dsets)
     end subroutine emit_body
 
     !> The USEs of the module entities what the unit's statements need
@@ -829,7 +854,7 @@ contains
         need = '|'
         call implicit_declarations(u, lines, need)
         do j = 1, size(lines)
-            call put(lines(j)%s)
+            call put_implicit_line(lines(j)%s)
         end do
         ! (Each ISO_FORTRAN_ENV name they use.)
         need = need(2:)
@@ -840,6 +865,620 @@ contains
             need = need(i + 1:)
         end do
     end subroutine emit_implicit
+
+    !> A declaration of names typed implicitly, "type :: a, b, ...": those
+    !> DATA initializes on lines of their own with their values.
+    subroutine put_implicit_line(line)
+        character(*), intent(in) :: line
+        character(:), allocatable :: spec, rest, nm, kept
+        integer :: p, c, q
+        p = index(line, ' :: ')
+        if (p == 0 .or. .not. allocated(dinits)) then
+            call put(line)
+            return
+        end if
+        spec = line(1:p - 1)
+        rest = line(p + 4:)
+        kept = ''
+        do
+            c = index(rest, ', ')
+            if (c == 0) then
+                nm = rest
+            else
+                nm = rest(1:c - 1)
+            end if
+            q = dinit_of(0, nm)
+            if (q > 0) then
+                call put(initialized(spec//' :: '//nm, q))
+            else
+                if (len(kept) > 0) kept = kept//', '
+                kept = kept//nm
+            end if
+            if (c == 0) exit
+            rest = rest(c + 2:)
+        end do
+        if (len(kept) > 0) call put(spec//' :: '//kept)
+    end subroutine put_implicit_line
+
+    !> The DATA initialization of name, declared by st (0: typed implicitly),
+    !> as an index of dinits, or 0.
+    integer function dinit_of(st, name) result(q)
+        integer, value :: st
+        character(*), intent(in) :: name
+        if (allocated(dinits)) then
+            do q = 1, size(dinits)
+                if (dinits(q)%decl == st .and. dinits(q)%name == name) return
+            end do
+        end if
+        q = 0
+    end function dinit_of
+
+    !> Declaration s of one entity with the value of dinits(q): PARAMETER
+    !> (not SAVE) for a named constant, and " = value".
+    function initialized(s, q) result(r)
+        character(*), intent(in) :: s
+        integer, value :: q
+        character(:), allocatable :: r
+        integer :: p
+        p = index(s, ' :: ')
+        r = s(1:p - 1)
+        if (dinits(q)%param) then
+            p = index(r, ', save')
+            if (p > 0) r = r(1:p - 1)//r(p + 6:)
+            r = r//', parameter'
+        end if
+        r = r//s(index(s, ' :: '):)//' = '//dinits(q)%init
+    end function initialized
+
+    !> The variables of unit u that DATA statements initialize whole and that
+    !> can instead have the value as an initializer (dinits), and the DATA
+    !> sets that then go (dsets); named constants if consts, where nothing
+    !> defines them.
+    subroutine find_data_inits(u, consts)
+        integer, value :: u
+        logical, intent(in) :: consts
+        integer :: j, k, st, arm, nobj, q, at, n
+        type(str_t), allocatable :: vals(:)
+        type(dinit_t), allocatable :: found(:)
+        integer, allocatable :: sizes(:), decls(:), ranks(:)
+        type(str_t), allocatable :: exts(:)
+        logical :: ok
+        allocate (dinits(0), dsets(0))
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            if (nodes(st)%kind /= N_DATA) cycle
+            do k = 1, nkids(st)
+                arm = kid(st, k)
+                nobj = nkids(nodes(arm)%a)
+                if (nobj == 0) cycle
+                allocate (sizes(nobj), decls(nobj), ranks(nobj), exts(nobj))
+                ok = expand_values(nodes(arm)%b, vals)
+                do q = 1, nobj
+                    if (.not. ok) exit
+                    ok = whole_candidate(u, kid(nodes(arm)%a, q), decls(q), sizes(q), ranks(q), exts(q)%s)
+                end do
+                if (ok) ok = sum(sizes) == size(vals)
+                if (ok) then
+                    allocate (found(nobj))
+                    at = 0
+                    do q = 1, nobj
+                        n = sizes(q)
+                        found(q)%name = nodes(kid(nodes(arm)%a, q))%name
+                        found(q)%decl = decls(q)
+                        if (.not. same_class(vals(at + 1:at + n), ranks(q) > 0)) ok = .false.
+                        found(q)%init = init_text(vals(at + 1:at + n), ranks(q), exts(q)%s)
+                        found(q)%param = consts
+                        if (consts) found(q)%param = .not. stmts_define(u, found(q)%name)
+                        at = at + n
+                    end do
+                    if (ok) then
+                        dinits = [dinits, found]
+                        dsets = [dsets, arm]
+                    end if
+                    deallocate (found)
+                end if
+                deallocate (sizes, decls, ranks, exts)
+            end do
+        end do
+    end subroutine find_data_inits
+
+    !> The values of a DATA set (N_ARGLIST v), each a literal (or a repeat
+    !> count, a literal too, times one), one text for each value given.
+    logical function expand_values(v, vals) result(ok)
+        integer, value :: v
+        type(str_t), allocatable, intent(out) :: vals(:)
+        integer :: j, k, r
+        integer(i8) :: cnt
+        character(:), allocatable :: t
+        allocate (vals(0))
+        ok = .false.
+        do j = 1, nkids(v)
+            k = kid(v, j)
+            cnt = 1
+            if (nodes(k)%kind == N_KWARG) then
+                if (.not. int_literal(nodes(k)%a, cnt)) return
+                if (cnt < 0 .or. cnt > 100000) return
+                k = nodes(k)%b
+            end if
+            if (len(value_class(k)) == 0) return
+            if (size(vals) + cnt > 100000) return
+            t = expr_text(k)
+            vals = [vals, (str_t(t), r=1, int(cnt))]
+        end do
+        ok = .true.
+    end function expand_values
+
+    !> The class of literal k (its type and kind as written), or '' when it
+    !> is not a literal or has a named kind (which might be declared after
+    !> the declaration that takes the value).
+    recursive function value_class(k0) result(c)
+        integer, value :: k0
+        character(:), allocatable :: c, t
+        integer :: k, p
+        k = k0
+        c = ''
+        if (nodes(k)%kind == N_UNARY) then
+            if (nodes(k)%op /= OP_NEG .and. nodes(k)%op /= OP_PLUS) return
+            if (nodes(k)%ival == 1) return
+            k = nodes(k)%a
+            if (nodes(k)%kind /= N_INT .and. nodes(k)%kind /= N_REAL) return
+        end if
+        select case (nodes(k)%kind)
+        case (N_INT, N_REAL)
+            t = nodes(k)%name
+            p = index(t, '_')
+            if (p > 0) then
+                if (verify(t(p + 1:), '0123456789') /= 0) return
+            end if
+            if (nodes(k)%kind == N_INT) then
+                c = 'i'
+            else if (scan(t, 'dD') > 0) then
+                c = 'd'
+            else
+                c = 'r'
+            end if
+            if (p > 0) c = c//t(p + 1:)
+        case (N_STR)
+            if (nodes(k)%b /= 0) return
+            c = 's'
+        case (N_LOGIC)
+            if (len(nodes(k)%name) > 0) then
+                if (verify(nodes(k)%name, '0123456789') /= 0) return
+            end if
+            c = 'l'//nodes(k)%name
+        case (N_CPLX)
+            if (len(value_class(nodes(k)%a)) == 0 .or. len(value_class(nodes(k)%b)) == 0) return
+            c = 'z'
+        end select
+    end function value_class
+
+    !> Whether the value texts can be the items of one array constructor
+    !> (when array): literals of one type and kind. (A scalar takes any.)
+    logical function same_class(vals, array) result(ok)
+        type(str_t), intent(in) :: vals(:)
+        logical, intent(in) :: array
+        integer :: j
+        ok = .true.
+        if (.not. array .or. size(vals) <= 1) return
+        if (all([(vals(j)%s == vals(1)%s, j=1, size(vals))])) return
+        do j = 2, size(vals)
+            if (text_class(vals(j)%s) /= text_class(vals(1)%s)) ok = .false.
+        end do
+    end function same_class
+
+    !> The class of a literal by its text, as value_class gives it.
+    function text_class(t) result(c)
+        character(*), intent(in) :: t
+        character(:), allocatable :: c, u
+        integer :: p
+        u = t
+        if (u(1:1) == '-' .or. u(1:1) == '+') u = u(2:)
+        p = index(u, '_')
+        if (u(1:1) == "'" .or. u(1:1) == '"') then
+            c = 's'
+        else if (u(1:1) == '(') then
+            c = 'z'
+        else if (u(1:1) == '.') then
+            c = 'l'
+            if (p > 0) c = c//u(p + 1:)
+        else
+            if (scan(u, '.eEdD') == 0) then
+                c = 'i'
+            else if (scan(u, 'dD') > 0) then
+                c = 'd'
+            else
+                c = 'r'
+            end if
+            if (p > 0) c = c//u(p + 1:)
+        end if
+    end function text_class
+
+    !> The initializer from value texts vals of a variable of rank r (and
+    !> extents exts, "e1, e2"): the value for a scalar, or for an array whose
+    !> values are all one; else an array constructor (SPREAD for a run of 4
+    !> or more; with a type spec for CHARACTER values of different lengths,
+    !> the longest, as each element is padded or cut to the variable's
+    !> length as DATA does), reshaped for rank 2 or more.
+    function init_text(vals, r, exts) result(s)
+        type(str_t), intent(in) :: vals(:)
+        integer, value :: r
+        character(*), intent(in) :: exts
+        character(:), allocatable :: s
+        integer :: j, m, longest
+        logical :: uneven
+        if (all([(vals(j)%s == vals(1)%s, j=1, size(vals))])) then
+            s = vals(1)%s
+            return
+        end if
+        uneven = .false.
+        longest = 0
+        if (text_class(vals(1)%s) == 's') then
+            longest = maxval([(str_length(vals(j)%s), j=1, size(vals))])
+            uneven = any([(str_length(vals(j)%s) /= longest, j=1, size(vals))])
+        end if
+        s = ''
+        j = 1
+        do while (j <= size(vals))
+            m = j
+            do while (m < size(vals))
+                if (vals(m + 1)%s /= vals(j)%s) exit
+                m = m + 1
+            end do
+            if (len(s) > 0) s = s//', '
+            if (m - j + 1 >= 4) then
+                s = s//'spread('//vals(j)%s//', 1, '//int_str(int(m - j + 1, i8))//')'
+                j = m + 1
+            else
+                s = s//vals(j)%s
+                j = j + 1
+            end if
+        end do
+        if (uneven) s = 'character(len='//int_str(int(longest, i8))//') :: '//s
+        s = '['//s//']'
+        if (r > 1) s = 'reshape('//s//', ['//exts//'])'
+    end function init_text
+
+    !> The length of the value of CHARACTER literal t ('...' or "...", its
+    !> quote doubled inside).
+    integer function str_length(t) result(n)
+        character(*), intent(in) :: t
+        integer :: j
+        n = 0
+        j = 2
+        do while (j < len(t))
+            n = n + 1
+            if (t(j:j) == t(1:1)) j = j + 1
+            j = j + 1
+        end do
+    end function str_length
+
+    !> Whether DATA object o (in unit u) is a whole variable that can take its
+    !> value as an initializer: a name, of a variable declared once in u (or
+    !> typed implicitly) with no attribute that forbids it, of intrinsic type,
+    !> with constant bounds, not in COMMON, EQUIVALENCE or a NAMELIST, and
+    !> initialized by this DATA set only. Its declaration (0: implicit),
+    !> size, rank and extents ("e1, e2").
+    logical function whole_candidate(u, o, decl, sz, rk, exts) result(ok)
+        integer, value :: u, o
+        integer, intent(out) :: decl, sz, rk
+        character(:), allocatable, intent(out) :: exts
+        integer :: j, k, st, sh, nsets, b
+        integer(i8) :: lo, hi
+        integer(i8), parameter :: bad = int(DECL_PARAMETER + DECL_ALLOCATABLE + DECL_POINTER + DECL_TARGET + &
+                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + &
+                                            DECL_OPTIONAL + DECL_VOLATILE + DECL_EXTERNAL + DECL_PROTECTED + &
+                                            DECL_VALUE + DECL_CLASS + DECL_BIND + DECL_LEN_STAR + &
+                                            DECL_LEN_COLON + DECL_KIND + DECL_LEN, i8)
+        character(:), allocatable :: x
+        ok = .false.
+        decl = 0
+        sz = 1
+        rk = 0
+        exts = ''
+        if (nodes(o)%kind /= N_NAME) return
+        x = nodes(o)%name
+        nsets = 0
+        sh = 0
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            select case (nodes(st)%kind)
+            case (N_COMMON, N_EQUIV, N_NAMELIST)
+                if (mentions(st, x)) return
+            case (N_DATA)
+                do k = 1, nkids(st)
+                    if (mentions(nodes(kid(st, k))%a, x)) nsets = nsets + 1
+                end do
+            case (N_DECL)
+                do k = 1, nkids(st)
+                    if (nodes(kid(st, k))%name /= x) cycle
+                    if (decl /= 0) return
+                    decl = st
+                    sh = nodes(kid(st, k))%b
+                    if (sh == 0) sh = nodes(st)%b
+                    if (nodes(kid(st, k))%c /= 0) return
+                end do
+            end select
+        end do
+        if (nsets /= 1) return
+        if (decl /= 0) then
+            if (iand(nodes(decl)%ival, bad) /= 0) return
+            select case (nodes(decl)%op)
+            case (BASE_DERIVED, BASE_PROCEDURE, BASE_TYPEOF)
+                return
+            case (BASE_IMPLICIT)
+                if (ann(decl)%ty == TT_NONE .or. ann(decl)%ty == TT_DERIVED) return
+            end select
+        end if
+        if (sh /= 0) then
+            if (nkids(sh) == 0) return
+            rk = nkids(sh)
+            do j = 1, rk
+                b = kid(sh, j)
+                lo = 1
+                if (nodes(b)%kind == N_RANGE) then
+                    if (nodes(b)%ival == 1 .or. nodes(b)%c /= 0) return
+                    if (.not. int_literal(nodes(b)%a, lo)) return
+                    if (.not. int_literal(nodes(b)%b, hi)) return
+                else
+                    if (.not. int_literal(b, hi)) return
+                end if
+                if (hi < lo) return
+                if (real(sz, kind(1d0))*real(hi - lo + 1, kind(1d0)) > 100000) return
+                sz = sz*int(hi - lo + 1)
+                if (j > 1) exts = exts//', '
+                exts = exts//int_str(hi - lo + 1)
+            end do
+        end if
+        ok = .true.
+    end function whole_candidate
+
+    !> The value of INTEGER literal n (or its negation), when it is one.
+    logical function int_literal(n, v) result(ok)
+        integer, value :: n
+        integer(i8), intent(out) :: v
+        integer :: k, p, ios
+        character(:), allocatable :: t
+        ok = .false.
+        v = 0
+        if (n <= 0) return
+        k = n
+        if (nodes(k)%kind == N_UNARY) then
+            if (nodes(k)%op /= OP_NEG .and. nodes(k)%op /= OP_PLUS) return
+            k = nodes(k)%a
+        end if
+        if (nodes(k)%kind /= N_INT) return
+        t = nodes(k)%name
+        p = index(t, '_')
+        if (p > 0) t = t(1:p - 1)
+        read (t, *, iostat=ios) v
+        if (ios /= 0) return
+        if (nodes(n)%kind == N_UNARY) then
+            if (nodes(n)%op == OP_NEG) v = -v
+        end if
+        ok = .true.
+    end function int_literal
+
+    !> Whether name x appears anywhere in the tree at n (a node named x, of
+    !> any kind; the IOMSG= and SIZE= of READ and WRITE too).
+    recursive logical function mentions(n, x) result(yes)
+        integer, value :: n
+        character(*), intent(in) :: x
+        integer :: j
+        yes = .false.
+        if (n <= 0 .or. n > size(nodes)) return
+        if (allocated(nodes(n)%name)) then
+            if (nodes(n)%name == x) then
+                yes = .true.
+                return
+            end if
+        end if
+        yes = mentions(nodes(n)%a, x) .or. mentions(nodes(n)%b, x) .or. mentions(nodes(n)%c, x) .or. &
+              mentions(nodes(n)%d, x)
+        if (yes) return
+        if (nodes(n)%kind == N_READ .or. nodes(n)%kind == N_PRINT) then
+            yes = mentions(nodes(n)%op, x)
+            if (nodes(n)%kind == N_READ .and. .not. yes) yes = mentions(int(nodes(n)%ival), x)
+            if (yes) return
+        end if
+        do j = 1, nkids(n)
+            if (mentions(kid(n, j), x)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function mentions
+
+    !> Whether a statement of unit u (or of its internal procedures) may
+    !> define variable x: conservatively, any use of it that is not plainly
+    !> a reference to its value.
+    logical function stmts_define(u, x) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: x
+        yes = kids_define(u, x)
+    end function stmts_define
+
+    !> Whether statement st may define x (see stmts_define).
+    recursive logical function stmt_defines(st, x) result(yes)
+        integer, value :: st
+        character(*), intent(in) :: x
+        integer :: j, k
+        yes = .false.
+        if (st <= 0) return
+        select case (nodes(st)%kind)
+        case (N_DECL, N_TYPEDEF, N_ATTR, N_DATA, N_INTERFACE, N_USE, N_ACCESS, N_IMPLICIT_NONE, N_ENUM_TYPE, &
+              N_EXIT, N_CYCLE, N_CONTINUE)
+            return
+        case (N_ASSIGN, N_FORALL_PUSH)
+            if (designator_base(nodes(st)%a) == x) then
+                yes = .true.
+            else
+                yes = expr_defines(nodes(st)%a, x) .or. expr_defines(nodes(st)%b, x)
+            end if
+        case (N_PRINT)
+            yes = mentions(nodes(st)%b, x) .or. mentions(nodes(st)%c, x) .or. mentions(nodes(st)%op, x)
+            if (.not. yes) yes = expr_defines(nodes(st)%a, x) .or. expr_defines(nodes(st)%d, x)
+            do j = 1, nkids(st)
+                if (yes) return
+                yes = expr_defines(kid(st, j), x)
+            end do
+        case (N_DO)
+            yes = designator_base(nodes(st)%a) == x
+            if (.not. yes) yes = expr_defines(nodes(st)%b, x) .or. expr_defines(nodes(st)%c, x) .or. &
+                                 expr_defines(nodes(st)%d, x)
+            if (.not. yes) yes = kids_define(st, x)
+        case (N_CALL_STMT)
+            if (nodes(st)%a /= 0) then
+                if (designator_base(nodes(st)%a) == x .or. expr_defines(nodes(st)%a, x)) then
+                    yes = .true.
+                    return
+                end if
+            end if
+            yes = actuals_define(st, x)
+        case (N_ASSOCIATE)
+            k = nodes(st)%a
+            do j = 1, nkids(k)
+                if (designator_base(nodes(kid(k, j))%a) == x .or. expr_defines(nodes(kid(k, j))%a, x)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+            yes = kids_define(st, x)
+        case (N_SELECT_TYPE, N_SELECT_RANK)
+            yes = designator_base(nodes(st)%a) == x .or. expr_defines(nodes(st)%a, x)
+            do j = 1, nkids(st)
+                if (yes) return
+                yes = kids_define(kid(st, j), x)
+            end do
+        case (N_IF, N_WHERE)
+            do j = 1, nkids(st)
+                k = kid(st, j)
+                if (yes) return
+                yes = expr_defines(nodes(k)%a, x)
+                if (.not. yes) yes = kids_define(k, x)
+            end do
+        case (N_SELECT)
+            yes = expr_defines(nodes(st)%a, x)
+            do j = 1, nkids(st)
+                k = kid(st, j)
+                if (yes) return
+                yes = expr_defines(nodes(k)%a, x)
+                if (.not. yes) yes = kids_define(k, x)
+            end do
+        case (N_DO_WHILE, N_DO_FOREVER, N_GOTO, N_ARITH_IF, N_STOP, N_RETURN)
+            yes = expr_defines(nodes(st)%a, x)
+            if (.not. yes) yes = kids_define(st, x)
+        case (N_BLOCK)
+            yes = mentions(nodes(st)%a, x)
+            if (.not. yes) yes = kids_define(st, x)
+        case (N_CONTAINS)
+            ! (Internal procedures: their statements, which may define x by
+            ! host association.)
+            do j = 1, nkids(st)
+                if (yes) return
+                yes = kids_define(kid(st, j), x)
+            end do
+        case default
+            ! (READ, OPEN, ALLOCATE, pointer assignment, FORALL, DO
+            ! CONCURRENT, NAMELIST, ...: any mention.)
+            yes = mentions(st, x)
+        end select
+    end function stmt_defines
+
+    !> Whether a statement among the kids of n may define x.
+    recursive logical function kids_define(n, x) result(yes)
+        integer, value :: n
+        character(*), intent(in) :: x
+        integer :: j
+        yes = .false.
+        do j = 1, nkids(n)
+            if (stmt_defines(kid(n, j), x)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function kids_define
+
+    !> Whether the actual arguments of call n (a CALL, or a reference to a
+    !> procedure that may define them) may define x: x, an element or a
+    !> part of it as an argument; or an expression that may.
+    recursive logical function actuals_define(n, x) result(yes)
+        integer, value :: n
+        character(*), intent(in) :: x
+        integer :: j, v
+        yes = .false.
+        do j = 1, nkids(n)
+            v = kid(n, j)
+            if (nodes(v)%kind == N_KWARG) v = nodes(v)%a
+            if (designator_base(v) == x .or. expr_defines(v, x)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function actuals_define
+
+    !> The variable designator e names (x in x, x(i), x(i)(1:2), x%c), or ''.
+    recursive function designator_base(e) result(s)
+        integer, value :: e
+        character(:), allocatable :: s
+        s = ''
+        if (e <= 0 .or. e > size(nodes)) return
+        select case (nodes(e)%kind)
+        case (N_NAME)
+            s = nodes(e)%name
+        case (N_CALL)
+            ! (A reference the typing pass did not see: as an array element.)
+            if (callee_of(e) == CALLEE_NONE .or. e > size(ann)) s = nodes(e)%name
+        case (N_SUBSTR, N_COMPONENT, N_COINDEX)
+            s = designator_base(nodes(e)%a)
+        end select
+    end function designator_base
+
+    !> What call e references (CALLEE_NONE ...): for a node the typing pass
+    !> did not see, as for a procedure, which may define its arguments.
+    integer function callee_of(e) result(c)
+        integer, value :: e
+        c = CALLEE_PROC
+        if (allocated(ann)) then
+            if (e <= size(ann)) c = ann(e)%callee
+        end if
+    end function callee_of
+
+    !> Whether expression e may define x: as an argument of a reference to a
+    !> procedure that is not intrinsic or a statement function, or as the
+    !> variable of an implied DO.
+    recursive logical function expr_defines(e, x) result(yes)
+        integer, value :: e
+        character(*), intent(in) :: x
+        integer :: j
+        yes = .false.
+        if (e <= 0 .or. e > size(nodes)) return
+        select case (nodes(e)%kind)
+        case (N_CALL)
+            if (callee_of(e) == CALLEE_PROC .and. nodes(e)%name /= x) then
+                yes = actuals_define(e, x)
+                return
+            end if
+        case (N_IMPLIED_DO)
+            if (designator_base(nodes(e)%a) == x) then
+                yes = .true.
+                return
+            end if
+        case (N_COMPONENT)
+            ! (A type-bound function's arguments.)
+            if (actuals_define(e, x)) then
+                yes = .true.
+                return
+            end if
+        case (N_INT, N_REAL, N_STR, N_LOGIC, N_NAME, N_BOZ)
+            return
+        end select
+        yes = expr_defines(nodes(e)%a, x) .or. expr_defines(nodes(e)%b, x) .or. expr_defines(nodes(e)%c, x) .or. &
+              expr_defines(nodes(e)%d, x)
+        do j = 1, nkids(e)
+            if (yes) return
+            yes = expr_defines(kid(e, j), x)
+        end do
+    end function expr_defines
 
     ! ------------------------------------------------------------------ statements
     !> Statement st, with the comments of the source before it and the
@@ -955,6 +1594,19 @@ contains
                 do j = 1, nkids(st)
                     call put(lb//decl_text(st, j))
                 end do
+            else if (any([(dinit_of(st, nodes(kid(st, j))%name) > 0, j=1, nkids(st))])) then
+                ! (Those DATA initializes: each with its value, on its own.)
+                block
+                    logical :: omit(nkids(st))
+                    integer :: q
+                    omit = [(dinit_of(st, nodes(kid(st, j))%name) > 0, j=1, nkids(st))]
+                    if (.not. all(omit)) call put(lb//decl_text(st, omit=omit))
+                    do j = 1, nkids(st)
+                        if (.not. omit(j)) cycle
+                        q = dinit_of(st, nodes(kid(st, j))%name)
+                        call put(initialized(decl_text(st, j), q))
+                    end do
+                end block
             else
                 call put(lb//decl_text(st))
             end if
@@ -1190,13 +1842,17 @@ contains
             end do
             call put(lb//s)
         case (N_DATA)
-            s = 'data '
+            ! (Not the sets whose variables have their values as initializers.)
+            s = ''
             do j = 1, nkids(st)
                 arm = kid(st, j)
-                if (j > 1) s = s//', '
+                if (allocated(dsets)) then
+                    if (any(dsets == arm)) cycle
+                end if
+                if (len(s) > 0) s = s//', '
                 s = s//list_text(nodes(arm)%a)//' /'//data_values(nodes(arm)%b)//'/'
             end do
-            call put(lb//s)
+            if (len(s) > 0) call put(lb//'data '//s)
         case (N_BLOCK)
             call put(lb//cn//'block')
             call emit_block(st)
@@ -1450,12 +2106,15 @@ contains
 
     !> The declaration st, or with only, only its entity only (a VALUE array
     !> among them is then declared INTENT(IN), not VALUE: see value copies).
-    recursive function decl_text(st, only) result(s)
+    recursive function decl_text(st, only, omit) result(s)
         integer, value :: st
         integer, intent(in), optional :: only
+        !> The entities left out (written by themselves).
+        logical, intent(in), optional :: omit(:)
         character(:), allocatable :: s
         integer :: j, e
         integer(i8) :: at
+        logical :: first
         at = nodes(st)%ival
         if (present(only)) then
             if (entity_rank(st, kid(st, only)) > 0 .and. iand(at, int(DECL_VALUE, i8)) /= 0) then
@@ -1496,13 +2155,18 @@ contains
         if (nodes(st)%b /= 0) s = s//', dimension('//shape_text(nodes(st)%b)//')'
         if (nodes(st)%op == BASE_IMPLICIT .and. ann(st)%ty == TT_NONE) s = s(3:)
         s = s//' :: '
+        first = .true.
         do j = 1, nkids(st)
             e = kid(st, j)
+            if (present(omit)) then
+                if (omit(j)) cycle
+            end if
             if (present(only)) then
                 if (j /= only) cycle
-            else if (j > 1) then
+            else if (.not. first) then
                 s = s//', '
             end if
+            first = .false.
             s = s//nodes(e)%name
             if (nodes(e)%b /= 0) s = s//'('//shape_text(nodes(e)%b)//')'
             if (nodes(e)%a /= 0) then

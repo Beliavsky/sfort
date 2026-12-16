@@ -23,6 +23,10 @@ module sf_typing
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
+    !> What an N_CALL references (tinfo_t callee): an array element, substring
+    !> or structure constructor; an intrinsic function; a statement function;
+    !> another procedure, which may define its actual arguments.
+    integer, parameter, public :: CALLEE_NONE = 0, CALLEE_INTRINSIC = 1, CALLEE_STMT_FN = 2, CALLEE_PROC = 3
 
     type :: tinfo_t
         integer :: ty = TT_NONE, kind = 0, rank = 0
@@ -52,6 +56,9 @@ module sf_typing
         !> operator): the specific procedure it resolves to, for the
         !> backend's pruning of unused procedures.
         character(:), allocatable :: specific
+        !> An N_CALL: what it references (CALLEE_NONE ...), for the backend's
+        !> test of whether a variable is ever defined.
+        integer :: callee = CALLEE_NONE
     end type tinfo_t
 
     !> An instance of a parameterized derived type (its TYPE definition node,
@@ -83,6 +90,8 @@ module sf_typing
         !> value and type with it (kind_text).
         integer :: as_kind = 0
         logical :: elemental = .false.
+        !> `W_FUNC`: a statement function.
+        logical :: stmt_fn = .false.
         !> `W_TYPE`: the scope of its components; W_MODULE: the module's scope;
         !> W_FUNC, W_SUB: the procedure's scope; W_GENERIC: the scope it is
         !> declared in.
@@ -682,6 +691,7 @@ contains
         syms(id)%known = .false.
         syms(id)%value = 0
         syms(id)%elemental = .false.
+        syms(id)%stmt_fn = .false.
         syms(id)%inner = 0
         syms(id)%pnode = 0
         syms(id)%enum_n = 0
@@ -1624,6 +1634,7 @@ contains
                 id = add_implicit(nodes(t)%name, cur_scope, W_VAR)
             end if
             syms(id)%what = W_FUNC
+            syms(id)%stmt_fn = .true.
             do q = 1, nkids(t)
                 d = lookup(nodes(kid(t, q))%name, cur_scope)
                 if (d == 0 .and. implicit_on(cur_scope)) d = add_implicit(nodes(kid(t, q))%name, cur_scope, W_VAR)
@@ -2599,6 +2610,7 @@ contains
             select case (syms(id)%what)
             case (W_VAR, W_PARAM)
                 t = syms(id)%t
+                t%callee = CALLEE_NONE
                 if (t%rank == 0 .and. t%ty /= TT_CHAR .and. syms(id)%what == W_VAR .and. &
                     file_function(nodes(e)%name)) then
                     ! (A type declaration of an external function of the file,
@@ -2607,6 +2619,7 @@ contains
                     do j = 1, nkids(e)
                         ta = type_expr(kid(e, j))
                     end do
+                    t%callee = CALLEE_PROC
                     return
                 end if
                 if (t%rank == 0) then
@@ -2638,12 +2651,14 @@ contains
                 end do
                 if (syms(id)%elemental .and. t%rank == 0) t%rank = r
                 if (t%ty == TT_NONE) call fail(e, 'the type of function "'//nodes(e)%name//'" is not known')
+                t%callee = merge(CALLEE_STMT_FN, CALLEE_PROC, syms(id)%stmt_fn)
                 return
             case (W_GENERIC)
                 do j = 1, nkids(e)
                     ta = type_expr(kid(e, j))
                 end do
                 t = generic_call(id, e)
+                t%callee = CALLEE_PROC
                 return
             case (W_TYPE)
                 ! A structure constructor (of a parameterized type: of the
@@ -2675,6 +2690,7 @@ contains
                 syms(id)%t = implicit_tinfo(nodes(e)%name, cur_scope)
                 call record_implicit(id)
                 t = syms(id)%t
+                t%callee = CALLEE_PROC
                 return
             case default
                 call fail(e, '"'//nodes(e)%name//'" is not a function here')
@@ -2684,6 +2700,7 @@ contains
         ! (gfortran's extensions with a standard equivalent: that equivalent.)
         call gnu_standard_form(e)
         t = type_intrinsic(e)
+        t%callee = CALLEE_INTRINSIC
     end function type_call
 
     ! ------------------------------------------------------------------ generics

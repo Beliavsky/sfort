@@ -2,7 +2,8 @@ C Title: FORTRAN 77 to free-form Fortran
 C Standard: FORTRAN 77 (legacy)
 C Fixed source form, implicit typing, a statement function, DATA, an
 C arithmetic IF and a computed GO TO: the backend writes free-form
-C Fortran with every name declared under IMPLICIT NONE and the
+C Fortran with every name declared under IMPLICIT NONE, the array DATA
+C initializes (and nothing changes) as a named constant, and the
 C arithmetic IF as an IF block (the other features it keeps as they are).
       PROGRAM LEGACY
       DIMENSION X(5)

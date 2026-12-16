@@ -3008,7 +3008,10 @@ contains
         integer, allocatable :: list(:), out(:)
         integer :: n, i, j, k, s, e, d, nl, no, spec_end, m
         logical :: save_all, data_split
+        !> DATA objects with no declaration (typed implicitly).
+        integer, allocatable :: undeclared(:)
         data_split = .false.
+        allocate (undeclared(0))
         n = nkids(unit)
         if (n == 0) return
         spec_end = n + 1
@@ -3021,6 +3024,7 @@ contains
             end select
         end do
         call data_saves()
+        if (size(undeclared) > 0) call declare_undeclared()
         if (.not. any_attr() .and. .not. own_lengths() .and. .not. data_split) return
         allocate (list(4*n + 4), out(4*n + 4))
         nl = 0
@@ -3096,6 +3100,9 @@ contains
                     nodes(m)%name = nodes(e)%name
                     call add_kid(k, m)
                     call push(out, no, k)
+                    ! (Made after data_saves: SAVEd here if DATA gives it values.)
+                    if (data_object(nodes(e)%name) .and. .not. is_arg(nodes(e)%name)) &
+                        nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
                 end if
                 d = kid(k, 1)
                 select case (nodes(s)%name)
@@ -3187,17 +3194,20 @@ contains
         recursive subroutine save_object(o)
             integer, value :: o
             integer :: q, t, y, w
+            logical :: declared
             if (nodes(o)%kind == N_IMPLIED_DO) then
                 do q = 1, nkids(o)
                     call save_object(kid(o, q))
                 end do
                 return
             end if
+            declared = .false.
             do q = 1, spec_end - 1
                 t = kid(unit, q)
                 if (nodes(t)%kind /= N_DECL) cycle
                 do y = 1, nkids(t)
                     if (nodes(kid(t, y))%name /= nodes(o)%name) cycle
+                    declared = .true.
                     ! (Declared with a dummy, which is not SAVEd: split first.)
                     if (any([(is_arg(nodes(kid(t, w))%name), w=1, nkids(t))])) then
                         data_split = .true.
@@ -3206,7 +3216,63 @@ contains
                     end if
                 end do
             end do
+            if (declared .or. nodes(o)%kind /= N_NAME) return
+            if (is_arg(nodes(o)%name)) return
+            ! (Not one an attribute statement, COMMON or EQUIVALENCE names,
+            ! which declare it in their own way.)
+            do q = 1, n
+                t = kid(unit, q)
+                select case (nodes(t)%kind)
+                case (N_ATTR, N_COMMON, N_EQUIV)
+                    if (names_in(t, nodes(o)%name)) return
+                end select
+            end do
+            do q = 1, size(undeclared)
+                if (nodes(kid(undeclared(q), 1))%name == nodes(o)%name) return
+            end do
+            t = new_node(N_DECL, nodes(o)%line, nodes(o)%col)
+            nodes(t)%op = BASE_IMPLICIT
+            nodes(t)%ival = int(DECL_SAVE, i8)
+            y = new_node(N_ENTITY, nodes(o)%line, nodes(o)%col)
+            nodes(y)%name = nodes(o)%name
+            call add_kid(t, y)
+            undeclared = [undeclared, t]
         end subroutine save_object
+
+        !> Whether name is that of node t or of a node under it.
+        recursive logical function names_in(t, name) result(yes)
+            integer, value :: t
+            character(*), intent(in) :: name
+            integer :: q
+            yes = .false.
+            if (t <= 0) return
+            if (allocated(nodes(t)%name)) yes = nodes(t)%name == name
+            if (.not. yes) yes = names_in(nodes(t)%a, name) .or. names_in(nodes(t)%b, name)
+            do q = 1, nkids(t)
+                if (yes) return
+                yes = names_in(kid(t, q), name)
+            end do
+        end function names_in
+
+        !> Declarations (SAVE, typed implicitly) of the DATA objects that have
+        !> none, before the first DATA statement (or the first executable
+        !> statement).
+        subroutine declare_undeclared()
+            integer :: q, at
+            integer, allocatable :: ks(:)
+            at = spec_end
+            do q = 1, spec_end - 1
+                if (nodes(kid(unit, q))%kind == N_DATA) then
+                    at = q
+                    exit
+                end if
+            end do
+            ks = [nodes(unit)%kids(1:at - 1), undeclared, nodes(unit)%kids(at:n)]
+            nodes(unit)%kids = ks
+            nodes(unit)%nk = size(ks)
+            n = size(ks)
+            spec_end = spec_end + size(undeclared)
+        end subroutine declare_undeclared
 
         !> Whether name is an object of a DATA statement of the unit.
         logical function data_object(name) result(yes)

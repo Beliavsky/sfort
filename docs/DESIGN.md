@@ -76,12 +76,13 @@ are cheap to do completely and expensive to redo.
 
 ## Storage: typed banks, not value records
 
-All values live in three plain arrays:
+All values live in plain arrays, one per bank:
 
 | Bank | Holds | Element type |
 |---|---|---|
 | integer | INTEGER of kinds 1, 2, 4 and 8 | `integer(int64)` |
 | real | REAL(4) and REAL(8) | `real(real64)` |
+| complex | COMPLEX, and REAL(16) (its bits) | `complex(real64)` |
 | logical | LOGICAL | `logical` |
 | character | CHARACTER | a string per slot |
 
@@ -108,6 +109,39 @@ COMPLEX(4) value is held at double precision but rounded to single after
 every operation; the VM does each COMPLEX(4) operation in single precision
 with the host's own complex arithmetic and library, so products, quotients,
 `**` and the elemental functions give gfortran's results exactly.
+
+### REAL(16)
+
+REAL(16), quadruple precision, is TY_R16. Its values are held in the
+COMPLEX bank, bit for bit: a `complex(8)` slot or `zv` element has 16
+bytes, as `real(real128)` has, and `transfer` moves between the two. So
+moves, arrays, sections, pointers, the heaps of derived types and CLASS(*)
+objects, TRANSFER and unformatted I/O all work on REAL(16) values with the
+COMPLEX bank's code unchanged; an array's kind (16) tells them apart where
+it matters (list-directed and formatted I/O, the reductions).
+
+Only the operations on the values read the bits as `real(real128)`. They
+are one op, OP_QUAD, whose `k` is the REAL operation it does (OP_RADD,
+OP_RFUNC, OP_RLT, OP_CVT_R_R, ...): `emit` makes OP_QUAD of a REAL operation
+whose kind is 16, so the compiler emits REAL(16) arithmetic as it emits
+REAL(8), with the kind; the conversions to INTEGER and to REAL(4) or (8),
+whose `k` is the result's kind, are emitted as OP_QUAD directly. The host
+computes each in its own real(16) (gfortran's arithmetic and libquadmath),
+so results are gfortran's bit for bit. Where gfortran's library has a
+real(16) intrinsic, the VM calls it: SIND and the other degree functions,
+SUM, NORM2 and MATMUL (with DIM= too), and list-directed and formatted
+output, which the host writes. gfortran has no real(16) SINPI ...
+ATAN2PI (they do not link), so those are computed as sfort folds constants.
+The numeric inquiries (HUGE, EPSILON, PRECISION, ...) are the host's.
+COMPLEX(16) is not supported: a COMPLEX value from a REAL(16) one is an
+error. The dynamic type of a CLASS(*) array is bank*32 + kind, so that
+kind 16 fits.
+
+A constant REAL power with an INTEGER exponent, such as `10.0**37`, is
+folded when compiled: computed in REAL(16) and rounded, as gfortran folds
+it correctly rounded (at run time both multiply, which can differ in the
+last bit). So is unary minus of a constant, so that `2.0**(-149)` is
+folded too.
 
 ## Arrays
 
@@ -593,7 +627,8 @@ type declarations are split into one per entity, and an attribute statement
 declaration and moves the declaration to the statement, so that a shape or
 value may use constants defined in between. A name with attributes but no
 type gets a declaration whose type is implicit (an error under IMPLICIT
-NONE). Variables named in DATA statements are marked SAVE, so they have
+NONE). Variables named in DATA statements are marked SAVE (one with no
+declaration gets one, typed implicitly), so they have
 static storage, and DATA then writes their initial values into that storage
 at compile time.
 
@@ -939,7 +974,7 @@ ALLOCATE gives the new element the length of the type-spec or of SOURCE=.
 A CLASS(*) array dummy is not an array of handles: it is bound to its
 actual argument (an array of intrinsic type) like any array dummy, and its
 storage array, marked `any_type`, takes the actual's bank and kind when
-bound, so its dynamic type is `bank*16 + kind` (`S_ARR_TYPE`). TYPE IS
+bound, so its dynamic type is `bank*32 + kind` (`S_ARR_TYPE`). TYPE IS
 (integer) compares that code and binds its associate name, a typed array,
 to the same storage, so values stored there reach the actual. An element
 passed to a CLASS(*) scalar dummy is wrapped like a scalar by a test of
@@ -1799,6 +1834,21 @@ unit from the source text as written, between the lines its node records
   lower bound is 1 (`lower_bound_one`), else from LBOUND; one meeting AT is
   indexed itself rather than packed into a temporary (`sfort_items<k>`).
 - Format strings with an apostrophe and no quote are delimited by quotes.
+- A variable a DATA set gives its whole value (`find_data_inits`: a whole
+  variable of intrinsic type and constant bounds, not a dummy, in COMMON,
+  EQUIVALENCE or a NAMELIST, or POINTER, TARGET or ALLOCATABLE, initialized
+  by that set alone, every value a literal) gets the value in its
+  declaration, and the set goes: `real, parameter :: x(5) = [...]` when
+  nothing in its unit, internal procedures included, may define it, else
+  `real, save :: x(5) = [...]`; in a module only the latter, as other units
+  may define it. "May define" is decided from the syntax, conservatively
+  (`stmt_defines`): the target of an assignment, a DO or implied-DO
+  variable, an argument of a CALL or of a reference to a procedure that is
+  neither intrinsic nor a statement function (the typing pass records which,
+  `tinfo_t%callee`), a selector, any mention in a READ, OPEN, ALLOCATE,
+  pointer assignment, FORALL and the like. Runs of four or more equal values
+  become SPREAD, rank 2 and more RESHAPE, and CHARACTER values of different
+  lengths a constructor with a type spec of the longest.
 
 `run_tests.py` checks the translation of a program test that ends with
 `! EMIT-CONTAINS: text` or `! EMIT-LACKS: text` lines: some line of the
