@@ -24,3 +24,5 @@ print '(*(at,:,","))', reshape(names, [1, 3]), s
 print '(*(at))', (names(i), '/', i = 1, 3)
 print '(a,"|",at,"|"/(at,a))', s, s, 'x  ', 'y  ', 'z  ', 'w  '
 end program at_edit
+! EMIT-CONTAINS: (trim(names(sfort_k)), sfort_k = lbound(names, 1), ubound(names, 1))
+! EMIT-LACKS: pack(names, .true.)

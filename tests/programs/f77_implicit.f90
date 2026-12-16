@@ -27,3 +27,8 @@
       implicit real (q)
       print *, q
       end subroutine ext
+! EMIT-CONTAINS: real(kind=real64) :: x
+! EMIT-CONTAINS: integer(kind=int64) :: kbig
+! EMIT-LACKS: real(8)
+! EMIT-LACKS: integer(4)
+! EMIT-CONTAINS: real(kind=real64) :: z, y

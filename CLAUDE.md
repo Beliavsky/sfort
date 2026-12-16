@@ -113,6 +113,8 @@ topic, and check `sf_typing.f90`/`sf_emit_fortran.f90` for the backend and
 - `tests/programs/name.f90`: a program whose output must match gfortran's.
   Where gfortran is wrong, `name.out` holds the right output (checked with
   another compiler) and the program's first comment says why.
+  `! EMIT-CONTAINS: text` and `! EMIT-LACKS: text` lines at its end check
+  what the Fortran backend writes (`--emit-fortran`).
 - `tests/errors/name.f90`: a program sfort must reject, ending with
   `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments.
 - `tests/multi/NAME/`: programs of several files (`ORDER` lists them).

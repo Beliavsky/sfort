@@ -24,6 +24,19 @@ module sf_emit_fortran
     character(:), allocatable :: out, src_text
     integer, allocatable :: line_start(:)
     integer :: nlines = 0, depth = 0
+    !> The labels some statement of the file branches to (GO TO, arithmetic
+    !> IF, ERR=, END=, EOR= of any I/O statement): only those are written (a DO's label is not,
+    !> its loop written with END DO).
+    logical, allocatable :: label_used(:)
+    !> The unit being written (for the kinds of what the backend declares),
+    !> and the names of modules that what it writes needs, as |module:name|
+    !> (ISO_FORTRAN_ENV kinds, the ordinals of enumerators): a USE of them
+    !> is added after the unit's own (add_uses).
+    integer :: cur_u = 0
+    character(:), allocatable :: use_need
+    !> Those a USE gave the unit or its hosts, and |module:*| for a module
+    !> used whole (an internal or module procedure needs no USE for them).
+    character(:), allocatable :: use_seen
     !> For --verbose: what was translated and what copied, and why.
     character(:), allocatable :: report
     !> Submodules of modules copied as written, copied at the end (a
@@ -109,16 +122,19 @@ module sf_emit_fortran
     logical :: lower_pdts = .false.
     !> - A conditional expression (F2023) in an assignment, CALL or PRINT is
     !>   computed before its statement, by an IF construct, into a temporary,
-    !>   sfort_c<k> (hoist_no, by node; ALLOCATABLE for arrays, which
+    !>   sfort_cond<k> (hoist_no, by node; ALLOCATABLE for arrays, which
     !>   gfortran 17 does not have, and CHARACTER), declared where the
-    !>   executable part starts. Elsewhere (a condition, an initializer) it
+    !>   executable part starts; the whole right side of an assignment is
+    !>   instead an IF construct assigning the variable in each branch
+    !>   (hoist_no -1). Elsewhere (a condition, an initializer) it
     !>   is written as it is. A CALL with a conditional argument whose
     !>   alternatives are variables or .NIL. becomes an IF construct with a
     !>   call for each alternative, as sfort compiles it.
     integer, allocatable :: hoist_no(:)
     integer :: nhoist = 0
     !> An array item of a PRINT or WRITE with AT edits (ann%at_lower): its
-    !> temporary, sfort_c<k> (packed to rank 1), indexed by sfort_k.
+    !> temporary, sfort_items<k> (packed to rank 1), indexed by sfort_k; -1
+    !> for a variable of rank 1, indexed itself.
     integer, allocatable :: at_no(:)
 
 contains
@@ -149,6 +165,7 @@ contains
         if (allocated(at_no)) deallocate (at_no)
         allocate (at_no(size(nodes)))
         at_no = 0
+        call find_used_labels()
         do i = 1, nenum
             call put_blank()
             call emit_enum_module(i)
@@ -244,31 +261,99 @@ contains
         out = out//repeat(' ', 4*depth)//s//achar(10)
     end subroutine put_comment
 
-    !> A statement, indented, split with "&" when long: a continuation line
-    !> starting with "&" continues the statement right after it, even inside
-    !> a token or a character literal.
+    !> A statement, indented, split with "&" when long, as a person would:
+    !> after a comma or at a blank outside character literals, the next line
+    !> indented further. Only where a part has no such place (a long
+    !> literal or name) is it split inside it, the next line starting with
+    !> "&" so that the statement continues right after it.
     subroutine put(s)
-        character(*), intent(in) :: s
         character(:), allocatable :: ind
-        integer :: i, n
+        character(*), intent(in) :: s
+        integer :: i, n, b, bc, j, d, dc
+        logical :: inside, inside_at_b
+        character :: q
         ind = repeat(' ', 4*min(depth, 10))
         if (len(s) <= WRAP) then
             out = out//ind//s//achar(10)
             return
         end if
         i = 1
-        do while (i <= len(s))
-            n = min(WRAP, len(s) - i + 1)
-            if (i == 1) then
-                out = out//ind//s(i:i + n - 1)
-            else
-                out = out//ind//'    &'//s(i:i + n - 1)
+        q = ' '
+        inside = .false.
+        do
+            if (len(s) - i + 1 <= WRAP) then
+                ! (The last part.)
+                if (i == 1) then
+                    out = out//ind//s(i:)//achar(10)
+                else if (inside) then
+                    out = out//ind//'    &'//s(i:)//achar(10)
+                else
+                    out = out//ind//'    '//s(i:)//achar(10)
+                end if
+                exit
             end if
-            i = i + n
-            if (i <= len(s)) then
+            ! Where to break in the next WRAP characters: a blank after a
+            ! comma in the second half of the line, the one fewest
+            ! parentheses deep (the last of those); else the last blank;
+            ! outside character literals.
+            b = 0
+            bc = 0
+            d = 0
+            dc = huge(1)
+            inside_at_b = .false.
+            do j = i, i + WRAP - 3
+                if (q /= ' ') then
+                    if (s(j:j) == q) q = ' '
+                else if (s(j:j) == '"' .or. s(j:j) == "'") then
+                    q = s(j:j)
+                else if (s(j:j) == '(' .or. s(j:j) == '[') then
+                    d = d + 1
+                else if (s(j:j) == ')' .or. s(j:j) == ']') then
+                    d = d - 1
+                else if (s(j:j) == ' ' .and. j > i) then
+                    b = j
+                    if (s(j - 1:j - 1) == ',' .and. j > i + WRAP/2 .and. d <= dc) then
+                        bc = j
+                        dc = d
+                    end if
+                end if
+            end do
+            if (bc > 0) b = bc
+            if (b == 0) then
+                ! (None: inside the part, the next line continuing it.)
+                n = WRAP
+                b = i + n - 1
+                inside_at_b = .true.
+            end if
+            ! (The quote state after b, for the next part.)
+            q = ' '
+            do j = 1, b
+                if (q /= ' ') then
+                    if (s(j:j) == q) q = ' '
+                else if (s(j:j) == '"' .or. s(j:j) == "'") then
+                    q = s(j:j)
+                end if
+            end do
+            if (i == 1) then
+                out = out//ind//trim(s(i:b))
+            else if (inside) then
+                out = out//ind//'    &'//trim(s(i:b))
+            else
+                out = out//ind//'    '//trim(s(i:b))
+            end if
+            if (inside_at_b) then
                 out = out//'&'//achar(10)
             else
-                out = out//achar(10)
+                out = out//' &'//achar(10)
+            end if
+            inside = inside_at_b
+            i = b + 1
+            ! (Blanks at a break go.)
+            if (.not. inside) then
+                do while (i <= len(s))
+                    if (s(i:i) /= ' ') exit
+                    i = i + 1
+                end do
             end if
         end do
     end subroutine put
@@ -277,8 +362,70 @@ contains
         integer, value :: st
         character(:), allocatable :: s
         s = ''
-        if (nodes(st)%label /= 0) s = int_str(int(nodes(st)%label, i8))//' '
+        if (labelled(st)) s = int_str(int(nodes(st)%label, i8))//' '
     end function label_of
+
+    !> Whether statement st has a label that is written (one branched to).
+    logical function labelled(st)
+        integer, value :: st
+        integer :: l
+        l = nodes(st)%label
+        labelled = .false.
+        if (l <= 0) return
+        if (l > size(label_used)) then
+            labelled = .true.
+        else
+            labelled = label_used(l)
+        end if
+    end function labelled
+
+    !> label_used, from the statements that branch.
+    subroutine find_used_labels()
+        integer :: n, j, b, ios
+        integer(i8) :: l
+        if (allocated(label_used)) deallocate (label_used)
+        allocate (label_used(99999))
+        label_used = .false.
+        do n = 1, size(nodes)
+            select case (nodes(n)%kind)
+            case (N_GOTO)
+                if (nodes(n)%op /= 1) call use_label(nodes(n)%ival)
+                do j = 1, nkids(n)
+                    call use_label(nodes(kid(n, j))%ival)
+                end do
+            case (N_ARITH_IF)
+                do j = 1, nkids(n)
+                    call use_label(nodes(kid(n, j))%ival)
+                end do
+            case (N_KWARG)
+                ! (ERR=, END=, EOR= of any I/O statement, such as OPEN.)
+                select case (nodes(n)%name)
+                case ('err', 'end', 'eor')
+                    b = nodes(n)%a
+                    if (b > 0 .and. b <= size(nodes)) then
+                        if (nodes(b)%kind == N_INT) then
+                            ! (A literal: its value is its text.)
+                            read (nodes(b)%name, *, iostat=ios) l
+                            if (ios == 0) call use_label(l)
+                            call use_label(nodes(b)%ival)
+                        end if
+                    end if
+                end select
+            end select
+            b = nodes(n)%branches
+            if (nodes(n)%kind == N_ACCESS) b = 0
+            if (b > 0 .and. b <= size(nodes)) then
+                do j = 1, nkids(b)
+                    call use_label(nodes(kid(b, j))%ival)
+                end do
+            end if
+        end do
+    contains
+        subroutine use_label(l)
+            integer(i8), intent(in) :: l
+            if (l >= 1 .and. l <= size(label_used)) label_used(l) = .true.
+        end subroutine use_label
+    end subroutine find_used_labels
 
     !> The Fortran backend: unit u, which cannot be translated, copied as
     !> written, with a comment saying why.
@@ -424,7 +571,7 @@ contains
     !> specification part and the procedures that are kept.
     subroutine emit_module(m)
         integer, value :: m
-        integer :: j, f, at
+        integer :: j, f, at, use_at
         logical :: any_proc
         call comments_before(nodes(m)%line)
         at = len(out)
@@ -435,7 +582,10 @@ contains
         in_module = .true.
         enum_public_done = .false.
         access_mod = m
-        call emit_uses(m)
+        cur_u = m
+        use_need = '|'
+        use_seen = '|'
+        call emit_uses(m, use_at)
         do j = 1, nkids(m)
             if (nodes(kid(m, j))%kind == N_FUNCTION) then
                 if (.not. pruned(kid(m, j))) any_proc = .true.
@@ -443,6 +593,8 @@ contains
                 call emit_stmt(kid(m, j))
             end if
         end do
+        call add_uses(use_at)
+        cur_u = 0
         call specifics_public(m)
         access_mod = 0
         in_module = .false.
@@ -479,6 +631,7 @@ contains
                 cmt_last = max(cmt_last, nodes(f)%end_line)
             end do
         end if
+        use_seen = '|'
         call comments_before(nodes(m)%end_line)
         call put('end module '//nodes(m)%name)
     end subroutine emit_module
@@ -533,9 +686,18 @@ contains
     !> VALUE arrays are made where the executable part starts.
     recursive subroutine emit_body(u)
         integer, value :: u
-        integer :: j, c, k
+        integer :: j, c, k, use_at, host_u
+        character(:), allocatable :: host_need, host_seen
         logical :: started
-        call emit_uses(u)
+        ! (An internal procedure's are its own; its host's USE serves it.)
+        host_u = cur_u
+        host_need = '|'
+        if (allocated(use_need)) host_need = use_need
+        if (.not. allocated(use_seen)) use_seen = '|'
+        host_seen = use_seen
+        cur_u = u
+        use_need = '|'
+        call emit_uses(u, use_at)
         started = .false.
         do j = 1, nkids(u)
             c = kid(u, j)
@@ -549,6 +711,7 @@ contains
                 depth = depth - 1
                 call put('contains')
                 depth = depth + 1
+                call add_uses(use_at)
                 do k = 1, nkids(c)
                     call put_blank()
                     call emit_procedure(kid(c, k))
@@ -561,7 +724,68 @@ contains
             call declare_hoists(u)
             call start_execution()
         end if
+        call add_uses(use_at)
+        cur_u = host_u
+        use_need = host_need
+        use_seen = host_seen
     end subroutine emit_body
+
+    !> The USEs of the module entities what the unit's statements need
+    !> (use_need), one per module, put where its USE statements end (at, a
+    !> position in out), once its statements are written.
+    subroutine add_uses(at)
+        integer, intent(in) :: at
+        character(:), allocatable :: rest, entry, mods, lines, md, names
+        integer :: i, c
+        if (len(use_need) <= 1) return
+        ! (The modules, in the order first needed.)
+        mods = '|'
+        rest = use_need(2:)
+        do
+            i = index(rest, '|')
+            if (i == 0) exit
+            entry = rest(1:i - 1)
+            rest = rest(i + 1:)
+            c = index(entry, ':')
+            if (index(mods, '|'//entry(1:c - 1)//'|') == 0) mods = mods//entry(1:c - 1)//'|'
+        end do
+        lines = ''
+        rest = mods(2:)
+        do
+            i = index(rest, '|')
+            if (i == 0) exit
+            md = rest(1:i - 1)
+            rest = rest(i + 1:)
+            names = module_names(md)
+            if (md == 'iso_fortran_env') then
+                lines = lines//repeat(' ', 4*min(depth, 10))//'use, intrinsic :: iso_fortran_env, only: '// &
+                        names//achar(10)
+            else
+                lines = lines//repeat(' ', 4*min(depth, 10))//'use '//md//', only: '//names//achar(10)
+            end if
+        end do
+        out = out(1:at)//lines//out(at + 1:)
+        use_seen = use_seen//use_need(2:)
+        use_need = '|'
+    contains
+        !> The names use_need has of module m, separated by commas.
+        function module_names(m) result(s)
+            character(*), intent(in) :: m
+            character(:), allocatable :: s, r, x
+            integer :: j
+            s = ''
+            r = use_need(2:)
+            do
+                j = index(r, '|')
+                if (j == 0) exit
+                x = r(1:j - 1)
+                r = r(j + 1:)
+                if (x(1:index(x, ':') - 1) /= m) cycle
+                if (len(s) > 0) s = s//', '
+                s = s//x(index(x, ':') + 1:)
+            end do
+        end function module_names
+    end subroutine add_uses
 
     logical function is_spec(st)
         integer, value :: st
@@ -574,17 +798,23 @@ contains
         end select
     end function is_spec
 
-    !> The unit's USE statements, then the modules of its enumeration types.
-    subroutine emit_uses(u)
+    !> The unit's USE statements, then the modules of its enumeration types;
+    !> at, where they end in out.
+    subroutine emit_uses(u, at)
         integer, value :: u
+        integer, intent(out) :: at
         integer :: j
         do j = 1, nkids(u)
             if (nodes(kid(u, j))%kind == N_USE) call emit_stmt(kid(u, j))
         end do
         do j = 1, nenum
-            if (enum_host(j) == u) call put('use '//enum_mod(j)%s)
+            if (enum_host(j) /= u) cycle
+            call put('use '//enum_mod(j)%s)
+            if (.not. allocated(use_seen)) use_seen = '|'
+            use_seen = use_seen//enum_mod(j)%s//':*|'
         end do
         if (helper_calls(u)) call put('use sfort_f2023, only: sfort_tokenize')
+        at = len(out)
         call emit_implicit(u)
     end subroutine emit_uses
 
@@ -593,11 +823,21 @@ contains
     subroutine emit_implicit(u)
         integer, value :: u
         type(why_t), allocatable :: lines(:)
-        integer :: j
+        character(:), allocatable :: need
+        integer :: j, i
         if (implicit_none_for(u)) call put('implicit none')
-        call implicit_declarations(u, lines)
+        need = '|'
+        call implicit_declarations(u, lines, need)
         do j = 1, size(lines)
             call put(lines(j)%s)
+        end do
+        ! (Each ISO_FORTRAN_ENV name they use.)
+        need = need(2:)
+        do
+            i = index(need, '|')
+            if (i == 0) exit
+            call need_iso(need(1:i - 1))
+            need = need(i + 1:)
         end do
     end subroutine emit_implicit
 
@@ -733,12 +973,19 @@ contains
             call emit_typedef(st)
         case (N_ASSIGN)
             call emit_hoists(st, lb)
-            if (has_moves(nodes(st)%b)) then
+            if (cond_assigned(st)) then
+                ! (Assigned in each branch, by emit_hoists.)
+                continue
+            else if (has_moves(nodes(st)%b)) then
                 call emit_moves(st, lb)
             else
                 call put(lb//expr_text(nodes(st)%a)//' = '//expr_text(nodes(st)%b))
             end if
         case (N_IF)
+            if (nodes(st)%ival == 1) then
+                call emit_logical_if(st, lb)
+                return
+            end if
             do j = 1, nkids(st)
                 arm = kid(st, j)
                 if (j == 1) then
@@ -783,6 +1030,8 @@ contains
         case (N_CYCLE)
             call put(lb//'cycle'//end_name(st))
         case (N_CONTINUE)
+            ! (Not one whose label nothing branches to, such as a DO's end.)
+            if (nodes(st)%label /= 0 .and. len(lb) == 0) return
             call put(lb//'continue')
         case (N_RETURN)
             call put(lb//'return')
@@ -800,8 +1049,8 @@ contains
             call emit_hoists(st, lb)
             if (ann(st)%at_lower) then
                 do j = 1, nkids(st)
-                    if (at_no(kid(st, j)) == 0) cycle
-                    call put('sfort_c'//int_str(int(at_no(kid(st, j)), i8))//' = pack('// &
+                    if (at_no(kid(st, j)) <= 0) cycle
+                    call put('sfort_items'//int_str(int(at_no(kid(st, j)), i8))//' = pack('// &
                              expr_text(kid(st, j))//', .true.)')
                 end do
             end if
@@ -875,7 +1124,7 @@ contains
             ! IF (e) l1, l2, l3: e once, in a temporary, then the branch.
             call put(lb//'block')
             depth = depth + 1
-            call put(type_name_of(ann(st))//' :: sfort_aif')
+            call put(type_text(ann(st))//' :: sfort_aif')
             call put('sfort_aif = '//expr_text(nodes(st)%a))
             call put('if (sfort_aif < 0) then')
             call put('    go to '//int_str(nodes(kid(st, 1))%ival))
@@ -1041,6 +1290,61 @@ contains
         end select
     end function reduce_op
 
+    !> A logical IF (with label lb): IF (c) statement as in the source when
+    !> its statement is written as one line, else (temporaries before it, or
+    !> continuation lines) an IF construct.
+    recursive subroutine emit_logical_if(st, lb)
+        integer, value :: st
+        character(*), intent(in) :: lb
+        character(:), allocatable :: saved, block_body, body, code, c
+        integer :: arm, i, nl
+        character :: q
+        arm = kid(st, 1)
+        ! (The statement, written once, into block_body.)
+        saved = out
+        out = ''
+        call emit_block(arm)
+        block_body = out
+        out = saved
+        nl = index(block_body, achar(10))
+        body = ''
+        if (nl == len(block_body) .and. nl > 0) body = trim(adjustl(block_body(1:nl - 1)))
+        if (len(body) > 0) then
+            if (body(1:1) == '!' .or. body(len(body):len(body)) == '&') body = ''
+        end if
+        if (len(body) == 0) then
+            call put(lb//'if ('//expr_text(nodes(arm)%a)//') then')
+            out = out//block_body
+            call put('end if')
+            return
+        end if
+        ! (Its trailing comment, kept for the end.)
+        code = body
+        c = ''
+        q = ' '
+        do i = 1, len(body)
+            if (q /= ' ') then
+                if (body(i:i) == q) q = ' '
+            else if (body(i:i) == '"' .or. body(i:i) == "'") then
+                q = body(i:i)
+            else if (body(i:i) == '!') then
+                code = trim(body(1:i - 1))
+                c = body(i:)
+                exit
+            end if
+        end do
+        call put(lb//'if ('//expr_text(nodes(arm)%a)//') '//code)
+        if (len(c) > 0) then
+            nl = len(out) - 1
+            i = index(out(1:nl), achar(10), back=.true.)
+            if (nl - i + 2 + len(c) <= 132) then
+                out = out(1:nl)//'  '//c//achar(10)
+            else
+                out = out(1:i)//repeat(' ', 4*depth)//c//achar(10)//out(i + 1:)
+            end if
+        end if
+    end subroutine emit_logical_if
+
     recursive subroutine emit_block(b)
         integer, value :: b
         integer :: j
@@ -1162,7 +1466,7 @@ contains
         end if
         if (nodes(st)%op == BASE_IMPLICIT .and. ann(st)%ty /= TT_NONE) then
             ! (DIMENSION x(n) and the like: the implicit type, made explicit.)
-            s = type_name_of(ann(st))
+            s = type_text(ann(st))
         else if (nodes(st)%op == BASE_IMPLICIT) then
             ! Attributes alone, as in EXTERNAL f (the leading comma goes).
             s = ''
@@ -1754,12 +2058,15 @@ contains
 
     !> The kids of n (arguments, objects, specifiers), separated by commas.
     !> Element p of the rank-1 array v of a multiple subscript: an item of
-    !> an array constructor, or v(lbound(v, 1) + p - 1).
+    !> an array constructor, v(p) for a variable whose lower bound is 1 as
+    !> declared, or v(lbound(v, 1) + p - 1).
     recursive function part_text(v, p) result(s)
         integer, value :: v, p
         character(:), allocatable :: s
         if (nodes(v)%kind == N_ARRAY_CONS) then
             s = expr_text(kid(v, p))
+        else if (nodes(v)%kind == N_NAME .and. lower_bound_one(nodes(v)%name, cur_u)) then
+            s = expr_text(v)//'('//int_str(int(p, i8))//')'
         else
             s = expr_text(v)
             s = s//'(lbound('//s//', 1) + '//int_str(int(p - 1, i8))//')'
@@ -1814,7 +2121,7 @@ contains
         end if
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
             .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0 .and. &
-            .not. nml_format(nodes(st)%a)) then
+            .not. nml_format(nodes(st)%a) .and. nodes(st)%name /= 'parens') then
             s = 'print '//ft
             if (nkids(st) > 0) s = s//', '//items
             return
@@ -1887,8 +2194,11 @@ contains
                 if (nodes(x)%d /= 0) s = s//', '//expr_text(nodes(x)%d)
                 s = s//')'
             else if (at_no(x) > 0) then
-                nm = 'sfort_c'//int_str(int(at_no(x), i8))
+                nm = 'sfort_items'//int_str(int(at_no(x), i8))
                 s = s//'(trim('//nm//'(sfort_k)), sfort_k = 1, size('//nm//'))'
+            else if (at_no(x) < 0) then
+                nm = expr_text(x)
+                s = s//'(trim('//nm//'(sfort_k)), sfort_k = lbound('//nm//', 1), ubound('//nm//', 1))'
             else if (ann(x)%at_trim) then
                 s = s//'trim('//expr_text(x)//')'
             else
@@ -1904,7 +2214,7 @@ contains
         unformatted = nodes(st)%name == 'unformatted'
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
             nodes(st)%ival == 0 .and. .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0 .and. &
-            .not. nml_format(nodes(st)%a)) then
+            .not. nml_format(nodes(st)%a) .and. nodes(st)%name /= 'parens') then
             s = 'read '//format_text(nodes(st)%a)
             if (nkids(st) > 0) s = s//', '//list_text(st)
             return
@@ -2021,10 +2331,12 @@ contains
             s = nodes(e)%name(1:1)//"'"//nodes(e)%name(2:)//"'"
             if (ann(e)%boz_wrap) then
                 ! (Where F2023 gives it the type of its target.)
+                nm = kind_used(ann(e)%ty, ann(e)%kind)
+                if (len(nm) > 0) s = s//', kind='//nm
                 if (ann(e)%ty == TT_INT) then
-                    s = 'int('//s//', '//int_str(int(ann(e)%kind, i8))//')'
+                    s = 'int('//s//')'
                 else
-                    s = 'real('//s//', '//int_str(int(ann(e)%kind, i8))//')'
+                    s = 'real('//s//')'
                 end if
             end if
         case (N_CPLX)
@@ -2149,7 +2461,7 @@ contains
         case (N_COND)
             if (e <= size(hoist_no)) then
                 if (hoist_no(e) > 0) then
-                    s = 'sfort_c'//int_str(int(hoist_no(e), i8))
+                    s = 'sfort_cond'//int_str(int(hoist_no(e), i8))
                     return
                 end if
             end if
@@ -2177,10 +2489,16 @@ contains
         end select
     end function expr_text
 
+    !> Character literal t, quoted with ', or with " when t has ' and no "
+    !> (no doubled quotes to read).
     function quoted(t) result(s)
         character(*), intent(in) :: t
         character(:), allocatable :: s
         integer :: i
+        if (index(t, "'") > 0 .and. index(t, '"') == 0) then
+            s = '"'//t//'"'
+            return
+        end if
         s = "'"
         do i = 1, len(t)
             if (t(i:i) == "'") then
@@ -2272,21 +2590,37 @@ contains
             select case (nodes(st)%kind)
             case (N_ASSIGN)
                 call scan_expr(nodes(st)%a)
-                call scan_expr(nodes(st)%b)
+                if (cond_assigned(st)) then
+                    ! (x = (c ? a : b): an IF construct assigning x in each
+                    ! branch, hoist_no -1; conditionals in a and b, as others.)
+                    a = nodes(st)%b
+                    do q = 1, nkids(a)
+                        call scan_expr(kid(a, q))
+                    end do
+                    hoist_no(a) = -1
+                else
+                    call scan_expr(nodes(st)%b)
+                end if
             case (N_PRINT)
                 do q = 1, nkids(st)
                     call scan_expr(kid(st, q))
                 end do
                 if (ann(st)%at_lower) then
-                    ! (Each CHARACTER array item, packed into a temporary.)
+                    ! (Each CHARACTER array item, packed into a temporary; a
+                    ! variable of rank 1 is indexed itself, at_no -1.)
                     do q = 1, nkids(st)
                         a = kid(st, q)
                         if (nodes(a)%kind == N_IMPLIED_DO) cycle
                         if (ann(a)%ty /= TT_CHAR .or. ann(a)%rank == 0) cycle
+                        need_k = .true.
+                        if (nodes(a)%kind == N_NAME .and. ann(a)%rank == 1) then
+                            at_no(a) = -1
+                            cycle
+                        end if
                         nhoist = nhoist + 1
                         at_no(a) = nhoist
                         need_k = .true.
-                        call put('character(len=:), allocatable :: sfort_c'//int_str(int(nhoist, i8))//'(:)')
+                        call put('character(len=:), allocatable :: sfort_items'//int_str(int(nhoist, i8))//'(:)')
                     end do
                 end if
             case (N_CALL_STMT)
@@ -2342,29 +2676,57 @@ contains
                 ! (A scalar too: gfortran 17's own conditional expressions
                 ! are new, and crash on some, such as print *, (c ? -a : a).)
                 if (ann(x)%ty == TT_CHAR) then
-                    call put('character(len=:), allocatable :: sfort_c'//int_str(int(nhoist, i8)))
+                    call put('character(len=:), allocatable :: sfort_cond'//int_str(int(nhoist, i8)))
                 else
-                    call put(type_text(ann(x))//' :: sfort_c'//int_str(int(nhoist, i8)))
+                    call put(type_text(ann(x))//' :: sfort_cond'//int_str(int(nhoist, i8)))
                 end if
                 return
             end if
             shp = repeat(':, ', ann(x)%rank)
             shp = shp(1:len(shp) - 2)
-            call put(type_text(ann(x))//', allocatable :: sfort_c'//int_str(int(nhoist, i8))//'('//shp//')')
+            call put(type_text(ann(x))//', allocatable :: sfort_cond'//int_str(int(nhoist, i8))//'('//shp//')')
         end subroutine scan_expr
     end subroutine declare_hoists
 
+    !> The type-spec of t for a declaration the backend adds to the unit being
+    !> written (cur_u), its kind spelled as kind_text gives it.
     function type_text(t) result(s)
         type(tinfo_t), intent(in) :: t
-        character(:), allocatable :: s
-        select case (t%ty)
-        case (TT_INT); s = 'integer('//int_str(int(t%kind, i8))//')'
-        case (TT_REAL); s = 'real('//int_str(int(t%kind, i8))//')'
-        case (TT_COMPLEX); s = 'complex('//int_str(int(t%kind, i8))//')'
-        case (TT_LOGICAL); s = 'logical('//int_str(int(t%kind, i8))//')'
-        case default; s = 'character(len=:)'
-        end select
+        character(:), allocatable :: s, iso
+        if (t%ty == TT_CHAR) then
+            s = 'character(len=:)'
+            return
+        end if
+        s = decl_type_text(t, cur_u, iso)
+        call need_iso(iso)
     end function type_text
+
+    !> Kind k of type ty as written in the unit being written ('' for the
+    !> default kind).
+    function kind_used(ty, k) result(s)
+        integer, value :: ty, k
+        character(:), allocatable :: s, iso
+        s = kind_text(ty, k, cur_u, iso)
+        call need_iso(iso)
+    end function kind_used
+
+    !> The ISO_FORTRAN_ENV constant nm ('' for none) is used by the unit
+    !> being written.
+    subroutine need_iso(nm)
+        character(*), intent(in) :: nm
+        if (len(nm) == 0) return
+        call need_use('iso_fortran_env', nm)
+    end subroutine need_iso
+
+    !> Entity nm of module md is used by the unit being written: a USE of it
+    !> is added, unless the unit or a host has one.
+    subroutine need_use(md, nm)
+        character(*), intent(in) :: md, nm
+        if (.not. allocated(use_need)) use_need = '|'
+        if (.not. allocated(use_seen)) use_seen = '|'
+        if (index(use_seen, '|'//md//':'//nm//'|') > 0 .or. index(use_seen, '|'//md//':*|') > 0) return
+        if (index(use_need, '|'//md//':'//nm//'|') == 0) use_need = use_need//md//':'//nm//'|'
+    end subroutine need_use
 
     !> Before statement st: its conditional expressions of arrays, innermost
     !> first, each into its temporary.
@@ -2488,7 +2850,12 @@ contains
             call walk_kids(x)
             if (nodes(x)%kind /= N_COND .or. x > size(hoist_no)) return
             if (hoist_no(x) == 0) return
-            nm = 'sfort_c'//int_str(int(hoist_no(x), i8))
+            if (hoist_no(x) > 0) then
+                nm = 'sfort_cond'//int_str(int(hoist_no(x), i8))
+            else
+                ! (The whole right side of assignment st: its variable.)
+                nm = expr_text(nodes(st)%a)
+            end if
             do q = 1, nkids(x), 2
                 if (q == nkids(x)) then
                     call put('else')
@@ -2511,6 +2878,21 @@ contains
             first = .false.
         end function label
     end subroutine emit_hoists
+
+    !> Whether assignment st's right side is a conditional expression as a
+    !> whole, which the backend writes as an IF construct assigning the
+    !> variable in each branch (no temporary).
+    logical function cond_assigned(st) result(yes)
+        integer, value :: st
+        integer :: b
+        yes = .false.
+        if (nodes(st)%kind /= N_ASSIGN) return
+        b = nodes(st)%b
+        if (b <= 0 .or. b > size(hoist_no)) return
+        if (nodes(b)%kind /= N_COND) return
+        if (has_moves(b)) return
+        yes = .true.
+    end function cond_assigned
 
     !> CALL name(args) (keywords kws, '' for positional): a conditional
     !> argument that needs it gives an IF construct with a call for each
@@ -2586,17 +2968,18 @@ contains
     !> empty ones included).
     subroutine emit_helper_module()
         integer :: k
-        character(1) :: kc
+        character(:), allocatable :: kc
         call put('! TOKENIZE (F2023), which gfortran does not have yet.')
         call put('module sfort_f2023')
         depth = depth + 1
+        call put('use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64')
         call put('implicit none')
         call put('private')
         call put('public :: sfort_tokenize')
         call put('interface sfort_tokenize')
         depth = depth + 1
-        call put('module procedure sfort_tokenize_tokens, sfort_tokenize_1, sfort_tokenize_2, '// &
-                 'sfort_tokenize_4, sfort_tokenize_8')
+        call put('module procedure sfort_tokenize_tokens, sfort_tokenize_int8, sfort_tokenize_int16, '// &
+                 'sfort_tokenize_int32, sfort_tokenize_int64')
         depth = depth - 1
         call put('end interface sfort_tokenize')
         depth = depth - 1
@@ -2645,12 +3028,12 @@ contains
         depth = depth - 1
         call put('end subroutine sfort_tokenize_tokens')
         do k = 1, 4
-            kc = achar(iachar('0') + 2**(k - 1))
+            kc = 'int'//int_str(int(8*2**(k - 1), i8))
             call put_blank()
             call put('pure subroutine sfort_tokenize_'//kc//'(string, set, first, last)')
             depth = depth + 1
             call put('character(*), intent(in) :: string, set')
-            call put('integer('//kc//'), allocatable, intent(out) :: first(:), last(:)')
+            call put('integer(kind='//kc//'), allocatable, intent(out) :: first(:), last(:)')
             call put('integer, allocatable :: f(:), l(:)')
             call put('call sfort_positions(string, set, f, l)')
             call put('first = f')
@@ -2722,18 +3105,26 @@ contains
     end subroutine find_enums
 
     !> The module of enumeration type k: a derived type of one INTEGER
-    !> component (the ordinal), its enumerators as constants, and generic
-    !> INT, HUGE, NEXT, PREVIOUS and relational operators.
+    !> component (the ordinal), its enumerators as constants (and their
+    !> ordinals, sfort_ord_<enumerator>, for SELECT CASE), and generic INT,
+    !> HUGE, NEXT, PREVIOUS and relational operators.
     subroutine emit_enum_module(k)
         integer, value :: k
         integer :: e, j, n
-        character(:), allocatable :: t, list, nn
+        character(:), allocatable :: t, list, nn, first, last, ords
         character(2), parameter :: rel_name(6) = ['eq', 'ne', 'lt', 'le', 'gt', 'ge']
         character(2), parameter :: rel_op(6) = ['==', '/=', '< ', '<=', '> ', '>=']
         e = enum_node(k)
         t = nodes(e)%name
         n = nkids(e)
         nn = int_str(int(n, i8))
+        first = 'sfort_ord_'//nodes(kid(e, 1))%name
+        last = 'sfort_ord_'//nodes(kid(e, n))%name
+        ords = ''
+        do j = 1, n
+            if (j > 1) ords = ords//', '
+            ords = ords//'sfort_ord_'//nodes(kid(e, j))%name
+        end do
         call put('! The enumeration type '//t//' (F2023), as a derived type.')
         call put('module '//enum_mod(k)%s)
         depth = depth + 1
@@ -2744,14 +3135,18 @@ contains
             list = list//', '//nodes(kid(e, j))%name
         end do
         call put('public :: '//list)
+        call put('public :: '//ords)
         call put('public :: int, huge, next, previous, operator(==), operator(/=), operator(<), operator(<=), '// &
                  'operator(>), operator(>=)')
         call put('type :: '//t)
         call put('    integer :: sfort_ord')
         call put('end type '//t)
         do j = 1, n
-            call put('type('//t//'), parameter :: '//nodes(kid(e, j))%name//' = '//t//'('// &
-                     int_str(int(j, i8))//')')
+            call put('integer, parameter :: sfort_ord_'//nodes(kid(e, j))%name//' = '//int_str(int(j, i8)))
+        end do
+        do j = 1, n
+            call put('type('//t//'), parameter :: '//nodes(kid(e, j))%name//' = '//t//'(sfort_ord_'// &
+                     nodes(kid(e, j))%name//')')
         end do
         call put('interface int')
         call put('    module procedure sfort_int')
@@ -2779,10 +3174,10 @@ contains
         call put('end function sfort_int')
         call put('pure type('//t//') function sfort_huge(x)')
         call put('    type('//t//'), intent(in) :: x(..)')
-        call put('    sfort_huge = '//t//'('//nn//')')
+        call put('    sfort_huge = '//t//'('//last//')')
         call put('end function sfort_huge')
-        call step('next', '<', nn, '+', 'last ')
-        call step('previous', '>', '1', '-', 'first')
+        call step('next', '<', last, '+', 'last ')
+        call step('previous', '>', first, '-', 'first')
         do j = 1, 6
             call put('elemental logical function sfort_'//rel_name(j)//'(a, b)')
             call put('    type('//t//'), intent(in) :: a, b')
@@ -2828,7 +3223,9 @@ contains
         end do
     end function upper_word
 
-    !> CASE values of an enumeration: the enumerators' ordinals.
+    !> CASE values of an enumeration: the enumerators' ordinals, by the names
+    !> their module gives them (sfort_ord_<enumerator>, as the type defines
+    !> it, used from that module where the unit does not use it whole).
     function ordinals_text(list) result(s)
         integer, value :: list
         character(:), allocatable :: s
@@ -2838,13 +3235,31 @@ contains
             v = kid(list, j)
             if (j > 1) s = s//', '
             if (nodes(v)%kind == N_RANGE) then
-                if (nodes(v)%a /= 0) s = s//int_str(int(ann(nodes(v)%a)%ord, i8))
+                if (nodes(v)%a /= 0) s = s//ordinal_name(nodes(v)%a)
                 s = s//':'
-                if (nodes(v)%b /= 0) s = s//int_str(int(ann(nodes(v)%b)%ord, i8))
+                if (nodes(v)%b /= 0) s = s//ordinal_name(nodes(v)%b)
             else
-                s = s//int_str(int(ann(v)%ord, i8))
+                s = s//ordinal_name(v)
             end if
         end do
+    contains
+        !> The ordinal of enumerator x by name, or as a number where its type's
+        !> definition is not found.
+        function ordinal_name(x) result(r)
+            integer, value :: x
+            character(:), allocatable :: r
+            integer :: k, e
+            r = int_str(int(ann(x)%ord, i8))
+            if (.not. allocated(ann(x)%dt)) return
+            do k = 1, nenum
+                e = enum_node(k)
+                if (nodes(e)%name /= ann(x)%dt) cycle
+                if (ann(x)%ord < 1 .or. ann(x)%ord > nkids(e)) return
+                r = 'sfort_ord_'//nodes(kid(e, ann(x)%ord))%name
+                call need_use(enum_mod(k)%s, r)
+                return
+            end do
+        end function ordinal_name
     end function ordinals_text
 
     ! ------------------------------------------------------------------ VALUE arrays

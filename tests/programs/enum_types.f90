@@ -22,3 +22,5 @@ case (red); print *, 'red'
 case (green:blue); print *, 'green or blue'
 end select
 end program
+! EMIT-CONTAINS: case (sfort_ord_green:sfort_ord_blue)
+! EMIT-CONTAINS: type(colour), parameter :: red = colour(sfort_ord_red)

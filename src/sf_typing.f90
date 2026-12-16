@@ -16,6 +16,7 @@ module sf_typing
     implicit none
     private
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
+    public :: decl_type_text, kind_text, lower_bound_one
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, implicit_none_for, implicit_declarations, why_t
 
@@ -76,6 +77,10 @@ module sf_typing
         !> A named INTEGER constant's value, for kind expressions.
         logical :: known = .false.
         integer(i8) :: value = 0
+        !> Such a constant named as a kind (real(wp), 1.0_wp, int(n, wp)), of
+        !> which types (a sum of KIND_FOR): the backend spells kinds of that
+        !> value and type with it (kind_text).
+        integer :: as_kind = 0
         logical :: elemental = .false.
         !> `W_TYPE`: the scope of its components; W_MODULE: the module's scope;
         !> W_FUNC, W_SUB: the procedure's scope; W_GENERIC: the scope it is
@@ -121,6 +126,10 @@ module sf_typing
     !> in an access statement or USE list that is a parameterized type, its
     !> TYPE definition (to be replaced by the names of its instances).
     integer, allocatable :: decl_inst(:), pdt_ref(:)
+
+    !> The types a kind name is used with (tsym_t%as_kind): INTEGER, REAL
+    !> or COMPLEX, LOGICAL.
+    integer, parameter :: KIND_FOR_INT = 1, KIND_FOR_REAL = 2, KIND_FOR_LOGICAL = 4
 
     type(tsym_t), allocatable :: syms(:)
     integer :: nsym = 0
@@ -274,6 +283,154 @@ contains
             end do
         end function later_module
     end subroutine type_file
+
+    !> Kind expression e of a value of type ty names a constant (real(wp),
+    !> int(n, kind=wp)): it is marked as a kind name for that type.
+    subroutine note_kind_name(e, s, ty)
+        integer, value :: e, s, ty
+        integer :: x, id
+        x = e
+        if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+        if (x == 0) return
+        if (nodes(x)%kind /= N_NAME) return
+        id = lookup(nodes(x)%name, s)
+        if (id > 0) syms(id)%as_kind = ior(syms(id)%as_kind, kind_for(ty))
+    end subroutine note_kind_name
+
+    !> The KIND_FOR bit of type ty (0 for one without kind names).
+    integer function kind_for(ty)
+        integer, value :: ty
+        select case (ty)
+        case (TT_INT); kind_for = KIND_FOR_INT
+        case (TT_REAL, TT_COMPLEX); kind_for = KIND_FOR_REAL
+        case (TT_LOGICAL); kind_for = KIND_FOR_LOGICAL
+        case default; kind_for = 0
+        end select
+    end function kind_for
+
+    !> The type-spec of intrinsic type t for a declaration the backend writes
+    !> in unit u (a temporary, a name typed implicitly), its kind spelled as
+    !> kind_text gives it; iso, as there.
+    function decl_type_text(t, u, iso) result(s)
+        type(tinfo_t), intent(in) :: t
+        integer, value :: u
+        character(:), allocatable, intent(out) :: iso
+        character(:), allocatable :: s, k
+        iso = ''
+        select case (t%ty)
+        case (TT_INT); s = 'integer'
+        case (TT_REAL); s = 'real'
+        case (TT_COMPLEX); s = 'complex'
+        case (TT_LOGICAL); s = 'logical'
+        case (TT_CHAR); s = 'character'
+            return
+        case (TT_DERIVED); s = 'type('//t%dt//')'
+            return
+        case default; s = '?'
+            return
+        end select
+        k = kind_text(t%ty, t%kind, u, iso)
+        if (len(k) > 0) s = s//'(kind='//k//')'
+    end function decl_type_text
+
+    !> Kind k of intrinsic type ty (TT_INT, ...) as the backend writes it in
+    !> unit u, so that no kind is a bare number: '' for the default kind
+    !> (the type alone says it); else a named constant of that value the
+    !> source uses as a kind, visible in u (wp); else the constant of
+    !> ISO_FORTRAN_ENV (int8 to int64, real32, real64, real128), returned in
+    !> iso as well when u must USE it ('' when it is visible already); the
+    !> number only where neither can be (a LOGICAL kind, or a name another
+    !> entity has).
+    function kind_text(ty, k, u, iso) result(s)
+        integer, value :: ty, k, u
+        character(:), allocatable, intent(out) :: iso
+        character(:), allocatable :: s, nm
+        integer :: sc, sc0, id
+        iso = ''
+        s = ''
+        if (k == 4 .and. ty /= TT_CHAR) return
+        if (ty == TT_CHAR .and. k == 1) return
+        s = int_str(int(k, i8))
+        sc0 = 0
+        if (u > 0 .and. u <= size(uscope)) sc0 = uscope(u)
+        if (sc0 == 0) return
+        sc = sc0
+        do while (sc > 0)
+            do id = 1, nsym
+                if (syms(id)%scope /= sc .or. .not. syms(id)%known) cycle
+                if (iand(syms(id)%as_kind, kind_for(ty)) == 0) cycle
+                if (syms(id)%value /= k) cycle
+                if (lookup(syms(id)%name, sc0) /= id) cycle
+                s = syms(id)%name
+                return
+            end do
+            sc = parent_of(sc)
+        end do
+        nm = ''
+        select case (ty)
+        case (TT_INT)
+            select case (k)
+            case (1); nm = 'int8'
+            case (2); nm = 'int16'
+            case (8); nm = 'int64'
+            end select
+        case (TT_REAL, TT_COMPLEX)
+            select case (k)
+            case (8); nm = 'real64'
+            case (16); nm = 'real128'
+            end select
+        end select
+        if (len(nm) == 0) return
+        id = lookup(nm, sc0)
+        if (id > 0) then
+            ! (Visible already, from ISO_FORTRAN_ENV or as another entity.)
+            if (syms(id)%known .and. syms(id)%value == k) s = nm
+            return
+        end if
+        s = nm
+        iso = nm
+    end function kind_text
+
+    !> Whether variable name, as used in unit u, is an array whose first
+    !> dimension starts at 1 as declared (explicit shape, x(n) or x(1:n)):
+    !> x(1) is then its first element. False where that is not sure (another
+    !> entity of the name in a scope inside u, such as a BLOCK's).
+    logical function lower_bound_one(name, u) result(yes)
+        character(*), intent(in) :: name
+        integer, value :: u
+        integer :: sc0, id, j, k, d, sh, e, sc
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        sc0 = uscope(u)
+        if (sc0 == 0) return
+        id = lookup(name, sc0)
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR .or. syms(id)%dnode == 0) return
+        do k = 1, nsym
+            if (k == id .or. syms(k)%name /= name) cycle
+            sc = syms(k)%scope
+            do while (sc > 0)
+                if (sc == sc0) return
+                sc = parent_of(sc)
+            end do
+        end do
+        d = syms(id)%dnode
+        if (nodes(d)%kind /= N_DECL) return
+        sh = nodes(d)%b
+        do j = 1, nkids(d)
+            e = kid(d, j)
+            if (nodes(e)%kind /= N_ENTITY .or. nodes(e)%name /= name) cycle
+            if (nodes(e)%b /= 0) sh = nodes(e)%b
+        end do
+        if (sh == 0) return
+        if (nodes(sh)%kind /= N_SHAPE .or. nkids(sh) == 0) return
+        e = kid(sh, 1)
+        if (nodes(e)%kind /= N_RANGE) then
+            yes = .true.
+        else if (nodes(e)%a /= 0 .and. nodes(e)%b /= 0) then
+            if (nodes(nodes(e)%a)%kind == N_INT) yes = trim(nodes(nodes(e)%a)%name) == '1'
+        end if
+    end function lower_bound_one
 
     function type_name_of(t) result(s)
         type(tinfo_t), intent(in) :: t
@@ -450,27 +607,44 @@ contains
         yes = implicit_on(s)
     end function implicit_none_for
 
-    !> The declarations of the names unit u typed implicitly.
-    subroutine implicit_declarations(u, lines)
+    !> The declarations of the names unit u typed implicitly (kinds as
+    !> decl_type_text spells them, the ISO_FORTRAN_ENV names they need added
+    !> to need, as |name|).
+    subroutine implicit_declarations(u, lines, need)
         integer, value :: u
         type(why_t), allocatable, intent(out) :: lines(:)
+        character(:), allocatable, intent(inout) :: need
         type(tinfo_t) :: t
-        integer :: k, s
+        character(:), allocatable :: iso, spec
+        integer :: k, s, j
+        logical :: found
         allocate (lines(0))
         if (u > size(uscope)) return
         s = uscope(u)
         if (s == 0) return
+        ! (The names of a type in one declaration, in the order typed.)
         do k = 1, nimplicit
             if (syms(implicit_decl(k))%scope /= s) cycle
             t = syms(implicit_decl(k))%t
             t%rank = 0
-            lines = [lines, why_t(type_name_of(t)//' :: '//syms(implicit_decl(k))%name)]
+            spec = decl_type_text(t, u, iso)//' :: '
+            if (len(iso) > 0 .and. index(need, '|'//iso//'|') == 0) need = need//iso//'|'
+            found = .false.
+            do j = 1, size(lines)
+                if (len(lines(j)%s) < len(spec)) cycle
+                if (lines(j)%s(1:len(spec)) /= spec) cycle
+                lines(j)%s = lines(j)%s//', '//syms(implicit_decl(k))%name
+                found = .true.
+                exit
+            end do
+            if (.not. found) lines = [lines, why_t(spec//syms(implicit_decl(k))%name)]
         end do
         do k = 1, size(ext_ref_id)
             if (ext_ref_scope(k) /= s) cycle
             t = syms(ext_ref_id(k))%t
             t%rank = 0
-            lines = [lines, why_t(type_name_of(t)//', external :: '//syms(ext_ref_id(k))%name)]
+            lines = [lines, why_t(decl_type_text(t, u, iso)//', external :: '//syms(ext_ref_id(k))%name)]
+            if (len(iso) > 0 .and. index(need, '|'//iso//'|') == 0) need = need//iso//'|'
         end do
     end subroutine implicit_declarations
 
@@ -664,6 +838,7 @@ contains
             return
         end select
         if (kexpr /= 0 .and. base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX .and. base /= BASE_CHARACTER) then
+            call note_kind_name(kexpr, s, t%ty)
             call const_int(kexpr, s, k, ok)
             if (.not. ok) then
                 call fail(kexpr, 'a kind that is not a known constant is not translated yet')
@@ -2065,7 +2240,7 @@ contains
         select case (nodes(e)%kind)
         case (N_INT)
             t%ty = TT_INT
-            t%kind = literal_kind(nodes(e)%name, 4, e)
+            t%kind = literal_kind(nodes(e)%name, 4, e, TT_INT)
         case (N_REAL)
             t%ty = TT_REAL
             u = index(nodes(e)%name, '_')
@@ -2073,12 +2248,12 @@ contains
             if (scan(nodes(e)%name(1:u - 1), 'd') > 0) then
                 t%kind = 8
             else
-                t%kind = literal_kind(nodes(e)%name, 4, e)
+                t%kind = literal_kind(nodes(e)%name, 4, e, TT_REAL)
             end if
         case (N_LOGIC)
             t%ty = TT_LOGICAL
             t%kind = 4
-            if (len(nodes(e)%name) > 0) t%kind = literal_kind('t_'//nodes(e)%name, 4, e)
+            if (len(nodes(e)%name) > 0) t%kind = literal_kind('t_'//nodes(e)%name, 4, e, TT_LOGICAL)
         case (N_STR)
             t%ty = TT_CHAR
             t%kind = 1
@@ -2238,9 +2413,9 @@ contains
         ann(e) = t
     end subroutine store_ann
 
-    recursive integer function literal_kind(text, default, e) result(k)
+    recursive integer function literal_kind(text, default, e, ty) result(k)
         character(*), intent(in) :: text
-        integer, value :: default, e
+        integer, value :: default, e, ty
         integer :: u, id, ios
         k = default
         u = index(text, '_')
@@ -2252,6 +2427,7 @@ contains
         if (id > 0) then
             if (syms(id)%known) then
                 k = int(syms(id)%value)
+                syms(id)%as_kind = ior(syms(id)%as_kind, kind_for(ty))
                 return
             end if
         end if
@@ -2961,6 +3137,7 @@ contains
     contains
         subroutine kind_arg()
             if (kexpr == 0) return
+            call note_kind_name(kexpr, cur_scope, t%ty)
             call const_int(kexpr, cur_scope, k, ok)
             if (.not. ok) then
                 call fail(kexpr, 'a kind that is not a known constant is not translated yet')

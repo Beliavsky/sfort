@@ -8,6 +8,12 @@ tests/programs/*.f90  Valid programs. gfortran is the oracle: sfort's standard
                       gfortran cannot compile it (a feature it lacks, checked
                       with another compiler), name.out holds the correct
                       output, and sfort must print it and exit with status 0.
+                      What the Fortran backend writes (sfort --emit-fortran)
+                      is checked where a test says so: each
+                          ! EMIT-CONTAINS: text
+                          ! EMIT-LACKS: text
+                      must be in it, or not, after leading blanks are taken
+                      from each of its lines (and without those comments).
 tests/errors/*.f90    Programs sfort must reject or stop with an error. Each file
                       states its expectations in comments:
                           ! EXPECT-EXIT: 2
@@ -201,6 +207,27 @@ def program_test(args, sfort, workdir, path):
         if s_err:
             detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
         return detail
+    return emit_check(sfort, path)
+
+
+def emit_check(sfort, path):
+    """The test's EMIT-CONTAINS and EMIT-LACKS comments, checked against
+    sfort --emit-fortran: None if they hold, else what does not."""
+    text = open(path, encoding="utf-8").read()
+    wants = re.findall(r"^! EMIT-(CONTAINS|LACKS): (.*?)\s*$", text, re.M)
+    if not wants:
+        return None
+    name = os.path.basename(path)
+    rc, out, err = run([sfort] + sfort_options(path) + ["--emit-fortran", name], os.path.dirname(path))
+    if rc != 0:
+        return "sfort --emit-fortran failed (exit {}):\n".format(rc) + err.decode(errors="replace")[-2000:]
+    # (Without the comments that say what to check, which it keeps.)
+    emitted = "\n".join(line.lstrip() for line in normalize(out).decode(errors="replace").splitlines()
+                        if not line.lstrip().startswith("! EMIT-"))
+    for kind, want in wants:
+        if (want in emitted) != (kind == "CONTAINS"):
+            return "--emit-fortran {} \"{}\":\n{}".format(
+                "lacks" if kind == "CONTAINS" else "has", want, emitted)
     return None
 
 

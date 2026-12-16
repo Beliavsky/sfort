@@ -55,3 +55,9 @@ y = 2
 print *, x
 print *, merge(1, 2, (a > 0 ? .true. : .false.))
 end program cond_expr
+! (The backend: a conditional that is the whole right side assigns the
+! variable in each branch; others go through a temporary.)
+! EMIT-CONTAINS: x = -a
+! EMIT-CONTAINS: s = 'yes'
+! EMIT-CONTAINS: sfort_cond1 = a
+! EMIT-LACKS: x = sfort_cond

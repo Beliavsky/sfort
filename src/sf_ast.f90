@@ -209,7 +209,8 @@ module sf_ast
     !>           ival = DECL_PARAMETER and DECL_ALLOCATABLE bits,
     !>           kids = N_ENTITY (name, a = initializer or 0, b = N_SHAPE or 0).
     !>   N_ASSIGN: a = target (N_NAME, or N_CALL for a subscripted array), b = value.
-    !>   N_IF: kids = N_ARM (a = condition, 0 for ELSE; kids = statements).
+    !>   N_IF: kids = N_ARM (a = condition, 0 for ELSE; kids = statements);
+    !>         ival 1 for a logical IF (IF (c) statement).
     !>   N_UNARY: op, a = operand; ival = 1 for a variable in parentheses, (x),
     !>     which is its value.
     !>   N_DO: name = construct name, a = N_NAME variable, b = start, c = end, d = step (0 = 1).
@@ -233,7 +234,8 @@ module sf_ast
     !>           list-directed output, b = unit expression or 0 for standard output,
     !>           c = IOSTAT= variable or 0, d = ADVANCE= expression or 0,
     !>           op = IOMSG= variable or 0; name = 'unformatted' for an unformatted
-    !>           WRITE or READ.  N_STOP: a = code (0 = none), b = QUIET= (0 = none), ival = 1 for ERROR STOP, 2 for PAUSE.
+    !>           WRITE or READ, 'parens' for another written with a control list
+    !>           (READ (*, *) and WRITE (*, *), which the backend keeps).  N_STOP: a = code (0 = none), b = QUIET= (0 = none), ival = 1 for ERROR STOP, 2 for PAUSE.
     type :: node_t
         integer :: kind = 0, op = 0, line = 0, col = 0
         integer :: a = 0, b = 0, c = 0, d = 0

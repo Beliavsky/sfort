@@ -26,3 +26,7 @@ b(@[2, 3, 4]) = -1
 b(@lo:hi, 1) = 100
 print *, b(2, 3, 4), b(:, :, 1)
 end program multiple_subscripts
+! (The backend: v(1) where v's lower bound is 1 as declared, lbound otherwise.)
+! EMIT-CONTAINS: a(v(1), v(2))
+! EMIT-CONTAINS: z(lbound(z, 1) + 1)
+! EMIT-CONTAINS: av(lbound(av, 1) + 2)

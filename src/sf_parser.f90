@@ -4121,6 +4121,7 @@ contains
             end if
             action = parse_statement()
             call add_kid(arm, action)
+            nodes(s)%ival = 1
             return
         end if
         p = p + 1
@@ -4533,6 +4534,7 @@ contains
         end do
         ! Without a format: an unformatted READ.
         if (.not. have_fmt) nodes(s)%name = 'unformatted'
+        if (have_fmt) nodes(s)%name = 'parens'
         call expect_op(')')
         if (tk(0) == T_EOS) then
             p = p + 1
@@ -4621,6 +4623,7 @@ contains
         if (.not. have_unit) call error_here('WRITE needs a unit, as in write (*, *)')
         ! Without a format: an unformatted WRITE.
         if (.not. have_fmt) nodes(s)%name = 'unformatted'
+        if (have_fmt) nodes(s)%name = 'parens'
         call expect_op(')')
         if (tk(0) == T_EOS) then
             p = p + 1
