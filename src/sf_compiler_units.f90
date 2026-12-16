@@ -359,6 +359,7 @@ contains
     subroutine note_ptr_targets()
         integer :: k, x, j
         ptr_target_names = '|'
+        whole_target_names = '|'
         do k = 1, size(nodes)
             x = 0
             if (nodes(k)%kind == N_PTR_ASSIGN) then
@@ -375,6 +376,10 @@ contains
                 if (nodes(k)%kind == N_CALL_STMT) x = nodes(k)%a
             end if
             if (x <= 0) cycle
+            if (nodes(x)%kind == N_NAME) then
+                if (index(whole_target_names, '|'//nodes(x)%name//'|') == 0) &
+                    whole_target_names = whole_target_names//nodes(x)%name//'|'
+            end if
             do while (nodes(x)%kind == N_COMPONENT)
                 x = nodes(x)%a
             end do
@@ -861,6 +866,8 @@ contains
             why = 'its result is of derived type'
         else if (procs(pid)%ralloc .or. (procs(pid)%rrank > 0 .and. procs(pid)%rshape == 0)) then
             why = 'its result is an ALLOCATABLE or POINTER array'
+        else if (procs(pid)%rpointer) then
+            why = 'its result is a POINTER'
         end if
     end function native_unsupported
 
@@ -1927,7 +1934,7 @@ contains
         logical :: use_handle, any_decl, is_ar
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
-        integer :: sdt, kx
+        integer :: sdt, kx, clen_k
         integer, allocatable :: ddt(:)
         type(proc_t), allocatable :: tmp(:)
         integer, allocatable :: pproc(:), pty(:)
@@ -2438,8 +2445,22 @@ contains
                     end if
                     if (iand(attrs, DECL_POINTER) /= 0) then
                         if (sdt /= 0) call error('POINTER array function results of derived type are not supported yet')
-                        if (shape == 0) call error('scalar POINTER function results of intrinsic type are not supported yet')
                         procs(pid)%rpointer = .true.
+                        if (shape == 0) then
+                            procs(pid)%rptr_scalar = .true.
+                            if (ty == TY_STR) then
+                                if (iand(attrs, DECL_LEN_COLON) /= 0) then
+                                    procs(pid)%rptr_clen = -1
+                                else if (iand(attrs, DECL_LEN_STAR) /= 0) then
+                                    call error('assumed-length (len=*) function results are not supported; '// &
+                                               'use len=: with POINTER, or give a length')
+                                else if (nodes(s)%c /= 0) then
+                                    clen_k = int(const_int(nodes(s)%c))
+                                    procs(pid)%rptr_clen = clen_k
+                                    call locate(e)
+                                end if
+                            end if
+                        end if
                     end if
                     if (nodes(e)%a /= 0) call error('a function result cannot have an initializer')
                     if (procs(pid)%rty /= TY_NONE) call error('the type of "'//nm//'" is given twice')
@@ -2462,6 +2483,8 @@ contains
                         ! (The length of a CHARACTER array result's elements.)
                         if (ty == TY_STR .and. iand(attrs, DECL_LEN_COLON + DECL_LEN_STAR) == 0 .and. &
                             nodes(s)%c /= 0) procs(pid)%rlen_node = nodes(s)%c
+                    else if (procs(pid)%rptr_scalar) then
+                        continue
                     else if (ty == TY_STR) then
                         if (iand(attrs, DECL_LEN_STAR) /= 0) &
                             call error('assumed-length (len=*) function results are not supported; '// &
@@ -2558,13 +2581,14 @@ contains
                 procs(pid)%rl_store(j) = leaf_storage(procs(pid)%rname//'%'//dtypes(procs(pid)%rdt)%leaves(j)%path, &
                                                       dtypes(procs(pid)%rdt)%leaves(j), procs(pid)%rrank)
             end do
-        else if (procs(pid)%rrank == 0) then
+        else if (procs(pid)%rrank == 0 .and. .not. procs(pid)%rptr_scalar) then
             procs(pid)%rstore = new_slot(bank_of(ty), procs(pid)%rname, .false.)
             if (ty == TY_STR .and. .not. procs(pid)%rcdeferred .and. procs(pid)%rlen_node == 0) &
                 prog%cinit(procs(pid)%rstore)%s = ' '
         else
-            a = new_array(procs(pid)%rname, procs(pid)%rrank)
+            a = new_array(procs(pid)%rname, max(procs(pid)%rrank, 1))
             call set_array_type(a, ty)
+            if (procs(pid)%rptr_scalar .and. ty == TY_STR) prog%arrays(a)%clen = procs(pid)%rptr_clen
             prog%arrays(a)%is_allocatable = procs(pid)%ralloc .and. .not. procs(pid)%rpointer
             prog%arrays(a)%is_pointer = procs(pid)%rpointer
             procs(pid)%rstore = a
@@ -2588,8 +2612,10 @@ contains
     contains
         !> Whether the dummy being declared is a scalar TARGET structure
         !> (TYPE, not POINTER, ALLOCATABLE or VALUE) that some => in the
-        !> program targets, of a type with a heap and with array or
-        !> deferred-length components: passed as a handle.
+        !> program targets as a whole (pointers to its components are
+        !> pointers to the actual's, as for other TARGET dummies), of a type
+        !> with a heap and with array or deferred-length components: passed
+        !> as a handle.
         logical function target_handle_dummy() result(yes)
             integer :: m
             yes = .false.
@@ -2597,8 +2623,8 @@ contains
             if (iand(attrs, DECL_TARGET) == 0) return
             if (iand(attrs, DECL_CLASS + DECL_POINTER + DECL_ALLOCATABLE + DECL_VALUE) /= 0) return
             if (dtypes(sdt)%heap == 0 .or. dtypes(sdt)%abstract) return
-            if (.not. allocated(ptr_target_names)) return
-            if (index(ptr_target_names, '|'//nm//'|') == 0) return
+            if (.not. allocated(whole_target_names)) return
+            if (index(whole_target_names, '|'//nm//'|') == 0) return
             do m = 1, dtypes(sdt)%nleaf
                 if (dtypes(sdt)%leaves(m)%rank /= 0 .or. dtypes(sdt)%leaves(m)%deferred) yes = .true.
             end do
@@ -3392,6 +3418,13 @@ contains
                 prog%arrays(st)%is_allocatable = .true.
                 return
             end if
+        end if
+        if (lf%ragged) then
+            ! (An ALLOCATABLE component of the elements of an array component:
+            ! box numbers, of the array component's shape.)
+            st = new_array(full, lf%rank - lf%box_rank)
+            call set_array_type(st, TY_I8)
+            return
         end if
         if (lf%rank == 0) then
             if (lf%ty == TY_STR) then

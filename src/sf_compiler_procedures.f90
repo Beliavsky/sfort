@@ -351,13 +351,15 @@ contains
             syms(id)%is_pointer = procs(pid)%rany_ptr
             syms(id)%is_alloc = .not. procs(pid)%rany_ptr
             pc = emit(OP_MOVI, procs(pid)%rstore, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, 0, at_line, at_col)
-        else if (procs(pid)%rrank == 0) then
+        else if (procs(pid)%rrank == 0 .and. .not. procs(pid)%rptr_scalar) then
             id = add_symbol(procs(pid)%rname, ty, procs(pid)%rstore, .false.)
             syms(id)%cdeferred = procs(pid)%rcdeferred
             pc = emit(OP_UNDEF, 0, procs(pid)%rstore, bank_of(ty), 0, 0, at_line, at_col)
         else
             id = add_symbol(procs(pid)%rname, ty, 0, .false.)
-            syms(id)%rank = procs(pid)%rrank
+            syms(id)%rank = max(procs(pid)%rrank, 1)
+            ! (A scalar POINTER result: a scalar pointer variable.)
+            syms(id)%ptr_scalar = procs(pid)%rptr_scalar
             syms(id)%arr = procs(pid)%rstore
             ! (A POINTER result is a pointer in the function, which callers
             ! take over: it may point to a target, an argument say.)
@@ -753,7 +755,8 @@ contains
     !> (or take their default values) on entry.
     module subroutine declare_result_leaves(pid)
         integer, value :: pid
-        integer :: dt, m, id, st, pc
+        integer :: dt, m, id, st, pc, nr
+        integer(i8) :: blo(MAX_RANK), bext(MAX_RANK)
         type(leaf_t) :: lf
         character(:), allocatable :: full
         dt = procs(pid)%rdt
@@ -804,6 +807,39 @@ contains
             lf = dtypes(dt)%leaves(m)
             full = procs(pid)%rname//'%'//lf%path
             st = procs(pid)%rl_store(m)
+            if (lf%ragged) then
+                ! (An ALLOCATABLE component of the elements of an array
+                ! component: box numbers, 0 (none) on entry, as make_leaf
+                ! declares them for a variable.)
+                nr = lf%rank - lf%box_rank
+                if (lf%alloc) then
+                    prog%arrays(st)%is_allocatable = .true.
+                    pc = emit(OP_AFREE, 0, st, 0, 0, 0, at_line, at_col)
+                else
+                    blo = 1
+                    bext = 1
+                    blo(1:nr) = lf%lo(lf%box_rank + 1:lf%rank)
+                    bext(1:nr) = lf%ext(lf%box_rank + 1:lf%rank)
+                    call allocate_constant(st, blo, bext, nr)
+                    pc = emit(OP_AFILL, 0, st, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, at_line, at_col)
+                end if
+                id = add_symbol(full, TY_I8, 0, .false.)
+                syms(id)%rank = nr
+                syms(id)%arr = st
+                syms(id)%is_alloc = lf%alloc
+                syms(id)%ragged = .true.
+                syms(id)%box_rank = lf%box_rank
+                syms(id)%box_ty = lf%ty
+                syms(id)%box_clen = lf%clen
+                syms(id)%box_scalar = lf%alloc_scalar
+                syms(id)%box_own = lf%deferred .and. lf%ty == TY_STR
+                syms(id)%box_any = lf%is_any
+                if (lf%owned_arr) then
+                    syms(id)%box_ptr_dt = lf%ptr_dt
+                    prog%arrays(st)%own_root = dtypes(lf%ptr_dt)%root
+                end if
+                cycle
+            end if
             if (lf%rank == 0) then
                 id = add_symbol(full, lf%ty, st, .false.)
                 syms(id)%cdeferred = lf%deferred
@@ -837,6 +873,14 @@ contains
                 id = add_symbol(full, lf%ty, 0, .false.)
                 syms(id)%rank = lf%rank
                 syms(id)%arr = st
+                ! (As make_leaf declares it for a variable: a CLASS(*) or
+                ! CLASS component of an array component's elements is an
+                ! array of their values or handles.)
+                syms(id)%ptr_dt = lf%ptr_dt
+                syms(id)%is_class = lf%is_class
+                syms(id)%is_any = lf%is_any
+                syms(id)%ppc_iface = lf%pproc
+                syms(id)%own_lengths = lf%deferred .and. lf%ty == TY_STR
                 call allocate_constant(st, lf%lo, lf%ext, lf%rank)
                 call fill_default(st, lf, .false.)
             end if
@@ -953,7 +997,7 @@ contains
             msg = new_string('function "'//procs(cur_proc)%name//'" returns without setting its result "'// &
                              procs(cur_proc)%rname//'"')
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
-        else if (procs(cur_proc)%rrank == 0) then
+        else if (procs(cur_proc)%rrank == 0 .and. .not. procs(cur_proc)%rptr_scalar) then
             pc = emit(OP_RESULT_DEF, 0, procs(cur_proc)%rstore, bank_of(procs(cur_proc)%rty), msg, 0, at_line, at_col)
         else if (.not. procs(cur_proc)%rpointer) then
             ! (A POINTER result may be disassociated.)
@@ -1008,13 +1052,13 @@ contains
                                                           dtypes(procs(pid)%rdt)%leaves(m)%path, &
                                                           dtypes(procs(pid)%rdt)%leaves(m), procs(pid)%rrank)
                 end do
-            else if (procs(pid)%rrank == 0) then
+            else if (procs(pid)%rrank == 0 .and. .not. procs(pid)%rptr_scalar) then
                 st = procs(pid)%xrstore
                 procs(pid)%rstore = new_slot(bank_of(procs(pid)%rty), procs(pid)%rname, .false.)
                 if (procs(pid)%rty == TY_STR) prog%cinit(procs(pid)%rstore)%s = prog%cinit(st)%s
             else
                 st = procs(pid)%xrstore
-                a = new_array(procs(pid)%rname, procs(pid)%rrank)
+                a = new_array(procs(pid)%rname, max(procs(pid)%rrank, 1))
                 prog%arrays(a)%bank = prog%arrays(st)%bank
                 prog%arrays(a)%kind = prog%arrays(st)%kind
                 prog%arrays(a)%clen = prog%arrays(st)%clen
@@ -1050,7 +1094,7 @@ contains
                         pc = emit(OP_AMOVE, procs(pid)%xrl(m), procs(pid)%rl_store(m), 0, 0, 0, at_line, at_col)
                     end if
                 end do
-            else if (procs(pid)%rrank == 0) then
+            else if (procs(pid)%rrank == 0 .and. .not. procs(pid)%rptr_scalar) then
                 pc = emit(OP_MOVX, procs(pid)%xrstore, procs(pid)%rstore, bank_of(procs(pid)%rty), 0, 0, at_line, at_col)
             else
                 pc = emit(OP_AMOVE, procs(pid)%xrstore, procs(pid)%rstore, 0, 0, 0, at_line, at_col)
@@ -1102,6 +1146,7 @@ contains
         integer, value :: n, pid
         type(val_t) :: v
         integer :: nd, i, k, pc, t, mark, id6, jf6, jg, jp, jq
+        logical :: want_ptr
         type(val_t) :: v6
         type(subs_t) :: ss_unused
         integer, allocatable :: actual(:), how(:), idx_of(:), cond(:), tg(:)
@@ -1109,6 +1154,9 @@ contains
         character(len=63), allocatable :: dn(:)
         character(:), allocatable :: fname, dname
         call locate(n)
+        ! (For this call, not for calls in its arguments.)
+        want_ptr = ptr_result_array
+        ptr_result_array = .false.
         fname = procs(pid)%name
         if (procs(pid)%is_sub) call error('"'//fname//'" is a subroutine; call it with CALL')
         if (const_mode) call error('function "'//fname//'" cannot be used in a constant expression')
@@ -1342,7 +1390,11 @@ contains
                 else if (dtypes(procs(pid)%rdt)%leaves(i)%alloc .or. dtypes(procs(pid)%rdt)%leaves(i)%pointer) then
                     pc = emit(OP_AMOVE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
                 else
-                    pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 0, at_line, at_col)
+                    ! (Elements the function left undefined, components of
+                    ! a structure's array component that it did not assign,
+                    ! stay undefined, as assignment of the structure keeps
+                    ! them: k = 1.)
+                    pc = emit(OP_TAKE, syms(t)%arr, procs(pid)%xrl(i), 0, 0, 1, at_line, at_col)
                 end if
             end do
             v = val_t(0, TY_DT)
@@ -1360,6 +1412,22 @@ contains
             pc = emit(OP_MOVI, syms(t)%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
             call pend_result(syms(t)%name, -1 - procs(pid)%rptr_dt)
             v = val_t(syms(t)%slot, TY_I8)
+        else if (procs(pid)%rptr_scalar) then
+            ! A scalar POINTER result: the pointer, taken into a hidden scalar
+            ! pointer; for p => f(...) (want_ptr) the pointer itself,
+            ! else its target's value, read as a scalar pointer's is (ival
+            ! -1: element 1, an error when it is disassociated).
+            t = new_temp_array(1, procs(pid)%rty)
+            if (procs(pid)%rty == TY_STR) prog%arrays(t)%clen = procs(pid)%rptr_clen
+            prog%arrays(t)%is_pointer = .true.
+            ! (Its name in messages: pointer "f(...)" is not associated.)
+            prog%arrays(t)%name = fname//'(...)'
+            pc = emit(OP_TAKE, t, procs(pid)%xrstore, 0, 0, 1, at_line, at_col)
+            if (want_ptr) then
+                v = val_t(t, procs(pid)%rty)
+            else
+                v = gen_expr(pointer_ref(t, procs(pid)%rty))
+            end if
         else if (procs(pid)%rrank == 0) then
             v = temp(procs(pid)%rty)
             pc = emit(mov_op(v%ty), v%slot, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)
@@ -1371,6 +1439,55 @@ contains
             v = val_t(t, procs(pid)%rty)
         end if
     end function gen_user_call
+
+    !> Whether node n is a reference to a function with a scalar POINTER
+    !> result of intrinsic type.
+    module logical function scalar_pointer_call(n) result(yes)
+        integer, value :: n
+        integer :: fid
+        yes = .false.
+        if (nodes(n)%kind /= N_CALL) return
+        fid = lookup(nodes(n)%name)
+        if (fid == 0) return
+        if (syms(fid)%proc <= 0) return
+        yes = procs(syms(fid)%proc)%rptr_scalar
+    end function scalar_pointer_call
+
+    !> f(...) with a scalar POINTER result, as a variable (F2008): the call
+    !> now, its pointer kept in a hidden scalar pointer; the result is a
+    !> reference to that pointer's target, which a statement may define
+    !> (f(...) = x, an actual argument the procedure changes).
+    module recursive integer function pointer_result_target(n) result(ref)
+        integer, value :: n
+        type(val_t) :: av
+        integer :: fid
+        fid = lookup(nodes(n)%name)
+        ptr_result_array = .true.
+        av = gen_expr(n)
+        ptr_result_array = .false.
+        ref = pointer_ref(av%slot, procs(syms(fid)%proc)%rty)
+    end function pointer_result_target
+
+    !> A reference to the target of scalar pointer array t (rank 1) of type
+    !> ty, through a hidden scalar pointer: its element 1 (ival -1, as deref
+    !> writes a scalar pointer), an error when it is disassociated.
+    integer function pointer_ref(t, ty) result(ref)
+        integer, value :: t, ty
+        integer :: hid, one
+        nhidden = nhidden + 1
+        hid = add_symbol('$p'//int_str(int(nhidden, i8)), ty, 0, .false.)
+        syms(hid)%rank = 1
+        syms(hid)%arr = t
+        syms(hid)%is_pointer = .true.
+        syms(hid)%ptr_scalar = .true.
+        ref = new_node(N_CALL, at_line, at_col)
+        nodes(ref)%name = syms(hid)%name
+        nodes(ref)%ival = -1
+        one = new_node(N_INT, at_line, at_col)
+        nodes(one)%name = '1'
+        nodes(one)%ival = 1
+        call add_kid(ref, one)
+    end function pointer_ref
 
     !> An array element k = a(i, j) passed to an explicit-shape or assumed-size
     !> dummy: the array, with the element's 0-based index in slot idx.
@@ -1720,7 +1837,7 @@ contains
                         pc = emit(OP_AMOVE, procs(base)%xrl(m), procs(pid)%xrl(m), 0, 0, 0, at_line, at_col)
                     end if
                 end do
-            else if (procs(pid)%rrank == 0) then
+            else if (procs(pid)%rrank == 0 .and. .not. procs(pid)%rptr_scalar) then
                 pc = emit(OP_MOVX, procs(base)%xrstore, procs(pid)%xrstore, bank_of(procs(pid)%rty), 0, 0, at_line, at_col)
             else
                 pc = emit(OP_AMOVE, procs(base)%xrstore, procs(pid)%xrstore, 0, 0, 0, at_line, at_col)

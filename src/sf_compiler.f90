@@ -310,6 +310,12 @@ module sf_compiler
         !> A POINTER array result (of intrinsic type): compiled as an
         !> ALLOCATABLE one, whose storage p => f(...) takes over.
         logical :: rpointer = .false.
+        !> A scalar POINTER result of intrinsic type (rpointer too, rrank 0):
+        !> kept as a scalar pointer variable is, an array of rank 1 that
+        !> points to one element (ptr_scalar); rptr_clen is the length of a
+        !> CHARACTER one (-1 for len=:).
+        logical :: rptr_scalar = .false.
+        integer :: rptr_clen = 1
         !> A CLASS(*) scalar result, ALLOCATABLE or (rany_ptr) a POINTER: an
         !> INTEGER(8) value, as a CLASS(*) variable is (rty is TY_I8).
         logical :: rany = .false., rany_ptr = .false.
@@ -780,6 +786,10 @@ module sf_compiler
     !> TARGET scalar of derived type named there, in a module or the main
     !> program, is held as an object of its type's heap (see heap_target).
     character(:), allocatable :: ptr_target_names
+    !> The names that are whole targets of => (p => x, not p => x%c), as
+    !> |a|b|: a TARGET dummy named there may be passed as a handle (see
+    !> target_handle_dummy).
+    character(:), allocatable :: whole_target_names
     !> TARGET module variables held in a heap: their names, scopes and
     !> types, their objects allocated at the start of the main program.
     type(name_t), allocatable :: htarget_names(:)
@@ -813,6 +823,9 @@ module sf_compiler
     !> While set, scalar pointers are not rewritten to their element (in
     !> pointer assignment, NULLIFY, ASSOCIATED, ALLOCATE and DEALLOCATE).
     logical :: keep_pointers = .false.
+    !> While compiling p => f(...) for a scalar POINTER result: the call gives
+    !> the pointer (an array of rank 1), not its target's value.
+    logical :: ptr_result_array = .false.
     !> Windows on boxes: whether the statement is being canonicalized (its
     !> windows are bound when it is compiled); the windows bound so far by the
     !> statements being compiled (and the slot of each one's element); a raw
@@ -1228,6 +1241,14 @@ module sf_compiler
             integer, value :: n, pid
             type(val_t) :: v
         end function gen_user_call
+
+        module recursive integer function pointer_result_target(n) result(ref)
+            integer, value :: n
+        end function pointer_result_target
+
+        module logical function scalar_pointer_call(n)
+            integer, value :: n
+        end function scalar_pointer_call
 
         module recursive integer function element_start(k, idx) result(arr)
             integer, value :: k

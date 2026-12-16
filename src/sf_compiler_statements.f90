@@ -2004,12 +2004,26 @@ contains
         vid = lookup(nodes(v)%name)
         if (vid == 0) call error('"'//nodes(v)%name//'" is not declared')
         if (syms(vid)%proc > 0) then
-            ! p => f(...) for a function with a POINTER array result: p takes
-            ! over the result's storage.
+            ! p => f(...) for a function with a POINTER result: p takes over
+            ! the result's storage (for a scalar one, the pointer to its
+            ! target, as p => x would make it).
             if (.not. procs(syms(vid)%proc)%rpointer) call error('pointers to functions (results) are not supported yet')
             if (procs(syms(vid)%proc)%rty /= syms(id)%ty) &
                 call error('pointer "'//syms(id)%name//'" is '//type_name(syms(id)%ty)//', but the result of "'// &
                            nodes(v)%name//'" is '//type_name(procs(syms(vid)%proc)%rty))
+            if (procs(syms(vid)%proc)%rptr_scalar) then
+                if (.not. syms(id)%ptr_scalar) &
+                    call error('pointer "'//syms(id)%name//'" and the result of "'//nodes(v)%name//'" differ in rank')
+                block
+                    type(val_t) :: av
+                    ptr_result_array = .true.
+                    av = gen_expr(v)
+                    ptr_result_array = .false.
+                    call locate(v)
+                    pc = emit(OP_AMOVE, syms(id)%arr, av%slot, 0, 0, 0, at_line, at_col)
+                end block
+                return
+            end if
             if (syms(id)%ptr_scalar .or. procs(syms(vid)%proc)%rrank /= syms(id)%rank) &
                 call error('pointer "'//syms(id)%name//'" and the result of "'//nodes(v)%name//'" differ in rank')
             block
@@ -2447,7 +2461,14 @@ contains
                 if (.not. procs(syms(fid)%proc)%rpointer) fid = 0
             end if
             if (fid == 0) call error_at(p, 'the first argument of ASSOCIATED must be a pointer')
-            x = gen_array(p, TY_NONE)
+            if (procs(syms(fid)%proc)%rptr_scalar) then
+                ! (A scalar POINTER result: the pointer, not its target's value.)
+                ptr_result_array = .true.
+                x = gen_expr(p)
+                ptr_result_array = .false.
+            else
+                x = gen_array(p, TY_NONE)
+            end if
             parr = x%slot
             pty = x%ty
         end if

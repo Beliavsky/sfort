@@ -702,6 +702,12 @@ contains
             id = lookup(nodes(t)%name)
             if (id == 0) call error('"'//nodes(t)%name//'" is not an array')
             if (syms(id)%proc > 0) then
+                if (procs(syms(id)%proc)%rptr_scalar) then
+                    ! (f(...) = x for a scalar POINTER result: x goes to its
+                    ! target.)
+                    call emit_assignment(pointer_result_target(t), nodes(s)%b)
+                    return
+                end if
                 if (procs(syms(id)%proc)%rpointer) then
                     call assign_to_pointer_result()
                     return

@@ -3726,6 +3726,14 @@ contains
             if (jg /= 0) call patch_target(jg, prog%nc + 1)
             jg = 0
             k = actual(i)
+            ! (A reference to a function with a scalar POINTER result: its
+            ! target, a variable the procedure may define.)
+            if (k /= 0) then
+                if (scalar_pointer_call(k)) then
+                    k = pointer_result_target(k)
+                    actual(i) = k
+                end if
+            end if
             dname = procs(pid)%dname(i)%s
             if (k == 0) then
                 if (.not. procs(pid)%dopt(i)) &

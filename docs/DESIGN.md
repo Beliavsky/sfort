@@ -694,6 +694,16 @@ function is a variable: `f(x) = v` assigns through a hidden pointer
 associated with the result, and it may be the actual argument of an
 INTENT(OUT) dummy, which is bound to the temporary.
 
+A scalar POINTER result of intrinsic type (`rptr_scalar`) is kept as a
+scalar pointer variable is: an array of rank 1 that points to one element
+(`ptr_scalar`), while the function's rank (`rrank`) stays 0. The caller
+takes it into a temporary (OP_TAKE, k = 1) and reads its element 1 through
+a hidden scalar pointer (`pointer_ref`), which is an error when it is
+disassociated. Where the pointer itself is wanted (`p => f(x)`,
+ASSOCIATED, set by `ptr_result_array`) the temporary is the value; where
+the reference is a variable (`f(x) = v`, an actual argument),
+`pointer_result_target` gives a reference to the target.
+
 A recursive type cannot be flattened into leaves, so objects of a derived
 type that pointers point to live in a heap: a hidden allocatable array of
 the type, created with the type, whose leaf arrays grow (by doubling) as
@@ -741,8 +751,10 @@ pointer dummies and results, CLASS dummies, dispatch, SELECT TYPE and
 POINTER components holding a view need nothing new. A type whose
 components are not all scalars with plain heap columns (an array, a
 deferred-length CHARACTER or an ALLOCATABLE array component) has no views
-yet. For such a type, a scalar TARGET dummy that some `=>` targets
-(`target_handle_dummy`) is passed as a handle, like a CLASS dummy, and the
+yet. For such a type, a scalar TARGET dummy that some `=>` targets as a
+whole (`whole_target_names`; one only whose components are targets keeps
+the target_dummy pointers to the actual's) (`target_handle_dummy`) is
+passed as a handle, like a CLASS dummy, and the
 type is marked `target_handles`: then `heap_target` holds in the heap the
 main program's and modules' variables of the type given to procedures,
 TARGET or not (compilers passing by reference let a pointer to the dummy
@@ -1717,7 +1729,8 @@ the backend builds programs gfortran cannot:
   impure one with STAT, which a pure procedure could not define) and
   relational operators, all elemental. Formatted I/O of the type is that of
   its component. SELECT CASE on one selects on INT of it, with the
-  enumerators' ordinals (from the typing pass, `tinfo_t%ord`) as the values.
+  enumerators' ordinals (from the typing pass, `tinfo_t%ord`) as the values,
+  by the names the module gives them (`sfort_ord_<enumerator>`).
   USE statements are hoisted to the top of each unit so that the module's
   can join them.
 - A VALUE array dummy (F2008) becomes an INTENT(IN) one plus a local copy
@@ -1741,10 +1754,39 @@ the backend builds programs gfortran cannot:
   with an assumed-parameter dummy, uses the parameterized type itself, which
   is then written as it was).
 
-`sf_emit_fortran` prints a translated unit from the tree (indented, with long
-statements continued by "&" at any column) and copies any other unit from the
-source text as written, between the lines its node records
-(`node_t%end_line`). The emitter makes no semantic decisions, so that a C or
+`sf_emit_fortran` prints a translated unit from the tree and copies any other
+unit from the source text as written, between the lines its node records
+(`node_t%end_line`). What it prints is meant to be read and maintained:
+- Long statements are broken at a blank after a comma at the lowest
+  parenthesis depth in the second half of the line (`put`), continued with
+  "&" and indented; only a token too long for that is split inside.
+- A logical IF stays one (the parser marks it, N_IF `ival` 1), unless its
+  statement needs more than one line (a conditional expression computed
+  first, a long statement), when it becomes an IF construct. WRITE and READ
+  with a format stay in that form (N_PRINT `name` 'parens').
+- Kinds are written as the source names them: the default kind as the type
+  alone, else a named constant the unit sees that the source uses as a kind
+  of that type (`tsym_t%as_kind`, so `wp` is not written for an INTEGER kind
+  of the same value), else an ISO_FORTRAN_ENV constant (`real64`, `int64`)
+  with a USE of it added to the unit (`need_use`, `add_uses`), else the
+  number. Implicitly typed names are declared together, one declaration per
+  type.
+- Statement labels are written only where something branches to them
+  (`label_used`); a DO loop is written with END DO, so its CONTINUE goes.
+- A conditional expression that is the whole right side of an assignment
+  becomes an IF construct assigning the variable; one inside an expression
+  is computed first into a temporary (`sfort_cond<k>`). A rank-1 array
+  variable in a multiple subscript is indexed from 1 where its declared
+  lower bound is 1 (`lower_bound_one`), else from LBOUND; one meeting AT is
+  indexed itself rather than packed into a temporary (`sfort_items<k>`).
+- Format strings with an apostrophe and no quote are delimited by quotes.
+
+`run_tests.py` checks the translation of a program test that ends with
+`! EMIT-CONTAINS: text` or `! EMIT-LACKS: text` lines: some line of the
+`--emit-fortran` output, its indentation removed, must (or must not)
+contain the text.
+
+The emitter makes no semantic decisions, so that a C or
 LLVM emitter, fed by a lowering pass from the same typed tree, can replace
 it. `--verbose` lists the translated and copied units with the reasons;
 `--dump-types` lists each expression's type. `run_tests.py --backend fortran`
