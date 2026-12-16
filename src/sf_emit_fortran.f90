@@ -15,7 +15,7 @@ module sf_emit_fortran
     use sf_typing
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics
+    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -99,6 +99,25 @@ module sf_emit_fortran
     !> --keep-unused; pruned_names: the names of such module procedures, for
     !> the PUBLIC and PRIVATE lists.
     logical :: keep_unused = .false.
+    !> `--keep-goto`: GO TO statements, arithmetic IFs and computed GO TOs as
+    !> written, not restructured into DO, IF and SELECT CASE constructs.
+    logical :: keep_goto = .false.
+    !> The node each node is a kid of (0: none), and its index there.
+    integer, allocatable :: up(:), pos(:)
+    !> The label references of the program (find_used_labels): the label,
+    !> the node that refers to it, that node's unit (0: not known), and
+    !> whether a construct written in place of GO TOs replaced it; by label,
+    !> the first (first_ref) and the next (next_ref).
+    integer, allocatable :: ref_lab(:), ref_node(:), ref_unit(:), first_ref(:), next_ref(:)
+    logical, allocatable :: ref_done(:)
+    integer :: nref = 0
+    !> The first node of the tree being written: those before are the tree
+    !> the bytecode compiler took (the source is parsed again for the
+    !> backend), whose references are not the program's.
+    integer :: fresh_start = 1
+    !> What each GO TO the restructuring replaced is written as.
+    integer, allocatable :: goto_as(:)
+    integer, parameter :: GOTO_KEPT = 0, GOTO_DROPPED = 1, GOTO_CYCLE = 2, GOTO_EXIT = 3
     !> The comments of the source are kept: cmt_last is the last source line
     !> whose comments are written (or dropped), trail_line the last whose
     !> trailing comment is.
@@ -180,6 +199,19 @@ contains
         if (allocated(at_no)) deallocate (at_no)
         allocate (at_no(size(nodes)))
         at_no = 0
+        if (allocated(up)) deallocate (up, pos, goto_as)
+        allocate (up(size(nodes)), pos(size(nodes)), goto_as(size(nodes)))
+        up = 0
+        pos = 0
+        goto_as = GOTO_KEPT
+        call link_kids(root)
+        fresh_start = root
+        do i = 1, size(up)
+            if (up(i) /= 0) then
+                fresh_start = min(root, i)
+                exit
+            end if
+        end do
         call find_used_labels()
         do i = 1, nenum
             call put_blank()
@@ -380,7 +412,8 @@ contains
         if (labelled(st)) s = int_str(int(nodes(st)%label, i8))//' '
     end function label_of
 
-    !> Whether statement st has a label that is written (one branched to).
+    !> Whether statement st has a label that is written (one branched to,
+    !> from its unit, by a branch not restructured away).
     logical function labelled(st)
         integer, value :: st
         integer :: l
@@ -391,6 +424,7 @@ contains
             labelled = .true.
         else
             labelled = label_used(l)
+            if (labelled .and. .not. keep_goto) labelled = label_live(l, unit_of(st))
         end if
     end function labelled
 
@@ -401,6 +435,10 @@ contains
         if (allocated(label_used)) deallocate (label_used)
         allocate (label_used(99999))
         label_used = .false.
+        if (allocated(ref_lab)) deallocate (ref_lab, ref_node, ref_unit, ref_done, first_ref, next_ref)
+        allocate (ref_lab(64), ref_node(64), first_ref(99999))
+        nref = 0
+        first_ref = 0
         do n = 1, size(nodes)
             select case (nodes(n)%kind)
             case (N_GOTO)
@@ -435,10 +473,31 @@ contains
                 end do
             end if
         end do
+        allocate (ref_unit(nref), ref_done(nref), next_ref(nref))
+        ref_done = .false.
+        do j = nref, 1, -1
+            ref_unit(j) = unit_of(ref_node(j))
+            next_ref(j) = first_ref(ref_lab(j))
+            first_ref(ref_lab(j)) = j
+        end do
     contains
         subroutine use_label(l)
             integer(i8), intent(in) :: l
-            if (l >= 1 .and. l <= size(label_used)) label_used(l) = .true.
+            integer, allocatable :: t(:)
+            if (l < 1 .or. l > size(label_used)) return
+            label_used(l) = .true.
+            if (n < fresh_start) return
+            if (nref == size(ref_lab)) then
+                allocate (t(2*nref))
+                t(1:nref) = ref_lab(1:nref)
+                call move_alloc(t, ref_lab)
+                allocate (t(2*nref))
+                t(1:nref) = ref_node(1:nref)
+                call move_alloc(t, ref_node)
+            end if
+            nref = nref + 1
+            ref_lab(nref) = int(l)
+            ref_node(nref) = n
         end subroutine use_label
     end subroutine find_used_labels
 
@@ -703,7 +762,7 @@ contains
     !> VALUE arrays are made where the executable part starts.
     recursive subroutine emit_body(u)
         integer, value :: u
-        integer :: j, c, k, use_at, host_u
+        integer :: j, c, k, use_at, host_u, last, e
         character(:), allocatable :: host_need, host_seen
         logical :: started
         type(dinit_t), allocatable :: host_dinits(:)
@@ -721,13 +780,27 @@ contains
         call find_data_inits(u, .true.)
         call emit_uses(u, use_at)
         started = .false.
-        do j = 1, nkids(u)
+        last = nkids(u)
+        if (last > 0) then
+            if (nodes(kid(u, last))%kind == N_CONTAINS) last = last - 1
+        end if
+        j = 0
+        do while (j < nkids(u))
+            j = j + 1
             c = kid(u, j)
             if (nodes(c)%kind == N_USE) cycle
             if (.not. started .and. .not. is_spec(c)) then
                 call declare_hoists(u)
                 call start_execution()
                 started = .true.
+            end if
+            if (started .and. j <= last .and. .not. keep_goto) then
+                ! (GO TOs restructured: e, the last statement written.)
+                e = try_goto_patterns(u, j, last)
+                if (e > 0) then
+                    j = e
+                    cycle
+                end if
             end if
             if (nodes(c)%kind == N_CONTAINS) then
                 depth = depth - 1
@@ -1480,6 +1553,663 @@ contains
         end do
     end function expr_defines
 
+    ! ------------------------------------------------------------------ GO TO
+    !> up and pos: the node each node is a kid of, and its index there, for
+    !> the tree at n.
+    recursive subroutine link_kids(n)
+        integer, value :: n
+        integer :: j, c
+        do j = 1, nkids(n)
+            c = kid(n, j)
+            if (c <= 0 .or. c > size(up)) cycle
+            if (up(c) /= 0) cycle
+            up(c) = n
+            pos(c) = j
+            call link_kids(c)
+        end do
+    end subroutine link_kids
+
+    !> The program unit (N_PROGRAM, N_FUNCTION, N_MODULE) node n is in, its
+    !> scope for labels, or 0 when not known.
+    integer function unit_of(n) result(u)
+        integer, value :: n
+        u = n
+        do while (u > 0 .and. u <= size(up))
+            select case (nodes(u)%kind)
+            case (N_PROGRAM, N_FUNCTION, N_MODULE)
+                return
+            end select
+            u = up(u)
+        end do
+        u = 0
+    end function unit_of
+
+    !> Whether label l of a statement of unit u is still referred to: by a
+    !> reference of the unit (or one whose unit is not known) that the
+    !> restructuring has not replaced.
+    logical function label_live(l, u) result(yes)
+        integer, value :: l, u
+        integer :: i
+        yes = .false.
+        if (l <= 0) return
+        if (l > size(first_ref)) then
+            yes = .true.
+            return
+        end if
+        i = first_ref(l)
+        do while (i > 0)
+            if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0 .or. u == 0)) then
+                yes = .true.
+                return
+            end if
+            i = next_ref(i)
+        end do
+    end function label_live
+
+    !> Whether node n is in the statements from to to of p (a kid of p there,
+    !> or in one); top: that kid.
+    logical function within(n, p, from, to, top) result(yes)
+        integer, value :: n, p, from, to
+        integer, intent(out), optional :: top
+        integer :: x
+        yes = .false.
+        x = n
+        do while (x > 0 .and. x <= size(up))
+            if (up(x) == p) then
+                yes = pos(x) >= from .and. pos(x) <= to
+                if (present(top)) top = x
+                return
+            end if
+            x = up(x)
+        end do
+    end function within
+
+    !> Whether every live reference (of unit u) to the label of each
+    !> statement from m1 to m2 of p comes from the statements from to to.
+    logical function labels_closed(p, m1, m2, from, to, u) result(ok)
+        integer, value :: p, m1, m2, from, to, u
+        integer :: m, l, i
+        ok = .true.
+        do m = m1, m2
+            l = nodes(kid(p, m))%label
+            if (l <= 0) cycle
+            if (l > size(first_ref)) then
+                ok = .false.
+                return
+            end if
+            i = first_ref(l)
+            do while (i > 0)
+                if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) then
+                    if (.not. within(ref_node(i), p, from, to)) then
+                        ok = .false.
+                        return
+                    end if
+                end if
+                i = next_ref(i)
+            end do
+        end do
+    end function labels_closed
+
+    !> Whether every live reference (of unit u) to label l is from node d.
+    logical function only_from(l, d, u) result(ok)
+        integer, value :: l, d, u
+        integer :: i
+        ok = .false.
+        if (l <= 0 .or. l > size(first_ref)) return
+        i = first_ref(l)
+        do while (i > 0)
+            if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) then
+                if (ref_node(i) /= d) return
+            end if
+            i = next_ref(i)
+        end do
+        ok = .true.
+    end function only_from
+
+    !> The references of node n replaced: n written as act (GOTO_DROPPED,
+    !> GOTO_CYCLE, GOTO_EXIT) if it is a GO TO.
+    subroutine replace_refs(n, act)
+        integer, value :: n, act
+        integer :: i
+        do i = 1, nref
+            if (ref_node(i) == n) ref_done(i) = .true.
+        end do
+        if (n <= size(goto_as)) goto_as(n) = act
+    end subroutine replace_refs
+
+    !> The label GO TO statement s branches to (0 if it is not one).
+    integer function goto_label(s) result(l)
+        integer, value :: s
+        l = 0
+        if (nodes(s)%kind /= N_GOTO) return
+        if (nodes(s)%op == 1) return
+        l = int(nodes(s)%ival)
+    end function goto_label
+
+    !> For IF (c) GO TO l: l, the condition c and the GO TO g (0 if s is not
+    !> such a statement).
+    integer function if_goto(s, c, g) result(l)
+        integer, value :: s
+        integer, intent(out) :: c, g
+        integer :: arm
+        l = 0
+        c = 0
+        g = 0
+        if (nodes(s)%kind /= N_IF) return
+        if (nodes(s)%ival /= 1 .or. nkids(s) /= 1) return
+        arm = kid(s, 1)
+        if (nkids(arm) /= 1) return
+        g = kid(arm, 1)
+        l = goto_label(g)
+        if (l == 0) then
+            g = 0
+            return
+        end if
+        c = nodes(arm)%a
+    end function if_goto
+
+    !> The index of the statement from from to to of p with label l, or 0.
+    integer function label_at(p, l, from, to) result(m)
+        integer, value :: p, l, from, to
+        do m = max(from, 1), min(to, nkids(p))
+            if (nodes(kid(p, m))%label == l) return
+        end do
+        m = 0
+    end function label_at
+
+    !> Whether statement s ends the flow of control: GO TO, STOP, RETURN.
+    logical function transfers(s)
+        integer, value :: s
+        select case (nodes(s)%kind)
+        case (N_GOTO)
+            transfers = nodes(s)%op /= 1
+        case (N_STOP)
+            transfers = nodes(s)%ival /= 2
+        case (N_RETURN)
+            transfers = .true.
+        case default
+            transfers = .false.
+        end select
+    end function transfers
+
+    !> Whether node n is a statement that has hoisted parts (written before
+    !> it), which the restructuring leaves as they are.
+    logical function hoisted(n)
+        integer, value :: n
+        hoisted = .false.
+        if (n > 0 .and. n <= size(hoist_no)) hoisted = hoist_no(n) /= 0
+    end function hoisted
+
+    !> Whether node n, a GO TO in the statements of p, is inside a DO
+    !> construct (or another loop) within them, where CYCLE and EXIT would
+    !> belong to that loop.
+    logical function in_inner_loop(n, p) result(yes)
+        integer, value :: n, p
+        integer :: x
+        yes = .false.
+        x = n
+        do while (x > 0 .and. x <= size(up))
+            if (x == p) return
+            select case (nodes(x)%kind)
+            case (N_DO, N_DO_WHILE, N_DO_FOREVER, N_DO_CONCURRENT, N_FORALL, N_WHERE)
+                yes = .true.
+                return
+            end select
+            x = up(x)
+        end do
+        yes = .true.
+    end function in_inner_loop
+
+    !> Logical expression c negated, as text: a relation of INTEGER or
+    !> CHARACTER operands by the opposite operator (not REAL ones, for which
+    !> a NaN makes both false), .NOT. x as x, else .not. (c).
+    function negated(c) result(s)
+        integer, value :: c
+        character(:), allocatable :: s
+        character(:), allocatable :: op
+        integer :: ta, tb
+        if (nodes(c)%kind == N_UNARY .and. nodes(c)%op == OP_NOT) then
+            s = expr_text(nodes(c)%a)
+            return
+        end if
+        if (nodes(c)%kind == N_BINARY) then
+            op = ''
+            select case (nodes(c)%op)
+            case (OP_EQ); op = ' /= '
+            case (OP_NE); op = ' == '
+            case (OP_LT); op = ' >= '
+            case (OP_LE); op = ' > '
+            case (OP_GT); op = ' <= '
+            case (OP_GE); op = ' < '
+            end select
+            if (len(op) > 0 .and. nodes(c)%a <= size(ann) .and. nodes(c)%b <= size(ann)) then
+                ta = ann(nodes(c)%a)%ty
+                tb = ann(nodes(c)%b)%ty
+                if ((ta == TT_INT .or. ta == TT_CHAR) .and. (tb == TT_INT .or. tb == TT_CHAR)) then
+                    s = expr_text(nodes(c)%a)//op//expr_text(nodes(c)%b)
+                    return
+                end if
+            end if
+        end if
+        select case (nodes(c)%kind)
+        case (N_NAME, N_LOGIC, N_CALL)
+            s = '.not. '//expr_text(c)
+        case default
+            s = '.not. ('//expr_text(c)//')'
+        end select
+    end function negated
+
+    !> Whether expression e can be evaluated more than once with no effect
+    !> but its value: names, literals, operators, array elements and
+    !> intrinsic functions of such.
+    recursive logical function plain_expr(e) result(ok)
+        integer, value :: e
+        integer :: j, v
+        ok = .false.
+        if (e <= 0 .or. e > size(ann)) return
+        select case (nodes(e)%kind)
+        case (N_NAME, N_INT, N_REAL, N_LOGIC, N_STR)
+            ok = .true.
+        case (N_UNARY)
+            ok = plain_expr(nodes(e)%a)
+        case (N_BINARY)
+            ok = plain_expr(nodes(e)%a) .and. plain_expr(nodes(e)%b)
+        case (N_CALL)
+            if (ann(e)%callee /= CALLEE_NONE .and. ann(e)%callee /= CALLEE_INTRINSIC) return
+            do j = 1, nkids(e)
+                v = kid(e, j)
+                if (nodes(v)%kind == N_KWARG) v = nodes(v)%b
+                if (.not. plain_expr(v)) return
+            end do
+            ok = .true.
+        end select
+    end function plain_expr
+
+    !> The statements from from to to of p, written in order, restructured
+    !> where a pattern of GO TOs allows (try_goto_patterns).
+    recursive subroutine emit_range(p, from, to)
+        integer, value :: p, from, to
+        integer :: j, e
+        j = from
+        do while (j <= to)
+            e = 0
+            if (.not. keep_goto) e = try_goto_patterns(p, j, to)
+            if (e > 0) then
+                j = e + 1
+            else
+                call emit_stmt(kid(p, j))
+                j = j + 1
+            end if
+        end do
+    end subroutine emit_range
+
+    !> The statements from from to to of p, one level deeper.
+    recursive subroutine emit_range_in(p, from, to)
+        integer, value :: p, from, to
+        depth = depth + 1
+        call emit_range(p, from, to)
+        depth = depth - 1
+    end subroutine emit_range_in
+
+    !> The first line of a construct made from statement st: the comments
+    !> before st, the line, and st's trailing comment.
+    subroutine put_from(st, line)
+        integer, value :: st
+        character(*), intent(in) :: line
+        integer :: at
+        call comments_before(nodes(st)%line)
+        at = len(out)
+        call put(line)
+        call trailing_comment(nodes(st)%line, at)
+    end subroutine put_from
+
+    !> A construct written in place of GO TOs starting at statement k of p
+    !> (the statements up to to are p's being written): a loop made by a
+    !> backward GO TO, an IF or SELECT CASE construct made from an arithmetic
+    !> IF or computed GO TO and the blocks it branches to, or an IF
+    !> construct from IF (c) GO TO around statements. The index of the last
+    !> statement written, or 0 when none applies (nothing written).
+    recursive integer function try_goto_patterns(p, k, to) result(e)
+        integer, value :: p, k, to
+        e = loop_pattern(p, k, to)
+        if (e > 0) return
+        e = dispatch_pattern(p, k, to)
+        if (e > 0) return
+        e = skip_pattern(p, k, to)
+    end function try_goto_patterns
+
+    !> L ... GO TO L, or L ... IF (c) GO TO L, with no branch into it from
+    !> outside: a DO construct (DO WHILE when it starts with IF (c) GO TO
+    !> the statement after it), the other GO TO L in it CYCLE and GO TO the
+    !> statement after it EXIT, except inside a loop within it.
+    recursive integer function loop_pattern(p, k, to) result(e)
+        integer, value :: p, k, to
+        integer :: s, l, j, m, i, x, u, c, g, cl, gl, f, fc, fg, xl
+        logical :: cond, while_form
+        e = 0
+        s = kid(p, k)
+        l = nodes(s)%label
+        if (l <= 0 .or. l > size(first_ref)) return
+        u = unit_of(p)
+        if (.not. label_live(l, u)) return
+        ! (The last GO TO back to it.)
+        j = 0
+        do m = to, k + 1, -1
+            if (goto_label(kid(p, m)) == l .or. if_goto(kid(p, m), c, g) == l) then
+                j = m
+                exit
+            end if
+        end do
+        if (j == 0) return
+        cl = kid(p, j)
+        cond = goto_label(cl) /= l
+        gl = cl
+        if (cond) then
+            l = if_goto(cl, c, gl)
+            if (hoisted(cl)) return
+        end if
+        if (label_live(nodes(cl)%label, u)) return
+        ! Every reference to l a plain GO TO in it, not in a loop within it.
+        i = first_ref(l)
+        do while (i > 0)
+            if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) then
+                if (.not. within(ref_node(i), p, k, j)) return
+                if (goto_label(ref_node(i)) /= l) return
+                if (ref_node(i) /= gl) then
+                    if (in_inner_loop(ref_node(i), p)) return
+                end if
+            end if
+            i = next_ref(i)
+        end do
+        if (.not. labels_closed(p, k + 1, j, k, j, u)) return
+        ! (Not within a loop made around it whose CYCLE or EXIT it holds.)
+        do i = 1, nref
+            if (ref_node(i) > size(goto_as)) cycle
+            if (goto_as(ref_node(i)) /= GOTO_CYCLE .and. goto_as(ref_node(i)) /= GOTO_EXIT) cycle
+            if (within(ref_node(i), p, k, j)) return
+        end do
+        ! The label after it, which GO TOs in it leave by.
+        xl = 0
+        if (j + 1 <= nkids(p)) xl = nodes(kid(p, j + 1))%label
+        ! DO WHILE: IF (c) GO TO the statement after it, first.
+        while_form = .false.
+        f = k
+        if (.not. cond .and. xl > 0) then
+            if (nodes(s)%kind == N_CONTINUE .and. f + 1 < j) f = f + 1
+            if (if_goto(kid(p, f), fc, fg) == xl .and. .not. hoisted(kid(p, f))) then
+                while_form = f < j - 1 .and. (f == k .or. .not. label_live(nodes(kid(p, f))%label, u))
+            end if
+        end if
+        ! Replaced: the GO TOs back (CYCLE) and out (EXIT).
+        call replace_refs(gl, GOTO_DROPPED)
+        i = first_ref(l)
+        do while (i > 0)
+            if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) &
+                call replace_refs(ref_node(i), GOTO_CYCLE)
+            i = next_ref(i)
+        end do
+        if (while_form) call replace_refs(fg, GOTO_DROPPED)
+        if (xl > 0 .and. xl <= size(first_ref)) then
+            i = first_ref(xl)
+            do while (i > 0)
+                x = ref_node(i)
+                if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) then
+                    if (within(x, p, k, j) .and. goto_label(x) == xl) then
+                        if (.not. in_inner_loop(x, p)) call replace_refs(x, GOTO_EXIT)
+                    end if
+                end if
+                i = next_ref(i)
+            end do
+        end if
+        if (while_form) then
+            call put_from(kid(p, f), 'do while ('//negated(fc)//')')
+            call emit_range_in(p, k, f - 1)
+            call emit_range_in(p, f + 1, j - 1)
+        else
+            call comments_before(nodes(s)%line)
+            call put('do')
+            call emit_range_in(p, k, j - 1)
+            if (cond) then
+                depth = depth + 1
+                call put_from(cl, 'if ('//negated(c)//') exit')
+                depth = depth - 1
+            end if
+        end if
+        call put('end do')
+        e = j
+    end function loop_pattern
+
+    !> An arithmetic IF or computed GO TO followed by the blocks it branches
+    !> to, each ending with GO TO the statement after the last (or another
+    !> GO TO, STOP or RETURN), none branched into from elsewhere: an IF or
+    !> SELECT CASE construct, those GO TOs left out.
+    recursive integer function dispatch_pattern(p, k, to) result(e)
+        integer, value :: p, k, to
+        integer :: d, n, j, q, m, u, jl, ex, ns, last_end, t
+        integer, allocatable :: labs(:), starts(:), ends(:), slab(:)
+        logical :: arith, temp, drop_end
+        character(:), allocatable :: x, s, vals
+        e = 0
+        d = kid(p, k)
+        arith = nodes(d)%kind == N_ARITH_IF
+        if (.not. arith .and. .not. (nodes(d)%kind == N_GOTO .and. nodes(d)%op == 1)) return
+        if (hoisted(d) .or. k + 1 > to) return
+        u = unit_of(p)
+        n = nkids(d)
+        allocate (labs(n))
+        do j = 1, n
+            labs(j) = int(nodes(kid(d, j))%ival)
+        end do
+        ! The blocks: where each label is, in order (and for a computed GO
+        ! TO, the statement after it, where an index out of range goes).
+        allocate (starts(0), slab(0))
+        do j = 1, n
+            if (any(slab == labs(j))) cycle
+            m = label_at(p, labs(j), k + 1, to)
+            if (m == 0) return
+            if (.not. only_from(labs(j), d, u)) return
+            starts = [starts, m]
+            slab = [slab, labs(j)]
+        end do
+        if (size(starts) < 2 .and. arith) return
+        if (.not. any(starts == k + 1)) then
+            if (arith) return
+            starts = [starts, k + 1]
+            slab = [slab, 0]
+        end if
+        call sort_starts()
+        ns = size(starts)
+        ! The join: the label of a GO TO ending a block, after the last.
+        jl = 0
+        ex = 0
+        do q = 1, ns - 1
+            m = kid(p, starts(q + 1) - 1)
+            if (.not. transfers(m)) return
+            t = goto_label(m)
+            if (t > 0 .and. jl == 0) then
+                ex = label_at(p, t, starts(ns) + 1, to)
+                if (ex > 0) jl = t
+            end if
+        end do
+        if (jl == 0) then
+            ! (No join: the last block runs to a statement branched to.)
+            ex = to + 1
+            do m = starts(ns) + 1, to
+                if (label_live(nodes(kid(p, m))%label, u)) then
+                    ex = m
+                    exit
+                end if
+            end do
+        end if
+        allocate (ends(ns))
+        do q = 1, ns - 1
+            ends(q) = starts(q + 1) - 1
+        end do
+        ends(ns) = ex - 1
+        if (ends(ns) < starts(ns)) return
+        do q = 1, ns
+            if (.not. labels_closed(p, starts(q) + 1, ends(q), starts(q), ends(q), u)) return
+            m = kid(p, ends(q))
+            if (jl > 0 .and. goto_label(m) == jl) then
+                if (label_live(nodes(m)%label, u)) return
+            end if
+        end do
+        ! An arithmetic IF of a REAL: the block of l3 last, as ELSE (a NaN
+        ! goes there).
+        if (arith) then
+            if (ann(nodes(d)%a)%ty /= TT_INT .and. slab(ns) /= labs(3)) return
+        end if
+        ! Replaced: the arithmetic IF or GO TO, and the GO TOs to the join.
+        call replace_refs(d, GOTO_DROPPED)
+        do q = 1, ns
+            m = kid(p, ends(q))
+            if (jl > 0 .and. goto_label(m) == jl) call replace_refs(m, GOTO_DROPPED)
+        end do
+        if (arith) then
+            x = expr_text(nodes(d)%a)
+            temp = ns == 3 .and. .not. plain_expr(nodes(d)%a)
+            if (temp) then
+                call put_from(d, label_of(d)//'block')
+                depth = depth + 1
+                call put(type_text(ann(d))//' :: sfort_aif')
+                call put('sfort_aif = '//x)
+                x = 'sfort_aif'
+            end if
+            do q = 1, ns
+                last_end = block_end(q)
+                if (q == ns) then
+                    call put('else')
+                else
+                    s = x//arith_op(slab(q))//'0'
+                    if (q == 1) then
+                        if (temp) then
+                            call put('if ('//s//') then')
+                        else
+                            call put_from(d, label_of(d)//'if ('//s//') then')
+                        end if
+                    else
+                        call put('else if ('//s//') then')
+                    end if
+                end if
+                call emit_range_in(p, starts(q), last_end)
+            end do
+            call put('end if')
+            if (temp) then
+                depth = depth - 1
+                call put('end block')
+            end if
+        else
+            call put_from(d, label_of(d)//'select case ('//expr_text(nodes(d)%a)//')')
+            do q = 1, ns
+                if (starts(q) == k + 1) then
+                    call put('case default')
+                else
+                    vals = ''
+                    do j = 1, n
+                        if (labs(j) /= slab(q)) cycle
+                        if (len(vals) > 0) vals = vals//', '
+                        vals = vals//int_str(int(j, i8))
+                    end do
+                    call put('case ('//vals//')')
+                end if
+                call emit_range_in(p, starts(q), block_end(q))
+            end do
+            call put('end select')
+        end if
+        e = ex - 1
+    contains
+        !> The last statement of block q written (not a GO TO to the join).
+        integer function block_end(q) result(b)
+            integer, value :: q
+            b = ends(q)
+            drop_end = jl > 0 .and. goto_label(kid(p, b)) == jl
+            if (drop_end) b = b - 1
+        end function block_end
+
+        !> The relation of the arithmetic IF's expression to 0 that takes it
+        !> to label l.
+        function arith_op(l) result(r)
+            integer, value :: l
+            character(:), allocatable :: r
+            logical :: lt, eq, gt
+            lt = labs(1) == l
+            eq = labs(2) == l
+            gt = labs(3) == l
+            if (lt .and. eq) then
+                r = ' <= '
+            else if (lt .and. gt) then
+                r = ' /= '
+            else if (eq .and. gt) then
+                r = ' >= '
+            else if (lt) then
+                r = ' < '
+            else if (eq) then
+                r = ' == '
+            else
+                r = ' > '
+            end if
+        end function arith_op
+
+        subroutine sort_starts()
+            integer :: a, b, t1, t2
+            do a = 2, size(starts)
+                t1 = starts(a)
+                t2 = slab(a)
+                b = a - 1
+                do while (b >= 1)
+                    if (starts(b) <= t1) exit
+                    starts(b + 1) = starts(b)
+                    slab(b + 1) = slab(b)
+                    b = b - 1
+                end do
+                starts(b + 1) = t1
+                slab(b + 1) = t2
+            end do
+        end subroutine sort_starts
+    end function dispatch_pattern
+
+    !> IF (c) GO TO l with l after statements that nothing branches into:
+    !> IF (.NOT. c) THEN those END IF; and when they end with GO TO m past
+    !> more statements that start at l, those its ELSE block.
+    recursive integer function skip_pattern(p, k, to) result(e)
+        integer, value :: p, k, to
+        integer :: s, l, c, g, j, u, ml, m2, gm
+        logical :: with_else
+        e = 0
+        s = kid(p, k)
+        l = if_goto(s, c, g)
+        if (l == 0 .or. hoisted(s)) return
+        j = label_at(p, l, k + 1, to)
+        if (j <= k + 1) return
+        u = unit_of(p)
+        if (.not. labels_closed(p, k + 1, j - 1, k + 1, j - 1, u)) return
+        ! With ELSE: the block before l ends with GO TO m, m after l.
+        with_else = .false.
+        gm = kid(p, j - 1)
+        ml = goto_label(gm)
+        m2 = 0
+        if (ml > 0 .and. j - 2 >= k + 1) then
+            m2 = label_at(p, ml, j + 1, to)
+            if (m2 > 0) then
+                with_else = only_from(l, g, u) .and. .not. label_live(nodes(gm)%label, u) .and. &
+                            labels_closed(p, j + 1, m2 - 1, j, m2 - 1, u)
+            end if
+        end if
+        call replace_refs(g, GOTO_DROPPED)
+        call put_from(s, label_of(s)//'if ('//negated(c)//') then')
+        if (with_else) then
+            call replace_refs(gm, GOTO_DROPPED)
+            call emit_range_in(p, k + 1, j - 2)
+            call put('else')
+            call emit_range_in(p, j, m2 - 1)
+            e = m2 - 1
+        else
+            call emit_range_in(p, k + 1, j - 1)
+            e = j - 1
+        end if
+        call put('end if')
+    end function skip_pattern
+
     ! ------------------------------------------------------------------ statements
     !> Statement st, with the comments of the source before it and the
     !> trailing comment of its line.
@@ -1762,6 +2492,18 @@ contains
         case (N_DEALLOCATE)
             call put(lb//'deallocate ('//list_text(st)//')')
         case (N_GOTO)
+            if (st <= size(goto_as)) then
+                select case (goto_as(st))
+                case (GOTO_DROPPED)
+                    return
+                case (GOTO_CYCLE)
+                    call put(lb//'cycle')
+                    return
+                case (GOTO_EXIT)
+                    call put(lb//'exit')
+                    return
+                end select
+            end if
             if (nodes(st)%op == 1) then
                 s = 'go to ('
                 do j = 1, nkids(st)
@@ -2003,12 +2745,7 @@ contains
 
     recursive subroutine emit_block(b)
         integer, value :: b
-        integer :: j
-        depth = depth + 1
-        do j = 1, nkids(b)
-            call emit_stmt(kid(b, j))
-        end do
-        depth = depth - 1
+        call emit_range_in(b, 1, nkids(b))
     end subroutine emit_block
 
     function end_name(st) result(s)

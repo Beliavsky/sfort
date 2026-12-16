@@ -786,7 +786,7 @@ end program tokens
 
 *FORTRAN 77 (legacy)* · `examples/showcase/07_fortran77.f` · translated to free form, every name declared
 
-Fixed source form, implicit typing, a statement function, DATA, an arithmetic IF and a computed GO TO: the backend writes free-form Fortran with every name declared under IMPLICIT NONE, the array DATA initializes (and nothing changes) as a named constant, and the arithmetic IF as an IF block (the other features it keeps as they are).
+Fixed source form, implicit typing, a statement function, DATA, an arithmetic IF and a computed GO TO: the backend writes free-form Fortran with every name declared under IMPLICIT NONE, the array DATA initializes (and nothing changes) as a named constant, and the arithmetic IF and computed GO TO, with the statements they branch to, as IF and SELECT CASE constructs (the statement function it keeps).
 
 The original:
 
@@ -797,7 +797,8 @@ C Fixed source form, implicit typing, a statement function, DATA, an
 C arithmetic IF and a computed GO TO: the backend writes free-form
 C Fortran with every name declared under IMPLICIT NONE, the array DATA
 C initializes (and nothing changes) as a named constant, and the
-C arithmetic IF as an IF block (the other features it keeps as they are).
+C arithmetic IF and computed GO TO, with the statements they branch to,
+C as IF and SELECT CASE constructs (the statement function it keeps).
       PROGRAM LEGACY
       DIMENSION X(5)
       DATA X /1.0, 4.0, 9.0, 16.0, 25.0/
@@ -830,7 +831,7 @@ sfort runs it, and prints:
  SECOND BRANCH
 ```
 
-<details><summary>The Fortran sfort --emit-fortran writes (40 lines), which gfortran compiles and runs with the same output</summary>
+<details><summary>The Fortran sfort --emit-fortran writes (35 lines), which gfortran compiles and runs with the same output</summary>
 
 ```fortran
 ! Title: FORTRAN 77 to free-form Fortran
@@ -839,7 +840,8 @@ sfort runs it, and prints:
 ! arithmetic IF and a computed GO TO: the backend writes free-form
 ! Fortran with every name declared under IMPLICIT NONE, the array DATA
 ! initializes (and nothing changes) as a named constant, and the
-! arithmetic IF as an IF block (the other features it keeps as they are).
+! arithmetic IF and computed GO TO, with the statements they branch to,
+! as IF and SELECT CASE constructs (the statement function it keeps).
 program legacy
     implicit none
     real :: f, t, total
@@ -852,26 +854,20 @@ program legacy
     end do
     write (*, "(' TOTAL =',f8.3)") total
     k = 2
-    block
-        real :: sfort_aif
-        sfort_aif = total - 20.0
-        if (sfort_aif < 0) then
-            go to 20
-        else if (sfort_aif == 0) then
-            go to 30
-        else
-            go to 40
-        end if
-    end block
-    20 write (*, *) 'BELOW 20'
-    go to 50
-    30 write (*, *) 'EXACTLY 20'
-    go to 50
-    40 write (*, *) 'ABOVE 20'
-    50 go to (60, 70), k
-    60 write (*, *) 'FIRST BRANCH'
-    stop
-    70 write (*, *) 'SECOND BRANCH'
+    if (total - 20.0 < 0) then
+        write (*, *) 'BELOW 20'
+    else if (total - 20.0 == 0) then
+        write (*, *) 'EXACTLY 20'
+    else
+        write (*, *) 'ABOVE 20'
+    end if
+    select case (k)
+    case default
+        write (*, *) 'FIRST BRANCH'
+        stop
+    case (2)
+        write (*, *) 'SECOND BRANCH'
+    end select
 end program legacy
 ```
 

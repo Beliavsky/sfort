@@ -325,6 +325,9 @@ standard Fortran for each.
   its interface, and an interface left with none goes too. Where the
   specific is not known (an ASSIGNMENT(=) interface, a unit copied as
   written), every specific is kept. `--keep-unused` keeps everything.
+- `--keep-goto` writes GO TO statements, arithmetic IFs and computed GO TOs
+  as they are, rather than as the DO, IF and SELECT CASE constructs they
+  form.
 - `--specifics` writes each reference to a generic procedure or operator of a
   module as a reference to the specific procedure it resolves to:
   `halve(7)` becomes `half_int(7)`, `.twice. 4` becomes `twice_int(4)`,
@@ -371,23 +374,50 @@ the same typed tree is meant to feed C or LLVM backends later
 Old code comes out modernized: names typed implicitly (by IMPLICIT
 statements, `--implicit-typing` or a file in fixed form) are declared, each
 unit gets `implicit none`, IMPLICIT statements go, statement functions keep
-their form with their names declared, and an arithmetic IF becomes a BLOCK
-with an IF construct. With fixed-form input, `sfort --emit-fortran old.f`
-writes free-form Fortran:
+their form with their names declared, a variable DATA initializes and
+nothing changes becomes a named constant, and GO TOs that form loops and
+branches become DO, IF and SELECT CASE constructs (`--keep-goto` keeps
+them as written). With fixed-form input, `sfort --emit-fortran old.f`
+writes free-form Fortran; from
+[examples/showcase/07_fortran77.f](examples/showcase/07_fortran77.f):
 
 ```fortran
-program classic
-    implicit none
-    integer :: i
-    integer :: isum
-    real(8) :: x(n)
+      DIMENSION X(5)
+      DATA X /1.0, 4.0, 9.0, 16.0, 25.0/
+      ...
+      IF (TOTAL - 20.0) 20, 30, 40
+   20 WRITE (*, *) 'BELOW 20'
+      GO TO 50
+   30 WRITE (*, *) 'EXACTLY 20'
+      GO TO 50
+   40 WRITE (*, *) 'ABOVE 20'
+   50 GO TO (60, 70), K
+   60 WRITE (*, *) 'FIRST BRANCH'
+      STOP
+   70 WRITE (*, *) 'SECOND BRANCH'
+      END
+```
+
+becomes
+
+```fortran
+    real, parameter :: x(5) = [1.0, 4.0, 9.0, 16.0, 25.0]
     ...
-    block
-        integer(4) :: sfort_aif
-        sfort_aif = isum - 35
-        if (sfort_aif < 0) then
-            go to 40
-        ...
+    if (total - 20.0 < 0) then
+        write (*, *) 'BELOW 20'
+    else if (total - 20.0 == 0) then
+        write (*, *) 'EXACTLY 20'
+    else
+        write (*, *) 'ABOVE 20'
+    end if
+    select case (k)
+    case default
+        write (*, *) 'FIRST BRANCH'
+        stop
+    case (2)
+        write (*, *) 'SECOND BRANCH'
+    end select
+end program legacy
 ```
 
 ## Modules compiled by gfortran
@@ -1208,14 +1238,12 @@ for `maxloc`, `minloc` and `findloc` on arrays of rank 2 or more, `pad` and
 `order` for `reshape`.
 
 Everything else is rejected with a message such as `COMMON statements are
-not supported yet`. INTEGER has kinds 1, 2, 4 and 8; REAL and COMPLEX kinds 4
-and 8.
-`selected_real_kind` and `selected_int_kind` still return gfortran's values
-(10 and 16 for extended and quadruple precision), so a program that only
-inspects them prints what gfortran prints, and declaring a variable of such
-a kind is an error that names it (`REAL kind 16 (quadruple precision) is not
-supported`). For small ranges `selected_int_kind` returns 4, where gfortran
-returns 1 or 2.
+not supported yet`. INTEGER has kinds 1, 2, 4 and 8; REAL kinds 4, 8 and 16
+(quadruple precision, computed by gfortran's own real(16), so with its
+results); COMPLEX kinds 4 and 8. `selected_real_kind` and `selected_int_kind`
+return sfort's kinds (16 where gfortran has its extended precision, kind
+10), and declaring a variable of a kind sfort lacks is an error that names
+it (`REAL kind 10 (extended precision) is not supported`).
 
 ## Checked behaviour
 

@@ -4,7 +4,8 @@ C Fixed source form, implicit typing, a statement function, DATA, an
 C arithmetic IF and a computed GO TO: the backend writes free-form
 C Fortran with every name declared under IMPLICIT NONE, the array DATA
 C initializes (and nothing changes) as a named constant, and the
-C arithmetic IF as an IF block (the other features it keeps as they are).
+C arithmetic IF and computed GO TO, with the statements they branch to,
+C as IF and SELECT CASE constructs (the statement function it keeps).
       PROGRAM LEGACY
       DIMENSION X(5)
       DATA X /1.0, 4.0, 9.0, 16.0, 25.0/

@@ -1849,6 +1849,30 @@ unit from the source text as written, between the lines its node records
   pointer assignment, FORALL and the like. Runs of four or more equal values
   become SPREAD, rank 2 and more RESHAPE, and CHARACTER values of different
   lengths a constructor with a type spec of the longest.
+- GO TOs that form loops and branches are written as constructs
+  (`try_goto_patterns`, as each statement list is written; `--keep-goto`
+  turns it off), each only where no branch from elsewhere enters the
+  statements it moves into a block:
+  - a statement labelled L up to the last GO TO L (or IF (c) GO TO L)
+    after it becomes DO ... END DO (with `if (.not. c) exit` at its end),
+    or DO WHILE when it starts with IF (c) GO TO the statement after it;
+    the other GO TO L in it become CYCLE and GO TO the statement after it
+    EXIT, except inside a loop within it, where those would belong to that
+    loop;
+  - an arithmetic IF or computed GO TO followed by the blocks it branches
+    to, each ending with GO TO one statement after them (left out), or
+    another GO TO, STOP or RETURN, becomes an IF or SELECT CASE construct:
+    the statement after a computed GO TO, where an index out of range goes,
+    is CASE DEFAULT; an arithmetic IF of a REAL needs the block of its third
+    label last, as ELSE, where a NaN goes; its expression goes into a
+    temporary when evaluated twice and not plainly a value (`plain_expr`);
+  - IF (c) GO TO L past statements becomes IF (.NOT. c) THEN, with an ELSE
+    block when those end with GO TO M past more statements starting at L.
+
+  Labels are scoped by unit: each reference (`find_used_labels`, which
+  ignores the tree the bytecode compiler took) records its unit, found
+  through `up`, the node each node is a kid of; a label is written while a
+  reference of its unit remains that the restructuring did not replace.
 
 `run_tests.py` checks the translation of a program test that ends with
 `! EMIT-CONTAINS: text` or `! EMIT-LACKS: text` lines: some line of the

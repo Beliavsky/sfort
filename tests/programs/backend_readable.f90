@@ -2,7 +2,8 @@
 ! comma, one-line logical IFs (with a trailing comment kept, and the block form
 ! when the statement needs more than one line), WRITE kept as WRITE, labels
 ! written only where something branches to them, a format with quotes in
-! another delimiter. (Implicit declarations grouped: f77_implicit.)
+! another delimiter. (Implicit declarations grouped: f77_implicit. GO TOs
+! kept here, by --keep-goto; restructured: backend_goto.)
 program backend_readable
 implicit none
 integer :: i, total, first_value_of_interest, second_value_of_interest, third_value_of_interest
@@ -31,3 +32,4 @@ end program backend_readable
 ! EMIT-CONTAINS: third_value_of_interest
 ! EMIT-LACKS: 10 continue
 ! EMIT-LACKS: end if
+! SFORT-OPTIONS: --keep-goto
