@@ -1476,6 +1476,22 @@ contains
         end do
     end subroutine declare_external
 
+    !> Whether name is a dummy argument of the procedure being typed.
+    logical function unit_dummy(name) result(yes)
+        character(*), intent(in) :: name
+        integer :: k, args
+        yes = .false.
+        if (cur_top <= 0) return
+        if (nodes(cur_top)%kind /= N_FUNCTION) return
+        args = nodes(cur_top)%a
+        if (args <= 0) return
+        do k = 1, nkids(args)
+            if (allocated(nodes(kid(args, k))%name)) then
+                if (nodes(kid(args, k))%name == name) yes = .true.
+            end if
+        end do
+    end function unit_dummy
+
     !> Whether the file defines an external function named name.
     logical function file_function(name) result(yes)
         character(*), intent(in) :: name
@@ -1764,6 +1780,11 @@ contains
                     call type_stmt(st)
                     return
                 end if
+            end if
+            if (k == 0 .and. unit_dummy(nodes(st)%name)) then
+                ! (A dummy only called, without EXTERNAL: a dummy subroutine,
+                ! as FORTRAN 77 has it.)
+                k = add_sym(nodes(st)%name, cur_scope, W_EXT)
             end if
             if (k > 0) then
                 if (syms(k)%what /= W_SUB .and. syms(k)%what /= W_EXT .and. syms(k)%what /= W_GENERIC) &
@@ -2622,6 +2643,17 @@ contains
                     file_function(nodes(e)%name)) then
                     ! (A type declaration of an external function of the file,
                     ! referenced without EXTERNAL.)
+                    syms(id)%what = W_FUNC
+                    do j = 1, nkids(e)
+                        ta = type_expr(kid(e, j))
+                    end do
+                    t%callee = CALLEE_PROC
+                    return
+                end if
+                if (t%rank == 0 .and. t%ty /= TT_CHAR .and. syms(id)%what == W_VAR .and. &
+                    unit_dummy(nodes(e)%name)) then
+                    ! (A dummy given only a type, referenced as a function: a
+                    ! dummy function, as FORTRAN 77 has it.)
                     syms(id)%what = W_FUNC
                     do j = 1, nkids(e)
                         ta = type_expr(kid(e, j))

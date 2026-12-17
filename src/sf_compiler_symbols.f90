@@ -1026,8 +1026,8 @@ contains
         !> of the list, stored in its initial value.
         recursive subroutine data_object(o)
             integer, value :: o
-            integer :: id, sl, arr, k, dm, saved_scope, cid
-            integer(i8) :: n, lin, sub, lo, hi, st, ival
+            integer :: id, sl, arr, k, dm, saved_scope, cid, tarr
+            integer(i8) :: n, lin, sub, lo, hi, st, ival, toff
             call locate(o)
             select case (nodes(o)%kind)
             case (N_IMPLIED_DO)
@@ -1074,10 +1074,18 @@ contains
             arr = syms(id)%arr
             if (.not. prog%arrays(arr)%is_static) call error('"'//syms(id)%name//'" cannot be given values with DATA')
             n = product(prog%arrays(arr)%ext(1:syms(id)%rank))
-            call ensure_init(arr, n, syms(id)%ty)
+            ! (An array laid over another by EQUIVALENCE: the values go to
+            ! that one's storage.)
+            tarr = arr
+            toff = 0
+            if (syms(id)%eq_arr > 0) then
+                tarr = syms(id)%eq_arr
+                toff = syms(id)%eq_off
+            end if
+            call ensure_init(tarr, product(prog%arrays(tarr)%ext(1:prog%arrays(tarr)%rank)), syms(id)%ty)
             if (nodes(o)%kind == N_NAME) then
                 do lin = 1, n
-                    call set_element(arr, lin, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+                    call set_element(tarr, lin + toff, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
                 end do
                 return
             end if
@@ -1128,7 +1136,7 @@ contains
                         lin = lin + (at(dm) - prog%arrays(arr)%lo(dm))*sub
                         sub = sub*prog%arrays(arr)%ext(dm)
                     end do
-                    call set_element(arr, lin + 1, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
+                    call set_element(tarr, lin + 1 + toff, next_value(syms(id)%ty, syms(id)%name, o), syms(id)%ty)
                     ! The next subscripts: the first that is not at its last
                     ! steps on, those before it start again.
                     dm = 1
@@ -1217,10 +1225,10 @@ contains
         if (lookup(name) /= id) return
         if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
         if (iand(int(nodes(s)%ival), DECL_EXTERNAL) == 0 .and. .not. is_dummy_or_result(name)) then
-            ! (A unit that defines the name, assigning it or passing it to a
-            ! subroutine, which needs EXTERNAL for a procedure, and does not
-            ! call it, has a variable named like an external procedure, as
-            ! F77 programs often do.)
+            ! (A unit that does not call it has a variable named like an
+            ! external procedure, as F77 programs often do: to pass a
+            ! procedure as an argument needs EXTERNAL. NSWC's FXSHFR has SI
+            ! in COMMON, and a function SI.)
             u = 0
             if (cur_proc > 0) then
                 u = procs(cur_proc)%node
@@ -1228,7 +1236,7 @@ contains
                 u = main_node
             end if
             if (u > 0) then
-                if (changes_dummy(u, name) .and. .not. called_in(u, name, .false.)) return
+                if (.not. called_in(u, name, .false., no_args=.true.)) return
             end if
         end if
         if (procs(pid)%is_sub) call error('"'//name//'" is an external subroutine, so it has no type')
@@ -1277,6 +1285,53 @@ contains
             syms(id)%intrinsic_name = .true.
         end do
     end subroutine intrinsic_stmt
+
+    !> The functions unit u references that it does not declare, and that are
+    !> both intrinsic functions and external functions of the program (as
+    !> ERF): the intrinsic, as the standard has it (and gfortran); only a
+    !> declaration in the unit, EXTERNAL or an interface, makes the name the
+    !> program's. (Not an intrinsic newer than F2018, which programs written
+    !> before it take as theirs, nor one of a later standard than asked for.)
+    module subroutine intrinsic_references(u)
+        integer, value :: u
+        logical, allocatable :: seen(:)
+        if (u <= 0) return
+        allocate (seen(size(nodes)))
+        seen = .false.
+        call walk(u)
+    contains
+        recursive subroutine walk(n)
+            integer, value :: n
+            integer :: i, id, y
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (nodes(n)%kind == N_DECL) return
+            if (nodes(n)%kind == N_CALL .and. nkids(n) > 0) then
+                id = lookup(nodes(n)%name)
+                if (id > 0) then
+                    if (syms(id)%scope == ext_scope .and. syms(id)%proc > 0) then
+                        if (.not. procs(syms(id)%proc)%is_sub .and. &
+                            index(STANDARD_FUNCTIONS, ' '//nodes(n)%name//' ') > 0) then
+                            y = intrinsic_year(nodes(n)%name)
+                            if (y >= 0 .and. y <= 2018 .and. (std_level == 0 .or. y <= std_level)) then
+                                id = add_symbol(nodes(n)%name, TY_NONE, 0, .false.)
+                                syms(id)%intrinsic_name = .true.
+                            end if
+                        end if
+                    end if
+                end if
+            end if
+            call walk(nodes(n)%a)
+            call walk(nodes(n)%b)
+            ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type.)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call walk(nodes(n)%c)
+            call walk(nodes(n)%d)
+            do i = 1, nkids(n)
+                call walk(kid(n, i))
+            end do
+        end subroutine walk
+    end subroutine intrinsic_references
 
     !> Whether entity e of declaration s gives the type of an elemental
     !> intrinsic function the unit calls (and does not define), as in

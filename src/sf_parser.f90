@@ -3106,7 +3106,7 @@ contains
                     call add_kid(k, m)
                     call push(out, no, k)
                     ! (Made after data_saves: SAVEd here if DATA gives it values.)
-                    if (data_object(nodes(e)%name) .and. .not. is_arg(nodes(e)%name)) &
+                    if (saved_by_data(nodes(e)%name) .and. .not. is_arg(nodes(e)%name)) &
                         nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
                 end if
                 d = kid(k, 1)
@@ -3172,7 +3172,7 @@ contains
                 if (nodes(s)%kind /= N_DECL) cycle
                 if (nkids(s) /= 1) cycle
                 if (is_arg(nodes(kid(s, 1))%name)) cycle
-                if (data_object(nodes(kid(s, 1))%name)) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
+                if (saved_by_data(nodes(kid(s, 1))%name)) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
             end do
         end if
         do i = spec_end, n
@@ -3191,6 +3191,17 @@ contains
                 do w = 1, nkids(t)
                     do x = 1, nkids(nodes(kid(t, w))%a)
                         call save_object(kid(nodes(kid(t, w))%a, x))
+                    end do
+                end do
+            end do
+            ! The objects that share storage with one by EQUIVALENCE, too.
+            do q = 1, n
+                t = kid(unit, q)
+                if (nodes(t)%kind /= N_EQUIV) cycle
+                do w = 1, nkids(t)
+                    if (.not. any([(data_object(nodes(kid(kid(t, w), x))%name), x=1, nkids(kid(t, w)))])) cycle
+                    do x = 1, nkids(kid(t, w))
+                        if (.not. data_object(nodes(kid(kid(t, w), x))%name)) call save_object(kid(kid(t, w), x))
                     end do
                 end do
             end do
@@ -3279,6 +3290,23 @@ contains
             n = size(ks)
             spec_end = spec_end + size(undeclared)
         end subroutine declare_undeclared
+
+        !> Whether name is SAVEd by DATA: an object of a DATA statement of the
+        !> unit, or one that shares storage with one by EQUIVALENCE.
+        logical function saved_by_data(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q, w, x, t
+            yes = data_object(name)
+            if (yes) return
+            do q = 1, n
+                t = kid(unit, q)
+                if (nodes(t)%kind /= N_EQUIV) cycle
+                do w = 1, nkids(t)
+                    if (.not. any([(nodes(kid(kid(t, w), x))%name == name, x=1, nkids(kid(t, w)))])) cycle
+                    if (any([(data_object(nodes(kid(kid(t, w), x))%name), x=1, nkids(kid(t, w)))])) yes = .true.
+                end do
+            end do
+        end function saved_by_data
 
         !> Whether name is an object of a DATA statement of the unit.
         logical function data_object(name) result(yes)

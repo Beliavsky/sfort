@@ -549,7 +549,8 @@ contains
     !> same type and kind, become names of that storage: pointers to it,
     !> associated here (on entry, or at the start of the program). sfort's
     !> values are typed, so objects of different types (storage of one read
-    !> as another) cannot share storage; nor can arrays yet.
+    !> as another) cannot share storage. Arrays with each other: the one that
+    !> holds the others keeps its storage, and they are laid over it.
     module subroutine gen_equivalence(s)
         integer, value :: s
         integer :: g, j, x, anchor, aid, id, arr, pc, idx
@@ -591,12 +592,17 @@ contains
                 id = equiv_symbol(x)
                 if (syms(id)%rank > 0) then
                     if (anchor /= 0) then
-                        if (syms(equiv_symbol(anchor))%rank > 0) &
-                            call error_at(x, 'EQUIVALENCE of arrays with each other is not supported yet')
+                        if (syms(equiv_symbol(anchor))%rank > 0) then
+                            ! (Arrays with each other.)
+                            call array_group(kid(s, g))
+                            anchor = -1
+                            exit
+                        end if
                     end if
                     anchor = x
                 end if
             end do
+            if (anchor == -1) cycle
             end if
             if (anchor == 0) anchor = kid(kid(s, g), 1)
             aid = equiv_symbol(anchor)
@@ -642,6 +648,92 @@ contains
             end do
         end do
     contains
+        !> EQUIVALENCE group grp of more than one array: the array whose
+        !> storage holds all the others' keeps it; the other arrays are bound
+        !> to its elements from where they start, and scalars become pointers
+        !> to an element. All must be of one type (and length).
+        subroutine array_group(grp)
+            integer, value :: grp
+            integer :: j, x, id, aid, anchor, pc, dm, r, arr
+            integer(i8) :: start(nkids(grp)), last(nkids(grp)), lo(MAX_RANK), ext(MAX_RANK), off
+            type(val_t) :: z, vlo, vhi
+            ! Each object's elements, counted from the element all share.
+            anchor = 0
+            do j = 1, nkids(grp)
+                x = kid(grp, j)
+                id = equiv_symbol(x)
+                last(j) = 1
+                if (syms(id)%rank > 0) then
+                    call const_shape(x, id, lo, ext)
+                    last(j) = product(ext(1:syms(id)%rank))
+                end if
+                start(j) = -elem_offset(x, id)
+                last(j) = start(j) + last(j)
+                if (syms(id)%rank == 0) cycle
+                if (anchor == 0) then
+                    anchor = j
+                else if (start(j) < start(anchor) .or. (start(j) == start(anchor) .and. last(j) > last(anchor))) then
+                    anchor = j
+                end if
+            end do
+            aid = equiv_symbol(kid(grp, anchor))
+            do j = 1, nkids(grp)
+                if (start(j) < start(anchor) .or. last(j) > last(anchor)) &
+                    call error_at(kid(grp, j), 'EQUIVALENCE of arrays where none holds all the others is not '// &
+                                  'supported yet')
+            end do
+            do j = 1, nkids(grp)
+                if (j == anchor) cycle
+                x = kid(grp, j)
+                id = equiv_symbol(x)
+                call locate(x)
+                if (syms(id)%ty /= syms(aid)%ty) &
+                    call error_at(x, 'EQUIVALENCE of "'//syms(id)%name//'" ('//type_name(syms(id)%ty)//') with "'// &
+                                  syms(aid)%name//'" ('//type_name(syms(aid)%ty)//'), objects of different types, '// &
+                                  'is not supported: sfort keeps values typed')
+                if (syms(id)%ty == TY_STR) call error_at(x, 'EQUIVALENCE of CHARACTER arrays with each other is '// &
+                                                         'not supported yet')
+                if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
+                    syms(id)%pres /= 0 .or. syms(id)%intent_in .or. is_dummy_or_result(syms(id)%name)) &
+                    call error_at(x, '"'//syms(id)%name//'" cannot be in an EQUIVALENCE group')
+                if (syms(id)%rank > 0) then
+                    if (prog%arrays(syms(id)%arr)%is_static .and. .not. prog%arrays(syms(aid)%arr)%is_static) &
+                        call error_at(x, 'EQUIVALENCE of "'//syms(id)%name//'", which is saved, with "'// &
+                                      syms(aid)%name//'", which is not, is not supported')
+                end if
+                off = start(j) - start(anchor)
+                z = constant_int(off, TY_I8)
+                syms(id)%in_equiv = .true.
+                r = syms(id)%rank
+                if (r == 0) then
+                    ! A scalar: a pointer to the element.
+                    arr = new_array(syms(id)%name, 1)
+                    call set_array_type(arr, syms(id)%ty)
+                    prog%arrays(arr)%is_pointer = .true.
+                    syms(id)%rank = 1
+                    syms(id)%arr = arr
+                    syms(id)%slot = 0
+                    syms(id)%is_pointer = .true.
+                    syms(id)%ptr_scalar = .true.
+                    pc = emit(OP_PASSOC_ELEM, arr, syms(aid)%arr, z%slot, 0, 0, at_line, at_col)
+                else
+                    ! An array: its elements from there, with its own bounds.
+                    call const_shape(x, id, lo, ext)
+                    syms(id)%eq_arr = syms(aid)%arr
+                    syms(id)%eq_off = off
+                    pc = emit(OP_BIND_AT, syms(id)%arr, syms(aid)%arr, z%slot, 0, 0, at_line, at_col)
+                    do dm = 1, r
+                        vlo = constant_int(lo(dm), TY_I8)
+                        vhi = constant_int(lo(dm) + ext(dm) - 1, TY_I8)
+                        pc = emit(OP_ADIM, 0, dm, vlo%slot, vhi%slot, 0, at_line, at_col)
+                    end do
+                    pc = emit(OP_REBOUND, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
+                end if
+            end do
+            ! (Its descriptors share the storage, not flags of definition.)
+            prog%arrays(syms(aid)%arr)%untracked = .true.
+        end subroutine array_group
+
         !> EQUIVALENCE object x with anchor (variable aid), an object of a
         !> sequenced COMMON block: x's variable is placed in the block so
         !> that the two share their first storage unit.
@@ -740,9 +832,13 @@ contains
     module subroutine find_sequenced_commons(root)
         integer, value :: root
         integer :: i
+        !> Each block's name and the signature of its objects in the first
+        !> unit that has it.
+        type(name_t), allocatable :: bnames(:), bsigs(:)
         nseqblk = 0
         if (allocated(seqblks)) deallocate (seqblks)
         allocate (seqblks(0))
+        allocate (bnames(0), bsigs(0))
         do i = 1, nkids(root)
             call scan_unit(kid(root, i))
         end do
@@ -754,6 +850,7 @@ contains
             do q = 1, nkids(u)
                 s = kid(u, q)
                 if (nodes(s)%kind == N_FUNCTION .or. nodes(s)%kind == N_MODULE) call scan_unit(s)
+                if (nodes(s)%kind == N_COMMON) call compare_layout(u, s)
                 if (nodes(s)%kind /= N_EQUIV) cycle
                 do g = 1, nkids(s)
                     do j = 1, nkids(kid(s, g))
@@ -805,6 +902,79 @@ contains
                 end do
             end do
         end function declared_array
+
+        !> The blocks of COMMON statement s of unit u whose objects (their
+        !> types and shapes) differ from those of the block in another unit,
+        !> as LSODE's COMMON /LS0001/ RLS(218), ILS(39) in one unit and
+        !> ROWND, ROWNS(209), ... in others: held as sequences of storage
+        !> units, which each unit's objects are laid over.
+        subroutine compare_layout(u, s)
+            integer, value :: u, s
+            integer :: g, j, k
+            character(:), allocatable :: sig, b
+            do g = 1, nkids(s)
+                b = nodes(kid(s, g))%name
+                sig = ''
+                do j = 1, nkids(kid(s, g))
+                    sig = sig//object_sig(u, kid(kid(s, g), j))//';'
+                end do
+                ! (Objects added to the block by another COMMON statement of
+                ! the unit make another signature: sequenced, which works.)
+                do k = 1, size(bnames)
+                    if (bnames(k)%s /= b) cycle
+                    ! (The objects of one the start of the other's, as in
+                    ! COMMON /C/ N where others have N, X, K: the same.)
+                    if (len(sig) > len(bsigs(k)%s)) then
+                        if (sig(1:len(bsigs(k)%s)) /= bsigs(k)%s) call mark(b)
+                        bsigs(k)%s = sig
+                    else if (bsigs(k)%s(1:len(sig)) /= sig) then
+                        call mark(b)
+                    end if
+                    exit
+                end do
+                if (k > size(bnames)) then
+                    bnames = [bnames, name_t(b)]
+                    bsigs = [bsigs, name_t(sig)]
+                end if
+            end do
+        end subroutine compare_layout
+
+        !> The type and shape of COMMON object x of unit u, as text.
+        function object_sig(u, x) result(sig)
+            integer, value :: u, x
+            character(:), allocatable :: sig
+            integer :: q, e, sh, d
+            character(1) :: c
+            sh = nodes(x)%b
+            sig = ''
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_DECL) cycle
+                do e = 1, nkids(kid(u, q))
+                    if (nodes(kid(kid(u, q), e))%name /= nodes(x)%name) cycle
+                    if (nodes(kid(u, q))%op /= BASE_IMPLICIT) sig = int_str(int(nodes(kid(u, q))%op, i8))// &
+                        ':'//int_str(int(nodes(kid(u, q))%a, i8))
+                    if (sh == 0) sh = nodes(kid(kid(u, q), e))%b
+                    if (sh == 0) sh = nodes(kid(u, q))%b
+                end do
+            end do
+            if (len(sig) == 0) then
+                c = nodes(x)%name(1:1)
+                sig = merge('i', 'r', c >= 'i' .and. c <= 'n')
+            end if
+            if (sh == 0) return
+            sig = sig//'('
+            do d = 1, nkids(sh)
+                select case (nodes(kid(sh, d))%kind)
+                case (N_INT)
+                    sig = sig//int_str(nodes(kid(sh, d))%ival)//','
+                case (N_NAME)
+                    sig = sig//nodes(kid(sh, d))%name//','
+                case default
+                    sig = sig//'?,'
+                end select
+            end do
+            sig = sig//')'
+        end function object_sig
 
         subroutine mark(b)
             character(*), intent(in) :: b

@@ -2521,7 +2521,9 @@ contains
                                       aname(a)//'" is already allocated')
                 call seti(b, 5014_i8)
             else
-                call arr_allocate(a, pend_lo, max(pend_hi - pend_lo + 1, 0_i8), .true., b)
+                ! (Storage that EQUIVALENCE shares is not tracked: its views
+                ! keep no common count of defined elements.)
+                call arr_allocate(a, pend_lo, max(pend_hi - pend_lo + 1, 0_i8), .not. prog%arrays(a)%untracked, b)
             end if
         case (OP_DEALLOC)
             ! a = array, b = STAT= slot or 0

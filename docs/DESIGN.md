@@ -294,14 +294,24 @@ EQUIVALENCE statements are applied after the unit's COMMON statements
 a group with a COMMON object anchors on its shared storage. In a group,
 one object keeps its storage (the COMMON object, else an array element)
 and each other one, a scalar of the same type (CHARACTER: of the same
-length), becomes a scalar pointer to it (`in_equiv`).
+length), becomes a scalar pointer to it (`in_equiv`). In a group of
+arrays with each other (`array_group`), the array whose storage holds
+all the others keeps it; the others are bound to its elements by
+OP_BIND_AT, OP_ADIM and OP_REBOUND, and DATA for one of them gives values
+to that storage at its offset (`eq_arr`, `eq_off`). The parser saves all
+the objects of a group with a DATA object, so the storage is static. The
+storage is `untracked`: its views keep no common count of defined
+elements, so none is checked for being defined.
 
 An array laid over the objects of a COMMON block, as old libraries do to
 index a block's scalars (MATH77's `EQUIVALENCE (IVAR(1), SUNIT)`, then
 `IVAR(M)`), needs the block's storage as a sequence. `find_sequenced_commons`
 finds such blocks in the syntax tree before any unit is compiled (a group
 with an object of the block and an array or element outside it), since
-every unit with the block must hold it the same way. A sequenced block
+every unit with the block must hold it the same way. It also sequences a
+block whose objects differ between units in type or shape (beyond one
+unit having only the first of them), as LSODE's `COMMON /LS0001/ RLS(218),
+ILS(33)` in the routines that save and restore it. A sequenced block
 (`seqblks`) is held in static arrays, one per type, indexed by storage
 unit offset divided by the type's size (1 for default INTEGER, REAL and
 LOGICAL, 2 for DOUBLE PRECISION and default COMPLEX). Each unit's objects

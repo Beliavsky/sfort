@@ -261,6 +261,7 @@ contains
                 ! A copy of cur_scope, which declare_internals changes.
                 msc = cur_scope
                 if (in_spec) call declare_internals(root, msc)
+                if (in_spec) call intrinsic_references(root)
                 if (in_spec) call apply_commons()
                 if (in_spec) call flush_ptr_inits()
                 if (in_spec) call check_forward_types()
@@ -2318,7 +2319,10 @@ contains
                     ! argument is a variable.
                     ! (An interface, with no body to tell, keeps it: the
                     ! procedure it describes may change it, as ran1(idum).)
-                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0) then
+                    ! (Not a scalar called as a function, a dummy function:
+                    ! see below.)
+                    if (.not. procs(pid)%is_sub .and. procs(pid)%dintent(j) == 0 .and. &
+                        .not. (shape == 0 .and. ty /= TY_STR .and. ty /= TY_DT .and. called_in(f, nm, .false.))) then
                         if (procs(pid)%pure .or. procs(pid)%elemental) then
                             procs(pid)%dintent(j) = INTENT_IN
                         else if (has_body(f)) then
@@ -2602,6 +2606,19 @@ contains
                 pty(j) = implicit_type(procs(pid)%dname(j)%s)
                 procs(pid)%dty(j) = TY_I8
             end if
+        end do
+        ! A scalar dummy given only a type and referenced as a function
+        ! (REAL F, then F(X)): a dummy function with an implicit interface,
+        ! as FORTRAN 77 takes it (NSWC's QXRRD, CPSC).
+        do j = 1, nd
+            if (pproc(j) /= 0) cycle
+            if (.not. (is_numeric(procs(pid)%dty(j)) .or. procs(pid)%dty(j) == TY_L)) cycle
+            if (procs(pid)%drank(j) /= 0 .or. procs(pid)%dintent(j) /= 0 .or. procs(pid)%dopt(j) .or. &
+                procs(pid)%dalloc(j) .or. procs(pid)%dpointer(j) .or. procs(pid)%dtarget(j)) cycle
+            if (.not. called_in(f, procs(pid)%dname(j)%s, .false.)) cycle
+            pproc(j) = implicit_proc()
+            pty(j) = procs(pid)%dty(j)
+            procs(pid)%dty(j) = TY_I8
         end do
         do j = 1, nd
             if (procs(pid)%dty(j) == TY_NONE) then
@@ -3000,12 +3017,19 @@ contains
     end function implicit_proc
 
     !> Whether name is called in the statements of procedure f: with CALL
-    !> (calls), or as a function (otherwise).
-    module recursive logical function called_in(f, name, calls) result(yes)
+    !> (calls), or as a function (otherwise; with arguments, or also without
+    !> them, name(), if no_args).
+    module recursive logical function called_in(f, name, calls, no_args) result(yes)
         integer, value :: f
         character(*), intent(in) :: name
         logical, intent(in) :: calls
+        logical, intent(in), optional :: no_args
         logical, allocatable :: seen(:)
+        integer :: least
+        least = 1
+        if (present(no_args)) then
+            if (no_args) least = 0
+        end if
         allocate (seen(size(nodes)))
         seen = .false.
         yes = walk(f)
@@ -3021,13 +3045,17 @@ contains
             if (calls) then
                 if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0 .and. nodes(n)%name == name) found = .true.
             else
-                if (nodes(n)%kind == N_CALL .and. nodes(n)%name == name .and. nkids(n) > 0) found = .true.
+                if (nodes(n)%kind == N_CALL .and. nodes(n)%name == name .and. nkids(n) >= least) found = .true.
             end if
             if (found) return
             if (nodes(n)%kind == N_DECL .or. nodes(n)%kind == N_ARGLIST) return
             if (walk(nodes(n)%a)) found = .true.
             if (.not. found .and. walk(nodes(n)%b)) found = .true.
-            if (.not. found .and. walk(nodes(n)%c)) found = .true.
+            ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type: as a
+            ! node, it led a LOGICAL FUNCTION to another unit's calls.)
+            if (.not. found .and. nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) then
+                if (walk(nodes(n)%c)) found = .true.
+            end if
             if (.not. found .and. walk(nodes(n)%d)) found = .true.
             do i = 1, nkids(n)
                 if (found) exit

@@ -323,9 +323,9 @@ module sf_bytecode
         character(:), allocatable :: name          !! '' for temporaries
         integer :: bank = 0, kind = 0, rank = 0
         logical :: is_allocatable = .false., is_static = .false., is_temp = .false.
-        !> A static array whose elements are not tracked as defined or not (the
-        !> storage of a COMMON block that EQUIVALENCE lays arrays over, which
-        !> several descriptors share).
+        !> An array whose elements are not tracked as defined or not: storage
+        !> that EQUIVALENCE lays arrays over (of a COMMON block, or an array),
+        !> which several descriptors share.
         logical :: untracked = .false.
         logical :: has_init = .false.
         !> A POINTER: its storage belongs to its target (or to an ALLOCATE).

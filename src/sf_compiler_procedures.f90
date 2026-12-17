@@ -415,6 +415,7 @@ contains
                 end if
                 if (in_spec) then
                     call declare_internals(f, sc)
+                    call intrinsic_references(f)
                     call allocate_result(pid)
                     call apply_commons()
                     call late_rebounds()

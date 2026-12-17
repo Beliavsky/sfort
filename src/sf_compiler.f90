@@ -195,6 +195,11 @@ module sf_compiler
         !> offset of its first storage unit in it.
         integer :: seq_blk = 0
         integer(i8) :: seq_off = 0
+        !> An array laid over another by EQUIVALENCE: the array whose storage
+        !> it is, and the offset of its first element there (DATA for it
+        !> gives values to that storage).
+        integer :: eq_arr = 0
+        integer(i8) :: eq_off = 0
         logical :: is_alloc = .false.
         !> Implied-DO variable of an array constructor (a construct entity).
         logical :: is_implied = .false.
@@ -1146,10 +1151,11 @@ module sf_compiler
         module recursive integer function implicit_proc() result(pid)
         end function implicit_proc
 
-        module recursive logical function called_in(f, name, calls) result(yes)
+        module recursive logical function called_in(f, name, calls, no_args) result(yes)
             integer, value :: f
             character(*), intent(in) :: name
             logical, intent(in) :: calls
+            logical, intent(in), optional :: no_args
         end function called_in
 
         module recursive subroutine implicit_call(n, id)
@@ -1555,6 +1561,10 @@ module sf_compiler
         module subroutine intrinsic_stmt(s)
             integer, value :: s
         end subroutine intrinsic_stmt
+
+        module subroutine intrinsic_references(u)
+            integer, value :: u
+        end subroutine intrinsic_references
 
         module logical function intrinsic_type_decl(s, e) result(yes)
             integer, value :: s, e

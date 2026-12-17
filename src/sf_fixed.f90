@@ -155,6 +155,18 @@ contains
                             stmt = stmt(1:j - 1)
                         end if
                     end if
+                    ! (A number cut after its exponent letter or sign, 7.3E- and
+                    ! 3 on the next line: moved too, without the blanks.)
+                    if (len(moved) == 0 .and. len_trim(body) > 0 .and. len(stmt) > 6) then
+                        j = partial_real(stmt(7:))
+                        if (j > 0) then
+                            if (index('+-0123456789', body(verify(body, ' '):verify(body, ' '))) > 0) then
+                                moved = stmt(6 + j:)
+                                stmt = stmt(1:5 + j)
+                                body = body(verify(body, ' '):)
+                            end if
+                        end if
+                    end if
                     ! (A literal closed before the line's last column, then one
                     ! opened on this line: the blanks up to that column come
                     ! between them, so the two quotes do not make one ''.)
@@ -226,6 +238,24 @@ contains
                 r = r//t(i:)
                 return
             else if (t(i:i) == ' ' .and. len(r) > 0) then
+                j = i
+                do while (j <= len(t))
+                    if (t(j:j) /= ' ') exit
+                    j = j + 1
+                end do
+                ! (A REAL's exponent letter or its sign and the digits after
+                ! blanks, 0.7745966692E 00; the letters of an operator and
+                ! its closing point, L .EQ .NA.)
+                if (j <= len(t)) then
+                    if (index('+-0123456789', t(j:j)) > 0 .and. exponent_end(r)) then
+                        i = j
+                        cycle
+                    end if
+                    if (t(j:j) == '.' .and. operator_end(r)) then
+                        i = j
+                        cycle
+                    end if
+                end if
                 if (is_digit(r(len(r):len(r)))) then
                     ! (The digits and points before: a number if what comes
                     ! before them is not part of a name.)
@@ -266,6 +296,75 @@ contains
         character, intent(in) :: c
         is_digit = c >= '0' .and. c <= '9'
     end function is_digit
+
+    !> Where the number that ends t, cut off after its exponent letter or the
+    !> sign that follows it (1.5E, 2.D-), begins: 0 if t does not end so. The
+    !> number has a point or begins after something not part of a name.
+    integer function partial_real(t) result(k)
+        character(*), intent(in) :: t
+        integer :: j, points
+        logical :: digits
+        k = 0
+        j = len(t)
+        if (j < 2) return
+        if (index('+-', t(j:j)) > 0) j = j - 1
+        if (j < 2) return
+        if (index('dDeEqQ', t(j:j)) == 0) return
+        j = j - 1
+        points = 0
+        digits = .false.
+        do while (j >= 1)
+            if (is_digit(t(j:j))) then
+                digits = .true.
+            else if (t(j:j) == '.' .and. points == 0) then
+                points = 1
+            else
+                exit
+            end if
+            j = j - 1
+        end do
+        if (.not. digits) return
+        if (j >= 1) then
+            if (word_char(t(j:j))) return
+        end if
+        k = j + 1
+    end function partial_real
+
+    !> Whether t ends with a number cut off after its exponent letter or the
+    !> sign after it.
+    logical function exponent_end(t)
+        character(*), intent(in) :: t
+        exponent_end = partial_real(t) > 0
+    end function exponent_end
+
+    !> Whether t ends with a point and the letters of an operator, .EQ, .AND.
+    logical function operator_end(t)
+        character(*), intent(in) :: t
+        integer :: j
+        operator_end = .false.
+        j = len(t)
+        do while (j >= 1)
+            if (.not. ((t(j:j) >= 'a' .and. t(j:j) <= 'z') .or. (t(j:j) >= 'A' .and. t(j:j) <= 'Z'))) exit
+            j = j - 1
+        end do
+        if (j < 1 .or. j == len(t)) return
+        if (t(j:j) /= '.') return
+        select case (lower(t(j + 1:)))
+        case ('eq', 'ne', 'lt', 'le', 'gt', 'ge', 'and', 'or', 'not', 'eqv', 'neqv')
+            operator_end = .true.
+        end select
+    end function operator_end
+
+    !> t in lower case.
+    function lower(t) result(r)
+        character(*), intent(in) :: t
+        character(len(t)) :: r
+        integer :: i
+        r = t
+        do i = 1, len(t)
+            if (r(i:i) >= 'A' .and. r(i:i) <= 'Z') r(i:i) = achar(iachar(r(i:i)) + 32)
+        end do
+    end function lower
 
     !> The quote open at the end of t (' ' for none), starting with q open.
     function end_quote(t, q0) result(q)
