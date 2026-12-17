@@ -3198,7 +3198,7 @@ contains
 
         recursive subroutine save_object(o)
             integer, value :: o
-            integer :: q, t, y, w
+            integer :: q, t, y
             logical :: declared
             if (nodes(o)%kind == N_IMPLIED_DO) then
                 do q = 1, nkids(o)
@@ -3213,8 +3213,9 @@ contains
                 do y = 1, nkids(t)
                     if (nodes(kid(t, y))%name /= nodes(o)%name) cycle
                     declared = .true.
-                    ! (Declared with a dummy, which is not SAVEd: split first.)
-                    if (any([(is_arg(nodes(kid(t, w))%name), w=1, nkids(t))])) then
+                    ! (Declared with others, which are not SAVEd, such as a
+                    ! dummy or a function: split first.)
+                    if (nkids(t) > 1) then
                         data_split = .true.
                     else
                         nodes(t)%ival = ior(nodes(t)%ival, int(DECL_SAVE, i8))
