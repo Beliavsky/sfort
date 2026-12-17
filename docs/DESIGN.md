@@ -1954,6 +1954,19 @@ unit from the source text as written, between the lines its node records
     statement after the loop EXIT, of a loop it is in; when other loops are
     between, the loop is named `loop` and its label (`goto_loop`).
 
+- A COMMON block becomes a module, `common_NAME`, when every unit written
+  lays it out alike (`plan_commons`, before any unit is written;
+  `--keep-common` turns it off): the same sequence of objects, each
+  INTEGER, REAL, COMPLEX or LOGICAL of the same kind and constant shape.
+  The module declares the objects by the first unit's names (kinds by
+  their ISO_FORTRAN_ENV constants), and each unit's COMMON statement
+  becomes `use common_NAME, only: local => name` for the names that
+  differ; its declarations of the objects are left out (`cm_of` marks the
+  groups of COMMON statements and the declarations' entities). A block
+  stays COMMON where it is blank COMMON, in a unit copied as written, a
+  module or BLOCK DATA, in two COMMON statements of one unit, or where an
+  object is in EQUIVALENCE or DATA, or has an attribute or initial value.
+
   Labels are scoped by unit: each reference (`find_used_labels`, which
   ignores the tree the bytecode compiler took) records its unit, found
   through `up`, the node each node is a kid of; a label is written while a

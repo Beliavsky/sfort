@@ -362,10 +362,14 @@ seconds (gfortran builds it in 30 seconds; sfort took 8 minutes until
 
 The Fortran backend translates the whole library at once, all 1062
 procedures in under a minute (it took 15 to 20 minutes until 2026-12-17):
-1009 procedures translated and the 53 with COMMON copied as written.
-gfortran compiles the result, and the 16 driver programs linked with it
-print exactly what they print with the original (179 checks). 1832 GO TOs
-remain in the translated procedures (3180 before, on 2026-12-17, blocks
+every procedure translated (until 2026-12-17 the 53 with COMMON were
+copied as written). 12 of its 14 COMMON blocks become modules the
+procedures USE; /DEBDF1/ (laid out three ways) and /COMDIF/ (an
+EQUIVALENCE over it in ADCOMP) stay COMMON. gfortran compiles the
+result, and the 16 driver programs linked with it print exactly what they
+print with the original (179 checks). 1988 GO TOs remain in the
+procedures (1832 of them in the 1009 translated before COMMON was; 3180
+before, on 2026-12-17, blocks
 reached by one GO TO were moved there, small blocks ending with RETURN or
 STOP copied to each GO TO reaching them, GO TOs leaving DO loops made
 CYCLE and EXIT, and GO TOs where control goes next anyway left out); most

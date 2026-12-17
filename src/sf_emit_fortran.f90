@@ -15,7 +15,7 @@ module sf_emit_fortran
     use sf_typing
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto
+    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -116,6 +116,23 @@ module sf_emit_fortran
     !> `--keep-goto`: GO TO statements, arithmetic IFs and computed GO TOs as
     !> written, not restructured into DO, IF and SELECT CASE constructs.
     logical :: keep_goto = .false.
+    !> `--keep-common`: COMMON blocks as written, not as modules.
+    logical :: keep_common = .false.
+    !> The COMMON blocks written as modules (plan_commons): a block whose
+    !> every unit lays it out alike (objects of the same intrinsic types and
+    !> constant shapes, in order) becomes module common_NAME declaring the
+    !> objects by the names of the first unit, and each unit's COMMON
+    !> statement a USE of it renaming them to its own names. By block: its
+    !> name, its layout, the module's declarations (one a line, ending in
+    !> a new line), the objects' names in the module, the ISO_FORTRAN_ENV
+    !> constants they need (|name|), and whether it is written so.
+    type(str_t), allocatable :: cb_name(:), cb_layout(:), cb_decls(:), cb_iso(:)
+    type(str_t), allocatable :: cb_vars(:)
+    logical, allocatable :: cb_ok(:)
+    !> By node: for a group of a COMMON statement (an N_ARGLIST), the block
+    !> written as a module (0: none); for an entity of a declaration, 1 when
+    !> it declares an object of such a block (and is left out).
+    integer, allocatable :: cm_of(:)
     !> The node each node is a kid of (0: none), and its index there.
     integer, allocatable :: up(:), pos(:)
     !> The label references of the program (find_used_labels): the label,
@@ -259,6 +276,8 @@ contains
         cmt_last = 0
         trail_line = 0
         call prune_units(root)
+        call plan_commons(root)
+        call emit_common_modules()
         do i = 1, nkids(root)
             u = kid(root, i)
             call flush_out()
@@ -984,6 +1003,7 @@ contains
             use_seen = use_seen//enum_mod(j)%s//':*|'
         end do
         if (helper_calls(u)) call put('use sfort_f2023, only: sfort_tokenize')
+        call emit_common_uses(u)
         at = len(out)
         call emit_implicit(u)
     end subroutine emit_uses
@@ -993,33 +1013,37 @@ contains
     subroutine emit_implicit(u)
         integer, value :: u
         type(why_t), allocatable :: lines(:)
-        character(:), allocatable :: need
+        character(:), allocatable :: need, done
         integer :: j, i
         if (implicit_none_for(u)) call put('implicit none')
         need = '|'
         call implicit_declarations(u, lines, need)
+        done = ''
         do j = 1, size(lines)
-            call put_implicit_line(lines(j)%s)
+            call put_implicit_line(lines(j)%s, done)
         end do
-        ! (Each ISO_FORTRAN_ENV name they use.)
+        ! (Each ISO_FORTRAN_ENV name those written use.)
         need = need(2:)
         do
             i = index(need, '|')
             if (i == 0) exit
-            call need_iso(need(1:i - 1))
+            if (index(done, need(1:i - 1)) > 0) call need_iso(need(1:i - 1))
             need = need(i + 1:)
         end do
     end subroutine emit_implicit
 
     !> A declaration of names typed implicitly, "type :: a, b, ...": those
     !> DATA initializes on lines of their own with their values.
-    subroutine put_implicit_line(line)
+    subroutine put_implicit_line(line, done)
         character(*), intent(in) :: line
+        !> The declarations written, appended (their types say the kinds).
+        character(:), allocatable, intent(inout) :: done
         character(:), allocatable :: spec, rest, nm, kept
         integer :: p, c, q
         p = index(line, ' :: ')
         if (p == 0) then
             call put(line)
+            done = done//line//achar(10)
             return
         end if
         spec = line(1:p - 1)
@@ -1033,10 +1057,11 @@ contains
                 nm = rest(1:c - 1)
             end if
             q = dinit_of(0, nm)
-            if (is_alias(nm)) then
+            if (is_alias(nm) .or. common_object(cur_u, nm)) then
                 continue
             else if (q > 0) then
                 call put(initialized(spec//' :: '//nm, q))
+                done = done//spec//achar(10)
             else
                 if (len(kept) > 0) kept = kept//', '
                 kept = kept//nm
@@ -1044,7 +1069,10 @@ contains
             if (c == 0) exit
             rest = rest(c + 2:)
         end do
-        if (len(kept) > 0) call put(spec//' :: '//kept)
+        if (len(kept) > 0) then
+            call put(spec//' :: '//kept)
+            done = done//spec//achar(10)
+        end if
     end subroutine put_implicit_line
 
     !> The DATA initialization of name, declared by st (0: typed implicitly),
@@ -2935,11 +2963,12 @@ contains
             end if
             call put(lb//s)
         case (N_DECL)
-            if (any([(is_alias(nodes(kid(st, j))%name), j=1, nkids(st))])) then
-                ! (Aliases written as associate names are not declared.)
+            if (any([(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)), j=1, nkids(st))])) then
+                ! (Aliases written as associate names are not declared, nor
+                ! objects of COMMON blocks written as modules.)
                 block
                     logical :: omit(nkids(st))
-                    omit = [(is_alias(nodes(kid(st, j))%name), j=1, nkids(st))]
+                    omit = [(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)), j=1, nkids(st))]
                     if (.not. all(omit)) call put(lb//decl_text(st, omit=omit))
                 end block
             else if (has_value_array(st)) then
@@ -3198,12 +3227,15 @@ contains
             depth = depth - 1
             call put('end interface')
         case (N_COMMON)
-            if (nkids(st) == 0) return
             s = 'common '
             do j = 1, nkids(st)
+                ! (Not the blocks written as modules.)
+                if (kid(st, j) <= size(cm_of)) then
+                    if (cm_of(kid(st, j)) > 0) cycle
+                end if
                 s = s//'/'//nodes(kid(st, j))%name//'/ '//list_text(kid(st, j))//' '
             end do
-            call put(lb//s)
+            if (s /= 'common ') call put(lb//trim(s))
         case (N_EQUIV)
             s = ''
             do j = 1, nkids(st)
@@ -5530,6 +5562,315 @@ contains
             end do
         end function named
     end subroutine find_aliases
+
+    !> Which COMMON blocks to write as modules (cb_*, cm_of): those that the
+    !> units written lay out alike wherever they appear. A block stays COMMON
+    !> where blank COMMON, or in a unit copied as written, a module or BLOCK
+    !> DATA, or where a unit names it in two COMMON statements, names an
+    !> object of it in EQUIVALENCE or DATA, or declares one of a type other
+    !> than INTEGER, REAL, COMPLEX or LOGICAL, with an attribute, an initial
+    !> value or a shape not constant.
+    subroutine plan_commons(root)
+        integer, value :: root
+        integer :: i
+        if (allocated(cb_name)) deallocate (cb_name, cb_layout, cb_decls, cb_iso, cb_vars, cb_ok)
+        allocate (cb_name(0), cb_layout(0), cb_decls(0), cb_iso(0), cb_vars(0), cb_ok(0))
+        if (allocated(cm_of)) deallocate (cm_of)
+        allocate (cm_of(size(nodes)))
+        cm_of = 0
+        if (keep_common) return
+        do i = 1, nkids(root)
+            if (.not. pruned(kid(root, i))) call scan_unit(kid(root, i), kid(root, i), .false.)
+        end do
+        do i = 1, nkids(root)
+            if (.not. pruned(kid(root, i))) call scan_unit(kid(root, i), kid(root, i), .true.)
+        end do
+    contains
+        !> Unit u (of top) and its internal procedures: each block's layout
+        !> compared, or (mark) the groups and declarations of the blocks
+        !> written as modules marked.
+        recursive subroutine scan_unit(u, top, mark)
+            integer, value :: u, top
+            logical, value :: mark
+            integer :: q, g, k, b, st, grp
+            character(:), allocatable :: layout, decls, vars, iso
+            do q = 1, nkids(u)
+                st = kid(u, q)
+                if (nodes(st)%kind == N_CONTAINS) then
+                    do k = 1, nkids(st)
+                        call scan_unit(kid(st, k), top, mark)
+                    end do
+                    cycle
+                end if
+                if (nodes(st)%kind /= N_COMMON) cycle
+                do g = 1, nkids(st)
+                    grp = kid(st, g)
+                    b = block_index(nodes(grp)%name)
+                    if (.not. cb_ok(b)) cycle
+                    if (mark) then
+                        cm_of(grp) = b
+                        do k = 1, nkids(grp)
+                            call mark_decls(u, nodes(kid(grp, k))%name)
+                        end do
+                    else if (.not. group_layout(u, top, grp, layout, decls, vars, iso)) then
+                        cb_ok(b) = .false.
+                    else if (len(cb_layout(b)%s) == 0) then
+                        cb_layout(b)%s = layout
+                        cb_decls(b)%s = decls
+                        cb_vars(b)%s = vars
+                        cb_iso(b)%s = iso
+                    else if (cb_layout(b)%s /= layout) then
+                        cb_ok(b) = .false.
+                    end if
+                end do
+            end do
+        end subroutine scan_unit
+
+        !> The block named nm, added if new.
+        integer function block_index(nm) result(b)
+            character(*), intent(in) :: nm
+            do b = 1, size(cb_name)
+                if (cb_name(b)%s == nm) return
+            end do
+            cb_name = [cb_name, str_t(nm)]
+            cb_layout = [cb_layout, str_t('')]
+            cb_decls = [cb_decls, str_t('')]
+            cb_vars = [cb_vars, str_t('')]
+            cb_iso = [cb_iso, str_t('|')]
+            cb_ok = [cb_ok, len(nm) > 0]
+            b = size(cb_name)
+        end function block_index
+
+        !> The layout of group grp of a COMMON statement of unit u (of top):
+        !> each object's type and shape, ';' after each; the module's
+        !> declarations of them; their names, '|' after each; the
+        !> ISO_FORTRAN_ENV constants they need. False where the block must
+        !> stay COMMON.
+        logical function group_layout(u, top, grp, layout, decls, vars, iso) result(ok)
+            integer, value :: u, top, grp
+            character(:), allocatable, intent(out) :: layout, decls, vars, iso
+            character(:), allocatable :: nm, ty, sh
+            integer :: k, q, x, d, e, n
+            ok = .false.
+            layout = ''
+            decls = ''
+            vars = ''
+            iso = '|'
+            if (.not. unit_ok(u) .or. .not. unit_ok(top)) return
+            if (nodes(top)%kind == N_MODULE) return
+            if (index(nodes(top)%name, 'block data ') == 1) return
+            ! (The block in one COMMON statement of the unit.)
+            n = 0
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+                do k = 1, nkids(kid(u, q))
+                    if (nodes(kid(kid(u, q), k))%name == nodes(grp)%name) n = n + 1
+                end do
+            end do
+            if (n /= 1) return
+            do k = 1, nkids(grp)
+                x = kid(grp, k)
+                nm = nodes(x)%name
+                if (x > size(ann)) return
+                select case (ann(x)%ty)
+                case (TT_INT, TT_REAL, TT_COMPLEX, TT_LOGICAL)
+                case default
+                    return
+                end select
+                ty = module_type(ann(x)%ty, ann(x)%kind, iso)
+                sh = ''
+                do q = 1, nkids(u)
+                    select case (nodes(kid(u, q))%kind)
+                    case (N_EQUIV, N_DATA)
+                        if (names_under(kid(u, q), nm)) return
+                    case (N_DECL)
+                        d = kid(u, q)
+                        do e = 1, nkids(d)
+                            if (nodes(kid(d, e))%name /= nm) cycle
+                            if (iand(nodes(d)%ival, not(int(DECL_SAVE, i8))) /= 0) return
+                            if (nodes(kid(d, e))%a /= 0) return
+                            if (nodes(kid(d, e))%b /= 0) then
+                                sh = shape_text(nodes(kid(d, e))%b)
+                            else if (nodes(d)%b /= 0) then
+                                sh = shape_text(nodes(d)%b)
+                            end if
+                        end do
+                    end select
+                end do
+                if (verify(sh, '0123456789,:+-*() ') /= 0 .or. index(sh, '*') > 0) return
+                if (len(sh) > 0) sh = '('//sh//')'
+                layout = layout//ty//sh//';'
+                decls = decls//ty//' :: '//nm//sh//achar(10)
+                vars = vars//nm//'|'
+            end do
+            ok = .true.
+        end function group_layout
+
+        !> The declarations in unit u of name marked left out.
+        subroutine mark_decls(u, nm)
+            integer, value :: u
+            character(*), intent(in) :: nm
+            integer :: q, e
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_DECL) cycle
+                do e = 1, nkids(kid(u, q))
+                    if (nodes(kid(kid(u, q), e))%name == nm) cm_of(kid(kid(u, q), e)) = 1
+                end do
+            end do
+        end subroutine mark_decls
+    end subroutine plan_commons
+
+    !> Whether the tree under n names variable nm (or an element of it).
+    recursive logical function names_under(n, nm) result(yes)
+        integer, value :: n
+        character(*), intent(in) :: nm
+        integer :: j
+        yes = .false.
+        if (n <= 0) return
+        if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) then
+            yes = nodes(n)%name == nm
+            if (yes) return
+        end if
+        if (names_under(nodes(n)%a, nm) .or. names_under(nodes(n)%b, nm) .or. names_under(nodes(n)%c, nm) .or. &
+            names_under(nodes(n)%d, nm)) then
+            yes = .true.
+            return
+        end if
+        do j = 1, nkids(n)
+            if (names_under(kid(n, j), nm)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function names_under
+
+    !> Intrinsic type ty of kind k as a module of COMMON objects declares
+    !> it: a kind not the default by its ISO_FORTRAN_ENV constant, added to
+    !> iso (|name|), where there is one.
+    function module_type(ty, k, iso) result(s)
+        integer, value :: ty, k
+        character(:), allocatable, intent(inout) :: iso
+        character(:), allocatable :: s, nm
+        select case (ty)
+        case (TT_INT); s = 'integer'
+        case (TT_REAL); s = 'real'
+        case (TT_COMPLEX); s = 'complex'
+        case default; s = 'logical'
+        end select
+        if (k == 4) return
+        nm = ''
+        select case (ty)
+        case (TT_INT)
+            select case (k)
+            case (1); nm = 'int8'
+            case (2); nm = 'int16'
+            case (8); nm = 'int64'
+            end select
+        case (TT_REAL, TT_COMPLEX)
+            select case (k)
+            case (8); nm = 'real64'
+            case (16); nm = 'real128'
+            end select
+        end select
+        if (len(nm) == 0) then
+            s = s//'(kind='//int_str(int(k, i8))//')'
+        else
+            s = s//'(kind='//nm//')'
+            if (index(iso, '|'//nm//'|') == 0) iso = iso//nm//'|'
+        end if
+    end function module_type
+
+    !> The modules of the COMMON blocks plan_commons chose.
+    subroutine emit_common_modules()
+        integer :: b, i
+        character(:), allocatable :: rest, names
+        do b = 1, size(cb_name)
+            if (.not. cb_ok(b) .or. len(cb_layout(b)%s) == 0) cycle
+            call put_blank()
+            call put('module common_'//cb_name(b)%s)
+            depth = depth + 1
+            if (len(cb_iso(b)%s) > 1) then
+                names = cb_iso(b)%s(2:len(cb_iso(b)%s) - 1)
+                do i = 1, len(names)
+                    if (names(i:i) == '|') names = names(1:i - 1)//', '//names(i + 1:)
+                end do
+                call put('use, intrinsic :: iso_fortran_env, only: '//names)
+            end if
+            call put('implicit none')
+            rest = cb_decls(b)%s
+            do
+                i = index(rest, achar(10))
+                if (i == 0) exit
+                call put(rest(1:i - 1))
+                rest = rest(i + 1:)
+            end do
+            depth = depth - 1
+            call put('end module common_'//cb_name(b)%s)
+        end do
+    end subroutine emit_common_modules
+
+    !> The USE of the module of each COMMON block of unit u written as one,
+    !> its objects renamed to u's names.
+    subroutine emit_common_uses(u)
+        integer, value :: u
+        integer :: q, g, grp, k, b, i
+        character(:), allocatable :: s, rest, mv
+        if (.not. allocated(cm_of)) return
+        do q = 1, nkids(u)
+            if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+            do g = 1, nkids(kid(u, q))
+                grp = kid(kid(u, q), g)
+                if (grp > size(cm_of)) cycle
+                b = cm_of(grp)
+                if (b == 0) cycle
+                s = 'use common_'//cb_name(b)%s//', only: '
+                rest = cb_vars(b)%s
+                do k = 1, nkids(grp)
+                    i = index(rest, '|')
+                    mv = rest(1:i - 1)
+                    rest = rest(i + 1:)
+                    if (k > 1) s = s//', '
+                    if (nodes(kid(grp, k))%name == mv) then
+                        s = s//mv
+                    else
+                        s = s//nodes(kid(grp, k))%name//' => '//mv
+                    end if
+                end do
+                call put(s)
+            end do
+        end do
+    end subroutine emit_common_uses
+
+    !> Whether entity e of a declaration declares an object of a COMMON
+    !> block written as a module.
+    logical function common_decl(e) result(yes)
+        integer, value :: e
+        yes = .false.
+        if (allocated(cm_of)) then
+            if (e <= size(cm_of)) yes = cm_of(e) == 1
+        end if
+    end function common_decl
+
+    !> Whether nm is an object of a COMMON block of unit u written as a
+    !> module (declared there, not in u).
+    logical function common_object(u, nm) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: q, g, grp, k
+        yes = .false.
+        if (.not. allocated(cm_of)) return
+        do q = 1, nkids(u)
+            if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+            do g = 1, nkids(kid(u, q))
+                grp = kid(kid(u, q), g)
+                if (grp > size(cm_of)) cycle
+                if (cm_of(grp) == 0) cycle
+                do k = 1, nkids(grp)
+                    if (nodes(kid(grp, k))%name == nm) yes = .true.
+                end do
+            end do
+        end do
+    end function common_object
 
     !> Whether name is an alias written as an associate name (find_aliases).
     logical function is_alias(name) result(yes)

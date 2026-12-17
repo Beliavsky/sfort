@@ -328,6 +328,10 @@ standard Fortran for each.
 - `--keep-goto` writes GO TO statements, arithmetic IFs and computed GO TOs
   as they are, rather than as the DO, IF and SELECT CASE constructs they
   form.
+- `--keep-common` writes COMMON blocks as they are. By default a block that
+  every unit lays out alike (objects of the same numeric or LOGICAL types
+  and constant shapes, in order) becomes a module, `common_NAME`, which
+  each unit uses, renaming the objects to its own names.
 - `--specifics` writes each reference to a generic procedure or operator of a
   module as a reference to the specific procedure it resolves to:
   `halve(7)` becomes `half_int(7)`, `.twice. 4` becomes `twice_int(4)`,
@@ -377,7 +381,8 @@ unit gets `implicit none`, IMPLICIT statements go, statement functions keep
 their form with their names declared, a variable DATA initializes and
 nothing changes becomes a named constant, and GO TOs that form loops and
 branches become DO, IF and SELECT CASE constructs (`--keep-goto` keeps
-them as written). With fixed-form input, `sfort --emit-fortran old.f`
+them as written), and COMMON blocks laid out alike in every unit become
+modules (`--keep-common` keeps them). With fixed-form input, `sfort --emit-fortran old.f`
 writes free-form Fortran; from
 [examples/showcase/07_fortran77.f](examples/showcase/07_fortran77.f):
 

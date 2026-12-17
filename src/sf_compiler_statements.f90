@@ -351,7 +351,7 @@ contains
     !> with the block shares (created the first time). Scalars of one type in
     !> every unit; not arrays yet.
     module subroutine apply_commons()
-        integer :: i, g, j, x, id, k, slot, bi, nseen
+        integer :: i, g, j, x, id, k, slot, bi, nseen, ty
         character(:), allocatable :: key
         !> The blocks seen in the unit, and how many objects each has had: a
         !> block may be continued by another COMMON statement, COMMON /B/ X
@@ -379,7 +379,14 @@ contains
                     x = kid(kid(pend_commons(i), g), j)
                     call locate(x)
                     id = find_in_scope(cur_scope, nodes(x)%name)
-                    if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in a COMMON statement is not declared')
+                    if (id == 0 .and. .not. scopes(cur_scope)%implicit_none) then
+                        ! (A scalar typed implicitly, declared by the COMMON
+                        ! statement.)
+                        ty = implicit_type(nodes(x)%name)
+                        id = add_symbol(nodes(x)%name, ty, new_slot(bank_of(ty), nodes(x)%name, .false.), .false.)
+                    end if
+                    if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in a COMMON statement is not declared'// &
+                                               implicit_hint())
                     count(bi) = count(bi) + 1
                     key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(count(bi), i8))
                     syms(id)%in_common = .true.

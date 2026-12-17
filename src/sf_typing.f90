@@ -847,6 +847,9 @@ contains
         syms(id)%elemental = iand(nodes(f)%ival, int(FN_ELEMENTAL, i8)) /= 0
         ! (BIND(C) units are copied as written, keeping it.)
         if (iand(nodes(f)%ival, int(FN_BIND, i8)) /= 0) call fail(f, 'BIND(C) is not translated yet')
+        ! (The parser makes BLOCK DATA a subroutine named "block data" and a
+        ! number.)
+        if (index(nodes(f)%name, 'block data ') == 1) call fail(f, 'BLOCK DATA is not translated yet')
         syms(id)%pnode = f
         syms(id)%inner = s
         if (nodes(f)%op /= 1) then
@@ -1739,6 +1742,8 @@ contains
                 if (d == 0 .and. implicit_on(cur_scope)) d = add_implicit(nodes(kid(t, q))%name, cur_scope, W_VAR)
             end do
             tv = type_expr(nodes(st)%b)
+            ! (The definition, so marked for the backend: stmt_fn_def.)
+            ann(t)%callee = CALLEE_STMT_FN
             yes = .true.
         end function stmt_function
     end subroutine type_unit_body
@@ -1935,6 +1940,14 @@ contains
             t = type_expr(nodes(st)%a)
             t = type_expr(nodes(st)%b)
         case (N_INTERFACE)
+        case (N_COMMON)
+            ! (Typed for the backend, which may declare a block's objects in
+            ! a module.)
+            do j = 1, nkids(st)
+                do k = 1, nkids(kid(st, j))
+                    t = type_expr(kid(kid(st, j), k))
+                end do
+            end do
         case (N_EQUIV)
             ! (Typed for the backend, which may write a group as ASSOCIATE.)
             do j = 1, nkids(st)
