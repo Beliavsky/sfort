@@ -346,21 +346,24 @@ against values computed with mpmath). For tracking, both were split in
 per topic of the driver (16), manifests for `tools/compare_manifests.py`, and
 `check_units.py`, which compiles each procedure with what it calls.
 
-On 2026-12-16, sfort compiles 1015 of the 1062 procedures (17 fail, 30 are
-blocked by one they call), and 14 of the 16 driver programs give gfortran's
-output:
+On 2026-12-17, sfort compiled 1052 of the 1062 procedures: it rejected 3
+calls that pass one variable for two arguments, one of which the procedure
+may define (DCFACT's `CALL CDIVID(1.D0, 0.D0, PR, PI, PR, PI)`, which the
+standard forbids; INTRC1 and BLKTR1, which it allows there, but sfort cannot
+tell), and 7 procedures call those. 15 of the 16 driver programs gave
+gfortran's output; the driver of LLSQ and HFTI stopped at a bug in HFTI,
+also found by `gfortran -fcheck=all`. With nswc.f then fixed (HFTI's
+element past the end of its array, DCFACT's aliasing, BLKTR1's scalar for
+array dummies; see [code-bugs.md](code-bugs.md)), sfort compiles all 1062
+procedures, and the 16 driver programs give gfortran's output. So does
+`sfort nswc.f xnswc.f`, the whole library and driver as one program, though
+it takes 8 minutes (gfortran builds it in 30 seconds).
 
-- the driver of BESJ, BESI, ELLPI and the other special functions computed by
-  subroutines stops at EQUIVALENCE of arrays with each other (ASJY), not
-  supported yet;
-- the driver of LLSQ and HFTI stops at a bug in HFTI, also found by
-  `gfortran -fcheck=all` (see [code-bugs.md](code-bugs.md)).
-
-The procedures sfort rejects: 6 at `"x" is a scalar variable, not an array or
-a function`, 3 at real aliasing of an output with another argument (DCFACT's
-`CALL CDIVID(1.D0, 0.D0, PR, PI, PR, PI)`, INTRC1, BLKTR1), 2 each at a parse
-error, an unrecognized "." operator and a subroutine called as a function,
-1 at EQUIVALENCE of arrays.
+The Fortran backend translates the whole library at once (the 1052
+procedures sfort compiled before nswc.f was fixed, in about 20 minutes): 999 procedures translated, 50 with COMMON
+copied as written, and 3 with dummy subroutines without EXTERNAL copied (the
+backend translates those since). gfortran compiles the result, and the 16 driver programs
+linked with it print exactly what they print with the original (179 checks).
 
 Testing it found, fixed on 2026-12-16:
 
@@ -374,9 +377,34 @@ Testing it found, fixed on 2026-12-16:
   array (`CABS1(A(N,N))` in CGEFA), were taken as aliasing that may change
   it (4).
 
+Then, fixed on 2026-12-17:
+
+- a dummy given only a type and referenced as a function (`REAL F`, then
+  `F(X)`, in QXRRD, CPSC, BSRH, SEPDE) was taken as a scalar (6, and the
+  units calling them);
+- in fixed form, blanks between a REAL's exponent letter and its digits
+  (`0.7745966692E 00`, QUAD), in an exponent split across a continuation line
+  (PLEM), and between an operator's letters and its closing point
+  (`L .EQ .NA`, SCHUR) were significant;
+- EQUIVALENCE of arrays with each other, given values by DATA in pieces
+  (ASJY);
+- a reference to ERF or GAMMA that the unit does not declare took the
+  library's function of that name instead of the intrinsic, as the standard
+  has it (AERF, GRATIO, RCOMP);
+- with the whole library: a variable in COMMON named like a function of the
+  library (SI in FXSHFR) was taken as the function; a COMMON block laid out
+  differently in different units (LSODE's /DEBDF1/: `RLS(218), ILS(33)` in
+  the routines that save and restore it) was an error; a LOGICAL FUNCTION's
+  base type was followed as a node of the syntax tree, which made a variable
+  COS1 of SWPTST the function COS1 of another unit;
+- the Fortran backend wrote SAVE for an external function declared with a
+  variable that DATA gives a value (RKFS), and copied as written the units
+  with typed dummy functions or dummy subroutines without EXTERNAL.
+
 Writing the driver showed that gfortran takes `DOUBLE PRECISION DERF, DGAMMA`
 without EXTERNAL as its own extension intrinsics, not the program's
-functions of those names; sfort takes the program's.
+functions of those names; sfort takes the program's. So does DRCOMP's
+DGAMMA in nswc.f itself, compiled by gfortran.
 
 ## minpack
 
