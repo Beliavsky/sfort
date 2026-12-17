@@ -129,13 +129,24 @@ module sf_emit_fortran
     !> the bytecode compiler took (the source is parsed again for the
     !> backend), whose references are not the program's.
     integer :: fresh_start = 1
-    !> What each GO TO the restructuring replaced is written as.
-    integer, allocatable :: goto_as(:)
-    integer, parameter :: GOTO_KEPT = 0, GOTO_DROPPED = 1, GOTO_CYCLE = 2, GOTO_EXIT = 3
+    !> What each GO TO the restructuring replaced is written as; for one
+    !> written as CYCLE or EXIT by loop_jumps, the DO construct it belongs
+    !> to (goto_loop; 0 for the innermost around it, as loop_pattern's).
+    integer, allocatable :: goto_as(:), goto_loop(:)
+    integer, parameter :: GOTO_KEPT = 0, GOTO_DROPPED = 1, GOTO_CYCLE = 2, GOTO_EXIT = 3, GOTO_MOVED = 4
     !> The comments of the source are kept: cmt_last is the last source line
     !> whose comments are written (or dropped), trail_line the last whose
     !> trailing comment is.
     integer :: cmt_last = 0, trail_line = 0
+    !> The blocks of statements move_blocks moved to the GO TO leading to
+    !> them: the source lines of each, its comments and statements
+    !> (mv_lo..mv_hi), whether it is written yet, and those being written
+    !> (mv_stack), with cmt_last before each (mv_saved). A comment of a
+    !> moved block is written with it (comments_before), each once
+    !> (cmt_done).
+    integer, allocatable :: mv_lo(:), mv_hi(:), mv_stack(:), mv_saved(:)
+    logical, allocatable :: mv_entered(:), cmt_done(:)
+    integer :: nmv = 0, nmv_stack = 0
     logical, allocatable :: pruned(:)
     type(str_t), allocatable :: pruned_names(:)
     !> `--specifics`: references to generic procedures and operators of the
@@ -215,11 +226,12 @@ contains
         if (allocated(at_no)) deallocate (at_no)
         allocate (at_no(size(nodes)))
         at_no = 0
-        if (allocated(up)) deallocate (up, pos, goto_as)
-        allocate (up(size(nodes)), pos(size(nodes)), goto_as(size(nodes)))
+        if (allocated(up)) deallocate (up, pos, goto_as, goto_loop)
+        allocate (up(size(nodes)), pos(size(nodes)), goto_as(size(nodes)), goto_loop(size(nodes)))
         up = 0
         pos = 0
         goto_as = GOTO_KEPT
+        goto_loop = 0
         call link_kids(root)
         fresh_start = root
         do i = 1, size(up)
@@ -229,6 +241,8 @@ contains
             end if
         end do
         call find_used_labels()
+        call move_blocks()
+        if (.not. keep_goto) call loop_jumps()
         do i = 1, nenum
             call put_blank()
             call emit_enum_module(i)
@@ -244,6 +258,7 @@ contains
         do i = 1, nkids(root)
             u = kid(root, i)
             call flush_out()
+            nmv_stack = 0
             if (pruned(u)) then
                 ! (Its comments go with it.)
                 cmt_last = max(cmt_last, nodes(u)%end_line)
@@ -1772,6 +1787,306 @@ contains
         m = 0
     end function label_at
 
+    !> Blocks of statements that only a GO TO leads to, moved to that GO TO
+    !> (not with --keep-goto): a labelled statement that the one before it
+    !> never falls into (a GO TO, RETURN or STOP), up to the next RETURN or
+    !> STOP of its statement list (or the end of a subprogram, then with a
+    !> RETURN), whose label only one GO TO refers to and
+    !> whose other statements nothing outside it branches to. IF (c) GO TO
+    !> l becomes an IF construct of the block; GO TO l, the block itself.
+    !> As the block ends the flow of control, nothing else changes; it is
+    !> then where it is used, and its GO TO is gone.
+    subroutine move_blocks()
+        integer :: x, l, p, j, u, g, i, cnt, e, m, st, s, q, iq, prev_line, ret
+        integer, allocatable :: blk(:), rest(:)
+        logical :: as_if
+        nmv = 0
+        nmv_stack = 0
+        if (allocated(mv_lo)) deallocate (mv_lo, mv_hi, mv_stack, mv_saved, mv_entered)
+        allocate (mv_lo(16), mv_hi(16), mv_stack(16), mv_saved(16), mv_entered(16))
+        mv_entered = .false.
+        if (allocated(cmt_done)) deallocate (cmt_done)
+        allocate (cmt_done(nlines + 1))
+        cmt_done = .false.
+        if (keep_goto) return
+        do x = fresh_start, size(up)
+            if (up(x) <= 0) cycle
+            l = nodes(x)%label
+            if (l <= 0 .or. l > size(first_ref)) cycle
+            p = up(x)
+            j = pos(x)
+            if (j < 2 .or. j > nkids(p)) cycle
+            if (kid(p, j) /= x) cycle
+            if (.not. transfers(kid(p, j - 1))) cycle
+            u = unit_of(p)
+            ! The one reference: a GO TO.
+            g = 0
+            cnt = 0
+            i = first_ref(l)
+            do while (i > 0)
+                if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) then
+                    cnt = cnt + 1
+                    g = ref_node(i)
+                end if
+                i = next_ref(i)
+            end do
+            if (cnt /= 1 .or. g > size(up)) cycle
+            if (goto_label(g) /= l) cycle
+            q = up(g)
+            if (q <= 0) cycle
+            if (pos(g) < 1 .or. pos(g) > nkids(q)) cycle
+            if (kid(q, pos(g)) /= g) cycle
+            ! Where it goes: IF (c) GO TO l, or GO TO l in a statement list.
+            s = up(q)
+            as_if = .false.
+            if (nodes(q)%kind == N_ARM .and. s > 0) then
+                as_if = nodes(s)%kind == N_IF .and. nodes(s)%ival == 1
+            end if
+            if (as_if) then
+                if (nkids(q) /= 1 .or. hoisted(s)) cycle
+            else
+                if (label_live(nodes(g)%label, u) .or. hoisted(g)) cycle
+            end if
+            ! The block: from x to the next RETURN or STOP, or to the end of
+            ! a subprogram (a RETURN then added).
+            e = 0
+            ret = 0
+            do m = j, nkids(p)
+                st = kid(p, m)
+                if (.not. movable(st)) exit
+                if (nodes(st)%kind == N_RETURN .or. nodes(st)%kind == N_STOP) then
+                    if (transfers(st)) e = m
+                    exit
+                end if
+                if (transfers(st)) exit
+            end do
+            if (m > nkids(p) .and. nodes(p)%kind == N_FUNCTION) then
+                e = nkids(p)
+                ret = -1
+            end if
+            if (e == 0) cycle
+            if (within(g, p, j, e)) cycle
+            if (.not. labels_closed(p, j + 1, e, j, e, u)) cycle
+            if (defines_do_variable(q, p, j, e)) cycle
+            ! Moved.
+            prev_line = nodes(kid(p, j - 1))%line
+            blk = [(kid(p, m), m = j, e)]
+            if (ret /= 0) then
+                ret = new_node(N_RETURN, nodes(kid(p, e))%line, nodes(kid(p, e))%col)
+                ! (Not where the tables of nodes are too small for it.)
+                if (ret > size(up)) cycle
+                nodes(ret)%name = ''
+                blk = [blk, ret]
+            end if
+            rest = [(kid(p, m), m = 1, j - 1), (kid(p, m), m = e + 1, nkids(p))]
+            call set_kid_list(p, rest)
+            if (as_if) then
+                nodes(s)%ival = 0
+                if (.not. allocated(nodes(s)%name)) nodes(s)%name = ''
+                call set_kid_list(q, blk)
+            else
+                iq = pos(g)
+                rest = [(kid(q, m), m = 1, iq - 1), blk, (kid(q, m), m = iq + 1, nkids(q))]
+                call set_kid_list(q, rest)
+            end if
+            call replace_refs(g, GOTO_MOVED)
+            up(g) = 0
+            if (nmv == size(mv_lo)) then
+                mv_lo = [mv_lo, mv_lo]
+                mv_hi = [mv_hi, mv_hi]
+                mv_entered = [mv_entered, mv_entered]
+            end if
+            nmv = nmv + 1
+            ! (Past blocks moved from between, which the statement before
+            ! it in the list now is before.)
+            do m = 1, nmv - 1
+                if (mv_hi(m) > prev_line .and. mv_hi(m) < nodes(x)%line) prev_line = mv_hi(m)
+            end do
+            mv_lo(nmv) = prev_line + 1
+            mv_hi(nmv) = nodes(blk(size(blk)))%line
+            mv_entered(nmv) = .false.
+        end do
+    contains
+        !> The statements of node n: list, their up and pos.
+        subroutine set_kid_list(n, list)
+            integer, value :: n
+            integer, intent(in) :: list(:)
+            integer :: k
+            nodes(n)%kids = list
+            nodes(n)%nk = size(list)
+            do k = 1, size(list)
+                up(list(k)) = n
+                pos(list(k)) = k
+            end do
+        end subroutine set_kid_list
+
+        !> Whether statements from to to of p may define the variable of a
+        !> DO construct around list n, which they must not inside it.
+        logical function defines_do_variable(n, p, from, to) result(yes)
+            integer, value :: n, p, from, to
+            integer :: d, k
+            character(:), allocatable :: v
+            yes = .false.
+            d = n
+            do while (d > 0 .and. d <= size(up))
+                if (nodes(d)%kind == N_DO .and. nodes(d)%a > 0) then
+                    if (allocated(nodes(nodes(d)%a)%name)) then
+                        v = nodes(nodes(d)%a)%name
+                        do k = from, to
+                            if (stmt_defines(kid(p, k), v)) then
+                                yes = .true.
+                                return
+                            end if
+                        end do
+                    end if
+                end if
+                d = up(d)
+            end do
+        end function defines_do_variable
+
+        !> Whether statement st may be moved into a construct: an
+        !> executable statement.
+        logical function movable(st)
+            integer, value :: st
+            select case (nodes(st)%kind)
+            case (N_ASSIGN, N_IF, N_DO, N_DO_WHILE, N_DO_FOREVER, N_EXIT, N_CYCLE, N_PRINT, N_STOP, &
+                  N_CONTINUE, N_CALL_STMT, N_RETURN, N_SELECT, N_READ, N_IOCTL, N_GOTO, N_ARITH_IF, &
+                  N_ALLOCATE, N_DEALLOCATE, N_PTR_ASSIGN, N_NULLIFY)
+                movable = .true.
+            case default
+                movable = .false.
+            end select
+        end function movable
+    end subroutine move_blocks
+
+    !> GO TOs leaving a DO construct written as CYCLE and EXIT: GO TO its
+    !> terminal CONTINUE (DO 10 ... 10 CONTINUE), the next iteration, as
+    !> CYCLE; GO TO the statement after it as EXIT. Through other loops
+    !> around the GO TO within it, the construct is given a name
+    !> (loopLABEL) for them.
+    subroutine loop_jumps()
+        integer :: i, g, l, x, d, lp, last, inner, u
+        logical :: as_cycle
+        do i = 1, nref
+            if (ref_done(i)) cycle
+            g = ref_node(i)
+            if (g > size(up)) cycle
+            l = goto_label(g)
+            if (l <= 0) cycle
+            if (up(g) <= 0) cycle
+            u = ref_unit(i)
+            ! The loops around it, innermost first, until one it leaves.
+            lp = 0
+            inner = 0
+            as_cycle = .false.
+            x = g
+            do while (x > 0 .and. x <= size(up))
+                d = up(x)
+                if (d <= 0) exit
+                select case (nodes(d)%kind)
+                case (N_DO, N_DO_WHILE, N_DO_FOREVER)
+                    if (inner == 0) inner = d
+                    last = kid(d, nkids(d))
+                    if (nodes(last)%kind == N_CONTINUE .and. nodes(last)%label == l) then
+                        lp = d
+                        as_cycle = .true.
+                        exit
+                    end if
+                    if (up(d) > 0) then
+                        if (pos(d) < nkids(up(d))) then
+                            if (kid(up(d), pos(d)) == d .and. nodes(kid(up(d), pos(d) + 1))%label == l) then
+                                lp = d
+                                exit
+                            end if
+                        end if
+                    end if
+                case (N_DO_CONCURRENT, N_FORALL, N_WHERE, N_FUNCTION, N_PROGRAM, N_MODULE)
+                    exit
+                end select
+                x = d
+            end do
+            if (lp == 0) cycle
+            if (lp /= inner) then
+                ! (Named, for the loops between.)
+                if (len(nodes(lp)%name) == 0) call name_loop(lp, l, u)
+                if (len(nodes(lp)%name) == 0) cycle
+            end if
+            if (as_cycle) then
+                call replace_refs(g, GOTO_CYCLE)
+            else
+                call replace_refs(g, GOTO_EXIT)
+            end if
+            goto_loop(g) = lp
+        end do
+    contains
+        !> A construct name for loop d, left for label l, in unit u: loopL
+        !> with L the label of its terminal statement (else l), or with a
+        !> suffix where the unit has that name; none if all are taken.
+        subroutine name_loop(d, l, u)
+            integer, value :: d, l, u
+            character(:), allocatable :: nm
+            integer :: t
+            if (u <= 0) return
+            if (nodes(kid(d, nkids(d)))%label > 0) l = nodes(kid(d, nkids(d)))%label
+            do t = 0, 9
+                nm = 'loop'//int_str(int(l, i8))
+                if (t > 0) nm = nm//'_'//int_str(int(t, i8))
+                if (.not. mentions(u, nm)) then
+                    nodes(d)%name = nm
+                    return
+                end if
+            end do
+        end subroutine name_loop
+    end subroutine loop_jumps
+
+    !> For CYCLE or EXIT written for GO TO st: the name of the construct it
+    !> belongs to, where that is named (with a blank before it).
+    function loop_name(st) result(s)
+        integer, value :: st
+        character(:), allocatable :: s
+        s = ''
+        if (st > size(goto_loop)) return
+        if (goto_loop(st) <= 0) return
+        if (len(nodes(goto_loop(st))%name) > 0) s = ' '//nodes(goto_loop(st))%name
+    end function loop_name
+
+    !> The label of the statement control goes to after statement m of
+    !> list p (when it does not branch): the next one's, or where a GO TO
+    !> that is next goes; after the last of an IF or CASE block, the
+    !> statement after the construct. 0 when it has no label, or is the
+    !> next iteration of a loop or the end of the unit.
+    recursive integer function flow_next_label(p, m) result(l)
+        integer, value :: p, m
+        integer :: s, c
+        l = 0
+        if (p <= 0 .or. p > size(up)) return
+        if (m < nkids(p)) then
+            s = kid(p, m + 1)
+            l = nodes(s)%label
+            if (l == 0 .and. nodes(s)%kind == N_GOTO) then
+                if (s <= size(goto_as)) then
+                    if (goto_as(s) == GOTO_KEPT .or. goto_as(s) == GOTO_DROPPED) l = goto_label(s)
+                end if
+            end if
+            return
+        end if
+        ! (The end of a block.)
+        c = up(p)
+        if (c <= 0) return
+        select case (nodes(p)%kind)
+        case (N_ARM)
+            if (nodes(c)%kind /= N_IF) return
+        case (N_CASE)
+            if (nodes(c)%kind /= N_SELECT) return
+        case default
+            return
+        end select
+        if (up(c) <= 0) return
+        if (pos(c) < 1 .or. pos(c) > nkids(up(c))) return
+        if (kid(up(c), pos(c)) /= c) return
+        l = flow_next_label(up(c), pos(c))
+    end function flow_next_label
+
     !> Whether statement s ends the flow of control: GO TO, STOP, RETURN.
     logical function transfers(s)
         integer, value :: s
@@ -1981,6 +2296,11 @@ contains
         do i = 1, nref
             if (ref_node(i) > size(goto_as)) cycle
             if (goto_as(ref_node(i)) /= GOTO_CYCLE .and. goto_as(ref_node(i)) /= GOTO_EXIT) cycle
+            ! (Those of a DO construct of its own, or named, are not.)
+            if (goto_loop(ref_node(i)) > 0) then
+                if (len(nodes(goto_loop(ref_node(i)))%name) > 0) cycle
+                if (within(goto_loop(ref_node(i)), p, k, j)) cycle
+            end if
             if (within(ref_node(i), p, k, j)) return
         end do
         ! The label after it, which GO TOs in it leave by.
@@ -2245,6 +2565,8 @@ contains
         m2 = 0
         if (ml > 0 .and. j - 2 >= k + 1) then
             m2 = label_at(p, ml, j + 1, to)
+            ! (Or GO TO where the statements being written go next.)
+            if (m2 == 0 .and. ml == flow_next_label(p, to)) m2 = to + 1
             if (m2 > 0) then
                 with_else = only_from(l, g, u) .and. .not. label_live(nodes(gm)%label, u) .and. &
                             labels_closed(p, j + 1, m2 - 1, j, m2 - 1, u)
@@ -2289,13 +2611,67 @@ contains
         integer :: q
         character(:), allocatable :: t
         if (k <= 0) return
+        call follow_moves(k)
         do q = cmt_last + 1, k - 1
+            if (in_waiting_move(q)) cycle
+            if (q <= size(cmt_done)) then
+                if (cmt_done(q)) cycle
+                cmt_done(q) = .true.
+            end if
             t = trim(adjustl(source_line(q)))
             if (len(t) == 0) cycle
             if (t(1:1) == '!') call put_comment(t)
         end do
         cmt_last = max(cmt_last, k - 1)
     end subroutine comments_before
+
+    !> Before the comments of source line k: the moved blocks (move_blocks)
+    !> being written that k is past ended, their comments' place (cmt_last)
+    !> back to that of the statement they were written at; and the one k is
+    !> the first statement written of begun, its comments from its start.
+    subroutine follow_moves(k)
+        integer, value :: k
+        integer :: m, best
+        do while (nmv_stack > 0)
+            m = mv_stack(nmv_stack)
+            if (k >= mv_lo(m) .and. k <= mv_hi(m)) exit
+            cmt_last = mv_saved(nmv_stack)
+            nmv_stack = nmv_stack - 1
+        end do
+        ! (The innermost: a block moved out of another is in its lines.)
+        best = 0
+        do m = 1, nmv
+            if (mv_entered(m) .or. k < mv_lo(m) .or. k > mv_hi(m)) cycle
+            if (best > 0) then
+                if (mv_hi(m) - mv_lo(m) >= mv_hi(best) - mv_lo(best)) cycle
+            end if
+            best = m
+        end do
+        if (best == 0) return
+        mv_entered(best) = .true.
+        if (nmv_stack == size(mv_stack)) then
+            mv_stack = [mv_stack, mv_stack]
+            mv_saved = [mv_saved, mv_saved]
+        end if
+        nmv_stack = nmv_stack + 1
+        mv_stack(nmv_stack) = best
+        mv_saved(nmv_stack) = cmt_last
+        cmt_last = mv_lo(best) - 1
+    end subroutine follow_moves
+
+    !> Whether source line q is in a moved block not being written, whose
+    !> comments are written with it.
+    logical function in_waiting_move(q) result(yes)
+        integer, value :: q
+        integer :: m
+        yes = .false.
+        do m = 1, nmv
+            if (q < mv_lo(m) .or. q > mv_hi(m)) cycle
+            if (any(mv_stack(1:nmv_stack) == m)) cycle
+            yes = .true.
+            return
+        end do
+    end function in_waiting_move
 
     !> The comment at the end of source line k (code, then "! text"), at the
     !> end of the first line written since position at of the output (on a
@@ -2554,15 +2930,21 @@ contains
         case (N_DEALLOCATE)
             call put(lb//'deallocate ('//list_text(st)//')')
         case (N_GOTO)
+            ! (GO TO where it goes next anyway: left out.)
+            if (.not. keep_goto .and. st <= size(up)) then
+                if (goto_as(st) == GOTO_KEPT .and. goto_label(st) > 0) then
+                    if (goto_label(st) == flow_next_label(up(st), pos(st))) call replace_refs(st, GOTO_DROPPED)
+                end if
+            end if
             if (st <= size(goto_as)) then
                 select case (goto_as(st))
                 case (GOTO_DROPPED)
                     return
                 case (GOTO_CYCLE)
-                    call put(lb//'cycle')
+                    call put(lb//'cycle'//loop_name(st))
                     return
                 case (GOTO_EXIT)
-                    call put(lb//'exit')
+                    call put(lb//'exit'//loop_name(st))
                     return
                 end select
             end if

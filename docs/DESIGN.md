@@ -1926,7 +1926,26 @@ unit from the source text as written, between the lines its node records
     label last, as ELSE, where a NaN goes; its expression goes into a
     temporary when evaluated twice and not plainly a value (`plain_expr`);
   - IF (c) GO TO L past statements becomes IF (.NOT. c) THEN, with an ELSE
-    block when those end with GO TO M past more statements starting at L.
+    block when those end with GO TO M past more statements starting at L,
+    or GO TO where the statements being written go next
+    (`flow_next_label`: the next statement, where a GO TO next goes, or
+    after the last of an IF or CASE block the statement after the
+    construct);
+  - a GO TO where control goes next anyway is left out.
+
+  Before that, the tree itself is changed in two ways (`move_blocks`,
+  `loop_jumps`, with `--keep-goto` neither):
+  - a block that only one GO TO leads to and that nothing falls into (the
+    statement before it is a GO TO, RETURN or STOP), up to the next RETURN
+    or STOP of its list or the end of a subprogram (a RETURN is then
+    added), none of its other labels branched to from outside it, is
+    moved to that GO TO: IF (c) GO TO L becomes an IF construct of the
+    block, GO TO L the block itself. Not into a DO loop whose variable it
+    may define. Its comments go with it: `comments_before` writes the
+    lines of a moved block (`mv_lo`..`mv_hi`) only while it is written;
+  - a GO TO a DO loop's terminal CONTINUE becomes CYCLE, and one to the
+    statement after the loop EXIT, of a loop it is in; when other loops are
+    between, the loop is named `loop` and its label (`goto_loop`).
 
   Labels are scoped by unit: each reference (`find_used_labels`, which
   ignores the tree the bytecode compiler took) records its unit, found
