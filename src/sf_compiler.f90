@@ -3010,9 +3010,10 @@ module sf_compiler
             integer, value :: k, pid, i
         end function optional_element
 
-        module recursive logical function changes_dummy(fn, dn) result(yes)
+        module recursive logical function changes_dummy(fn, dn, direct) result(yes)
             integer, value :: fn
             character(*), intent(in) :: dn
+            logical, intent(in), optional :: direct
         end function changes_dummy
 
         module integer function complex_real_actual(k, pid, j) result(aid)
@@ -3028,8 +3029,9 @@ module sf_compiler
             integer, value :: f
         end function has_body
 
-        module logical function dummy_unchanged(pid, i) result(yes)
+        module logical function dummy_unchanged(pid, i, direct) result(yes)
             integer, value :: pid, i
+            logical, intent(in), optional :: direct
         end function dummy_unchanged
 
         module subroutine fix_forward_interfaces()

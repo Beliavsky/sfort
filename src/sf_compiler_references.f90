@@ -4149,6 +4149,23 @@ contains
             integer, value :: j
             ok = nodes(actual(j))%kind == N_CALL .and. procs(pid)%dintent(j) == INTENT_IN
             if (ok) return
+            ! Whole arrays and array elements, each to an array dummy, in
+            ! either order, with INTENT or without (Lawson and Hanson's CALL
+            ! H12(..., A(I,1), ..., A, ...), CALL RFFTB1(N, R, WSAVE,
+            ! WSAVE(N+1), ...)): each dummy is bound to the actual's storage,
+            ! so the procedure sees what compiled code, passing addresses,
+            ! gives it.
+            ok = by_reference(i) .and. by_reference(j)
+            if (ok) return
+            ! A scalar for an INTENT(IN) dummy j, whose value is taken at the
+            ! call, and for a dummy i without INTENT that the body does not
+            ! assign itself, only passes on (MINPACK's CALL HYBRD(FCN, N, ...,
+            ! FJAC, N, ...), N passed to FCN): the results differ from
+            ! compiled code only if i is defined, which the standard forbids.
+            ok = procs(pid)%dintent(j) == INTENT_IN .and. procs(pid)%dintent(i) == 0 .and. &
+                 procs(pid)%drank(i) == 0 .and. procs(pid)%drank(j) == 0
+            if (ok) ok = dummy_unchanged(pid, i, direct=.true.)
+            if (ok) return
             if (procs(pid)%dintent(i) /= 0 .or. procs(pid)%dintent(j) /= 0) return
             ok = .not. definable_actual(actual(j)) .or. dummy_unchanged(pid, j)
             if (ok) return
@@ -4162,6 +4179,25 @@ contains
             ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
                  nodes(actual(j))%kind == N_CALL
         end function harmless_alias
+
+        !> Whether actual k, for dummy k, is passed by its storage: a whole
+        !> array (not a POINTER) or an array element, to an explicit-shape
+        !> or assumed-size array dummy.
+        logical function by_reference(k) result(yes)
+            integer, value :: k
+            integer :: aid
+            yes = .false.
+            if (procs(pid)%drank(k) == 0 .or. procs(pid)%dshape(k) == 0) return
+            if (nodes(actual(k))%kind /= N_NAME .and. nodes(actual(k))%kind /= N_CALL) return
+            aid = lookup(nodes(actual(k))%name)
+            if (aid == 0) return
+            if (syms(aid)%rank == 0 .or. syms(aid)%proc > 0 .or. syms(aid)%is_pointer) return
+            if (nodes(actual(k))%kind == N_NAME) then
+                yes = .true.
+            else
+                yes = rank_of(actual(k)) == 0
+            end if
+        end function by_reference
 
         !> Whether dummy j is the handle of a CLASS(t) dummy (not
         !> ALLOCATABLE or a POINTER), which refers to the actual's object.

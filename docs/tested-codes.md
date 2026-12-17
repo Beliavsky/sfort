@@ -336,6 +336,48 @@ Testing it found nine bugs in sfort, fixed on 2026-12-16:
 - the Fortran backend dropped the blank at the end of a piece of a long
   CHARACTER literal it split across lines.
 
+## NSWC library
+
+The [NSWC Library of Mathematics Subroutines](https://github.com/Beliavsky/nswc)
+(`nswc.f`, 1062 procedures in 106,000 lines of fixed form, with INTENT
+added), with the test driver `xnswc.f` (179 checks of about 110 procedures
+against values computed with mpmath). For tracking, both were split in
+`c:\fortran\nswc_split` (see its README): a file per procedure, a program
+per topic of the driver (16), manifests for `tools/compare_manifests.py`, and
+`check_units.py`, which compiles each procedure with what it calls.
+
+On 2026-12-16, sfort compiles 1015 of the 1062 procedures (17 fail, 30 are
+blocked by one they call), and 14 of the 16 driver programs give gfortran's
+output:
+
+- the driver of BESJ, BESI, ELLPI and the other special functions computed by
+  subroutines stops at EQUIVALENCE of arrays with each other (ASJY), not
+  supported yet;
+- the driver of LLSQ and HFTI stops at a bug in HFTI, also found by
+  `gfortran -fcheck=all` (see [code-bugs.md](code-bugs.md)).
+
+The procedures sfort rejects: 6 at `"x" is a scalar variable, not an array or
+a function`, 3 at real aliasing of an output with another argument (DCFACT's
+`CALL CDIVID(1.D0, 0.D0, PR, PI, PR, PI)`, INTRC1, BLKTR1), 2 each at a parse
+error, an unrecognized "." operator and a subroutine called as a function,
+1 at EQUIVALENCE of arrays.
+
+Testing it found, fixed on 2026-12-16:
+
+- one array passed twice, as whole array and element or as two elements, to
+  array dummies with INTENT (`CALL H12(..., A(I,1), ..., A, ...)`, `CALL
+  RFFTB1(N, R, WSAVE, WSAVE(N+1), ...)`, `CALL SCOPY(N, X, 0, X, 1)`) was
+  rejected as aliasing, though the dummies share the actual's storage as in
+  compiled code (22 procedures);
+- a scalar for an INTENT(IN) dummy and for one without INTENT (`CALL
+  HYBRD(FCN, N, ..., N, ...)`), and a dummy used in the subscripts of an
+  array (`CABS1(A(N,N))` in CGEFA), were taken as aliasing that may change
+  it (4).
+
+Writing the driver showed that gfortran takes `DOUBLE PRECISION DERF, DGAMMA`
+without EXTERNAL as its own extension intrinsics, not the program's
+functions of those names; sfort takes the program's.
+
 ## minpack
 
 [minpack](https://github.com/fortran-lang/minpack) (commit `c0b5aea`), the

@@ -1779,15 +1779,20 @@ contains
     !> assign to it (or to an element or component), read it, use it as a DO
     !> variable, allocate or deallocate it, or pass it to a procedure (unless
     !> that is an external procedure of the program whose body does not
-    !> change its dummy, followed a few calls deep).
-    module recursive logical function changes_dummy(fn, dn) result(yes)
+    !> change its dummy, followed a few calls deep). With direct, only
+    !> the body's own statements count, not the procedures it calls.
+    module recursive logical function changes_dummy(fn, dn, direct) result(yes)
         integer, value :: fn
         character(*), intent(in) :: dn
+        logical, intent(in), optional :: direct
         logical, allocatable :: seen(:)
+        logical :: own
         !> How many calls deep changes_dummy follows dummies.
         integer, save :: depth = 0
         allocate (seen(size(nodes)))
         seen = .false.
+        own = .false.
+        if (present(direct)) own = direct
         yes = walk(fn)
     contains
         !> For changes_dummy: whether the statements under n may change the dummy.
@@ -1808,7 +1813,7 @@ contains
                     if (base_is(kid(n, q))) then
                         if (nodes(n)%kind /= N_CALL_STMT) then
                             found = .true.
-                        else if (.not. callee_keeps(n, q)) then
+                        else if (.not. own .and. .not. callee_keeps(n, q)) then
                             found = .true.
                         end if
                     end if
@@ -1831,7 +1836,8 @@ contains
                 ! as ran1(idum) does (or a subscript, taken as one), but not
                 ! of an elemental intrinsic.
                 if (nodes(n)%name /= dn .and. (.not. is_elemental(nodes(n)%name) .or. &
-                                               external_named(nodes(n)%name))) then
+                                               external_named(nodes(n)%name)) .and. &
+                    .not. declared_with_shape(nodes(n)%name)) then
                     do q = 1, nkids(n)
                         ! (A POINTER scalar's use, once compiled, is its
                         ! dereference, ival -1; a structure's, its object in
@@ -1842,7 +1848,7 @@ contains
                             if (base_is(kid(n, q))) then
                                 ! (Not an external function of the program
                                 ! that leaves it unchanged.)
-                                if (.not. callee_keeps(n, q)) found = .true.
+                                if (.not. own .and. .not. callee_keeps(n, q)) found = .true.
                             end if
                         end if
                     end do
@@ -1864,6 +1870,25 @@ contains
                 end if
             end do
         end function walk
+
+        !> Whether procedure fn declares name with a shape (an array, so
+        !> name(...) is an element, whose subscripts it does not change).
+        logical function declared_with_shape(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q, e, d
+            yes = .false.
+            do q = 1, nkids(fn)
+                d = kid(fn, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= name) cycle
+                    if (nodes(kid(d, e))%b /= 0 .or. nodes(d)%b /= 0) then
+                        yes = .true.
+                        return
+                    end if
+                end do
+            end do
+        end function declared_with_shape
 
         !> Whether CALL n (or function reference n) leaves its argument q
         !> unchanged: an external subroutine (or function) of the program,
@@ -1959,8 +1984,9 @@ contains
     !> Whether dummy i (without INTENT) of procedure pid is never changed by
     !> its body, so that it is passed in only: known when the procedure has a
     !> body (not an interface's), its executable statements.
-    module logical function dummy_unchanged(pid, i) result(yes)
+    module logical function dummy_unchanged(pid, i, direct) result(yes)
         integer, value :: pid, i
+        logical, intent(in), optional :: direct
         integer :: f, q, at
         character(:), allocatable :: dn
         yes = .false.
@@ -1977,7 +2003,7 @@ contains
                 dn = procs(pid)%dname(i)%s
                 at = index(dn, '%')
                 if (at > 0) dn = dn(1:at - 1)
-                yes = .not. changes_dummy(f, dn)
+                yes = .not. changes_dummy(f, dn, direct)
                 return
             end select
         end do
