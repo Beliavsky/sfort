@@ -1933,8 +1933,8 @@ unit from the source text as written, between the lines its node records
     construct);
   - a GO TO where control goes next anyway is left out.
 
-  Before that, the tree itself is changed in two ways (`move_blocks`,
-  `loop_jumps`, with `--keep-goto` neither):
+  Before that, the tree itself is changed in three ways (`move_blocks`,
+  `copy_tails`, `loop_jumps`; with `--keep-goto` none):
   - a block that only one GO TO leads to and that nothing falls into (the
     statement before it is a GO TO, RETURN or STOP), up to the next RETURN
     or STOP of its list or the end of a subprogram (a RETURN is then
@@ -1943,6 +1943,13 @@ unit from the source text as written, between the lines its node records
     block, GO TO L the block itself. Not into a DO loop whose variable it
     may define. Its comments go with it: `comments_before` writes the
     lines of a moved block (`mv_lo`..`mv_hi`) only while it is written;
+  - a block of at most three simple statements (assignments, CALL, WRITE,
+    CONTINUE) up to a RETURN or STOP, or the end of a subprogram, is
+    written at each GO TO leading to it when all references to its label
+    are such GO TOs (`copy_tails`); the same statement nodes are then in
+    several lists (`shared`), their comments written with the first copy
+    only, and the block is left out of its place unless the statement
+    before it falls into it;
   - a GO TO a DO loop's terminal CONTINUE becomes CYCLE, and one to the
     statement after the loop EXIT, of a loop it is in; when other loops are
     between, the loop is named `loop` and its label (`goto_loop`).

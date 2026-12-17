@@ -2,20 +2,31 @@
 C     The backend moves a block that only one GO TO leads to, and that ends
 C     with RETURN or STOP, to that GO TO (IF (c) GO TO l becomes an IF
 C     construct of it), with its comments; not into a DO loop whose
-C     variable it may define. A GO TO a DO loop's terminal CONTINUE is
+C     variable it may define. A block of at most three simple statements
+C     ending so is copied to each GO TO leading to it. A GO TO a DO loop's terminal CONTINUE is
 C     CYCLE, and a GO TO the statement after the loop EXIT, the loop named
 C     (loop and its label) when another loop is between.
       PROGRAM BACKEND_GOTO_BLOCKS
       INTEGER I, N, M
       REAL S
-      EXTERNAL SAFE, FIRST, SUMPOS, FIND2, HYP, LNB, ROWS
-      REAL SAFE, HYP, LNB
-      INTEGER FIRST, FIND2
+      EXTERNAL SAFE, FIRST, SUMPOS, FIND2, HYP, LNB, ROWS, CHECK, CLAMP
+      REAL SAFE, HYP, LNB, X
+      INTEGER FIRST, FIND2, CHECK
       PRINT *, SAFE(6.0, 2.0), SAFE(1.0, 0.0), SAFE(-1.0, 2.0)
       PRINT *, FIRST(3), FIRST(7)
       PRINT *, HYP(3.0, 4.0), HYP(1.0, 0.0)
       PRINT *, LNB(2), LNB(8), LNB(16), LNB(10)
       CALL ROWS
+      PRINT *, CHECK(0, 1.0), CHECK(2, -1.0), CHECK(2, 1.0)
+      X = 3.0
+      CALL CLAMP(X)
+      PRINT *, X
+      X = -3.0
+      CALL CLAMP(X)
+      PRINT *, X
+      X = 0.5
+      CALL CLAMP(X)
+      PRINT *, X
       CALL SUMPOS(S, N)
       PRINT *, S, N
       DO 10 I = 1, 3
@@ -55,8 +66,8 @@ C     the GO TO the terminal CONTINUE past statements is IF ... THEN.
       RETURN
       END
 
-C     GO TO the statement after the loop is EXIT, of the inner loop for
-C     GO TO 70 and of the outer one, named, for GO TO 80.
+C     GO TO the statement after the loop is EXIT (GO TO 70, of the inner
+C     loop); GO TO 80, the block that ends the subroutine, gets a copy of it.
       SUBROUTINE SUMPOS(S, N)
       REAL S
       INTEGER N, I, J
@@ -131,6 +142,32 @@ C     statements after the inner loop: a named CYCLE.
          PRINT *, 'ROW', I, 'HAS NO NEGATIVE'
    20 CONTINUE
       END
+C     An exit block two GO TOs lead to: copied to both.
+      INTEGER FUNCTION CHECK(N, X)
+      INTEGER N
+      REAL X
+      IF (N .LT. 1) GO TO 90
+      IF (X .LT. 0.0) GO TO 90
+      CHECK = 0
+      RETURN
+C     Bad arguments.
+   90 CHECK = -1
+      RETURN
+      END
+
+C     A block the statement before falls into: copied, and kept.
+      SUBROUTINE CLAMP(X)
+      REAL X
+      IF (X .GT. 1.0) GO TO 15
+      IF (X .GE. 0.0) RETURN
+      X = 0.0
+   15 X = MIN(X, 1.0)
+      RETURN
+      END
+! EMIT-LACKS: go to 90
+! EMIT-LACKS: go to 15
+! EMIT-CONTAINS: if (n < 1) then
+! EMIT-CONTAINS: if (x > 1.0) then
 ! EMIT-CONTAINS: if (m(i, j) < 0) cycle loop20
 ! EMIT-CONTAINS: hyp = 0.0
 ! EMIT-LACKS: go to 50
@@ -138,11 +175,11 @@ C     statements after the inner loop: a named CYCLE.
 ! EMIT-CONTAINS: !     Dividing by zero.
 ! EMIT-CONTAINS: if (mod(k, 2) /= 0) then
 ! EMIT-CONTAINS: if (a(i, j) < 0.0) exit
-! EMIT-CONTAINS: loop70: do j = 1, 3
-! EMIT-CONTAINS: if (n >= 8) exit loop70
+! EMIT-CONTAINS: if (n >= 8) then
 ! EMIT-CONTAINS: go to 100
 ! EMIT-LACKS: go to 20
 ! EMIT-LACKS: go to 30
 ! EMIT-LACKS: go to 50
 ! EMIT-LACKS: go to 40
 ! EMIT-LACKS: go to 70
+! EMIT-LACKS: go to 80

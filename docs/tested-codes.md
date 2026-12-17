@@ -364,11 +364,13 @@ The Fortran backend translates the whole library at once, all 1062
 procedures in under a minute (it took 15 to 20 minutes until 2026-12-17):
 1009 procedures translated and the 53 with COMMON copied as written.
 gfortran compiles the result, and the 16 driver programs linked with it
-print exactly what they print with the original (179 checks). 2368 GO TOs
-remain in the translated procedures (3180 before blocks reached by one GO TO were moved
-there, GO TOs leaving DO loops became CYCLE and EXIT, and GO TOs where
-control goes next anyway were left out, on 2026-12-17); most of those
-left go to a label several GO TOs share.
+print exactly what they print with the original (179 checks). 1832 GO TOs
+remain in the translated procedures (3180 before, on 2026-12-17, blocks
+reached by one GO TO were moved there, small blocks ending with RETURN or
+STOP copied to each GO TO reaching them, GO TOs leaving DO loops made
+CYCLE and EXIT, and GO TOs where control goes next anyway left out); most
+of those left jump forward past statements to a label several GO TOs
+share.
 
 Its size (1062 procedures, 106,000 lines) showed costs that grew with the
 square of a program's size, fixed on 2026-12-17: looking a name up scanned

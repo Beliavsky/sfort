@@ -519,6 +519,7 @@ def main():
         print("{} passed, {} failed ({} program tests with the {} backend{})".format(
             n - len(failures), len(failures), n, args.backend,
             ", {} skipped".format(len(skipped)) if skipped else ""))
+        print_times(start, args.jobs)
         sys.exit(1 if failures else 0)
     kinds = {"programs": program_test, "errors": error_test, "repl": repl_test, "multi": multi_test}
     with tempfile.TemporaryDirectory() as workdir:
@@ -559,6 +560,12 @@ def main():
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
         total - failed, failed, counts["programs"], counts["errors"], counts["repl"], counts["multi"],
         "" if args.k else ", the feature checklist and tools/stale_refs.py"))
+    print_times(start, args.jobs)
+    sys.exit(1 if failed else 0)
+
+
+def print_times(start, jobs):
+    """The line saying when the run started and ended, and how long it took."""
     end = time.time()
     elapsed = end - start
     t0, t1 = time.localtime(start), time.localtime(end)
@@ -568,8 +575,7 @@ def main():
                                     time.strftime("%H:%M:%S", t1))
     else:
         when = "{} to {}".format(time.strftime("%Y-%m-%d %H:%M:%S", t0), time.strftime("%Y-%m-%d %H:%M:%S", t1))
-    print("Ran {}; elapsed time {} ({:.1f} s); {} at once".format(when, elapsed_text(elapsed), elapsed, args.jobs))
-    sys.exit(1 if failed else 0)
+    print("Ran {}; elapsed time {} ({:.1f} s); {} at once".format(when, elapsed_text(elapsed), elapsed, jobs))
 
 
 if __name__ == "__main__":

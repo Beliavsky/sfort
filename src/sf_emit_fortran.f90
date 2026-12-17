@@ -146,6 +146,9 @@ module sf_emit_fortran
     !> (cmt_done).
     integer, allocatable :: mv_lo(:), mv_hi(:), mv_stack(:), mv_saved(:)
     logical, allocatable :: mv_entered(:), cmt_done(:)
+    !> Statements copy_tails wrote at several GO TOs (shared), and those
+    !> written once already (copy_written), whose comments are not written again.
+    logical, allocatable :: shared(:), copy_written(:)
     integer :: nmv = 0, nmv_stack = 0
     logical, allocatable :: pruned(:)
     type(str_t), allocatable :: pruned_names(:)
@@ -242,6 +245,7 @@ contains
         end do
         call find_used_labels()
         call move_blocks()
+        call copy_tails()
         if (.not. keep_goto) call loop_jumps()
         do i = 1, nenum
             call put_blank()
@@ -1907,43 +1911,6 @@ contains
             mv_entered(nmv) = .false.
         end do
     contains
-        !> The statements of node n: list, their up and pos.
-        subroutine set_kid_list(n, list)
-            integer, value :: n
-            integer, intent(in) :: list(:)
-            integer :: k
-            nodes(n)%kids = list
-            nodes(n)%nk = size(list)
-            do k = 1, size(list)
-                up(list(k)) = n
-                pos(list(k)) = k
-            end do
-        end subroutine set_kid_list
-
-        !> Whether statements from to to of p may define the variable of a
-        !> DO construct around list n, which they must not inside it.
-        logical function defines_do_variable(n, p, from, to) result(yes)
-            integer, value :: n, p, from, to
-            integer :: d, k
-            character(:), allocatable :: v
-            yes = .false.
-            d = n
-            do while (d > 0 .and. d <= size(up))
-                if (nodes(d)%kind == N_DO .and. nodes(d)%a > 0) then
-                    if (allocated(nodes(nodes(d)%a)%name)) then
-                        v = nodes(nodes(d)%a)%name
-                        do k = from, to
-                            if (stmt_defines(kid(p, k), v)) then
-                                yes = .true.
-                                return
-                            end if
-                        end do
-                    end if
-                end if
-                d = up(d)
-            end do
-        end function defines_do_variable
-
         !> Whether statement st may be moved into a construct: an
         !> executable statement.
         logical function movable(st)
@@ -1958,6 +1925,213 @@ contains
             end select
         end function movable
     end subroutine move_blocks
+
+    !> Small blocks that end the flow of control written at each GO TO that
+    !> leads to them (not with --keep-goto): a labelled statement and at
+    !> most two more, simple ones (assignments, CALL, WRITE, CONTINUE), up
+    !> to a RETURN or STOP or the end of a subprogram (a RETURN then added),
+    !> when every reference to its label is such a GO TO (see goto_site),
+    !> none in a DO loop whose variable it may define. The block is left out
+    !> of its place unless the statement before it falls into it. The same
+    !> statements are in each list (shared), written each time.
+    subroutine copy_tails()
+        integer :: x, l, p, j, u, i, e, m, st, g, cnt, nlive, prev_line, ret, k
+        integer, allocatable :: blk(:), sites(:), rest(:)
+        logical :: ok, fallen
+        if (allocated(shared)) deallocate (shared, copy_written)
+        allocate (shared(size(nodes)), copy_written(size(nodes)))
+        shared = .false.
+        copy_written = .false.
+        if (keep_goto) return
+        do x = fresh_start, size(up)
+            if (up(x) <= 0) cycle
+            l = nodes(x)%label
+            if (l <= 0 .or. l > size(first_ref)) cycle
+            if (shared(x)) cycle
+            p = up(x)
+            j = pos(x)
+            if (j < 1 .or. j > nkids(p)) cycle
+            if (kid(p, j) /= x) cycle
+            u = unit_of(p)
+            ! The block.
+            e = 0
+            ret = 0
+            cnt = 0
+            ok = .true.
+            do m = j, nkids(p)
+                st = kid(p, m)
+                cnt = cnt + 1
+                if (cnt > 3 .or. .not. simple(st)) then
+                    ok = .false.
+                    exit
+                end if
+                if (m > j .and. label_live(nodes(st)%label, u)) then
+                    ok = .false.
+                    exit
+                end if
+                if (transfers(st)) then
+                    e = m
+                    exit
+                end if
+            end do
+            if (e == 0) then
+                if (.not. ok .or. nodes(p)%kind /= N_FUNCTION .or. cnt > 2) cycle
+                e = nkids(p)
+                ret = -1
+            end if
+            ! The GO TOs: every reference.
+            nlive = 0
+            sites = [integer ::]
+            i = first_ref(l)
+            do while (i > 0)
+                if (.not. ref_done(i) .and. (ref_unit(i) == u .or. ref_unit(i) == 0)) then
+                    nlive = nlive + 1
+                    g = ref_node(i)
+                    if (goto_site(g, l)) then
+                        if (.not. defines_do_variable(up(g), p, j, e)) sites = [sites, g]
+                    end if
+                end if
+                i = next_ref(i)
+            end do
+            if (size(sites) == 0 .or. size(sites) /= nlive) cycle
+            fallen = j == 1
+            if (.not. fallen) fallen = .not. transfers(kid(p, j - 1))
+            prev_line = nodes(x)%line - 1
+            if (j > 1) prev_line = nodes(kid(p, j - 1))%line
+            blk = [(kid(p, m), m = j, e)]
+            if (ret /= 0) then
+                ret = new_node(N_RETURN, nodes(kid(p, e))%line, nodes(kid(p, e))%col)
+                ! (Not where the tables of nodes are too small for it.)
+                if (ret > size(up)) cycle
+                nodes(ret)%name = ''
+                blk = [blk, ret]
+            end if
+            if (.not. fallen) then
+                rest = [(kid(p, m), m = 1, j - 1), (kid(p, m), m = e + 1, nkids(p))]
+                call set_kid_list(p, rest)
+            end if
+            do k = 1, size(sites)
+                call put_at_goto(sites(k), blk)
+            end do
+            shared(blk) = .true.
+            call add_move_range(prev_line, nodes(x)%line, nodes(blk(size(blk)))%line)
+        end do
+    contains
+        !> Whether statement st may be in a copied block.
+        logical function simple(st)
+            integer, value :: st
+            simple = .false.
+            if (nodes(st)%branches /= 0 .or. hoisted(st)) return
+            select case (nodes(st)%kind)
+            case (N_ASSIGN, N_CALL_STMT, N_PRINT, N_CONTINUE, N_RETURN)
+                simple = .true.
+            case (N_STOP)
+                simple = transfers(st)
+            end select
+        end function simple
+    end subroutine copy_tails
+
+    !> Whether node g is GO TO l where a block can be written in its place:
+    !> the statement of a logical IF (made an IF construct of the block),
+    !> or a statement of a list that nothing branches to.
+    logical function goto_site(g, l) result(ok)
+        integer, value :: g, l
+        integer :: q, s
+        ok = .false.
+        if (g <= 0 .or. g > size(up)) return
+        if (goto_label(g) /= l) return
+        q = up(g)
+        if (q <= 0) return
+        if (pos(g) < 1 .or. pos(g) > nkids(q)) return
+        if (kid(q, pos(g)) /= g) return
+        s = up(q)
+        if (nodes(q)%kind == N_ARM .and. s > 0) then
+            if (nodes(s)%kind == N_IF .and. nodes(s)%ival == 1) then
+                ok = nkids(q) == 1 .and. .not. hoisted(s)
+                return
+            end if
+        end if
+        ok = .not. label_live(nodes(g)%label, unit_of(q)) .and. .not. hoisted(g)
+    end function goto_site
+
+    !> Statements blk written in place of GO TO g (a goto_site): IF (c) GO
+    !> TO l made an IF construct of them, a GO TO replaced by them.
+    subroutine put_at_goto(g, blk)
+        integer, value :: g
+        integer, intent(in) :: blk(:)
+        integer :: q, s, iq, m
+        integer, allocatable :: rest(:)
+        q = up(g)
+        s = up(q)
+        if (nodes(q)%kind == N_ARM .and. nodes(s)%kind == N_IF .and. nodes(s)%ival == 1) then
+            nodes(s)%ival = 0
+            if (.not. allocated(nodes(s)%name)) nodes(s)%name = ''
+            call set_kid_list(q, blk)
+        else
+            iq = pos(g)
+            rest = [(kid(q, m), m = 1, iq - 1), blk, (kid(q, m), m = iq + 1, nkids(q))]
+            call set_kid_list(q, rest)
+        end if
+        call replace_refs(g, GOTO_MOVED)
+        up(g) = 0
+    end subroutine put_at_goto
+
+    !> The source lines of a block written elsewhere (mv_lo, mv_hi): after
+    !> line prev_line (past blocks moved from between) up to hi; first, the
+    !> line of its first statement.
+    subroutine add_move_range(prev_line, first, hi)
+        integer, value :: prev_line, first, hi
+        integer :: m
+        if (nmv == size(mv_lo)) then
+            mv_lo = [mv_lo, mv_lo]
+            mv_hi = [mv_hi, mv_hi]
+            mv_entered = [mv_entered, mv_entered]
+        end if
+        nmv = nmv + 1
+        do m = 1, nmv - 1
+            if (mv_hi(m) > prev_line .and. mv_hi(m) < first) prev_line = mv_hi(m)
+        end do
+        mv_lo(nmv) = prev_line + 1
+        mv_hi(nmv) = hi
+        mv_entered(nmv) = .false.
+    end subroutine add_move_range
+
+    !> The statements of node n: list, their up and pos.
+    subroutine set_kid_list(n, list)
+        integer, value :: n
+        integer, intent(in) :: list(:)
+        integer :: k
+        nodes(n)%kids = list
+        nodes(n)%nk = size(list)
+        do k = 1, size(list)
+            up(list(k)) = n
+            pos(list(k)) = k
+        end do
+    end subroutine set_kid_list
+
+    !> Whether statements from to to of p may define the variable of a
+    !> DO construct around list n, which they must not inside it.
+    logical function defines_do_variable(n, p, from, to) result(yes)
+        integer, value :: n, p, from, to
+        integer :: d, k
+        character(:), allocatable :: v
+        yes = .false.
+        d = n
+        do while (d > 0 .and. d <= size(up))
+            if (nodes(d)%kind == N_DO .and. nodes(d)%a > 0) then
+                if (allocated(nodes(nodes(d)%a)%name)) then
+                    v = nodes(nodes(d)%a)%name
+                    do k = from, to
+                        if (stmt_defines(kid(p, k), v)) then
+                            yes = .true.
+                            return
+                        end if
+                    end do
+                end if
+            end if
+            d = up(d)
+        end do
+    end function defines_do_variable
 
     !> GO TOs leaving a DO construct written as CYCLE and EXIT: GO TO its
     !> terminal CONTINUE (DO 10 ... 10 CONTINUE), the next iteration, as
@@ -2596,6 +2770,16 @@ contains
         if (nodes(st)%line <= 0) then
             call emit_stmt_text(st)
             return
+        end if
+        if (st <= size(shared)) then
+            if (shared(st)) then
+                ! (Its comments with the first copy only.)
+                if (copy_written(st)) then
+                    call emit_stmt_text(st)
+                    return
+                end if
+                copy_written(st) = .true.
+            end if
         end if
         call comments_before(nodes(st)%line)
         at = len(out)
