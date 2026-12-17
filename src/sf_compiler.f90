@@ -601,6 +601,12 @@ module sf_compiler
     end type construct_t
 
     type(sym_t), allocatable :: syms(:)
+    !> The index of syms by scope and name (see find_symbol): a hash table of
+    !> chains of entries, each the number of a symbol. An entry whose symbol
+    !> has since been renamed is skipped; symbols nsym_indexed+1..nsyms are
+    !> not indexed yet.
+    integer, allocatable :: sym_head(:), sym_ent(:), sym_next(:)
+    integer :: nsym_ent = 0, nsym_indexed = 0
     integer :: nsyms = 0
 
     !> Instances of parameterized derived types made so far: the TYPE
@@ -817,6 +823,20 @@ module sf_compiler
     end type seqblk_t
     integer :: nseqblk = 0
     type(seqblk_t), allocatable :: seqblks(:)
+
+    !> The nodes a walk of the syntax tree has seen (walk_begin, walk_seen,
+    !> walk_end): one set of marks per walk in progress, as walks nest
+    !> (changes_dummy follows calls into other procedures), each cleared at
+    !> its end through the list of what it marked, so that a walk costs what
+    !> it visits, not the size of the whole tree.
+    type :: walk_marks_t
+        logical, allocatable :: m(:)
+        integer, allocatable :: set(:)
+        integer :: nset = 0
+    end type walk_marks_t
+    type(walk_marks_t), allocatable :: walks(:)
+    !> The walks in progress.
+    integer :: nwalks = 0
     !> Pointers initialized with a target (p => t, F2008): their entity
     !> nodes and scopes. Those of modules are associated at the start of the
     !> main program; the others at the end of their unit's specification part
@@ -1477,6 +1497,16 @@ module sf_compiler
             integer, value :: ty
             type(val_t) :: r
         end function convert
+
+        module integer function find_symbol(sc, name, first) result(id)
+            integer, value :: sc
+            character(*), intent(in) :: name
+            logical, intent(in) :: first
+        end function find_symbol
+
+        module subroutine index_symbol(id)
+            integer, value :: id
+        end subroutine index_symbol
 
         module integer function lookup(name) result(id)
             character(*), intent(in) :: name
@@ -3067,6 +3097,17 @@ module sf_compiler
 
         module subroutine module_ptr_inits()
         end subroutine module_ptr_inits
+
+        module integer function walk_begin() result(k)
+        end function walk_begin
+
+        module logical function walk_seen(k, n) result(yes)
+            integer, value :: k, n
+        end function walk_seen
+
+        module subroutine walk_end(k)
+            integer, value :: k
+        end subroutine walk_end
 
         module subroutine find_sequenced_commons(root)
             integer, value :: root

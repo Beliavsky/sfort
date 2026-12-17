@@ -356,14 +356,23 @@ also found by `gfortran -fcheck=all`. With nswc.f then fixed (HFTI's
 element past the end of its array, DCFACT's aliasing, BLKTR1's scalar for
 array dummies; see [code-bugs.md](code-bugs.md)), sfort compiles all 1062
 procedures, and the 16 driver programs give gfortran's output. So does
-`sfort nswc.f xnswc.f`, the whole library and driver as one program, though
-it takes 8 minutes (gfortran builds it in 30 seconds).
+`sfort nswc.f xnswc.f`, the whole library and driver as one program, in 30
+seconds (gfortran builds it in 30 seconds; sfort took 8 minutes until
+2026-12-17, see below).
 
-The Fortran backend translates the whole library at once (the 1052
-procedures sfort compiled before nswc.f was fixed, in about 20 minutes): 999 procedures translated, 50 with COMMON
-copied as written, and 3 with dummy subroutines without EXTERNAL copied (the
-backend translates those since). gfortran compiles the result, and the 16 driver programs
-linked with it print exactly what they print with the original (179 checks).
+The Fortran backend translates the whole library at once, all 1062
+procedures in under a minute (it took 15 to 20 minutes until 2026-12-17):
+1009 procedures translated and the 53 with COMMON copied as written.
+gfortran compiles the result, and the 16 driver programs linked with it
+print exactly what they print with the original (179 checks).
+
+Its size (1062 procedures, 106,000 lines) showed costs that grew with the
+square of a program's size, fixed on 2026-12-17: looking a name up scanned
+every symbol of the program (in the compiler and in the backend's typing),
+each constant in a declaration ran the VM, which sets up storage for the
+whole program compiled so far, walks of one procedure's statements cleared
+marks for every node of the program, and the backend appended each line to
+the text written so far.
 
 Testing it found, fixed on 2026-12-16:
 

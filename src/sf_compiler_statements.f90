@@ -1415,6 +1415,26 @@ contains
         if (is_logical(ty) .neqv. is_logical(v%ty)) &
             call error_at(n, 'cannot initialize '//type_name(ty)//' "'//name//'" with a '//type_name(v%ty)//' value')
         v = convert(v, ty)
+        if (prog%nc == saved) then
+            ! (A literal or named constant, which needs no code: its value
+            ! is its slot's initial value, which is what running would give.
+            ! Running costs as much as the program compiled so far.)
+            select case (bank_of(ty))
+            case (BANK_INT)
+                slot = new_slot(BANK_INT, name, .true., ival=prog%iinit(v%slot))
+            case (BANK_REAL)
+                slot = new_slot(BANK_REAL, name, .true., rval=prog%rinit(v%slot))
+            case (BANK_COMPLEX)
+                slot = new_slot(BANK_COMPLEX, name, .true., zval=prog%zinit(v%slot))
+            case (BANK_CHAR)
+                slot = new_slot(BANK_CHAR, name, .true., sval=prog%cinit(v%slot)%s)
+            case default
+                slot = new_slot(BANK_LOGICAL, name, .true., lval=prog%linit(v%slot))
+            end select
+            const_mode = saved_mode
+            cur_loop = saved_loop
+            return
+        end if
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
         call vm_run(saved + 1, .true.)
         select case (bank_of(ty))
@@ -1447,6 +1467,14 @@ contains
         call locate(n)
         v = gen_expr(canon_expr(n))
         if (.not. is_int(v%ty)) call error_at(n, 'a constant INTEGER expression is required here')
+        if (prog%nc == saved) then
+            ! (A literal or named constant: its slot's initial value, as in
+            ! const_value.)
+            value = prog%iinit(v%slot)
+            const_mode = saved_mode
+            cur_loop = saved_loop
+            return
+        end if
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
         call vm_run(saved + 1, .true.)
         value = ib(v%slot)

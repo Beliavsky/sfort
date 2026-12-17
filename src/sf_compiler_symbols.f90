@@ -279,20 +279,103 @@ contains
         integer :: sc
         sc = cur_scope
         do while (sc > 0)
-            do id = nsyms, 1, -1
-                if (syms(id)%scope == sc) then
-                    if (syms(id)%name == name) then
-                        if (.not. syms(id)%intrinsic_name) return
-                        sc = 0
-                        exit
-                    end if
-                end if
-            end do
-            if (sc == 0) exit
+            id = find_symbol(sc, name, .false.)
+            if (id > 0) then
+                if (syms(id)%intrinsic_name) exit
+                return
+            end if
             sc = scopes(sc)%parent
         end do
         id = 0
     end function lookup
+
+    !> The symbol of scope sc named name: the first declared if first, else
+    !> the last; 0 if there is none. (Through an index: programs of a
+    !> thousand procedures have hundreds of thousands of symbols.)
+    module integer function find_symbol(sc, name, first) result(id)
+        integer, value :: sc
+        character(*), intent(in) :: name
+        logical, intent(in) :: first
+        integer :: e, s
+        if (nsym_indexed > nsyms .or. .not. allocated(sym_head)) call rebuild_symbol_index()
+        do while (nsym_indexed < nsyms)
+            nsym_indexed = nsym_indexed + 1
+            call index_symbol(nsym_indexed)
+        end do
+        id = 0
+        e = sym_head(symbol_hash(sc, name, size(sym_head)))
+        do while (e > 0)
+            s = sym_ent(e)
+            if (syms(s)%scope == sc) then
+                if (syms(s)%name == name) then
+                    if (id == 0) then
+                        id = s
+                    else if (first .eqv. (s < id)) then
+                        id = s
+                    end if
+                end if
+            end if
+            e = sym_next(e)
+        end do
+    end function find_symbol
+
+    !> Symbol id into the index under its present scope and name: after
+    !> add_symbol (done by find_symbol), and after renaming a symbol.
+    module subroutine index_symbol(id)
+        integer, value :: id
+        integer :: h
+        integer, allocatable :: t(:)
+        if (.not. allocated(sym_head)) call rebuild_symbol_index()
+        if (id > nsym_indexed) return
+        if (2*nsym_ent > 3*size(sym_head)) then
+            call rebuild_symbol_index()
+            return
+        end if
+        if (nsym_ent == size(sym_ent)) then
+            allocate (t(2*size(sym_ent)))
+            t(1:nsym_ent) = sym_ent(1:nsym_ent)
+            call move_alloc(t, sym_ent)
+            allocate (t(2*size(sym_next)))
+            t(1:nsym_ent) = sym_next(1:nsym_ent)
+            call move_alloc(t, sym_next)
+        end if
+        nsym_ent = nsym_ent + 1
+        h = symbol_hash(syms(id)%scope, syms(id)%name, size(sym_head))
+        sym_ent(nsym_ent) = id
+        sym_next(nsym_ent) = sym_head(h)
+        sym_head(h) = nsym_ent
+    end subroutine index_symbol
+
+    !> The index of symbols made again, for symbols 1..nsyms, with room for
+    !> twice as many.
+    subroutine rebuild_symbol_index()
+        integer :: n, id
+        n = 1024
+        do while (n < 2*nsyms)
+            n = 2*n
+        end do
+        if (allocated(sym_head)) deallocate (sym_head, sym_ent, sym_next)
+        allocate (sym_head(n), sym_ent(n), sym_next(n))
+        sym_head = 0
+        nsym_ent = 0
+        nsym_indexed = nsyms
+        do id = 1, nsyms
+            call index_symbol(id)
+        end do
+    end subroutine rebuild_symbol_index
+
+    !> The bucket (1..n, n a power of 2) of scope sc and name s.
+    pure integer function symbol_hash(sc, s, n) result(h)
+        integer, intent(in) :: sc, n
+        character(*), intent(in) :: s
+        integer(i8) :: x
+        integer :: i
+        x = int(sc, i8)
+        do i = 1, len(s)
+            x = iand(x*31_i8 + ichar(s(i:i)), int(z'3FFFFFFF', i8))
+        end do
+        h = int(iand(x, int(n - 1, i8))) + 1
+    end function symbol_hash
 
     module integer function add_symbol(name, ty, slot, is_param) result(id)
         character(*), intent(in) :: name
@@ -1190,7 +1273,7 @@ contains
         integer, value :: s, e, ty
         integer :: id, pid, u
         character(:), allocatable :: name
-        logical, allocatable :: seen(:)
+        integer :: wk
         yes = .false.
         name = nodes(e)%name
         id = find_in_scope(ext_scope, name)
@@ -1211,12 +1294,10 @@ contains
                     u = main_node
                 end if
                 if (u > 0) then
-                    allocate (seen(size(nodes)))
-                    seen = .false.
-                    if (.not. refers(u)) then
-                        yes = .true.
-                        return
-                    end if
+                    wk = walk_begin()
+                    yes = .not. refers(u)
+                    call walk_end(wk)
+                    if (yes) return
                 end if
                 call error('"'//name//'" is declared EXTERNAL, but there is no such external function in this file')
             end if
@@ -1252,9 +1333,8 @@ contains
             integer, value :: n
             integer :: i
             found = .false.
-            if (n <= 0 .or. n > size(seen)) return
-            if (seen(n)) return
-            seen(n) = .true.
+            if (n <= 0 .or. n > size(nodes)) return
+            if (walk_seen(wk, n)) return
             if ((nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_NAME) .and. nodes(n)%name == name) then
                 found = .true.
                 return
@@ -1294,18 +1374,17 @@ contains
     !> before it take as theirs, nor one of a later standard than asked for.)
     module subroutine intrinsic_references(u)
         integer, value :: u
-        logical, allocatable :: seen(:)
+        integer :: wk
         if (u <= 0) return
-        allocate (seen(size(nodes)))
-        seen = .false.
+        wk = walk_begin()
         call walk(u)
+        call walk_end(wk)
     contains
         recursive subroutine walk(n)
             integer, value :: n
             integer :: i, id, y
-            if (n <= 0 .or. n > size(seen)) return
-            if (seen(n)) return
-            seen(n) = .true.
+            if (n <= 0 .or. n > size(nodes)) return
+            if (walk_seen(wk, n)) return
             if (nodes(n)%kind == N_DECL) return
             if (nodes(n)%kind == N_CALL .and. nkids(n) > 0) then
                 id = lookup(nodes(n)%name)

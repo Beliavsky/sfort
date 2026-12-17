@@ -35,6 +35,24 @@ Editing a submodule recompiles only that file (a few seconds) instead of the
 whole compiler and everything that uses it. Adding a procedure, or changing
 its arguments, means editing its interface in the parent too.
 
+Compiling must cost in proportion to the program, since whole libraries
+(NSWC's 1062 procedures, 106,000 lines) are given as one program. So:
+- Symbols (`syms`, and the backend's in `sf_typing`) are found through a
+  hash index by scope and name (`find_symbol`, `find_in`), not by scanning
+  the table, which holds every symbol of the program. Symbols are indexed
+  when first looked for after `add_symbol`; one renamed afterwards is
+  indexed again (`index_symbol`), and an entry under the old name is
+  skipped as its symbol's name no longer matches.
+- A walk of one procedure's statements marks the nodes it has seen in
+  reusable marks (`walk_begin`, `walk_seen`, `walk_end`), cleared through
+  the list of what it marked, rather than in an array the size of the
+  whole tree.
+- A constant that needs no code (a literal or named constant) is taken from
+  its slot's initial value (`const_int`, `const_value`); running the VM
+  sets up storage for the whole program compiled so far.
+- The backend keeps the text of finished units apart (`flush_out`), so
+  appending a line copies only the unit being written.
+
 A program may be given as several source files, in compilation order. The
 driver joins them into one text and records the line where each file
 starts. Compiling the joined text is the same as compiling the files in

@@ -1182,12 +1182,7 @@ contains
     module integer function find_in_scope(sc, name) result(id)
         integer, value :: sc
         character(*), intent(in) :: name
-        do id = 1, nsyms
-            if (syms(id)%scope == sc) then
-                if (syms(id)%name == name) return
-            end if
-        end do
-        id = 0
+        id = find_symbol(sc, name, .true.)
     end function find_in_scope
 
     !> `USE`: make the module's entities (or those listed in ONLY) visible in the
@@ -1786,24 +1781,23 @@ contains
         integer, value :: fn
         character(*), intent(in) :: dn
         logical, intent(in), optional :: direct
-        logical, allocatable :: seen(:)
+        integer :: wk
         logical :: own
         !> How many calls deep changes_dummy follows dummies.
         integer, save :: depth = 0
-        allocate (seen(size(nodes)))
-        seen = .false.
+        wk = walk_begin()
         own = .false.
         if (present(direct)) own = direct
         yes = walk(fn)
+        call walk_end(wk)
     contains
         !> For changes_dummy: whether the statements under n may change the dummy.
         recursive logical function walk(n) result(found)
             integer, value :: n
             integer :: q
             found = .false.
-            if (n <= 0 .or. n > size(seen)) return
-            if (seen(n)) return
-            seen(n) = .true.
+            if (n <= 0 .or. n > size(nodes)) return
+            if (walk_seen(wk, n)) return
             select case (nodes(n)%kind)
             case (N_ASSIGN, N_PTR_ASSIGN)
                 found = base_is(nodes(n)%a)
@@ -2041,6 +2035,7 @@ contains
             if (syms(id)%proc > 0) then
                 if (procs(syms(id)%proc)%fwd_iface) then
                     syms(id)%name = '$fwd$'//fname
+                    call index_symbol(id)
                     id = 0
                 end if
             end if
@@ -3016,6 +3011,57 @@ contains
         pid = implicit_pid
     end function implicit_proc
 
+    !> A new walk of the syntax tree, with no node seen yet: its number, for
+    !> walk_seen and walk_end.
+    module integer function walk_begin() result(k)
+        type(walk_marks_t), allocatable :: t(:)
+        if (.not. allocated(walks)) allocate (walks(8))
+        if (nwalks == size(walks)) then
+            allocate (t(2*size(walks)))
+            t(1:nwalks) = walks(1:nwalks)
+            call move_alloc(t, walks)
+        end if
+        nwalks = nwalks + 1
+        k = nwalks
+        if (.not. allocated(walks(k)%m)) then
+            allocate (walks(k)%m(size(nodes)), walks(k)%set(256))
+            walks(k)%m = .false.
+        else if (size(walks(k)%m) < size(nodes)) then
+            ! (All clear, from the walk that used it last.)
+            deallocate (walks(k)%m)
+            allocate (walks(k)%m(size(nodes)))
+            walks(k)%m = .false.
+        end if
+        walks(k)%nset = 0
+    end function walk_begin
+
+    !> Whether walk k has seen node n already; if not, n is seen from now.
+    !> (A node added since the walk began counts as seen.)
+    module logical function walk_seen(k, n) result(yes)
+        integer, value :: k, n
+        integer, allocatable :: t(:)
+        yes = .true.
+        if (n > size(walks(k)%m)) return
+        yes = walks(k)%m(n)
+        if (yes) return
+        walks(k)%m(n) = .true.
+        if (walks(k)%nset == size(walks(k)%set)) then
+            allocate (t(2*size(walks(k)%set)))
+            t(1:walks(k)%nset) = walks(k)%set(1:walks(k)%nset)
+            call move_alloc(t, walks(k)%set)
+        end if
+        walks(k)%nset = walks(k)%nset + 1
+        walks(k)%set(walks(k)%nset) = n
+    end function walk_seen
+
+    !> The end of walk k, the last begun: its marks cleared.
+    module subroutine walk_end(k)
+        integer, value :: k
+        walks(k)%m(walks(k)%set(1:walks(k)%nset)) = .false.
+        walks(k)%nset = 0
+        nwalks = k - 1
+    end subroutine walk_end
+
     !> Whether name is called in the statements of procedure f: with CALL
     !> (calls), or as a function (otherwise; with arguments, or also without
     !> them, name(), if no_args).
@@ -3024,24 +3070,22 @@ contains
         character(*), intent(in) :: name
         logical, intent(in) :: calls
         logical, intent(in), optional :: no_args
-        logical, allocatable :: seen(:)
-        integer :: least
+        integer :: least, wk
         least = 1
         if (present(no_args)) then
             if (no_args) least = 0
         end if
-        allocate (seen(size(nodes)))
-        seen = .false.
+        wk = walk_begin()
         yes = walk(f)
+        call walk_end(wk)
     contains
         recursive logical function walk(n) result(found)
             integer, value :: n
             integer :: i
             found = .false.
             ! (Some fields hold numbers, not nodes; each node is seen once.)
-            if (n <= 0 .or. n > size(seen)) return
-            if (seen(n)) return
-            seen(n) = .true.
+            if (n <= 0 .or. n > size(nodes)) return
+            if (walk_seen(wk, n)) return
             if (calls) then
                 if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0 .and. nodes(n)%name == name) found = .true.
             else

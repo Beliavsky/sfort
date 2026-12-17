@@ -143,6 +143,12 @@ module sf_typing
 
     type(tsym_t), allocatable :: syms(:)
     integer :: nsym = 0
+    !> The index of syms by scope and name (see find_in): a hash table of
+    !> chains of entries, each the number of a symbol. An entry whose symbol
+    !> has since been renamed is skipped; symbols nsym_indexed+1..nsym are
+    !> not indexed yet.
+    integer, allocatable :: sym_head(:), sym_ent(:), sym_next(:)
+    integer :: nsym_ent = 0, nsym_indexed = 0
     integer, allocatable :: parent_of(:)
     integer :: nscope = 0
 
@@ -210,6 +216,9 @@ contains
         if (allocated(syms)) deallocate (syms)
         allocate (syms(256))
         nsym = 0
+        if (allocated(sym_head)) deallocate (sym_head, sym_ent, sym_next)
+        nsym_ent = 0
+        nsym_indexed = 0
         if (allocated(parent_of)) deallocate (parent_of)
         allocate (parent_of(64))
         nscope = 0
@@ -700,17 +709,88 @@ contains
         syms(id)%tpscope = 0
     end function add_sym
 
-    !> Name in scope s only.
+    !> Name in scope s only: the symbol declared last. (Through an index:
+    !> programs of a thousand procedures have hundreds of thousands of
+    !> symbols.)
     integer function find_in(name, s) result(id)
         character(*), intent(in) :: name
         integer, value :: s
-        do id = nsym, 1, -1
-            if (syms(id)%scope == s) then
-                if (syms(id)%name == name) return
-            end if
+        integer :: e, k
+        if (nsym_indexed > nsym .or. .not. allocated(sym_head)) call rebuild_sym_index()
+        do while (nsym_indexed < nsym)
+            nsym_indexed = nsym_indexed + 1
+            call index_sym(nsym_indexed)
         end do
         id = 0
+        e = sym_head(sym_hash(s, name, size(sym_head)))
+        do while (e > 0)
+            k = sym_ent(e)
+            if (k > id) then
+                if (syms(k)%scope == s) then
+                    if (syms(k)%name == name) id = k
+                end if
+            end if
+            e = sym_next(e)
+        end do
     end function find_in
+
+    !> Symbol id into the index under its present scope and name: after
+    !> add_sym (done by find_in), and after renaming a symbol.
+    subroutine index_sym(id)
+        integer, value :: id
+        integer :: h
+        integer, allocatable :: t(:)
+        if (.not. allocated(sym_head)) call rebuild_sym_index()
+        if (id > nsym_indexed) return
+        if (2*nsym_ent > 3*size(sym_head)) then
+            call rebuild_sym_index()
+            return
+        end if
+        if (nsym_ent == size(sym_ent)) then
+            allocate (t(2*size(sym_ent)))
+            t(1:nsym_ent) = sym_ent(1:nsym_ent)
+            call move_alloc(t, sym_ent)
+            allocate (t(2*size(sym_next)))
+            t(1:nsym_ent) = sym_next(1:nsym_ent)
+            call move_alloc(t, sym_next)
+        end if
+        nsym_ent = nsym_ent + 1
+        h = sym_hash(syms(id)%scope, syms(id)%name, size(sym_head))
+        sym_ent(nsym_ent) = id
+        sym_next(nsym_ent) = sym_head(h)
+        sym_head(h) = nsym_ent
+    end subroutine index_sym
+
+    !> The index of symbols made again, for symbols 1..nsym, with room for
+    !> twice as many.
+    subroutine rebuild_sym_index()
+        integer :: n, id
+        n = 1024
+        do while (n < 2*nsym)
+            n = 2*n
+        end do
+        if (allocated(sym_head)) deallocate (sym_head, sym_ent, sym_next)
+        allocate (sym_head(n), sym_ent(n), sym_next(n))
+        sym_head = 0
+        nsym_ent = 0
+        nsym_indexed = nsym
+        do id = 1, nsym
+            call index_sym(id)
+        end do
+    end subroutine rebuild_sym_index
+
+    !> The bucket (1..n, n a power of 2) of scope sc and name s.
+    pure integer function sym_hash(sc, s, n) result(h)
+        integer, intent(in) :: sc, n
+        character(*), intent(in) :: s
+        integer(i8) :: x
+        integer :: i
+        x = int(sc, i8)
+        do i = 1, len(s)
+            x = iand(x*31_i8 + ichar(s(i:i)), int(z'3FFFFFFF', i8))
+        end do
+        h = int(iand(x, int(n - 1, i8))) + 1
+    end function sym_hash
 
     !> Name in scope s or its hosts.
     integer function lookup(name, s) result(id)
@@ -997,7 +1077,10 @@ contains
             syms(id)%scope = s
             ! A rename: the local name for the module's.
             do k = 1, nkids(st)
-                if (module_name_of(kid(st, k)) == syms(i)%name) syms(id)%name = nodes(kid(st, k))%name
+                if (module_name_of(kid(st, k)) == syms(i)%name) then
+                    syms(id)%name = nodes(kid(st, k))%name
+                    call index_sym(id)
+                end if
             end do
         end do
     contains
