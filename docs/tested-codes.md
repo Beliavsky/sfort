@@ -276,6 +276,66 @@ passed on to ones without INTENT(IN), unallocated actual arguments of
 OPTIONAL dummies (absent), procedure pointer components of dummies and of
 array elements passed as procedures; all added on 2026-12-13.
 
+## MATH77
+
+[MATH77](https://netlib.org/math/), Caltech/JPL's FORTRAN 77 library (512
+routines in fixed form, and 248 demonstration drivers in `demo/`), from the
+copy in `public_domain/github/math77`. Each driver was a manifest of the
+library routines gfortran links into it (from a link map) and the driver.
+Of the 248 (2026-12-16; one timed out in gfortran), 172 give gfortran's
+output, 60 are rejected and 15 stop with a run-time error:
+
+- 37 stop at `character*(*) A, B*n` (DMATP, DPRPL, DPLOT): CHARACTER
+  entities of different lengths in one declaration with `*`, not
+  supported yet.
+- 14 stop at a bug in DERF and SERF, which pass one variable for two
+  dummies that are both assigned (see [code-bugs.md](code-bugs.md)).
+- 6 stop at DATA for an object of a COMMON block that EQUIVALENCE lays an
+  array over (the drivers of DIVA), 2 at EQUIVALENCE of arrays with each
+  other (the driver of DILUPM), 1 at EQUIVALENCE of COMPLEX with REAL (the
+  driver of CWOFZ): not supported yet.
+- 13 stop at a call through a dummy procedure in DDASLX and SDASLX ("the
+  procedure passed as DDASF does not match the arguments of this call"),
+  not yet studied; 2 (DRDDASL7, DRSDASL7) at `RWORK(1)`, read before
+  anything defines it, which looks like a bug in those drivers.
+
+Supporting EQUIVALENCE with objects of COMMON blocks (MESS, DMESS and SMESS
+lay an array over the scalars of `/CMESSI/` and index it; DINTM lays one
+over `/DINTC/`), of CHARACTER variables, and CHARACTER objects in COMMON
+took the passes from 144 to 172, with these, found on the way:
+
+- a COMMON block named in several COMMON statements of a unit restarted
+  its positions at each;
+- a constant CHARACTER length of an array in a procedure was computed at
+  run time;
+- a DO variable that EQUIVALENCE shares storage with, a READ into a
+  substring (`READ (SUNIT) BUF(5:LBUF)`), a CHARACTER scalar for an
+  assumed-length CHARACTER array dummy (`CALL DMESS(MACT, 'T = $F$E',
+  ...)` with `TEXT(*)*(*)`), and blanks inside an edit descriptor of a
+  run-time format (`E13. 7E2`) were rejected; a statement function's
+  argument with a subscript that EQUIVALENCE shares storage with was
+  rejected.
+
+Testing it found nine bugs in sfort, fixed on 2026-12-16:
+
+- blanks between the digits of a number in fixed form (`.70710 67811
+  86547 D0`), and before its exponent (`... 007 D+2`);
+- a quote in column 72 continued by a quote, a doubled quote (also `'it'&`
+  `&'s'` in free form);
+- a whole array and an element of it as arguments of one call (`CALL
+  DHTGEN(..., A(I,1), ..., A, ...)`) rejected as aliasing;
+- a dummy passed on to a subroutine or function that only reads it counted
+  as changed, so `CALL IERM1('DFMIN', MODE, ..., MODE, ...)` and `CALL
+  DG7LIT(..., P, P, ...)` were rejected as aliasing;
+- an array element passed through a dummy procedure with an implicit
+  interface to an array dummy (`CALL DCALCR(N, P, X, NF, V(R1))`) was a
+  run-time error;
+- an arithmetic IF as the statement of a logical IF (`IF (K .EQ. 0) IF
+  (E) 10, 20, 30`) and an array named END (`END(1) = BINIT`) were
+  rejected;
+- the Fortran backend dropped the blank at the end of a piece of a long
+  CHARACTER literal it split across lines.
+
 ## minpack
 
 [minpack](https://github.com/fortran-lang/minpack) (commit `c0b5aea`), the
@@ -306,8 +366,9 @@ Fortran_competitive_library (fypp templates), fortran-list, array_range
 and fstack (modules without a main program) have no program to run.
 
 Of 391 programs in the other 63 projects, gfortran 17 builds and runs 105
-the same way each time, and 48 of those pass with sfort: rearrayfx (1 of
-1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
+the same way each time, and 72 of those pass with sfort: M_anything (24 of
+26, all but the two `fid` programs, since REAL kind 16 on 2026-12-16),
+rearrayfx (1 of 1), fortran_hash_table (2 of 3) and fortran-elements' `test_dict` (since
 2026-12-13), multidim_loop_iterator (3 of 3), FMacro (1 of 1), fortran_vector of
 Euler-37 (1 of 1; its `check`, which prints timings, takes minutes for its
 quadratic `x=[x,i]` loop), fortranDF (2 of 2; `main` crashed sfort, a freed
@@ -334,14 +395,13 @@ two programs each of Fortran-Linked-List, list, collections and
 ClassicalDataStructuresF95 (the last two and fortranDF's `main` since
 fixes of 2026-12-12).
 
-The other 57, by cause (the number of programs, and examples):
+The other 33, by cause (the number of programs, and examples):
 
 - Not supported yet:
-  - REAL kind 16 (25: every M_anything program, through its module,
-    which uses it unless built by flang or NVIDIA's compiler; it stopped
-    at `CHARACTER_STORAGE_SIZE` of ISO_FORTRAN_ENV until 2026-12-13; and
-    PolyCon's `container_test`, COMPLEX of kind 16, which stopped at
-    gfortran's BACKTRACE extension until 2026-12-14).
+  - COMPLEX kind 16 (1: PolyCon's `container_test`, which stopped at
+    gfortran's BACKTRACE extension until 2026-12-14). (The 24 M_anything
+    programs, whose module uses REAL kind 16 unless built by flang or
+    NVIDIA's compiler, pass since 2026-12-16.)
   - C_LOC of a CLASS object (fortran-elements' `test_testobj`, which
     prints addresses). (M_flatten's 6, whose `flatten` returns a pointer
     to its argument that callers change it through, pass since
@@ -418,8 +478,9 @@ above). One manifest per main program (examples, tests and apps), from
 M_strings needs `include/define_compiler.inc` beside its source.
 
 Of 347 programs, gfortran 17 builds and runs 296 the same way each time
-(most of the others are tests that need M_framework), and 214 pass:
-M_CLI2 26 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
+(most of the others are tests that need M_framework), and 224 pass:
+M_overload 10 of 11 (since REAL kind 16, 2026-12-16; its `fid` prints the
+compiler's version), M_CLI2 26 of 32, M_factor 5 of 5, M_io 24 of 31, M_match 4 of 4, M_list 8
 of 9, M_orderpack 24 of 26, M_random 14 of 15, M_sort 7 of 8, M_strings 99
 of 113 (since C pointers, 2026-12-13; 2 programs were not run), M_fixedform
 2 of 4, and one of M_ucs4. Eight M_strings programs stop at sfort's
@@ -445,7 +506,8 @@ its programs, one problem in it stops them all:
   - CHARACTER kind 4, ISO 10646 (14 of M_ucs4).
   - Calls of C functions through BIND(C) interfaces (M_io's `getchar` and
     `putchar`: 3 of M_io).
-  - REAL kind 16 (13: M_overload, M_LA).
+  - EQUIVALENCE of REAL(8) with LOGICAL (M_LA's 3, which stopped at REAL
+    kind 16 until 2026-12-16, as M_overload's did).
   - EQUIVALENCE of CHARACTER variables (1 of M_strings).
   - M_ucs4: 12 programs stop at "unexpected text at end of statement,
     found a character literal" (not yet looked into).

@@ -578,12 +578,16 @@ contains
     !> test; EXIT and CYCLE jump to the end and the increment.
     module recursive subroutine gen_do(s)
         integer, value :: s
-        integer :: id, k, pc, test, body, next, var
-        type(val_t) :: start, finish, step, trips
+        integer :: id, k, pc, test, body, next, var, slot
+        type(val_t) :: start, finish, step, trips, zero
+        logical :: held
         var = nodes(s)%a
         call locate(var)
         id = variable(nodes(var)%name)
-        if (syms(id)%rank > 0) call error('the DO variable must be a scalar, not the array "'//syms(id)%name//'"')
+        ! (A scalar held as a pointer to an element, made by EQUIVALENCE or a
+        ! sequenced COMMON block: counted in a temporary, stored into it.)
+        held = syms(id)%ptr_scalar .and. (syms(id)%in_equiv .or. syms(id)%seq_blk > 0)
+        if (syms(id)%rank > 0 .and. .not. held) call error('the DO variable must be a scalar, not the array "'//syms(id)%name//'"')
         if (.not. is_int(syms(id)%ty)) call error('the DO variable must be INTEGER, not '//type_name(syms(id)%ty))
         if (syms(id)%is_param) call error('PARAMETER "'//syms(id)%name//'" cannot be a DO variable')
         if (syms(id)%intent_in) call error('INTENT(IN) argument "'//syms(id)%name//'" cannot be a DO variable')
@@ -603,16 +607,25 @@ contains
         call locate(s)
         trips = temp(TY_I8)
         pc = emit(OP_DO_TRIP, trips%slot, start%slot, finish%slot, step%slot, k, at_line, at_col)
-        pc = emit(OP_MOVI, syms(id)%slot, start%slot, 0, 0, 0, at_line, at_col)
+        if (held) then
+            slot = new_slot(BANK_INT, '', .false.)
+            zero = constant_int(0_i8, TY_I8)
+        else
+            slot = syms(id)%slot
+        end if
+        pc = emit(OP_MOVI, slot, start%slot, 0, 0, 0, at_line, at_col)
         test = emit(OP_DO_TEST, 0, trips%slot, 0, 0, 0, at_line, at_col)
         body = prog%nc + 1
+        if (held) pc = emit(OP_ASTOREX, 0, syms(id)%arr, zero%slot, slot, 0, at_line, at_col)
         call push_construct(nodes(s)%name)
         syms(id)%active_do = .true.
         call gen_block(s)
         syms(id)%active_do = .false.
         call locate(s)
-        next = emit(OP_DO_NEXT, body, trips%slot, syms(id)%slot, step%slot, k, at_line, at_col)
+        next = emit(OP_DO_NEXT, body, trips%slot, slot, step%slot, k, at_line, at_col)
         call patch_target(test, prog%nc + 1)
+        ! (Its value after the loop.)
+        if (held) pc = emit(OP_ASTOREX, 0, syms(id)%arr, zero%slot, slot, 0, at_line, at_col)
         call pop_construct(next, prog%nc + 1)
     end subroutine gen_do
 
@@ -1674,10 +1687,11 @@ contains
         type(val_t) :: v
         type(subs_t) :: ss
         call locate(n)
-        if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) then
-            if (nodes(n)%kind == N_SUBSTR) call error('reading into a substring is not supported yet')
-            call error('a READ item must be a variable')
+        if (nodes(n)%kind == N_SUBSTR) then
+            call read_substring(n, nodes(n)%a, nodes(n)%b)
+            return
         end if
+        if (nodes(n)%kind /= N_NAME .and. nodes(n)%kind /= N_CALL) call error('a READ item must be a variable')
         if (nodes(n)%kind == N_NAME) then
             id = variable(nodes(n)%name)
         else
@@ -1698,9 +1712,17 @@ contains
             end if
             return
         end if
-        if (syms(id)%rank == 0) then
-            if (syms(id)%ty == TY_STR) call error('reading into a substring is not supported yet')
-            call error('"'//syms(id)%name//'" is not an array')
+        if (syms(id)%rank == 0 .or. (syms(id)%ptr_scalar .and. nodes(n)%ival /= -1)) then
+            if (syms(id)%ty == TY_STR .and. nkids(n) == 1) then
+                if (nodes(kid(n, 1))%kind == N_RANGE) then
+                    ! S(I:J) of a CHARACTER scalar.
+                    t = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+                    nodes(t)%name = nodes(n)%name
+                    call read_substring(n, t, kid(n, 1))
+                    return
+                end if
+            end if
+            if (syms(id)%rank == 0) call error('"'//syms(id)%name//'" is not an array')
         end if
         if (rank_of(n) == 0) then
             ! An element: read into a copy (which keeps its value for a null
@@ -1722,6 +1744,66 @@ contains
         end if
     end subroutine read_target
 
+    !> Read one item into substring n (of designator base, range r): into a
+    !> hidden CHARACTER variable of the substring's length (blanks, as the
+    !> substring's value may be undefined), then assigned to the substring.
+    module recursive subroutine read_substring(n, base, r)
+        integer, value :: n, base, r
+        integer :: lo, hi, ln, rep, blank, h, a, id
+        integer, save :: count = 0
+        character(:), allocatable :: hname
+        count = count + 1
+        hname = '$read'//int_str(int(count, i8))
+        ! Its length: hi - lo + 1, hi the base's length when absent.
+        if (nodes(r)%a /= 0) then
+            lo = nodes(r)%a
+        else
+            lo = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+            nodes(lo)%name = '1'
+            nodes(lo)%ival = 1
+        end if
+        if (nodes(r)%b /= 0) then
+            hi = nodes(r)%b
+        else
+            hi = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            nodes(hi)%name = 'len'
+            call add_kid(hi, base)
+        end if
+        ln = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+        nodes(ln)%op = OP_SUB
+        nodes(ln)%a = hi
+        nodes(ln)%b = lo
+        blank = new_node(N_INT, nodes(n)%line, nodes(n)%col)
+        nodes(blank)%name = '1'
+        nodes(blank)%ival = 1
+        a = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+        nodes(a)%op = OP_ADD
+        nodes(a)%a = ln
+        nodes(a)%b = blank
+        blank = new_node(N_STR, nodes(n)%line, nodes(n)%col)
+        nodes(blank)%name = ' '
+        rep = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(rep)%name = 'repeat'
+        call add_kid(rep, blank)
+        call add_kid(rep, a)
+        id = add_symbol(hname, TY_STR, new_slot(BANK_CHAR, hname, .false., sval=''), .false.)
+        syms(id)%cdeferred = .true.
+        h = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+        nodes(h)%name = hname
+        a = new_node(N_ASSIGN, nodes(n)%line, nodes(n)%col)
+        nodes(a)%a = h
+        nodes(a)%b = rep
+        call gen_assign(a)
+        call locate(n)
+        call emit_read(syms(id)%slot, TY_STR, .false.)
+        h = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
+        nodes(h)%name = hname
+        a = new_node(N_ASSIGN, nodes(n)%line, nodes(n)%col)
+        nodes(a)%a = n
+        nodes(a)%b = h
+        call gen_assign(a)
+    end subroutine read_substring
+
     module subroutine emit_read(slot, ty, deferred)
         integer, value :: slot, ty
         logical, intent(in) :: deferred
@@ -1737,7 +1819,7 @@ contains
         end if
         select case (ty)
         case (TY_I4, TY_I8, TY_I1, TY_I2); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
-        case (TY_R4, TY_R8); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_R4, TY_R8, TY_R16); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_L, TY_L1, TY_L2, TY_L8); pc = emit(OP_READ_LOG, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_C4, TY_C8); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case default; pc = emit(OP_READ_CHAR, slot, 0, merge(0, 1, deferred), 0, 0, at_line, at_col)
@@ -1795,7 +1877,7 @@ contains
                 select case (v%ty)
                 case (TY_I4, TY_I8, TY_I1, TY_I2)
                     pc = emit(OP_PRINT_INT, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
-                case (TY_R4, TY_R8)
+                case (TY_R4, TY_R8, TY_R16)
                     pc = emit(OP_PRINT_REAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_C4, TY_C8)
                     pc = emit(OP_PRINT_COMPLEX, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
@@ -2106,6 +2188,7 @@ contains
         integer :: u, k, i, ios
         real(sp) :: x4
         real(dp) :: x8
+        real(qp) :: x16
         text = nodes(n)%name
         k = 4
         u = index(text, '_')
@@ -2127,6 +2210,10 @@ contains
             read (text, *, iostat=ios) x8
             if (ios /= 0) call error('invalid REAL literal')
             v = constant_real(x8, TY_R8)
+        else if (k == 16) then
+            read (text, *, iostat=ios) x16
+            if (ios /= 0) call error('invalid REAL literal')
+            v = constant_quad(x16)
         else
             call error(kind_message('REAL', k))
         end if
@@ -2158,6 +2245,19 @@ contains
             v = x
         case default
             if (.not. is_numeric(x%ty)) call error('the operand of unary - must be numeric, not '//type_name(x%ty))
+            ! (Of a constant, a constant, as -149 in 2.0**(-149), which
+            ! gen_power folds; not the most negative INTEGER, which overflows.)
+            if (is_int(x%ty) .and. const_slot(BANK_INT, x%slot)) then
+                if (prog%iinit(x%slot) > -huge(1_i8)) then
+                    if (kind_of(x%ty) == 8 .or. prog%iinit(x%slot) > -2_i8**(8*kind_of(x%ty) - 1)) then
+                        v = constant_int(-prog%iinit(x%slot), x%ty)
+                        return
+                    end if
+                end if
+            else if ((x%ty == TY_R4 .or. x%ty == TY_R8) .and. const_slot(BANK_REAL, x%slot)) then
+                v = constant_real(-prog%rinit(x%slot), x%ty)
+                return
+            end if
             v = temp(x%ty)
             if (is_int(x%ty)) then
                 pc = emit(OP_INEG, v%slot, x%slot, 0, 0, kind_of(x%ty), at_line, at_col)
@@ -2279,7 +2379,7 @@ contains
                 pc = emit(merge(OP_ZEQ, OP_ZNE, op == OP_EQ), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
                 return
             end if
-            pc = emit(compare_op(op, is_int(t)), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            pc = emit(compare_op(op, is_int(t)), v%slot, x%slot, y%slot, 0, merge(16, 0, t == TY_R16), at_line, at_col)
         case (OP_POW)
             v = gen_power(x, y)
         case default
@@ -2384,6 +2484,7 @@ contains
         type(val_t), intent(in) :: x0, y0
         type(val_t) :: v, x, y
         integer :: pc, t
+        real(qp) :: q
         x = x0
         y = y0
         if (.not. is_numeric(x%ty) .or. .not. is_numeric(y%ty)) &
@@ -2394,6 +2495,26 @@ contains
             v = temp(t)
             pc = emit(OP_IPOW, v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
         else if (is_real(x%ty) .and. is_int(y%ty)) then
+            if (x%ty /= TY_R16) then
+                ! Of constants, folded as gfortran folds it: correctly rounded
+                ! (the power in REAL(16), rounded), where at run time
+                ! gfortran multiplies (and so does sfort).
+                if (const_slot(BANK_REAL, x%slot) .and. const_slot(BANK_INT, y%slot)) then
+                    q = real(prog%rinit(x%slot), qp)**prog%iinit(y%slot)
+                    ! (Not an overflow, left to the run time.)
+                    if (abs(q) <= huge(1.0_dp)) then
+                        if (x%ty == TY_R4) then
+                            if (abs(q) <= huge(1.0_sp)) then
+                                v = constant_real(real(real(q, sp), dp), TY_R4)
+                                return
+                            end if
+                        else
+                            v = constant_real(real(q, dp), TY_R8)
+                            return
+                        end if
+                    end if
+                end if
+            end if
             v = temp(x%ty)
             pc = emit(OP_RPOWI, v%slot, x%slot, y%slot, kind_of(y%ty), kind_of(x%ty), at_line, at_col)
         else if (is_complex(x%ty) .and. is_int(y%ty)) then

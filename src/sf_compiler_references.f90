@@ -3668,7 +3668,7 @@ contains
     !> temporary and back.
     module recursive subroutine gen_sub_call(s, pid)
         integer, value :: s, pid
-        integer :: nd, i, j, k, id, pc, t, mark, jg, jp, jq, src
+        integer :: nd, i, j, k, id, pc, t, mark, jg, jp, jq, src, cons
         integer, allocatable :: actual(:), how(:), target(:), idx(:), cond(:), sublo(:), subhi(:)
         type(val_t), allocatable :: vals(:)
         type(val_t) :: zero, tv, sv
@@ -3893,7 +3893,13 @@ contains
                         vals(i) = gen_expr(k)
                     end if
                 else if (procs(pid)%dshape(i) /= 0) then
-                    if (rank_of(k) == 0) then
+                    if (rank_of(k) == 0 .and. procs(pid)%dty(i) == TY_STR .and. .not. element_actual(k)) then
+                        ! A CHARACTER scalar for a CHARACTER array (sequence
+                        ! association, F2003 12.4.1.5): an array of one element.
+                        cons = new_node(N_ARRAY_CONS, nodes(k)%line, nodes(k)%col)
+                        call add_kid(cons, k)
+                        vals(i) = gen_array(cons, TY_NONE)
+                    else if (rank_of(k) == 0) then
                         how(i) = 6
                         target(i) = element_start(k, idx(i))
                         vals(i) = val_t(target(i), syms(lookup(nodes(k)%name))%ty)
@@ -3930,7 +3936,17 @@ contains
             else
                 ! A variable that the subroutine defines.
                 id = defined_variable(k)
-                if (procs(pid)%dshape(i) /= 0 .and. rank_of(k) == 0 .and. nodes(k)%kind == N_CALL) then
+                if (procs(pid)%dshape(i) /= 0 .and. nodes(k)%kind == N_NAME .and. syms(id)%rank == 0 .and. &
+                    syms(id)%ty == TY_STR .and. procs(pid)%dty(i) == TY_STR) then
+                    ! A CHARACTER scalar for a CHARACTER array (sequence
+                    ! association): an array of one element, copied back.
+                    cons = new_node(N_ARRAY_CONS, nodes(k)%line, nodes(k)%col)
+                    call add_kid(cons, k)
+                    vals(i) = gen_array(cons, TY_NONE)
+                    how(i) = 7
+                    target(i) = syms(id)%slot
+                    goto_check = .true.
+                else if (procs(pid)%dshape(i) /= 0 .and. rank_of(k) == 0 .and. nodes(k)%kind == N_CALL) then
                     ! An array element: the dummy array starts there.
                     how(i) = 6
                     target(i) = element_start(k, idx(i))
@@ -4107,6 +4123,18 @@ contains
         call finish_copies(mark)
     contains
 
+        !> Whether actual k is an element of an array, which an array dummy
+        !> takes as the start of its storage.
+        logical function element_actual(k) result(yes)
+            integer, value :: k
+            integer :: eid
+            yes = .false.
+            if (nodes(k)%kind /= N_CALL) return
+            eid = lookup(nodes(k)%name)
+            if (eid == 0) return
+            yes = syms(eid)%rank > 0 .and. syms(eid)%proc <= 0 .and. nodes(k)%ival /= -1
+        end function element_actual
+
         !> Whether actual j, naming the variable that actual i (which may
         !> change it) names, is harmless, for dummies without INTENT, as in
         !> FORTRAN 77 (with INTENT, the aliasing the standard forbids is an
@@ -4126,6 +4154,13 @@ contains
             if (ok) return
             ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
                  nodes(actual(j))%kind == N_NAME .and. procs(pid)%drank(j) > 0
+            if (ok) return
+            ! A whole array to an array dummy and an element or section of it
+            ! (as in LINPACK, CALL S(A, A(1,J))): the parts each defines and
+            ! references may be apart, as the standard requires of them; the
+            ! array dummy shares the actual's storage.
+            ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
+                 nodes(actual(j))%kind == N_CALL
         end function harmless_alias
 
         !> Whether dummy j is the handle of a CLASS(t) dummy (not

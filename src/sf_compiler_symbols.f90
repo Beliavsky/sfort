@@ -33,6 +33,7 @@ contains
         case (TY_I2); s = 'INTEGER(2)'
         case (TY_R4); s = 'REAL(4)'
         case (TY_R8); s = 'REAL(8)'
+        case (TY_R16); s = 'REAL(16)'
         case (TY_C4); s = 'COMPLEX(4)'
         case (TY_C8); s = 'COMPLEX(8)'
         case (TY_L); s = 'LOGICAL(4)'
@@ -97,7 +98,7 @@ contains
 
     module logical function is_real(ty)
         integer, value :: ty
-        is_real = ty == TY_R4 .or. ty == TY_R8
+        is_real = ty == TY_R4 .or. ty == TY_R8 .or. ty == TY_R16
     end function is_real
 
     module logical function is_complex(ty)
@@ -113,12 +114,15 @@ contains
     module integer function complex_type(k)
         integer, value :: k
         complex_type = merge(TY_C8, TY_C4, k == 8)
+        if (k == 16) call error('COMPLEX kind 16 (quadruple precision) is not supported yet; sfort has COMPLEX '// &
+                                'kinds 4 and 8')
     end function complex_type
 
     module integer function kind_of(ty)
         integer, value :: ty
         select case (ty)
         case (TY_I8, TY_R8, TY_C8, TY_L8); kind_of = 8
+        case (TY_R16); kind_of = 16
         case (TY_STR, TY_L1, TY_I1); kind_of = 1
         case (TY_L2, TY_I2); kind_of = 2
         case default; kind_of = 4
@@ -129,6 +133,8 @@ contains
         integer, value :: ty
         if (is_int(ty) .or. ty > TY_ENUM0) then
             bank_of = BANK_INT
+        else if (ty == TY_R16) then
+            bank_of = BANK_COMPLEX
         else if (is_real(ty)) then
             bank_of = BANK_REAL
         else if (is_complex(ty)) then
@@ -153,6 +159,7 @@ contains
     module integer function real_type(k)
         integer, value :: k
         real_type = merge(TY_R8, TY_R4, k == 8)
+        if (k == 16) real_type = TY_R16
     end function real_type
 
     !> Fortran's result type for mixed numeric operands: the "higher" of the two
@@ -216,6 +223,26 @@ contains
             end if
             return
         end if
+        if (v%ty == TY_R16 .and. .not. is_real(ty)) then
+            ! (Of a REAL(16) value: an INTEGER directly; a COMPLEX through
+            ! REAL(8), sfort's largest COMPLEX kind.)
+            if (is_int(ty)) then
+                r = temp(ty)
+                pc = emit(OP_QUAD, r%slot, v%slot, 0, kind_of(ty), OP_CVT_R_I, at_line, at_col)
+            else
+                r = convert(convert(v, TY_R8), ty)
+            end if
+            return
+        end if
+        if (v%ty == TY_R16) then
+            r = temp(ty)
+            pc = emit(OP_QUAD, r%slot, v%slot, 0, kind_of(ty), OP_CVT_R_R, at_line, at_col)
+            return
+        end if
+        if (ty == TY_R16 .and. is_complex(v%ty)) then
+            r = convert(convert(v, TY_R8), ty)
+            return
+        end if
         if (is_complex(v%ty)) then
             ! The real part, then as for a REAL value.
             r = temp(real_type(kind_of(v%ty)))
@@ -239,7 +266,7 @@ contains
                 return
             end if
             r = temp(ty)
-            pc = emit(OP_CVT_R_R, r%slot, v%slot, 0, 0, 4, at_line, at_col)
+            pc = emit(OP_CVT_R_R, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
         else
             r = temp(ty)
             pc = emit(OP_CVT_R_I, r%slot, v%slot, 0, 0, kind_of(ty), at_line, at_col)
@@ -1034,6 +1061,8 @@ contains
             if (syms(id)%proc > 0 .or. syms(id)%is_type) call error('"'//syms(id)%name//'" is not a variable')
             if (syms(id)%ty == TY_DT) call error('DATA for variables of derived type is not supported yet')
             if (syms(id)%is_alloc) call error('an ALLOCATABLE array cannot be given values with DATA')
+            if (syms(id)%seq_blk > 0) call error('DATA for "'//syms(id)%name//'", in a COMMON block that '// &
+                                                 'EQUIVALENCE lays an array over, is not supported yet')
             if (syms(id)%rank == 0) then
                 if (nodes(o)%kind == N_CALL) call error('substrings in DATA are not supported yet')
                 sl = next_value(syms(id)%ty, syms(id)%name, o)

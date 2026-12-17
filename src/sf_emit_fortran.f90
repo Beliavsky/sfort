@@ -80,6 +80,15 @@ module sf_emit_fortran
     end type dinit_t
     type(dinit_t), allocatable :: dinits(:)
     integer, allocatable :: dsets(:)
+    !> - A scalar that EQUIVALENCE makes a second name of another variable
+    !>   or array element of the same type, EQUIVALENCE (KEXIT, IOP17), is
+    !>   written as an associate name, ASSOCIATE (kexit => iop17), around
+    !>   the unit's executable part, without its declaration or the group:
+    !>   the unit's aliases (alias_name, the anchor's text, the group), and
+    !>   whether the ASSOCIATE is open.
+    type(str_t), allocatable :: alias_name(:), alias_text(:)
+    integer, allocatable :: alias_group(:)
+    logical :: aliases_open = .false.
     integer, allocatable :: enum_node(:), enum_host(:)
     type(str_t), allocatable :: enum_mod(:)
     !> (copy_unit: the lines of TYPEOF and CLASSOF declarations, rewritten.)
@@ -381,10 +390,17 @@ contains
                     q = s(j:j)
                 end if
             end do
-            if (i == 1) then
+            ! (Not trimmed inside a literal, whose blanks are its own.)
+            if (i == 1 .and. inside_at_b) then
+                out = out//ind//s(i:b)
+            else if (i == 1) then
                 out = out//ind//trim(s(i:b))
+            else if (inside .and. inside_at_b) then
+                out = out//ind//'    &'//s(i:b)
             else if (inside) then
                 out = out//ind//'    &'//trim(s(i:b))
+            else if (inside_at_b) then
+                out = out//ind//'    '//s(i:b)
             else
                 out = out//ind//'    '//trim(s(i:b))
             end if
@@ -778,6 +794,7 @@ contains
         if (allocated(dinits)) call move_alloc(dinits, host_dinits)
         if (allocated(dsets)) call move_alloc(dsets, host_dsets)
         call find_data_inits(u, .true.)
+        call find_aliases(u)
         call emit_uses(u, use_at)
         started = .false.
         last = nkids(u)
@@ -794,6 +811,10 @@ contains
                 call start_execution()
                 started = .true.
             end if
+            ! (After the statement functions, which belong to the
+            ! specification part.)
+            if (started .and. .not. aliases_open .and. size(alias_name) > 0 .and. .not. stmt_fn_def(c) .and. &
+                nodes(c)%kind /= N_CONTAINS) call open_aliases()
             if (started .and. j <= last .and. .not. keep_goto) then
                 ! (GO TOs restructured: e, the last statement written.)
                 e = try_goto_patterns(u, j, last)
@@ -803,6 +824,7 @@ contains
                 end if
             end if
             if (nodes(c)%kind == N_CONTAINS) then
+                call close_aliases()
                 depth = depth - 1
                 call put('contains')
                 depth = depth + 1
@@ -819,6 +841,7 @@ contains
             call declare_hoists(u)
             call start_execution()
         end if
+        call close_aliases()
         call add_uses(use_at)
         cur_u = host_u
         use_need = host_need
@@ -946,7 +969,7 @@ contains
         character(:), allocatable :: spec, rest, nm, kept
         integer :: p, c, q
         p = index(line, ' :: ')
-        if (p == 0 .or. .not. allocated(dinits)) then
+        if (p == 0) then
             call put(line)
             return
         end if
@@ -961,7 +984,9 @@ contains
                 nm = rest(1:c - 1)
             end if
             q = dinit_of(0, nm)
-            if (q > 0) then
+            if (is_alias(nm)) then
+                continue
+            else if (q > 0) then
                 call put(initialized(spec//' :: '//nm, q))
             else
                 if (len(kept) > 0) kept = kept//', '
@@ -2320,7 +2345,14 @@ contains
             end if
             call put(lb//s)
         case (N_DECL)
-            if (has_value_array(st)) then
+            if (any([(is_alias(nodes(kid(st, j))%name), j=1, nkids(st))])) then
+                ! (Aliases written as associate names are not declared.)
+                block
+                    logical :: omit(nkids(st))
+                    omit = [(is_alias(nodes(kid(st, j))%name), j=1, nkids(st))]
+                    if (.not. all(omit)) call put(lb//decl_text(st, omit=omit))
+                end block
+            else if (has_value_array(st)) then
                 do j = 1, nkids(st)
                     call put(lb//decl_text(st, j))
                 end do
@@ -2577,12 +2609,15 @@ contains
             end do
             call put(lb//s)
         case (N_EQUIV)
-            s = 'equivalence '
+            s = ''
             do j = 1, nkids(st)
-                if (j > 1) s = s//', '
+                if (allocated(alias_group)) then
+                    if (any(alias_group == kid(st, j))) cycle
+                end if
+                if (len(s) > 0) s = s//', '
                 s = s//'('//list_text(kid(st, j))//')'
             end do
-            call put(lb//s)
+            if (len(s) > 0) call put(lb//'equivalence '//s)
         case (N_DATA)
             ! (Not the sets whose variables have their values as initializers.)
             s = ''
@@ -4767,6 +4802,184 @@ contains
             val_active(i) = .true.
         end do
     end subroutine start_execution
+
+    !> The scalars of unit u that EQUIVALENCE makes second names of another
+    !> variable or array element (constant subscripts) of the same type and
+    !> length, which are written as associate names instead (alias_name):
+    !> groups of two, the alias a variable of the unit that is not a dummy,
+    !> in COMMON, a NAMELIST or DATA, nor named in the specification part
+    !> (a statement function, a bound) or another EQUIVALENCE group.
+    subroutine find_aliases(u)
+        integer, value :: u
+        integer :: q, g, grp, w
+        type(str_t) :: tx
+        aliases_open = .false.
+        allocate (alias_name(0), alias_text(0), alias_group(0))
+        do q = 1, nkids(u)
+            if (nodes(kid(u, q))%kind /= N_EQUIV) cycle
+            do g = 1, nkids(kid(u, q))
+                grp = kid(kid(u, q), g)
+                if (nkids(grp) /= 2) cycle
+                do w = 1, 2
+                    if (candidate(kid(grp, w), kid(grp, 3 - w), grp)) then
+                        alias_name = [alias_name, str_t(nodes(kid(grp, w))%name)]
+                        ! (Through a variable: gfortran 17 fails on the call
+                        ! in the constructor.)
+                        tx%s = expr_text(kid(grp, 3 - w))
+                        alias_text = [alias_text, tx]
+                        alias_group = [alias_group, grp]
+                        exit
+                    end if
+                end do
+            end do
+        end do
+    contains
+        logical function candidate(x, a, grp) result(ok)
+            integer, value :: x, a, grp
+            integer :: q, k, dx, da
+            ok = .false.
+            if (nodes(x)%kind /= N_NAME) return
+            if (nodes(a)%kind /= N_NAME .and. nodes(a)%kind /= N_CALL) return
+            if (ann(x)%rank /= 0 .or. ann(a)%rank /= 0) return
+            if (ann(x)%ty /= ann(a)%ty .or. ann(x)%kind /= ann(a)%kind) return
+            if (ann(x)%ty == TT_NONE .or. ann(x)%ty == TT_DERIVED .or. ann(x)%ty == TT_PROC) return
+            if (nodes(a)%kind == N_CALL) then
+                if (ann(a)%callee /= CALLEE_NONE) return
+                do k = 1, nkids(a)
+                    if (nodes(kid(a, k))%kind /= N_INT) return
+                end do
+            end if
+            if (nodes(x)%name == nodes(u)%name .or. nodes(x)%name == nodes(a)%name) return
+            if (is_alias(nodes(a)%name) .or. is_alias(nodes(x)%name)) return
+            if (any([(alias_text(k)%s == nodes(x)%name, k=1, size(alias_text))])) return
+            ! (Its declaration and the anchor's: the same type and length.)
+            dx = decl_of(nodes(x)%name)
+            da = decl_of(nodes(a)%name)
+            if (ann(x)%ty == TT_CHAR) then
+                if (dx == 0 .or. da == 0) return
+                if (type_spec(nodes(dx)%op, nodes(dx)%a, nodes(dx)%c, 0, nodes(dx)%name) /= &
+                    type_spec(nodes(da)%op, nodes(da)%a, nodes(da)%c, 0, nodes(da)%name)) return
+            end if
+            if (dx /= 0) then
+                ! (SAVE: so must the anchor's storage be.)
+                if (iand(nodes(dx)%ival, int(DECL_SAVE, i8)) /= 0 .and. .not. in_common(nodes(a)%name)) then
+                    if (da == 0) return
+                    if (iand(nodes(da)%ival, int(DECL_SAVE, i8)) == 0) return
+                end if
+            end if
+            if (nodes(u)%a /= 0) then
+                do k = 1, nkids(nodes(u)%a)
+                    if (nodes(kid(nodes(u)%a, k))%name == nodes(x)%name) return
+                end do
+            end if
+            if (in_common(nodes(x)%name)) return
+            do q = 1, nkids(u)
+                select case (nodes(kid(u, q))%kind)
+                case (N_DATA, N_NAMELIST, N_ATTR)
+                    if (named(kid(u, q), nodes(x)%name)) return
+                case (N_EQUIV)
+                    do k = 1, nkids(kid(u, q))
+                        if (kid(kid(u, q), k) == grp) cycle
+                        if (named(kid(kid(u, q), k), nodes(x)%name)) return
+                    end do
+                case (N_DECL)
+                    if (kid(u, q) == dx) cycle
+                    if (named(kid(u, q), nodes(x)%name)) return
+                case default
+                    if (stmt_fn_def(kid(u, q))) then
+                        if (named(kid(u, q), nodes(x)%name)) return
+                    end if
+                end select
+            end do
+            ok = .true.
+        end function candidate
+
+        !> The declaration of name in u (0: none).
+        integer function decl_of(name) result(d)
+            character(*), intent(in) :: name
+            integer :: q, k
+            do q = 1, nkids(u)
+                d = kid(u, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do k = 1, nkids(d)
+                    if (nodes(kid(d, k))%name == name) return
+                end do
+            end do
+            d = 0
+        end function decl_of
+
+        logical function in_common(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q
+            yes = .false.
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind == N_COMMON) then
+                    if (named(kid(u, q), name)) yes = .true.
+                end if
+            end do
+        end function in_common
+
+        !> Whether name is that of node t or of a node under it.
+        recursive logical function named(t, name) result(yes)
+            integer, value :: t
+            character(*), intent(in) :: name
+            integer :: k
+            yes = .false.
+            if (t <= 0) return
+            if (allocated(nodes(t)%name)) yes = nodes(t)%name == name
+            if (.not. yes) yes = named(nodes(t)%a, name) .or. named(nodes(t)%b, name) .or. named(nodes(t)%c, name)
+            do k = 1, nkids(t)
+                if (yes) return
+                yes = named(kid(t, k), name)
+            end do
+        end function named
+    end subroutine find_aliases
+
+    !> Whether name is an alias written as an associate name (find_aliases).
+    logical function is_alias(name) result(yes)
+        character(*), intent(in) :: name
+        integer :: k
+        yes = .false.
+        if (.not. allocated(alias_name)) return
+        do k = 1, size(alias_name)
+            if (alias_name(k)%s == name) yes = .true.
+        end do
+    end function is_alias
+
+    !> The unit's aliases as associate names, around its executable part.
+    subroutine open_aliases()
+        character(:), allocatable :: s
+        integer :: k
+        s = ''
+        do k = 1, size(alias_name)
+            if (k > 1) s = s//', '
+            s = s//alias_name(k)%s//' => '//alias_text(k)%s
+        end do
+        call put('associate ('//s//')')
+        depth = depth + 1
+        aliases_open = .true.
+    end subroutine open_aliases
+
+    subroutine close_aliases()
+        if (.not. aliases_open) then
+            if (allocated(alias_name)) deallocate (alias_name, alias_text, alias_group)
+            return
+        end if
+        depth = depth - 1
+        call put('end associate')
+        aliases_open = .false.
+        deallocate (alias_name, alias_text, alias_group)
+    end subroutine close_aliases
+
+    !> Whether statement st defines a statement function, F(X) = ...
+    logical function stmt_fn_def(st) result(yes)
+        integer, value :: st
+        yes = .false.
+        if (nodes(st)%kind /= N_ASSIGN) return
+        if (nodes(st)%a <= 0) return
+        if (nodes(nodes(st)%a)%kind /= N_CALL) return
+        yes = ann(nodes(st)%a)%callee == CALLEE_STMT_FN
+    end function stmt_fn_def
 
     !> A name in the executable part: a VALUE array's copy for the dummy.
     function renamed(nm) result(s)

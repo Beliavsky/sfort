@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: MIT
 !> Kinds, diagnostics and process exit shared by every sfort component.
 module sf_base
-    use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64, output_unit, error_unit
+    use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64, real128, output_unit, error_unit
     use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
@@ -9,11 +9,14 @@ module sf_base
 
     !> sfort's version (--version, and COMPILER_VERSION of ISO_FORTRAN_ENV).
     character(*), parameter :: SFORT_VERSION = '0.1.0'
-    public :: i4, i8, sp, dp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
+    public :: i4, i8, sp, dp, qp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place
     public :: real_kind_for, int_kind_for, logical_kind_for
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
+    !> REAL(16), quadruple precision: the host compiler's, so its arithmetic,
+    !> library and formatting are gfortran's.
+    integer, parameter :: qp = real128
     integer, parameter :: EXIT_SOURCE_ERROR = 1, EXIT_RUNTIME_ERROR = 2
 
     character(:), allocatable :: source_name
@@ -119,12 +122,13 @@ contains
         end do
     end function lower
 
-    !> SELECTED_REAL_KIND(P, R, RADIX) for sfort's REAL kinds, 4 and 8 (the
-    !> standard requires only two, default REAL and double precision): the
-    !> smaller kind with precision p and range r, else -1 if no kind has
-    !> the precision, -2 if none has the range, -3 if neither, -5 if the
-    !> radix is not 2. (-4, each but not both, cannot happen: kind 8 has
-    !> more of both than kind 4.)
+    !> SELECTED_REAL_KIND(P, R, RADIX) for sfort's REAL kinds 4, 8 and 16
+    !> (gfortran's on x86-64, but for its kind 10, which sfort lacks: there
+    !> 16): the smallest kind with
+    !> precision p and range r, else -1 if no kind has the precision, -2 if
+    !> none has the range, -3 if neither, -5 if the radix is not 2. (-4,
+    !> each but not both, cannot happen: each kind has more of both than the
+    !> one before.)
     pure integer function real_kind_for(p, r, radix) result(k)
         integer(i8), intent(in) :: p, r, radix
         if (radix /= 2) then
@@ -133,9 +137,11 @@ contains
             k = 4
         else if (p <= 15 .and. r <= 307) then
             k = 8
-        else if (p > 15 .and. r > 307) then
+        else if (p <= 33 .and. r <= 4931) then
+            k = 16
+        else if (p > 33 .and. r > 4931) then
             k = -3
-        else if (p > 15) then
+        else if (p > 33) then
             k = -1
         else
             k = -2

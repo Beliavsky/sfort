@@ -557,7 +557,8 @@ Limits:
   length is ignored. Program units in fixed-form files have implicit typing
   by default, as old code needs (IMPLICIT NONE still applies). Blanks are
   significant, as in free form, so code written `DO10I=1,N` or with blanks
-  inside names is not supported. `--dep` finds the modules of fixed-form
+  inside names is not supported; blanks between the digits of a number
+  (`.70710 67811 86547 D0`) are ignored. `--dep` finds the modules of fixed-form
   files, not yet their external procedures.
 - From FORTRAN 77 and old code: IMPLICIT statements, such as
   `implicit double precision (a-h, o-z)`, which give implicit typing to

@@ -496,10 +496,12 @@ contains
             call locate(s)
             z = convert(constant_int(0_i8, TY_I4), v%ty)
             c = temp(TY_L)
-            pc = emit(compare_op(OP_LT, is_int(v%ty)), c%slot, v%slot, z%slot, 0, 0, at_line, at_col)
+            pc = emit(compare_op(OP_LT, is_int(v%ty)), c%slot, v%slot, z%slot, 0, merge(16, 0, v%ty == TY_R16), at_line, &
+                      at_col)
             pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
             call branch_to(int(nodes(kid(s, 1))%ival), pc, s)
-            pc = emit(compare_op(OP_EQ, is_int(v%ty)), c%slot, v%slot, z%slot, 0, 0, at_line, at_col)
+            pc = emit(compare_op(OP_EQ, is_int(v%ty)), c%slot, v%slot, z%slot, 0, merge(16, 0, v%ty == TY_R16), at_line, &
+                      at_col)
             pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
             call branch_to(int(nodes(kid(s, 2))%ival), pc, s)
             pc = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
@@ -2026,10 +2028,10 @@ contains
     end subroutine check_any_array_actual
 
     !> The dynamic type of a CLASS(*) array that holds values of intrinsic type
-    !> ty, as S_ARR_TYPE gives it: bank*16 + kind.
+    !> ty, as S_ARR_TYPE gives it: bank*32 + kind.
     module integer function any_type_code(ty)
         integer, value :: ty
-        any_type_code = bank_of(ty)*16 + kind_of(ty)
+        any_type_code = bank_of(ty)*32 + kind_of(ty)
     end function any_type_code
 
     !> The dynamic type of CLASS(*) array symbol id (see any_type_code).

@@ -1831,6 +1831,13 @@ contains
             t = type_expr(nodes(st)%a)
             t = type_expr(nodes(st)%b)
         case (N_INTERFACE)
+        case (N_EQUIV)
+            ! (Typed for the backend, which may write a group as ASSOCIATE.)
+            do j = 1, nkids(st)
+                do k = 1, nkids(kid(st, j))
+                    t = type_expr(kid(kid(st, j), k))
+                end do
+            end do
         case (N_DATA)
             do j = 1, nkids(st)
                 arm = kid(st, j)

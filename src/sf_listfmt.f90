@@ -13,10 +13,10 @@
 !> The caller adds the one-blank separator before each item.
 module sf_listfmt
     use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
-    use sf_base, only: i8, dp
+    use sf_base, only: i8, dp, qp
     implicit none
     private
-    public :: ld_integer, ld_real, ld_logical, ld_complex, ld_modes
+    public :: ld_integer, ld_real, ld_real16, ld_logical, ld_complex, ld_modes
     !> A statement's modes (F2003): DECIMAL='COMMA', SIGN='PLUS', and a
     !> ROUND= mode as an edit descriptor (RU, RD, ...) or ''.
     logical :: ld_comma = .false., ld_plus = .false.
@@ -98,6 +98,19 @@ contains
             if (k > 0) s(k:k) = ','
         end if
     end function ld_real
+
+    !> A REAL(16) value as list-directed output writes it: the host's own
+    !> field (what follows the blank before an item, up to the next item),
+    !> so gfortran's.
+    function ld_real16(v) result(s)
+        real(qp), intent(in) :: v
+        character(:), allocatable :: s
+        character(128) :: buf
+        integer :: bar
+        write (buf, *, sign=merge('plus    ', 'suppress', ld_plus), decimal=merge('comma', 'point', ld_comma)) v, '|'
+        bar = index(buf, '|', back=.true.)
+        s = buf(2:bar - 2)
+    end function ld_real16
 
     !> A REAL value v of the given kind as list-directed output writes it,
     !> digit for digit as gfortran does: 9 significant digits for kind 4, 17

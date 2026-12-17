@@ -26,15 +26,13 @@ module sf_vm
     use sf_listfmt
     use sf_native, only: native_call
     use sf_pi_math
-    use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, &
+    use sf_format, only: format_t, parse_format, fmt_begin, fmt_int, fmt_real, fmt_real16, fmt_logical, fmt_string, &
                          fmt_end, fmt_error, fmt_record, fmt_lens, fmt_nrec, fmt_push, fmt_pop, in_begin, in_end, in_eof, &
                          fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, LD_VALUE, LD_NULL, LD_STOP, LD_EOF, &
                          put_out, out_ios, out_msg, in_ios, in_msg, in_noadv, in_eor, in_size, in_keep, &
                          fmt_set_modes, ld_set_comma, in_pad_no, nml_find_group, nml_designator, nml_value_ahead, &
                          in_forget
     implicit none
-    !> (For folding constants correctly rounded.)
-    integer, parameter :: qp = real128
     private
     public :: vm_run, ib, rb, lb, cb, zb, arrs, arr_t, program_name, program_args, wrap_ints
     !> `-fwrapv`: INTEGER overflow wraps around (two's complement) rather than
@@ -629,6 +627,9 @@ contains
             case (OP_TOKENIZE)
                 ! TOKENIZE of string a by set b into array d; c: which form and result
                 call tokenize_op(d, getc(a), getc(b), c)
+            case (OP_QUAD)
+                ! A REAL(16) operation (see sf_bytecode): k = the operation
+                call quad_op(k, d, a, b, c)
             case (OP_RMODEL)
                 ! Numeric model function c (an MD_ code) of REAL kind k: d = f(a), or
                 ! f(a, b) with b INTEGER (SCALE, SET_EXPONENT) or REAL (NEAREST, DIM,
@@ -1074,6 +1075,11 @@ contains
             ! NORM2 of the whole array a, of kind k.
             if (.not. arrs(a)%alloc) call not_allocated(a)
             call require_defined(a)
+            if (k == 16) then
+                ! (REAL(16): gfortran's own NORM2 of real(16).)
+                call setq(s, norm2(transfer(arrs(a)%zv(1:arrs(a)%n), 0.0_qp, arrs(a)%n)))
+                return
+            end if
             rb(s) = norm2_of(arrs(a)%rv, 1_i8, 1_i8, arrs(a)%n, k, .true.)
             rdf(s) = .true.
         case (S_EXTENDS)
@@ -1188,21 +1194,21 @@ contains
                 end do
             end block
         case (S_ARR_TYPE)
-            ! The dynamic type of CLASS(*) array a: its bank*16 + its kind, or
+            ! The dynamic type of CLASS(*) array a: its bank*32 + its kind, or
             ! ANY_ARR_DT + the derived type of the objects of its handles.
             if (arrs(a)%dyn_dt > 0) then
                 call seti(s, int(ANY_ARR_DT + arrs(a)%dyn_dt, i8))
             else
-                call seti(s, int(arrs(a)%bank*16 + arrs(a)%kind, i8))
+                call seti(s, int(arrs(a)%bank*32 + arrs(a)%kind, i8))
             end if
         case (S_ARR_SET_DT)
             ! Array a holds handles to objects of derived type k (for CLASS(*)).
             arrs(a)%dyn_dt = k
         case (S_ARR_SET_TYPE)
-            ! Unallocated CLASS(*) array a takes intrinsic type k (bank*16 + kind).
+            ! Unallocated CLASS(*) array a takes intrinsic type k (bank*32 + kind).
             if (.not. arrs(a)%alloc) then
-                arrs(a)%bank = k/16
-                arrs(a)%kind = mod(k, 16)
+                arrs(a)%bank = k/32
+                arrs(a)%kind = mod(k, 32)
                 arrs(a)%dyn_dt = 0
             end if
         case (S_ARR_ASSIGN_ANY)
@@ -1416,6 +1422,11 @@ contains
         type(ieee_class_type) :: c
         integer :: j
         real(dp), save :: fma_c = 0
+        real(qp), save :: fma_cq = 0
+        if (k == 16) then
+            call ieee_op16()
+            return
+        end if
         x = 0
         y = 0
         if (which /= S_IEEE_VALUE) x = getr(a)
@@ -1501,6 +1512,70 @@ contains
             call setr(s, max_min(which, x, y), k)
         end select
     contains
+        !> The same for REAL(16) values (a and b in the COMPLEX bank).
+        subroutine ieee_op16()
+            real(qp) :: p, q
+            p = 0
+            q = 0
+            if (which /= S_IEEE_VALUE .and. which /= S_IEEE_FMA_C) p = getq(a)
+            if (b /= 0 .and. which /= S_IEEE_SCALB) q = getq(b)
+            select case (which)
+            case (S_IEEE_IS_NAN); call setl(s, ieee_is_nan(p))
+            case (S_IEEE_IS_FINITE); call setl(s, ieee_is_finite(p))
+            case (S_IEEE_IS_NEGATIVE); call setl(s, ieee_is_negative(p))
+            case (S_IEEE_SIGNBIT); call setl(s, ieee_signbit(p))
+            case (S_IEEE_UNORDERED); call setl(s, ieee_unordered(p, q))
+            case (S_IEEE_IS_NORMAL); call setl(s, ieee_is_normal(p))
+            case (S_IEEE_CLASS)
+                c = ieee_class(p)
+                do j = 1, 11
+                    if (c == class_of(j)) exit
+                end do
+                call seti(s, int(min(j, 11), i8))
+            case (S_IEEE_VALUE); call setq(s, ieee_value(p, class_of(int(geti(a)))))
+            case (S_IEEE_COPY_SIGN); call setq(s, ieee_copy_sign(p, q))
+            case (S_IEEE_REM); call setq(s, ieee_rem(p, q))
+            case (S_IEEE_RINT); call setq(s, ieee_rint(p))
+            case (S_IEEE_NEXT_AFTER); call setq(s, ieee_next_after(p, q))
+            case (S_IEEE_LOGB); call setq(s, ieee_logb(p))
+            case (S_IEEE_SCALB); call setq(s, ieee_scalb(p, int(max(min(geti(b), 100000_i8), -100000_i8))))
+            case (S_IEEE_FMA_C); fma_cq = getq(a)
+            case (S_IEEE_FMA); call setq(s, ieee_fma(p, q, fma_cq))
+            case (S_IEEE_MAX_NUM); call setq(s, ieee_max_num(p, q))
+            case (S_IEEE_MIN_NUM); call setq(s, ieee_min_num(p, q))
+            case (S_IEEE_MAX_NUM_MAG); call setq(s, ieee_max_num_mag(p, q))
+            case (S_IEEE_MIN_NUM_MAG); call setq(s, ieee_min_num_mag(p, q))
+            case (S_IEEE_MAX:S_IEEE_MIN_MAG); call setq(s, max_min16(which, p, q))
+            end select
+        end subroutine ieee_op16
+
+        recursive real(qp) function max_min16(w, p, q) result(r)
+            integer, intent(in) :: w
+            real(qp), intent(in) :: p, q
+            if (ieee_is_nan(p) .or. ieee_is_nan(q)) then
+                r = p + q
+                return
+            end if
+            select case (w)
+            case (S_IEEE_MAX)
+                r = merge(p, q, p > q .or. (p == q .and. .not. ieee_signbit(p)))
+            case (S_IEEE_MIN)
+                r = merge(p, q, p < q .or. (p == q .and. ieee_signbit(p)))
+            case (S_IEEE_MAX_MAG)
+                if (abs(p) == abs(q)) then
+                    r = max_min16(S_IEEE_MAX, p, q)
+                else
+                    r = merge(p, q, abs(p) > abs(q))
+                end if
+            case default
+                if (abs(p) == abs(q)) then
+                    r = max_min16(S_IEEE_MIN, p, q)
+                else
+                    r = merge(p, q, abs(p) < abs(q))
+                end if
+            end select
+        end function max_min16
+
         recursive real(dp) function max_min(w, p, q) result(r)
             integer, intent(in) :: w
             real(dp), intent(in) :: p, q
@@ -1667,7 +1742,12 @@ contains
         complex(dp) :: z
         select case (op)
         case (OP_PRINT_INT); call add_int(geti(a), k)
-        case (OP_PRINT_REAL); call add_real(getr(a), k)
+        case (OP_PRINT_REAL)
+            if (k == 16) then
+                call ub_add(transfer(getq(a), repeat(' ', 16)))
+            else
+                call add_real(getr(a), k)
+            end if
         case (OP_PRINT_LOGICAL); call add_int(merge(1_i8, 0_i8, getl(a)), lkind(k))
         case (OP_PRINT_COMPLEX)
             z = getz(a)
@@ -1892,6 +1972,8 @@ contains
             if (.not. unf_bytes(int(k, i8), b)) return
             if (k == 4) then
                 call setr(d, real(transfer(b, 0.0_sp), dp), 4)
+            else if (k == 16) then
+                call setq(d, transfer(b, 0.0_qp))
             else
                 call setr(d, transfer(b, 0.0_dp), 8)
             end if
@@ -1963,7 +2045,7 @@ contains
                     return
                 end if
             case (BANK_COMPLEX)
-                if (.not. unf_bytes(2*arrs(a)%kind*n, b)) return
+                if (.not. unf_bytes(merge(16, 2*arrs(a)%kind, arrs(a)%kind == 16)*n, b)) return
                 if (arrs(a)%kind == 4) then
                     arrs(a)%zv(1:n) = cmplx(transfer(b, (0.0_sp, 0.0_sp), n), kind=dp)
                 else
@@ -2207,7 +2289,12 @@ contains
         if (formatted .and. op /= OP_PRINT_BEGIN) then
             select case (op)
             case (OP_PRINT_INT); call fmt_int(geti(a), k)
-            case (OP_PRINT_REAL); call fmt_real(getr(a), k)
+            case (OP_PRINT_REAL)
+                if (k == 16) then
+                    call fmt_real16(getq(a))
+                else
+                    call fmt_real(getr(a), k)
+                end if
             case (OP_PRINT_LOGICAL); call fmt_logical(getl(a))
             case (OP_PRINT_STR); call fmt_string(getc(a))
             case (OP_PRINT_COMPLEX)
@@ -2222,8 +2309,12 @@ contains
                     case (BANK_INT); call fmt_int(arrs(a)%iv(i), arrs(a)%kind)
                     case (BANK_REAL); call fmt_real(arrs(a)%rv(i), arrs(a)%kind)
                     case (BANK_COMPLEX)
-                        call fmt_real(real(arrs(a)%zv(i), dp), arrs(a)%kind)
-                        if (len(fmt_error) == 0) call fmt_real(aimag(arrs(a)%zv(i)), arrs(a)%kind)
+                        if (arrs(a)%kind == 16) then
+                            call fmt_real16(transfer(arrs(a)%zv(i), 0.0_qp))
+                        else
+                            call fmt_real(real(arrs(a)%zv(i), dp), arrs(a)%kind)
+                            if (len(fmt_error) == 0) call fmt_real(aimag(arrs(a)%zv(i)), arrs(a)%kind)
+                        end if
                     case (BANK_CHAR); call fmt_string(arrs(a)%sv(i)%s)
                     case default; call fmt_logical(arrs(a)%lv(i))
                     end select
@@ -2288,7 +2379,11 @@ contains
             call put(' '//ld_integer(geti(a), k))
             first_item = .false.; prev_string = .false.
         case (OP_PRINT_REAL)
-            call put(' '//ld_real(getr(a), k))
+            if (k == 16) then
+                call put(' '//ld_real16(getq(a)))
+            else
+                call put(' '//ld_real(getr(a), k))
+            end if
             first_item = .false.; prev_string = .false.
         case (OP_PRINT_LOGICAL)
             call put(' '//ld_logical(getl(a)))
@@ -2620,7 +2715,12 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); call put(' '//ld_integer(arrs(a)%iv(i), arrs(a)%kind))
             case (BANK_REAL); call put(' '//ld_real(arrs(a)%rv(i), arrs(a)%kind))
-            case (BANK_COMPLEX); call put(' '//ld_complex(arrs(a)%zv(i), arrs(a)%kind))
+            case (BANK_COMPLEX)
+                if (arrs(a)%kind == 16) then
+                    call put(' '//ld_real16(transfer(arrs(a)%zv(i), 0.0_qp)))
+                else
+                    call put(' '//ld_complex(arrs(a)%zv(i), arrs(a)%kind))
+                end if
             case (BANK_CHAR)
                 if (cur_delim /= 'NONE') then
                     call put(' '//delimited(arrs(a)%sv(i)%s))
@@ -2672,7 +2772,16 @@ contains
             arrs(id)%clen = prog%arrays(id)%clen
             if (.not. prog%arrays(id)%is_static) cycle
             if (const_eval .and. .not. prog%arrays(id)%has_init) cycle
-            call arr_allocate(id, prog%arrays(id)%lo, prog%arrays(id)%ext, .true.)
+            call arr_allocate(id, prog%arrays(id)%lo, prog%arrays(id)%ext, .not. prog%arrays(id)%untracked)
+            if (prog%arrays(id)%untracked .and. arrs(id)%n > 0) then
+                ! (Not tracked, so zero, as static storage starts on most hosts.)
+                select case (arrs(id)%bank)
+                case (BANK_INT); arrs(id)%iv(1:arrs(id)%n) = 0
+                case (BANK_REAL); arrs(id)%rv(1:arrs(id)%n) = 0
+                case (BANK_COMPLEX); arrs(id)%zv(1:arrs(id)%n) = 0
+                case (BANK_LOGICAL); arrs(id)%lv(1:arrs(id)%n) = .false.
+                end select
+            end if
             select case (arrs(id)%bank)
             case (BANK_INT)
                 if (allocated(prog%arrays(id)%iv)) then
@@ -4862,6 +4971,10 @@ contains
                     end do
                     arrs(d)%rv(dst) = racc
                 case (BANK_COMPLEX)
+                    if (k == 16) then
+                        arrs(d)%zv(dst) = transfer(quad_reduce(), (0.0_dp, 0.0_dp))
+                        cycle
+                    end if
                     zacc = merge((1.0_dp, 0.0_dp), (0.0_dp, 0.0_dp), which == R_PRODUCT)
                     do jj = 0, e - 1
                         if (which == R_PRODUCT) then
@@ -4895,6 +5008,20 @@ contains
                 end select
             end do
         end do
+    contains
+        !> The reduction of the REAL(16) elements il + lstride*(jj + e*ih) + 1,
+        !> jj = 0 .. e - 1, as gfortran's own intrinsics of real(16) give it.
+        real(qp) function quad_reduce() result(r)
+            real(qp), allocatable :: q(:)
+            q = transfer(arrs(a)%zv(il + lstride*e*ih + 1:il + lstride*(e - 1 + e*ih) + 1:lstride), 0.0_qp, e)
+            select case (which)
+            case (R_SUM); r = sum(q)
+            case (R_PRODUCT); r = product(q)
+            case (R_MAXVAL); r = maxval(q)
+            case (R_MINVAL); r = minval(q)
+            case default; r = norm2(q)
+            end select
+        end function quad_reduce
     end subroutine reduce_dim
 
     real(dp) function huge_real(k)
@@ -5025,6 +5152,28 @@ contains
             else
                 call matmul_t4()
             end if
+            return
+        end if
+        if (arrs(a)%bank == BANK_COMPLEX .and. k == 16) then
+            ! REAL(16): gfortran's own MATMUL of real(16), as for kind 8 below.
+            block
+                real(qp), allocatable :: qa(:), qb(:)
+                qa = transfer(arrs(a)%zv(1:n*m), 0.0_qp, n*m)
+                qb = transfer(arrs(b)%zv(1:m*p), 0.0_qp, m*p)
+                if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
+                    associate (r => matmul(reshape(qa, [n, m]), reshape(qb, [m, p])))
+                        arrs(d)%zv(1:n*p) = transfer(reshape(r, [n*p]), (0.0_dp, 0.0_dp), n*p)
+                    end associate
+                else if (arrs(a)%rank == 2) then
+                    associate (r => matmul(reshape(qa, [n, m]), qb))
+                        arrs(d)%zv(1:n) = transfer(r, (0.0_dp, 0.0_dp), n)
+                    end associate
+                else
+                    associate (r => matmul(qa, reshape(qb, [m, p])))
+                        arrs(d)%zv(1:p) = transfer(r, (0.0_dp, 0.0_dp), p)
+                    end associate
+                end if
+            end block
             return
         end if
         if (arrs(a)%bank == BANK_REAL .and. (k == 4 .or. k == 8)) then
@@ -5893,7 +6042,14 @@ contains
             integer(i8), intent(in) :: i
             is_nan_at = .false.
             if (arrs(a)%bank == BANK_REAL) is_nan_at = ieee_is_nan(arrs(a)%rv(i))
+            if (arrs(a)%bank == BANK_COMPLEX) is_nan_at = ieee_is_nan(quad_at(i))
         end function is_nan_at
+
+        !> REAL(16) element i.
+        real(qp) function quad_at(i)
+            integer(i8), intent(in) :: i
+            quad_at = transfer(arrs(a)%zv(i), 0.0_qp)
+        end function quad_at
 
         !> Element i is larger (MAXLOC) or smaller (MINLOC) than element b, or
         !> equal with BACK=.true.
@@ -5912,6 +6068,13 @@ contains
                 else
                     beats = arrs(a)%rv(i) < arrs(a)%rv(b) .or. (loc_back .and. arrs(a)%rv(i) == arrs(a)%rv(b))
                 end if
+            case (BANK_COMPLEX)
+                ! (REAL(16).)
+                if (which == 1) then
+                    beats = quad_at(i) > quad_at(b) .or. (loc_back .and. quad_at(i) == quad_at(b))
+                else
+                    beats = quad_at(i) < quad_at(b) .or. (loc_back .and. quad_at(i) == quad_at(b))
+                end if
             case default
                 if (which == 1) then
                     beats = arrs(a)%sv(i)%s > arrs(a)%sv(b)%s .or. (loc_back .and. arrs(a)%sv(i)%s == arrs(a)%sv(b)%s)
@@ -5926,7 +6089,12 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT); equal_value = arrs(a)%iv(i) == geti(loc_value)
             case (BANK_REAL); equal_value = arrs(a)%rv(i) == getr(loc_value)
-            case (BANK_COMPLEX); equal_value = arrs(a)%zv(i) == getz(loc_value)
+            case (BANK_COMPLEX)
+                if (arrs(a)%kind == 16) then
+                    equal_value = quad_at(i) == getq(loc_value)
+                else
+                    equal_value = arrs(a)%zv(i) == getz(loc_value)
+                end if
             case (BANK_LOGICAL); equal_value = arrs(a)%lv(i) .eqv. getl(loc_value)
             case default; equal_value = arrs(a)%sv(i)%s == getc(loc_value)
             end select
@@ -6104,7 +6272,13 @@ contains
                     s = ld_real(getr(st), kd)
                 end if
             case (BANK_COMPLEX)
-                if (arr) then
+                if (kd == 16) then
+                    if (arr) then
+                        s = ld_real16(transfer(arrs(st)%zv(i), 0.0_qp))
+                    else
+                        s = ld_real16(getq(st))
+                    end if
+                else if (arr) then
                     s = trim(adjustl(ld_complex(arrs(st)%zv(i), kd)))
                 else
                     s = trim(adjustl(ld_complex(getz(st), kd)))
@@ -6331,6 +6505,10 @@ contains
             case (BANK_REAL); call read_scalar(OP_READ_REAL, s, nml_ents(e)%kind)
             case (BANK_LOGICAL); call read_scalar(OP_READ_LOG, s, 0)
             case (BANK_COMPLEX)
+                if (nml_ents(e)%kind == 16) then
+                    call read_scalar(OP_READ_REAL, s, 16)
+                    return
+                end if
                 block
                     complex(dp) :: zv
                     rd_item = rd_item + 1
@@ -6535,7 +6713,7 @@ contains
             case (BANK_CHAR)
                 sz = geti(len_slot)
             case (BANK_COMPLEX)
-                sz = 2*arrs(x)%kind
+                sz = merge(16, 2*arrs(x)%kind, arrs(x)%kind == 16)
             case default
                 sz = arrs(x)%kind
             end select
@@ -7222,6 +7400,7 @@ contains
         logical :: quoted, lv
         integer(i8) :: iv
         real(dp) :: rv
+        real(qp) :: qv
         call check_eor()
         if (rd_failed) return
         rd_item = rd_item + 1
@@ -7233,7 +7412,11 @@ contains
         case (OP_READ_REAL)
             call next_input('R', 0, text, hfmt, quoted)
             if (rd_failed .or. .not. allocated(text)) return
-            if (convert_real(text, hfmt, quoted, k, rv)) call setr(d, rv, k)
+            if (k == 16) then
+                if (convert_real(text, hfmt, quoted, k, rv, qv)) call setq(d, qv)
+            else
+                if (convert_real(text, hfmt, quoted, k, rv)) call setr(d, rv, k)
+            end if
         case default
             call next_input('L', 0, text, hfmt, quoted)
             if (rd_failed .or. .not. allocated(text)) return
@@ -7269,6 +7452,17 @@ contains
             if (.not. convert_logical(text, hfmt, quoted, lv)) return
             arrs(a)%lv(i) = lv
         case (BANK_COMPLEX)
+            if (arrs(a)%kind == 16) then
+                call next_input('R', 0, text, hfmt, quoted)
+                if (rd_failed .or. .not. allocated(text)) return
+                block
+                    real(qp) :: qv
+                    if (.not. convert_real(text, hfmt, quoted, 16, rv, qv)) return
+                    arrs(a)%zv(i) = transfer(qv, (0.0_dp, 0.0_dp))
+                end block
+                if (arrs(a)%tracked) call mark_defined(a, i)
+                return
+            end if
             block
                 complex(dp) :: zv
                 zv = arrs(a)%zv(i)
@@ -7407,18 +7601,26 @@ contains
 
     !> Input text as a REAL of kind k (hfmt: the edit descriptor, or '' for
     !> list-directed input); false, with the READ's error set, if it is not one.
-    logical function convert_real(text, hfmt, quoted, k, v) result(ok)
+    logical function convert_real(text, hfmt, quoted, k, v, vq) result(ok)
         character(*), intent(in) :: text, hfmt
         logical, intent(in) :: quoted
         integer, intent(in) :: k
         real(dp), intent(out) :: v
+        !> The value of kind 16, read when k = 16.
+        real(qp), intent(out), optional :: vq
         real(sp) :: v4
         integer :: ios
         character(len=200) :: hm
         ios = 1
         v = 0
         if (.not. quoted) then
-            if (k == 4) then
+            if (k == 16) then
+                if (hfmt == '*') then
+                    read (text, *, iostat=ios, iomsg=hm) vq
+                else
+                    read (text, hfmt, iostat=ios, iomsg=hm) vq
+                end if
+            else if (k == 4) then
                 if (hfmt == '*') then
                     read (text, *, iostat=ios, iomsg=hm) v4
                 else
@@ -7774,6 +7976,158 @@ contains
         lb(s) = v
         ldf(s) = .true.
     end subroutine setl
+
+    !> The REAL(16) value of COMPLEX-bank slot s (its bits).
+    real(qp) function getq(s)
+        integer, intent(in) :: s
+        if (.not. zdf(s)) call undefined_slot(BANK_COMPLEX, s)
+        getq = transfer(zb(s), 0.0_qp)
+    end function getq
+
+    subroutine setq(s, v)
+        integer, intent(in) :: s
+        real(qp), intent(in) :: v
+        zb(s) = transfer(v, (0.0_dp, 0.0_dp))
+        zdf(s) = .true.
+    end subroutine setq
+
+    !> `OP_QUAD`: REAL operation op on REAL(16) values, computed by the host
+    !> in real(16), so that the results are gfortran's (see sf_bytecode for
+    !> the fields).
+    subroutine quad_op(op, d, a, b, c)
+        integer, intent(in) :: op, d, a, b, c
+        real(qp) :: u, w
+        select case (op)
+        case (OP_RLT); call setl(d, getq(a) < getq(b))
+        case (OP_RLE); call setl(d, getq(a) <= getq(b))
+        case (OP_RGT); call setl(d, getq(a) > getq(b))
+        case (OP_RGE); call setl(d, getq(a) >= getq(b))
+        case (OP_REQ); call setl(d, getq(a) == getq(b))
+        case (OP_RNE); call setl(d, getq(a) /= getq(b))
+        case (OP_RADD); call setq(d, getq(a) + getq(b))
+        case (OP_RSUB); call setq(d, getq(a) - getq(b))
+        case (OP_RMUL); call setq(d, getq(a)*getq(b))
+        case (OP_RDIV); call setq(d, getq(a)/getq(b))
+        case (OP_RPOW); call setq(d, getq(a)**getq(b))
+        case (OP_RPOWI)
+            if (c == 4) then
+                call setq(d, getq(a)**int(geti(b), i4))
+            else
+                call setq(d, getq(a)**geti(b))
+            end if
+        case (OP_RNEG); call setq(d, -getq(a))
+        case (OP_RABS); call setq(d, abs(getq(a)))
+        case (OP_RMIN)
+            u = getq(a); w = getq(b)
+            call setq(d, merge(w, u, w < u .or. ieee_is_nan(u)))
+        case (OP_RMAX)
+            u = getq(a); w = getq(b)
+            call setq(d, merge(w, u, w > u .or. ieee_is_nan(u)))
+        case (OP_RSIGN); call setq(d, sign(getq(a), getq(b)))
+        case (OP_RMOD); call setq(d, mod(getq(a), getq(b)))
+        case (OP_RMODULO); call setq(d, modulo(getq(a), getq(b)))
+        case (OP_RATAN2); call setq(d, atan2(getq(a), getq(b)))
+        case (OP_RATAN2D); call setq(d, atan2d(getq(a), getq(b)))
+        case (OP_RATAN2PI); call setq(d, fold_atan2(op, getq(a), getq(b)))
+        case (OP_RFUNC); call setq(d, real_func16(c, getq(a)))
+        case (OP_CVT_I_R); call setq(d, real(geti(a), qp))
+        case (OP_CVT_R_R)
+            if (c == 4) then
+                call setr(d, real(real(getq(a), sp), dp), 4)
+            else if (c == 8) then
+                call setr(d, real(getq(a), dp), 8)
+            else
+                call setq(d, real(getr(a), qp))
+            end if
+        case (OP_CVT_R_I); call seti(d, quad_to_int(aint(getq(a)), c))
+        case (OP_NINT); call seti(d, quad_to_int(anint(getq(a)), c))
+        case (OP_FLOOR); call seti(d, quad_to_int(real(floor(getq(a), i8), qp), c))
+        case (OP_CEILING); call seti(d, quad_to_int(real(ceiling(getq(a), i8), qp), c))
+        case (OP_RMODEL)
+            select case (c)
+            case (MD_EXPONENT); call seti(d, int(exponent(getq(a)), i8))
+            case (MD_FRACTION); call setq(d, fraction(getq(a)))
+            case (MD_SCALE); call setq(d, scale(getq(a), int(geti(b))))
+            case (MD_SET_EXPONENT); call setq(d, set_exponent(getq(a), int(geti(b))))
+            case (MD_NEAREST)
+                if (getq(b) == 0) call fail('the S argument of NEAREST must not be zero')
+                call setq(d, nearest(getq(a), getq(b)))
+            case (MD_SPACING); call setq(d, spacing(getq(a)))
+            case (MD_RRSPACING); call setq(d, rrspacing(getq(a)))
+            case (MD_DIM); call setq(d, dim(getq(a), getq(b)))
+            case (MD_HYPOT); call setq(d, hypot(getq(a), getq(b)))
+            case default
+                ! (BESSEL_JN and BESSEL_YN: a = N, b = X.)
+                if (geti(a) < 0) call fail('the N argument of '//merge('BESSEL_JN', 'BESSEL_YN', c == MD_BESSEL_JN)// &
+                                           ' is '//int_str(geti(a))//'; it must be at least 0')
+                if (c == MD_BESSEL_JN) then
+                    call setq(d, bessel_jn(int(geti(a)), getq(b)))
+                else
+                    call setq(d, bessel_yn(int(geti(a)), getq(b)))
+                end if
+            end select
+        case default
+            call fail('internal error: REAL(16) operation '//int_str(int(op, i8)))
+        end select
+    end subroutine quad_op
+
+    !> INT(x, k) of a REAL(16) whole number x, failing for NaN or out of range.
+    integer(i8) function quad_to_int(x, k) result(r)
+        real(qp), intent(in) :: x
+        integer, intent(in) :: k
+        if (ieee_is_nan(x)) call fail('REAL value NaN cannot be converted to INTEGER('//int_str(int(k, i8))//')')
+        if (x < real(int_min(k), qp) .or. x > real(int_max(k), qp)) &
+            call fail('REAL value is out of the range of INTEGER('//int_str(int(k, i8))//')')
+        r = int(x, i8)
+    end function quad_to_int
+
+    !> Elemental function f (an F_ code) of a REAL(16) value.
+    recursive real(qp) function real_func16(f, x) result(r)
+        integer, intent(in) :: f
+        real(qp), intent(in) :: x
+        select case (f)
+        case (F_SQRT); r = sqrt(x)
+        case (F_EXP); r = exp(x)
+        case (F_LOG); r = log(x)
+        case (F_LOG10); r = log10(x)
+        case (F_SIN); r = sin(x)
+        case (F_COS); r = cos(x)
+        case (F_TAN); r = tan(x)
+        case (F_ASIN); r = asin(x)
+        case (F_ACOS); r = acos(x)
+        case (F_ATAN); r = atan(x)
+        case (F_SINH); r = sinh(x)
+        case (F_COSH); r = cosh(x)
+        case (F_TANH); r = tanh(x)
+        case (F_AINT); r = aint(x)
+        case (F_ASINH); r = asinh(x)
+        case (F_ACOSH); r = acosh(x)
+        case (F_ATANH); r = atanh(x)
+        case (F_ERF); r = erf(x)
+        case (F_ERFC); r = erfc(x)
+        case (F_ERFC_SCALED); r = erfc_scaled(x)
+        case (F_GAMMA); r = gamma(x)
+        case (F_LOG_GAMMA); r = log_gamma(x)
+        case (F_BESSEL_J0); r = bessel_j0(x)
+        case (F_BESSEL_J1); r = bessel_j1(x)
+        case (F_BESSEL_Y0); r = bessel_y0(x)
+        case (F_BESSEL_Y1); r = bessel_y1(x)
+        case (F_SIND); r = sind(x)
+        case (F_COSD); r = cosd(x)
+        case (F_TAND); r = tand(x)
+        case (F_ASIND); r = asind(x)
+        case (F_ACOSD); r = acosd(x)
+        case (F_ATAND); r = atand(x)
+        ! (The half-revolution functions as for constants: gfortran's library
+        ! lacks them for real(16).)
+        case (F_SINPI, F_COSPI, F_TANPI, F_ASINPI, F_ACOSPI, F_ATANPI)
+            r = fold_trig(f, x)
+        case (F_FOLD + 1:)
+            ! (Of constants: as at run time, the host's real(16) functions.)
+            r = real_func16(f - F_FOLD, x)
+        case default; r = anint(x)
+        end select
+    end function real_func16
 
     complex(dp) function getz(s)
         integer, intent(in) :: s

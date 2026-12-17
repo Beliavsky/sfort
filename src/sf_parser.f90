@@ -1630,6 +1630,11 @@ contains
     integer function block_end()
         block_end = S_NONE
         if (tk(0) /= T_NAME .or. is_op(1, '=')) return
+        ! (An assignment to an element of an array named END, as old code has:
+        ! END(1) = B.)
+        if (is_op(1, '(')) then
+            if (is_op(after_parens(1), '=')) return
+        end if
         select case (tx(0))
         case ('end')
             if (is_word(1, 'do')) then
@@ -4177,6 +4182,17 @@ contains
         if (.not. is_word(0, 'then') .or. tk(1) /= T_EOS) then
             ! Logical IF: one action statement.
             if (tk(0) /= T_NAME) call error_here('expected a statement after IF (...)'//found())
+            ! (An arithmetic IF may follow, IF (A) IF (B) 10, 20, 30, as in
+            ! FORTRAN 77, which forbids only a DO, a block IF, END and
+            ! another logical IF.)
+            if (is_word(0, 'if') .and. is_op(1, '(')) then
+                if (tk(after_parens(1)) == T_INT) then
+                    action = parse_statement()
+                    call add_kid(arm, action)
+                    nodes(s)%ival = 1
+                    return
+                end if
+            end if
             if (.not. is_op(1, '=')) then
                 select case (tx(0))
                 case ('if', 'do', 'end', 'enddo', 'endif', 'else', 'elseif', 'program', 'endprogram', &

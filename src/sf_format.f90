@@ -22,7 +22,7 @@ module sf_format
     implicit none
     private
     public :: put_out, in_keep, in_forget, format_t, parse_format, data_edits_for, fmt_set_modes, ld_set_comma, &
-              nml_find_group, nml_designator, nml_value_ahead, fmt_begin, fmt_int, fmt_real, fmt_logical, fmt_string, fmt_end, &
+              nml_find_group, nml_designator, nml_value_ahead, fmt_begin, fmt_int, fmt_real, fmt_real16, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_lens, fmt_nrec, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, &
               LD_VALUE, LD_NULL, LD_STOP, LD_EOF
@@ -1160,6 +1160,7 @@ contains
             if (i <= len(text)) then
                 if (text(i:i) == '.') then
                     i = i + 1
+                    call skip_blanks()
                     if (.not. is_digit()) then
                         call fail_at('expected a number after "."')
                         return
@@ -1170,6 +1171,7 @@ contains
             if (i <= len(text) .and. (c == 'E' .or. c == 'G') .and. d >= 0) then
                 if (upper_char(text(i:i)) == 'E') then
                     i = i + 1
+                    call skip_blanks()
                     if (.not. is_digit()) then
                         call fail_at('expected an exponent width after "E"')
                         return
@@ -1598,6 +1600,29 @@ contains
         end if
         call put_field(f%e(at), buf)
     end subroutine fmt_real
+
+    !> A REAL(16) output item: written by the host, as gfortran writes it.
+    subroutine fmt_real16(v)
+        real(qp), intent(in) :: v
+        character(len=1024) :: buf
+        integer :: at, ios
+        at = next_data()
+        if (at == 0) return
+        select case (f%e(at)%letter)
+        case ('F', 'E', 'D', 'G')
+        case default
+            if (.not. type_error(f%e(at), 'REAL(16)')) return
+        end select
+        write (buf, host_format(f%e(at)), iostat=ios) v
+        if (ios /= 0) then
+            fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
+            return
+        end if
+        if (allocated(lz_mode)) then
+            if (lz_mode == 'LZS' .or. lz_mode == 'LZP') call leading_zero(f%e(at), buf)
+        end if
+        call put_field(f%e(at), buf)
+    end subroutine fmt_real16
 
     !> `LZS`: no zero before the decimal symbol when it is the only digit there
     !> (0.25 as .25, the field right-justified); LZP: that zero written (.25,

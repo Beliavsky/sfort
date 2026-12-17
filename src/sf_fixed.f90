@@ -13,7 +13,8 @@
 !>     a character string is open there, after blanks up to column 72, which
 !>     belong to the string.
 !> Blanks are kept as they are: they are significant, as in free form, so
-!> "DO 10 I = 1, N" works but "DO10I=1,N" does not.
+!> "DO 10 I = 1, N" works but "DO10I=1,N" does not; except between the
+!> digits of a number, which old code groups, .70710 67811 86547 D0.
 module sf_fixed
     implicit none
     private
@@ -119,6 +120,11 @@ contains
             body = ''
             if (width >= 7) body = s(7:)
             if (cont /= ' ' .and. cont /= '0' .and. last > 0) then
+                body = joined_digits(body, q)
+            else
+                body = joined_digits(body, ' ')
+            end if
+            if (cont /= ' ' .and. cont /= '0' .and. last > 0) then
                 ! A continuation: an & ends the line it continues.
                 if (q /= ' ') then
                     ! (Inside a string: its blanks up to the line length.)
@@ -148,6 +154,14 @@ contains
                             moved = stmt(j:)
                             stmt = stmt(1:j - 1)
                         end if
+                    end if
+                    ! (A literal closed before the line's last column, then one
+                    ! opened on this line: the blanks up to that column come
+                    ! between them, so the two quotes do not make one ''.)
+                    if (len(stmt) > 0 .and. len(body) > 0 .and. len(moved) == 0) then
+                        if ((stmt(len(stmt):len(stmt)) == "'" .or. stmt(len(stmt):len(stmt)) == '"') .and. &
+                            body(1:1) == stmt(len(stmt):len(stmt)) .and. &
+                            (line_len == 0 .or. len(stmt) < line_len)) stmt = stmt//' '
                     end if
                     lines(last)%s = stmt//'&'//rest
                     body = moved//body
@@ -187,6 +201,71 @@ contains
         word_char = (c >= 'a' .and. c <= 'z') .or. (c >= 'A' .and. c <= 'Z') .or. (c >= '0' .and. c <= '9') .or. &
                     c == '_' .or. c == '.'
     end function word_char
+
+    !> Statement text t (from a line that starts with quote q0 open) with the
+    !> blanks between two digits of a number removed: blanks are not
+    !> significant in fixed form, and old code groups digits, as in
+    !> 3.14159 26535 89793D0. Not in character literals or a ! comment, nor
+    !> after digits that end a name (X1 2 is left to be an error).
+    function joined_digits(t, q0) result(r)
+        character(*), intent(in) :: t
+        character(1), intent(in) :: q0
+        character(:), allocatable :: r
+        character(1) :: q
+        integer :: i, j, k
+        logical :: numeric
+        r = ''
+        q = q0
+        i = 1
+        do while (i <= len(t))
+            if (q /= ' ') then
+                if (t(i:i) == q) q = ' '
+            else if (t(i:i) == '"' .or. t(i:i) == "'") then
+                q = t(i:i)
+            else if (t(i:i) == '!') then
+                r = r//t(i:)
+                return
+            else if (t(i:i) == ' ' .and. len(r) > 0) then
+                if (is_digit(r(len(r):len(r)))) then
+                    ! (The digits and points before: a number if what comes
+                    ! before them is not part of a name.)
+                    k = len(r)
+                    do while (k > 1)
+                        if (.not. is_digit(r(k - 1:k - 1)) .and. r(k - 1:k - 1) /= '.') exit
+                        k = k - 1
+                    end do
+                    numeric = .true.
+                    if (k > 1) numeric = .not. word_char(r(k - 1:k - 1)) .or. r(k - 1:k - 1) == '.'
+                    j = i
+                    do while (j <= len(t))
+                        if (t(j:j) /= ' ') exit
+                        j = j + 1
+                    end do
+                    if (numeric .and. j <= len(t)) then
+                        if (is_digit(t(j:j))) then
+                            i = j
+                            cycle
+                        end if
+                        ! (The exponent of a REAL, ... 007 D+2, after a number
+                        ! with a point: not DO 10 D1 = ...)
+                        if (index(r(k:), '.') > 0 .and. index('dDeEqQ', t(j:j)) > 0 .and. j < len(t)) then
+                            if (index('+-0123456789', t(j + 1:j + 1)) > 0) then
+                                i = j
+                                cycle
+                            end if
+                        end if
+                    end if
+                end if
+            end if
+            r = r//t(i:i)
+            i = i + 1
+        end do
+    end function joined_digits
+
+    logical function is_digit(c)
+        character, intent(in) :: c
+        is_digit = c >= '0' .and. c <= '9'
+    end function is_digit
 
     !> The quote open at the end of t (' ' for none), starting with q open.
     function end_quote(t, q0) result(q)

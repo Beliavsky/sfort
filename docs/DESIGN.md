@@ -286,6 +286,37 @@ statements first, so that it initializes the shared storage. BLOCK DATA is
 parsed as an external subroutine (named "block data" and a number, which no
 call can name) of specification statements only, never called: its DATA
 statements set the static initial values of its COMMON objects.
+Positions count across the unit's COMMON statements for one block
+(`COMMON /B/ X` then `COMMON /B/ Y`: Y is the second object).
+
+EQUIVALENCE statements are applied after the unit's COMMON statements
+(`pend_equivalence`, then `gen_equivalence` from `apply_commons`), so that
+a group with a COMMON object anchors on its shared storage. In a group,
+one object keeps its storage (the COMMON object, else an array element)
+and each other one, a scalar of the same type (CHARACTER: of the same
+length), becomes a scalar pointer to it (`in_equiv`).
+
+An array laid over the objects of a COMMON block, as old libraries do to
+index a block's scalars (MATH77's `EQUIVALENCE (IVAR(1), SUNIT)`, then
+`IVAR(M)`), needs the block's storage as a sequence. `find_sequenced_commons`
+finds such blocks in the syntax tree before any unit is compiled (a group
+with an object of the block and an array or element outside it), since
+every unit with the block must hold it the same way. A sequenced block
+(`seqblks`) is held in static arrays, one per type, indexed by storage
+unit offset divided by the type's size (1 for default INTEGER, REAL and
+LOGICAL, 2 for DOUBLE PRECISION and default COMPLEX). Each unit's objects
+of the block become names of elements of those (`seq_place`): a scalar a
+pointer to its element, an array bound there by OP_BIND_AT with its own
+bounds (OP_ADIM, OP_REBOUND); an EQUIVALENCE object with a COMMON object
+of the block is placed so that the two share their first storage unit.
+Values stay typed, so each block records which type holds each range of
+units, from every unit, and a range read as another type is an error.
+
+The Fortran backend copies a unit with COMMON as written. In other units, a
+group of two whose scalar is a second name of a variable or element of
+the same type (`find_aliases`) is written as an associate name: ASSOCIATE
+(kexit => iopt(4)) around the executable part (after the statement
+functions), without the scalar's declaration or the group.
 
 With `--complex-as-real`, a whole COMPLEX array passed to an
 explicit-shape or assumed-size REAL dummy array of its kind (or the

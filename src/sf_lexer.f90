@@ -180,7 +180,7 @@ contains
     subroutine tokenize(src, tl)
         character(*), intent(in) :: src
         type(token_list_t), intent(out) :: tl
-        integer :: i, n, line, line_start, start, col, next, j
+        integer :: i, n, line, line_start, start, col, next, j, k2, line2, start2
         character :: c, q
         character(:), allocatable :: word, buf
         logical :: is_real
@@ -308,6 +308,23 @@ contains
                                 buf = buf//q
                                 i = i + 2
                                 cycle
+                            end if
+                            ! A doubled quote split by a continuation, 'it'&
+                            ! &'s' (as fixed form writes one at column 72).
+                            if (src(i + 1:i + 1) == '&' .and. string_end(i + 2)) then
+                                k2 = i + 1
+                                line2 = line
+                                start2 = line_start
+                                call continue_line(src, k2, line2, start2, .true.)
+                                if (k2 <= n) then
+                                    if (src(k2:k2) == q) then
+                                        buf = buf//q
+                                        i = k2 + 1
+                                        line = line2
+                                        line_start = start2
+                                        cycle
+                                    end if
+                                end if
                             end if
                         end if
                         i = i + 1

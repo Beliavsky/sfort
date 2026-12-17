@@ -75,8 +75,13 @@ module sf_compiler
     !> INTEGER kinds are, the kind giving the range of values (overflow,
     !> HUGE), the bits of the bit functions and the I/O widths.
     integer, parameter :: TY_I1 = 13, TY_I2 = 14
+    !> REAL(16): its values are held in the COMPLEX bank (and COMPLEX
+    !> arrays), 16 bytes each, as the bits of the host's real(16), so that
+    !> storage, copies, arrays and TRANSFER need nothing new; its operations
+    !> are OP_QUAD (see sf_bytecode), which the host computes in real(16).
+    integer, parameter :: TY_R16 = 15
     !> The largest TY_ code of an intrinsic type.
-    integer, parameter :: TY_LAST_INTRINSIC = TY_I2
+    integer, parameter :: TY_LAST_INTRINSIC = TY_R16
     !> An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
     !> are INTEGER(4) ordinals, from 1.
     integer, parameter :: TY_ENUM0 = 100
@@ -183,6 +188,13 @@ module sf_compiler
         logical :: active_do = .false.
         !> `Arrays`: rank > 0, arr = array number.
         integer :: rank = 0, arr = 0
+        !> A name of another object's storage, made by EQUIVALENCE; an object
+        !> of a COMMON block.
+        logical :: in_equiv = .false., in_common = .false.
+        !> An object of a sequenced COMMON block (seqblks): the block, and the
+        !> offset of its first storage unit in it.
+        integer :: seq_blk = 0
+        integer(i8) :: seq_off = 0
         logical :: is_alloc = .false.
         !> Implied-DO variable of an array constructor (a construct entity).
         logical :: is_implied = .false.
@@ -376,6 +388,10 @@ module sf_compiler
         !> The placeholder interface of dummy procedures with implicit
         !> interfaces; or one made from a call through such a dummy.
         logical :: implicit_iface = .false., made_iface = .false.
+        !> Of an interface made from a call: the dummies given an array
+        !> element, declared assumed-size, which may be a scalar or an array
+        !> of the procedure called (sequence association).
+        logical, allocatable :: dseq(:)
         !> Dummies as declared that are CLASS(t).
         logical, allocatable :: oclass(:)
         !> Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
@@ -777,6 +793,25 @@ module sf_compiler
     !> and position): a slot, and its type.
     integer :: npend_common = 0
     integer, allocatable :: pend_commons(:)
+    !> EQUIVALENCE statements of the unit being compiled, applied after its
+    !> COMMON statements (so that a COMMON object's storage is known).
+    integer :: npend_equiv = 0
+    integer, allocatable :: pend_equivs(:)
+    !> A COMMON block held as a sequence of storage units, because some unit
+    !> lays an array over its objects with EQUIVALENCE (IVAR(1) over the
+    !> block's scalars): its values are in one static array per type (arr,
+    !> by type code), indexed by storage unit offset / the type's size, and
+    !> its objects in each unit are names of elements or sections of those.
+    !> Which type holds each range of units (lo, hi, ty), from every unit, so
+    !> that storage is never read as another type.
+    type seqblk_t
+        character(:), allocatable :: name
+        integer :: arr(0:31) = 0
+        integer(i8), allocatable :: lo(:), hi(:)
+        integer, allocatable :: ty(:)
+    end type seqblk_t
+    integer :: nseqblk = 0
+    type(seqblk_t), allocatable :: seqblks(:)
     !> Pointers initialized with a target (p => t, F2008): their entity
     !> nodes and scopes. Those of modules are associated at the start of the
     !> main program; the others at the end of their unit's specification part
@@ -1125,6 +1160,9 @@ module sf_compiler
             integer, value :: f, msc
         end subroutine declare_dummy_interfaces
 
+        module logical function seq_dummy(pid, i) result(yes)
+            integer, value :: pid, i
+        end function seq_dummy
         module logical function same_interface(a, b) result(yes)
             integer, value :: a, b
         end function same_interface
@@ -1609,6 +1647,11 @@ module sf_compiler
             integer, value :: ty
             type(val_t) :: v
         end function constant_int
+
+        module function constant_quad(value) result(v)
+            real(qp), intent(in) :: value
+            type(val_t) :: v
+        end function constant_quad
 
         module function constant_real(value, ty) result(v)
             real(dp), intent(in) :: value
@@ -2836,6 +2879,9 @@ module sf_compiler
             integer, value :: n
         end subroutine read_target
 
+        module recursive subroutine read_substring(n, base, r)
+            integer, value :: n, base, r
+        end subroutine read_substring
         module subroutine emit_read(slot, ty, deferred)
             integer, value :: slot, ty
             logical, intent(in) :: deferred
@@ -2964,7 +3010,7 @@ module sf_compiler
             integer, value :: k, pid, i
         end function optional_element
 
-        module logical function changes_dummy(fn, dn) result(yes)
+        module recursive logical function changes_dummy(fn, dn) result(yes)
             integer, value :: fn
             character(*), intent(in) :: dn
         end function changes_dummy
@@ -3010,6 +3056,27 @@ module sf_compiler
         module subroutine module_ptr_inits()
         end subroutine module_ptr_inits
 
+        module subroutine find_sequenced_commons(root)
+            integer, value :: root
+        end subroutine find_sequenced_commons
+        module integer function sequenced(b) result(k)
+            character(*), intent(in) :: b
+        end function sequenced
+        module integer function storage_units(x, ty) result(u)
+            integer, value :: x, ty
+        end function storage_units
+        module subroutine const_shape(x, id, lo, ext)
+            integer, value :: x, id
+            integer(i8), intent(out) :: lo(MAX_RANK), ext(MAX_RANK)
+        end subroutine const_shape
+        module subroutine seq_place(x, id, b, off, n, lo, ext)
+            integer, value :: x, id, b
+            integer(i8), value :: off, n
+            integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
+        end subroutine seq_place
+        module subroutine pend_equivalence(s)
+            integer, value :: s
+        end subroutine pend_equivalence
         module subroutine gen_equivalence(s)
             integer, value :: s
         end subroutine gen_equivalence

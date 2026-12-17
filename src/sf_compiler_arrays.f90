@@ -975,7 +975,7 @@ contains
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
             ty = int_type(k)
         case (BASE_REAL, BASE_DOUBLE)
-            if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
+            if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('REAL', k))
             ty = real_type(k)
         case (BASE_COMPLEX, BASE_DCOMPLEX)
             if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
@@ -1086,9 +1086,11 @@ contains
         integer, value :: n, mode, t
         integer, intent(inout) :: ty
         logical, intent(in) :: typed
-        integer :: var, vty, id, k, pc, test, body, next, saved_scope
-        type(val_t) :: start, finish, step, trips
+        integer :: var, vty, id, k, pc, test, body, next, saved_scope, slot
+        type(val_t) :: start, finish, step, trips, zero
         character(:), allocatable :: vname
+        logical :: held
+        held = .false.
         var = nodes(n)%a
         vname = nodes(var)%name
         call locate(var)
@@ -1110,7 +1112,10 @@ contains
             end if
         end if
         if (id > 0) then
-            if (syms(id)%rank > 0) call error('the implied-DO variable must be a scalar')
+            ! (A scalar held as a pointer to an element, by EQUIVALENCE or a
+            ! sequenced COMMON block: counted in a temporary, stored into it.)
+            held = syms(id)%ptr_scalar .and. (syms(id)%in_equiv .or. syms(id)%seq_blk > 0) .and. mode /= 2
+            if (syms(id)%rank > 0 .and. .not. held) call error('the implied-DO variable must be a scalar')
         end if
         if (.not. is_int(vty)) call error('the implied-DO variable must be INTEGER, not '//type_name(vty))
         k = kind_of(vty)
@@ -1133,9 +1138,16 @@ contains
             id = add_symbol(vname, vty, new_slot(BANK_INT, vname, .false.), .false.)
             syms(id)%is_implied = .true.
         end if
-        pc = emit(OP_MOVI, syms(id)%slot, start%slot, 0, 0, 0, at_line, at_col)
+        if (held) then
+            slot = new_slot(BANK_INT, '', .false.)
+            zero = constant_int(0_i8, TY_I8)
+        else
+            slot = syms(id)%slot
+        end if
+        pc = emit(OP_MOVI, slot, start%slot, 0, 0, 0, at_line, at_col)
         test = emit(OP_DO_TEST, 0, trips%slot, 0, 0, 0, at_line, at_col)
         body = prog%nc + 1
+        if (held) pc = emit(OP_ASTOREX, 0, syms(id)%arr, zero%slot, slot, 0, at_line, at_col)
         syms(id)%active_do = .true.
         if (mode == 1) then
             call print_items(n)
@@ -1146,8 +1158,9 @@ contains
         end if
         syms(id)%active_do = .false.
         call locate(n)
-        next = emit(OP_DO_NEXT, body, trips%slot, syms(id)%slot, step%slot, k, at_line, at_col)
+        next = emit(OP_DO_NEXT, body, trips%slot, slot, step%slot, k, at_line, at_col)
         call patch_target(test, prog%nc + 1)
+        if (held) pc = emit(OP_ASTOREX, 0, syms(id)%arr, zero%slot, slot, 0, at_line, at_col)
         cur_scope = saved_scope
     end subroutine gen_implied_do
 

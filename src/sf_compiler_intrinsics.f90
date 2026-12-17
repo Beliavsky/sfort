@@ -348,7 +348,8 @@ contains
                 call error('the argument of '//upper(name)//' must be INTEGER or REAL, not '//type_name(e%ty))
             acc = temp(e%ty)
             c = temp(TY_L)
-            pc = emit(compare_op(merge(OP_GT, OP_LT, name == 'maxval'), is_int(e%ty)), c%slot, e%slot, acc%slot, 0, 0, &
+            pc = emit(compare_op(merge(OP_GT, OP_LT, name == 'maxval'), is_int(e%ty)), c%slot, e%slot, acc%slot, 0, &
+                      merge(16, 0, e%ty == TY_R16), &
                       at_line, at_col)
             j = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             pc = emit(mov_op(e%ty), acc%slot, e%slot, 0, 0, 0, at_line, at_col)
@@ -534,7 +535,8 @@ contains
                 ct = common_type(e%ty, vv%ty)
                 x = convert(e, ct)
                 y = convert(vv, ct)
-                pc = emit(compare_op(OP_EQ, is_int(ct)), c%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                pc = emit(compare_op(OP_EQ, is_int(ct)), c%slot, x%slot, y%slot, 0, merge(16, 0, ct == TY_R16), at_line, &
+                          at_col)
             else
                 call error('the VALUE argument of FINDLOC must have the type of its ARRAY argument')
             end if
@@ -563,7 +565,8 @@ contains
         else
             op = merge(OP_LE, OP_LT, back)
         end if
-        pc = emit(compare_op(op, is_int(e%ty)), c%slot, e%slot, best%slot, 0, 0, at_line, at_col)
+        pc = emit(compare_op(op, is_int(e%ty)), c%slot, e%slot, best%slot, 0, merge(16, 0, e%ty == TY_R16), at_line, &
+                  at_col)
         js = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
         call patch_target(jt, prog%nc + 1)
         pc = emit(mov_op(e%ty), best%slot, e%slot, 0, 0, 0, at_line, at_col)
@@ -1803,7 +1806,11 @@ contains
                 case default; op = OP_CEILING
                 end select
                 v = temp(int_type(k))
-                pc = emit(op, v%slot, x%slot, 0, 0, k, at_line, at_col)
+                if (x%ty == TY_R16) then
+                    pc = emit(OP_QUAD, v%slot, x%slot, 0, k, op, at_line, at_col)
+                else
+                    pc = emit(op, v%slot, x%slot, 0, 0, k, at_line, at_col)
+                end if
             end if
 
         case ('real', 'dble', 'float', 'sngl')
@@ -2314,6 +2321,7 @@ contains
             kk = int(const_int(kind_node))
             call locate(n)
             if (what == 'INTEGER' .and. (kk == 1 .or. kk == 2)) return
+            if (what == 'REAL' .and. kk == 16) return
             if (kk /= 4 .and. kk /= 8) &
                 call error(kind_message(what, kk))
         end function supported_kind
@@ -2870,6 +2878,7 @@ contains
         case (TY_I8, TY_R8); bytes = 8; align = 8
         case (TY_C4); bytes = 8; align = 4
         case (TY_C8); bytes = 16; align = 8
+        case (TY_R16); bytes = 16; align = 16
         case (TY_STR); bytes = max(clen, 0); align = 1
         case default
             ! An enumeration type: its INTEGER(4) ordinal.
@@ -2992,6 +3001,22 @@ contains
             if (name /= 'precision' .and. name /= 'range' .and. name /= 'radix') &
                 call error('the argument of '//upper(name)//' cannot be COMPLEX')
             v = inquiry(name, real_type(kind_of(t)))
+            return
+        end if
+        if (t == TY_R16) then
+            ! (The host's real(16), so gfortran's model.)
+            select case (name)
+            case ('huge'); v = constant_quad(huge(1.0_qp))
+            case ('tiny'); v = constant_quad(tiny(1.0_qp))
+            case ('epsilon'); v = constant_quad(epsilon(1.0_qp))
+            case ('digits'); v = constant_int(int(digits(1.0_qp), i8), TY_I4)
+            case ('precision'); v = constant_int(int(precision(1.0_qp), i8), TY_I4)
+            case ('range'); v = constant_int(int(range(1.0_qp), i8), TY_I4)
+            case ('radix'); v = constant_int(2_i8, TY_I4)
+            case ('maxexponent'); v = constant_int(int(maxexponent(1.0_qp), i8), TY_I4)
+            case ('minexponent'); v = constant_int(int(minexponent(1.0_qp), i8), TY_I4)
+            case default; call error('the argument of BIT_SIZE must be INTEGER')
+            end select
             return
         end if
         select case (name)

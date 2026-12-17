@@ -395,10 +395,10 @@ contains
                 call compile_enum_type(s)
             case (N_DATA)
                 ! (Of COMMON objects too, as in BLOCK DATA: the shared storage.)
-                if (in_spec .and. npend_common > 0) call apply_commons()
+                if (in_spec .and. (npend_common > 0 .or. npend_equiv > 0)) call apply_commons()
                 call gen_data(s)
             case (N_EQUIV)
-                call gen_equivalence(s)
+                call pend_equivalence(s)
             case (N_COMMON)
                 call pend_common(s)
             case (N_NAMELIST)
@@ -1827,6 +1827,7 @@ contains
         integer, value :: base, pid
         integer :: i, pc, m
         integer, allocatable :: tmp(:, :)
+        type(val_t) :: zero
         do i = 1, nstubs
             if (stubs(1, i) == base .and. stubs(2, i) == pid) then
                 entry = stubs(3, i)
@@ -1837,8 +1838,16 @@ contains
         if (procs(base)%nd /= procs(pid)%nd .or. (procs(base)%is_sub .neqv. procs(pid)%is_sub)) &
             call error('"'//procs(pid)%name//'" overrides "'//procs(base)%name//'" but has a different interface')
         entry = prog%nc + 1
+        zero = constant_int(0_i8, TY_I8)
         do i = 1, procs(pid)%nd
-            if (procs(pid)%drank(i) == 0) then
+            if (procs(pid)%drank(i) == 0 .and. procs(base)%drank(i) > 0) then
+                ! (An array element given through an interface made from a
+                ! call, to a scalar dummy: the element, copied in and out.)
+                pc = emit(OP_ALOADX, procs(pid)%xstore(i), procs(base)%xstore(i), zero%slot, 0, 0, at_line, at_col)
+            else if (seq_dummy(base, i)) then
+                ! (To an array, of any rank: it starts at the element.)
+                pc = emit(OP_BIND_AT, procs(pid)%xstore(i), procs(base)%xstore(i), zero%slot, 0, 0, at_line, at_col)
+            else if (procs(pid)%drank(i) == 0) then
                 pc = emit(OP_MOVX, procs(pid)%xstore(i), procs(base)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
                           at_line, at_col)
             else
@@ -1849,7 +1858,12 @@ contains
         end do
         pc = emit(OP_CALL, 0, procs(pid)%entry, 0, 0, 0, at_line, at_col)
         do i = 1, procs(pid)%nd
-            if (procs(pid)%drank(i) == 0) then
+            if (procs(pid)%drank(i) == 0 .and. procs(base)%drank(i) > 0) then
+                if (procs(pid)%dintent(i) /= INTENT_IN) &
+                    pc = emit(OP_ASTOREX, 0, procs(base)%xstore(i), zero%slot, procs(pid)%xstore(i), 0, at_line, at_col)
+            else if (seq_dummy(base, i)) then
+                pc = emit(OP_UNBIND_AT, procs(pid)%xstore(i), procs(base)%xstore(i), 0, 0, 0, at_line, at_col)
+            else if (procs(pid)%drank(i) == 0) then
                 if (procs(pid)%dintent(i) /= INTENT_IN) &
                     pc = emit(OP_MOVX, procs(base)%xstore(i), procs(pid)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &
                               at_line, at_col)

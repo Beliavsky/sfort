@@ -149,7 +149,7 @@ contains
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
             ty = int_type(k)
         case (BASE_REAL, BASE_DOUBLE)
-            if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
+            if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('REAL', k))
             ty = real_type(k)
         case (BASE_COMPLEX, BASE_DCOMPLEX)
             if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
@@ -305,7 +305,10 @@ contains
             ! Checked per entity: only PARAMETERs and dummy arguments may have it.
             decl_clen = -1
         else if (nodes(s)%c /= 0) then
-            if (cur_proc > 0 .and. .not. is_param .and. iand(int(nodes(s)%ival), DECL_SAVE) == 0) then
+            ! (A constant length is known now, also in a procedure, as COMMON
+            ! needs: CHARACTER FMT*7.)
+            if (cur_proc > 0 .and. .not. is_param .and. iand(int(nodes(s)%ival), DECL_SAVE) == 0 .and. &
+                .not. is_const_scalar(nodes(s)%c)) then
                 decl_clen = -1
                 decl_len_node = nodes(s)%c
             else
@@ -334,27 +337,64 @@ contains
         pend_commons(npend_common) = s
     end subroutine pend_common
 
+    !> An EQUIVALENCE statement of the unit being compiled, applied with its
+    !> COMMON statements (by apply_commons).
+    module subroutine pend_equivalence(s)
+        integer, value :: s
+        if (.not. allocated(pend_equivs)) allocate (pend_equivs(0))
+        pend_equivs = [pend_equivs(1:npend_equiv), s]
+        npend_equiv = npend_equiv + 1
+    end subroutine pend_equivalence
+
     !> The COMMON objects of the unit: each the variable of that name, now
     !> the storage of its block's object in that position, which every unit
     !> with the block shares (created the first time). Scalars of one type in
     !> every unit; not arrays yet.
     module subroutine apply_commons()
-        integer :: i, g, j, x, id, k, slot
+        integer :: i, g, j, x, id, k, slot, bi, nseen
         character(:), allocatable :: key
+        !> The blocks seen in the unit, and how many objects each has had: a
+        !> block may be continued by another COMMON statement, COMMON /B/ X
+        !> ... COMMON /B/ Y, Y the second object.
+        type(name_t), allocatable :: seen(:)
+        integer, allocatable :: count(:)
+        !> A sequenced block: the offset (storage units) of the next object.
+        integer(i8), allocatable :: next_off(:)
+        allocate (seen(0), count(0), next_off(0))
+        nseen = 0
         do i = 1, npend_common
             do g = 1, nkids(pend_commons(i))
+                bi = 0
+                do k = 1, nseen
+                    if (seen(k)%s == nodes(kid(pend_commons(i), g))%name) bi = k
+                end do
+                if (bi == 0) then
+                    seen = [seen, name_t(nodes(kid(pend_commons(i), g))%name)]
+                    count = [count, 0]
+                    next_off = [next_off, 0_i8]
+                    nseen = nseen + 1
+                    bi = nseen
+                end if
                 do j = 1, nkids(kid(pend_commons(i), g))
                     x = kid(kid(pend_commons(i), g), j)
                     call locate(x)
                     id = find_in_scope(cur_scope, nodes(x)%name)
                     if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in a COMMON statement is not declared')
-                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(j, i8))
+                    count(bi) = count(bi) + 1
+                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(count(bi), i8))
+                    syms(id)%in_common = .true.
+                    if (sequenced(seen(bi)%s) > 0) then
+                        call seq_object(x, id, sequenced(seen(bi)%s), next_off(bi))
+                        cycle
+                    end if
                     if (syms(id)%rank > 0) then
                         call common_array(x, id, key)
                         cycle
                     end if
-                    if (syms(id)%ty == TY_DT .or. syms(id)%ty == TY_STR) &
+                    if (syms(id)%ty == TY_DT) &
                         call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
+                    if (syms(id)%ty == TY_STR .and. syms(id)%cdeferred) &
+                        call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
                     if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
                         syms(id)%slot <= 0 .or. is_dummy_or_result(syms(id)%name)) &
                         call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
@@ -369,9 +409,18 @@ contains
                                               ', but this object of the COMMON block is '//type_name(common_ty(k))// &
                                               ' elsewhere; storage shared by different types is not supported')
                             slot = common_slot(k)
+                            if (syms(id)%ty == TY_STR) then
+                                if (len(prog%cinit(slot)%s) /= len(prog%cinit(syms(id)%slot)%s)) &
+                                    call error_at(x, '"'//syms(id)%name//'" has a different length from this object '// &
+                                                  'of the COMMON block elsewhere; that is not supported yet')
+                            end if
                         end if
                     end do
-                    if (slot == 0) then
+                    if (slot == 0 .and. syms(id)%ty == TY_STR) then
+                        ! (Its length: that of the declaration.)
+                        slot = new_slot(BANK_CHAR, syms(id)%name, .false., sval=prog%cinit(syms(id)%slot)%s)
+                        call add_common(key, slot, syms(id)%ty)
+                    else if (slot == 0) then
                         slot = new_slot(bank_of(syms(id)%ty), syms(id)%name, .false.)
                         call add_common(key, slot, syms(id)%ty)
                     end if
@@ -380,7 +429,33 @@ contains
             end do
         end do
         npend_common = 0
+        ! Then the EQUIVALENCE statements, which may name COMMON objects.
+        do i = 1, npend_equiv
+            call gen_equivalence(pend_equivs(i))
+        end do
+        npend_equiv = 0
     contains
+        !> Object id (node x) of sequenced block b, at storage unit off (then
+        !> after it): a name of the elements of the block's array of its type
+        !> there.
+        subroutine seq_object(x, id, b, off)
+            integer, value :: x, id, b
+            integer(i8), intent(inout) :: off
+            integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), n
+            integer :: r
+            if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
+                is_dummy_or_result(syms(id)%name)) &
+                call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
+            r = syms(id)%rank
+            n = 1
+            if (r > 0) then
+                call const_shape(x, id, lo, ext)
+                n = product(ext(1:r))
+            end if
+            call seq_place(x, id, b, off, n, lo, ext)
+            off = off + n*storage_units(x, syms(id)%ty)
+        end subroutine seq_object
+
         !> Array id in a COMMON block (its object key): every unit's array of
         !> that object is one static array (entered as -its number), of the
         !> same type and shape in each.
@@ -390,8 +465,10 @@ contains
             integer :: sh, r, dm, spec, k, arr
             integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), hi
             sh = syms(id)%decl_shape
-            if (syms(id)%ty == TY_DT .or. syms(id)%ty == TY_STR) &
+            if (syms(id)%ty == TY_DT) &
                 call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
+            if (syms(id)%ty == TY_STR .and. prog%arrays(syms(id)%arr)%clen < 0) &
+                call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
             if (sh == 0 .or. syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. &
                 is_dummy_or_result(syms(id)%name)) &
                 call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
@@ -426,6 +503,9 @@ contains
                 else if (any(prog%arrays(arr)%lo(1:r) /= lo(1:r)) .or. any(prog%arrays(arr)%ext(1:r) /= ext(1:r))) then
                     call error_at(x, 'array "'//syms(id)%name//'" has a different shape from this object of '// &
                                   'the COMMON block elsewhere; that is not supported yet')
+                else if (prog%arrays(arr)%clen /= prog%arrays(syms(id)%arr)%clen) then
+                    call error_at(x, '"'//syms(id)%name//'" has a different length from this object of the '// &
+                                  'COMMON block elsewhere; that is not supported yet')
                 end if
                 syms(id)%arr = arr
                 return
@@ -477,7 +557,35 @@ contains
         call locate(s)
         do g = 1, nkids(s)
             anchor = 0
-            ! The object that keeps its storage: an array (element) if any.
+            ! The object that keeps its storage: an object of a COMMON block
+            ! if any (whose storage is shared), else an array (element).
+            do j = 1, nkids(kid(s, g))
+                x = kid(kid(s, g), j)
+                id = equiv_symbol(x)
+                if (.not. syms(id)%in_common) cycle
+                if (anchor /= 0) call error_at(x, 'EQUIVALENCE of two objects of COMMON blocks is not allowed')
+                anchor = x
+            end do
+            if (anchor /= 0) then
+                aid = equiv_symbol(anchor)
+                if (syms(aid)%seq_blk > 0) then
+                    ! (Its block is a sequence of storage units: the others are
+                    ! placed in it, IVAR(1) over SUNIT.)
+                    do j = 1, nkids(kid(s, g))
+                        x = kid(kid(s, g), j)
+                        if (x /= anchor) call seq_member(x, anchor, aid)
+                    end do
+                    cycle
+                end if
+                ! (An array laid over a COMMON scalar or array.)
+                do j = 1, nkids(kid(s, g))
+                    x = kid(kid(s, g), j)
+                    if (x == anchor) cycle
+                    if (syms(equiv_symbol(x))%rank > 0) call error_at(x, 'an array in an EQUIVALENCE group with '// &
+                        'an object of a COMMON block is not supported yet')
+                end do
+            end if
+            if (anchor == 0) then
             do j = 1, nkids(kid(s, g))
                 x = kid(kid(s, g), j)
                 id = equiv_symbol(x)
@@ -489,6 +597,7 @@ contains
                     anchor = x
                 end if
             end do
+            end if
             if (anchor == 0) anchor = kid(kid(s, g), 1)
             aid = equiv_symbol(anchor)
             do j = 1, nkids(kid(s, g))
@@ -502,19 +611,24 @@ contains
                     call error_at(x, 'EQUIVALENCE of "'//syms(id)%name//'" ('//type_name(syms(id)%ty)//') with "'// &
                                   syms(aid)%name//'" ('//type_name(syms(aid)%ty)//'), objects of different types, '// &
                                   'is not supported: sfort keeps values typed')
-                if (syms(id)%ty == TY_STR) call error_at(x, 'EQUIVALENCE of CHARACTER variables is not supported yet')
+                if (syms(id)%ty == TY_STR) then
+                    if (scalar_clen(id) < 0 .or. scalar_clen(id) /= anchor_clen(aid)) &
+                        call error_at(x, 'EQUIVALENCE of CHARACTER variables of different lengths is not supported yet')
+                end if
                 if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
                     syms(id)%pres /= 0 .or. syms(id)%intent_in .or. is_dummy_or_result(syms(id)%name)) &
                     call error_at(x, '"'//syms(id)%name//'" cannot be in an EQUIVALENCE group')
                 ! x becomes a pointer to the anchor's storage.
                 arr = new_array(syms(id)%name, 1)
                 call set_array_type(arr, syms(id)%ty)
+                if (syms(id)%ty == TY_STR) prog%arrays(arr)%clen = anchor_clen(aid)
                 prog%arrays(arr)%is_pointer = .true.
                 syms(id)%rank = 1
                 syms(id)%arr = arr
                 syms(id)%slot = 0
                 syms(id)%is_pointer = .true.
                 syms(id)%ptr_scalar = .true.
+                syms(id)%in_equiv = .true.
                 if (syms(aid)%rank == 0) then
                     pc = emit(OP_PASSOC_SLOT, arr, syms(aid)%slot, bank_of(syms(aid)%ty), 0, 0, at_line, at_col)
                 else if (nodes(anchor)%kind == N_NAME) then
@@ -528,6 +642,71 @@ contains
             end do
         end do
     contains
+        !> EQUIVALENCE object x with anchor (variable aid), an object of a
+        !> sequenced COMMON block: x's variable is placed in the block so
+        !> that the two share their first storage unit.
+        subroutine seq_member(x, anchor, aid)
+            integer, value :: x, anchor, aid
+            integer :: id
+            integer(i8) :: at, n, lo(MAX_RANK), ext(MAX_RANK)
+            id = equiv_symbol(x)
+            if (syms(id)%seq_blk > 0 .or. syms(id)%in_common) &
+                call error_at(x, 'EQUIVALENCE of two objects of COMMON blocks is not allowed')
+            if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
+                syms(id)%pres /= 0 .or. syms(id)%intent_in .or. is_dummy_or_result(syms(id)%name)) &
+                call error_at(x, '"'//syms(id)%name//'" cannot be in an EQUIVALENCE group')
+            ! The storage unit both share.
+            at = syms(aid)%seq_off + elem_offset(anchor, aid)*storage_units(anchor, syms(aid)%ty)
+            n = 1
+            lo = 1
+            ext = 0
+            if (syms(id)%rank > 0) then
+                call const_shape(x, id, lo, ext)
+                n = product(ext(1:syms(id)%rank))
+            end if
+            at = at - elem_offset(x, id)*storage_units(x, syms(id)%ty)
+            call locate(x)
+            call seq_place(x, id, syms(aid)%seq_blk, at, n, lo, ext)
+        end subroutine seq_member
+
+        !> The 0-based position of element x (constant subscripts) in its
+        !> array id; 0 for a whole array or scalar.
+        integer(i8) function elem_offset(x, id) result(k)
+            integer, value :: x, id
+            integer(i8) :: lo(MAX_RANK), ext(MAX_RANK), m
+            integer :: dm
+            k = 0
+            if (nodes(x)%kind /= N_CALL) return
+            call const_shape(x, id, lo, ext)
+            m = 1
+            do dm = 1, syms(id)%rank
+                k = k + (const_int(kid(x, dm)) - lo(dm))*m
+                m = m*ext(dm)
+            end do
+        end function elem_offset
+
+        !> The declared length of CHARACTER scalar id (-1: not a constant).
+        integer function scalar_clen(id) result(n)
+            integer, value :: id
+            n = -1
+            if (syms(id)%slot <= 0 .or. syms(id)%cdeferred) return
+            if (.not. allocated(prog%cinit)) return
+            if (syms(id)%slot > size(prog%cinit)) return
+            if (.not. allocated(prog%cinit(syms(id)%slot)%s)) return
+            n = len(prog%cinit(syms(id)%slot)%s)
+        end function scalar_clen
+
+        !> The length of the anchor's CHARACTER storage: of its elements, or
+        !> of the scalar.
+        integer function anchor_clen(aid) result(n)
+            integer, value :: aid
+            if (syms(aid)%rank > 0) then
+                n = prog%arrays(syms(aid)%arr)%clen
+            else
+                n = scalar_clen(aid)
+            end if
+        end function anchor_clen
+
         !> The variable of EQUIVALENCE object x (a name, or an array element
         !> with constant subscripts).
         integer function equiv_symbol(x) result(id)
@@ -553,6 +732,210 @@ contains
         end function equiv_symbol
     end subroutine gen_equivalence
 
+    !> The COMMON blocks that are held as sequences of storage units: those of
+    !> which some unit lays an array over an object with EQUIVALENCE
+    !> (EQUIVALENCE (IVAR(1), SUNIT) with SUNIT in COMMON and IVAR not), found
+    !> in the syntax tree before any unit is compiled, as every unit with the
+    !> block must hold it so.
+    module subroutine find_sequenced_commons(root)
+        integer, value :: root
+        integer :: i
+        nseqblk = 0
+        if (allocated(seqblks)) deallocate (seqblks)
+        allocate (seqblks(0))
+        do i = 1, nkids(root)
+            call scan_unit(kid(root, i))
+        end do
+    contains
+        recursive subroutine scan_unit(u)
+            integer, value :: u
+            integer :: q, s, g, j, x, y
+            character(:), allocatable :: b
+            do q = 1, nkids(u)
+                s = kid(u, q)
+                if (nodes(s)%kind == N_FUNCTION .or. nodes(s)%kind == N_MODULE) call scan_unit(s)
+                if (nodes(s)%kind /= N_EQUIV) cycle
+                do g = 1, nkids(s)
+                    do j = 1, nkids(kid(s, g))
+                        x = kid(kid(s, g), j)
+                        if (.not. block_of(u, nodes(x)%name, b)) cycle
+                        do y = 1, nkids(kid(s, g))
+                            if (y == j) cycle
+                            if (block_of(u, nodes(kid(kid(s, g), y))%name)) cycle
+                            if (nodes(kid(kid(s, g), y))%kind == N_CALL .or. &
+                                declared_array(u, nodes(kid(kid(s, g), y))%name)) call mark(b)
+                        end do
+                    end do
+                end do
+            end do
+        end subroutine scan_unit
+
+        !> Whether name is an object of a COMMON block of unit u (bname: its name).
+        logical function block_of(u, name, bname) result(yes)
+            integer, value :: u
+            character(*), intent(in) :: name
+            character(:), allocatable, intent(out), optional :: bname
+            integer :: q, g, j
+            yes = .false.
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+                do g = 1, nkids(kid(u, q))
+                    do j = 1, nkids(kid(kid(u, q), g))
+                        if (nodes(kid(kid(kid(u, q), g), j))%name /= name) cycle
+                        yes = .true.
+                        if (present(bname)) bname = nodes(kid(kid(u, q), g))%name
+                        return
+                    end do
+                end do
+            end do
+        end function block_of
+
+        !> Whether unit u declares name with a shape.
+        logical function declared_array(u, name) result(yes)
+            integer, value :: u
+            character(*), intent(in) :: name
+            integer :: q, e
+            yes = .false.
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_DECL) cycle
+                do e = 1, nkids(kid(u, q))
+                    if (nodes(kid(kid(u, q), e))%name /= name) cycle
+                    yes = nodes(kid(kid(u, q), e))%b /= 0 .or. nodes(kid(u, q))%b /= 0
+                    return
+                end do
+            end do
+        end function declared_array
+
+        subroutine mark(b)
+            character(*), intent(in) :: b
+            type(seqblk_t) :: t
+            if (sequenced(b) > 0) return
+            t%name = b
+            allocate (t%lo(0), t%hi(0), t%ty(0))
+            seqblks = [seqblks, t]
+            nseqblk = nseqblk + 1
+        end subroutine mark
+    end subroutine find_sequenced_commons
+
+    !> The sequenced COMMON block named b (0: none).
+    module integer function sequenced(b) result(k)
+        character(*), intent(in) :: b
+        do k = 1, nseqblk
+            if (seqblks(k)%name == b) return
+        end do
+        k = 0
+    end function sequenced
+
+    !> The storage units of a value of type ty in a sequenced COMMON block
+    !> (numeric storage units: 1 for default INTEGER, REAL and LOGICAL, 2 for
+    !> DOUBLE PRECISION and default COMPLEX); other types there are errors.
+    module integer function storage_units(x, ty) result(u)
+        integer, value :: x, ty
+        select case (ty)
+        case (TY_I4, TY_R4, TY_L); u = 1
+        case (TY_I8, TY_R8, TY_C4); u = 2
+        case (TY_C8, TY_R16); u = 4
+        case default
+            u = 0
+            call error_at(x, 'a COMMON block with an array laid over its objects by EQUIVALENCE can only have '// &
+                          'numeric and default LOGICAL objects; '//type_name(ty)//' is not supported yet')
+        end select
+    end function storage_units
+
+    !> The constant bounds of array id (node x), as COMMON and EQUIVALENCE
+    !> need them.
+    module subroutine const_shape(x, id, lo, ext)
+        integer, value :: x, id
+        integer(i8), intent(out) :: lo(MAX_RANK), ext(MAX_RANK)
+        integer :: sh, dm, spec
+        integer(i8) :: hi
+        lo = 1
+        ext = 0
+        sh = syms(id)%decl_shape
+        if (sh == 0) call error_at(x, '"'//syms(id)%name//'" needs an explicit shape of constant bounds here')
+        do dm = 1, syms(id)%rank
+            spec = kid(sh, dm)
+            if (nodes(spec)%kind == N_RANGE) then
+                if (nodes(spec)%ival /= 0 .or. nodes(spec)%b == 0) &
+                    call error_at(x, '"'//syms(id)%name//'" needs an explicit shape of constant bounds here')
+                if (nodes(spec)%a /= 0) lo(dm) = const_int(nodes(spec)%a)
+                hi = const_int(nodes(spec)%b)
+            else
+                hi = const_int(spec)
+            end if
+            ext(dm) = max(hi - lo(dm) + 1, 0_i8)
+        end do
+    end subroutine const_shape
+
+    !> Variable id (node x; n elements, of bounds lo, ext if an array) becomes
+    !> the storage of sequenced COMMON block b from storage unit off: a name
+    !> of the element (a scalar) or the elements (an array) of the block's
+    !> array of its type there, associated on entry. The units' type is
+    !> recorded, and a range already held as another type is an error.
+    module subroutine seq_place(x, id, b, off, n, lo, ext)
+        integer, value :: x, id, b
+        integer(i8), value :: off, n
+        integer(i8), intent(in) :: lo(MAX_RANK), ext(MAX_RANK)
+        integer :: ty, u, arr, k, pc, dm, r
+        integer(i8) :: first
+        type(val_t) :: z, vlo, vhi
+        ty = syms(id)%ty
+        u = storage_units(x, ty)
+        if (off < 0) call error_at(x, '"'//syms(id)%name//'" would start before its COMMON block')
+        if (mod(off, int(u, i8)) /= 0) call error_at(x, '"'//syms(id)%name//'" ('//type_name(ty)// &
+            ') does not start at a multiple of its size in its COMMON block; that is not supported')
+        do k = 1, size(seqblks(b)%ty)
+            if (seqblks(b)%ty(k) == ty) cycle
+            if (off < seqblks(b)%hi(k) .and. seqblks(b)%lo(k) < off + n*u) &
+                call error_at(x, '"'//syms(id)%name//'" ('//type_name(ty)//') shares storage of COMMON block "'// &
+                              seqblks(b)%name//'" with an object of type '//type_name(seqblks(b)%ty(k))// &
+                              '; storage shared by different types is not supported')
+        end do
+        seqblks(b)%lo = [seqblks(b)%lo, off]
+        seqblks(b)%hi = [seqblks(b)%hi, off + n*u]
+        seqblks(b)%ty = [seqblks(b)%ty, ty]
+        first = off/u
+        ! The block's array of this type: long enough for every unit's objects.
+        arr = seqblks(b)%arr(ty)
+        if (arr == 0) then
+            arr = new_array('/'//seqblks(b)%name//'/', 1)
+            call set_array_type(arr, ty)
+            prog%arrays(arr)%lo(1) = 1
+            prog%arrays(arr)%ext(1) = 0
+            prog%arrays(arr)%is_static = .true.
+            ! (Its descriptors share the storage, not flags of definition.)
+            prog%arrays(arr)%untracked = .true.
+            seqblks(b)%arr(ty) = arr
+        end if
+        prog%arrays(arr)%ext(1) = max(prog%arrays(arr)%ext(1), first + n)
+        syms(id)%seq_blk = b
+        syms(id)%seq_off = off
+        syms(id)%in_common = .true.
+        z = constant_int(first, TY_I8)
+        r = syms(id)%rank
+        if (r == 0) then
+            ! A scalar: a pointer to the element.
+            k = new_array(syms(id)%name, 1)
+            call set_array_type(k, ty)
+            prog%arrays(k)%is_pointer = .true.
+            syms(id)%rank = 1
+            syms(id)%arr = k
+            syms(id)%slot = 0
+            syms(id)%is_pointer = .true.
+            syms(id)%ptr_scalar = .true.
+            pc = emit(OP_PASSOC_ELEM, k, arr, z%slot, 0, 0, at_line, at_col)
+        else
+            ! An array: its elements from there, with its own bounds.
+            pc = emit(OP_BIND_AT, syms(id)%arr, arr, z%slot, 0, 0, at_line, at_col)
+            do dm = 1, r
+                vlo = constant_int(lo(dm), TY_I8)
+                vhi = constant_int(lo(dm) + ext(dm) - 1, TY_I8)
+                pc = emit(OP_ADIM, 0, dm, vlo%slot, vhi%slot, 0, at_line, at_col)
+            end do
+            pc = emit(OP_REBOUND, syms(id)%arr, 0, 0, 0, 0, at_line, at_col)
+        end if
+    end subroutine seq_place
+
     module subroutine init_length(slot, len_node)
         integer, value :: slot, len_node
         integer :: pc
@@ -573,6 +956,8 @@ contains
         character(:), allocatable :: msg, has
         if (what == 'INTEGER') then
             has = '; sfort has INTEGER kinds 1, 2, 4 and 8'
+        else if (what == 'REAL') then
+            has = '; sfort has REAL kinds 4, 8 and 16'
         else
             has = '; sfort has '//what//' kinds 4 and 8'
         end if
@@ -905,7 +1290,7 @@ contains
         integer, value :: ty
         type(val_t) :: v
         v%ty = ty
-        v%slot = new_slot(BANK_INT, '', .true., ival=value)
+        v%slot = new_slot(BANK_INT, CONST_SLOT_NAME, .true., ival=value)
     end function constant_int
 
     module function constant_real(value, ty) result(v)
@@ -913,12 +1298,22 @@ contains
         integer, value :: ty
         type(val_t) :: v
         v%ty = ty
-        if (is_complex(ty)) then
+        if (ty == TY_R16) then
+            v = constant_quad(real(value, qp))
+        else if (is_complex(ty)) then
             v%slot = new_slot(BANK_COMPLEX, '', .true., zval=cmplx(value, 0.0_dp, dp))
         else
-            v%slot = new_slot(BANK_REAL, '', .true., rval=value)
+            v%slot = new_slot(BANK_REAL, CONST_SLOT_NAME, .true., rval=value)
         end if
     end function constant_real
+
+    !> A REAL(16) constant: a COMPLEX-bank slot holding its bits.
+    module function constant_quad(value) result(v)
+        real(qp), intent(in) :: value
+        type(val_t) :: v
+        v%ty = TY_R16
+        v%slot = new_slot(BANK_COMPLEX, '', .true., zval=transfer(value, (0.0_dp, 0.0_dp)))
+    end function constant_quad
 
     ! ------------------------------------------------------------ statements
     !> A statement; afterwards the function results it made are finalized.
@@ -1763,9 +2158,9 @@ contains
     contains
         !> The type of guard gg (a wrapper type for an intrinsic type), or
         !> NO_SUCH_KIND for an intrinsic type of a kind that gfortran has and
-        !> sfort lacks, which no value can have: real(16), or real(real128),
-        !> whose kind is -1 in sfort. (An extension: a processor rejects a kind
-        !> it lacks, so with -std= it is an error. M_io has such guards.)
+        !> sfort lacks, which no value can have: real(10), complex(16) or
+        !> integer(16). (An extension: a processor rejects a kind it lacks, so
+        !> with -std= it is an error. M_io has such guards.)
         integer function guard_type(gg) result(gty)
             integer, value :: gg
             integer :: bt, ity
@@ -1785,7 +2180,8 @@ contains
             if (bt /= BASE_CHARACTER .and. nodes(gg)%a /= 0) then
                 kk = const_int(nodes(gg)%a)
                 gty = NO_SUCH_KIND
-                if (((bt == BASE_REAL .or. bt == BASE_COMPLEX) .and. (kk == 10 .or. kk == 16 .or. kk < 0)) .or. &
+                if ((bt == BASE_REAL .and. (kk == 10 .or. kk < 0)) .or. &
+                    (bt == BASE_COMPLEX .and. (kk == 10 .or. kk == 16 .or. kk < 0)) .or. &
                     ((bt == BASE_INTEGER .or. bt == BASE_LOGICAL) .and. (kk == 16 .or. kk < 0))) then
                     call std_extension('a TYPE IS guard of a kind sfort lacks', at_line, at_col)
                     return

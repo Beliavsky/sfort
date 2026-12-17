@@ -17,13 +17,16 @@ module sf_bytecode
     implicit none
     private
     public :: frame_t, new_frame, dtab_t, int_list_t, native_arg_t, native_t, native_lib_t
-    public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, new_string, &
+    public :: program_t, string_t, array_meta_t, emit, patch_target, new_slot, const_slot, new_string, &
               new_array, new_format, add_optional, set_instr, prog, BANK_INT, BANK_REAL, BANK_LOGICAL, &
               BANK_CHAR, BANK_COMPLEX, MAX_RANK
 
     integer, parameter :: BANK_INT = 1, BANK_REAL = 2, BANK_LOGICAL = 3, BANK_CHAR = 4, BANK_COMPLEX = 5
     integer, parameter :: MAX_RANK = 15
     !> A CLASS(*) value is its dynamic type times ANY_SHIFT plus the object.
+    !> The name of the slots of constants (constant_int, constant_real),
+    !> which const_slot recognizes.
+    character(*), parameter, public :: CONST_SLOT_NAME = '$const'
     integer(i8), parameter, public :: ANY_SHIFT = 4294967296_i8
     !> Rows of CLASS(*) values from VIEW_ROW up are views: ANY_SHIFT + the
     !> view's handle (<= 0).
@@ -132,6 +135,12 @@ module sf_bytecode
         OP_TRANSFER = 280, &
         ! ATAN2D and ATAN2PI (F2023), as OP_RATAN2
         OP_RATAN2D = 281, OP_RATAN2PI = 282, &
+        ! An operation on REAL(16) values, which the COMPLEX bank holds (their
+        ! bits): k = the REAL operation (OP_RADD, OP_RFUNC, OP_RLT, ...;
+        ! emit makes OP_QUAD of one with k = 16), d, a, b, c as for it. Of
+        ! a REAL(16) operand, OP_CVT_R_R (c = the result's kind, 4 or 8),
+        ! OP_CVT_R_I, OP_NINT, OP_FLOOR and OP_CEILING (c = the INTEGER kind)
+        OP_QUAD = 297, &
         ! TOKENIZE (F2023): rank-1 array d becomes the tokens (c = 1), the
         ! separators (2), or the first (3) or last (4) positions of the
         ! tokens of the string in slot a, delimited by characters of slot b
@@ -252,7 +261,7 @@ module sf_bytecode
     !> d = the address of element ib(b) (0-based) of array a; S_CF_POINTER,
     !> pointer array d associated with the address in slot a, of rank b (0:
     !> a scalar pointer) with the bounds given by OP_ADIM. k is the type code
-    !> (bank*16 + kind) of the object, or of the pointer.
+    !> (bank*32 + kind) of the object, or of the pointer.
     integer, parameter, public :: S_CLOC_SLOT = 68, S_CLOC_ELEM = 69, S_CF_POINTER = 70
     !> `S_EXTENDS`: LOGICAL d = whether dynamic type ib(a) (a derived type, 0
     !> for none) is mold's, ib(b), or an extension of it (always, when b is
@@ -281,7 +290,7 @@ module sf_bytecode
                                   S_GNU_ABORT = 81
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
-    !> types, bank*16 + kind, are smaller).
+    !> types, bank*32 + kind, are smaller).
     integer, parameter, public :: ANY_ARR_DT = 4096
     !> `IEEE_ARITHMETIC`: a (and b) are REAL arguments of kind k. Classes are
     !> ordinals: 1 signaling NaN, 2 quiet NaN, 3 -Inf, 4 negative normal,
@@ -314,6 +323,10 @@ module sf_bytecode
         character(:), allocatable :: name          !! '' for temporaries
         integer :: bank = 0, kind = 0, rank = 0
         logical :: is_allocatable = .false., is_static = .false., is_temp = .false.
+        !> A static array whose elements are not tracked as defined or not (the
+        !> storage of a COMMON block that EQUIVALENCE lays arrays over, which
+        !> several descriptors share).
+        logical :: untracked = .false.
         logical :: has_init = .false.
         !> A POINTER: its storage belongs to its target (or to an ALLOCATE).
         logical :: is_pointer = .false.
@@ -471,6 +484,22 @@ contains
         prog%nc = prog%nc + 1
         pc = prog%nc
         prog%op(pc) = op
+        if (k == 16) then
+            ! (A REAL operation of kind 16: OP_QUAD of it.)
+            select case (op)
+            case (OP_RLT:OP_RNE, OP_RADD:OP_RATAN2, OP_RFUNC, OP_CVT_I_R, OP_CVT_R_R, OP_RMODEL, OP_RATAN2D, &
+                  OP_RATAN2PI)
+                prog%op(pc) = OP_QUAD
+                prog%k(pc) = op
+                prog%d(pc) = d
+                prog%a(pc) = a
+                prog%b(pc) = b
+                prog%c(pc) = c
+                prog%line(pc) = line
+                prog%col(pc) = col
+                return
+            end select
+        end if
         prog%d(pc) = d
         prog%a(pc) = a
         prog%b(pc) = b
@@ -570,6 +599,20 @@ contains
     end function new_array
 
     !> Allocate a slot in a bank. Constants pass defined = .true. with a value.
+    !> Whether INTEGER or REAL slot s of the bank is a constant made by
+    !> constant_int or constant_real (named CONST_SLOT_NAME).
+    logical function const_slot(bank, s) result(yes)
+        integer, intent(in) :: bank, s
+        yes = .false.
+        if (s <= 0) return
+        select case (bank)
+        case (BANK_INT)
+            if (s <= prog%ni) yes = prog%idef(s) .and. prog%iname(s)%s == CONST_SLOT_NAME
+        case (BANK_REAL)
+            if (s <= prog%nr) yes = prog%rdef(s) .and. prog%rname(s)%s == CONST_SLOT_NAME
+        end select
+    end function const_slot
+
     integer function new_slot(bank, name, defined, ival, rval, lval, sval, zval) result(slot)
         integer, intent(in) :: bank
         character(*), intent(in) :: name

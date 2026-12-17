@@ -21,6 +21,7 @@ contains
         nscopes = 0
         call mark_recursive_cycles(root)
         call note_ptr_targets()
+        call find_sequenced_commons(root)
         root_node = root
         start = emit(OP_JMP, 0, 0, 0, 0, 0, 1, 1)
         ! External procedures are in a scope that encloses all program units.
@@ -239,10 +240,10 @@ contains
                 seen_decl = .true.
                 call compile_enum_type(s)
             case (N_DATA)
-                if (in_spec .and. npend_common > 0) call apply_commons()
+                if (in_spec .and. (npend_common > 0 .or. npend_equiv > 0)) call apply_commons()
                 call gen_data(s)
             case (N_EQUIV)
-                call gen_equivalence(s)
+                call pend_equivalence(s)
             case (N_COMMON)
                 call pend_common(s)
             case (N_NAMELIST)
@@ -1366,8 +1367,7 @@ contains
             call constant('int8', 1); call constant('int16', 2)
             call constant('int32', 4); call constant('int64', 8)
             call constant('real32', 4); call constant('real64', 8)
-            ! (No REAL kind of 128 bits, nor any larger: -1.)
-            call constant('real128', -1)
+            call constant('real128', 16)
             call constant('input_unit', 5); call constant('output_unit', 6); call constant('error_unit', 0)
             call constant('iostat_end', -1); call constant('iostat_eor', -2)
             ! (Storage units in bits, gfortran's values.)
@@ -1378,7 +1378,7 @@ contains
             call constant('real16', -2)
             ! (F2008: the kinds of each type that sfort has.)
             call kind_array('integer_kinds', [1, 2, 4, 8])
-            call kind_array('real_kinds', [4, 8])
+            call kind_array('real_kinds', [4, 8, 16])
             call kind_array('logical_kinds', [1, 2, 4, 8])
             call kind_array('character_kinds', [1, 4])
             ! (Coarrays: gfortran's values.)
@@ -1644,7 +1644,9 @@ contains
             if (nodes(a)%kind == N_KWARG) call error_at(a, 'a statement function takes no keyword arguments')
             ! (References in the argument first.)
             call expand_all(a)
-            at = arg_type(a)
+            ! (Canonical, as gen_expr sees it: a scalar held as a pointer, by
+            ! EQUIVALENCE, is its element, also in a subscript.)
+            at = arg_type(canon_expr(a))
             call locate(n)
             if (at /= stmt_fns(k)%dty(j)) call error_at(a, 'argument '//int_str(int(j, i8))//' of statement '// &
                 'function "'//nodes(n)%name//'" must be '//type_name(stmt_fns(k)%dty(j))//', not '//type_name(at))
@@ -1775,11 +1777,15 @@ contains
 
     !> Whether the body of procedure fn may change its dummy argument dn:
     !> assign to it (or to an element or component), read it, use it as a DO
-    !> variable, allocate or deallocate it, or pass it to a subroutine.
-    module logical function changes_dummy(fn, dn) result(yes)
+    !> variable, allocate or deallocate it, or pass it to a procedure (unless
+    !> that is an external procedure of the program whose body does not
+    !> change its dummy, followed a few calls deep).
+    module recursive logical function changes_dummy(fn, dn) result(yes)
         integer, value :: fn
         character(*), intent(in) :: dn
         logical, allocatable :: seen(:)
+        !> How many calls deep changes_dummy follows dummies.
+        integer, save :: depth = 0
         allocate (seen(size(nodes)))
         seen = .false.
         yes = walk(fn)
@@ -1799,7 +1805,13 @@ contains
                 found = base_is(nodes(n)%a)
             case (N_READ, N_ALLOCATE, N_DEALLOCATE, N_CALL_STMT, N_NULLIFY)
                 do q = 1, nkids(n)
-                    if (base_is(kid(n, q))) found = .true.
+                    if (base_is(kid(n, q))) then
+                        if (nodes(n)%kind /= N_CALL_STMT) then
+                            found = .true.
+                        else if (.not. callee_keeps(n, q)) then
+                            found = .true.
+                        end if
+                    end if
                 end do
                 if (nodes(n)%kind == N_READ) found = found .or. base_is(nodes(n)%c) .or. base_is(nodes(n)%op) .or. &
                                                    base_is(int(nodes(n)%ival))
@@ -1827,7 +1839,11 @@ contains
                         if (nodes(kid(n, q))%kind == N_NAME .or. nodes(kid(n, q))%kind == N_KWARG .or. &
                             (nodes(kid(n, q))%kind == N_CALL .and. nodes(kid(n, q))%ival <= -1 .and. &
                              nodes(kid(n, q))%ival >= -3)) then
-                            if (base_is(kid(n, q))) found = .true.
+                            if (base_is(kid(n, q))) then
+                                ! (Not an external function of the program
+                                ! that leaves it unchanged.)
+                                if (.not. callee_keeps(n, q)) found = .true.
+                            end if
                         end if
                     end do
                 end if
@@ -1848,6 +1864,48 @@ contains
                 end if
             end do
         end function walk
+
+        !> Whether CALL n (or function reference n) leaves its argument q
+        !> unchanged: an external subroutine (or function) of the program,
+        !> with a body, that does not change the dummy the argument goes to.
+        recursive logical function callee_keeps(n, q) result(keeps)
+            integer, value :: n, q
+            integer :: f, args, j, v
+            character(:), allocatable :: dummy
+            keeps = .false.
+            if (depth >= 6 .or. root_node <= 0) return
+            if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a > 0) return
+            ! (Not a name an internal procedure of fn may have.)
+            do j = 1, nkids(fn)
+                if (nodes(kid(fn, j))%kind == N_CONTAINS) return
+            end do
+            f = 0
+            do j = 1, nkids(root_node)
+                v = kid(root_node, j)
+                if (nodes(v)%kind == N_FUNCTION .and. (nodes(v)%op == 1 .eqv. nodes(n)%kind == N_CALL_STMT)) then
+                    if (nodes(v)%name == nodes(n)%name) f = v
+                end if
+            end do
+            if (f == 0) return
+            if (.not. has_body(f)) return
+            args = nodes(f)%a
+            if (args <= 0) return
+            v = kid(n, q)
+            if (nodes(v)%kind == N_KWARG) then
+                dummy = nodes(v)%name
+            else
+                ! (Positional, after no keyword.)
+                do j = 1, q - 1
+                    if (nodes(kid(n, j))%kind == N_KWARG) return
+                end do
+                if (q > nkids(args)) return
+                if (nodes(kid(args, q))%kind /= N_NAME) return
+                dummy = nodes(kid(args, q))%name
+            end if
+            depth = depth + 1
+            keeps = .not. changes_dummy(f, dummy)
+            depth = depth - 1
+        end function callee_keeps
 
         !> Whether the program has an external function named nm.
         logical function external_named(nm) result(has)
@@ -2804,7 +2862,8 @@ contains
 
     !> A procedure node without a body: name, subroutine or function, its
     !> dummies (names x1, x2, ...) declared by type ty(k), derived type
-    !> dt(k) and rank r(k), and its result type rty (for a function).
+    !> dt(k) and rank r(k) (101: rank 1, assumed-size), and its result type
+    !> rty (for a function).
     module recursive integer function made_proc(name, is_sub, ty, dt, r, rty) result(pid)
         character(*), intent(in) :: name
         logical, intent(in) :: is_sub
@@ -2855,9 +2914,9 @@ contains
             case (TY_I4, TY_I8, TY_I1, TY_I2)
                 nodes(d)%op = BASE_INTEGER
                 kn = kind_of(ety)
-            case (TY_R4, TY_R8)
+            case (TY_R4, TY_R8, TY_R16)
                 nodes(d)%op = BASE_REAL
-                kn = merge(4, 8, ety == TY_R4)
+                kn = kind_of(ety)
             case (TY_C4, TY_C8)
                 nodes(d)%op = BASE_COMPLEX
                 kn = merge(4, 8, ety == TY_C4)
@@ -2880,7 +2939,13 @@ contains
             end if
             e = new_node(N_ENTITY, at_line, at_col)
             nodes(e)%name = ename
-            if (er > 0) then
+            if (er == 101) then
+                sh = new_node(N_SHAPE, at_line, at_col)
+                rg = new_node(N_RANGE, at_line, at_col)
+                nodes(rg)%ival = 1
+                call add_kid(sh, rg)
+                nodes(e)%b = sh
+            else if (er > 0) then
                 sh = new_node(N_SHAPE, at_line, at_col)
                 do dm = 1, er
                     rg = new_node(N_RANGE, at_line, at_col)
@@ -2954,6 +3019,7 @@ contains
         integer, allocatable :: ty(:), dt(:), r(:)
         character(:), allocatable :: key, what
         logical :: is_sub
+        logical, allocatable :: seq(:)
         type(name_t), allocatable :: ktmp(:)
         integer, allocatable :: itmp(:)
         call locate(n)
@@ -2964,7 +3030,8 @@ contains
                        'real, external :: '//syms(id)%name)
         if (is_sub .and. syms(id)%ty /= TY_NONE) &
             call error('"'//syms(id)%name//'" is declared as a function; use it in an expression, not with CALL')
-        allocate (ty(nkids(n)), dt(nkids(n)), r(nkids(n)))
+        allocate (ty(nkids(n)), dt(nkids(n)), r(nkids(n)), seq(nkids(n)))
+        seq = .false.
         key = merge('S', 'F', is_sub)//int_str(int(syms(id)%ty, i8))//':'//syms(id)%name
         do k = 1, nkids(n)
             a = kid(n, k)
@@ -2994,7 +3061,20 @@ contains
                 ty(k) = value_type(a)
             end if
             r(k) = rank_of(a)
+            ! (An element of an array variable, of intrinsic type other than
+            ! CHARACTER: the procedure may take it as a scalar or as an
+            ! array that starts there, CALL F(N, V(4)) for RVEC(N).)
+            if (r(k) == 0 .and. nodes(a)%kind == N_CALL .and. ty(k) /= TY_DT .and. ty(k) /= TY_STR) then
+                i = lookup(nodes(a)%name)
+                if (i > 0) then
+                    if (syms(i)%rank > 0 .and. syms(i)%proc == 0) then
+                        seq(k) = .true.
+                        r(k) = 1
+                    end if
+                end if
+            end if
             key = key//','//int_str(int(ty(k), i8))//'/'//int_str(int(dt(k), i8))//'/'//int_str(int(r(k), i8))
+            if (seq(k)) key = key//'e'
         end do
         ipid = 0
         if (allocated(made_keys)) then
@@ -3005,8 +3085,11 @@ contains
             allocate (made_keys(0), made_pids(0))
         end if
         if (ipid == 0) then
-            ipid = made_proc('$ifc'//int_str(int(size(made_keys) + 1, i8)), is_sub, ty, dt, r, syms(id)%ty)
+            ! (An element's dummy is assumed-size, r = 101.)
+            ipid = made_proc('$ifc'//int_str(int(size(made_keys) + 1, i8)), is_sub, ty, dt, &
+                             merge(101, r, seq), syms(id)%ty)
             procs(ipid)%made_iface = .true.
+            procs(ipid)%dseq = seq
             procs(ipid)%rname = syms(id)%name
             ktmp = [made_keys, name_t(key)]
             call move_alloc(ktmp, made_keys)
@@ -3067,7 +3150,9 @@ contains
         if (procs(a)%is_sub .neqv. procs(b)%is_sub) return
         if (procs(a)%nd /= procs(b)%nd) return
         do i = 1, procs(a)%nd
-            if (procs(a)%dty(i) /= procs(b)%dty(i) .or. procs(a)%drank(i) /= procs(b)%drank(i)) return
+            if (procs(a)%dty(i) /= procs(b)%dty(i)) return
+            if (procs(a)%drank(i) /= procs(b)%drank(i) .and. .not. (seq_dummy(a, i) .and. procs(b)%dproc(i) == 0 &
+                .and. .not. procs(b)%dalloc(i) .and. .not. procs(b)%dpointer(i))) return
             if (procs(a)%dproc(i) /= 0 .neqv. procs(b)%dproc(i) /= 0) return
         end do
         if (.not. procs(a)%is_sub) then
@@ -3076,6 +3161,16 @@ contains
         end if
         yes = .true.
     end function same_interface
+
+    !> Whether dummy i of interface pid, made from a call, was given an array
+    !> element: it agrees with a scalar dummy or an array of any rank.
+    module logical function seq_dummy(pid, i) result(yes)
+        integer, value :: pid, i
+        yes = .false.
+        if (.not. allocated(procs(pid)%dseq)) return
+        if (i > size(procs(pid)%dseq)) return
+        yes = procs(pid)%dseq(i)
+    end function seq_dummy
 
     !> The table of interface pid, for calls through dummies and pointers.
     module integer function ptab_of(pid) result(t)
@@ -3949,7 +4044,7 @@ contains
                     ty = int_type(k)
                 case (BASE_REAL)
                     if (k == 0) k = 4
-                    if (k /= 4 .and. k /= 8) call error(kind_message('REAL', k))
+                    if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('REAL', k))
                     ty = real_type(k)
                 case (BASE_DOUBLE)
                     ty = TY_R8

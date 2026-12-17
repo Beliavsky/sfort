@@ -427,7 +427,13 @@ contains
             x = real_arg(1)
             y = real_arg(2)
             v = temp(TY_L)
-            pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, y%slot, S_IEEE_UNORDERED, 8, at_line, at_col)
+            if (x%ty == TY_R16 .or. y%ty == TY_R16) then
+                ! (Both REAL(16), which holds the other's values exactly.)
+                x = convert(x, TY_R16)
+                y = convert(y, TY_R16)
+            end if
+            pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, y%slot, S_IEEE_UNORDERED, merge(16, 8, x%ty == TY_R16), &
+                      at_line, at_col)
 
         case ('ieee_copy_sign', 'ieee_next_after', 'ieee_rem')
             call args2('x', 'y', 2)
@@ -440,7 +446,14 @@ contains
             end select
             k = x%ty
             ! IEEE_REM has the kind of the more precise argument.
-            if (name == 'ieee_rem' .and. y%ty == TY_R8) k = TY_R8
+            if (name == 'ieee_rem' .and. y%ty == TY_R8 .and. k /= TY_R16) k = TY_R8
+            if (name == 'ieee_rem' .and. y%ty == TY_R16) k = TY_R16
+            ! (The VM has Y of kind 4 or 8 in the REAL bank; with a REAL(16)
+            ! one, Y of the result's kind, as gfortran converts it.)
+            if (x%ty == TY_R16 .or. y%ty == TY_R16) then
+                x = convert(x, k)
+                y = convert(y, k)
+            end if
             v = temp(k)
             pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, y%slot, code, kind_of(k), at_line, at_col)
 
@@ -513,7 +526,8 @@ contains
             case default; code = OP_GE
             end select
             v = temp(TY_L)
-            pc = emit(compare_op(code, .false.), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+            pc = emit(compare_op(code, .false.), v%slot, x%slot, y%slot, 0, merge(16, 0, x%ty == TY_R16), at_line, &
+                      at_col)
 
         case ('ieee_support_rounding')
             ! Every rounding mode but IEEE_AWAY, as in gfortran.
