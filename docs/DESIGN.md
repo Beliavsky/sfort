@@ -2096,6 +2096,21 @@ unit from the source text as written, between the lines its node records
   passes to an INTENT(IN) argument is not changed by it (`keeps_arg`,
   `iface_arg_in`), so a dummy only passed there is INTENT(IN).
 
+- What is never referenced is left out (`prune_units`, before the
+  plans above): external procedures, modules and module procedures that
+  nothing kept names, starting from the main program, and, in a kept
+  module that is translated, the entities of its declarations and its
+  derived types that nothing kept names (`ent`, `ekept`). A kept entity
+  adds the names in it (its initializer and shape, its declaration's type,
+  kind and length), so a named constant used only in a kept bound stays;
+  the other statements of the specification part (COMMON, EQUIVALENCE,
+  NAMELIST, DATA, attribute statements) are walked whole, so what they name
+  stays, as does a BIND(C) declaration. Entities left out are taken out of
+  the tree (`drop_kid`), with a declaration left empty, and out of the
+  module's PUBLIC and PRIVATE lists (`pruned_ents`, by module). One comment
+  after the header counts them all (`omit_count`, `with_omitted`); the
+  report (`--verbose`) names each.
+
 - With `--interfaces` (`use_interfaces`) the same plan gives a module of
   interface bodies instead, `<file>_interfaces`: the procedures are
   written in place as external procedures, each USEing the module for the

@@ -316,9 +316,11 @@ standard Fortran for each.
   modules' cache.
 - `--keep-generated` also keeps the generated source, as `prog.sfort.f90`.
 - Procedures and modules that nothing in the program refers to are left out
-  of the generated Fortran, each named in a comment (`! sfort: omitted, never
-  referenced: ...`), so that code the program never uses cannot keep it from
-  compiling. A procedure counts as used when its name appears in code that
+  of the generated Fortran, and so are the named constants, variables and
+  derived types of a kept module that nothing kept names (not those in
+  COMMON, EQUIVALENCE, NAMELIST or DATA, or BIND(C)), so that code the
+  program never uses cannot keep it from compiling. A comment after the
+  header says how many were left out; `--verbose` names them. A procedure counts as used when its name appears in code that
   is kept, including type-bound procedures, USE lists and actual arguments,
   or when a reference to a generic interface (a function, a CALL, an
   operator) resolves to it: a specific no reference selects is left out of

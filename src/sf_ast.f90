@@ -5,7 +5,7 @@ module sf_ast
     implicit none
     private
     public :: node_t, nodes, new_node, add_kid, nkids, kid
-    public :: set_a, set_b, set_c, set_d, set_modes, set_name, set_kid
+    public :: set_a, set_b, set_c, set_d, set_modes, set_name, set_kid, drop_kid
     public :: zarg_t, zargs, nzargs, add_zarg, find_zarg
 
     !> Expression node kinds
@@ -364,6 +364,16 @@ contains
         integer, value :: id, i, v
         nodes(id)%kids(i) = v
     end subroutine set_kid
+
+    !> Remove the i-th kid of id (the others keep their order).
+    subroutine drop_kid(id, i)
+        integer, value :: id, i
+        integer :: n
+        n = nodes(id)%nk
+        if (i < 1 .or. i > n) return
+        nodes(id)%kids(i:n - 1) = nodes(id)%kids(i + 1:n)
+        nodes(id)%nk = n - 1
+    end subroutine drop_kid
 
     subroutine add_kid(parent, child)
         integer, value :: parent, child
