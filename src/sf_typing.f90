@@ -2145,12 +2145,60 @@ contains
                 if (.not. started) then
                     if (stmt_function(c)) cycle
                     started = .not. spec_stmt(c)
+                    if (started) call shadow_externals(u)
                 end if
                 call type_stmt(c)
             end if
         end do
         cur_scope = save_scope
     contains
+        !> A name unit u assigns to (or a DO variable), or passes as an
+        !> actual argument, that it does not declare is a variable of the
+        !> unit even where an external procedure of the file has that name
+        !> (only EXTERNAL makes it the procedure), as the compiler takes it
+        !> (shadow_externals there): a variable of its implicit type.
+        subroutine shadow_externals(u)
+            integer, value :: u
+            integer :: q
+            if (.not. implicit_on(cur_scope)) return
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind == N_CONTAINS) exit
+                call walk(kid(u, q))
+            end do
+        end subroutine shadow_externals
+
+        recursive subroutine walk(n)
+            integer, value :: n
+            integer :: q
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_ASSIGN, N_DO)
+                call local(nodes(n)%a)
+            case (N_CALL_STMT, N_CALL)
+                do q = 1, nkids(n)
+                    call local(kid(n, q))
+                end do
+            case (N_FUNCTION)
+                return
+            end select
+            do q = 1, nkids(n)
+                call walk(kid(n, q))
+            end do
+        end subroutine walk
+
+        subroutine local(t)
+            integer, value :: t
+            integer :: id
+            if (t <= 0) return
+            if (nodes(t)%kind /= N_NAME) return
+            if (find_in(nodes(t)%name, cur_scope) /= 0) return
+            id = lookup(nodes(t)%name, cur_scope)
+            if (id == 0) return
+            if (syms(id)%scope /= 1) return
+            if (syms(id)%what /= W_FUNC .and. syms(id)%what /= W_SUB .and. syms(id)%what /= W_EXT) return
+            id = add_implicit(nodes(t)%name, cur_scope, W_VAR)
+        end subroutine local
+
         logical function spec_stmt(st)
             integer, value :: st
             select case (nodes(st)%kind)

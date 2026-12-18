@@ -648,7 +648,23 @@ after its last character (after blanks to column 72 inside a string). A
 token split between the lines moves to the continuation line, since the
 lexer does not join tokens across lines. The driver records the line ranges
 of fixed-form files (`add_fixed_range`), and `push_scope` gives program
-units there implicit typing.
+units there implicit typing. A FORMAT statement with Hollerith edit
+descriptors (`5HHELLO`) is rewritten first, as one line with quoted strings
+(`format_holleriths`): the count says how many characters follow, which only
+the text as written tells (blanks up to column 72 count when it goes on in
+a continuation line), so this cannot wait for the lexer. ASSIGN becomes an
+INTEGER assignment of the label, and the assigned GO TO a SELECT CASE over
+its labels with a GO TO in each (in the parser).
+
+A name that a unit assigns to, uses as a DO variable or passes as an actual
+argument without declaring it is a variable of the unit, even where an
+external procedure of the file has the name (old code has a local KM in one
+unit and FUNCTION KM in another): `shadow_externals` declares each such
+name with its implicit type before the unit's statements are compiled, so
+that a use earlier in the text (in a loop) finds the variable too. The
+typing pass does the same. An actual argument naming a procedure, for a
+dummy that is not a procedure and that the procedure never mentions, is
+passed as a zero (`unused_procedure_actual`).
 
 The typing pass for the backend applies the same rules (`imp_state` and
 the letter tables by scope; `typing_implicit` from the driver; fixed-form

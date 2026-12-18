@@ -418,6 +418,7 @@ contains
                     call intrinsic_references(f)
                     call allocate_result(pid)
                     call apply_commons()
+                    call shadow_externals(f)
                     call late_rebounds()
                     call flush_ptr_inits()
                     call check_forward_types()

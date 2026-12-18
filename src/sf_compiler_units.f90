@@ -2,6 +2,12 @@
 !> Part of the compiler (see sf_compiler.f90): units.
 submodule (sf_compiler) sf_compiler_units
     implicit none
+    !> The external procedures of the file (the N_FUNCTION kids of
+    !> root_node), by name: a hash table of their nodes, open addressing.
+    !> Built for root_node with top_count kids, so that changes_dummy does
+    !> not scan a thousand units for each name it meets.
+    integer, allocatable :: top_slot(:)
+    integer :: top_root = 0, top_count = -1
 
 contains
 
@@ -263,6 +269,7 @@ contains
                 if (in_spec) call declare_internals(root, msc)
                 if (in_spec) call intrinsic_references(root)
                 if (in_spec) call apply_commons()
+                if (in_spec) call shadow_externals(root)
                 if (in_spec) call flush_ptr_inits()
                 if (in_spec) call check_forward_types()
                 in_spec = .false.
@@ -1900,13 +1907,7 @@ contains
             do j = 1, nkids(fn)
                 if (nodes(kid(fn, j))%kind == N_CONTAINS) return
             end do
-            f = 0
-            do j = 1, nkids(root_node)
-                v = kid(root_node, j)
-                if (nodes(v)%kind == N_FUNCTION .and. (nodes(v)%op == 1 .eqv. nodes(n)%kind == N_CALL_STMT)) then
-                    if (nodes(v)%name == nodes(n)%name) f = v
-                end if
-            end do
+            f = top_unit(nodes(n)%name, merge(1, 2, nodes(n)%kind == N_CALL_STMT))
             if (f == 0) return
             if (.not. has_body(f)) return
             args = nodes(f)%a
@@ -1928,17 +1929,10 @@ contains
             depth = depth - 1
         end function callee_keeps
 
-        !> Whether the program has an external function named nm.
+        !> Whether the program has an external procedure named nm.
         logical function external_named(nm) result(has)
             character(*), intent(in) :: nm
-            integer :: q
-            has = .false.
-            if (root_node <= 0) return
-            do q = 1, nkids(root_node)
-                if (nodes(kid(root_node, q))%kind == N_FUNCTION) then
-                    if (nodes(kid(root_node, q))%name == nm) has = .true.
-                end if
-            end do
+            has = top_unit(nm, 0) > 0
         end function external_named
 
         recursive logical function base_is(x) result(same)
@@ -1959,6 +1953,64 @@ contains
             end select
         end function base_is
     end function changes_dummy
+
+    !> The external procedure of the file named nm (an N_FUNCTION kid of
+    !> root_node), 0 if none: any (which 0), a subroutine (1) or a function
+    !> (2); the last of them, if there are several.
+    integer function top_unit(nm, which) result(f)
+        character(*), intent(in) :: nm
+        integer, value :: which
+        integer :: h, v, m
+        f = 0
+        if (root_node <= 0) return
+        if (top_root /= root_node .or. top_count /= nkids(root_node)) call build_top_index()
+        m = size(top_slot)
+        h = name_hash(nm, m)
+        do
+            v = top_slot(h)
+            if (v == 0) return
+            if (nodes(v)%name == nm) then
+                if (which == 0 .or. (nodes(v)%op == 1 .eqv. which == 1)) f = max(f, v)
+            end if
+            h = merge(1, h + 1, h == m)
+        end do
+    end function top_unit
+
+    !> top_slot for the kids of root_node now.
+    subroutine build_top_index()
+        integer :: q, v, h, m
+        m = 64
+        do while (m < 4*nkids(root_node))
+            m = 2*m
+        end do
+        if (allocated(top_slot)) deallocate (top_slot)
+        allocate (top_slot(m))
+        top_slot = 0
+        do q = 1, nkids(root_node)
+            v = kid(root_node, q)
+            if (nodes(v)%kind /= N_FUNCTION) cycle
+            h = name_hash(nodes(v)%name, m)
+            do while (top_slot(h) /= 0)
+                h = merge(1, h + 1, h == m)
+            end do
+            top_slot(h) = v
+        end do
+        top_root = root_node
+        top_count = nkids(root_node)
+    end subroutine build_top_index
+
+    !> A hash of nm in 1..m.
+    integer function name_hash(nm, m) result(h)
+        character(*), intent(in) :: nm
+        integer, value :: m
+        integer :: i
+        integer(8) :: x
+        x = 5381
+        do i = 1, len(nm)
+            x = modulo(x*33 + iachar(nm(i:i)), 2147483647_8)
+        end do
+        h = int(modulo(x, int(m, 8))) + 1
+    end function name_hash
 
     !> Whether procedure node f has executable statements (a body), not
     !> only a specification part, as an interface body has.
@@ -2620,9 +2672,16 @@ contains
             if (procs(pid)%dty(j) == TY_NONE) then
                 if (scopes(sc)%implicit_none) &
                     call error_at(kid(args, j), 'dummy argument "'//procs(pid)%dname(j)%s//'" has no type')
-                ! Implicitly typed, without INTENT.
+                ! Implicitly typed, without INTENT: a function's is INTENT(IN)
+                ! unless the function may change it (as for a declared one).
                 procs(pid)%dty(j) = implicit_type(procs(pid)%dname(j)%s)
-                if (.not. procs(pid)%is_sub) procs(pid)%dintent(j) = INTENT_IN
+                if (.not. procs(pid)%is_sub) then
+                    if (procs(pid)%pure .or. procs(pid)%elemental) then
+                        procs(pid)%dintent(j) = INTENT_IN
+                    else if (has_body(f)) then
+                        if (.not. changes_dummy(f, procs(pid)%dname(j)%s)) procs(pid)%dintent(j) = INTENT_IN
+                    end if
+                end if
             end if
         end do
         call locate(f)
@@ -3802,6 +3861,7 @@ contains
                     end if
                     cycle
                 end if
+                if (oact(j) /= 0) call unused_procedure_actual(j, e)
                 if (procs(pid)%dany(e) .and. procs(pid)%drank(e) == 0 .and. oact(j) /= 0) then
                     if (procs(pid)%dalloc(e) .or. procs(pid)%dany_ptr(e)) then
                         ! An ALLOCATABLE or POINTER CLASS(*) dummy: the actual
@@ -3963,6 +4023,78 @@ contains
                 actual(procs(pid)%ofirst(j) + m - 1) = leaf_node(sr, m)
             end do
         end do
+    contains
+        !> Actual argument j, for dummy e, a procedure name (as F77 code
+        !> passes on a function to a subroutine whose argument for it is
+        !> unused, NSWC's ITERT): when the procedure does not mention that
+        !> dummy, a zero of its type, which it cannot tell from the procedure.
+        subroutine unused_procedure_actual(j, e)
+            integer, value :: j, e
+            integer :: id, z
+            character(:), allocatable :: lit
+            if (nodes(oact(j))%kind /= N_NAME .or. procs(pid)%drank(e) /= 0) return
+            id = lookup(nodes(oact(j))%name)
+            if (id == 0) return
+            if (syms(id)%proc == 0) return
+            if (procs(pid)%node == 0) return
+            if (mentions(procs(pid)%node, procs(pid)%dname(e)%s)) return
+            select case (procs(pid)%dty(e))
+            case (TY_I4)
+                lit = '0'
+            case (TY_R4)
+                lit = '0.0'
+            case (TY_R8)
+                lit = '0.0d0'
+            case default
+                return
+            end select
+            z = new_node(merge(N_INT, N_REAL, lit == '0'), nodes(oact(j))%line, nodes(oact(j))%col)
+            nodes(z)%name = lit
+            oact(j) = z
+            actual(e) = z
+        end subroutine unused_procedure_actual
+
+        !> Whether the statements of unit f (not its internal procedures)
+        !> mention name.
+        logical function mentions(f, name) result(yes)
+            integer, value :: f
+            character(*), intent(in) :: name
+            integer :: k
+            yes = .false.
+            do k = 1, nkids(f)
+                if (nodes(kid(f, k))%kind == N_CONTAINS) exit
+                if (walk(kid(f, k), name)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function mentions
+
+        !> Whether node n, or a node under it, is a name, reference or
+        !> declared entity named name.
+        recursive logical function walk(n, name) result(yes)
+            integer, value :: n
+            character(*), intent(in) :: name
+            integer :: k
+            yes = .false.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_NAME, N_CALL, N_CALL_STMT, N_ENTITY)
+                if (allocated(nodes(n)%name)) yes = nodes(n)%name == name
+            end select
+            if (yes) return
+            yes = walk(nodes(n)%a, name)
+            if (.not. yes) yes = walk(nodes(n)%b, name)
+            if (.not. yes) yes = walk(nodes(n)%c, name)
+            if (.not. yes) yes = walk(nodes(n)%d, name)
+            if (yes) return
+            do k = 1, nkids(n)
+                if (walk(kid(n, k), name)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function walk
     end subroutine expand_actuals
 
     !> The element, in the current element loop, of array of structures k: a

@@ -1877,8 +1877,8 @@ contains
             else
                 if (tk(0) == T_INT .and. tk(1) == T_NAME) then
                     next_name = tx(1)
-                    if (next_name(1:1) == 'h') call error_here('Hollerith constants (nH...) in a FORMAT are not '// &
-                                                           'supported; use a quoted string')
+                    if (next_name(1:1) == 'h') call error_here('Hollerith constants (nH...) in a FORMAT are '// &
+                                                           'supported only in fixed form; use a quoted string')
                 end if
                 text = text//tx(0)
             end if
@@ -2223,7 +2223,7 @@ contains
         case ('associate')
             s = parse_associate(cname)
         case ('assign')
-            call error_here('ASSIGN and assigned GO TO are not supported')
+            s = parse_assign_label()
         case ('namelist')
             s = parse_namelist()
         case ('critical')
@@ -2661,11 +2661,79 @@ contains
             if (is_op(0, ',')) p = p + 1
             e = parse_expr()
             nodes(s)%a = e
+        else if (tk(0) == T_NAME) then
+            s = assigned_goto(s)
+            return
         else
-            call error_here('assigned GO TO is not supported; expected a label after GO TO'//found())
+            call error_here('expected a label after GO TO'//found())
         end if
         call expect_eos()
     end function parse_goto
+
+    !> ASSIGN label TO v (deleted in F95): v = label, an INTEGER assignment.
+    !> The assigned GO TO that uses v, assigned_goto, compares it with labels.
+    integer function parse_assign_label() result(s)
+        integer :: line, col, lbl, t, v
+        character(len=12) :: buf
+        line = cur_line()
+        col = cur_col()
+        call std_deleted(1995, 'the ASSIGN statement', line, col)
+        p = p + 1
+        lbl = label_value()
+        if (.not. is_word(0, 'to')) call error_here('expected TO after the label of ASSIGN'//found())
+        p = p + 1
+        if (tk(0) /= T_NAME) call error_here('expected an INTEGER variable after ASSIGN ... TO'//found())
+        t = new_node(N_NAME, cur_line(), cur_col())
+        nodes(t)%name = tx(0)
+        p = p + 1
+        call expect_eos()
+        v = new_node(N_INT, line, col)
+        write (buf, '(i0)') lbl
+        nodes(v)%name = trim(buf)
+        s = new_node(N_ASSIGN, line, col)
+        nodes(s)%a = t
+        nodes(s)%b = v
+    end function parse_assign_label
+
+    !> The assigned GO TO v [[,] (l1, l2, ...)] (deleted in F95), at v, g
+    !> being the N_GOTO made for it: SELECT CASE (v) with a CASE (li) GO TO
+    !> li for each label of the list, which it needs.
+    integer function assigned_goto(g) result(s)
+        integer, value :: g
+        integer :: line, col, c, items, lbl, k, v
+        character(len=12) :: buf
+        line = nodes(g)%line
+        col = nodes(g)%col
+        call std_deleted(1995, 'the assigned GO TO', line, col)
+        v = new_node(N_NAME, cur_line(), cur_col())
+        nodes(v)%name = tx(0)
+        p = p + 1
+        if (is_op(0, ',')) p = p + 1
+        if (.not. is_op(0, '(')) call error_here('an assigned GO TO without a list of labels is not '// &
+                                                 'supported; give them, as in GO TO '//nodes(v)%name//', (10, 20)')
+        p = p + 1
+        s = new_node(N_SELECT, line, col)
+        nodes(s)%name = ''
+        nodes(s)%a = v
+        do
+            lbl = label_value()
+            write (buf, '(i0)') lbl
+            c = new_node(N_CASE, line, col)
+            items = new_node(N_ARGLIST, line, col)
+            call set_a(c, items)
+            k = new_node(N_INT, line, col)
+            nodes(k)%name = trim(buf)
+            call add_kid(items, k)
+            k = new_node(N_GOTO, line, col)
+            nodes(k)%ival = lbl
+            call add_kid(c, k)
+            call add_kid(s, c)
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        call expect_op(')')
+        call expect_eos()
+    end function assigned_goto
 
     !> END=, ERR= or EOR= label of a READ or WRITE statement s.
     subroutine add_branch(s)

@@ -15,7 +15,11 @@
 !> Blanks are kept as they are: they are significant, as in free form, so
 !> "DO 10 I = 1, N" works but "DO10I=1,N" does not; except between the
 !> digits of a number, which old code groups, .70710 67811 86547 D0.
+!> A Hollerith edit descriptor in a FORMAT statement, 5HHELLO (deleted in
+!> F95), becomes the quoted string 'HELLO': the statement, its continuation
+!> lines joined, is then on its first line, the others left blank.
 module sf_fixed
+    use sf_std, only: std_deleted
     implicit none
     private
     public :: fixed_to_free
@@ -35,6 +39,8 @@ contains
             character(:), allocatable :: s
         end type line_t
         type(line_t), allocatable :: lines(:)
+        !> Lines rewritten whole (format_holleriths), longer than line_len.
+        logical, allocatable :: whole(:)
         character(1), allocatable :: qstart(:)
         character(1) :: q
         character(:), allocatable :: s, label, body, cont, stmt, rest, moved
@@ -48,7 +54,8 @@ contains
         if (len(text) > 0) then
             if (text(len(text):len(text)) /= achar(10)) n = n + 1
         end if
-        allocate (lines(n), qstart(n))
+        allocate (lines(n), qstart(n), whole(n))
+        whole = .false.
         k = 1
         do i = 1, n
             j = index(text(k:), achar(10))
@@ -60,6 +67,7 @@ contains
                 k = k + j
             end if
         end do
+        call format_holleriths()
         qstart = ' '
         last = 0
         q = ' '
@@ -112,7 +120,7 @@ contains
                 cycle
             end if
             width = len(s)
-            if (line_len > 0) width = min(width, line_len)
+            if (line_len > 0 .and. .not. whole(i)) width = min(width, line_len)
             s = s(1:width)
             label = pad(s(1:min(width, 5)), 5)
             cont = ' '
@@ -199,6 +207,161 @@ contains
             k = k + len(lines(i)%s) + 1
         end do
     contains
+        !> Each FORMAT statement with a Hollerith edit descriptor: its text
+        !> (columns 7 to the line length, of its first line and continuation
+        !> lines, blanks up to the line length counting in a Hollerith that
+        !> goes on), rewritten with quoted strings, on its first line.
+        subroutine format_holleriths()
+            integer :: i, j, w, nxt
+            character(:), allocatable :: t, u, lab
+            logical :: changed
+            w = line_len
+            if (w == 0) w = 72
+            i = 1
+            do while (i <= n)
+                if (.not. format_start(lines(i)%s)) then
+                    i = i + 1
+                    cycle
+                end if
+                t = text_of(lines(i)%s)
+                j = i
+                ! (Its continuation lines, comment lines between them.)
+                nxt = i + 1
+                do while (nxt <= n)
+                    if (fixed_comment(lines(nxt)%s)) then
+                        nxt = nxt + 1
+                        cycle
+                    end if
+                    if (len(lines(nxt)%s) < 6) exit
+                    if (lines(nxt)%s(6:6) == ' ' .or. lines(nxt)%s(6:6) == '0') exit
+                    if (index(lines(nxt)%s(1:6), achar(9)) > 0) exit
+                    t = pad_to(t, w - 6)//text_of(lines(nxt)%s)
+                    j = nxt
+                    nxt = nxt + 1
+                end do
+                u = unhollerith(t, i, changed)
+                if (changed) then
+                    lab = pad_to(lines(i)%s(1:min(len(lines(i)%s), 6)), 6)
+                    lines(i)%s = lab//u
+                    whole(i) = .true.
+                    do nxt = i + 1, j
+                        if (.not. fixed_comment(lines(nxt)%s)) lines(nxt)%s = ''
+                    end do
+                end if
+                i = j + 1
+            end do
+        end subroutine format_holleriths
+
+        !> Columns 7 to the line length of line s.
+        function text_of(s) result(t)
+            character(*), intent(in) :: s
+            character(:), allocatable :: t
+            integer :: e
+            e = len(s)
+            if (line_len > 0) e = min(e, line_len)
+            t = ''
+            if (e >= 7) t = s(7:e)
+        end function text_of
+
+        !> Whether line s begins a labelled FORMAT statement.
+        logical function format_start(s) result(yes)
+            character(*), intent(in) :: s
+            character(:), allocatable :: b
+            yes = .false.
+            if (len(s) < 7) return
+            if (index(s(1:6), achar(9)) > 0) return
+            if (fixed_comment(s)) return
+            if (len_trim(s(1:5)) == 0 .or. verify(trim(adjustl(s(1:5))), '0123456789') /= 0) return
+            if (s(6:6) /= ' ' .and. s(6:6) /= '0') return
+            b = adjustl(text_of(s))
+            if (len(b) < 7) return
+            if (lower(b(1:6)) /= 'format') return
+            b = adjustl(b(7:))
+            if (len(b) == 0) return
+            yes = b(1:1) == '('
+        end function format_start
+
+        !> Format text t (of line ln) with each Hollerith edit descriptor nH...
+        !> (a count after "(", ",", "/" or ":") a quoted string; changed when
+        !> it has one.
+        function unhollerith(t, ln, changed) result(r)
+            character(*), intent(in) :: t
+            integer, intent(in) :: ln
+            logical, intent(out) :: changed
+            character(:), allocatable :: r
+            character(1) :: q, prev
+            integer :: k, d, cnt, h
+            changed = .false.
+            r = ''
+            q = ' '
+            prev = ' '
+            k = 1
+            do while (k <= len(t))
+                if (q /= ' ') then
+                    if (t(k:k) == q) q = ' '
+                    r = r//t(k:k)
+                    k = k + 1
+                    cycle
+                end if
+                if (t(k:k) == '"' .or. t(k:k) == "'") then
+                    q = t(k:k)
+                else if (t(k:k) == '!') then
+                    r = r//t(k:)
+                    return
+                else if (is_digit(t(k:k)) .and. index('(,/:', prev) > 0) then
+                    d = k
+                    do while (d <= len(t))
+                        if (.not. is_digit(t(d:d))) exit
+                        d = d + 1
+                    end do
+                    if (d <= len(t)) then
+                        if (t(d:d) == 'H' .or. t(d:d) == 'h') then
+                            read (t(k:d - 1), *) cnt
+                            h = d + 1
+                            if (cnt > 0 .and. h + cnt - 1 <= len(t)) then
+                                call std_deleted(1995, 'the H edit descriptor', ln, 6 + k)
+                                r = r//"'"//doubled(t(h:h + cnt - 1))//"'"
+                                changed = .true.
+                                ! (Another may follow it directly: a comma
+                                ! between, or the two strings would make
+                                ! one with a quote.)
+                                prev = ','
+                                k = h + cnt
+                                d = verify(t(k:), ' ')
+                                if (d > 0) then
+                                    if (index(',/:)', t(k + d - 1:k + d - 1)) == 0) r = r//','
+                                end if
+                                cycle
+                            end if
+                        end if
+                    end if
+                end if
+                r = r//t(k:k)
+                if (t(k:k) /= ' ') prev = t(k:k)
+                k = k + 1
+            end do
+        end function unhollerith
+
+        !> s with each ' doubled.
+        function doubled(s) result(r)
+            character(*), intent(in) :: s
+            character(:), allocatable :: r
+            integer :: k
+            r = ''
+            do k = 1, len(s)
+                r = r//s(k:k)
+                if (s(k:k) == "'") r = r//"'"
+            end do
+        end function doubled
+
+        function pad_to(t, w) result(r)
+            character(*), intent(in) :: t
+            integer, intent(in) :: w
+            character(:), allocatable :: r
+            r = t
+            if (len(r) < w) r = r//repeat(' ', w - len(r))
+        end function pad_to
+
         function pad(t, w) result(r)
             character(*), intent(in) :: t
             integer, intent(in) :: w
@@ -207,6 +370,23 @@ contains
             if (len(r) < w) r = r//repeat(' ', w - len(r))
         end function pad
     end function fixed_to_free
+
+    !> Whether fixed-form line s is a comment line (or blank).
+    logical function fixed_comment(s) result(yes)
+        character(*), intent(in) :: s
+        character(:), allocatable :: b
+        yes = .true.
+        if (len_trim(s) == 0) return
+        if (index('Cc*Dd!', s(1:1)) > 0) return
+        if (len(s) > 6 .and. index(s(1:6), achar(9)) == 0) then
+            if (len_trim(s(1:6)) == 0) then
+                ! (Only a ! comment after blank columns 1-6.)
+                b = adjustl(s(7:))
+                if (b(1:1) == '!') return
+            end if
+        end if
+        yes = .false.
+    end function fixed_comment
 
     logical function word_char(c)
         character, intent(in) :: c

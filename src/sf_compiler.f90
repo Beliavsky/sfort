@@ -3084,6 +3084,10 @@ module sf_compiler
         module subroutine apply_commons()
         end subroutine apply_commons
 
+        module subroutine shadow_externals(f)
+            integer, value :: f
+        end subroutine shadow_externals
+
         module subroutine note_ptr_inits(s, is_mod)
             integer, value :: s
             logical, intent(in) :: is_mod

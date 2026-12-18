@@ -360,6 +360,24 @@ procedures, and the 16 driver programs give gfortran's output. So does
 seconds (gfortran builds it in 30 seconds; sfort took 8 minutes until
 2026-12-17, see below).
 
+The original, `nswc_orig.f` (115,000 lines, no INTENT, which gfortran
+compiles with `-std=legacy`), needed sfort to accept more FORTRAN 66 and 77
+(on 2026-12-17): Hollerith edit descriptors in FORMAT statements
+(`50H THE INITIAL APPROXIMATION ...`), ASSIGN and the assigned GO TO (48 and
+16 of them), local variables named as external procedures elsewhere in the
+file (KM, RK, F1), an implicitly typed scalar in EQUIVALENCE, a function
+changing an implicitly typed dummy (QSUBA's RELERR, which sfort had taken to
+be INTENT(IN)), and a function passed on to a subroutine that does not use
+it (IEGS to ITERT). It then stops at the bugs nswc.f fixes: the two in
+[code-bugs.md](code-bugs.md) found this way (INTRC1 passes one variable to
+TVAL for two arguments it may define; COMPB gives PPADD the same storage as
+a REAL and a COMPLEX array), BLKTR1's, and HFTI's at run time. With those
+fixed in a scratch copy as in nswc.f, `sfort nswc_orig.f xnswc.f` prints
+what gfortran's build prints, in 24 seconds. Compiling it took 200 seconds
+until a table of the file's procedures replaced the scan of all of them
+for each name that the analysis of which dummies a call may change met
+(nswc.f: 30 to 20 seconds).
+
 The Fortran backend translates the whole library at once, all 1062
 procedures in under a minute (it took 15 to 20 minutes until 2026-12-17):
 every procedure translated (until 2026-12-17 the 53 with COMMON were

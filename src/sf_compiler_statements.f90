@@ -350,6 +350,63 @@ contains
     !> the storage of its block's object in that position, which every unit
     !> with the block shares (created the first time). Scalars of one type in
     !> every unit; not arrays yet.
+    !> A name assigned to (or a DO variable) in unit f that the unit does not
+    !> declare is a variable of the unit, implicitly typed, even where an
+    !> external procedure of the file has that name: old code has KM a local
+    !> INTEGER in one unit and COMPLEX FUNCTION KM elsewhere. So is such a
+    !> name passed as an actual argument: only EXTERNAL would make it the
+    !> procedure. Each such name
+    !> becomes a variable before the unit's statements are compiled, so that
+    !> a use of it before the assignment (in a loop) finds it too.
+    module subroutine shadow_externals(f)
+        integer, value :: f
+        integer :: k
+        if (scopes(unit_scope)%implicit_none) return
+        do k = 1, nkids(f)
+            if (nodes(kid(f, k))%kind == N_CONTAINS) exit
+            call walk(kid(f, k))
+        end do
+    contains
+        !> The variables assigned to under n (assignments, DO loops), and the
+        !> names passed as actual arguments.
+        recursive subroutine walk(n)
+            integer, value :: n
+            integer :: j
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_ASSIGN, N_DO)
+                call local(nodes(n)%a)
+            case (N_CALL_STMT, N_CALL)
+                do j = 1, nkids(n)
+                    call local(kid(n, j))
+                end do
+            case (N_FUNCTION)
+                return
+            end select
+            do j = 1, nkids(n)
+                call walk(kid(n, j))
+            end do
+        end subroutine walk
+
+        !> Target t: a name of an external procedure of the file, undeclared
+        !> in the unit, made a variable of it.
+        subroutine local(t)
+            integer, value :: t
+            integer :: id, ty, saved
+            if (t <= 0) return
+            if (nodes(t)%kind /= N_NAME) return
+            id = lookup(nodes(t)%name)
+            if (id == 0) return
+            if (syms(id)%proc == 0 .or. syms(id)%scope == unit_scope) return
+            if (scopes(syms(id)%scope)%parent /= 0 .or. syms(id)%is_global .or. syms(id)%iface) return
+            ty = implicit_type(nodes(t)%name)
+            saved = cur_scope
+            cur_scope = unit_scope
+            id = add_symbol(nodes(t)%name, ty, new_slot(bank_of(ty), nodes(t)%name, .false.), .false.)
+            cur_scope = saved
+        end subroutine local
+    end subroutine shadow_externals
+
     module subroutine apply_commons()
         integer :: i, g, j, x, id, k, slot, bi, nseen, ty
         character(:), allocatable :: key
@@ -815,7 +872,19 @@ contains
             if (nodes(x)%kind /= N_NAME .and. nodes(x)%kind /= N_CALL) &
                 call error_at(x, 'an EQUIVALENCE object must be a variable or an array element')
             id = lookup(nodes(x)%name)
-            if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in an EQUIVALENCE statement is not declared (yet)')
+            if (id == 0 .and. nodes(x)%kind == N_NAME .and. .not. scopes(unit_scope)%implicit_none) then
+                ! (An undeclared scalar, of its implicit type.)
+                block
+                    integer :: ty, saved
+                    ty = implicit_type(nodes(x)%name)
+                    saved = cur_scope
+                    cur_scope = unit_scope
+                    id = add_symbol(nodes(x)%name, ty, new_slot(bank_of(ty), nodes(x)%name, .false.), .false.)
+                    cur_scope = saved
+                end block
+            end if
+            if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in an EQUIVALENCE statement is not declared (yet)'// &
+                                       implicit_hint())
             if (syms(id)%ty == TY_DT) call error_at(x, 'EQUIVALENCE of derived-type variables is not supported yet')
             if (syms(id)%is_global) call error_at(x, 'EQUIVALENCE of module variables is not supported yet')
             if (nodes(x)%kind == N_CALL) then
