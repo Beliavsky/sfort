@@ -129,6 +129,14 @@ module sf_emit_fortran
     type(str_t), allocatable :: cb_name(:), cb_layout(:), cb_decls(:), cb_iso(:)
     type(str_t), allocatable :: cb_vars(:)
     logical, allocatable :: cb_ok(:)
+    !> The initial values BLOCK DATA gives objects of such blocks: the
+    !> block, the object's position in it, the value as an initializer.
+    integer, allocatable :: ci_block(:), ci_pos(:)
+    type(str_t), allocatable :: ci_text(:)
+    !> While BLOCK DATA is examined (block_data_values): DATA objects in
+    !> COMMON may be initialized (whole_candidate), with bounds of named
+    !> constants.
+    logical :: data_in_common = .false.
     !> By node: for a group of a COMMON statement (an N_ARGLIST), the block
     !> written as a module (0: none); for an entity of a declaration, 1 when
     !> it declares an object of such a block (and is left out).
@@ -303,7 +311,9 @@ contains
                     call copy_unit(u, 'module '//nodes(u)%name)
                 end if
             case (N_FUNCTION)
-                if (unit_ok(u)) then
+                if (is_block_data(u)) then
+                    call emit_block_data(u)
+                else if (unit_ok(u)) then
                     call emit_procedure(u)
                     call note_unit(u, 'procedure '//nodes(u)%name)
                 else
@@ -587,14 +597,17 @@ contains
 
     !> The Fortran backend: unit u, which cannot be translated, copied as
     !> written, with a comment saying why.
-    subroutine copy_unit(u, what)
+    subroutine copy_unit(u, what, reason)
         integer, value :: u
         character(*), intent(in) :: what
+        !> Why, where not a failure of the typing.
+        character(*), intent(in), optional :: reason
         integer :: k, w, saved
         character(:), allocatable :: why
         w = unit_why_node(u)
         why = unit_why(u)
         if (w /= 0) why = why//' (line '//int_str(int(nodes(w)%line, i8))//')'
+        if (present(reason) .and. unit_ok(u)) why = reason
         if (len(why) == 0) why = 'with its module'
         call comments_before(nodes(u)%line)
         call put_comment('! sfort: copied, '//why)
@@ -1358,6 +1371,7 @@ contains
             st = kid(u, j)
             select case (nodes(st)%kind)
             case (N_COMMON, N_EQUIV, N_NAMELIST)
+                if (data_in_common .and. nodes(st)%kind == N_COMMON) cycle
                 if (mentions(st, x)) return
             case (N_DATA)
                 do k = 1, nkids(st)
@@ -1392,10 +1406,10 @@ contains
                 lo = 1
                 if (nodes(b)%kind == N_RANGE) then
                     if (nodes(b)%ival == 1 .or. nodes(b)%c /= 0) return
-                    if (.not. int_literal(nodes(b)%a, lo)) return
-                    if (.not. int_literal(nodes(b)%b, hi)) return
+                    if (.not. bound(nodes(b)%a, lo)) return
+                    if (.not. bound(nodes(b)%b, hi)) return
                 else
-                    if (.not. int_literal(b, hi)) return
+                    if (.not. bound(b, hi)) return
                 end if
                 if (hi < lo) return
                 if (real(sz, kind(1d0))*real(hi - lo + 1, kind(1d0)) > 100000) return
@@ -1405,6 +1419,13 @@ contains
             end do
         end if
         ok = .true.
+    contains
+        logical function bound(e, v)
+            integer, value :: e
+            integer(i8), intent(out) :: v
+            bound = int_literal(e, v)
+            if (.not. bound .and. data_in_common .and. e > 0) call unit_const_int(e, u, v, bound)
+        end function bound
     end function whole_candidate
 
     !> The value of INTEGER literal n (or its negation), when it is one.
@@ -5573,14 +5594,26 @@ contains
     subroutine plan_commons(root)
         integer, value :: root
         integer :: i
+        logical :: changed
         if (allocated(cb_name)) deallocate (cb_name, cb_layout, cb_decls, cb_iso, cb_vars, cb_ok)
         allocate (cb_name(0), cb_layout(0), cb_decls(0), cb_iso(0), cb_vars(0), cb_ok(0))
         if (allocated(cm_of)) deallocate (cm_of)
         allocate (cm_of(size(nodes)))
         cm_of = 0
+        if (allocated(ci_block)) deallocate (ci_block, ci_pos, ci_text)
+        allocate (ci_block(0), ci_pos(0), ci_text(0))
         if (keep_common) return
         do i = 1, nkids(root)
             if (.not. pruned(kid(root, i))) call scan_unit(kid(root, i), kid(root, i), .false.)
+        end do
+        ! (A BLOCK DATA unit gives values to all of its blocks or to none
+        ! of them: one block that stays COMMON keeps the others COMMON.)
+        do
+            changed = .false.
+            do i = 1, nkids(root)
+                if (is_block_data(kid(root, i))) call all_or_none(kid(root, i))
+            end do
+            if (.not. changed) exit
         end do
         do i = 1, nkids(root)
             if (.not. pruned(kid(root, i))) call scan_unit(kid(root, i), kid(root, i), .true.)
@@ -5619,12 +5652,141 @@ contains
                         cb_decls(b)%s = decls
                         cb_vars(b)%s = vars
                         cb_iso(b)%s = iso
-                    else if (cb_layout(b)%s /= layout) then
+                    else if (len(layout) > len(cb_layout(b)%s)) then
+                        ! (One unit's objects the first of another's, as
+                        ! COMMON /C/ N where others have N, X, K: the
+                        ! module has them all.)
+                        if (layout(1:len(cb_layout(b)%s)) /= cb_layout(b)%s) then
+                            cb_ok(b) = .false.
+                        else
+                            cb_layout(b)%s = layout
+                            cb_decls(b)%s = cb_decls(b)%s//decls_after(decls, count_of(cb_vars(b)%s))
+                            cb_vars(b)%s = cb_vars(b)%s//decls_after(vars, count_of(cb_vars(b)%s), '|')
+                            call merge_iso(cb_iso(b)%s, iso)
+                        end if
+                    else if (cb_layout(b)%s(1:len(layout)) /= layout) then
                         cb_ok(b) = .false.
+                    end if
+                    if (.not. mark .and. cb_ok(b) .and. is_block_data(top)) then
+                        if (.not. block_data_values(u, grp, b)) cb_ok(b) = .false.
                     end if
                 end do
             end do
         end subroutine scan_unit
+
+        !> The initial values the DATA statements of BLOCK DATA unit u give
+        !> the objects of group grp (block b), recorded (ci_*): false unless
+        !> every DATA statement of u gives whole variables their values as
+        !> an initializer can (find_data_inits).
+        logical function block_data_values(u, grp, b) result(ok)
+            integer, value :: u, grp, b
+            type(dinit_t), allocatable :: keep_dinits(:)
+            integer, allocatable :: keep_dsets(:)
+            integer :: q, k, arm
+            ok = .false.
+            if (allocated(dinits)) call move_alloc(dinits, keep_dinits)
+            if (allocated(dsets)) call move_alloc(dsets, keep_dsets)
+            data_in_common = .true.
+            call find_data_inits(u, .false.)
+            data_in_common = .false.
+            ok = .true.
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_DATA) cycle
+                do k = 1, nkids(kid(u, q))
+                    arm = kid(kid(u, q), k)
+                    if (.not. any(dsets == arm)) ok = .false.
+                end do
+            end do
+            if (ok) then
+                do k = 1, nkids(grp)
+                    do q = 1, size(dinits)
+                        if (dinits(q)%name /= nodes(kid(grp, k))%name) cycle
+                        if (any(ci_block == b .and. ci_pos == k)) then
+                            ! (Given twice.)
+                            ok = .false.
+                            exit
+                        end if
+                        ci_block = [ci_block, b]
+                        ci_pos = [ci_pos, k]
+                        ci_text = [ci_text, str_t(dinits(q)%init)]
+                        exit
+                    end do
+                end do
+            end if
+            deallocate (dinits, dsets)
+            if (allocated(keep_dinits)) call move_alloc(keep_dinits, dinits)
+            if (allocated(keep_dsets)) call move_alloc(keep_dsets, dsets)
+        end function block_data_values
+
+        !> BLOCK DATA unit u: if a block of it stays COMMON, every block of
+        !> it does (changed set when that changes one).
+        subroutine all_or_none(u)
+            integer, value :: u
+            integer :: q, g, b
+            logical :: all_ok
+            all_ok = .true.
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+                do g = 1, nkids(kid(u, q))
+                    b = block_index(nodes(kid(kid(u, q), g))%name)
+                    if (.not. cb_ok(b)) all_ok = .false.
+                end do
+            end do
+            if (all_ok) return
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+                do g = 1, nkids(kid(u, q))
+                    b = block_index(nodes(kid(kid(u, q), g))%name)
+                    if (cb_ok(b)) then
+                        cb_ok(b) = .false.
+                        changed = .true.
+                    end if
+                end do
+            end do
+        end subroutine all_or_none
+
+        !> The number of '|' in s.
+        integer function count_of(s) result(n)
+            character(*), intent(in) :: s
+            integer :: i
+            n = 0
+            do i = 1, len(s)
+                if (s(i:i) == '|') n = n + 1
+            end do
+        end function count_of
+
+        !> The items of s after its first n (items ending each in sep, a new
+        !> line by default).
+        function decls_after(s, n, sep) result(r)
+            character(*), intent(in) :: s
+            integer, value :: n
+            character, intent(in), optional :: sep
+            character(:), allocatable :: r
+            character :: c
+            integer :: i, k
+            c = achar(10)
+            if (present(sep)) c = sep
+            r = s
+            do k = 1, n
+                i = index(r, c)
+                r = r(i + 1:)
+            end do
+        end function decls_after
+
+        !> The ISO_FORTRAN_ENV names of more (|name|) added to iso.
+        subroutine merge_iso(iso, more)
+            character(:), allocatable, intent(inout) :: iso
+            character(*), intent(in) :: more
+            character(:), allocatable :: rest
+            integer :: i
+            rest = more(2:)
+            do
+                i = index(rest, '|')
+                if (i == 0) exit
+                if (index(iso, '|'//rest(1:i - 1)//'|') == 0) iso = iso//rest(1:i)
+                rest = rest(i + 1:)
+            end do
+        end subroutine merge_iso
 
         !> The block named nm, added if new.
         integer function block_index(nm) result(b)
@@ -5651,6 +5813,8 @@ contains
             character(:), allocatable, intent(out) :: layout, decls, vars, iso
             character(:), allocatable :: nm, ty, sh
             integer :: k, q, x, d, e, n
+            integer(i8) :: ln
+            logical :: found, okv
             ok = .false.
             layout = ''
             decls = ''
@@ -5658,7 +5822,6 @@ contains
             iso = '|'
             if (.not. unit_ok(u) .or. .not. unit_ok(top)) return
             if (nodes(top)%kind == N_MODULE) return
-            if (index(nodes(top)%name, 'block data ') == 1) return
             ! (The block in one COMMON statement of the unit.)
             n = 0
             do q = 1, nkids(u)
@@ -5674,15 +5837,24 @@ contains
                 if (x > size(ann)) return
                 select case (ann(x)%ty)
                 case (TT_INT, TT_REAL, TT_COMPLEX, TT_LOGICAL)
+                    ty = module_type(ann(x)%ty, ann(x)%kind, iso)
+                case (TT_CHAR)
+                    if (ann(x)%kind /= 1) return
+                    ty = ''
                 case default
                     return
                 end select
-                ty = module_type(ann(x)%ty, ann(x)%kind, iso)
                 sh = ''
+                ln = 1
+                found = .false.
                 do q = 1, nkids(u)
                     select case (nodes(kid(u, q))%kind)
-                    case (N_EQUIV, N_DATA)
+                    case (N_EQUIV)
                         if (names_under(kid(u, q), nm)) return
+                    case (N_DATA)
+                        ! (BLOCK DATA's: values the module's declarations
+                        ! may take, block_data_values.)
+                        if (.not. is_block_data(top) .and. names_under(kid(u, q), nm)) return
                     case (N_DECL)
                         d = kid(u, q)
                         do e = 1, nkids(d)
@@ -5690,15 +5862,30 @@ contains
                             if (iand(nodes(d)%ival, not(int(DECL_SAVE, i8))) /= 0) return
                             if (nodes(kid(d, e))%a /= 0) return
                             if (nodes(kid(d, e))%b /= 0) then
-                                sh = shape_text(nodes(kid(d, e))%b)
+                                if (.not. const_shape(nodes(kid(d, e))%b, u, sh)) return
                             else if (nodes(d)%b /= 0) then
-                                sh = shape_text(nodes(d)%b)
+                                if (.not. const_shape(nodes(d)%b, u, sh)) return
+                            end if
+                            if (ann(x)%ty == TT_CHAR) then
+                                ! (The length: the entity's own, or the
+                                ! declaration's, or 1.)
+                                found = .true.
+                                if (nodes(d)%op /= BASE_CHARACTER .or. nodes(d)%a /= 0) return
+                                if (nodes(kid(d, e))%d /= 0) then
+                                    call unit_const_int(nodes(kid(d, e))%d, u, ln, okv)
+                                    if (.not. okv) return
+                                else if (nodes(d)%c /= 0) then
+                                    call unit_const_int(nodes(d)%c, u, ln, okv)
+                                    if (.not. okv) return
+                                end if
                             end if
                         end do
                     end select
                 end do
-                if (verify(sh, '0123456789,:+-*() ') /= 0 .or. index(sh, '*') > 0) return
-                if (len(sh) > 0) sh = '('//sh//')'
+                if (ann(x)%ty == TT_CHAR) then
+                    if (.not. found .or. ln < 0) return
+                    ty = 'character(len='//int_str(ln)//')'
+                end if
                 layout = layout//ty//sh//';'
                 decls = decls//ty//' :: '//nm//sh//achar(10)
                 vars = vars//nm//'|'
@@ -5719,6 +5906,48 @@ contains
             end do
         end subroutine mark_decls
     end subroutine plan_commons
+
+    !> Whether u is a BLOCK DATA unit (which the parser makes a subroutine
+    !> named "block data" and a number).
+    logical function is_block_data(u)
+        integer, value :: u
+        is_block_data = .false.
+        if (nodes(u)%kind /= N_FUNCTION) return
+        if (.not. allocated(nodes(u)%name)) return
+        is_block_data = index(nodes(u)%name, 'block data ') == 1
+    end function is_block_data
+
+    !> The shape sh (an explicit shape of unit u) with its bounds' values,
+    !> as "(n, l:m)" (lower bounds of 1 left out); false where a bound is
+    !> not a constant.
+    logical function const_shape(sh, u, s) result(ok)
+        integer, value :: sh, u
+        character(:), allocatable, intent(out) :: s
+        integer :: j, k
+        integer(i8) :: lo, hi
+        ok = .false.
+        s = '('
+        do j = 1, nkids(sh)
+            k = kid(sh, j)
+            lo = 1
+            if (nodes(k)%kind == N_RANGE) then
+                if (nodes(k)%ival == 1 .or. nodes(k)%b == 0) return
+                if (nodes(k)%a /= 0) then
+                    call unit_const_int(nodes(k)%a, u, lo, ok)
+                    if (.not. ok) return
+                end if
+                call unit_const_int(nodes(k)%b, u, hi, ok)
+            else
+                call unit_const_int(k, u, hi, ok)
+            end if
+            if (.not. ok) return
+            if (j > 1) s = s//', '
+            if (lo /= 1) s = s//int_str(lo)//':'
+            s = s//int_str(hi)
+        end do
+        s = s//')'
+        ok = .true.
+    end function const_shape
 
     !> Whether the tree under n names variable nm (or an element of it).
     recursive logical function names_under(n, nm) result(yes)
@@ -5780,9 +6009,38 @@ contains
         end if
     end function module_type
 
+    !> BLOCK DATA unit u: left out where its blocks are modules (their
+    !> declarations have its values), else copied as written.
+    subroutine emit_block_data(u)
+        integer, value :: u
+        integer :: q, g, grp
+        character(:), allocatable :: mods, what
+        mods = ''
+        what = trim(adjustl(source_line(nodes(u)%line)))
+        do q = 1, nkids(u)
+            if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+            do g = 1, nkids(kid(u, q))
+                grp = kid(kid(u, q), g)
+                if (grp <= size(cm_of)) then
+                    if (cm_of(grp) > 0) then
+                        if (len(mods) > 0) mods = mods//', '
+                        mods = mods//'common_'//cb_name(cm_of(grp))%s
+                        cycle
+                    end if
+                end if
+                call copy_unit(u, what, 'its COMMON blocks are not written as modules')
+                return
+            end do
+        end do
+        call comments_before(nodes(u)%line)
+        cmt_last = max(cmt_last, nodes(u)%end_line)
+        call put_comment('! sfort: '//what//': its values initialize '//mods)
+        report = report//'translated '//what//' (into '//mods//')'//achar(10)
+    end subroutine emit_block_data
+
     !> The modules of the COMMON blocks plan_commons chose.
     subroutine emit_common_modules()
-        integer :: b, i
+        integer :: b, i, j, k
         character(:), allocatable :: rest, names
         do b = 1, size(cb_name)
             if (.not. cb_ok(b) .or. len(cb_layout(b)%s) == 0) cycle
@@ -5798,10 +6056,18 @@ contains
             end if
             call put('implicit none')
             rest = cb_decls(b)%s
+            k = 0
             do
                 i = index(rest, achar(10))
                 if (i == 0) exit
-                call put(rest(1:i - 1))
+                k = k + 1
+                ! (With the value BLOCK DATA gives it.)
+                j = findloc(ci_block == b .and. ci_pos == k, .true., 1)
+                if (j > 0) then
+                    call put(rest(1:i - 1)//' = '//ci_text(j)%s)
+                else
+                    call put(rest(1:i - 1))
+                end if
                 rest = rest(i + 1:)
             end do
             depth = depth - 1

@@ -19,7 +19,7 @@ module sf_typing
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
     public :: decl_type_text, kind_text, lower_bound_one
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
-    public :: typing_implicit, implicit_none_for, implicit_declarations, why_t
+    public :: typing_implicit, implicit_none_for, implicit_declarations, why_t, unit_const_int
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
@@ -682,6 +682,19 @@ contains
         proc_scope = uscope(u)
     end function proc_scope
 
+    !> The value of e, a constant INTEGER expression in unit u (named
+    !> constants of u and its hosts), where known (ok).
+    subroutine unit_const_int(e, u, v, ok)
+        integer, value :: e, u
+        integer(i8), intent(out) :: v
+        logical, intent(out) :: ok
+        v = 0
+        ok = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        call const_int(e, uscope(u), v, ok)
+    end subroutine unit_const_int
+
     integer function add_sym(name, scope, what) result(id)
         character(*), intent(in) :: name
         integer, value :: scope, what
@@ -847,9 +860,6 @@ contains
         syms(id)%elemental = iand(nodes(f)%ival, int(FN_ELEMENTAL, i8)) /= 0
         ! (BIND(C) units are copied as written, keeping it.)
         if (iand(nodes(f)%ival, int(FN_BIND, i8)) /= 0) call fail(f, 'BIND(C) is not translated yet')
-        ! (The parser makes BLOCK DATA a subroutine named "block data" and a
-        ! number.)
-        if (index(nodes(f)%name, 'block data ') == 1) call fail(f, 'BLOCK DATA is not translated yet')
         syms(id)%pnode = f
         syms(id)%inner = s
         if (nodes(f)%op /= 1) then

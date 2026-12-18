@@ -33,3 +33,7 @@ blockdata
   common /tab/ m, d(3)
   data m /3/, d /1.d0, 2.d0, 3.d0/
 end
+! EMIT-CONTAINS: integer :: k(4) = [1, 2, 7, 7]
+! EMIT-CONTAINS: use common_c, only: n
+! EMIT-CONTAINS: ! sfort: blockdata: its values initialize common_tab
+! EMIT-LACKS: common /c/

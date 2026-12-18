@@ -958,15 +958,24 @@ contains
                 if (nodes(kid(u, q))%kind /= N_DECL) cycle
                 do e = 1, nkids(kid(u, q))
                     if (nodes(kid(kid(u, q), e))%name /= nodes(x)%name) cycle
-                    if (nodes(kid(u, q))%op /= BASE_IMPLICIT) sig = int_str(int(nodes(kid(u, q))%op, i8))// &
-                        ':'//int_str(int(nodes(kid(u, q))%a, i8))
+                    if (nodes(kid(u, q))%op /= BASE_IMPLICIT) sig = type_sig(nodes(kid(u, q))%op, nodes(kid(u, q))%a)
                     if (sh == 0) sh = nodes(kid(kid(u, q), e))%b
                     if (sh == 0) sh = nodes(kid(u, q))%b
                 end do
             end do
             if (len(sig) == 0) then
+                ! (Typed implicitly: by an IMPLICIT statement of the unit,
+                ! or by the first letter.)
                 c = nodes(x)%name(1:1)
-                sig = merge('i', 'r', c >= 'i' .and. c <= 'n')
+                sig = merge('i4', 'r4', c >= 'i' .and. c <= 'n')
+                do q = 1, nkids(u)
+                    if (nodes(kid(u, q))%kind /= N_IMPLICIT_NONE) cycle
+                    if (iand(int(nodes(kid(u, q))%ival), IMPLICIT_MAP) == 0) cycle
+                    do e = 1, nkids(kid(u, q))
+                        d = kid(kid(u, q), e)
+                        if (c >= nodes(d)%name(1:1) .and. c <= nodes(d)%name(2:2)) sig = type_sig(nodes(d)%op, nodes(d)%a)
+                    end do
+                end do
             end if
             if (sh == 0) return
             sig = sig//'('
@@ -975,13 +984,62 @@ contains
                 case (N_INT)
                     sig = sig//int_str(nodes(kid(sh, d))%ival)//','
                 case (N_NAME)
-                    sig = sig//nodes(kid(sh, d))%name//','
+                    ! (A named constant of the unit by its value, as KV(L)
+                    ! with L = 3 is KV(3) elsewhere.)
+                    sig = sig//param_value(u, nodes(kid(sh, d))%name)//','
                 case default
                     sig = sig//'?,'
                 end select
             end do
             sig = sig//')'
         end function object_sig
+
+        !> Intrinsic type base of kind expression k (0: the default) as text
+        !> that two declarations of the type share: "r8" for DOUBLE
+        !> PRECISION, REAL(8) and REAL*8 alike.
+        function type_sig(base, k) result(s)
+            integer, value :: base, k
+            character(:), allocatable :: s, kv
+            if (k == 0) then
+                kv = '4'
+            else if (nodes(k)%kind == N_INT) then
+                kv = int_str(nodes(k)%ival)
+            else
+                ! (Another expression: this one only.)
+                kv = '#'//int_str(int(k, i8))
+            end if
+            select case (base)
+            case (BASE_INTEGER); s = 'i'//kv
+            case (BASE_REAL); s = 'r'//kv
+            case (BASE_DOUBLE); s = 'r8'
+            case (BASE_COMPLEX); s = 'c'//kv
+            case (BASE_DCOMPLEX); s = 'c8'
+            case (BASE_LOGICAL); s = 'l'//kv
+            case default; s = int_str(int(base, i8))//':'//int_str(int(k, i8))
+            end select
+        end function type_sig
+
+        !> The value of name where unit u declares it a named constant of an
+        !> integer literal, else name.
+        function param_value(u, name) result(s)
+            integer, value :: u
+            character(*), intent(in) :: name
+            character(:), allocatable :: s
+            integer :: q, e, d, v
+            s = name
+            do q = 1, nkids(u)
+                d = kid(u, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= name) cycle
+                    v = nodes(kid(d, e))%a
+                    if (v == 0) return
+                    if (nodes(v)%kind == N_INT) s = int_str(nodes(v)%ival)
+                    return
+                end do
+            end do
+        end function param_value
 
         subroutine mark(b)
             character(*), intent(in) :: b

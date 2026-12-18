@@ -329,9 +329,10 @@ standard Fortran for each.
   as they are, rather than as the DO, IF and SELECT CASE constructs they
   form.
 - `--keep-common` writes COMMON blocks as they are. By default a block that
-  every unit lays out alike (objects of the same numeric or LOGICAL types
-  and constant shapes, in order) becomes a module, `common_NAME`, which
-  each unit uses, renaming the objects to its own names.
+  every unit lays out alike (objects of the same types and constant shapes
+  and lengths, in order) becomes a module, `common_NAME`, which each unit
+  uses, renaming the objects to its own names; the values BLOCK DATA gives
+  them become the module's initializers.
 - `--specifics` writes each reference to a generic procedure or operator of a
   module as a reference to the specific procedure it resolves to:
   `halve(7)` becomes `half_int(7)`, `.twice. 4` becomes `twice_int(4)`,

@@ -1956,16 +1956,24 @@ unit from the source text as written, between the lines its node records
 
 - A COMMON block becomes a module, `common_NAME`, when every unit written
   lays it out alike (`plan_commons`, before any unit is written;
-  `--keep-common` turns it off): the same sequence of objects, each
-  INTEGER, REAL, COMPLEX or LOGICAL of the same kind and constant shape.
-  The module declares the objects by the first unit's names (kinds by
-  their ISO_FORTRAN_ENV constants), and each unit's COMMON statement
-  becomes `use common_NAME, only: local => name` for the names that
-  differ; its declarations of the objects are left out (`cm_of` marks the
-  groups of COMMON statements and the declarations' entities). A block
-  stays COMMON where it is blank COMMON, in a unit copied as written, a
-  module or BLOCK DATA, in two COMMON statements of one unit, or where an
-  object is in EQUIVALENCE or DATA, or has an attribute or initial value.
+  `--keep-common` turns it off): the same sequence of objects (or the
+  first of them), each INTEGER, REAL, COMPLEX, LOGICAL or CHARACTER of the
+  same kind, length and shape, the bounds and lengths constants (named
+  constants by their values, `unit_const_int`). The module declares the
+  objects by the first unit's names (kinds by their ISO_FORTRAN_ENV
+  constants), with the values BLOCK DATA gives them as initializers
+  (`block_data_values`, through `find_data_inits`), and each unit's COMMON
+  statement becomes `use common_NAME, only: local => name` for the names
+  that differ; its declarations of the objects are left out (`cm_of`
+  marks the groups of COMMON statements and the declarations' entities).
+  A BLOCK DATA unit whose blocks all became modules is left out (a
+  comment says where its values went); one with a block that stays COMMON
+  keeps all its blocks COMMON and is copied as written. A block stays
+  COMMON where it is blank COMMON, in a unit copied as written or a
+  module, in two COMMON statements of one unit, or where an object is in
+  EQUIVALENCE, in DATA outside BLOCK DATA (or BLOCK DATA's DATA does not
+  give whole variables their values), or has an attribute or initial
+  value.
 
   Labels are scoped by unit: each reference (`find_used_labels`, which
   ignores the tree the bytecode compiler took) records its unit, found
