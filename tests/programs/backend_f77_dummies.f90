@@ -5,7 +5,11 @@ C     EPSLN in NSWC), one named as an external procedure of the file (KA,
 C     with SUBROUTINE KA elsewhere), and one called as a function without
 C     a declaration (G), which is a dummy function of its implicit type.
 C     A function of the file named as an intrinsic (GAMMA) and referenced
-C     without a declaration is the intrinsic, as the standard has it.
+C     without a declaration is the intrinsic, as the standard has it. An
+C     EXTERNAL dummy without a type, only passed on (F of PASS, G of MID),
+C     is a function when the procedure it reaches calls it as one (H of
+C     USEF): the output gives it that type, since under IMPLICIT NONE an
+C     EXTERNAL without one is a subroutine.
       PROGRAM BF77D
       EXTERNAL SQ
       REAL B(3)
@@ -15,6 +19,22 @@ C     without a declaration is the intrinsic, as the standard has it.
       CALL TAB(SQ, 3.0, Y)
       PRINT *, Y
       PRINT *, RATIO(4.0)
+      CALL PASS(SQ, 2.0, Y)
+      PRINT *, Y
+      END
+
+      SUBROUTINE PASS(F, X, Y)
+      EXTERNAL F
+      CALL MID(F, X, Y)
+      END
+
+      SUBROUTINE MID(G, X, Y)
+      EXTERNAL G
+      CALL USEF(G, X, Y)
+      END
+
+      SUBROUTINE USEF(H, X, Y)
+      Y = H(X)
       END
 
       FUNCTION UNUSED(L)
@@ -51,3 +71,4 @@ C     without a declaration is the intrinsic, as the standard has it.
 ! EMIT-CONTAINS: integer, intent(in) :: ka
 ! EMIT-CONTAINS: real, external :: g
 ! EMIT-LACKS: external :: gamma
+! EMIT-CONTAINS: real :: x, y, f

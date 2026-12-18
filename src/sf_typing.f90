@@ -2063,6 +2063,111 @@ contains
         end do
     end subroutine declare_external
 
+    !> The dummies of procedure u declared EXTERNAL without a type and not
+    !> called in u, only passed on (QAGI1's F, given to QAGIE1, which calls
+    !> F(X, PHI)): a function, of the type the procedure they reach gives
+    !> it, when that one calls it as a function (procedure_kind). The output
+    !> then declares their type, since under IMPLICIT NONE an EXTERNAL
+    !> without one is a subroutine, and gfortran rejects a function passed
+    !> for it when it sees both units.
+    subroutine typed_external_dummies(u)
+        integer, value :: u
+        integer :: j, d, id
+        type(tinfo_t) :: t
+        if (nodes(u)%kind /= N_FUNCTION .or. nodes(u)%a <= 0) return
+        if (proc_scope(u) == 0) return
+        if (.not. implicit_on(proc_scope(u))) return
+        do j = 1, nkids(nodes(u)%a)
+            d = kid(nodes(u)%a, j)
+            if (nodes(d)%kind /= N_NAME) cycle
+            id = find_in(nodes(d)%name, proc_scope(u))
+            if (id == 0) cycle
+            if (syms(id)%what /= W_EXT) cycle
+            if (procedure_kind(u, nodes(d)%name, 0, t) /= 1) cycle
+            syms(id)%what = W_FUNC
+            syms(id)%t = t
+            call record_implicit(id)
+        end do
+    end subroutine typed_external_dummies
+
+    !> What procedure unit g does with its dummy procedure nm: 1 if it is a
+    !> function (t its type: declared, or implicit in g), 2 if a subroutine,
+    !> 0 if unknown. Found from g's declarations, its calls of nm, or else
+    !> the procedures of the file g passes nm to (up to depth 8).
+    recursive integer function procedure_kind(g, nm, depth, t) result(k)
+        integer, value :: g, depth
+        character(*), intent(in) :: nm
+        type(tinfo_t), intent(out) :: t
+        integer :: id, q
+        k = 0
+        t = tinfo_t()
+        if (g <= 0 .or. depth > 8) return
+        if (proc_scope(g) == 0) return
+        id = find_in(nm, proc_scope(g))
+        if (id > 0) then
+            if (syms(id)%what == W_FUNC .and. syms(id)%t%ty /= TT_NONE) then
+                k = 1
+                t = syms(id)%t
+                return
+            else if (syms(id)%what == W_SUB) then
+                k = 2
+                return
+            end if
+        end if
+        do q = 1, nkids(g)
+            if (nodes(kid(g, q))%kind == N_CONTAINS) exit
+            k = scan(kid(g, q))
+            if (k /= 0) return
+        end do
+    contains
+        recursive integer function scan(n) result(r)
+            integer, value :: n
+            integer :: j, h, f, a
+            r = 0
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_CALL_STMT)
+                if (nodes(n)%name == nm) then
+                    r = 2
+                    return
+                end if
+            case (N_CALL)
+                if (nodes(n)%name == nm) then
+                    r = 1
+                    if (id > 0) t = syms(id)%t
+                    if (t%ty == TT_NONE) t = implicit_tinfo(nm, proc_scope(g))
+                    return
+                end if
+            end select
+            if (nodes(n)%kind == N_CALL_STMT .or. nodes(n)%kind == N_CALL) then
+                ! (nm passed on, by position, to a procedure of the file.)
+                do j = 1, nkids(n)
+                    a = kid(n, j)
+                    if (nodes(a)%kind == N_KWARG) exit
+                    if (nodes(a)%kind /= N_NAME) cycle
+                    if (nodes(a)%name /= nm) cycle
+                    h = find_in(nodes(n)%name, 1)
+                    if (h == 0) exit
+                    f = syms(h)%pnode
+                    if (f <= 0) exit
+                    if (nodes(f)%a <= 0) exit
+                    if (j > nkids(nodes(f)%a)) exit
+                    r = procedure_kind(f, nodes(kid(nodes(f)%a, j))%name, depth + 1, t)
+                    if (r /= 0) return
+                end do
+            end if
+            r = scan(nodes(n)%a)
+            if (r == 0) r = scan(nodes(n)%b)
+            if (r == 0) r = scan(nodes(n)%c)
+            if (r == 0) r = scan(nodes(n)%d)
+            if (r /= 0) return
+            do j = 1, nkids(n)
+                r = scan(kid(n, j))
+                if (r /= 0) return
+            end do
+        end function scan
+    end function procedure_kind
+
     !> Whether name is a dummy argument of the procedure being typed.
     logical function unit_dummy(name) result(yes)
         character(*), intent(in) :: name
@@ -2178,6 +2283,7 @@ contains
         save_scope = cur_scope
         cur_scope = proc_scope(u)
         if (u == top) nlabels = 0
+        call typed_external_dummies(u)
         do j = 1, nkids(u)
             c = kid(u, j)
             if (nodes(c)%kind /= N_USE .or. nodes(c)%c /= 1) cycle

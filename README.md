@@ -555,7 +555,10 @@ Limits:
   [ ], deferred length, assumed rank, conditional expressions, ALLOCATABLE
   dummies and components, structure constructors with keywords, and more;
   not yet every rule of each standard. Without `-std` (or with
-  `-std=legacy`) nothing is checked. `tools/std_compare.py` compares the
+  `-std=legacy`) nothing is checked; `-std=legacy` also gives gfortran
+  `-std=legacy` when `--compile` builds the translation, in which every unit
+  is in one file, so that gfortran accepts arguments that old code passes
+  across units without matching their dummies. `tools/std_compare.py` compares the
   verdicts with `gfortran -std=...` over the test programs.
 - Fixed source form (FORTRAN 77): files named `.f`, `.for`, `.ftn`, `.f77`
   or `.fpp` (`.F` and the like are preprocessed first), or any file with

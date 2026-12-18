@@ -32,6 +32,10 @@ module sf_driver
     !> or standard output); --compile builds an executable from it with fc
     !> (--fc, or SFORT_FC; gfortran by default).
     logical :: emit_only = .false., compile_exe = .false., keep_generated = .false., want_types = .false.
+    !> -std=legacy was given: --compile passes it on to gfortran, which then
+    !> accepts what old code does across units (arguments that do not match
+    !> their dummies) once the translation puts the units in one file.
+    logical :: std_legacy = .false.
     character(:), allocatable :: out_path, fc_name
 
     !> A REPL step: where to save the state when the program stops; where to
@@ -278,6 +282,7 @@ contains
             case default
                 if (len(arg) > 5) then
                     if (arg(1:5) == '-std=' .or. (len(arg) > 6 .and. arg(1:min(6, len(arg))) == '--std=')) then
+                        std_legacy = arg(index(arg, '=') + 1:) == 'legacy'
                         if (.not. std_set(arg(index(arg, '=') + 1:))) then
                             write (error_unit, '(a)') 'sfort: unknown standard in '//arg//'; use f90, f95, f2003, '// &
                                 'f2008, f2018, f2023 or legacy'
@@ -408,6 +413,7 @@ contains
         end if
         if (.not. allocated(fc_name)) call get_env('SFORT_FC', 'gfortran', fc_name)
         call get_env('SFORT_FC_FLAGS', '-O2 -ffp-contract=off', flags)
+        if (std_legacy .and. index(fc_name, 'gfortran') > 0) flags = flags//' -std=legacy'
         dir = cache_dir()//sep()//'build_'//hash_hex(text//fc_name//flags)
         call make_dir(dir)
         if (keep_generated) then
@@ -853,7 +859,8 @@ contains
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
         write (output_unit, '(a)') '  -std=f2008         check the program against a standard (f90, f95, f2003, f2008, f2018,'
-        write (output_unit, '(a)') '                     f2023): later features and extensions are errors (legacy: no checks)'
+        write (output_unit, '(a)') '                     f2023): later features and extensions are errors'
+        write (output_unit, '(a)') '                     (legacy: no checks, and --compile gives gfortran -std=legacy)'
         write (output_unit, '(a)') '  -ffixed-form, -ffree-form  the source form of every file (by default, fixed for'
         write (output_unit, '(a)') '                     .f, .for, .ftn, .f77 and .fpp); -ffixed-line-length-n (72, or none)'
         write (output_unit, '(a)') '  -Idir              look for #include and INCLUDE files, gfortran module files (.mod), and'

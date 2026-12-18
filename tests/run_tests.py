@@ -141,7 +141,8 @@ def gfortran_options(path):
     # (--complex-as-real: gfortran passes the arrays by address anyway.)
     extra = ["-fallow-argument-mismatch", "-w"] if "--complex-as-real" in opts else []
     return [o for o in opts if o == "-cpp" or o[:2] in ("-D", "-U", "-I") or
-            o in ("-ffixed-form", "-ffree-form", "-fwrapv") or o.startswith("-ffixed-line-length-")] + extra
+            o in ("-ffixed-form", "-ffree-form", "-fwrapv", "-std=legacy") or
+            o.startswith("-ffixed-line-length-")] + extra
 
 
 FILE_USE = re.compile(r"^[^!\n]*\b(open|inquire|execute_command_line)\s*\(", re.I | re.M)

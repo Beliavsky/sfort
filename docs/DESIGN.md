@@ -674,7 +674,11 @@ undeclared function result, and an untyped EXTERNAL called as a function
 gets its implicit type. So does every undeclared dummy the unit does not
 call, used or not (`implicit_dummies`), before a name of the file's
 procedures could be taken for it; one it calls is a dummy function of its
-implicit type, written `real, external :: g`. A reference to a function of
+implicit type, written `real, external :: g`. An EXTERNAL dummy without a
+type that the unit only passes on is a function when the procedure of the
+file it reaches (through others too) calls it as one
+(`typed_external_dummies`): written with that type, since under IMPLICIT
+NONE an EXTERNAL without a type is a subroutine. A reference to a function of
 the file that is also an intrinsic function (to F2018), in a unit that does
 not declare it, is the intrinsic, as in the compiler
 (`intrinsic_references`): NSWC's RCOMP calls GAMMA. All are recorded, and

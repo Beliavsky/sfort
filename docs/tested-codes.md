@@ -376,13 +376,17 @@ fixed in a scratch copy as in nswc.f, `sfort nswc_orig.f xnswc.f` prints
 what gfortran's build prints, in 24 seconds. The Fortran backend translates
 all of that copy (every procedure, none copied as written), and the 16
 driver programs linked with the result print what they print with the
-original. gfortran compiles the result only with `-std=legacy`: with every
-procedure in one file it checks calls across procedures, and finds 22
-mismatches the original's separate units hide: procedures passed for
-dummies that are not procedures (IEGS's RHFCN to ITERT), functions passed
-through an untyped EXTERNAL dummy that the translation declares without a
-type, so a subroutine's (QAGI1's F, QUAD's F), and DCBCRT passing 2
-elements of ZR for DQDCRT's ZR(3), of which it uses 2. Compiling it took 200 seconds
+original. With every procedure in one file gfortran checks calls across
+procedures: the translation first had 22 mismatches the original's
+separate units hide. 14 were functions passed through an EXTERNAL dummy
+without a type (QAGI1's F, QUAD's F), which the translation declared
+without one, so a subroutine's under IMPLICIT NONE; such a dummy now gets
+the type of the procedure it reaches (`typed_external_dummies`). The other
+8 are the code's, both in [code-bugs.md](code-bugs.md): IEGS and LEAVE
+pass the function RHFCN to ITERT's REAL dummy, which it never uses, and
+DCBCRT passes 2 elements for DQDCRT's ZR(3) and ZI(3). So the result
+compiles with `-std=legacy`, not without; `sfort -std=legacy --compile`
+passes that on, and builds a driver with the library in one step. Compiling it took 200 seconds
 until a table of the file's procedures replaced the scan of all of them
 for each name that the analysis of which dummies a call may change met
 (nswc.f: 30 to 20 seconds).
