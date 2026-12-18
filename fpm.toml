@@ -17,3 +17,8 @@ source-form = "free"
 name = "sfort"
 source-dir = "app"
 main = "main.f90"
+
+[[executable]]
+name = "sfix"
+source-dir = "sfix"
+main = "main.f90"

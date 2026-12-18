@@ -56,8 +56,11 @@ contains
     !> Parse the whole source text src: tokenize it, then the program units in
     !> turn (main program, modules, submodules, external procedures, BLOCK
     !> DATA) as kids of an N_FILE root.
-    integer function parse_source(src) result(root)
+    integer function parse_source(src, library) result(root)
         character(*), intent(in) :: src
+        !> Whether a file without a main program is fine (sfix, which edits
+        !> any source file).
+        logical, intent(in), optional :: library
         integer :: u
         logical :: have_program
         call tokenize(src, tl)
@@ -97,7 +100,10 @@ contains
             end if
             call add_kid(root, u)
         end do
-        if (.not. have_program) call error_here('the file has no main program')
+        if (.not. have_program) then
+            if (.not. present(library)) call error_here('the file has no main program')
+            if (.not. library) call error_here('the file has no main program')
+        end if
         call merge_submodules(root)
         call resolve_typeofs(root, [integer ::])
     end function parse_source

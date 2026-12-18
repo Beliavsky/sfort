@@ -21,6 +21,12 @@ tests/errors/*.f90    Programs sfort must reject or stop with an error. Each fil
                       EXPECT-STDERR is compared with the first line sfort writes
                       to standard error. sfort runs with the test's directory as
                       its working directory, so messages name the bare file.
+tests/sfix/*.f90, *.f Tests of sfix, which rewrites source: the options come from
+                      a "! SFIX-OPTIONS: ..." comment (or "C SFIX-OPTIONS:" in
+                      fixed form), and sfix's output must be name.expected byte
+                      for byte (line endings normalized). Where the file has a
+                      main program, the original and the result, each built
+                      with gfortran, must also print the same.
 tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       order. Without an EXPECT file the output must match
                       gfortran's; with one ("EXIT: n" and "STDERR: first line")
@@ -54,6 +60,7 @@ import concurrent.futures
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -112,6 +119,59 @@ class Progress:
 
 
 PROGRESS = Progress()
+
+
+def find_sfix(sfort):
+    """sfix, next to sfort."""
+    d = os.path.dirname(sfort)
+    for name in ["sfix.exe", "sfix"]:
+        if os.path.exists(os.path.join(d, name)):
+            return os.path.join(d, name)
+    return None
+
+
+def sfix_test(args, sfort, workdir, path):
+    """One sfix test: None if sfix writes name.expected (and the result
+    runs as the original does), else what differs."""
+    sfix = args.sfix or find_sfix(sfort)
+    if not sfix:
+        return "sfix executable not found next to sfort; pass --sfix"
+    name = os.path.basename(path)
+    text = open(path, encoding="utf-8").read()
+    m = re.search(r"^[!cC*] SFIX-OPTIONS: (.*?)\s*$", text, re.M)
+    opts = m.group(1).split() if m else []
+    base = os.path.splitext(path)[0]
+    if not os.path.exists(base + ".expected"):
+        return "no " + os.path.basename(base) + ".expected"
+    want = normalize(open(base + ".expected", "rb").read())
+    rc, out, err = run([os.path.abspath(sfix)] + opts + [name], os.path.dirname(path))
+    if rc != 0:
+        return "sfix failed (exit {}):\n{}".format(rc, err.decode(errors="replace"))
+    got = normalize(out)
+    if got != want:
+        return "sfix output differs from the expected:\n" + first_difference(got, want)
+    if not re.search(r"^\s*program\b", text, re.M | re.I):
+        return None
+    # The original and the result, built and run.
+    wdir = test_dir(workdir, "sfix_" + name)
+    ext = os.path.splitext(name)[1]
+    outs = []
+    for which, src in (("orig", path), ("new", None)):
+        f = os.path.join(wdir, which + ext)
+        if src:
+            shutil.copyfile(src, f)
+        else:
+            open(f, "wb").write(out)
+        exe = os.path.join(wdir, which + ".exe")
+        rc, _, err = run([args.gfortran, "-std=legacy", "-w", "-o", exe, f], wdir)
+        if rc != 0:
+            return "gfortran failed to compile the {}:\n{}".format(
+                "original" if src else "result", err.decode(errors="replace"))
+        rc, o, _ = run([exe], wdir)
+        outs.append((rc, normalize(o)))
+    if outs[0] != outs[1]:
+        return "the result runs differently:\n" + first_difference(outs[1][1], outs[0][1])
+    return None
 
 
 def run(cmd, cwd, stdin_data=b""):
@@ -409,6 +469,8 @@ def collect(args):
         for d in sorted(d for d in glob.glob(os.path.join(HERE, "multi", "*")) if os.path.isdir(d)):
             tests.append(Test("multi", "multi/" + os.path.basename(d), d,
                               uses_files(glob.glob(os.path.join(d, "*.[fF]*")))))
+        for path in sorted(glob.glob(os.path.join(HERE, "sfix", "*.f90")) + glob.glob(os.path.join(HERE, "sfix", "*.f"))):
+            tests.append(Test("sfix", "sfix/" + os.path.basename(path), path, False))
     return [t for t in tests if not args.k or args.k in t.name]
 
 
@@ -456,6 +518,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sfort", help="sfort executable (default: newest under build/)")
     parser.add_argument("--gfortran", default="gfortran", help="gfortran command (default: gfortran)")
+    parser.add_argument("--sfix", help="sfix executable (default: the one next to sfort)")
     parser.add_argument("-k", help="only run tests whose file name contains this text")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
                         help="tests run at once (default: one per processor; 1 runs them one at a time)")
@@ -522,7 +585,8 @@ def main():
             ", {} skipped".format(len(skipped)) if skipped else ""))
         print_times(start, args.jobs)
         sys.exit(1 if failures else 0)
-    kinds = {"programs": program_test, "errors": error_test, "repl": repl_test, "multi": multi_test}
+    kinds = {"programs": program_test, "errors": error_test, "repl": repl_test, "multi": multi_test,
+             "sfix": sfix_test}
     with tempfile.TemporaryDirectory() as workdir:
         results = run_all(args, tests, lambda t: kinds[t.kind](args, sfort, workdir, t.path))
     PROGRESS.finish()
@@ -558,8 +622,9 @@ def main():
             failed += 1
             print("FAIL tools/stale_refs.py")
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
-    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs{})".format(
-        total - failed, failed, counts["programs"], counts["errors"], counts["repl"], counts["multi"],
+    print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs, "
+          "{} sfix tests{})".format(
+        total - failed, failed, counts["programs"], counts["errors"], counts["repl"], counts["multi"], counts["sfix"],
         "" if args.k else ", the feature checklist and tools/stale_refs.py"))
     print_times(start, args.jobs)
     sys.exit(1 if failed else 0)

@@ -41,6 +41,7 @@ python tests/run_tests.py -j 1                            # one test at a time (
 | `src/sf_std.f90` | `-std=` checks: the standard each intrinsic and feature belongs to |
 | `src/sf_gnu.f90` | gfortran's extension intrinsics rewritten into their standard equivalents (see `docs/gnu-extensions.md`) |
 | `src/sf_driver.f90` | Command line, reading and joining source files |
+| `sfix/` | sfix, a second executable: source rewrites that keep the file as written (`docs/sfix.md`); tests in `tests/sfix/` |
 | `tools/` | `compare_manifests.py` (compare sfort with gfortran on published code), `feature_status.py`, `ford_comments.py`, `stale_refs.py` |
 
 To find which submodule implements a compiler procedure, grep for

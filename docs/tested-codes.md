@@ -399,13 +399,19 @@ apart link with). With `--interfaces` the procedures stay external and a
 module, `nswc_orig_interfaces`, gives interfaces for all but ITERT: the
 library compiles with `-std=legacy`, and the 16 drivers, compiled apart and
 unchanged, link with it and print what they print with the original.
-909 of its procedures are declared PURE (97 until dummies changed only
+910 of its procedures are declared PURE (97 until dummies changed only
 on some paths got INTENT(INOUT), no call in the library passing one a
 constant; 644 until arrays DATA gives element by element, as IPMPAR's
 machine constants and the series coefficients of DPDAW, became named
-constants). Of the others, 94 have a dummy procedure, 18 change a COMMON
-variable, 16 call one that is not pure, 12 are functions that change a
-dummy, 8 keep values from DATA in a variable, 2 do I/O and 1 STOP. Compiling it took 200 seconds
+constants). Of the others, 93 have a dummy procedure, 18 change a COMMON
+variable, 16 call one that is not pure, 11 are functions that change a
+dummy, 9 keep values from DATA in a variable, 2 do I/O and 1 STOP. Few
+dummy procedures get an abstract interface (7, with 4 interfaces): most
+are entry points' (QAGI's F), which only the library's users reach, and
+FISHPACK passes REAL arrays to the COMPLEX ones of the procedures it
+passes. With `--procedure-interfaces=all` 22 dummies get one, from 17
+interfaces, 13 of them assumed, and 919 procedures are PURE; the library
+still compiles. Compiling it took 200 seconds
 until a table of the file's procedures replaced the scan of all of them
 for each name that the analysis of which dummies a call may change met
 (nswc.f: 30 to 20 seconds).

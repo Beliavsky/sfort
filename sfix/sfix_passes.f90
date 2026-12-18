@@ -1,0 +1,453 @@
+!> sfix's transformations. Each walks the syntax tree of the file and
+!> proposes edits of its text (sfix_edits), checking first that the text
+!> at each place is what it expects; where it is not, or where the change
+!> would not be safe, it leaves the code as written and says why.
+module sfix_passes
+    use sf_ast, only: nodes, nkids, kid
+    use sf_ast, only: N_DO, N_DO_WHILE, N_DO_FOREVER, N_FUNCTION, N_GOTO, N_ARITH_IF, N_KWARG, N_INT, &
+                      N_ASSIGN, N_DECL, N_ACCESS, N_PROGRAM, N_MODULE
+    use sfix_edits
+    implicit none
+    private
+    public :: fix_enddo, fix_double_colon
+
+contains
+
+    ! ------------------------------------------------------------ END DO
+
+    !> DO loops ended by a labeled statement (DO 10 I = 1, N ... 10 CONTINUE)
+    !> rewritten as DO ... END DO: the label goes from the DO statement; a
+    !> CONTINUE that ends the loop becomes END DO, another statement keeps
+    !> its place and an END DO follows it; loops ending on one statement
+    !> each get their own END DO. The label stays where something branches
+    !> to it (a GO TO in the loop to "10 END DO" is a CYCLE), unless loops
+    !> share it or the branch comes from outside the loop.
+    subroutine fix_enddo(root)
+        integer, intent(in) :: root
+        call walk(root, 0, 0)
+    contains
+        recursive subroutine walk(n, unit, chain)
+            integer, intent(in) :: n, unit, chain
+            integer :: j, u, l, last
+            if (n <= 0) return
+            u = unit
+            ! (The scoping unit, whose labels these are.)
+            if (nodes(n)%kind == N_FUNCTION .or. nodes(n)%kind == N_PROGRAM .or. nodes(n)%kind == N_MODULE) u = n
+            l = 0
+            if (is_loop(n)) then
+                l = do_label(n)
+                if (l > 0 .and. l /= chain) call loop_chain(n, l, u)
+            end if
+            last = nkids(n)
+            do j = 1, nkids(n)
+                if (j == last .and. l > 0 .and. is_loop(kid(n, j))) then
+                    call walk(kid(n, j), u, l)
+                else
+                    call walk(kid(n, j), u, 0)
+                end if
+            end do
+        end subroutine walk
+    end subroutine fix_enddo
+
+    logical function is_loop(n)
+        integer, intent(in) :: n
+        is_loop = .false.
+        if (n <= 0) return
+        is_loop = nodes(n)%kind == N_DO .or. nodes(n)%kind == N_DO_WHILE .or. nodes(n)%kind == N_DO_FOREVER
+    end function is_loop
+
+    !> The label of DO statement n (DO 10 ...), from its text; 0 for none.
+    integer function do_label(n) result(l)
+        integer, intent(in) :: n
+        integer :: c, c1, c2
+        character(:), allocatable :: t
+        l = 0
+        call label_span(n, c, c1, c2)
+        if (c1 == 0) return
+        t = line_text(nodes(n)%line)
+        read (t(c1:c2), *) l
+    end function do_label
+
+    !> Where the DO keyword of loop n is (c), and the label after it (c1:c2),
+    !> on its first line; c1 = 0 for none.
+    subroutine label_span(n, c, c1, c2)
+        integer, intent(in) :: n
+        integer, intent(out) :: c, c1, c2
+        character(:), allocatable :: t
+        c1 = 0
+        c2 = 0
+        t = line_text(nodes(n)%line)
+        c = do_column(t, nodes(n)%col)
+        if (c == 0) return
+        c1 = c + 2
+        do while (c1 <= len(t))
+            if (t(c1:c1) /= ' ') exit
+            c1 = c1 + 1
+        end do
+        c2 = c1 - 1
+        do while (c2 < len(t))
+            if (scan(t(c2 + 1:c2 + 1), '0123456789') == 0) exit
+            c2 = c2 + 1
+        end do
+        if (c2 < c1 .or. c1 == c + 2) then
+            c1 = 0
+            c2 = 0
+        end if
+    end subroutine label_span
+
+    !> The column of the DO keyword in line t, the statement starting at
+    !> column col (perhaps with a construct name, "outer: do"); 0 if not
+    !> found.
+    integer function do_column(t, col) result(c)
+        character(*), intent(in) :: t
+        integer, intent(in) :: col
+        integer :: k
+        c = 0
+        if (col < 1 .or. col + 1 > len(t)) return
+        k = col
+        if (.not. lower(t(k:k + 1)) == 'do') then
+            k = index(t(col:), ':')
+            if (k == 0) return
+            k = col + k
+            do while (k <= len(t))
+                if (t(k:k) /= ' ') exit
+                k = k + 1
+            end do
+            if (k + 1 > len(t)) return
+            if (lower(t(k:k + 1)) /= 'do') return
+        end if
+        if (k + 2 <= len(t)) then
+            if (scan(lower(t(k + 2:k + 2)), 'abcdefghijklmnopqrstuvwxyz_') > 0) return
+        end if
+        c = k
+    end function do_column
+
+    !> The loops ending on the statement labeled l, from loop n (the
+    !> outermost of them) in unit u: each rewritten with END DO.
+    subroutine loop_chain(n, l, u)
+        integer, intent(in) :: n, l, u
+        integer, allocatable :: chain(:)
+        integer :: cur, t, g, j, c, c1, c2, tcol, tline, last, indent, refs, inside
+        character(:), allocatable :: tt, word, kw, what
+        logical :: keep
+        chain = [n]
+        cur = n
+        do
+            if (nkids(cur) == 0) exit
+            t = kid(cur, nkids(cur))
+            if (.not. is_loop(t)) exit
+            if (do_label(t) /= l) exit
+            chain = [chain, t]
+            cur = t
+        end do
+        what = 'DO '//itoa(l)//' at line '//itoa(nodes(n)%line)
+        g = new_group('enddo      '//what)
+        if (nkids(cur) == 0) then
+            call drop_group(g, 'no statement ends it')
+            return
+        end if
+        t = kid(cur, nkids(cur))
+        if (nodes(t)%label /= l) then
+            call drop_group(g, 'its last statement is not labeled '//itoa(l))
+            return
+        end if
+        ! Branches to the label: none, or (one loop) only from inside it.
+        refs = count_refs(u, l, .true.)
+        inside = count_refs(n, l, .false.)
+        keep = refs > 0
+        if (keep .and. (size(chain) > 1 .or. inside /= refs)) then
+            if (size(chain) > 1) then
+                call drop_group(g, 'a branch to '//itoa(l)//', which loops share')
+            else
+                call drop_group(g, 'a branch to '//itoa(l)//' from outside the loop')
+            end if
+            return
+        end if
+        ! The DO statements lose the label.
+        do j = 1, size(chain)
+            call label_span(chain(j), c, c1, c2)
+            if (c1 == 0) then
+                call drop_group(g, 'the label of a DO statement was not found')
+                return
+            end if
+            tt = line_text(nodes(chain(j))%line)
+            ! (And a comma after it: DO 10, I = 1, N.)
+            c2 = c2 + 1
+            do while (c2 <= len(tt))
+                if (tt(c2:c2) /= ' ') exit
+                c2 = c2 + 1
+            end do
+            if (c2 <= len(tt)) then
+                if (tt(c2:c2) == ',') then
+                    c2 = c2 + 1
+                    do while (c2 <= len(tt))
+                        if (tt(c2:c2) /= ' ') exit
+                        c2 = c2 + 1
+                    end do
+                end if
+            end if
+            call add_edit(g, nodes(chain(j))%line, c + 2, c2 - c - 2, ' ')
+        end do
+        kw = line_text(nodes(n)%line)
+        kw = kw(do_column(kw, nodes(n)%col):do_column(kw, nodes(n)%col) + 1)
+        ! The statement ending them.
+        tline = nodes(t)%line
+        tt = line_text(tline)
+        ! (In fixed form, what follows column 72 is not the statement's.)
+        if (is_fixed .and. len(tt) > 72) tt = tt(1:72)
+        tcol = nodes(t)%col
+        word = ''
+        if (tcol >= 1 .and. tcol <= len(tt)) word = lower(tt(tcol:min(len(tt), tcol + 7)))
+        last = stmt_last_line(tline)
+        indent = do_column(line_text(nodes(cur)%line), nodes(cur)%col) - 1
+        if (word == 'continue' .and. trailing_ok(tt, tcol + 8)) then
+            if (keep) then
+                call add_edit(g, tline, tcol, 8, cased('end do', tt(tcol:tcol + 7)))
+            else
+                ! (Under its DO.)
+                call add_edit(g, tline, 1, tcol - 1, repeat(' ', indent))
+                call add_edit(g, tline, tcol, 8, cased('end do', tt(tcol:tcol + 7)))
+            end if
+        else if (word(1:min(5, len(word))) == 'enddo' .or. word(1:min(6, len(word))) == 'end do') then
+            if (.not. keep) call blank_label(g, tline, tcol)
+        else
+            if (.not. keep) call blank_label(g, tline, tcol)
+            call add_line_after(g, last, lead(indent)//cased('end do', kw))
+        end if
+        ! (The END DO of each enclosing loop sharing it, inside out.)
+        do j = size(chain) - 1, 1, -1
+            indent = do_column(line_text(nodes(chain(j))%line), nodes(chain(j))%col) - 1
+            call add_line_after(g, last, lead(indent)//cased('end do', kw))
+        end do
+    end subroutine loop_chain
+
+    !> Whether what follows column c of t is blank or a comment.
+    logical function trailing_ok(t, c)
+        character(*), intent(in) :: t
+        integer, intent(in) :: c
+        character(:), allocatable :: a
+        trailing_ok = .true.
+        if (c > len(t)) return
+        a = adjustl(t(c:))
+        trailing_ok = len_trim(a) == 0
+        if (.not. trailing_ok) trailing_ok = a(1:1) == '!'
+    end function trailing_ok
+
+    !> Blank the label in front of column c of line k.
+    subroutine blank_label(g, k, c)
+        integer, intent(in) :: g, k, c
+        character(:), allocatable :: t
+        integer :: i
+        t = line_text(k)
+        do i = 1, min(c - 1, len(t))
+            if (scan(t(i:i), '0123456789') > 0) call add_edit(g, k, i, 1, ' ')
+        end do
+    end subroutine blank_label
+
+    !> Indentation of a new line under a statement at column indent+1.
+    function lead(indent) result(s)
+        integer, intent(in) :: indent
+        character(:), allocatable :: s
+        if (is_fixed) then
+            s = repeat(' ', max(6, indent))
+        else
+            s = repeat(' ', max(0, indent))
+        end if
+    end function lead
+
+    !> The branches to label l in the tree at n (a unit: not its internal
+    !> procedures, which have their own labels, when whole_unit).
+    recursive integer function count_refs(n, l, whole_unit) result(k)
+        integer, intent(in) :: n, l
+        logical, intent(in) :: whole_unit
+        integer :: j, b
+        k = 0
+        if (n <= 0 .or. n > size(nodes)) return
+        select case (nodes(n)%kind)
+        case (N_GOTO)
+            if (nodes(n)%op /= 1 .and. nodes(n)%ival == l) k = k + 1
+            do j = 1, nkids(n)
+                if (nodes(kid(n, j))%ival == l) k = k + 1
+            end do
+        case (N_ARITH_IF)
+            do j = 1, nkids(n)
+                if (nodes(kid(n, j))%ival == l) k = k + 1
+            end do
+        case (N_KWARG)
+            select case (nodes(n)%name)
+            case ('err', 'end', 'eor')
+                if (nodes(n)%ival == l) k = k + 1
+                b = nodes(n)%a
+                if (b > 0) then
+                    if (nodes(b)%kind == N_INT) then
+                        if (nodes(b)%name == itoa(l)) k = k + 1
+                    end if
+                end if
+            end select
+        case (N_ASSIGN)
+            ! (ASSIGN 10 TO K.)
+            if (index(lower(line_text(nodes(n)%line)), 'assign') > 0) then
+                b = nodes(n)%b
+                if (b > 0) then
+                    if (nodes(b)%kind == N_INT) then
+                        if (nodes(b)%name == itoa(l)) k = k + 1
+                    end if
+                end if
+            end if
+        end select
+        b = nodes(n)%branches
+        if (b > 0 .and. nodes(n)%kind /= N_ACCESS) k = k + count_refs(b, l, .false.)
+        k = k + count_refs(nodes(n)%a, l, .false.) + count_refs(nodes(n)%b, l, .false.) + &
+            count_refs(nodes(n)%c, l, .false.) + count_refs(nodes(n)%d, l, .false.)
+        do j = 1, nkids(n)
+            ! (Internal and module procedures have labels of their own.)
+            if (nodes(kid(n, j))%kind == N_FUNCTION) cycle
+            k = k + count_refs(kid(n, j), l, .false.)
+        end do
+    end function count_refs
+
+    ! ------------------------------------------------------------ ::
+
+    !> Type declarations without "::" given it: REAL X, Y(10) becomes
+    !> REAL :: X, Y(10) (also in derived types and interface bodies).
+    subroutine fix_double_colon(root)
+        integer, intent(in) :: root
+        !> The declarations, and the statements they come from (line*1000 +
+        !> column): the parser may make several of one statement.
+        integer, allocatable :: decls(:), keys(:)
+        integer :: i, j, first
+        allocate (decls(0), keys(0))
+        call walk(root)
+        do i = 1, size(decls)
+            if (any(keys(1:i - 1) == keys(i))) cycle
+            ! (Of those of this statement, the one with the first entity.)
+            first = i
+            do j = i + 1, size(decls)
+                if (keys(j) /= keys(i)) cycle
+                if (before(kid(decls(j), 1), kid(decls(first), 1))) first = j
+            end do
+            call decl(decls(first))
+        end do
+    contains
+        recursive subroutine walk(n)
+            integer, intent(in) :: n
+            integer :: k
+            if (n <= 0) return
+            if (nodes(n)%kind == N_DECL .and. nkids(n) > 0) then
+                decls = [decls, n]
+                keys = [keys, nodes(n)%line*1000 + nodes(n)%col]
+            end if
+            do k = 1, nkids(n)
+                call walk(kid(n, k))
+            end do
+        end subroutine walk
+
+        logical function before(x, y)
+            integer, intent(in) :: x, y
+            before = nodes(x)%line < nodes(y)%line .or. &
+                     (nodes(x)%line == nodes(y)%line .and. nodes(x)%col < nodes(y)%col)
+        end function before
+    end subroutine fix_double_colon
+
+    subroutine decl(d)
+        integer, intent(in) :: d
+        integer :: e, g, k, c
+        character(:), allocatable :: t, between
+        if (nkids(d) == 0) return
+        e = kid(d, 1)
+        t = line_text(nodes(d)%line)
+        if (nodes(d)%col < 1 .or. nodes(d)%col > len(t)) return
+        if (.not. type_keyword(lower(t(nodes(d)%col:)))) return
+        ! (The text from the type to the first entity, on one line.)
+        if (nodes(e)%line /= nodes(d)%line) then
+            between = t(nodes(d)%col:)
+        else
+            between = t(nodes(d)%col:min(len(t), nodes(e)%col - 1))
+        end if
+        if (index(between, '::') > 0) return
+        g = new_group('::         line '//itoa(nodes(d)%line))
+        k = nodes(e)%line
+        t = line_text(k)
+        c = nodes(e)%col
+        if (c < 1 .or. c > len(t)) then
+            call drop_group(g, 'the first entity was not found')
+            return
+        end if
+        if (lower(t(c:min(len(t), c + len(nodes(e)%name) - 1))) /= nodes(e)%name) then
+            call drop_group(g, 'the first entity was not found')
+            return
+        end if
+        if (c > 1) then
+            if (t(c - 1:c - 1) == ' ') then
+                call add_edit(g, k, c, 0, ':: ')
+                return
+            end if
+        end if
+        call add_edit(g, k, c, 0, ' :: ')
+    end subroutine decl
+
+    !> Whether text t starts with a type in a type declaration.
+    logical function type_keyword(t) result(yes)
+        character(*), intent(in) :: t
+        character(:), allocatable :: s
+        integer :: i
+        s = ''
+        do i = 1, min(len(t), 40)
+            if (t(i:i) /= ' ') s = s//t(i:i)
+        end do
+        yes = starts(s, 'integer') .or. starts(s, 'real') .or. starts(s, 'doubleprecision') .or. &
+              starts(s, 'complex') .or. starts(s, 'logical') .or. starts(s, 'character') .or. &
+              starts(s, 'type(') .or. starts(s, 'class(') .or. starts(s, 'doublecomplex')
+        if (yes) yes = .not. (index(s, 'function') > 0 .and. index(s, '(') > index(s, 'function'))
+    end function type_keyword
+
+    logical function starts(a, b)
+        character(*), intent(in) :: a, b
+        starts = .false.
+        if (len(a) >= len(b)) starts = a(1:len(b)) == b
+    end function starts
+
+    ! ------------------------------------------------------------ text
+
+    function lower(s) result(r)
+        character(*), intent(in) :: s
+        character(len(s)) :: r
+        integer :: i
+        r = s
+        do i = 1, len(s)
+            if (s(i:i) >= 'A' .and. s(i:i) <= 'Z') r(i:i) = achar(iachar(s(i:i)) + 32)
+        end do
+    end function lower
+
+    !> Keyword text w (lower case) in the case of model m: all upper case,
+    !> all lower, or capitalized words.
+    function cased(w, m) result(r)
+        character(*), intent(in) :: w, m
+        character(:), allocatable :: r
+        integer :: i
+        r = w
+        if (m == lower(m)) return
+        if (index(m, achar(iachar(m(1:1)) + 32)) == 0 .and. lower(m) /= m .and. &
+            verify(m, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _') == 0) then
+            do i = 1, len(r)
+                if (r(i:i) >= 'a' .and. r(i:i) <= 'z') r(i:i) = achar(iachar(r(i:i)) - 32)
+            end do
+            return
+        end if
+        do i = 1, len(r)
+            if (i == 1) then
+                r(i:i) = achar(iachar(r(i:i)) - 32)
+            else if (r(i - 1:i - 1) == ' ' .and. r(i:i) >= 'a' .and. r(i:i) <= 'z') then
+                r(i:i) = achar(iachar(r(i:i)) - 32)
+            end if
+        end do
+    end function cased
+
+    function itoa(i) result(s)
+        integer, intent(in) :: i
+        character(:), allocatable :: s
+        character(len=12) :: b
+        write (b, '(i0)') i
+        s = trim(b)
+    end function itoa
+end module sfix_passes

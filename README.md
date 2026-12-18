@@ -368,6 +368,17 @@ standard Fortran for each.
   loop running there; a caller compiled with the result that passes it a
   constant is then an error, as it is if the procedure changes it.
   `none` adds none.
+- `--procedure-interfaces=none|passed|all` chooses the dummy procedures
+  declared `procedure(name)` with an abstract interface rather than
+  EXTERNAL, which lets a procedure with one be PURE. `passed` (the
+  default) gives one to a dummy the translation passes only its own
+  procedures, alike, called as they are declared; the interface is made
+  from them, and a caller outside the translation must pass a procedure
+  that matches it. `all` also gives one to a dummy nothing in the
+  translation reaches (a library's entry point), PURE and assumed from how
+  it is called: the procedures its users pass must then be PURE, have an
+  explicit interface, and match it, INTENTs included. `none` keeps
+  EXTERNAL.
 - `--no-pure` declares no procedure PURE that is not so in the source. By
   default an external procedure is declared PURE where it may be: its
   dummies have INTENT (declared or inferred; a function's all IN) and none
@@ -1417,6 +1428,9 @@ Notes on the comparison:
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, storage layout, checks and
   the measured gfortran output rules.
 - [docs/ROADMAP.md](docs/ROADMAP.md): milestones.
+- [docs/sfix.md](docs/sfix.md): sfix, built with sfort, which rewrites a
+  source file in small ways (DO ... END DO, `::` in declarations) and keeps
+  the rest as written.
 - [docs/feature-status.md](docs/feature-status.md): a checklist of Fortran
   features and sfort's support for each, with the tests that cover it;
   [docs/unsupported-features.md](docs/unsupported-features.md) lists only

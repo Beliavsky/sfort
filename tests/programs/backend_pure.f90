@@ -57,5 +57,5 @@ C     dummy procedure, TALLY keeps a saved total.
 ! EMIT-LACKS: pure real function noisy
 ! EMIT-LACKS: pure real function twice
 ! EMIT-LACKS: pure subroutine count
-! EMIT-LACKS: pure subroutine apply
+! EMIT-CONTAINS: pure subroutine apply(f, x)
 ! EMIT-LACKS: pure subroutine tally

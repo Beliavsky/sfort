@@ -1,4 +1,4 @@
-! SFORT-OPTIONS: -ffixed-form --interfaces
+! SFORT-OPTIONS: -ffixed-form --interfaces --procedure-interfaces=none
 C     --interfaces: the external procedures stay external, and a module of
 C     interfaces for them (named after the file, with _interfaces) gives
 C     their callers explicit interfaces. An interface body declares the

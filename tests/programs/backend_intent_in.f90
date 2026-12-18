@@ -1,3 +1,4 @@
+! SFORT-OPTIONS: --procedure-interfaces=none
 ! The backend declares a dummy argument without INTENT as INTENT(IN) where
 ! nothing may change it: not assigned, read, written as an internal file,
 ! a DO variable, an ASSOCIATE selector, changed by an internal procedure,

@@ -1,4 +1,4 @@
-! SFORT-OPTIONS: -ffixed-form
+! SFORT-OPTIONS: -ffixed-form --procedure-interfaces=none
 C     Dummy arguments of FORTRAN 77 units that the Fortran backend must
 C     declare under the IMPLICIT NONE it writes: one never used (L of
 C     EPSLN in NSWC), one named as an external procedure of the file (KA,

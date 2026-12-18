@@ -22,7 +22,15 @@ module sf_typing
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, implicit_none_for, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
-    public :: dummy_maybe_inout
+    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo
+    !> What the calls of the file pass for dummy procedures of its external
+    !> procedures, one entry per call and position: the procedure called
+    !> (pe_p, a node) and the dummy's position (pe_j); what is passed
+    !> (pe_kind): 1 an external procedure of the file (pe_q, its node), 2 a
+    !> dummy procedure of the calling procedure (pe_q, that procedure, and
+    !> pe_qj the dummy's position), 3 something else.
+    integer, allocatable, public :: pe_p(:), pe_j(:), pe_kind(:), pe_q(:), pe_qj(:)
+    integer, public :: npe = 0
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
@@ -879,6 +887,9 @@ contains
         integer :: i, e, p, bad, d, x, j
         character(:), allocatable :: why
         allocate (ext_why(size(nodes)), fixed_args(size(nodes)))
+        if (allocated(pe_p)) deallocate (pe_p, pe_j, pe_kind, pe_q, pe_qj)
+        allocate (pe_p(64), pe_j(64), pe_kind(64), pe_q(64), pe_qj(64))
+        npe = 0
         do i = 1, npcall
             e = pcall_node(i)
             if (nodes(e)%kind == N_CALL) then
@@ -886,6 +897,7 @@ contains
             end if
             p = file_proc(nodes(e)%name, pcall_scope(i), .false.)
             if (p == 0) cycle
+            call note_proc_args(e, p, pcall_scope(i))
             ! (The actual arguments that cannot be changed.)
             if (.not. allocated(fixed_args(p)%s)) fixed_args(p)%s = '|'
             do j = 1, nkids(e)
@@ -913,6 +925,95 @@ contains
                            int_str(int(nodes(e)%line, i8))//')'
         end do
     end subroutine check_file_calls
+
+    !> For call e (in scope sc) of external procedure p: what it passes for
+    !> each dummy procedure of p (pe_p ...).
+    subroutine note_proc_args(e, p, sc)
+        integer, value :: e, p, sc
+        integer :: args, j, a, kind, q, qj, id, c, k
+        args = nodes(p)%a
+        if (args <= 0) return
+        do j = 1, min(nkids(e), nkids(args))
+            if (.not. dummy_procedure(p, nodes(kid(args, j))%name)) cycle
+            a = kid(e, j)
+            kind = 3
+            q = 0
+            qj = 0
+            if (nodes(a)%kind == N_NAME) then
+                q = file_proc(nodes(a)%name, sc, .false.)
+                if (q > 0) then
+                    kind = 1
+                else
+                    id = lookup(nodes(a)%name, sc)
+                    if (id > 0) then
+                        c = scope_node(syms(id)%scope)
+                        if (c > 0) then
+                            if (nodes(c)%kind == N_FUNCTION .and. nodes(c)%a > 0) then
+                                do k = 1, nkids(nodes(c)%a)
+                                    if (nodes(kid(nodes(c)%a, k))%name == nodes(a)%name) then
+                                        kind = 2
+                                        q = c
+                                        qj = k
+                                    end if
+                                end do
+                            end if
+                        end if
+                    end if
+                end if
+            end if
+            if (npe == size(pe_p)) then
+                pe_p = [pe_p, pe_p]
+                pe_j = [pe_j, pe_j]
+                pe_kind = [pe_kind, pe_kind]
+                pe_q = [pe_q, pe_q]
+                pe_qj = [pe_qj, pe_qj]
+            end if
+            npe = npe + 1
+            pe_p(npe) = p
+            pe_j(npe) = j
+            pe_kind(npe) = kind
+            pe_q(npe) = q
+            pe_qj(npe) = qj
+        end do
+    end subroutine note_proc_args
+
+    !> The type of name in procedure f's own scope (a dummy, or the result
+    !> variable), or of f itself as a function of the file; TT_NONE if not
+    !> known.
+    function name_tinfo(f, name) result(t)
+        integer, value :: f
+        character(*), intent(in) :: name
+        type(tinfo_t) :: t
+        integer :: id
+        t = tinfo_t()
+        if (f <= 0 .or. f > size(uscope)) return
+        if (uscope(f) == 0) return
+        id = find_in(name, uscope(f))
+        if (id == 0 .and. name == nodes(f)%name) id = find_in(name, 1)
+        if (id == 0) return
+        t = syms(id)%t
+    end function name_tinfo
+
+    !> The INTENT declared for dummy dn of procedure f: 1 IN (or VALUE),
+    !> 2 OUT, 3 INOUT, 0 none.
+    integer function dummy_intent_declared(f, dn) result(k)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, e, d
+        integer(i8) :: b
+        k = 0
+        do q = 1, nkids(f)
+            d = kid(f, q)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do e = 1, nkids(d)
+                if (nodes(kid(d, e))%name /= dn) cycle
+                b = nodes(d)%ival
+                if (iand(b, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) k = 1
+                if (iand(b, int(DECL_INTENT_OUT, i8)) /= 0) k = 2
+                if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0) k = 3
+            end do
+        end do
+    end function dummy_intent_declared
 
     !> Whether actual argument a (in scope sc) is a variable that may be
     !> changed: a variable (not a named constant, nor a dummy declared

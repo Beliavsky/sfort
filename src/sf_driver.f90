@@ -13,7 +13,7 @@ module sf_driver
     use sf_typing, only: type_file, typing_implicit
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
-                               intent_level
+                               intent_level, proc_iface_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -241,6 +241,12 @@ contains
                 intent_level = 1
             case ('--intents=all')
                 intent_level = 2
+            case ('--procedure-interfaces=none')
+                proc_iface_level = 0
+            case ('--procedure-interfaces=passed')
+                proc_iface_level = 1
+            case ('--procedure-interfaces=all')
+                proc_iface_level = 2
             case ('--specifics')
                 use_specifics = .true.
             case ('-ffixed-form')
@@ -909,6 +915,12 @@ contains
         write (output_unit, '(a)') '                     none; sure (IN, OUT, and INOUT where every call changes one); all'
         write (output_unit, '(a)') '                     (the default: also INOUT for one changed only sometimes, unless a'
         write (output_unit, '(a)') '                     call passes it a constant or expression)'
+        write (output_unit, '(a)') '  --procedure-interfaces=passed'
+        write (output_unit, '(a)') '                     with --emit-fortran or --compile, the dummy procedures given an'
+        write (output_unit, '(a)') '                     abstract interface, PROCEDURE(name): none; passed (the default:'
+        write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
+        write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
+        write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
         write (output_unit, '(a)') '  --no-pure          with --emit-fortran or --compile, declare no procedure PURE that is'
         write (output_unit, '(a)') '                     not so in the source (by default an external procedure is where'
         write (output_unit, '(a)') '                     it may be: no side effects, its dummies with INTENT)'

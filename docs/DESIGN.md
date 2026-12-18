@@ -2064,6 +2064,38 @@ unit from the source text as written, between the lines its node records
   point, a procedure calling one not pure is not. `--verbose` reports the
   reason for each (`why`). Interface bodies take PURE from the text.
 
+- A dummy procedure of a procedure of the module may be declared
+  `procedure(name) ::` with an abstract interface (`plan_proc_ifaces`,
+  after `plan_proc_module`, before `plan_pure`; `--procedure-interfaces`,
+  `proc_iface_level`). The typing pass records what each call of the
+  file's procedures passes for a dummy procedure (`note_proc_args`,
+  `pe_*`): a procedure of the file, a dummy procedure of the caller (a
+  link: whatever reaches that one reaches this), or something else. A
+  dummy that only procedures of the module reach, all with the same
+  characteristics (`iface_key`: function or subroutine, the result's type,
+  each dummy's type, kind, rank, INTENT as written, and kind of shape,
+  explicit or assumed-size, which gfortran compares), and whose calls fit
+  them (`calls_fit`: types, ranks, variables for arguments not
+  INTENT(IN); F77 passes REAL arrays where COMPLEX ones are declared),
+  gets the interface; one that something else, or nothing, reaches (an
+  entry point's, reached by the library's users) keeps EXTERNAL, as does
+  one a dummy without passes its own to. Dummies with the same key share
+  an interface, named for the types (`dp_fn_dp`, `sub_int_realv`;
+  `sub_17args` when long), made after the procedures are written from the
+  text written for the first procedure passed (`add_interface`, renamed;
+  PURE only if all those are) and put in the module before CONTAINS
+  (`absi_at`), or in the module of interfaces, whose bodies IMPORT it and
+  whose procedures USE it. At `all`, a dummy no call reaches gets one
+  assumed from its calls (`assumed_iface`): PURE, the types and ranks of
+  the actual arguments (an array assumed-size), a function's arguments
+  INTENT(IN), a subroutine's IN where a call passes a constant or
+  expression, OUT where every call passes a local variable that no
+  statement before mentions, else INOUT; nothing where the calls disagree
+  or the dummy is passed on. A call of such a dummy counts for PURE as a
+  call of the procedures passed for it (`note_iface`), and an argument it
+  passes to an INTENT(IN) argument is not changed by it (`keeps_arg`,
+  `iface_arg_in`), so a dummy only passed there is INTENT(IN).
+
 - With `--interfaces` (`use_interfaces`) the same plan gives a module of
   interface bodies instead, `<file>_interfaces`: the procedures are
   written in place as external procedures, each USEing the module for the

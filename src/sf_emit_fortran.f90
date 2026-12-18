@@ -16,7 +16,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
-    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level
+    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -132,6 +132,31 @@ module sf_emit_fortran
     logical :: use_interfaces = .false.
     !> The unit stmts_define is looking at (for keeps_arg), or 0.
     integer :: def_unit = 0
+    !> `--procedure-interfaces=`: which dummy procedures of the module's
+    !> procedures are declared PROCEDURE(name) with an abstract interface
+    !> (plan_proc_ifaces): 0 none; 1 (the default) those the file passes
+    !> only its own procedures to, all with the same characteristics; 2 also
+    !> those no call of the file reaches, from how they are called.
+    integer :: proc_iface_level = 1
+    !> A dummy procedure given an abstract interface: the procedure (node),
+    !> the dummy's position, the interface (index of aifaces).
+    type :: pdum_t
+        integer :: p = 0, j = 0, iface = 0
+    end type pdum_t
+    !> An abstract interface: its name, the characteristics it states
+    !> (key), its text for one assumed (with "@@" for the name), else the
+    !> procedures of the file passed for it (srcs), the first its model.
+    type :: aiface_t
+        character(:), allocatable :: name, key, text
+        integer, allocatable :: srcs(:)
+        logical :: pure = .false., assumed = .false.
+    end type aiface_t
+    type(pdum_t), allocatable :: pdums(:)
+    type(aiface_t), allocatable :: aifaces(:)
+    !> The text written for each procedure of the module (by node), the
+    !> model of the abstract interfaces; where those go in the output.
+    type(str_t), allocatable :: member_text(:)
+    integer :: absi_at = -1
     !> `--no-pure`: no procedure declared PURE that is not so in the source.
     !> By default an external procedure is (plan_pure) where nothing in it
     !> keeps it from being, so that gfortran checks that it has no side
@@ -329,6 +354,7 @@ contains
         call plan_commons(root)
         call emit_common_modules()
         call plan_proc_module(root, srcname)
+        call plan_proc_ifaces(root)
         call plan_pure(root)
         ! (The module of external procedures: after the modules it may use,
         ! before the units using it, which wait for it if they come first.)
@@ -360,7 +386,8 @@ contains
                     p0 = nwritten + len(out)
                     call emit_unit(u)
                     call flush_out()
-                    call add_interface(u, text_range(p0, nwritten + len(out)))
+                    member_text(u)%s = text_range(p0, nwritten + len(out))
+                    call add_interface(u, member_text(u)%s)
                 else
                     call emit_unit(u)
                 end if
@@ -374,7 +401,7 @@ contains
             block
                 character(:), allocatable :: m
                 integer :: q
-                m = achar(10)//'module '//pmod//achar(10)//'    interface'//achar(10)
+                m = achar(10)//'module '//pmod//achar(10)//abstract_block()//'    interface'//achar(10)
                 do q = 1, size(iface_text)
                     if (q > 1) m = m//achar(10)
                     m = m//iface_text(q)%s
@@ -408,6 +435,7 @@ contains
             call copy_unit(pending_subs(i), 'submodule '//nodes(pending_subs(i))%name)
         end do
         text = written(1:nwritten)//out
+        if (absi_at >= 0 .and. size(aifaces) > 0) text = text(1:absi_at)//abstract_block()//text(absi_at + 1:)
         summary = report
     contains
         !> The text written from position a + 1 to b (written, then out).
@@ -492,9 +520,11 @@ contains
     !> written as a module procedure, with the comments before it.
     subroutine emit_proc_module(root)
         integer, value :: root
-        integer :: i, u
+        integer :: i, u, p0
         call put_blank()
         call put('module '//pmod)
+        call flush_out()
+        absi_at = nwritten + len(out)
         call put('contains')
         depth = depth + 1
         do i = 1, nkids(root)
@@ -506,7 +536,15 @@ contains
             if (i > 1) cmt_last = nodes(kid(root, i - 1))%end_line
             trail_line = cmt_last
             call put_blank()
+            call flush_out()
+            p0 = nwritten + len(out)
             call emit_procedure(u)
+            call flush_out()
+            if (p0 >= nwritten) then
+                member_text(u)%s = out(p0 - nwritten + 1:)
+            else
+                member_text(u)%s = written(p0 + 1:nwritten)//out
+            end if
             call note_unit(u, 'procedure '//nodes(u)%name)
         end do
         depth = depth - 1
@@ -759,7 +797,750 @@ contains
         end subroutine local_names
     end subroutine plan_proc_module
 
-    !> The external procedures to declare PURE (make_pure): those translated
+    !> The abstract interfaces of dummy procedures (proc_iface_level): which
+    !> procedures of the file reach each dummy procedure of a procedure of
+    !> the module, directly or through dummies of other procedures passing
+    !> theirs on (what the typing pass recorded, pe_*). A dummy that only
+    !> procedures with the same characteristics (iface_key) reach gets an
+    !> interface made from them, shared by all dummies with those; one that
+    !> anything else may reach (an intrinsic, a procedure kept external, the
+    !> callers of a procedure the file never calls) keeps EXTERNAL, but at
+    !> level 2 one no call of the file reaches gets one assumed from how it
+    !> is called (assumed_iface).
+    subroutine plan_proc_ifaces(root)
+        integer, value :: root
+        integer, allocatable :: dp(:), dj(:), lk_to(:), lk_from(:)
+        type :: ints_t
+            integer, allocatable :: v(:)
+        end type ints_t
+        type(ints_t), allocatable :: src(:)
+        logical, allocatable :: open(:), hasent(:)
+        type(str_t), allocatable :: keys(:), texts(:)
+        integer :: i, u, k, nd, e, d, f, q, m
+        logical :: grew
+        character(:), allocatable :: key, key1, text
+        allocate (pdums(0), aifaces(0), member_text(size(nodes)))
+        if (proc_iface_level == 0 .or. .not. allocated(pmod)) return
+        if (len(pmod) == 0) return
+        ! The dummy procedures of the module's procedures.
+        allocate (dp(0), dj(0))
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. in_pmod(u) .or. nodes(u)%a <= 0) cycle
+            do k = 1, nkids(nodes(u)%a)
+                if (dummy_procedure(u, nodes(kid(nodes(u)%a, k))%name)) then
+                    dp = [dp, u]
+                    dj = [dj, k]
+                end if
+            end do
+        end do
+        nd = size(dp)
+        if (nd == 0) return
+        allocate (src(nd), open(nd), hasent(nd), lk_to(0), lk_from(0))
+        open = .false.
+        hasent = .false.
+        do d = 1, nd
+            allocate (src(d)%v(0))
+        end do
+        ! What the calls pass them.
+        do e = 1, npe
+            d = dum_at(pe_p(e), pe_j(e))
+            if (d == 0) cycle
+            hasent(d) = .true.
+            select case (pe_kind(e))
+            case (1)
+                if (len(iface_key(pe_q(e))) > 0) then
+                    if (.not. any(src(d)%v == pe_q(e))) src(d)%v = [src(d)%v, pe_q(e)]
+                else
+                    open(d) = .true.
+                end if
+            case (2)
+                f = dum_at(pe_q(e), pe_qj(e))
+                if (f == 0) then
+                    open(d) = .true.
+                else if (f /= d) then
+                    lk_to = [lk_to, d]
+                    lk_from = [lk_from, f]
+                end if
+            case default
+                open(d) = .true.
+            end select
+        end do
+        ! (A dummy no call reaches may be given anything, by the callers
+        ! from outside.)
+        do d = 1, nd
+            if (.not. hasent(d)) open(d) = .true.
+        end do
+        grew = .true.
+        do while (grew)
+            grew = .false.
+            do m = 1, size(lk_to)
+                d = lk_to(m)
+                f = lk_from(m)
+                if (open(f) .and. .not. open(d)) then
+                    open(d) = .true.
+                    grew = .true.
+                end if
+                do q = 1, size(src(f)%v)
+                    if (any(src(d)%v == src(f)%v(q))) cycle
+                    src(d)%v = [src(d)%v, src(f)%v(q)]
+                    grew = .true.
+                end do
+            end do
+        end do
+        ! (Those whose sources agree and whose calls fit them; not those
+        ! another without passes its dummy to.)
+        allocate (keys(nd), texts(nd))
+        do d = 1, nd
+            key = ''
+            text = ''
+            if (.not. open(d) .and. size(src(d)%v) > 0) then
+                key = iface_key(src(d)%v(1))
+                do q = 2, size(src(d)%v)
+                    key1 = iface_key(src(d)%v(q))
+                    if (key1 /= key) key = ''
+                end do
+                if (len(key) > 0) then
+                    if (.not. calls_fit(dp(d), dj(d), src(d)%v(1))) key = ''
+                end if
+            else if (proc_iface_level == 2 .and. .not. hasent(d)) then
+                call assumed_iface(dp(d), dj(d), key, text)
+            end if
+            keys(d)%s = key
+            texts(d)%s = text
+        end do
+        grew = .true.
+        do while (grew)
+            grew = .false.
+            do m = 1, size(lk_to)
+                if (len(keys(lk_from(m))%s) == 0 .and. len(keys(lk_to(m))%s) > 0) then
+                    keys(lk_to(m))%s = ''
+                    grew = .true.
+                end if
+            end do
+        end do
+        do d = 1, nd
+            key = keys(d)%s
+            text = texts(d)%s
+            if (len(key) == 0) cycle
+            f = 0
+            do q = 1, size(aifaces)
+                if (aifaces(q)%key == key) f = q
+            end do
+            if (f == 0) then
+                key1 = iface_name(key)
+                aifaces = [aifaces, aiface_t(key1, key, text, src(d)%v, len(text) > 0, len(text) > 0)]
+                f = size(aifaces)
+            else if (.not. aifaces(f)%assumed) then
+                do q = 1, size(src(d)%v)
+                    if (.not. any(aifaces(f)%srcs == src(d)%v(q))) aifaces(f)%srcs = [aifaces(f)%srcs, src(d)%v(q)]
+                end do
+            end if
+            pdums = [pdums, pdum_t(dp(d), dj(d), f)]
+            if (use_interfaces) then
+                do q = 1, size(pm_unit)
+                    if (pm_unit(q) /= dp(d)) cycle
+                    if (index(pm_need(q)%s, '|'//aifaces(f)%name//'|') == 0) &
+                        pm_need(q)%s = pm_need(q)%s//aifaces(f)%name//'|'
+                end do
+            end if
+        end do
+    contains
+        integer function dum_at(p, j) result(r)
+            integer, value :: p, j
+            do r = 1, nd
+                if (dp(r) == p .and. dj(r) == j) return
+            end do
+            r = 0
+        end function dum_at
+
+        !> A name for the interface of key, unique: from the types, as
+        !> dp_fn_dp_int for a DOUBLE PRECISION function of a DOUBLE PRECISION
+        !> and an INTEGER, sub_... for a subroutine.
+        function iface_name(key) result(nm)
+            character(*), intent(in) :: key
+            character(:), allocatable :: nm, base
+            integer :: c, n
+            base = key(index(key, '=') + 1:)
+            if (len(base) > 40) then
+                ! (sub_17args, real_fn_5args.)
+                c = 0
+                do n = 1, len(key)
+                    if (key(n:n) == '|') c = c + 1
+                end do
+                base = base(1:index(base, '_') - 1)
+                if (index(key(1:2), 'F') > 0) base = base//'_fn'
+                base = base//'_'//int_str(int(c, i8))//'args'
+            end if
+            nm = base
+            n = 1
+            do
+                if (pm_find(nm) == 0 .and. .not. any([(aifaces(c)%name == nm, c=1, size(aifaces))])) exit
+                n = n + 1
+                nm = base//'_'//int_str(int(n, i8))
+            end do
+        end function iface_name
+    end subroutine plan_proc_ifaces
+
+    !> The declarations of u's dummy procedures with abstract interfaces,
+    !> procedure(name) :: f, at the end of its specification part (after
+    !> its own IMPLICIT NONE and declarations).
+    subroutine put_proc_dummies(u)
+        integer, value :: u
+        integer :: j
+        if (.not. allocated(pdums)) return
+        do j = 1, size(pdums)
+            if (pdums(j)%p /= u) cycle
+            call put('procedure('//aifaces(pdums(j)%iface)%name//') :: '// &
+                     nodes(kid(nodes(u)%a, pdums(j)%j))%name)
+        end do
+    end subroutine put_proc_dummies
+
+    !> Whether a dummy procedure of u has an abstract interface.
+    logical function has_pdums(u) result(yes)
+        integer, value :: u
+        yes = .false.
+        if (allocated(pdums)) yes = any(pdums%p == u)
+    end function has_pdums
+
+    !> Whether argument j of abstract interface f is INTENT(IN) (the last
+    !> character of its part of the key).
+    logical function iface_arg_in(f, j) result(yes)
+        integer, value :: f, j
+        character(:), allocatable :: k
+        integer :: c, q
+        yes = .false.
+        k = aifaces(f)%key
+        k = k(1:index(k, '=') - 1)//'|'
+        do q = 1, j
+            c = index(k, '|')
+            if (c == 0) return
+            k = k(c + 1:)
+        end do
+        c = index(k, '|')
+        if (c < 2) return
+        yes = k(c - 1:c - 1) == '1'
+    end function iface_arg_in
+
+    !> The abstract interface (index of aifaces) of dummy nm of procedure u,
+    !> or 0.
+    integer function pdum_iface(u, nm) result(f)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: q
+        f = 0
+        if (.not. allocated(pdums)) return
+        do q = 1, size(pdums)
+            if (pdums(q)%p /= u) cycle
+            if (nodes(kid(nodes(u)%a, pdums(q)%j))%name == nm) then
+                f = pdums(q)%iface
+                return
+            end if
+        end do
+    end function pdum_iface
+
+    !> The abstract interface block (with a line before it), each made from
+    !> the text written for the first procedure passed for it, renamed (and
+    !> PURE as it is), or assumed; '' for none.
+    function abstract_block() result(m)
+        character(:), allocatable :: m, b
+        integer :: f, q
+        m = ''
+        if (.not. allocated(aifaces)) return
+        if (size(aifaces) == 0) return
+        m = '    abstract interface'//achar(10)
+        do f = 1, size(aifaces)
+            if (f > 1) m = m//achar(10)
+            if (aifaces(f)%assumed) then
+                b = aifaces(f)%text
+                q = index(b, '@@')
+                do while (q > 0)
+                    b = b(1:q - 1)//aifaces(f)%name//b(q + 2:)
+                    q = index(b, '@@')
+                end do
+                report = report//'interface  '//aifaces(f)%name//': assumed, PURE'//achar(10)
+            else
+                q = aifaces(f)%srcs(1)
+                call add_interface(q, member_text(q)%s, b)
+                b = rename_word(b, nodes(q)%name, aifaces(f)%name)
+                ! (PURE only if every procedure passed for it is.)
+                if (index(b, '        pure ') == 1) then
+                    if (.not. all(make_pure(aifaces(f)%srcs))) b = '        '//b(14:)
+                end if
+                report = report//'interface  '//aifaces(f)%name//': as '//nodes(q)%name//achar(10)
+            end if
+            m = m//b
+        end do
+        m = m//'    end interface'//achar(10)
+    contains
+        !> s with each whole word a (outside quotes) replaced by b.
+        function rename_word(s, a, b) result(r)
+            character(*), intent(in) :: s, a, b
+            character(:), allocatable :: r
+            integer :: c, e
+            character :: qt
+            r = ''
+            c = 1
+            qt = ' '
+            do while (c <= len(s))
+                if (qt /= ' ') then
+                    if (s(c:c) == qt) qt = ' '
+                    r = r//s(c:c)
+                    c = c + 1
+                else if (s(c:c) == '"' .or. s(c:c) == "'") then
+                    qt = s(c:c)
+                    r = r//s(c:c)
+                    c = c + 1
+                else if (scan(s(c:c), 'abcdefghijklmnopqrstuvwxyz_') > 0) then
+                    e = c
+                    do while (e <= len(s))
+                        if (scan(s(e:e), 'abcdefghijklmnopqrstuvwxyz0123456789_') == 0) exit
+                        e = e + 1
+                    end do
+                    if (s(c:e - 1) == a) then
+                        r = r//b
+                    else
+                        r = r//s(c:e - 1)
+                    end if
+                    c = e
+                else
+                    r = r//s(c:c)
+                    c = c + 1
+                end if
+            end do
+        end function rename_word
+    end function abstract_block
+
+    !> The characteristics of procedure q as a dummy procedure's interface
+    !> would state them, as "key=name": its kind (function or subroutine)
+    !> and result, each dummy's type, kind, rank, INTENT (as the backend
+    !> writes it) and kind of shape (explicit, assumed-size, ...), which
+    !> gfortran compares; name, words for those (iface_name). '' for one
+    !> that cannot be an interface's model: not translated in the module,
+    !> or with a dummy procedure, an alternate return, a result that is an
+    !> array, a CHARACTER or derived type of its own.
+    function iface_key(q) result(key)
+        integer, value :: q
+        character(:), allocatable :: key, nm, w, rn
+        type(tinfo_t) :: t
+        integer :: args, j
+        key = ''
+        if (q <= 0) return
+        if (.not. in_pmod(q)) return
+        args = nodes(q)%a
+        if (nodes(q)%op == 1) then
+            key = 'S'
+            nm = 'sub'
+        else
+            rn = nodes(q)%name
+            if (nodes(q)%b /= 0) rn = nodes(nodes(q)%b)%name
+            t = name_tinfo(q, rn)
+            if (t%rank /= 0) return
+            w = type_word(t)
+            if (len(w) == 0) return
+            key = 'F'//w
+            nm = w//'_fn'
+        end if
+        if (args > 0) then
+            do j = 1, nkids(args)
+                rn = nodes(kid(args, j))%name
+                if (rn == '*' .or. dummy_procedure(q, rn)) then
+                    key = ''
+                    return
+                end if
+                t = name_tinfo(q, rn)
+                w = type_word(t)
+                if (len(w) == 0) then
+                    key = ''
+                    return
+                end if
+                key = key//'|'//w//achar(iachar('0') + t%rank)//shape_class(q, rn)// &
+                      achar(iachar('0') + intent_of(q, rn))
+                nm = nm//'_'//w
+                if (t%rank > 0) nm = nm//'v'
+            end do
+        end if
+        key = key//'='//nm
+    end function iface_key
+
+    !> A word for intrinsic type t, for interface names and keys: int, real,
+    !> dp, cplx, zdp, log, char, or with the kind (real16); '' for one that
+    !> is not known or is derived.
+    function type_word(t) result(w)
+        type(tinfo_t), intent(in) :: t
+        character(:), allocatable :: w
+        w = ''
+        select case (t%ty)
+        case (TT_INT)
+            w = 'int'
+        case (TT_REAL)
+            w = 'real'
+            if (t%kind == 8) then
+                w = 'dp'
+                return
+            end if
+        case (TT_COMPLEX)
+            w = 'cplx'
+            if (t%kind == 8) then
+                w = 'zdp'
+                return
+            end if
+        case (TT_LOGICAL)
+            w = 'log'
+        case (TT_CHAR)
+            w = 'char'
+            return
+        case default
+            return
+        end select
+        if (t%kind /= 4) w = w//int_str(int(t%kind, i8))
+    end function type_word
+
+    !> The kind of shape dummy nm of procedure q is declared with: ' ' a
+    !> scalar, 'e' explicit shape, 's' assumed size, 'a' assumed shape, 'd'
+    !> deferred, 'c' a CHARACTER(*) scalar, '?' not found; explicit with
+    !> bounds all literal constants, 'e' and the bounds (e1:2,), which
+    !> gfortran compares too.
+    function shape_class(q, nm) result(c)
+        integer, value :: q
+        character(*), intent(in) :: nm
+        character(:), allocatable :: c
+        character(:), allocatable :: lits
+        integer :: k, st, e, sh, b, r
+        c = ' '
+        do k = 1, nkids(q)
+            st = kid(q, k)
+            if (nodes(st)%kind /= N_DECL) cycle
+            do e = 1, nkids(st)
+                if (nodes(kid(st, e))%name /= nm) cycle
+                if (iand(nodes(st)%ival, int(DECL_LEN_STAR, i8)) /= 0) c = 'c'
+                sh = nodes(kid(st, e))%b
+                if (sh == 0) sh = nodes(st)%b
+                if (sh == 0) cycle
+                if (iand(nodes(st)%ival, int(DECL_ALLOCATABLE + DECL_POINTER, i8)) /= 0) then
+                    c = 'd'
+                    return
+                end if
+                c = 'e'
+                lits = ''
+                do b = 1, nkids(sh)
+                    r = kid(sh, b)
+                    if (nodes(r)%kind /= N_RANGE) then
+                        if (nodes(r)%kind == N_INT) then
+                            lits = lits//'1:'//nodes(r)%name//','
+                        else
+                            lits = '-'
+                        end if
+                        cycle
+                    end if
+                    if (nodes(r)%ival == 1) c = 's'
+                    if (nodes(r)%b == 0 .and. nodes(r)%ival /= 1) c = 'a'
+                    if (nodes(r)%a > 0 .and. nodes(r)%b > 0) then
+                        if (nodes(nodes(r)%a)%kind == N_INT .and. nodes(nodes(r)%b)%kind == N_INT) then
+                            lits = lits//nodes(nodes(r)%a)%name//':'//nodes(nodes(r)%b)%name//','
+                            cycle
+                        end if
+                    end if
+                    lits = '-'
+                end do
+                if (c == 'e' .and. index(lits, '-') == 0) c = 'e'//lits
+                return
+            end do
+        end do
+    end function shape_class
+
+    !> The calls of dummy procedure f in procedure p (and its internal
+    !> procedures), and whether as a function (as_fn 1) or subroutine (0);
+    !> false where f is used otherwise (passed on, or both called and
+    !> CALLed).
+    logical function dummy_calls(p, f, calls, as_fn, pass_ok) result(ok)
+        integer, value :: p
+        character(*), intent(in) :: f
+        integer, allocatable, intent(out) :: calls(:)
+        integer, intent(out) :: as_fn
+        !> Whether f may be passed on to procedures of the file.
+        logical, intent(in), optional :: pass_ok
+        allocate (calls(0))
+        as_fn = -1
+        ok = walk(p)
+    contains
+        recursive logical function walk(n) result(ok)
+            integer, value :: n
+            integer :: q
+            ok = .true.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_DECL, N_ATTR, N_INTERFACE, N_DATA, N_USE)
+                return
+            case (N_NAME)
+                if (nodes(n)%name == f) ok = .false.
+                return
+            case (N_CALL_STMT, N_CALL)
+                if (nodes(n)%name == f) then
+                    if (as_fn == -1) as_fn = merge(0, 1, nodes(n)%kind == N_CALL_STMT)
+                    if (as_fn /= merge(0, 1, nodes(n)%kind == N_CALL_STMT)) then
+                        ok = .false.
+                        return
+                    end if
+                    calls = [calls, n]
+                else if (present(pass_ok)) then
+                    if (pass_ok .and. file_procedure(p, nodes(n)%name) > 0) then
+                        do q = 1, nkids(n)
+                            if (nodes(kid(n, q))%kind == N_NAME) then
+                                if (nodes(kid(n, q))%name == f) cycle
+                            end if
+                            ok = walk(kid(n, q))
+                            if (.not. ok) return
+                        end do
+                        return
+                    end if
+                end if
+            end select
+            if (n /= p) ok = walk(nodes(n)%a)
+            if (ok) ok = walk(nodes(n)%b)
+            if (ok) ok = walk(nodes(n)%c)
+            if (ok) ok = walk(nodes(n)%d)
+            do q = 1, nkids(n)
+                if (.not. ok) return
+                ok = walk(kid(n, q))
+            end do
+        end function walk
+    end function dummy_calls
+
+    !> The type of actual argument a of call n.
+    function arg_type(n, a) result(r)
+        integer, value :: n, a
+        type(tinfo_t) :: r
+        integer :: v
+        r = tinfo_t()
+        v = kid(n, a)
+        if (v <= size(ann)) r = ann(v)
+    end function arg_type
+
+    !> Whether v is an array element (sequence associated with an array).
+    logical function is_element(v) result(yes)
+        integer, value :: v
+        yes = .false.
+        if (nodes(v)%kind == N_CALL) yes = callee_of(v) == CALLEE_NONE
+        if (nodes(v)%kind == N_SUBSTR) yes = .true.
+    end function is_element
+
+    !> Whether p's calls of its dummy procedure number j fit the interface
+    !> of procedure q: function or subroutine as q is, as many arguments,
+    !> no keywords, each of the type of q's dummy, an array (or an element)
+    !> for an array, a scalar for a scalar, a variable where q's dummy is
+    !> not INTENT(IN). (F77 code passes a REAL array where a COMPLEX one is
+    !> declared, which only an implicit interface allows.)
+    logical function calls_fit(p, j, q) result(ok)
+        integer, value :: p, j, q
+        integer, allocatable :: calls(:)
+        integer :: as_fn, c, a, args
+        character(:), allocatable :: dn
+        type(tinfo_t) :: t, d
+        ok = .false.
+        if (.not. dummy_calls(p, nodes(kid(nodes(p)%a, j))%name, calls, as_fn, .true.)) return
+        if (as_fn == -1) then
+            ok = .true.
+            return
+        end if
+        if ((as_fn == 0) .neqv. (nodes(q)%op == 1)) return
+        args = nodes(q)%a
+        do c = 1, size(calls)
+            if (args <= 0) then
+                if (nkids(calls(c)) /= 0) return
+                cycle
+            end if
+            if (nkids(calls(c)) /= nkids(args)) return
+            do a = 1, nkids(args)
+                if (nodes(kid(calls(c), a))%kind == N_KWARG) return
+                dn = nodes(kid(args, a))%name
+                d = name_tinfo(q, dn)
+                t = arg_type(calls(c), a)
+                if (type_word(t) /= type_word(d)) return
+                if (d%rank > 0) then
+                    if (t%rank == 0 .and. .not. is_element(kid(calls(c), a))) return
+                    if (t%rank > 0 .and. t%rank /= d%rank .and. shape_class(q, dn) /= 's' .and. &
+                        index(shape_class(q, dn), 'e') /= 1) return
+                else if (t%rank > 0) then
+                    return
+                end if
+                if (intent_of(q, dn) /= 1 .and. len(designator_base(kid(calls(c), a))) == 0) return
+            end do
+        end do
+        ok = .true.
+    end function calls_fit
+
+    !> The interface assumed for dummy procedure number j of p, which no
+    !> call of the file reaches (--procedure-interfaces=all), as key and
+    !> text: PURE, a function or subroutine as p calls it, each argument of
+    !> the type and rank of what p passes (an array assumed-size), INTENT(IN)
+    !> for a function's; for a subroutine's IN where every call passes a
+    !> constant or an expression, OUT where every call passes a local
+    !> variable p has not referenced before it, else INOUT. Nothing (key
+    !> '') where p's calls disagree, pass it on, or pass what is not of an
+    !> intrinsic type.
+    subroutine assumed_iface(p, j, key, text)
+        integer, value :: p, j
+        character(:), allocatable, intent(out) :: key, text
+        character(:), allocatable :: f, nm, w, decls, uses, ty
+        integer, allocatable :: calls(:)
+        integer :: c, n, a, k, how, rk, cl
+        integer :: as_fn
+        type(tinfo_t) :: t
+        key = ''
+        text = ''
+        f = nodes(kid(nodes(p)%a, j))%name
+        if (.not. dummy_calls(p, f, calls, as_fn)) return
+        if (size(calls) == 0) return
+        n = nkids(calls(1))
+        do c = 2, size(calls)
+            if (nkids(calls(c)) /= n) return
+        end do
+        if (as_fn == 1) then
+            t = name_tinfo(p, f)
+            ty = type_word(t)
+            if (len(ty) == 0 .or. ty == 'char') return
+            key = 'F'//ty
+            nm = ty//'_fn'
+        else
+            key = 'S'
+            nm = 'sub'
+        end if
+        decls = ''
+        uses = ''
+        do a = 1, n
+            t = arg_type(calls(1), a)
+            w = type_word(t)
+            if (len(w) == 0 .or. w == 'char') then
+                key = ''
+                return
+            end if
+            ! (An array where any call passes one, assumed size: an element
+            ! others pass is sequence associated with it, a scalar is not.)
+            rk = 0
+            do c = 1, size(calls)
+                if (nodes(kid(calls(c), a))%kind == N_KWARG) then
+                    key = ''
+                    return
+                end if
+                t = arg_type(calls(c), a)
+                if (type_word(t) /= w) then
+                    key = ''
+                    return
+                end if
+                if (t%rank > 0) rk = 1
+            end do
+            how = 0
+            do c = 1, size(calls)
+                t = arg_type(calls(c), a)
+                if (rk == 1 .and. t%rank == 0 .and. .not. is_element(kid(calls(c), a))) then
+                    key = ''
+                    return
+                end if
+                k = arg_how(calls(c), a)
+                if (c == 1) then
+                    how = k
+                else if (k == 1 .or. how == 1) then
+                    how = 1
+                else if (k /= how) then
+                    how = 3
+                end if
+            end do
+            if (as_fn == 1) how = 1
+            cl = merge(1, 0, rk > 0)
+            key = key//'|'//w//achar(iachar('0') + cl)//merge('s', ' ', rk > 0)//achar(iachar('0') + how)
+            nm = nm//'_'//w
+            if (rk > 0) nm = nm//'v'
+            decls = decls//'            '//spec_of(w)//', intent('//trim(merge('in   ', 'out  ', how == 1))
+            if (how == 3) decls = decls(1:len(decls) - 3)//'inout'
+            decls = decls//') :: a'//int_str(int(a, i8))
+            if (rk > 0) decls = decls//'(*)'
+            decls = decls//achar(10)
+        end do
+        ! (Its own: PURE, which one made from procedures may not be.)
+        key = 'A'//key//'='//nm
+        ! (Its text, the name put in by the caller, "@@".)
+        text = '        pure '
+        if (as_fn == 1) then
+            text = text//spec_of(ty)//' function @@('
+        else
+            text = text//'subroutine @@('
+        end if
+        do a = 1, n
+            if (a > 1) text = text//', '
+            text = text//'a'//int_str(int(a, i8))
+        end do
+        text = text//')'//achar(10)
+        if (len(uses) > 0) text = text//'            use, intrinsic :: iso_fortran_env, only: '//uses(3:)//achar(10)
+        text = text//'            implicit none'//achar(10)//decls//'        end '// &
+               trim(merge('function  ', 'subroutine', as_fn == 1))//' @@'//achar(10)
+    contains
+        !> The type spec of word w, the kinds named from ISO_FORTRAN_ENV
+        !> (added to uses).
+        function spec_of(w) result(r)
+            character(*), intent(in) :: w
+            character(:), allocatable :: r
+            select case (w)
+            case ('int'); r = 'integer'
+            case ('real'); r = 'real'
+            case ('log'); r = 'logical'
+            case ('cplx'); r = 'complex'
+            case ('dp'); r = 'real(kind=real64)'
+                call add_use('real64')
+            case ('zdp'); r = 'complex(kind=real64)'
+                call add_use('real64')
+            case ('int8'); r = 'integer(kind=int64)'
+                call add_use('int64')
+            case ('int2'); r = 'integer(kind=int16)'
+                call add_use('int16')
+            case ('int1'); r = 'integer(kind=int8)'
+                call add_use('int8')
+            case ('real16'); r = 'real(kind=real128)'
+                call add_use('real128')
+            case ('cplx16'); r = 'complex(kind=real128)'
+                call add_use('real128')
+            case default
+                r = 'integer'
+                key = ''
+            end select
+        end function spec_of
+
+        subroutine add_use(x)
+            character(*), intent(in) :: x
+            if (index(uses//', ', ', '//x//', ') == 0) uses = uses//', '//x
+        end subroutine add_use
+
+
+        !> How call n uses its actual argument a, for the INTENT: 1 a
+        !> constant or expression, 2 a local variable not referenced before
+        !> the call, 3 anything else.
+        integer function arg_how(n, a) result(h)
+            integer, value :: n, a
+            integer :: v, q
+            character(:), allocatable :: b
+            v = kid(n, a)
+            b = designator_base(v)
+            h = 1
+            if (len(b) == 0) return
+            h = 3
+            if (nodes(v)%kind /= N_NAME) return
+            do q = 1, nkids(nodes(p)%a)
+                if (nodes(kid(nodes(p)%a, q))%name == b) return
+            end do
+            ! (A statement of p itself, the first to mention b.)
+            do q = 1, nkids(p)
+                select case (nodes(kid(p, q))%kind)
+                case (N_DECL, N_ATTR, N_INTERFACE, N_DATA, N_USE, N_IMPLICIT_NONE, N_EQUIV, N_COMMON)
+                    cycle
+                end select
+                if (kid(p, q) == n) then
+                    h = 2
+                    return
+                end if
+                if (mentions(kid(p, q), b)) return
+            end do
+        end function arg_how
+    end subroutine assumed_iface
     !> in which nothing breaks the rules of a pure procedure. Its dummies
     !> have INTENT (a function's all IN), declared or inferred, and none is a
     !> procedure, POINTER or alternate return; no local variable is saved
@@ -840,7 +1621,10 @@ contains
                     blame = 'dummy '//nm
                     if (nm == '*') return
                     blame = 'dummy procedure '//nm
-                    if (dummy_procedure(u, nm)) return
+                    if (dummy_procedure(u, nm)) then
+                        if (pdum_iface(u, nm) == 0) return
+                        cycle
+                    end if
                     j = intent_of(u, nm)
                     blame = 'dummy '//nm//' has no INTENT'
                     if (j == 0) return
@@ -885,37 +1669,6 @@ contains
             yes = body_ok(u, u)
         end function unit_may_be_pure
 
-        !> The INTENT dummy nm of u has: declared, VALUE (as IN), or inferred:
-        !> 1 IN, 2 OUT, 3 INOUT, 0 none (or POINTER).
-        integer function intent_of(u, nm) result(k)
-            integer, value :: u
-            character(*), intent(in) :: nm
-            integer :: q, st, e
-            integer(i8) :: b
-            k = 0
-            do q = 1, nkids(u)
-                st = kid(u, q)
-                if (nodes(st)%kind /= N_DECL) cycle
-                do e = 1, nkids(st)
-                    if (nodes(kid(st, e))%name /= nm) cycle
-                    b = nodes(st)%ival
-                    if (iand(b, int(DECL_POINTER, i8)) /= 0) return
-                    if (iand(b, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) then
-                        k = 1
-                        return
-                    end if
-                    if (iand(b, int(DECL_INTENT_OUT, i8)) /= 0) then
-                        k = 2
-                        return
-                    end if
-                    if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0) then
-                        k = 3
-                        return
-                    end if
-                end do
-            end do
-            k = intent_for(u, nm)
-        end function intent_of
 
         !> Whether every DATA set of u becomes named constants.
         logical function data_all_constants(u) result(yes)
@@ -1008,6 +1761,8 @@ contains
                 p = file_procedure(u, nm)
                 if (p > 0) then
                     call note_callee(u, p)
+                else if (pdum_iface(u, nm) > 0) then
+                    call note_iface(u, pdum_iface(u, nm))
                 else if (nm /= 'mvbits' .and. nm /= 'move_alloc') then
                     return
                 else if (dummy_procedure(u, nm)) then
@@ -1023,8 +1778,12 @@ contains
                 if (n <= size(ann)) then
                     if (ann(n)%callee == CALLEE_PROC) then
                         p = file_procedure(u, nodes(n)%name)
-                        if (p == 0) return
-                        call note_callee(u, p)
+                        if (p == 0 .and. pdum_iface(u, nodes(n)%name) > 0) then
+                            call note_iface(u, pdum_iface(u, nodes(n)%name))
+                        else
+                            if (p == 0) return
+                            call note_callee(u, p)
+                        end if
                     end if
                 end if
             end select
@@ -1067,6 +1826,17 @@ contains
 
         !> A call in u of procedure p of the file: p must be pure, and have an
         !> explicit interface there (0 recorded where it has none).
+        !> A call of a dummy procedure with abstract interface f: of each
+        !> procedure it was made from (none for one assumed PURE).
+        subroutine note_iface(u, f)
+            integer, value :: u, f
+            integer :: q
+            if (aifaces(f)%assumed) return
+            do q = 1, size(aifaces(f)%srcs)
+                call note_callee(u, aifaces(f)%srcs(q))
+            end do
+        end subroutine note_iface
+
         subroutine note_callee(u, p)
             integer, value :: u, p
             logical :: explicit
@@ -1085,13 +1855,47 @@ contains
         end subroutine note_callee
     end subroutine plan_pure
 
+    !> The INTENT dummy nm of u has: declared, VALUE (as IN), or inferred:
+    !> 1 IN, 2 OUT, 3 INOUT, 0 none (or POINTER).
+    integer function intent_of(u, nm) result(k)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: q, st, e
+        integer(i8) :: b
+        k = 0
+        do q = 1, nkids(u)
+            st = kid(u, q)
+            if (nodes(st)%kind /= N_DECL) cycle
+            do e = 1, nkids(st)
+                if (nodes(kid(st, e))%name /= nm) cycle
+                b = nodes(st)%ival
+                if (iand(b, int(DECL_POINTER, i8)) /= 0) return
+                if (iand(b, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) then
+                    k = 1
+                    return
+                end if
+                if (iand(b, int(DECL_INTENT_OUT, i8)) /= 0) then
+                    k = 2
+                    return
+                end if
+                if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0) then
+                    k = 3
+                    return
+                end if
+            end do
+        end do
+        k = intent_for(u, nm)
+    end function intent_of
+
     !> The interface body of procedure u, from the text written for it (t):
     !> its first statement, its USE statements (but of the module of
     !> interfaces), IMPLICIT NONE, the declarations of its dummies and
     !> result, and of the named constants those use; and its END.
-    subroutine add_interface(u, t)
+    subroutine add_interface(u, t, got)
         integer, value :: u
         character(*), intent(in) :: t
+        !> The body, returned rather than added to iface_text.
+        character(:), allocatable, intent(out), optional :: got
         type(str_t), allocatable :: ln(:), spec(:), ents(:)
         logical, allocatable :: is_par(:), keep(:)
         character(:), allocatable :: line, body, used, nm
@@ -1189,6 +1993,7 @@ contains
             do k = 1, nkids(args)
                 if (index(line, ' '//nodes(kid(args, k))%name//' ') > 0) cycle
                 if (.not. dummy_procedure(u, nodes(kid(args, k))%name)) cycle
+                if (pdum_iface(u, nodes(kid(args, k))%name) > 0) cycle
                 if (len(nm) > 0) nm = nm//', '
                 nm = nm//nodes(kid(args, k))%name
             end do
@@ -1196,7 +2001,23 @@ contains
         if (len(nm) > 0) body = body//'            external :: '//nm//achar(10)
         e = len(ln(size(ln))%s)
         body = body//'        '//ln(size(ln))%s//achar(10)
-        iface_text = [iface_text, str_t(body)]
+        ! (The abstract interfaces its dummies have, from the module.)
+        nm = ''
+        do k = 1, size(pdums)
+            if (pdums(k)%p /= u) cycle
+            if (index(nm//',', ' '//aifaces(pdums(k)%iface)%name//',') > 0) cycle
+            nm = nm//', '//aifaces(pdums(k)%iface)%name
+        end do
+        if (len(nm) > 0) then
+            p = index(body, achar(10)//'            implicit ')
+            if (p == 0) p = index(body, achar(10))
+            body = body(1:p)//'            import ::'//nm(2:)//body(p:)
+        end if
+        if (present(got)) then
+            got = body
+        else
+            iface_text = [iface_text, str_t(body)]
+        end if
     contains
         logical function starts(a, b)
             character(*), intent(in) :: a, b
@@ -1376,6 +2197,9 @@ contains
         yes = .false.
         if (.not. allocated(pmod)) return
         if (len(pmod) == 0 .or. u <= 0) return
+        ! (A dummy procedure declared PROCEDURE(name) instead.)
+        yes = pdum_iface(u, nm) > 0
+        if (yes) return
         f = pm_find(nm)
         if (f == 0) return
         if (.not. in_pmod(f)) return
@@ -1983,6 +2807,7 @@ contains
             if (nodes(c)%kind == N_USE) cycle
             if (.not. started .and. .not. is_spec(c)) then
                 call pm_uses(u, .true.)
+                call put_proc_dummies(u)
                 call declare_hoists(u)
                 call start_execution()
                 started = .true.
@@ -2015,6 +2840,7 @@ contains
         end do
         if (.not. started) then
             call pm_uses(u, .true.)
+            call put_proc_dummies(u)
             call declare_hoists(u)
             call start_execution()
         end if
@@ -2911,6 +3737,11 @@ contains
         yes = .false.
         if (def_unit <= 0) return
         if (nodes(kid(n, j))%kind == N_KWARG) return
+        q = pdum_iface(def_unit, nodes(n)%name)
+        if (q > 0) then
+            yes = iface_arg_in(q, j)
+            return
+        end if
         p = file_procedure(def_unit, nodes(n)%name)
         if (p <= 0) return
         args = nodes(p)%a
@@ -7501,6 +8332,9 @@ contains
         k = 0
         if (intent_level == 0) return
         if (dummy_in(u, nm)) then
+            k = 1
+        else if (has_pdums(u) .and. .not. dummy_procedure(u, nm) .and. .not. stmts_define(u, nm)) then
+            ! (Passed only where an abstract interface says INTENT(IN).)
             k = 1
         else if (dummy_out(u, nm)) then
             k = 2
