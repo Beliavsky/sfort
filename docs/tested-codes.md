@@ -367,7 +367,9 @@ copied as written). 12 of its 14 COMMON blocks become modules the
 procedures USE; /DEBDF1/ (laid out three ways) and /COMDIF/ (an
 EQUIVALENCE over it in ADCOMP) stay COMMON. gfortran compiles the
 result, and the 16 driver programs linked with it print exactly what they
-print with the original (179 checks). 1988 GO TOs remain in the
+print with the original (179 checks). The source declares the INTENT of
+most dummy arguments; for those without one the backend adds about 360
+INTENT(IN), 116 INTENT(INOUT) and a few INTENT(OUT) declarations. 1988 GO TOs remain in the
 procedures (1832 of them in the 1009 translated before COMMON was; 3180
 before, on 2026-12-17, blocks
 reached by one GO TO were moved there, small blocks ending with RETURN or

@@ -1772,7 +1772,8 @@ contains
     end function is_dummy_or_result
 
     !> Whether the body of procedure fn may change its dummy argument dn:
-    !> assign to it (or to an element or component), read it, use it as a DO
+    !> assign to it (or to an element or component), read it, write it (an
+    !> internal file), use it as a DO
     !> variable, allocate or deallocate it, or pass it to a procedure (unless
     !> that is an external procedure of the program whose body does not
     !> change its dummy, followed a few calls deep). With direct, only
@@ -1818,8 +1819,8 @@ contains
                 ! (The object of CALL obj%binding(...), passed to it.)
                 if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a > 0) found = found .or. base_is(nodes(nodes(n)%a)%a)
             case (N_PRINT)
-                ! (IOSTAT= and IOMSG=.)
-                found = base_is(nodes(n)%c) .or. base_is(nodes(n)%op)
+                ! (An internal file written, IOSTAT= and IOMSG=.)
+                found = base_is(nodes(n)%b) .or. base_is(nodes(n)%c) .or. base_is(nodes(n)%op)
             case (N_IOCTL)
                 ! (A specifier that may be set: NEWUNIT=, IOSTAT=, the
                 ! INQUIRE results, ...)

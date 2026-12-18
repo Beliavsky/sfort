@@ -1052,7 +1052,10 @@ contains
         !> The declarations written, appended (their types say the kinds).
         character(:), allocatable, intent(inout) :: done
         character(:), allocatable :: spec, rest, nm, kept
-        integer :: p, c, q
+        !> The dummies with an inferred INTENT: IN, OUT, INOUT.
+        type(str_t) :: by(3)
+        integer :: p, c, q, k
+        character(len=*), parameter :: intents(3) = [', intent(in)   ', ', intent(out)  ', ', intent(inout)']
         p = index(line, ' :: ')
         if (p == 0) then
             call put(line)
@@ -1072,6 +1075,19 @@ contains
             q = dinit_of(0, nm)
             if (is_alias(nm) .or. common_object(cur_u, nm)) then
                 continue
+            else if (dummy_of(nm)) then
+                k = inferred_intent(nm)
+                if (k /= 0) then
+                    ! (Dummies with an inferred INTENT: a line for each.)
+                    if (.not. allocated(by(k)%s)) then
+                        by(k)%s = nm
+                    else
+                        by(k)%s = by(k)%s//', '//nm
+                    end if
+                else
+                    if (len(kept) > 0) kept = kept//', '
+                    kept = kept//nm
+                end if
             else if (q > 0) then
                 call put(initialized(spec//' :: '//nm, q))
                 done = done//spec//achar(10)
@@ -1081,6 +1097,11 @@ contains
             end if
             if (c == 0) exit
             rest = rest(c + 2:)
+        end do
+        do k = 1, 3
+            if (.not. allocated(by(k)%s)) cycle
+            call put(spec//trim(intents(k))//' :: '//by(k)%s)
+            done = done//spec//achar(10)
         end do
         if (len(kept) > 0) then
             call put(spec//' :: '//kept)
@@ -2984,34 +3005,44 @@ contains
             end if
             call put(lb//s)
         case (N_DECL)
-            if (any([(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)), j=1, nkids(st))])) then
-                ! (Aliases written as associate names are not declared, nor
-                ! objects of COMMON blocks written as modules.)
-                block
-                    logical :: omit(nkids(st))
-                    omit = [(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)), j=1, nkids(st))]
+            block
+                !> The dummies given INTENT(IN), INTENT(OUT) and INTENT(INOUT)
+                !> (inferred_intent), each group on its own.
+                logical :: inm(nkids(st)), omit(nkids(st)), outm(nkids(st))
+                integer :: q, how(nkids(st))
+                how = [(in_dummy(st, j), j=1, nkids(st))]
+                inm = how == 1
+                outm = how == 2
+                if (any(inm)) call put(lb//decl_text(st, omit=.not. inm, add_intent=', intent(in)'))
+                if (any(outm)) call put(lb//decl_text(st, omit=.not. outm, add_intent=', intent(out)'))
+                outm = how == 3
+                if (any(outm)) call put(lb//decl_text(st, omit=.not. outm, add_intent=', intent(inout)'))
+                inm = how /= 0
+                if (all(inm)) return
+                if (any([(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)), j=1, nkids(st))])) then
+                    ! (Aliases written as associate names are not declared, nor
+                    ! objects of COMMON blocks written as modules.)
+                    omit = [(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)) .or. inm(j), j=1, nkids(st))]
                     if (.not. all(omit)) call put(lb//decl_text(st, omit=omit))
-                end block
-            else if (has_value_array(st)) then
-                do j = 1, nkids(st)
-                    call put(lb//decl_text(st, j))
-                end do
-            else if (any([(dinit_of(st, nodes(kid(st, j))%name) > 0, j=1, nkids(st))])) then
-                ! (Those DATA initializes: each with its value, on its own.)
-                block
-                    logical :: omit(nkids(st))
-                    integer :: q
-                    omit = [(dinit_of(st, nodes(kid(st, j))%name) > 0, j=1, nkids(st))]
+                else if (has_value_array(st)) then
+                    do j = 1, nkids(st)
+                        if (.not. inm(j)) call put(lb//decl_text(st, j))
+                    end do
+                else if (any([(dinit_of(st, nodes(kid(st, j))%name) > 0, j=1, nkids(st))])) then
+                    ! (Those DATA initializes: each with its value, on its own.)
+                    omit = [(dinit_of(st, nodes(kid(st, j))%name) > 0 .or. inm(j), j=1, nkids(st))]
                     if (.not. all(omit)) call put(lb//decl_text(st, omit=omit))
                     do j = 1, nkids(st)
-                        if (.not. omit(j)) cycle
+                        if (inm(j)) cycle
                         q = dinit_of(st, nodes(kid(st, j))%name)
-                        call put(initialized(decl_text(st, j), q))
+                        if (q > 0) call put(initialized(decl_text(st, j), q))
                     end do
-                end block
-            else
-                call put(lb//decl_text(st))
-            end if
+                else if (any(inm)) then
+                    call put(lb//decl_text(st, omit=inm))
+                else
+                    call put(lb//decl_text(st))
+                end if
+            end block
         case (N_ENUM_TYPE)
             ! (Declared in its module; here only its accessibility.)
             if (in_module) then
@@ -3527,11 +3558,13 @@ contains
 
     !> The declaration st, or with only, only its entity only (a VALUE array
     !> among them is then declared INTENT(IN), not VALUE: see value copies).
-    recursive function decl_text(st, only, omit) result(s)
+    recursive function decl_text(st, only, omit, add_intent) result(s)
         integer, value :: st
         integer, intent(in), optional :: only
         !> The entities left out (written by themselves).
         logical, intent(in), optional :: omit(:)
+        !> An INTENT the typing inferred for the dummies, ", intent(in)".
+        character(*), intent(in), optional :: add_intent
         character(:), allocatable :: s
         integer :: j, e
         integer(i8) :: at
@@ -3563,6 +3596,7 @@ contains
         if (has(DECL_POINTER)) s = s//', pointer'
         if (has(DECL_TARGET)) s = s//', target'
         if (has(DECL_INTENT_IN)) s = s//', intent(in)'
+        if (present(add_intent)) s = s//add_intent
         if (has(DECL_INTENT_OUT)) s = s//', intent(out)'
         if (has(DECL_INTENT_INOUT)) s = s//', intent(inout)'
         if (has(DECL_OPTIONAL)) s = s//', optional'
@@ -5585,12 +5619,13 @@ contains
     end subroutine find_aliases
 
     !> Which COMMON blocks to write as modules (cb_*, cm_of): those that the
-    !> units written lay out alike wherever they appear. A block stays COMMON
-    !> where blank COMMON, or in a unit copied as written, a module or BLOCK
-    !> DATA, or where a unit names it in two COMMON statements, names an
-    !> object of it in EQUIVALENCE or DATA, or declares one of a type other
-    !> than INTEGER, REAL, COMPLEX or LOGICAL, with an attribute, an initial
-    !> value or a shape not constant.
+    !> units written lay out alike wherever they appear (one unit may have
+    !> only the first objects). A block stays COMMON where it is in a unit
+    !> copied as written or a module, where a unit names an object of it in
+    !> EQUIVALENCE or in DATA outside BLOCK DATA, or declares one of a
+    !> derived type or with an attribute, an initial value, or bounds or a
+    !> length not constant; and every block of a BLOCK DATA unit stays
+    !> COMMON where one does.
     subroutine plan_commons(root)
         integer, value :: root
         integer :: i
@@ -5626,6 +5661,7 @@ contains
             integer, value :: u, top
             logical, value :: mark
             integer :: q, g, k, b, st, grp
+            integer, allocatable :: objs(:)
             character(:), allocatable :: layout, decls, vars, iso
             do q = 1, nkids(u)
                 st = kid(u, q)
@@ -5645,7 +5681,13 @@ contains
                         do k = 1, nkids(grp)
                             call mark_decls(u, nodes(kid(grp, k))%name)
                         end do
-                    else if (.not. group_layout(u, top, grp, layout, decls, vars, iso)) then
+                        cycle
+                    end if
+                    ! (A block continued by another COMMON statement: all
+                    ! its objects at the first.)
+                    objs = block_objects(u, grp)
+                    if (objs(1) /= kid(grp, 1)) cycle
+                    if (.not. group_layout(u, top, grp, layout, decls, vars, iso)) then
                         cb_ok(b) = .false.
                     else if (len(cb_layout(b)%s) == 0) then
                         cb_layout(b)%s = layout
@@ -5667,7 +5709,7 @@ contains
                     else if (cb_layout(b)%s(1:len(layout)) /= layout) then
                         cb_ok(b) = .false.
                     end if
-                    if (.not. mark .and. cb_ok(b) .and. is_block_data(top)) then
+                    if (cb_ok(b) .and. is_block_data(top)) then
                         if (.not. block_data_values(u, grp, b)) cb_ok(b) = .false.
                     end if
                 end do
@@ -5681,7 +5723,7 @@ contains
         logical function block_data_values(u, grp, b) result(ok)
             integer, value :: u, grp, b
             type(dinit_t), allocatable :: keep_dinits(:)
-            integer, allocatable :: keep_dsets(:)
+            integer, allocatable :: keep_dsets(:), objs(:)
             integer :: q, k, arm
             ok = .false.
             if (allocated(dinits)) call move_alloc(dinits, keep_dinits)
@@ -5698,9 +5740,10 @@ contains
                 end do
             end do
             if (ok) then
-                do k = 1, nkids(grp)
+                objs = block_objects(u, grp)
+                do k = 1, size(objs)
                     do q = 1, size(dinits)
-                        if (dinits(q)%name /= nodes(kid(grp, k))%name) cycle
+                        if (dinits(q)%name /= nodes(objs(k))%name) cycle
                         if (any(ci_block == b .and. ci_pos == k)) then
                             ! (Given twice.)
                             ok = .false.
@@ -5799,7 +5842,7 @@ contains
             cb_decls = [cb_decls, str_t('')]
             cb_vars = [cb_vars, str_t('')]
             cb_iso = [cb_iso, str_t('|')]
-            cb_ok = [cb_ok, len(nm) > 0]
+            cb_ok = [cb_ok, .true.]
             b = size(cb_name)
         end function block_index
 
@@ -5812,7 +5855,8 @@ contains
             integer, value :: u, top, grp
             character(:), allocatable, intent(out) :: layout, decls, vars, iso
             character(:), allocatable :: nm, ty, sh
-            integer :: k, q, x, d, e, n
+            integer :: k, q, x, d, e
+            integer, allocatable :: objs(:)
             integer(i8) :: ln
             logical :: found, okv
             ok = .false.
@@ -5822,17 +5866,10 @@ contains
             iso = '|'
             if (.not. unit_ok(u) .or. .not. unit_ok(top)) return
             if (nodes(top)%kind == N_MODULE) return
-            ! (The block in one COMMON statement of the unit.)
-            n = 0
-            do q = 1, nkids(u)
-                if (nodes(kid(u, q))%kind /= N_COMMON) cycle
-                do k = 1, nkids(kid(u, q))
-                    if (nodes(kid(kid(u, q), k))%name == nodes(grp)%name) n = n + 1
-                end do
-            end do
-            if (n /= 1) return
-            do k = 1, nkids(grp)
-                x = kid(grp, k)
+            ! (The block's objects in all the unit's COMMON statements.)
+            objs = block_objects(u, grp)
+            do k = 1, size(objs)
+                x = objs(k)
                 nm = nodes(x)%name
                 if (x > size(ann)) return
                 select case (ann(x)%ty)
@@ -6024,7 +6061,7 @@ contains
                 if (grp <= size(cm_of)) then
                     if (cm_of(grp) > 0) then
                         if (len(mods) > 0) mods = mods//', '
-                        mods = mods//'common_'//cb_name(cm_of(grp))%s
+                        mods = mods//common_module(cm_of(grp))
                         cycle
                     end if
                 end if
@@ -6045,7 +6082,7 @@ contains
         do b = 1, size(cb_name)
             if (.not. cb_ok(b) .or. len(cb_layout(b)%s) == 0) cycle
             call put_blank()
-            call put('module common_'//cb_name(b)%s)
+            call put('module '//common_module(b))
             depth = depth + 1
             if (len(cb_iso(b)%s) > 1) then
                 names = cb_iso(b)%s(2:len(cb_iso(b)%s) - 1)
@@ -6071,15 +6108,44 @@ contains
                 rest = rest(i + 1:)
             end do
             depth = depth - 1
-            call put('end module common_'//cb_name(b)%s)
+            call put('end module '//common_module(b))
         end do
     end subroutine emit_common_modules
+
+    !> The module of COMMON block b: common_NAME, or blank_common.
+    function common_module(b) result(s)
+        integer, value :: b
+        character(:), allocatable :: s
+        if (len(cb_name(b)%s) == 0) then
+            s = 'blank_common'
+        else
+            s = 'common_'//cb_name(b)%s
+        end if
+    end function common_module
+
+    !> The objects of the COMMON block of group grp (of a COMMON statement
+    !> of unit u) in u, in order: a block may be continued by another COMMON
+    !> statement of the unit.
+    function block_objects(u, grp) result(objs)
+        integer, value :: u, grp
+        integer, allocatable :: objs(:)
+        integer :: q, g, k
+        allocate (objs(0))
+        do q = 1, nkids(u)
+            if (nodes(kid(u, q))%kind /= N_COMMON) cycle
+            do g = 1, nkids(kid(u, q))
+                if (nodes(kid(kid(u, q), g))%name /= nodes(grp)%name) cycle
+                objs = [objs, (kid(kid(kid(u, q), g), k), k=1, nkids(kid(kid(u, q), g)))]
+            end do
+        end do
+    end function block_objects
 
     !> The USE of the module of each COMMON block of unit u written as one,
     !> its objects renamed to u's names.
     subroutine emit_common_uses(u)
         integer, value :: u
         integer :: q, g, grp, k, b, i
+        integer, allocatable :: objs(:)
         character(:), allocatable :: s, rest, mv
         if (.not. allocated(cm_of)) return
         do q = 1, nkids(u)
@@ -6089,23 +6155,68 @@ contains
                 if (grp > size(cm_of)) cycle
                 b = cm_of(grp)
                 if (b == 0) cycle
-                s = 'use common_'//cb_name(b)%s//', only: '
+                ! (One USE for the block's objects in all its COMMON
+                ! statements, written at the first.)
+                objs = block_objects(u, grp)
+                if (objs(1) /= kid(grp, 1)) cycle
+                s = 'use '//common_module(b)//', only: '
                 rest = cb_vars(b)%s
-                do k = 1, nkids(grp)
+                do k = 1, size(objs)
                     i = index(rest, '|')
                     mv = rest(1:i - 1)
                     rest = rest(i + 1:)
                     if (k > 1) s = s//', '
-                    if (nodes(kid(grp, k))%name == mv) then
+                    if (nodes(objs(k))%name == mv) then
                         s = s//mv
                     else
-                        s = s//nodes(kid(grp, k))%name//' => '//mv
+                        s = s//nodes(objs(k))%name//' => '//mv
                     end if
                 end do
                 call put(s)
             end do
         end do
     end subroutine emit_common_uses
+
+    !> The INTENT the typing finds entity j of declaration st (of the unit
+    !> being written) can have, where it is a dummy argument declared
+    !> without one: see inferred_intent.
+    integer function in_dummy(st, j) result(k)
+        integer, value :: st, j
+        k = 0
+        if (iand(nodes(st)%ival, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) return
+        k = inferred_intent(nodes(kid(st, j))%name)
+    end function in_dummy
+
+    !> The INTENT the typing finds dummy nm of the unit being written can
+    !> have: 1 IN (dummy_in), 2 OUT (dummy_out), 3 INOUT (dummy_inout), 0
+    !> none (or not a dummy).
+    integer function inferred_intent(nm) result(k)
+        character(*), intent(in) :: nm
+        k = 0
+        if (.not. dummy_of(nm)) return
+        if (dummy_in(cur_u, nm)) then
+            k = 1
+        else if (dummy_out(cur_u, nm)) then
+            k = 2
+        else if (dummy_inout(cur_u, nm)) then
+            k = 3
+        end if
+    end function inferred_intent
+
+    !> Whether nm is a dummy argument of the unit being written.
+    logical function dummy_of(nm) result(yes)
+        character(*), intent(in) :: nm
+        integer :: q, args
+        yes = .false.
+        if (cur_u <= 0) return
+        if (nodes(cur_u)%kind /= N_FUNCTION) return
+        args = nodes(cur_u)%a
+        if (args <= 0) return
+        do q = 1, nkids(args)
+            if (nodes(kid(args, q))%kind /= N_NAME) cycle
+            if (nodes(kid(args, q))%name == nm) yes = .true.
+        end do
+    end function dummy_of
 
     !> Whether entity e of a declaration declares an object of a COMMON
     !> block written as a module.

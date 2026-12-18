@@ -1968,12 +1968,37 @@ unit from the source text as written, between the lines its node records
   marks the groups of COMMON statements and the declarations' entities).
   A BLOCK DATA unit whose blocks all became modules is left out (a
   comment says where its values went); one with a block that stays COMMON
-  keeps all its blocks COMMON and is copied as written. A block stays
-  COMMON where it is blank COMMON, in a unit copied as written or a
-  module, in two COMMON statements of one unit, or where an object is in
+  keeps all its blocks COMMON and is copied as written. Blank COMMON is
+  module `blank_common`; a block a unit continues in another COMMON
+  statement is one USE of all its objects there (`block_objects`). A block
+  stays COMMON where it is in a unit copied as written or a module, or
+  where an object is in
   EQUIVALENCE, in DATA outside BLOCK DATA (or BLOCK DATA's DATA does not
   give whole variables their values), or has an attribute or initial
   value.
+
+- A dummy argument without INTENT is declared INTENT(IN) where the typing
+  pass finds nothing may change it (`dummy_in`, `may_change`): no
+  assignment, READ, internal WRITE, DO, ALLOCATE or ASSOCIATE selector
+  names it, nor an internal procedure, and every procedure it is passed
+  to keeps it: an intrinsic or statement function, or an external
+  procedure of the program whose dummy is INTENT(IN), VALUE or (followed,
+  results kept by procedure and dummy) itself unchanged; a cycle of calls
+  counts as a change. Not procedure, POINTER, TARGET or VALUE dummies,
+  nor those in a NAMELIST. A dummy of intrinsic type (not ALLOCATABLE,
+  POINTER, TARGET, OPTIONAL or VALUE, for which INTENT(OUT) does more) is
+  declared INTENT(OUT) when a statement of the body itself assigns it
+  whole from an expression not using it, and no statement before that
+  mentions it or contains a RETURN, GO TO or arithmetic IF; nothing in the
+  specification part may use it (a bound, a statement function), and the
+  procedure has no internal procedures (`dummy_out`). Another that every
+  call changes is declared INTENT(INOUT): a statement of the body itself
+  assigns it or a part of it, or makes it a DO variable, with no RETURN,
+  GO TO or arithmetic IF before (`dummy_inout`; not POINTER). One changed
+  only sometimes keeps no INTENT: its callers may pass a constant where
+  the change does not happen, which INTENT(INOUT) forbids. The compiler's
+  `changes_dummy` makes the same decision for passing an argument in only,
+  on the tree it compiles.
 
   Labels are scoped by unit: each reference (`find_used_labels`, which
   ignores the tree the bytecode compiler took) records its unit, found

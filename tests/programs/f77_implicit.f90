@@ -31,4 +31,6 @@
 ! EMIT-CONTAINS: integer(kind=int64) :: kbig
 ! EMIT-LACKS: real(8)
 ! EMIT-LACKS: integer(4)
-! EMIT-CONTAINS: real(kind=real64) :: z, y
+! EMIT-CONTAINS: real(kind=real64), intent(in) :: y
+! EMIT-CONTAINS: real(kind=real64), intent(in) :: a, b
+! EMIT-CONTAINS: real(kind=real64) :: z

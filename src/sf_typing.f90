@@ -19,7 +19,7 @@ module sf_typing
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
     public :: decl_type_text, kind_text, lower_bound_one
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
-    public :: typing_implicit, implicit_none_for, implicit_declarations, why_t, unit_const_int
+    public :: typing_implicit, implicit_none_for, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
@@ -183,6 +183,10 @@ module sf_typing
     integer :: nlabels = 0
     !> The file's root node (its units).
     integer :: file_root = 0
+    !> dummy_in's results by procedure node and dummy: 1 while being found
+    !> (a call cycle: taken as changed), 2 changed, 3 not.
+    integer, allocatable :: din_proc(:), din_state(:)
+    type(why_t), allocatable :: din_name(:)
     !> The last reference to a generic resolved (see store_ann).
     integer :: spec_src = 0
 
@@ -197,6 +201,8 @@ contains
         integer, value :: root
         integer :: i, u, j, k, c
         file_root = root
+        if (allocated(din_proc)) deallocate (din_proc, din_state, din_name)
+        allocate (din_proc(0), din_state(0), din_name(0))
         if (allocated(ann)) deallocate (ann)
         if (allocated(unit_ok)) deallocate (unit_ok, whys, unit_why_node)
         allocate (ann(size(nodes)), unit_ok(size(nodes)), whys(size(nodes)), unit_why_node(size(nodes)))
@@ -681,6 +687,438 @@ contains
         integer, value :: u
         proc_scope = uscope(u)
     end function proc_scope
+
+    !> Whether dummy argument dn of procedure f (not given an INTENT) can be
+    !> declared INTENT(IN): a data object (not a procedure, POINTER,
+    !> TARGET, VALUE or in a NAMELIST) that nothing in f's body may change
+    !> (may_change).
+    logical function dummy_in(f, dn) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, e, d, id
+        integer(i8), parameter :: bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + &
+                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)
+        yes = .false.
+        if (f <= 0 .or. f > size(uscope)) return
+        if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
+        if (dn == '*') return
+        id = find_in(dn, uscope(f))
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR) return
+        do q = 1, nkids(f)
+            d = kid(f, q)
+            select case (nodes(d)%kind)
+            case (N_DECL)
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= dn) cycle
+                    if (iand(nodes(d)%ival, bad) /= 0) return
+                    if (nodes(d)%op == BASE_PROCEDURE) return
+                end do
+            case (N_NAMELIST, N_INTERFACE)
+                if (mentions_name(d, dn)) return
+            end select
+        end do
+        yes = .not. may_change(f, dn)
+    end function dummy_in
+
+    !> Whether dummy argument dn of procedure f (not given an INTENT) can be
+    !> declared INTENT(OUT): its value on entry is never used, as the
+    !> procedure always gives it a whole new value first. A data object of
+    !> intrinsic type (not ALLOCATABLE, POINTER, TARGET, OPTIONAL or VALUE,
+    !> where INTENT(OUT) would do more), assigned whole (x = e, e not using
+    !> it) by a statement of the body itself, every statement before which
+    !> neither mentions it nor may leave the procedure or jump (no RETURN,
+    !> GO TO or arithmetic IF in it); not used in the specification part
+    !> (a bound, a statement function), and f without internal procedures,
+    !> which may use it.
+    logical function dummy_out(f, dn) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, e, d, id, st
+        integer(i8), parameter :: bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + &
+                                            DECL_ALLOCATABLE + DECL_OPTIONAL + DECL_INTENT_IN + &
+                                            DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_CLASS, i8)
+        logical :: started
+        yes = .false.
+        if (f <= 0 .or. f > size(uscope)) return
+        if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
+        if (dn == '*') return
+        id = find_in(dn, uscope(f))
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR) return
+        select case (syms(id)%t%ty)
+        case (TT_INT, TT_REAL, TT_COMPLEX, TT_LOGICAL, TT_CHAR)
+        case default
+            return
+        end select
+        ! (Internal procedures may use it, by host association.)
+        do q = 1, nkids(f)
+            if (nodes(kid(f, q))%kind == N_CONTAINS) return
+        end do
+        started = .false.
+        do q = 1, nkids(f)
+            st = kid(f, q)
+            select case (nodes(st)%kind)
+            case (N_DECL)
+                if (started) return
+                if (mentions_name(nodes(st)%a, dn) .or. mentions_name(nodes(st)%b, dn) .or. &
+                    mentions_name(nodes(st)%c, dn)) return
+                do e = 1, nkids(st)
+                    d = kid(st, e)
+                    if (mentions_name(nodes(d)%a, dn) .or. mentions_name(nodes(d)%b, dn) .or. &
+                        mentions_name(nodes(d)%c, dn) .or. mentions_name(nodes(d)%d, dn)) return
+                    if (nodes(d)%name /= dn) cycle
+                    if (iand(nodes(st)%ival, bad) /= 0) return
+                    select case (nodes(st)%op)
+                    case (BASE_DERIVED, BASE_PROCEDURE, BASE_TYPEOF)
+                        return
+                    end select
+                end do
+            case (N_USE, N_IMPLICIT_NONE, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, &
+                  N_EQUIV, N_COMMON, N_NAMELIST)
+                if (started) return
+                if (mentions_name(st, dn)) return
+            case default
+                if (.not. started .and. nodes(st)%kind == N_ASSIGN) then
+                    ! (A statement function's definition.)
+                    if (nodes(st)%a > 0 .and. nodes(st)%a <= size(ann)) then
+                        if (ann(nodes(st)%a)%callee == CALLEE_STMT_FN) then
+                            if (mentions_name(st, dn)) return
+                            cycle
+                        end if
+                    end if
+                end if
+                started = .true.
+                if (nodes(st)%kind == N_ASSIGN) then
+                    if (nodes(st)%a > 0) then
+                        if (nodes(nodes(st)%a)%kind == N_NAME .and. nodes(nodes(st)%a)%name == dn) then
+                            yes = .not. mentions_name(nodes(st)%b, dn)
+                            return
+                        end if
+                    end if
+                end if
+                if (mentions_name(st, dn)) return
+                if (may_leave(st)) return
+            end select
+        end do
+    end function dummy_out
+
+    !> Whether statement n may return, or jump (GO TO, arithmetic IF).
+    recursive logical function may_leave(n) result(yes)
+        integer, value :: n
+        integer :: j
+        yes = .false.
+        if (n <= 0 .or. n > size(nodes)) return
+        select case (nodes(n)%kind)
+        case (N_RETURN, N_GOTO, N_ARITH_IF)
+            yes = .true.
+            return
+        end select
+        do j = 1, nkids(n)
+            if (may_leave(kid(n, j))) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function may_leave
+
+    !> Whether dummy argument dn of procedure f (not given an INTENT), which
+    !> is not INTENT(IN) or INTENT(OUT), can be declared INTENT(INOUT): every
+    !> call changes it, so that its actual argument must be a variable
+    !> anyway. A statement of the body itself (not in a construct) assigns
+    !> it or a part of it, or makes it a DO variable, and none before that
+    !> may return or jump (no RETURN, GO TO or arithmetic IF in it). A
+    !> data object, not POINTER (whose INTENT is its association), VALUE or
+    !> a procedure. Where changed only sometimes, a caller may pass a
+    !> constant, which INTENT(INOUT) would not allow.
+    logical function dummy_inout(f, dn) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, e, d, id, st
+        integer(i8), parameter :: bad = int(DECL_POINTER + DECL_VALUE + DECL_EXTERNAL + DECL_INTENT_IN + &
+                                            DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)
+        logical :: started
+        yes = .false.
+        if (f <= 0 .or. f > size(uscope)) return
+        if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
+        if (dn == '*') return
+        id = find_in(dn, uscope(f))
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR) return
+        started = .false.
+        do q = 1, nkids(f)
+            st = kid(f, q)
+            select case (nodes(st)%kind)
+            case (N_CONTAINS)
+                return
+            case (N_DECL)
+                do e = 1, nkids(st)
+                    d = kid(st, e)
+                    if (nodes(d)%name /= dn) cycle
+                    if (iand(nodes(st)%ival, bad) /= 0) return
+                    if (nodes(st)%op == BASE_PROCEDURE) return
+                end do
+            case (N_USE, N_IMPLICIT_NONE, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, &
+                  N_EQUIV, N_COMMON, N_NAMELIST)
+            case default
+                if (.not. started .and. nodes(st)%kind == N_ASSIGN) then
+                    ! (A statement function's definition.)
+                    if (nodes(st)%a > 0 .and. nodes(st)%a <= size(ann)) then
+                        if (ann(nodes(st)%a)%callee == CALLEE_STMT_FN) cycle
+                    end if
+                end if
+                started = .true.
+                select case (nodes(st)%kind)
+                case (N_ASSIGN, N_DO)
+                    if (based_on(nodes(st)%a, dn)) then
+                        yes = .true.
+                        return
+                    end if
+                end select
+                if (may_leave(st)) return
+            end select
+        end do
+    end function dummy_inout
+
+    !> Whether designator x is variable dn or a part of it (an element,
+    !> section, component or substring).
+    recursive logical function based_on(x, dn) result(same)
+        integer, value :: x
+        character(*), intent(in) :: dn
+        same = .false.
+        if (x <= 0 .or. x > size(nodes)) return
+        select case (nodes(x)%kind)
+        case (N_NAME, N_CALL)
+            same = nodes(x)%name == dn
+        case (N_COMPONENT, N_SUBSTR)
+            same = based_on(nodes(x)%a, dn)
+        end select
+    end function based_on
+
+    !> Whether the body of procedure f may change its dummy dn: assign to
+    !> it (or to an element, component or substring), read it, use it as a
+    !> DO variable, allocate, deallocate or nullify it, name it in an
+    !> ASSOCIATE or SELECT TYPE selector, or pass it to a procedure, unless
+    !> that is an intrinsic function, a statement function, or an external
+    !> procedure of the program whose body does not change the dummy it
+    !> goes to (followed through calls; a cycle of calls counts as a
+    !> change). Internal procedures count as part of the body.
+    recursive logical function may_change(f, dn) result(ch)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: k
+        do k = 1, size(din_proc)
+            if (din_proc(k) == f .and. din_name(k)%s == dn) then
+                ch = din_state(k) /= 3
+                return
+            end if
+        end do
+        din_proc = [din_proc, f]
+        din_state = [din_state, 1]
+        din_name = [din_name, why_t(dn)]
+        k = size(din_proc)
+        ch = walk(f)
+        din_state(k) = merge(2, 3, ch)
+    contains
+        recursive logical function walk(n) result(found)
+            integer, value :: n
+            integer :: q, x
+            found = .false.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_ASSIGN, N_PTR_ASSIGN, N_DO)
+                found = base_is(nodes(n)%a)
+            case (N_READ, N_ALLOCATE, N_DEALLOCATE, N_NULLIFY, N_IOCTL)
+                do q = 1, nkids(n)
+                    if (base_is(kid(n, q))) found = .true.
+                end do
+                if (nodes(n)%kind == N_READ) found = found .or. base_is(nodes(n)%c) .or. base_is(nodes(n)%op) .or. &
+                                                   base_is(int(nodes(n)%ival))
+            case (N_PRINT)
+                ! (An internal file written, IOSTAT= and IOMSG=.)
+                found = base_is(nodes(n)%b) .or. base_is(nodes(n)%c) .or. base_is(nodes(n)%op)
+            case (N_CALL_STMT)
+                if (nodes(n)%a > 0) then
+                    ! (CALL obj%binding(...).)
+                    found = .true.
+                    return
+                end if
+                do q = 1, nkids(n)
+                    if (base_is(kid(n, q))) then
+                        if (.not. callee_keeps(n, q)) found = .true.
+                    end if
+                end do
+            case (N_CALL)
+                if (nodes(n)%name /= dn .and. is_reference(n)) then
+                    do q = 1, nkids(n)
+                        x = kid(n, q)
+                        select case (nodes(x)%kind)
+                        case (N_NAME, N_KWARG, N_CALL, N_COMPONENT, N_SUBSTR)
+                            if (base_is(x)) then
+                                if (.not. callee_keeps(n, q)) found = .true.
+                            end if
+                        end select
+                    end do
+                end if
+            case (N_ASSOCIATE)
+                ! (An associate name of it, or of a part of it, may change
+                ! it.)
+                if (nodes(n)%a > 0) then
+                    do q = 1, nkids(nodes(n)%a)
+                        if (base_is(nodes(kid(nodes(n)%a, q))%a)) found = .true.
+                    end do
+                end if
+            case (N_SELECT_TYPE, N_SELECT_RANK)
+                found = base_is(nodes(n)%a)
+            end select
+            if (found) return
+            found = walk(nodes(n)%a) .or. walk(nodes(n)%b) .or. walk(nodes(n)%d)
+            if (.not. found .and. nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) &
+                found = walk(nodes(n)%c)
+            if (found) return
+            do q = 1, nkids(n)
+                if (walk(kid(n, q))) then
+                    found = .true.
+                    return
+                end if
+            end do
+        end function walk
+
+        !> Whether n, name(...), references a procedure that may change its
+        !> arguments: not an intrinsic or statement function, nor an element
+        !> or section of an array of f (a name f declares with a shape).
+        logical function is_reference(n) result(yes)
+            integer, value :: n
+            integer :: q, e, d
+            yes = .false.
+            if (n <= size(ann)) then
+                if (ann(n)%callee == CALLEE_INTRINSIC .or. ann(n)%callee == CALLEE_STMT_FN) return
+                if (ann(n)%callee == CALLEE_PROC) then
+                    yes = .true.
+                    return
+                end if
+            end if
+            do q = 1, nkids(f)
+                d = kid(f, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= nodes(n)%name) cycle
+                    if (nodes(kid(d, e))%b /= 0 .or. nodes(d)%b /= 0) return
+                end do
+            end do
+            yes = .true.
+        end function is_reference
+
+        !> Whether CALL n (or function reference n) leaves its argument q
+        !> unchanged: an external procedure of the program with a body
+        !> whose dummy it goes to is INTENT(IN) or VALUE, or not changed.
+        recursive logical function callee_keeps(n, q) result(keeps)
+            integer, value :: n, q
+            integer :: g, args, j, v, d, e
+            character(:), allocatable :: dummy
+            keeps = .false.
+            if (file_root <= 0) return
+            ! (Not a name an internal procedure of f may have.)
+            do j = 1, nkids(f)
+                if (nodes(kid(f, j))%kind == N_CONTAINS) return
+            end do
+            g = 0
+            do j = 1, nkids(file_root)
+                v = kid(file_root, j)
+                if (nodes(v)%kind == N_FUNCTION .and. (nodes(v)%op == 1 .eqv. nodes(n)%kind == N_CALL_STMT)) then
+                    if (nodes(v)%name == nodes(n)%name) g = v
+                end if
+            end do
+            if (g == 0) return
+            args = nodes(g)%a
+            if (args <= 0) return
+            v = kid(n, q)
+            if (nodes(v)%kind == N_KWARG) then
+                dummy = nodes(v)%name
+            else
+                do j = 1, q - 1
+                    if (nodes(kid(n, j))%kind == N_KWARG) return
+                end do
+                if (q > nkids(args)) return
+                if (nodes(kid(args, q))%kind /= N_NAME) return
+                dummy = nodes(kid(args, q))%name
+            end if
+            ! (Its declared INTENT(IN) or VALUE.)
+            do j = 1, nkids(g)
+                d = kid(g, j)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= dummy) cycle
+                    if (iand(nodes(d)%ival, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) then
+                        keeps = .true.
+                        return
+                    end if
+                    if (iand(nodes(d)%ival, int(DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) return
+                end do
+            end do
+            if (.not. body_of(g)) return
+            keeps = .not. may_change(g, dummy)
+        end function callee_keeps
+
+        recursive logical function base_is(x) result(same)
+            integer, value :: x
+            same = .false.
+            if (x <= 0 .or. x > size(nodes)) return
+            select case (nodes(x)%kind)
+            case (N_NAME, N_CALL)
+                same = nodes(x)%name == dn
+            case (N_COMPONENT, N_SUBSTR, N_KWARG)
+                same = base_is(nodes(x)%a)
+            end select
+        end function base_is
+    end function may_change
+
+    !> Whether procedure node f has executable statements.
+    logical function body_of(f) result(yes)
+        integer, value :: f
+        integer :: q
+        yes = .false.
+        do q = 1, nkids(f)
+            select case (nodes(kid(f, q))%kind)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, &
+                  N_EQUIV, N_COMMON, N_NAMELIST, N_CONTAINS)
+            case default
+                yes = .true.
+                return
+            end select
+        end do
+    end function body_of
+
+    !> Whether the tree under n has the name nm.
+    recursive logical function mentions_name(n, nm) result(yes)
+        integer, value :: n
+        character(*), intent(in) :: nm
+        integer :: j
+        yes = .false.
+        if (n <= 0 .or. n > size(nodes)) return
+        if (allocated(nodes(n)%name)) then
+            if (nodes(n)%name == nm) then
+                yes = .true.
+                return
+            end if
+        end if
+        if (mentions_name(nodes(n)%a, nm) .or. mentions_name(nodes(n)%b, nm) .or. mentions_name(nodes(n)%d, nm)) then
+            yes = .true.
+            return
+        end if
+        if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) then
+            if (mentions_name(nodes(n)%c, nm)) then
+                yes = .true.
+                return
+            end if
+        end if
+        do j = 1, nkids(n)
+            if (mentions_name(kid(n, j), nm)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function mentions_name
 
     !> The value of e, a constant INTEGER expression in unit u (named
     !> constants of u and its hosts), where known (ok).

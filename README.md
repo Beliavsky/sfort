@@ -382,8 +382,10 @@ unit gets `implicit none`, IMPLICIT statements go, statement functions keep
 their form with their names declared, a variable DATA initializes and
 nothing changes becomes a named constant, and GO TOs that form loops and
 branches become DO, IF and SELECT CASE constructs (`--keep-goto` keeps
-them as written), and COMMON blocks laid out alike in every unit become
-modules (`--keep-common` keeps them). With fixed-form input, `sfort --emit-fortran old.f`
+them as written), COMMON blocks laid out alike in every unit become
+modules (`--keep-common` keeps them), dummy arguments that nothing
+changes are declared INTENT(IN), those always assigned before any use
+INTENT(OUT), and those every call changes INTENT(INOUT). With fixed-form input, `sfort --emit-fortran old.f`
 writes free-form Fortran; from
 [examples/showcase/07_fortran77.f](examples/showcase/07_fortran77.f):
 
