@@ -373,7 +373,16 @@ it (IEGS to ITERT). It then stops at the bugs nswc.f fixes: the two in
 TVAL for two arguments it may define; COMPB gives PPADD the same storage as
 a REAL and a COMPLEX array), BLKTR1's, and HFTI's at run time. With those
 fixed in a scratch copy as in nswc.f, `sfort nswc_orig.f xnswc.f` prints
-what gfortran's build prints, in 24 seconds. Compiling it took 200 seconds
+what gfortran's build prints, in 24 seconds. The Fortran backend translates
+all of that copy (every procedure, none copied as written), and the 16
+driver programs linked with the result print what they print with the
+original. gfortran compiles the result only with `-std=legacy`: with every
+procedure in one file it checks calls across procedures, and finds 22
+mismatches the original's separate units hide: procedures passed for
+dummies that are not procedures (IEGS's RHFCN to ITERT), functions passed
+through an untyped EXTERNAL dummy that the translation declares without a
+type, so a subroutine's (QAGI1's F, QUAD's F), and DCBCRT passing 2
+elements of ZR for DQDCRT's ZR(3), of which it uses 2. Compiling it took 200 seconds
 until a table of the file's procedures replaced the scan of all of them
 for each name that the analysis of which dummies a call may change met
 (nswc.f: 30 to 20 seconds).

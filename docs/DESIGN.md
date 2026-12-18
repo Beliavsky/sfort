@@ -671,7 +671,14 @@ the letter tables by scope; `typing_implicit` from the driver; fixed-form
 units by line): a name used without a declaration where implicit typing
 applies becomes a variable of its unit (`add_implicit`), as does an
 undeclared function result, and an untyped EXTERNAL called as a function
-gets its implicit type; all are recorded, and the emitter writes, after a
+gets its implicit type. So does every undeclared dummy the unit does not
+call, used or not (`implicit_dummies`), before a name of the file's
+procedures could be taken for it; one it calls is a dummy function of its
+implicit type, written `real, external :: g`. A reference to a function of
+the file that is also an intrinsic function (to F2018), in a unit that does
+not declare it, is the intrinsic, as in the compiler
+(`intrinsic_references`): NSWC's RCOMP calls GAMMA. All are recorded, and
+the emitter writes, after a
 unit's USE statements, IMPLICIT NONE (for a program, external procedure or
 module) and their declarations. A declaration with attributes only
 (DIMENSION x(n)) gets the implicit type in `ann` and is written with it;

@@ -13,6 +13,7 @@ module sf_typing
     use sf_base, only: i8, int_str, fixed_line, real_kind_for, int_kind_for, logical_kind_for
     use sf_ast
     use sf_gnu, only: gnu_standard_form, gnu_bitwise
+    use sf_std, only: std_level, intrinsic_year, STANDARD_FUNCTIONS
     use sf_format, only: format_t, parse_format, data_edits_for
     implicit none
     private
@@ -1310,6 +1311,7 @@ contains
             end if
         end if
         call declare_spec(f, s)
+        call implicit_dummies()
         if (nodes(f)%op /= 1) then
             r = find_in(rname, s)
             if (r == 0 .and. implicit_on(s)) r = add_implicit(rname, s, W_VAR)
@@ -1321,6 +1323,57 @@ contains
         end if
         call setup_internals(f, s)
         cur_scope = host
+    contains
+        !> The dummies f does not declare or call, where implicit typing
+        !> applies: variables of their implicit types, which the output
+        !> declares (as gfortran requires under IMPLICIT NONE), also one
+        !> never used, and one named as an external procedure of the file
+        !> (KA, a dummy of PLCOPY, and SUBROUTINE KA).
+        subroutine implicit_dummies()
+            integer :: j, q, d
+            logical :: called
+            if (nodes(f)%a <= 0 .or. .not. implicit_on(s)) return
+            do j = 1, nkids(nodes(f)%a)
+                d = kid(nodes(f)%a, j)
+                if (nodes(d)%kind /= N_NAME) cycle
+                if (nodes(d)%name == '*' .or. find_in(nodes(d)%name, s) /= 0) cycle
+                called = .false.
+                do q = 1, nkids(f)
+                    if (nodes(kid(f, q))%kind == N_CONTAINS) exit
+                    if (calls_name(kid(f, q), nodes(d)%name)) then
+                        called = .true.
+                        exit
+                    end if
+                end do
+                if (.not. called) d = add_implicit(nodes(d)%name, s, W_VAR)
+            end do
+        end subroutine implicit_dummies
+
+        !> Whether nm is called under n: CALL nm, or nm(...) (not an array:
+        !> f does not declare it).
+        recursive logical function calls_name(n, nm) result(yes)
+            integer, value :: n
+            character(*), intent(in) :: nm
+            integer :: q
+            yes = .false.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_CALL_STMT, N_CALL)
+                if (allocated(nodes(n)%name)) yes = nodes(n)%name == nm
+            end select
+            if (yes) return
+            yes = calls_name(nodes(n)%a, nm)
+            if (.not. yes) yes = calls_name(nodes(n)%b, nm)
+            if (.not. yes) yes = calls_name(nodes(n)%c, nm)
+            if (.not. yes) yes = calls_name(nodes(n)%d, nm)
+            if (yes) return
+            do q = 1, nkids(n)
+                if (calls_name(kid(n, q), nm)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function calls_name
     end subroutine setup_procedure
 
     recursive subroutine setup_internals(u, s)
@@ -3224,8 +3277,39 @@ contains
         type(tinfo_t) :: t
         type(tinfo_t) :: ta
         integer :: id, j, r
+        logical :: global
         t = tinfo_t()
         id = lookup(nodes(e)%name, cur_scope)
+        global = id == 0
+        if (id > 0) global = syms(id)%scope == 1
+        if (global) then
+            if (implicit_on(cur_scope) .and. unit_dummy(nodes(e)%name)) then
+                ! A dummy not declared, referenced as a function: a dummy
+                ! function of its implicit type, as FORTRAN 77 has it
+                ! (NSWC's SEPDE calls G(XI, YJ)), declared EXTERNAL.
+                id = add_sym(nodes(e)%name, proc_scope(cur_top), W_FUNC)
+                syms(id)%t = implicit_tinfo(nodes(e)%name, proc_scope(cur_top))
+                call note_external_ref(id)
+                do j = 1, nkids(e)
+                    ta = type_expr(kid(e, j))
+                end do
+                t = syms(id)%t
+                t%callee = CALLEE_PROC
+                return
+            end if
+        end if
+        if (id > 0) then
+            ! (A function of the file that is also an intrinsic function, up
+            ! to F2018, referenced by a unit that does not declare it: the
+            ! intrinsic, as the standard has it, and as the compiler takes
+            ! it (intrinsic_references); NSWC's RCOMP calls GAMMA.)
+            if (syms(id)%scope == 1 .and. syms(id)%what == W_FUNC .and. nkids(e) > 0) then
+                if (index(STANDARD_FUNCTIONS, ' '//nodes(e)%name//' ') > 0) then
+                    r = intrinsic_year(nodes(e)%name)
+                    if (r >= 0 .and. r <= 2018 .and. (std_level == 0 .or. r <= std_level)) id = 0
+                end if
+            end if
+        end if
         if (id > 0) then
             select case (syms(id)%what)
             case (W_VAR, W_PARAM)

@@ -28,7 +28,8 @@
 !> may call each other in any order; recursion is reported at compile time.
 module sf_compiler
     use sf_base
-    use sf_std, only: std_level, intrinsic_year, std_require, std_intrinsic, std_extension, std_deleted, std_obsolescent, std_format, &
+    use sf_std, only: std_level, intrinsic_year, STANDARD_FUNCTIONS, std_require, std_intrinsic, std_extension, &
+                      std_deleted, std_obsolescent, std_format, &
                       gnu_replacement
     use sf_gnu, only: gnu_standard_form, gnu_bitwise
     use sf_ast
@@ -971,26 +972,8 @@ module sf_compiler
     !> Whether the components being added are PRIVATE.
     logical :: comp_private = .false.
 
-    !> The standard's intrinsic procedures (and the specific names of older
-    !> code), so that one sfort lacks is reported as not supported yet rather
-    !> than as unknown. Those sfort has never reach that message.
-    character(*), parameter :: STANDARD_FUNCTIONS = ' abs achar acos acosd acosh acospi adjustl adjustr aimag' // &
-        ' aint all allocated anint any asin asind asinh asinpi associated atan atan2 atan2d atan2pi atand atanh' // &
-        ' atanpi bessel_j0 bessel_j1 bessel_jn bessel_y0 bessel_y1 bessel_yn bge bgt bit_size ble blt btest' // &
-        ' ceiling char cmplx command_argument_count compiler_options compiler_version conjg cos cosd cosh cospi' // &
-        ' count cshift dble digits dim dot_product dprod dshiftl dshiftr eoshift epsilon erf erfc erfc_scaled' // &
-        ' exp exponent extends_type_of findloc floor fraction gamma huge hypot iachar iall iand iany ibclr ibits' // &
-        ' ibset ichar ieor image_index index int ior iparity ishft ishftc is_contiguous is_iostat_end' // &
-        ' is_iostat_eor kind lbound lcobound leadz len len_trim lge lgt lle llt log log_gamma log10 logical' // &
-        ' maskl maskr matmul max maxexponent maxloc maxval merge merge_bits min minexponent minloc minval mod' // &
-        ' modulo nearest new_line nint norm2 not null num_images out_of_range pack parity popcnt poppar' // &
-        ' precision present product radix range rank real reduce repeat reshape rrspacing same_type_as scale' // &
-        ' scan selected_char_kind selected_int_kind selected_logical_kind selected_real_kind set_exponent' // &
-        ' shape shifta shiftl shiftr sign sin sind sinh sinpi size spacing spread sqrt storage_size sum tan' // &
-        ' tand tanh tanpi this_image tiny trailz transfer transpose trim ubound ucobound unpack verify' // &
-        ' iabs dabs cabs dsqrt csqrt dexp cexp alog dlog clog alog10 dlog10 dsin csin dcos ccos dtan dasin' // &
-        ' dacos datan datan2 dsinh dcosh dtanh amod dmod isign dsign idim ddim max0 amax0 max1 amax1 dmax1' // &
-        ' min0 amin0 min1 amin1 dmin1 ifix idint idnint dnint dint dprod sngl float '
+    !> The standard's intrinsic subroutines (the functions: STANDARD_FUNCTIONS,
+    !> in sf_std).
     character(*), parameter :: STANDARD_SUBROUTINES = ' cpu_time date_and_time execute_command_line split tokenize' // &
         ' get_command get_command_argument get_environment_variable move_alloc mvbits random_init' // &
         ' random_number random_seed system_clock co_broadcast co_max co_min co_reduce co_sum event_query '

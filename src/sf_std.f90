@@ -8,7 +8,28 @@ module sf_std
     implicit none
     private
     public :: std_level, intrinsic_year, std_set, std_require, std_extension, std_deleted, std_obsolescent, std_intrinsic, &
-              std_name, std_format, option_name, gnu_replacement
+              std_name, std_format, option_name, gnu_replacement, STANDARD_FUNCTIONS
+
+    !> The standard's intrinsic procedures (and the specific names of older
+    !> code), so that one sfort lacks is reported as not supported yet rather
+    !> than as unknown. Those sfort has never reach that message.
+    character(*), parameter :: STANDARD_FUNCTIONS = ' abs achar acos acosd acosh acospi adjustl adjustr aimag' // &
+        ' aint all allocated anint any asin asind asinh asinpi associated atan atan2 atan2d atan2pi atand atanh' // &
+        ' atanpi bessel_j0 bessel_j1 bessel_jn bessel_y0 bessel_y1 bessel_yn bge bgt bit_size ble blt btest' // &
+        ' ceiling char cmplx command_argument_count compiler_options compiler_version conjg cos cosd cosh cospi' // &
+        ' count cshift dble digits dim dot_product dprod dshiftl dshiftr eoshift epsilon erf erfc erfc_scaled' // &
+        ' exp exponent extends_type_of findloc floor fraction gamma huge hypot iachar iall iand iany ibclr ibits' // &
+        ' ibset ichar ieor image_index index int ior iparity ishft ishftc is_contiguous is_iostat_end' // &
+        ' is_iostat_eor kind lbound lcobound leadz len len_trim lge lgt lle llt log log_gamma log10 logical' // &
+        ' maskl maskr matmul max maxexponent maxloc maxval merge merge_bits min minexponent minloc minval mod' // &
+        ' modulo nearest new_line nint norm2 not null num_images out_of_range pack parity popcnt poppar' // &
+        ' precision present product radix range rank real reduce repeat reshape rrspacing same_type_as scale' // &
+        ' scan selected_char_kind selected_int_kind selected_logical_kind selected_real_kind set_exponent' // &
+        ' shape shifta shiftl shiftr sign sin sind sinh sinpi size spacing spread sqrt storage_size sum tan' // &
+        ' tand tanh tanpi this_image tiny trailz transfer transpose trim ubound ucobound unpack verify' // &
+        ' iabs dabs cabs dsqrt csqrt dexp cexp alog dlog clog alog10 dlog10 dsin csin dcos ccos dtan dasin' // &
+        ' dacos datan datan2 dsinh dcosh dtanh amod dmod isign dsign idim ddim max0 amax0 max1 amax1 dmax1' // &
+        ' min0 amin0 min1 amin1 dmin1 ifix idint idnint dnint dint dprod sngl float '
 
     !> The standard checked against, by its year (1990, 1995, 2003, 2008,
     !> 2018, 2023), or 0 for none.
