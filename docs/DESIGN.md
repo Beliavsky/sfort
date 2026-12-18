@@ -1931,8 +1931,13 @@ unit from the source text as written, between the lines its node records
   (`stmt_defines`): the target of an assignment, a DO or implied-DO
   variable, an argument of a CALL or of a reference to a procedure that is
   neither intrinsic nor a statement function (the typing pass records which,
-  `tinfo_t%callee`), a selector, any mention in a READ, OPEN, ALLOCATE,
-  pointer assignment, FORALL and the like. Runs of four or more equal values
+  `tinfo_t%callee`; not one passed to an external procedure of the file
+  whose dummy is INTENT(IN), declared or inferred, `keeps_arg`), a
+  selector, any mention in a READ, OPEN, ALLOCATE, pointer assignment,
+  FORALL and the like. An array DATA sets give element by element
+  (`element_inits`: every set naming it names only its elements, at
+  constant subscripts, each element once, all of them) gets its whole
+  value so too, the values put in array element order. Runs of four or more equal values
   become SPREAD, rank 2 and more RESHAPE, and CHARACTER values of different
   lengths a constructor with a type spec of the longest.
 - GO TOs that form loops and branches are written as constructs

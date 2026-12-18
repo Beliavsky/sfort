@@ -130,6 +130,8 @@ module sf_emit_fortran
     !> from the text written for each procedure, and put in the output at
     !> iface_at, where the module goes.
     logical :: use_interfaces = .false.
+    !> The unit stmts_define is looking at (for keeps_arg), or 0.
+    integer :: def_unit = 0
     !> `--no-pure`: no procedure declared PURE that is not so in the source.
     !> By default an external procedure is (plan_pure) where nothing in it
     !> keeps it from being, so that gfortran checks that it has no side
@@ -2285,7 +2287,152 @@ contains
                 deallocate (sizes, decls, ranks, exts)
             end do
         end do
+        call element_inits(u, consts)
     end subroutine find_data_inits
+
+    !> Arrays that DATA sets initialize element by element (DATA IMACH(1)
+    !> /2/, IMACH(2) /31/, ...), each element once, with constant subscripts
+    !> and literal values: the whole value as an initializer (or named
+    !> constant), as find_data_inits gives one array DATA initializes whole,
+    !> where every set naming the array names only such elements (and of
+    !> arrays that can all be so).
+    subroutine element_inits(u, consts)
+        integer, value :: u
+        logical, intent(in) :: consts
+        integer, allocatable :: arms(:)
+        type(str_t), allocatable :: names(:), vals(:)
+        logical, allocatable :: good(:), arm_ok(:)
+        integer :: j, k, st, arm, q, a, nobj
+        logical :: changed
+        allocate (arms(0), names(0))
+        ! The DATA sets of elements only (not already taken whole).
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            if (nodes(st)%kind /= N_DATA) cycle
+            do k = 1, nkids(st)
+                arm = kid(st, k)
+                if (any(dsets == arm)) cycle
+                nobj = nkids(nodes(arm)%a)
+                if (nobj == 0) cycle
+                if (.not. all([(nodes(kid(nodes(arm)%a, q))%kind == N_CALL, q=1, nobj)])) cycle
+                arms = [arms, arm]
+                do q = 1, nobj
+                    if (name_at(nodes(kid(nodes(arm)%a, q))%name) == 0) &
+                        names = [names, str_t(nodes(kid(nodes(arm)%a, q))%name)]
+                end do
+            end do
+        end do
+        if (size(names) == 0) return
+        allocate (good(size(names)), arm_ok(size(arms)))
+        good = .true.
+        ! (Every value of each set a literal, one for each element.)
+        do q = 1, size(arms)
+            arm_ok(q) = expand_values(nodes(arms(q))%b, vals)
+            if (arm_ok(q)) arm_ok(q) = size(vals) == nkids(nodes(arms(q))%a)
+        end do
+        do a = 1, size(names)
+            good(a) = array_ok(names(a)%s)
+        end do
+        ! (A set with an array that cannot be taken keeps them all.)
+        changed = .true.
+        do while (changed)
+            changed = .false.
+            do q = 1, size(arms)
+                if (all([(good(name_at(nodes(kid(nodes(arms(q))%a, k))%name)), k=1, nkids(nodes(arms(q))%a))])) &
+                    cycle
+                do k = 1, nkids(nodes(arms(q))%a)
+                    if (good(name_at(nodes(kid(nodes(arms(q))%a, k))%name))) changed = .true.
+                    good(name_at(nodes(kid(nodes(arms(q))%a, k))%name)) = .false.
+                end do
+            end do
+        end do
+        do a = 1, size(names)
+            if (good(a)) call take(names(a)%s)
+        end do
+        do q = 1, size(arms)
+            if (good(name_at(nodes(kid(nodes(arms(q))%a, 1))%name))) dsets = [dsets, arms(q)]
+        end do
+    contains
+        integer function name_at(x) result(a)
+            character(*), intent(in) :: x
+            do a = 1, size(names)
+                if (names(a)%s == x) return
+            end do
+            a = 0
+        end function name_at
+
+        !> The sets naming x, their elements of it at constant subscripts,
+        !> covering it once: the values in array element order (into all).
+        logical function array_ok(x) result(ok)
+            character(*), intent(in) :: x
+            ok = fill(x, .false.)
+        end function array_ok
+
+        subroutine take(x)
+            character(*), intent(in) :: x
+            logical :: dummy
+            dummy = fill(x, .true.)
+        end subroutine take
+
+        logical function fill(x, add) result(ok)
+            character(*), intent(in) :: x
+            logical, intent(in) :: add
+            type(str_t), allocatable :: got(:), v(:)
+            logical, allocatable :: set(:)
+            integer(i8), allocatable :: los(:), his(:)
+            integer :: decl, sz, rk, nsets, first, q2, o, d, at
+            integer(i8) :: sub, mult
+            character(:), allocatable :: exts
+            type(dinit_t) :: f
+            ok = .false.
+            nsets = 0
+            first = 0
+            do q2 = 1, size(arms)
+                if (.not. any([(nodes(kid(nodes(arms(q2))%a, o))%name == x, o=1, nkids(nodes(arms(q2))%a))])) cycle
+                if (.not. arm_ok(q2)) return
+                nsets = nsets + 1
+                do o = 1, nkids(nodes(arms(q2))%a)
+                    if (nodes(kid(nodes(arms(q2))%a, o))%name == x .and. first == 0) first = kid(nodes(arms(q2))%a, o)
+                end do
+            end do
+            if (.not. whole_candidate(u, first, decl, sz, rk, exts, nsets, los, his)) return
+            if (rk == 0 .or. size(los) /= rk) return
+            allocate (got(sz), set(sz))
+            set = .false.
+            do q2 = 1, size(arms)
+                if (.not. any([(nodes(kid(nodes(arms(q2))%a, o))%name == x, o=1, nkids(nodes(arms(q2))%a))])) cycle
+                if (.not. expand_values(nodes(arms(q2))%b, v)) return
+                do o = 1, nkids(nodes(arms(q2))%a)
+                    if (nodes(kid(nodes(arms(q2))%a, o))%name /= x) cycle
+                    associate (e => kid(nodes(arms(q2))%a, o))
+                        if (nkids(e) /= rk) return
+                        at = 0
+                        mult = 1
+                        do d = 1, rk
+                            if (.not. int_literal(kid(e, d), sub)) return
+                            if (sub < los(d) .or. sub > his(d)) return
+                            at = at + int((sub - los(d))*mult)
+                            mult = mult*(his(d) - los(d) + 1)
+                        end do
+                        at = at + 1
+                        if (set(at)) return
+                        set(at) = .true.
+                        got(at) = v(o)
+                    end associate
+                end do
+            end do
+            if (.not. all(set)) return
+            if (.not. same_class(got, .true.)) return
+            ok = .true.
+            if (.not. add) return
+            f%name = x
+            f%decl = decl
+            f%init = init_text(got, rk, exts)
+            f%param = consts
+            if (consts) f%param = .not. stmts_define(u, x)
+            dinits = [dinits, f]
+        end function fill
+    end subroutine element_inits
 
     !> The values of a DATA set (N_ARGLIST v), each a literal (or a repeat
     !> count, a literal too, times one), one text for each value given.
@@ -2462,11 +2609,15 @@ contains
     !> typed implicitly) with no attribute that forbids it, of intrinsic type,
     !> with constant bounds, not in COMMON, EQUIVALENCE or a NAMELIST, and
     !> initialized by this DATA set only. Its declaration (0: implicit),
-    !> size, rank and extents ("e1, e2").
-    logical function whole_candidate(u, o, decl, sz, rk, exts) result(ok)
+    !> size, rank and extents ("e1, e2"). With sets: o is an element of the
+    !> array (an N_CALL), which that many DATA sets initialize, and los and
+    !> his its bounds.
+    logical function whole_candidate(u, o, decl, sz, rk, exts, sets, los, his) result(ok)
         integer, value :: u, o
         integer, intent(out) :: decl, sz, rk
         character(:), allocatable, intent(out) :: exts
+        integer, intent(in), optional :: sets
+        integer(i8), allocatable, intent(out), optional :: los(:), his(:)
         integer :: j, k, st, sh, nsets, b
         integer(i8) :: lo, hi
         integer(i8), parameter :: bad = int(DECL_PARAMETER + DECL_ALLOCATABLE + DECL_POINTER + DECL_TARGET + &
@@ -2480,7 +2631,12 @@ contains
         sz = 1
         rk = 0
         exts = ''
-        if (nodes(o)%kind /= N_NAME) return
+        if (present(los)) allocate (los(0), his(0))
+        if (present(sets)) then
+            if (nodes(o)%kind /= N_CALL) return
+        else
+            if (nodes(o)%kind /= N_NAME) return
+        end if
         x = nodes(o)%name
         nsets = 0
         sh = 0
@@ -2505,7 +2661,11 @@ contains
                 end do
             end select
         end do
-        if (nsets /= 1) return
+        if (present(sets)) then
+            if (nsets /= sets .or. sh == 0) return
+        else
+            if (nsets /= 1) return
+        end if
         if (decl /= 0) then
             if (iand(nodes(decl)%ival, bad) /= 0) return
             select case (nodes(decl)%op)
@@ -2529,6 +2689,10 @@ contains
                     if (.not. bound(b, hi)) return
                 end if
                 if (hi < lo) return
+                if (present(los)) then
+                    los = [los, lo]
+                    his = [his, hi]
+                end if
                 if (real(sz, kind(1d0))*real(hi - lo + 1, kind(1d0)) > 100000) return
                 sz = sz*int(hi - lo + 1)
                 if (j > 1) exts = exts//', '
@@ -2607,7 +2771,11 @@ contains
     logical function stmts_define(u, x) result(yes)
         integer, value :: u
         character(*), intent(in) :: x
+        integer :: was
+        was = def_unit
+        def_unit = u
         yes = kids_define(u, x)
+        def_unit = was
     end function stmts_define
 
     !> Whether statement st may define x (see stmts_define).
@@ -2722,12 +2890,41 @@ contains
         do j = 1, nkids(n)
             v = kid(n, j)
             if (nodes(v)%kind == N_KWARG) v = nodes(v)%a
-            if (designator_base(v) == x .or. expr_defines(v, x)) then
+            if (designator_base(v) == x) then
+                if (keeps_arg(n, j)) cycle
+                yes = .true.
+                return
+            end if
+            if (expr_defines(v, x)) then
                 yes = .true.
                 return
             end if
         end do
     end function actuals_define
+
+    !> Whether call n (in unit def_unit) of an external procedure of the
+    !> file keeps its j-th actual argument: the dummy is INTENT(IN),
+    !> declared or as the typing pass finds it.
+    logical function keeps_arg(n, j) result(yes)
+        integer, value :: n, j
+        integer :: p, args, q, e
+        yes = .false.
+        if (def_unit <= 0) return
+        if (nodes(kid(n, j))%kind == N_KWARG) return
+        p = file_procedure(def_unit, nodes(n)%name)
+        if (p <= 0) return
+        args = nodes(p)%a
+        if (args <= 0) return
+        if (j > nkids(args)) return
+        do q = 1, nkids(p)
+            if (nodes(kid(p, q))%kind /= N_DECL) cycle
+            do e = 1, nkids(kid(p, q))
+                if (nodes(kid(kid(p, q), e))%name /= nodes(kid(args, j))%name) cycle
+                if (iand(nodes(kid(p, q))%ival, int(DECL_INTENT_IN, i8)) /= 0) yes = .true.
+            end do
+        end do
+        if (.not. yes) yes = dummy_in(p, nodes(kid(args, j))%name)
+    end function keeps_arg
 
     !> The variable designator e names (x in x, x(i), x(i)(1:2), x%c), or ''.
     recursive function designator_base(e) result(s)

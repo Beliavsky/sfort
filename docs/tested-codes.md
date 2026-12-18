@@ -399,12 +399,13 @@ apart link with). With `--interfaces` the procedures stay external and a
 module, `nswc_orig_interfaces`, gives interfaces for all but ITERT: the
 library compiles with `-std=legacy`, and the 16 drivers, compiled apart and
 unchanged, link with it and print what they print with the original.
-644 of its procedures are declared PURE (97 until dummies changed only
-on some paths got INTENT(INOUT); no call in the library passes one a
-constant). Of the others, 203 call one that is not pure, 94 have a dummy
-procedure, 86 keep values from DATA in a variable (machine constants
-given element by element, IPMPAR), 18 change a COMMON variable, and 12
-are functions that change a dummy. Compiling it took 200 seconds
+909 of its procedures are declared PURE (97 until dummies changed only
+on some paths got INTENT(INOUT), no call in the library passing one a
+constant; 644 until arrays DATA gives element by element, as IPMPAR's
+machine constants and the series coefficients of DPDAW, became named
+constants). Of the others, 94 have a dummy procedure, 18 change a COMMON
+variable, 16 call one that is not pure, 12 are functions that change a
+dummy, 8 keep values from DATA in a variable, 2 do I/O and 1 STOP. Compiling it took 200 seconds
 until a table of the file's procedures replaced the scan of all of them
 for each name that the analysis of which dummies a call may change met
 (nswc.f: 30 to 20 seconds).
