@@ -386,7 +386,25 @@ the type of the procedure it reaches (`typed_external_dummies`). The other
 pass the function RHFCN to ITERT's REAL dummy, which it never uses, and
 DCBCRT passes 2 elements for DQDCRT's ZR(3) and ZI(3). So the result
 compiles with `-std=legacy`, not without; `sfort -std=legacy --compile`
-passes that on, and builds a driver with the library in one step. Compiling it took 200 seconds
+passes that on, and builds a driver with the library in one step.
+Since 2026-12-18 the translation puts the procedures in one module,
+`nswc_orig_procs`, so that every call has an explicit interface: all but
+ITERT, which stays external because IEGS and LEAVE pass it a procedure.
+gfortran compiles the whole library so with `-std=legacy` (without it,
+DQDCRT's 2 errors remain), and each of the 16 drivers, translated and
+built with the library in one step (`sfort -std=legacy --compile x.f
+checks.f nswc_orig.f`), prints what it prints with the original
+(`--keep-external` gives the earlier translation, which drivers compiled
+apart link with). With `--interfaces` the procedures stay external and a
+module, `nswc_orig_interfaces`, gives interfaces for all but ITERT: the
+library compiles with `-std=legacy`, and the 16 drivers, compiled apart and
+unchanged, link with it and print what they print with the original.
+644 of its procedures are declared PURE (97 until dummies changed only
+on some paths got INTENT(INOUT); no call in the library passes one a
+constant). Of the others, 203 call one that is not pure, 94 have a dummy
+procedure, 86 keep values from DATA in a variable (machine constants
+given element by element, IPMPAR), 18 change a COMMON variable, and 12
+are functions that change a dummy. Compiling it took 200 seconds
 until a table of the file's procedures replaced the scan of all of them
 for each name that the analysis of which dummies a call may change met
 (nswc.f: 30 to 20 seconds).

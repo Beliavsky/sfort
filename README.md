@@ -333,6 +333,50 @@ standard Fortran for each.
   and lengths, in order) becomes a module, `common_NAME`, which each unit
   uses, renaming the objects to its own names; the values BLOCK DATA gives
   them become the module's initializers.
+- `--keep-external` writes external procedures as they are. By default they
+  become the procedures of one module, named after the first file with
+  `_procs` (`--module-name NAME` names it otherwise), so that every call has
+  an explicit interface that gfortran checks; the units outside it USE the
+  procedures they call, and their EXTERNAL statements and type
+  declarations of them go. A procedure stays external where a call passes
+  it arguments that only an implicit interface allows (a different number,
+  type or kind, a scalar for an array other than an array element, an
+  array for a scalar, a procedure for a variable or the reverse; also a
+  caller passing on its own EXTERNAL dummy that way), where a
+  module or a unit copied as written refers to it, or where it has an
+  interface body. `--verbose` lists those it keeps external and why.
+  Callers compiled apart from the translation must then USE the module,
+  or the translation be made with `--keep-external` or `--interfaces`.
+- `--interfaces` keeps the external procedures external, as written, and
+  writes a module of interfaces for them instead (`<file>_interfaces`, or
+  `--module-name`), which every unit calling them USEs. Their names and
+  calls are unchanged, so code compiled apart (old drivers, other
+  programs) still links with them, while calls in the translation are
+  checked. Each interface body declares the dummies as the procedure
+  does, with the named constants they use, and declares a dummy procedure
+  EXTERNAL where the procedure only calls it or gives it a type. The same
+  procedures get no interface as stay out of the module, and also one
+  whose dummy has a bound, length or kind from a variable of its own (in
+  COMMON), which an interface body cannot declare.
+- `--intents=none|sure|all` chooses the INTENTs the backend gives dummy
+  arguments that have none. `sure` gives INTENT(IN) to one nothing may
+  change, INTENT(OUT) to one always assigned before any use, and
+  INTENT(INOUT) to one every call changes. `all` (the default) also gives
+  an external procedure's dummy changed only on some paths (an array
+  filled in a loop, an error flag) INTENT(INOUT), unless a call in the
+  translation passes it a constant, an expression or the variable of a DO
+  loop running there; a caller compiled with the result that passes it a
+  constant is then an error, as it is if the procedure changes it.
+  `none` adds none.
+- `--no-pure` declares no procedure PURE that is not so in the source. By
+  default an external procedure is declared PURE where it may be: its
+  dummies have INTENT (declared or inferred; a function's all IN) and none
+  is a procedure; it saves nothing (DATA that becomes named constants is
+  fine); it defines no COMMON or module variable; it does no external I/O,
+  STOP or pointer work and has no internal procedures; and every procedure
+  it calls is pure, with an explicit interface where it is called (so, with
+  `--keep-external`, only procedures that call none of the file's).
+  `--verbose` says what keeps each of the others from being PURE.
 - `--specifics` writes each reference to a generic procedure or operator of a
   module as a reference to the specific procedure it resolves to:
   `halve(7)` becomes `half_int(7)`, `.twice. 4` becomes `twice_int(4)`,
@@ -383,7 +427,8 @@ their form with their names declared, a variable DATA initializes and
 nothing changes becomes a named constant, and GO TOs that form loops and
 branches become DO, IF and SELECT CASE constructs (`--keep-goto` keeps
 them as written), COMMON blocks laid out alike in every unit become
-modules (`--keep-common` keeps them), dummy arguments that nothing
+modules (`--keep-common` keeps them), external procedures become the
+procedures of one module (`--keep-external` keeps them), dummy arguments that nothing
 changes are declared INTENT(IN), those always assigned before any use
 INTENT(OUT), and those every call changes INTENT(INOUT). With fixed-form input, `sfort --emit-fortran old.f`
 writes free-form Fortran; from

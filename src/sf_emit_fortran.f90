@@ -16,6 +16,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
+    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -118,6 +119,44 @@ module sf_emit_fortran
     logical :: keep_goto = .false.
     !> `--keep-common`: COMMON blocks as written, not as modules.
     logical :: keep_common = .false.
+    !> `--keep-external`: external procedures as written, not as the
+    !> procedures of one module (plan_proc_module); `--module-name`: that
+    !> module's name, instead of the first file's base name and _procs.
+    logical :: keep_external = .false.
+    character(:), allocatable :: module_name_opt
+    !> `--interfaces`: the external procedures stay external, and the module
+    !> (named with _interfaces) holds an interface body for each, which the
+    !> units calling them USE: the interface bodies (iface_text) are made
+    !> from the text written for each procedure, and put in the output at
+    !> iface_at, where the module goes.
+    logical :: use_interfaces = .false.
+    !> `--no-pure`: no procedure declared PURE that is not so in the source.
+    !> By default an external procedure is (plan_pure) where nothing in it
+    !> keeps it from being, so that gfortran checks that it has no side
+    !> effects, and its callers can rely on that; by node.
+    logical :: no_pure = .false.
+    !> `--intents=`: the INTENTs the backend gives dummies that have none: 0
+    !> none, 1 those it is sure of (IN, OUT, and INOUT where every call
+    !> changes the dummy), 2 (the default) also INOUT for one changed only
+    !> sometimes, unless a call of the file passes it a value that cannot be
+    !> changed (dummy_maybe_inout).
+    integer :: intent_level = 2
+    logical, allocatable :: make_pure(:)
+    type(str_t), allocatable :: iface_text(:)
+    !> The module of the file's external procedures (plan_proc_module), ''
+    !> for none: each procedure in it (in_pmod, by node), and a hash table of
+    !> their nodes by name (pm_slot). Its users (the main program and the
+    !> external procedures left out of it) USE it for the procedures they
+    !> refer to.
+    character(:), allocatable :: pmod
+    logical, allocatable :: in_pmod(:)
+    integer, allocatable :: pm_slot(:)
+    !> By unit of the file (pm_unit): for one outside the module, the
+    !> procedures of the module it refers to; for one in it, the intrinsic
+    !> procedures it refers to that have the names of procedures of the
+    !> module (declared INTRINSIC there). Each as |name|.
+    integer, allocatable :: pm_unit(:)
+    type(str_t), allocatable :: pm_need(:)
     !> The COMMON blocks written as modules (plan_commons): a block whose
     !> every unit lays it out alike (objects of the same intrinsic types and
     !> constant shapes, in order) becomes module common_NAME declaring the
@@ -232,7 +271,8 @@ contains
         integer, value :: root
         character(*), intent(in) :: src, srcname
         character(:), allocatable, intent(out) :: text, summary
-        integer :: i, u
+        integer :: i, u, j, pm_at, iface_at, p0
+        integer, allocatable :: waiting(:)
         src_text = src
         call index_lines()
         out = ''
@@ -286,10 +326,126 @@ contains
         call prune_units(root)
         call plan_commons(root)
         call emit_common_modules()
+        call plan_proc_module(root, srcname)
+        call plan_pure(root)
+        ! (The module of external procedures: after the modules it may use,
+        ! before the units using it, which wait for it if they come first.)
+        pm_at = nkids(root) + 1
+        if (len(pmod) > 0) then
+            pm_at = 1
+            do i = 1, nkids(root)
+                if (nodes(kid(root, i))%kind == N_MODULE) pm_at = i + 1
+            end do
+            do i = 1, nkids(root)
+                if (in_pmod(kid(root, i)) .or. pm_user(kid(root, i))) then
+                    pm_at = max(pm_at, i)
+                    exit
+                end if
+            end do
+        end if
+        allocate (waiting(0))
+        if (len(pmod) > 0 .and. use_interfaces) then
+            ! (The procedures in place, each USEing the module for those it
+            ! calls; the module, made from them, put in at pm_at.)
+            iface_at = -1
+            allocate (iface_text(0))
+            do i = 1, nkids(root)
+                u = kid(root, i)
+                call flush_out()
+                nmv_stack = 0
+                if (i == pm_at) iface_at = nwritten + len(out)
+                if (in_pmod(u)) then
+                    p0 = nwritten + len(out)
+                    call emit_unit(u)
+                    call flush_out()
+                    call add_interface(u, text_range(p0, nwritten + len(out)))
+                else
+                    call emit_unit(u)
+                end if
+            end do
+            do i = 1, size(pending_subs)
+                call put_blank()
+                call copy_unit(pending_subs(i), 'submodule '//nodes(pending_subs(i))%name)
+            end do
+            call flush_out()
+            if (iface_at < 0) iface_at = nwritten + len(out)
+            block
+                character(:), allocatable :: m
+                integer :: q
+                m = achar(10)//'module '//pmod//achar(10)//'    interface'//achar(10)
+                do q = 1, size(iface_text)
+                    if (q > 1) m = m//achar(10)
+                    m = m//iface_text(q)%s
+                end do
+                m = m//'    end interface'//achar(10)//'end module '//pmod//achar(10)
+                text = written(1:nwritten)//out
+                text = text(1:iface_at)//m//text(iface_at + 1:)
+            end block
+            report = report//'module     '//pmod//': interfaces of the external procedures'//achar(10)
+            summary = report
+            return
+        end if
         do i = 1, nkids(root)
             u = kid(root, i)
             call flush_out()
             nmv_stack = 0
+            if (len(pmod) > 0) then
+                if (i == pm_at) call module_then_waiting()
+                if (in_pmod(u)) cycle
+                if (i < pm_at .and. pm_user(u)) then
+                    waiting = [waiting, i]
+                    cycle
+                end if
+                call comments_from(i)
+            end if
+            call emit_unit(u)
+        end do
+        if (len(pmod) > 0 .and. pm_at > nkids(root)) call module_then_waiting()
+        do i = 1, size(pending_subs)
+            call put_blank()
+            call copy_unit(pending_subs(i), 'submodule '//nodes(pending_subs(i))%name)
+        end do
+        text = written(1:nwritten)//out
+        summary = report
+    contains
+        !> The text written from position a + 1 to b (written, then out).
+        function text_range(a, b) result(t)
+            integer, value :: a, b
+            character(:), allocatable :: t
+            if (b <= nwritten) then
+                t = written(a + 1:b)
+            else if (a >= nwritten) then
+                t = out(a - nwritten + 1:b - nwritten)
+            else
+                t = written(a + 1:nwritten)//out(1:b - nwritten)
+            end if
+        end function text_range
+
+        !> The module of external procedures, then the units waiting for it.
+        subroutine module_then_waiting()
+            call emit_proc_module(root)
+            do j = 1, size(waiting)
+                call flush_out()
+                nmv_stack = 0
+                call comments_from(waiting(j))
+                call emit_unit(kid(root, waiting(j)))
+            end do
+            call flush_out()
+            nmv_stack = 0
+        end subroutine module_then_waiting
+
+        !> Unit number q of the file, written out of order: its comments are
+        !> those after the unit before it.
+        subroutine comments_from(q)
+            integer, value :: q
+            cmt_last = 0
+            if (q > 1) cmt_last = nodes(kid(root, q - 1))%end_line
+            trail_line = cmt_last
+        end subroutine comments_from
+
+        !> Unit u of the file, written (or copied, or omitted).
+        subroutine emit_unit(u)
+            integer, value :: u
             if (pruned(u)) then
                 ! (Its comments go with it.)
                 cmt_last = max(cmt_last, nodes(u)%end_line)
@@ -297,13 +453,13 @@ contains
                 call put_comment('! sfort: omitted, never referenced: '//trim(merge('module   ', 'procedure', &
                                  nodes(u)%kind == N_MODULE))//' '//nodes(u)%name)
                 report = report//'omitted    '//nodes(u)%name//': never referenced'//achar(10)
-                cycle
+                return
             end if
             call put_blank()
             select case (nodes(u)%kind)
             case (N_MODULE)
                 if (allocated(external_modules)) then
-                    if (any(external_modules == nodes(u)%name)) cycle
+                    if (any(external_modules == nodes(u)%name)) return
                 end if
                 if (unit_ok(u)) then
                     call emit_module(u)
@@ -327,14 +483,945 @@ contains
                     call copy_unit(u, 'program '//nodes(u)%name)
                 end if
             end select
+        end subroutine emit_unit
+    end subroutine emit_fortran
+
+    !> The module of the file's external procedures (plan_proc_module): each
+    !> written as a module procedure, with the comments before it.
+    subroutine emit_proc_module(root)
+        integer, value :: root
+        integer :: i, u
+        call put_blank()
+        call put('module '//pmod)
+        call put('contains')
+        depth = depth + 1
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. in_pmod(u)) cycle
+            call flush_out()
+            nmv_stack = 0
+            cmt_last = 0
+            if (i > 1) cmt_last = nodes(kid(root, i - 1))%end_line
+            trail_line = cmt_last
+            call put_blank()
+            call emit_procedure(u)
+            call note_unit(u, 'procedure '//nodes(u)%name)
+        end do
+        depth = depth - 1
+        call put('end module '//pmod)
+        report = report//'module     '//pmod//': the external procedures'//achar(10)
+    end subroutine emit_proc_module
+
+    !> The module of the file's external procedures (pmod; '' for none, as
+    !> with --keep-external): each translated external procedure, but those
+    !> a call reaches with arguments valid only without an explicit
+    !> interface (external_why), those a module or a unit copied as written
+    !> refers to (a module comes before the procedures that use it, and
+    !> copied text keeps its EXTERNAL declarations), and those given an
+    !> interface body. In a module every call of them has an explicit
+    !> interface, which old code calls without. The module is named after
+    !> the first file (srcname), with _procs, or --module-name.
+    subroutine plan_proc_module(root, srcname)
+        integer, value :: root
+        character(*), intent(in) :: srcname
+        integer :: i, u, n, cnt
+        character(:), allocatable :: why
+        logical, allocatable :: seen(:)
+        pmod = ''
+        if (allocated(in_pmod)) deallocate (in_pmod)
+        allocate (in_pmod(size(nodes)))
+        in_pmod = .false.
+        allocate (pm_unit(0), pm_need(0))
+        if (keep_external) return
+        cnt = 0
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind /= N_FUNCTION) cycle
+            if (index(nodes(u)%name, ' ') > 0 .or. is_block_data(u) .or. pruned(u) .or. .not. unit_ok(u)) cycle
+            if (pm_find(nodes(u)%name) > 0) cycle
+            in_pmod(u) = .true.
+            cnt = cnt + 1
+            call pm_add(u, cnt)
+        end do
+        if (cnt == 0) return
+        ! (Those that cannot go in it, for the reasons above.)
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. in_pmod(u)) cycle
+            why = external_why(u)
+            if (len(why) > 0) call pm_out(u, why)
+        end do
+        allocate (seen(size(nodes)))
+        seen = .false.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_MODULE) then
+                call refs_out(u, 'a module, '//nodes(u)%name//', refers to it')
+            else if (.not. unit_ok(u) .and. (nodes(u)%kind == N_FUNCTION .or. nodes(u)%kind == N_PROGRAM)) then
+                call refs_out(u, 'a unit copied as written, '//nodes(u)%name//', refers to it')
+            end if
         end do
         do i = 1, size(pending_subs)
-            call put_blank()
-            call copy_unit(pending_subs(i), 'submodule '//nodes(pending_subs(i))%name)
+            call refs_out(pending_subs(i), 'a submodule copied as written refers to it')
         end do
-        text = written(1:nwritten)//out
-        summary = report
-    end subroutine emit_fortran
+        seen = .false.
+        do i = 1, nkids(root)
+            call bodies_out(kid(root, i))
+        end do
+        if (use_interfaces) then
+            ! (An interface body declares the dummies as the procedure does:
+            ! not where their bounds, lengths or kinds use its variables.)
+            do i = 1, nkids(root)
+                u = kid(root, i)
+                if (.not. in_pmod(u)) cycle
+                why = locals_in_dummies(u)
+                if (len(why) > 0) call pm_out(u, 'the declaration of a dummy uses its variable '//why)
+            end do
+        end if
+        if (.not. any(in_pmod)) return
+        ! (What the other units refer to, and the members as intrinsics.)
+        seen = .false.
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_MODULE .or. pruned(u) .or. .not. unit_ok(u)) cycle
+            if (nodes(u)%kind /= N_FUNCTION .and. nodes(u)%kind /= N_PROGRAM) cycle
+            if (is_block_data(u)) cycle
+            pm_unit = [pm_unit, u]
+            pm_need = [pm_need, str_t('|')]
+            call needs(u, u, u)
+        end do
+        ! The name.
+        if (allocated(module_name_opt)) then
+            pmod = module_name_opt
+        else
+            n = max(index(srcname, '/', back=.true.), index(srcname, achar(92), back=.true.))
+            pmod = srcname(n + 1:)
+            n = index(pmod, '.', back=.true.)
+            if (n > 1) pmod = pmod(1:n - 1)
+            do n = 1, len(pmod)
+                if (pmod(n:n) >= 'A' .and. pmod(n:n) <= 'Z') then
+                    pmod(n:n) = achar(iachar(pmod(n:n)) + 32)
+                else if (.not. (pmod(n:n) >= 'a' .and. pmod(n:n) <= 'z') .and. &
+                         .not. (pmod(n:n) >= '0' .and. pmod(n:n) <= '9')) then
+                    pmod(n:n) = '_'
+                end if
+            end do
+            if (len(pmod) == 0) pmod = 'f'
+            if (pmod(1:1) < 'a' .or. pmod(1:1) > 'z') pmod = 'f_'//pmod
+            if (len(pmod) > 57) pmod = pmod(1:57)
+            pmod = pmod//trim(merge('_interfaces', '_procs     ', use_interfaces))
+            do while (any([(nodes(kid(root, i))%name == pmod, i=1, nkids(root))]))
+                pmod = pmod//'_'
+            end do
+        end if
+    contains
+        !> Procedure u left out of the module, and why.
+        subroutine pm_out(u, why)
+            integer, value :: u
+            character(*), intent(in) :: why
+            if (.not. in_pmod(u)) return
+            in_pmod(u) = .false.
+            report = report//'external   '//nodes(u)%name//': '//why//achar(10)
+        end subroutine pm_out
+
+        !> The procedures named in the tree of n left out of the module.
+        recursive subroutine refs_out(n, why)
+            integer, value :: n
+            character(*), intent(in) :: why
+            integer :: q, f
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (allocated(nodes(n)%name)) then
+                f = pm_find(nodes(n)%name)
+                if (f > 0) call pm_out(f, why)
+            end if
+            call refs_out(nodes(n)%a, why)
+            call refs_out(nodes(n)%b, why)
+            call refs_out(nodes(n)%d, why)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call refs_out(nodes(n)%c, why)
+            do q = 1, nkids(n)
+                call refs_out(kid(n, q), why)
+            end do
+        end subroutine refs_out
+
+        !> The procedures given an interface body in the tree of n left out.
+        recursive subroutine bodies_out(n)
+            integer, value :: n
+            integer :: q, f
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (nodes(n)%kind == N_INTERFACE) then
+                do q = 1, nkids(n)
+                    if (nodes(kid(n, q))%kind /= N_FUNCTION) cycle
+                    f = pm_find(nodes(kid(n, q))%name)
+                    if (f > 0) call pm_out(f, 'it has an interface body')
+                end do
+                return
+            end if
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_PROGRAM .and. nodes(n)%kind /= N_MODULE &
+                .and. nodes(n)%kind /= N_CONTAINS) return
+            do q = 1, nkids(n)
+                call bodies_out(kid(n, q))
+            end do
+        end subroutine bodies_out
+
+        !> The procedures of the module the tree of n (in unit top, and the
+        !> innermost unit in) refers to: by a unit outside the module, as
+        !> procedures it needs; by one in it, as intrinsics of their names.
+        recursive subroutine needs(n, top, in)
+            integer, value :: n, top, in
+            integer :: q, f, k
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (n /= top .and. (nodes(n)%kind == N_FUNCTION .or. nodes(n)%kind == N_PROGRAM)) in = n
+            k = size(pm_unit)
+            if (allocated(nodes(n)%name) .and. (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_CALL_STMT .or. &
+                                                nodes(n)%kind == N_NAME)) then
+                f = pm_find(nodes(n)%name)
+                if (f > 0) then
+                    if (.not. in_pmod(f) .or. nodes(n)%name == nodes(in)%name) then
+                        continue
+                    else if (in_pmod(top) .and. .not. use_interfaces) then
+                        if (nodes(n)%kind == N_CALL .and. n <= size(ann)) then
+                            if (ann(n)%callee == CALLEE_INTRINSIC .and. &
+                                index(pm_need(k)%s, '|'//nodes(n)%name//'|') == 0) &
+                                pm_need(k)%s = pm_need(k)%s//nodes(n)%name//'|'
+                        end if
+                    else if (names_procedure(in, nodes(n)%name)) then
+                        if (index(pm_need(k)%s, '|'//nodes(n)%name//'|') == 0) &
+                            pm_need(k)%s = pm_need(k)%s//nodes(n)%name//'|'
+                    end if
+                end if
+            end if
+            call needs(nodes(n)%a, top, in)
+            call needs(nodes(n)%b, top, in)
+            call needs(nodes(n)%d, top, in)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call needs(nodes(n)%c, top, in)
+            do q = 1, nkids(n)
+                call needs(kid(n, q), top, in)
+            end do
+        end subroutine needs
+
+        !> A variable of procedure u (not a dummy or named constant) that the
+        !> declaration of a dummy or the result uses (in a bound, length or
+        !> kind), or ''.
+        function locals_in_dummies(u) result(nm)
+            integer, value :: u
+            character(:), allocatable :: nm
+            integer :: q, e, st, args, k
+            logical :: dum
+            nm = ''
+            args = nodes(u)%a
+            do q = 1, nkids(u)
+                st = kid(u, q)
+                if (nodes(st)%kind /= N_DECL) cycle
+                do e = 1, nkids(st)
+                    dum = nodes(kid(st, e))%name == nodes(u)%name
+                    if (nodes(u)%b /= 0) dum = dum .or. nodes(kid(st, e))%name == nodes(nodes(u)%b)%name
+                    if (args > 0) then
+                        do k = 1, nkids(args)
+                            if (nodes(kid(args, k))%name == nodes(kid(st, e))%name) dum = .true.
+                        end do
+                    end if
+                    if (.not. dum) cycle
+                    call local_names(nodes(kid(st, e))%b, u, nm)
+                    call local_names(nodes(st)%a, u, nm)
+                    call local_names(nodes(st)%b, u, nm)
+                    call local_names(nodes(st)%c, u, nm)
+                    if (len(nm) > 0) return
+                end do
+            end do
+        end function locals_in_dummies
+
+        recursive subroutine local_names(n, u, nm)
+            integer, value :: n, u
+            character(:), allocatable, intent(inout) :: nm
+            integer :: q
+            if (n <= 0 .or. len(nm) > 0) return
+            if (allocated(nodes(n)%name) .and. (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL)) then
+                if (local_variable(u, nodes(n)%name)) then
+                    nm = nodes(n)%name
+                    return
+                end if
+            end if
+            call local_names(nodes(n)%a, u, nm)
+            call local_names(nodes(n)%b, u, nm)
+            call local_names(nodes(n)%c, u, nm)
+            call local_names(nodes(n)%d, u, nm)
+            do q = 1, nkids(n)
+                call local_names(kid(n, q), u, nm)
+            end do
+        end subroutine local_names
+    end subroutine plan_proc_module
+
+    !> The external procedures to declare PURE (make_pure): those translated
+    !> in which nothing breaks the rules of a pure procedure. Its dummies
+    !> have INTENT (a function's all IN), declared or inferred, and none is a
+    !> procedure, POINTER or alternate return; no local variable is saved
+    !> (SAVE, an initializer, DATA but for named constants); nothing defines
+    !> a COMMON or module variable or passes one to a subroutine; no external
+    !> I/O (PRINT, READ or WRITE but of an internal file, OPEN, ...), STOP
+    !> or PAUSE, internal procedure, pointer assignment, image control; and
+    !> every procedure it calls is pure: an intrinsic function, MVBITS or
+    !> MOVE_ALLOC, a statement function, or a procedure of the file found
+    !> pure that has an explicit interface where it is called (one of the
+    !> module of procedures, or of interfaces). Calls make it a fixed point.
+    subroutine plan_pure(root)
+        integer, value :: root
+        integer :: i, u, q, ncall
+        logical :: changed
+        logical, allocatable :: seen(:), ok(:)
+        type(str_t), allocatable :: commons(:), why(:)
+        character(:), allocatable :: blame, consts
+        integer, allocatable :: callees(:), from(:)
+        if (allocated(make_pure)) deallocate (make_pure)
+        allocate (make_pure(size(nodes)), ok(size(nodes)), seen(size(nodes)), why(size(nodes)))
+        make_pure = .false.
+        ok = .false.
+        if (no_pure) return
+        allocate (callees(64), from(64))
+        ncall = 0
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind /= N_FUNCTION) cycle
+            if (index(nodes(u)%name, ' ') > 0 .or. is_block_data(u) .or. pruned(u) .or. .not. unit_ok(u)) cycle
+            if (iand(nodes(u)%ival, int(FN_IMPURE, i8)) /= 0) cycle
+            blame = ''
+            ok(u) = unit_may_be_pure(u)
+            why(u)%s = blame
+        end do
+        ! (A procedure calling one not pure is not.)
+        changed = .true.
+        do while (changed)
+            changed = .false.
+            do q = 1, ncall
+                if (.not. ok(from(q))) cycle
+                if (callees(q) > 0) then
+                    if (ok(callees(q))) cycle
+                    why(from(q))%s = 'it calls '//nodes(callees(q))%name//', which is not'
+                else
+                    why(from(q))%s = 'it calls a procedure of the file without an explicit interface'
+                end if
+                ok(from(q)) = .false.
+                changed = .true.
+            end do
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. ok(u)) then
+                if (allocated(why(u)%s)) then
+                    if (len(why(u)%s) > 0) report = report//'not pure   '//nodes(u)%name//': '//why(u)%s//achar(10)
+                end if
+                cycle
+            end if
+            if (iand(nodes(u)%ival, int(FN_PURE + FN_ELEMENTAL, i8)) /= 0) cycle
+            make_pure(u) = .true.
+            report = report//'pure       '//nodes(u)%name//achar(10)
+        end do
+    contains
+        !> Whether nothing in u itself keeps it from being pure (its calls of
+        !> the file's procedures recorded in callees, 0 for one that cannot
+        !> be pure where called).
+        logical function unit_may_be_pure(u) result(yes)
+            integer, value :: u
+            integer :: args, k, j, st, e
+            character(:), allocatable :: nm
+            yes = .false.
+            args = nodes(u)%a
+            ! The dummies.
+            if (args > 0) then
+                do k = 1, nkids(args)
+                    nm = nodes(kid(args, k))%name
+                    blame = 'dummy '//nm
+                    if (nm == '*') return
+                    blame = 'dummy procedure '//nm
+                    if (dummy_procedure(u, nm)) return
+                    j = intent_of(u, nm)
+                    blame = 'dummy '//nm//' has no INTENT'
+                    if (j == 0) return
+                    blame = 'function dummy '//nm//' is not INTENT(IN)'
+                    if (nodes(u)%op /= 1 .and. j /= 1) return
+                end do
+            end if
+            ! Saved variables (DATA objects are SAVEd, but those that become
+            ! named constants, consts).
+            blame = 'DATA for a variable'
+            consts = '|'
+            if (.not. data_all_constants(u)) return
+            blame = 'a saved variable'
+            commons = [str_t ::]
+            do k = 1, nkids(u)
+                st = kid(u, k)
+                select case (nodes(st)%kind)
+                case (N_DECL)
+                    if (iand(nodes(st)%ival, int(DECL_SAVE, i8)) /= 0) then
+                        do e = 1, nkids(st)
+                            if (index(consts, '|'//nodes(kid(st, e))%name//'|') == 0) return
+                        end do
+                    end if
+                    if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) == 0) then
+                        do e = 1, nkids(st)
+                            if (nodes(kid(st, e))%a /= 0) return
+                        end do
+                    end if
+                case (N_COMMON)
+                    do e = 1, nkids(st)
+                        do j = 1, nkids(kid(st, e))
+                            commons = [commons, str_t(nodes(kid(kid(st, e), j))%name)]
+                        end do
+                    end do
+                case (N_EQUIV)
+                    blame = 'EQUIVALENCE with COMMON'
+                    if (size(commons) > 0) return
+                end select
+            end do
+            blame = ''
+            seen = .false.
+            yes = body_ok(u, u)
+        end function unit_may_be_pure
+
+        !> The INTENT dummy nm of u has: declared, VALUE (as IN), or inferred:
+        !> 1 IN, 2 OUT, 3 INOUT, 0 none (or POINTER).
+        integer function intent_of(u, nm) result(k)
+            integer, value :: u
+            character(*), intent(in) :: nm
+            integer :: q, st, e
+            integer(i8) :: b
+            k = 0
+            do q = 1, nkids(u)
+                st = kid(u, q)
+                if (nodes(st)%kind /= N_DECL) cycle
+                do e = 1, nkids(st)
+                    if (nodes(kid(st, e))%name /= nm) cycle
+                    b = nodes(st)%ival
+                    if (iand(b, int(DECL_POINTER, i8)) /= 0) return
+                    if (iand(b, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) then
+                        k = 1
+                        return
+                    end if
+                    if (iand(b, int(DECL_INTENT_OUT, i8)) /= 0) then
+                        k = 2
+                        return
+                    end if
+                    if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0) then
+                        k = 3
+                        return
+                    end if
+                end do
+            end do
+            k = intent_for(u, nm)
+        end function intent_of
+
+        !> Whether every DATA set of u becomes named constants.
+        logical function data_all_constants(u) result(yes)
+            integer, value :: u
+            type(dinit_t), allocatable :: keep_dinits(:)
+            integer, allocatable :: keep_dsets(:)
+            integer :: k, j, st
+            if (allocated(dinits)) call move_alloc(dinits, keep_dinits)
+            if (allocated(dsets)) call move_alloc(dsets, keep_dsets)
+            call find_data_inits(u, .true.)
+            yes = all(dinits%param)
+            do k = 1, size(dinits)
+                consts = consts//dinits(k)%name//'|'
+            end do
+            do k = 1, nkids(u)
+                st = kid(u, k)
+                if (nodes(st)%kind /= N_DATA) cycle
+                do j = 1, nkids(st)
+                    if (.not. any(dsets == kid(st, j))) yes = .false.
+                end do
+            end do
+            deallocate (dinits, dsets)
+            if (allocated(keep_dinits)) call move_alloc(keep_dinits, dinits)
+            if (allocated(keep_dsets)) call move_alloc(keep_dsets, dsets)
+        end function data_all_constants
+
+        !> Whether a name of u is a variable of COMMON or from outside u.
+        logical function global(u, nm)
+            integer, value :: u
+            character(*), intent(in) :: nm
+            integer :: q
+            global = outer_variable(u, nm)
+            if (global) return
+            do q = 1, size(commons)
+                if (commons(q)%s == nm) global = .true.
+            end do
+        end function global
+
+        !> The variable designator n names (its base object), or ''.
+        recursive function base_of(n) result(nm)
+            integer, value :: n
+            character(:), allocatable :: nm
+            nm = ''
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_NAME, N_CALL)
+                nm = nodes(n)%name
+            case (N_SUBSTR, N_COMPONENT, N_COINDEX)
+                nm = base_of(nodes(n)%a)
+            end select
+        end function base_of
+
+        !> Whether nothing in the tree of n (in unit u) keeps u from being pure.
+        recursive logical function body_ok(n, u) result(yes)
+            integer, value :: n, u
+            integer :: q, p
+            character(:), allocatable :: nm
+            yes = .true.
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            yes = .false.
+            blame = stmt_blame(n)
+            select case (nodes(n)%kind)
+            case (N_CONTAINS, N_IOCTL, N_PTR_ASSIGN, N_SYNC, N_LOCK, N_EVENT, N_COINDEX, N_ALLOCATE, N_DEALLOCATE, &
+                  N_NULLIFY)
+                return
+            case (N_STOP)
+                if (nodes(n)%ival /= 1) return
+            case (N_PRINT, N_READ)
+                if (nodes(n)%b == 0) return
+                if (nodes(n)%b > size(ann)) return
+                if (ann(nodes(n)%b)%ty /= TT_CHAR) return
+                if (nodes(n)%kind == N_PRINT) then
+                    if (global(u, base_of(nodes(n)%b))) return
+                else
+                    do q = 1, nkids(n)
+                        if (global(u, base_of(kid(n, q)))) return
+                    end do
+                end if
+            case (N_ASSIGN)
+                if (global(u, base_of(nodes(n)%a))) return
+            case (N_DO)
+                if (global(u, base_of(nodes(n)%a))) return
+            case (N_CALL_STMT)
+                nm = nodes(n)%name
+                if (n <= size(ann)) then
+                    if (ann(n)%helper) return
+                end if
+                p = file_procedure(u, nm)
+                if (p > 0) then
+                    call note_callee(u, p)
+                else if (nm /= 'mvbits' .and. nm /= 'move_alloc') then
+                    return
+                else if (dummy_procedure(u, nm)) then
+                    return
+                end if
+                do q = 1, nkids(n)
+                    if (global(u, base_of(kid(n, q)))) return
+                    if (nodes(kid(n, q))%kind == N_KWARG) then
+                        if (global(u, base_of(nodes(kid(n, q))%b))) return
+                    end if
+                end do
+            case (N_CALL)
+                if (n <= size(ann)) then
+                    if (ann(n)%callee == CALLEE_PROC) then
+                        p = file_procedure(u, nodes(n)%name)
+                        if (p == 0) return
+                        call note_callee(u, p)
+                    end if
+                end if
+            end select
+            yes = body_ok(nodes(n)%a, u) .and. body_ok(nodes(n)%b, u) .and. body_ok(nodes(n)%d, u)
+            if (.not. yes) return
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) yes = body_ok(nodes(n)%c, u)
+            if (.not. yes) return
+            do q = 1, nkids(n)
+                if (.not. body_ok(kid(n, q), u)) then
+                    yes = .false.
+                    return
+                end if
+            end do
+        end function body_ok
+
+        !> What node n is blamed for, if it keeps its unit from being pure.
+        function stmt_blame(n) result(b)
+            integer, value :: n
+            character(:), allocatable :: b
+            select case (nodes(n)%kind)
+            case (N_CONTAINS)
+                b = 'internal procedures'
+            case (N_IOCTL, N_PRINT, N_READ)
+                b = 'I/O (line '//int_str(int(nodes(n)%line, i8))//')'
+            case (N_STOP)
+                b = 'STOP (line '//int_str(int(nodes(n)%line, i8))//')'
+            case (N_ASSIGN, N_DO)
+                b = 'it defines a COMMON or module variable (line '//int_str(int(nodes(n)%line, i8))//')'
+            case (N_CALL_STMT)
+                b = 'it calls '//nodes(n)%name//', or passes it a COMMON or module variable (line '// &
+                    int_str(int(nodes(n)%line, i8))//')'
+            case (N_CALL)
+                b = 'it calls '//nodes(n)%name//' (line '//int_str(int(nodes(n)%line, i8))//')'
+            case (N_PTR_ASSIGN, N_ALLOCATE, N_DEALLOCATE, N_NULLIFY)
+                b = 'pointers or allocation (line '//int_str(int(nodes(n)%line, i8))//')'
+            case default
+                b = 'line '//int_str(int(nodes(n)%line, i8))
+            end select
+        end function stmt_blame
+
+        !> A call in u of procedure p of the file: p must be pure, and have an
+        !> explicit interface there (0 recorded where it has none).
+        subroutine note_callee(u, p)
+            integer, value :: u, p
+            logical :: explicit
+            explicit = .false.
+            if (allocated(pmod)) then
+                if (len(pmod) > 0) explicit = in_pmod(p)
+            end if
+            if (p == u) explicit = .true.
+            if (ncall == size(from)) then
+                from = [from, from]
+                callees = [callees, callees]
+            end if
+            ncall = ncall + 1
+            from(ncall) = u
+            callees(ncall) = merge(p, 0, explicit)
+        end subroutine note_callee
+    end subroutine plan_pure
+
+    !> The interface body of procedure u, from the text written for it (t):
+    !> its first statement, its USE statements (but of the module of
+    !> interfaces), IMPLICIT NONE, the declarations of its dummies and
+    !> result, and of the named constants those use; and its END.
+    subroutine add_interface(u, t)
+        integer, value :: u
+        character(*), intent(in) :: t
+        type(str_t), allocatable :: ln(:), spec(:), ents(:)
+        logical, allocatable :: is_par(:), keep(:)
+        character(:), allocatable :: line, body, used, nm
+        integer :: p, q, k, e, args, first
+        logical :: grew
+        ! Its lines, continuations joined.
+        allocate (ln(0))
+        line = ''
+        p = 1
+        do while (p <= len(t))
+            q = index(t(p:), achar(10))
+            if (q == 0) q = len(t) - p + 2
+            nm = trim(adjustl(t(p:p + q - 2)))
+            p = p + q
+            if (len(line) > 0) then
+                if (len(nm) > 0) then
+                    if (nm(1:1) == '&') nm = nm(2:)
+                end if
+                line = line//nm
+            else
+                line = nm
+            end if
+            if (len(line) > 0) then
+                if (line(len(line):len(line)) == '&') then
+                    line = line(1:len(line) - 1)
+                    cycle
+                end if
+            end if
+            if (len(line) > 0) then
+                if (line(1:1) /= '!') ln = [ln, str_t(line)]
+            end if
+            line = ''
+        end do
+        if (size(ln) == 0) return
+        ! Its specification part: USE, IMPLICIT and declarations.
+        allocate (spec(0), ents(0), is_par(0))
+        body = '        '//ln(1)%s//achar(10)
+        first = 0
+        do k = 2, size(ln)
+            line = ln(k)%s
+            if (starts(line, 'use ') .or. starts(line, 'use,')) then
+                if (.not. starts(line, 'use '//pmod//',')) body = body//'            '//line//achar(10)
+            else if (starts(line, 'implicit ')) then
+                body = body//'            '//line//achar(10)
+            else if (index(line, ' :: ') > 0 .and. (starts(line, 'integer') .or. starts(line, 'real') .or. &
+                     starts(line, 'double precision') .or. starts(line, 'complex') .or. starts(line, 'logical') .or. &
+                     starts(line, 'character') .or. starts(line, 'type(') .or. starts(line, 'external') .or. &
+                     starts(line, 'dimension') .or. starts(line, 'procedure('))) then
+                p = index(line, ' :: ')
+                spec = [spec, str_t(line(1:p - 1))]
+                ents = [ents, str_t(line(p + 4:))]
+                is_par = [is_par, index(line(1:p - 1), 'parameter') > 0]
+            else if (starts(line, 'intrinsic') .or. starts(line, 'save') .or. starts(line, 'data ')) then
+                continue
+            else
+                exit
+            end if
+        end do
+        ! The dummies' and result's declarations, then the named constants
+        ! they use (and those use).
+        args = nodes(u)%a
+        allocate (keep(size(spec)))
+        keep = .false.
+        used = ' '
+        do k = 1, size(spec)
+            if (is_par(k)) cycle
+            ents(k)%s = only_entities(ents(k)%s, is_mine)
+            if (len(ents(k)%s) > 0) then
+                keep(k) = .true.
+                used = used//words(spec(k)%s//' '//ents(k)%s)
+            end if
+        end do
+        grew = .true.
+        do while (grew)
+            grew = .false.
+            do k = 1, size(spec)
+                if (.not. is_par(k) .or. keep(k)) cycle
+                if (len(only_entities(ents(k)%s, is_used)) == 0) cycle
+                keep(k) = .true.
+                grew = .true.
+                used = used//words(spec(k)%s//' '//ents(k)%s)
+            end do
+        end do
+        do k = 1, size(spec)
+            if (keep(k)) body = body//'            '//spec(k)%s//' :: '//ents(k)%s//achar(10)
+        end do
+        ! (A dummy procedure only called, or only given a type, which the
+        ! body need not declare EXTERNAL, as calling it shows what it is.)
+        line = ' '
+        do k = 1, size(spec)
+            if (keep(k) .and. index(spec(k)%s, 'external') > 0) line = line//words(ents(k)%s)
+        end do
+        nm = ''
+        if (args > 0) then
+            do k = 1, nkids(args)
+                if (index(line, ' '//nodes(kid(args, k))%name//' ') > 0) cycle
+                if (.not. dummy_procedure(u, nodes(kid(args, k))%name)) cycle
+                if (len(nm) > 0) nm = nm//', '
+                nm = nm//nodes(kid(args, k))%name
+            end do
+        end if
+        if (len(nm) > 0) body = body//'            external :: '//nm//achar(10)
+        e = len(ln(size(ln))%s)
+        body = body//'        '//ln(size(ln))%s//achar(10)
+        iface_text = [iface_text, str_t(body)]
+    contains
+        logical function starts(a, b)
+            character(*), intent(in) :: a, b
+            starts = .false.
+            if (len(a) >= len(b)) starts = a(1:len(b)) == b
+        end function starts
+
+        !> Whether entity name x is a dummy or the result of u.
+        logical function is_mine(x)
+            character(*), intent(in) :: x
+            integer :: j
+            is_mine = x == nodes(u)%name
+            if (nodes(u)%b /= 0) is_mine = is_mine .or. x == nodes(nodes(u)%b)%name
+            if (args > 0) then
+                do j = 1, nkids(args)
+                    if (nodes(kid(args, j))%name == x) is_mine = .true.
+                end do
+            end if
+        end function is_mine
+
+        logical function is_used(x)
+            character(*), intent(in) :: x
+            is_used = index(used, ' '//x//' ') > 0
+        end function is_used
+
+        !> The entities of list s (a declaration's, after ::) that ok keeps.
+        function only_entities(s, ok) result(r)
+            character(*), intent(in) :: s
+            interface
+                logical function ok(x)
+                    character(*), intent(in) :: x
+                end function ok
+            end interface
+            character(:), allocatable :: r
+            integer :: c, d0, a
+            character :: qt
+            r = ''
+            d0 = 0
+            a = 1
+            qt = ' '
+            do c = 1, len(s) + 1
+                if (c <= len(s)) then
+                    if (qt /= ' ') then
+                        if (s(c:c) == qt) qt = ' '
+                        cycle
+                    end if
+                    if (s(c:c) == '"' .or. s(c:c) == "'") qt = s(c:c)
+                    if (s(c:c) == '(') d0 = d0 + 1
+                    if (s(c:c) == ')') d0 = d0 - 1
+                    if (s(c:c) /= ',' .or. d0 /= 0) cycle
+                end if
+                if (ok(lead_name(adjustl(s(a:c - 1))))) then
+                    if (len(r) > 0) r = r//', '
+                    r = r//trim(adjustl(s(a:c - 1)))
+                end if
+                a = c + 1
+            end do
+        end function only_entities
+
+        function lead_name(x) result(r)
+            character(*), intent(in) :: x
+            character(:), allocatable :: r
+            integer :: c
+            c = scan(x, ' (=*')
+            if (c == 0) then
+                r = x
+            else
+                r = x(1:c - 1)
+            end if
+        end function lead_name
+
+        !> The names in text x, each as ' name '.
+        function words(x) result(r)
+            character(*), intent(in) :: x
+            character(:), allocatable :: r
+            integer :: c, b
+            r = ''
+            c = 1
+            do while (c <= len(x))
+                if (scan(x(c:c), 'abcdefghijklmnopqrstuvwxyz_') > 0) then
+                    b = c
+                    do while (c <= len(x))
+                        if (scan(x(c:c), 'abcdefghijklmnopqrstuvwxyz0123456789_') == 0) exit
+                        c = c + 1
+                    end do
+                    r = r//x(b:c - 1)//' '
+                else if (x(c:c) == '"' .or. x(c:c) == "'") then
+                    b = index(x(c + 1:), x(c:c))
+                    if (b == 0) exit
+                    c = c + b + 1
+                else
+                    c = c + 1
+                end if
+            end do
+            r = ' '//r
+        end function words
+    end subroutine add_interface
+
+    !> Add procedure u (the cnt-th) to the table of the module's procedures
+    !> by name, which grows by doubling.
+    subroutine pm_add(u, cnt)
+        integer, value :: u, cnt
+        integer, allocatable :: old(:)
+        integer :: q
+        if (.not. allocated(pm_slot)) allocate (pm_slot(0))
+        if (2*cnt > size(pm_slot)) then
+            call move_alloc(pm_slot, old)
+            allocate (pm_slot(max(64, 4*cnt)))
+            pm_slot = 0
+            do q = 1, size(old)
+                if (old(q) > 0) call pm_put(old(q))
+            end do
+        end if
+        call pm_put(u)
+    contains
+        subroutine pm_put(v)
+            integer, value :: v
+            integer :: h
+            h = pm_hash(nodes(v)%name)
+            do while (pm_slot(h) /= 0)
+                h = merge(1, h + 1, h == size(pm_slot))
+            end do
+            pm_slot(h) = v
+        end subroutine pm_put
+    end subroutine pm_add
+
+    !> The external procedure of the file named name that was a candidate
+    !> for the module (pm_add), or 0.
+    integer function pm_find(name) result(u)
+        character(*), intent(in) :: name
+        integer :: h
+        u = 0
+        if (.not. allocated(pm_slot)) return
+        if (size(pm_slot) == 0) return
+        h = pm_hash(name)
+        do while (pm_slot(h) /= 0)
+            if (nodes(pm_slot(h))%name == name) then
+                u = pm_slot(h)
+                return
+            end if
+            h = merge(1, h + 1, h == size(pm_slot))
+        end do
+    end function pm_find
+
+    integer function pm_hash(name) result(h)
+        character(*), intent(in) :: name
+        integer :: q
+        integer(i8) :: x
+        x = 5381
+        do q = 1, len(name)
+            x = mod(x*33 + iachar(name(q:q)), 2147483647_i8)
+        end do
+        h = int(mod(x, int(size(pm_slot), i8))) + 1
+    end function pm_hash
+
+    !> Whether unit u is outside the module of external procedures and
+    !> refers to procedures of it.
+    logical function pm_user(u) result(yes)
+        integer, value :: u
+        integer :: q
+        yes = .false.
+        if (len(pmod) == 0) return
+        do q = 1, size(pm_unit)
+            if (pm_unit(q) == u) then
+                yes = len(pm_need(q)%s) > 1 .and. .not. in_pmod(u)
+                return
+            end if
+        end do
+    end function pm_user
+
+    !> Whether nm, in unit u, refers to a procedure of the module of
+    !> external procedures (so that u declares nothing of that name).
+    logical function pm_ref(u, nm) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: f
+        yes = .false.
+        if (.not. allocated(pmod)) return
+        if (len(pmod) == 0 .or. u <= 0) return
+        f = pm_find(nm)
+        if (f == 0) return
+        if (.not. in_pmod(f)) return
+        if (nm == nodes(u)%name) return
+        yes = names_procedure(u, nm)
+    end function pm_ref
+
+    !> What unit u of the file needs from the module of external procedures
+    !> (USE of it; or, in it, INTRINSIC for intrinsics of its names).
+    subroutine pm_uses(u, after_implicit)
+        integer, value :: u
+        logical, intent(in) :: after_implicit
+        integer :: q
+        character(:), allocatable :: s
+        if (.not. allocated(pmod)) return
+        if (len(pmod) == 0) return
+        do q = 1, size(pm_unit)
+            if (pm_unit(q) /= u) cycle
+            if (len(pm_need(q)%s) <= 1) return
+            s = pm_need(q)%s(2:len(pm_need(q)%s) - 1)
+            do while (index(s, '|') > 0)
+                s(index(s, '|'):index(s, '|')) = ','
+            end do
+            s = replace_commas(s)
+            if (use_interfaces) then
+                if (.not. after_implicit) call put('use '//pmod//', only: '//s)
+            else if (in_pmod(u) .and. after_implicit) then
+                call put('intrinsic :: '//s)
+            else if (.not. in_pmod(u) .and. .not. after_implicit) then
+                call put('use '//pmod//', only: '//s)
+            end if
+            return
+        end do
+    contains
+        function replace_commas(t) result(r)
+            character(*), intent(in) :: t
+            character(:), allocatable :: r
+            integer :: c
+            r = ''
+            do c = 1, len(t)
+                if (t(c:c) == ',') then
+                    r = r//', '
+                else
+                    r = r//t(c:c)
+                end if
+            end do
+        end function replace_commas
+    end subroutine pm_uses
 
     !> Between units: the text written so far into written, but for its last
     !> line, which a comment may still be added to (put_comment).
@@ -831,6 +1918,11 @@ contains
                 h = h//type_spec(nodes(f)%c, d, 0, 0, '')//' '
             end select
         end if
+        if (allocated(make_pure)) then
+            if (f <= size(make_pure)) then
+                if (make_pure(f)) h = 'pure '//h
+            end if
+        end if
         what = merge('subroutine', 'function  ', nodes(f)%op == 1)
         what = trim(what)
         h = h//what//' '//nodes(f)%name//'('
@@ -888,6 +1980,7 @@ contains
             c = kid(u, j)
             if (nodes(c)%kind == N_USE) cycle
             if (.not. started .and. .not. is_spec(c)) then
+                call pm_uses(u, .true.)
                 call declare_hoists(u)
                 call start_execution()
                 started = .true.
@@ -919,6 +2012,7 @@ contains
             end if
         end do
         if (.not. started) then
+            call pm_uses(u, .true.)
             call declare_hoists(u)
             call start_execution()
         end if
@@ -1016,6 +2110,7 @@ contains
             use_seen = use_seen//enum_mod(j)%s//':*|'
         end do
         if (helper_calls(u)) call put('use sfort_f2023, only: sfort_tokenize')
+        call pm_uses(u, .false.)
         call emit_common_uses(u)
         at = len(out)
         call emit_implicit(u)
@@ -1073,7 +2168,8 @@ contains
                 nm = rest(1:c - 1)
             end if
             q = dinit_of(0, nm)
-            if (is_alias(nm) .or. common_object(cur_u, nm)) then
+            if (is_alias(nm) .or. common_object(cur_u, nm) .or. pm_ref(cur_u, nm)) then
+                ! (Nor a procedure of the module of external procedures.)
                 continue
             else if (dummy_of(nm)) then
                 k = inferred_intent(nm)
@@ -3019,10 +4115,13 @@ contains
                 if (any(outm)) call put(lb//decl_text(st, omit=.not. outm, add_intent=', intent(inout)'))
                 inm = how /= 0
                 if (all(inm)) return
-                if (any([(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)), j=1, nkids(st))])) then
+                if (any([(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)) .or. &
+                          pm_ref(cur_u, nodes(kid(st, j))%name), j=1, nkids(st))])) then
                     ! (Aliases written as associate names are not declared, nor
-                    ! objects of COMMON blocks written as modules.)
-                    omit = [(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)) .or. inm(j), j=1, nkids(st))]
+                    ! objects of COMMON blocks written as modules, nor the
+                    ! procedures of the module of external procedures.)
+                    omit = [(is_alias(nodes(kid(st, j))%name) .or. common_decl(kid(st, j)) .or. &
+                             pm_ref(cur_u, nodes(kid(st, j))%name) .or. inm(j), j=1, nkids(st))]
                     if (.not. all(omit)) call put(lb//decl_text(st, omit=omit))
                 else if (has_value_array(st)) then
                     do j = 1, nkids(st)
@@ -6194,14 +7293,26 @@ contains
         character(*), intent(in) :: nm
         k = 0
         if (.not. dummy_of(nm)) return
-        if (dummy_in(cur_u, nm)) then
-            k = 1
-        else if (dummy_out(cur_u, nm)) then
-            k = 2
-        else if (dummy_inout(cur_u, nm)) then
-            k = 3
-        end if
+        k = intent_for(cur_u, nm)
     end function inferred_intent
+
+    !> The INTENT the backend gives dummy nm of procedure u, which has none
+    !> (1 IN, 2 OUT, 3 INOUT, 0 none), at intent_level.
+    integer function intent_for(u, nm) result(k)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        k = 0
+        if (intent_level == 0) return
+        if (dummy_in(u, nm)) then
+            k = 1
+        else if (dummy_out(u, nm)) then
+            k = 2
+        else if (dummy_inout(u, nm)) then
+            k = 3
+        else if (intent_level == 2) then
+            if (dummy_maybe_inout(u, nm)) k = 3
+        end if
+    end function intent_for
 
     !> Whether nm is a dummy argument of the unit being written.
     logical function dummy_of(nm) result(yes)

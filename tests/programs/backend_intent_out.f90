@@ -10,9 +10,9 @@ C     (SFN), or the procedure has internal procedures (HOST); not
 C     ALLOCATABLE dummies (ALLOC).
 C     Those every call changes (a statement of the body sets them, or a
 C     part, with no RETURN or GO TO before it) are INTENT(INOUT): GROW,
-C     NEXT, PART, BOUND, SFN, HOST and ALLOC's; not where an early RETURN
-C     may skip it (EARLY) or it is set only in an IF (SOME), where a caller
-C     may pass a constant.
+C     NEXT, PART, BOUND, SFN, HOST and ALLOC's; also where an early RETURN
+C     may skip it (EARLY) or it is set only in an IF (SOME), as no call
+C     passes them a constant (--intents=all, the default).
       PROGRAM MAIN
       REAL A(3), B(3), S, T, U, V, W
       INTEGER N, K
@@ -115,7 +115,6 @@ C     A statement that does not mention them first.
 ! EMIT-CONTAINS: real, intent(out) :: x(n), total
 ! EMIT-CONTAINS: real, intent(out) :: z
 ! EMIT-LACKS: real, intent(out) :: y
-! EMIT-CONTAINS: real :: y
 ! EMIT-CONTAINS: real, intent(inout) :: y(3)
 ! EMIT-CONTAINS: integer, intent(inout) :: k
 ! EMIT-CONTAINS: real, allocatable, intent(inout) :: q(:)

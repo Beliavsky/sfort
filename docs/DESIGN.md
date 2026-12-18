@@ -2004,6 +2004,76 @@ unit from the source text as written, between the lines its node records
   give whole variables their values), or has an attribute or initial
   value.
 
+- The external procedures become the procedures of one module
+  (`plan_proc_module`, after `plan_commons`; `--keep-external` turns it
+  off), named after the first file with `_procs` or by `--module-name`.
+  It holds each translated external procedure but those that must stay
+  external: one a call reaches with arguments only an implicit interface
+  allows (the typing pass records every call with its scope, `note_call`,
+  and compares the calls of the file's procedures with their dummies
+  after all units are typed, `check_file_calls`, `call_mismatch`: the
+  number of arguments, type and kind, a scalar for an array other than an
+  array element or CHARACTER scalar, an array for a scalar, a procedure
+  for a variable or the reverse, a function's result typed otherwise
+  where it is called), and a caller that passes its own EXTERNAL dummy of
+  unknown kind for a variable that way (gfortran then takes the dummy for
+  a subroutine, and rejects a function passed to the caller); one a
+  module or a unit copied as written refers to
+  (a module comes before the module of procedures, which may use it, and
+  copied text keeps its EXTERNAL declarations); one with an interface
+  body. The module comes after the file's modules, and the units that
+  USE it (`use m, only:` the procedures each refers to, `pm_need`) and
+  come before it wait until it is written, each unit's comments taken
+  from after the unit before it in the file. A unit's declarations of
+  the module's procedures (EXTERNAL, a type, an implicit type) are left
+  out (`pm_ref`, through the typing pass's `names_procedure`, which
+  knows a variable, dummy or statement function of the name from the
+  procedure). A procedure of the module that calls an intrinsic function
+  with the name of another of its procedures (NSWC's RCOMP calls GAMMA)
+  declares it INTRINSIC, since the module's procedure would hide it.
+  A name a unit only gives a type (REAL GAMMA) is still the intrinsic of
+  that name (`type_call`), as gfortran has it.
+
+- The INTENT of a dummy that has none is `intent_for` at `--intents`
+  (`intent_level`): `dummy_in`, `dummy_out`, `dummy_inout` at `sure`, and
+  at `all` also INOUT for an external procedure's dummy that
+  `dummy_maybe_inout` allows: no call of the file passes it, by position,
+  a value that cannot be changed (`definable`: not a variable, element,
+  section, substring or component, a named constant, a dummy declared
+  INTENT(IN), or the variable of a DO loop running there, which the typing
+  pass keeps in `active_do` and records with each call, `pcall_busy`);
+  `check_file_calls` collects those positions (`fixed_args`).
+
+- External procedures are declared PURE where they may be (`plan_pure`,
+  after `plan_proc_module`; `--no-pure` turns it off; `make_pure`, by
+  node, read by `emit_procedure`). Each procedure is checked on its own
+  (`unit_may_be_pure`): its dummies' INTENTs, declared or as the typing
+  pass infers them (`intent_of`), saved variables (SAVE, initializers, and
+  DATA unless `find_data_inits` makes every DATA object a named constant:
+  DATA objects are SAVE in their declarations, from the parser), COMMON
+  and module variables defined or passed to subroutines (`global`,
+  through the typing pass's `outer_variable`), and statements a pure
+  procedure cannot have (`body_ok`). Its calls of the file's procedures
+  are recorded, those without an explicit interface where made (outside
+  the module of procedures or of interfaces) as impure; then, to a fixed
+  point, a procedure calling one not pure is not. `--verbose` reports the
+  reason for each (`why`). Interface bodies take PURE from the text.
+
+- With `--interfaces` (`use_interfaces`) the same plan gives a module of
+  interface bodies instead, `<file>_interfaces`: the procedures are
+  written in place as external procedures, each USEing the module for the
+  others it calls (no INTRINSIC is needed, as nothing is host
+  associated), and the module goes where the module of procedures would
+  (`iface_at`), put in once every unit is written. Each interface body is
+  made from the text written for its procedure (`add_interface`): the
+  first statement, USE statements but of the module itself, IMPLICIT
+  NONE, the declarations' entities that are dummies or the result, the
+  named constants those use (by name, repeatedly), EXTERNAL for each
+  dummy procedure (`dummy_procedure`) not declared so, and the END. A
+  procedure whose dummy's declaration uses a variable of its own (a bound
+  in COMMON, `locals_in_dummies`) gets no interface; that is known before
+  any unit is written, as the units' USE lists depend on it.
+
 - A dummy argument without INTENT is declared INTENT(IN) where the typing
   pass finds nothing may change it (`dummy_in`, `may_change`): no
   assignment, READ, internal WRITE, DO, ALLOCATE or ASSOCIATE selector

@@ -11,7 +11,9 @@ module sf_driver
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag, &
                          build_libraries
     use sf_typing, only: type_file, typing_implicit
-    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
+    use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
+                               keep_external, module_name_opt, use_interfaces, no_pure, &
+                               intent_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -227,6 +229,18 @@ contains
                 keep_goto = .true.
             case ('--keep-common')
                 keep_common = .true.
+            case ('--keep-external')
+                keep_external = .true.
+            case ('--interfaces')
+                use_interfaces = .true.
+            case ('--no-pure')
+                no_pure = .true.
+            case ('--intents=none')
+                intent_level = 0
+            case ('--intents=sure')
+                intent_level = 1
+            case ('--intents=all')
+                intent_level = 2
             case ('--specifics')
                 use_specifics = .true.
             case ('-ffixed-form')
@@ -261,7 +275,7 @@ contains
                 keep_generated = .true.
             case ('--dump-types')
                 want_types = .true.
-            case ('-o', '--fc')
+            case ('-o', '--fc', '--module-name')
                 if (i == n) then
                     write (error_unit, '(a)') 'sfort: '//arg//' needs a value'
                     call quit(EXIT_SOURCE_ERROR)
@@ -274,6 +288,8 @@ contains
                     call get_command_argument(i + 1, v)
                     if (arg == '-o') then
                         out_path = v
+                    else if (arg == '--module-name') then
+                        module_name_opt = v
                     else
                         fc_name = v
                     end if
@@ -883,6 +899,19 @@ contains
         write (output_unit, '(a)') '                     and branches become DO, IF and SELECT CASE constructs)'
         write (output_unit, '(a)') '  --keep-common      with --emit-fortran or --compile, keep COMMON blocks as written (by'
         write (output_unit, '(a)') '                     default a block laid out alike in every unit becomes a module)'
+        write (output_unit, '(a)') '  --keep-external    with --emit-fortran or --compile, keep external procedures as written'
+        write (output_unit, '(a)') '                     (by default they become the procedures of one module, named after'
+        write (output_unit, '(a)') '                     the first file with _procs, so that every call has an interface)'
+        write (output_unit, '(a)') '  --interfaces       keep external procedures external, and write a module of interfaces'
+        write (output_unit, '(a)') '                     for them instead (named with _interfaces), which their callers USE'
+        write (output_unit, '(a)') '  --module-name NAME the name of that module'
+        write (output_unit, '(a)') '  --intents=all      with --emit-fortran or --compile, the INTENTs given dummies without:'
+        write (output_unit, '(a)') '                     none; sure (IN, OUT, and INOUT where every call changes one); all'
+        write (output_unit, '(a)') '                     (the default: also INOUT for one changed only sometimes, unless a'
+        write (output_unit, '(a)') '                     call passes it a constant or expression)'
+        write (output_unit, '(a)') '  --no-pure          with --emit-fortran or --compile, declare no procedure PURE that is'
+        write (output_unit, '(a)') '                     not so in the source (by default an external procedure is where'
+        write (output_unit, '(a)') '                     it may be: no side effects, its dummies with INTENT)'
         write (output_unit, '(a)') '  --specifics        with --emit-fortran or --compile, write references to generic procedures'
         write (output_unit, '(a)') '                     and operators of modules as calls of the specific procedures they resolve'
         write (output_unit, '(a)') '                     to, leaving out generic interfaces no longer used'

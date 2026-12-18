@@ -21,6 +21,8 @@ module sf_typing
     public :: decl_type_text, kind_text, lower_bound_one
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, implicit_none_for, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
+    public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
+    public :: dummy_maybe_inout
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
                                   TT_CHAR = 5, TT_DERIVED = 6, TT_PROC = 7
@@ -122,6 +124,20 @@ module sf_typing
         character(:), allocatable :: s
     end type why_t
     type(why_t), allocatable :: whys(:)
+    !> The calls of the file (N_CALL, N_CALL_STMT), each with the scope it
+    !> is in, and by external procedure (its node) why the backend cannot
+    !> put it in a module (check_file_calls), unallocated if it can.
+    integer, allocatable :: pcall_node(:), pcall_scope(:)
+    integer :: npcall = 0
+    type(why_t), allocatable :: ext_why(:)
+    !> The DO variables of the loops being typed (|i|j|), and by call the
+    !> positions of its actual arguments that are among them (|2|), which
+    !> may not be changed there; by external procedure, the positions of
+    !> its dummies some call passes a value that cannot be changed (a
+    !> constant, an expression, or such a DO variable), for
+    !> dummy_maybe_inout.
+    character(:), allocatable :: active_do
+    type(why_t), allocatable :: pcall_busy(:), fixed_args(:)
     integer, allocatable :: unit_why_node(:)
     !> A structure constructor assigned to a variable, with an unallocated
     !> ALLOCATABLE variable possible for an ALLOCATABLE component (which
@@ -233,6 +249,12 @@ contains
         nimplicit = 0
         if (allocated(ext_ref_scope)) deallocate (ext_ref_scope, ext_ref_id)
         allocate (ext_ref_scope(0), ext_ref_id(0))
+        if (allocated(pcall_node)) deallocate (pcall_node, pcall_scope, pcall_busy)
+        allocate (pcall_node(64), pcall_scope(64), pcall_busy(64))
+        npcall = 0
+        active_do = '|'
+        if (allocated(ext_why)) deallocate (ext_why)
+        if (allocated(fixed_args)) deallocate (fixed_args)
         allocate (labels(64))
         nlabels = 0
         i = new_scope(0)     ! the file's scope
@@ -297,6 +319,7 @@ contains
             end select
         end do
         deallocate (labels)
+        call check_file_calls()
     contains
         !> Whether module name is defined after unit number i of the file.
         logical function later_module(name, i) result(yes)
@@ -688,6 +711,378 @@ contains
         integer, value :: u
         proc_scope = uscope(u)
     end function proc_scope
+
+    !> Whether name, in unit u, is an external procedure of the file (one
+    !> the backend may put in a module): not a variable, dummy, statement
+    !> function, internal or module procedure of u or its host with that
+    !> name, nor the intrinsic it may also name.
+    logical function names_procedure(u, name) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: name
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        yes = file_proc(name, uscope(u), .true.) > 0
+    end function names_procedure
+
+    !> Whether name, in procedure u, is a variable of u's own: not a dummy,
+    !> named constant, or anything of a module or host.
+    logical function local_variable(u, name) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: name
+        integer :: id, k, args
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        id = lookup(name, uscope(u))
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR .or. syms(id)%scope /= uscope(u)) return
+        args = nodes(u)%a
+        if (args > 0) then
+            do k = 1, nkids(args)
+                if (nodes(kid(args, k))%name == name) return
+            end do
+        end if
+        yes = .true.
+    end function local_variable
+
+    !> The external procedure of the file (its node) that name refers to in
+    !> unit u (an intrinsic of that name being the intrinsic), or 0.
+    integer function file_procedure(u, name) result(p)
+        integer, value :: u
+        character(*), intent(in) :: name
+        p = 0
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        p = file_proc(name, uscope(u), .true.)
+    end function file_procedure
+
+    !> Whether name, in unit u, is a variable from outside it: of a module it
+    !> uses, or of its host.
+    logical function outer_variable(u, name) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: name
+        integer :: id
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        id = lookup(name, uscope(u))
+        if (id == 0) return
+        yes = syms(id)%what == W_VAR .and. syms(id)%scope /= uscope(u)
+    end function outer_variable
+
+    !> Whether dummy name of procedure u is a procedure (called, or declared
+    !> EXTERNAL).
+    logical function dummy_procedure(u, name) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: name
+        integer :: id
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        id = find_in(name, uscope(u))
+        if (id == 0) return
+        yes = syms(id)%what == W_FUNC .or. syms(id)%what == W_SUB .or. syms(id)%what == W_EXT
+    end function dummy_procedure
+
+    !> The external procedure of the file (its node) that name refers to in
+    !> scope sc, or 0. as_intrinsic: a function of the file that is also an
+    !> intrinsic function up to F2018, not declared in sc, is the intrinsic
+    !> (as type_call has it).
+    integer function file_proc(name, sc, as_intrinsic) result(p)
+        character(*), intent(in) :: name
+        integer, value :: sc
+        logical, intent(in) :: as_intrinsic
+        integer :: id, g, k, args, r, ss
+        p = 0
+        id = lookup(name, sc)
+        if (id == 0) return
+        if (syms(id)%what /= W_FUNC .and. syms(id)%what /= W_SUB .and. syms(id)%what /= W_EXT) return
+        if (syms(id)%stmt_fn) return
+        ss = syms(id)%scope
+        if (ss /= 1) then
+            ! (A procedure with a body here, internal or of a module, is not
+            ! the file's; nor is a dummy procedure.)
+            if (syms(id)%pnode > 0) return
+            if (scope_node(ss) > 0) then
+                if (nodes(scope_node(ss))%kind == N_FUNCTION) then
+                    args = nodes(scope_node(ss))%a
+                    if (args > 0) then
+                        do k = 1, nkids(args)
+                            if (nodes(kid(args, k))%name == name) return
+                        end do
+                    end if
+                end if
+            end if
+        else if (as_intrinsic .and. syms(id)%what == W_FUNC) then
+            if (index(STANDARD_FUNCTIONS, ' '//name//' ') > 0) then
+                r = intrinsic_year(name)
+                if (r >= 0 .and. r <= 2018 .and. (std_level == 0 .or. r <= std_level)) return
+            end if
+        end if
+        g = find_in(name, 1)
+        if (g == 0) return
+        if (syms(g)%pnode <= 0) return
+        if (nodes(syms(g)%pnode)%kind /= N_FUNCTION) return
+        p = syms(g)%pnode
+    end function file_proc
+
+    !> A call (N_CALL, N_CALL_STMT) in the current scope, for check_file_calls.
+    subroutine note_call(e)
+        integer, value :: e
+        integer, allocatable :: t1(:), t2(:)
+        type(why_t), allocatable :: t3(:)
+        integer :: j, a
+        if (npcall == size(pcall_node)) then
+            allocate (t1(2*npcall), t2(2*npcall), t3(2*npcall))
+            t1(1:npcall) = pcall_node(1:npcall)
+            t2(1:npcall) = pcall_scope(1:npcall)
+            t3(1:npcall) = pcall_busy(1:npcall)
+            call move_alloc(t1, pcall_node)
+            call move_alloc(t2, pcall_scope)
+            call move_alloc(t3, pcall_busy)
+        end if
+        npcall = npcall + 1
+        pcall_node(npcall) = e
+        pcall_scope(npcall) = cur_scope
+        pcall_busy(npcall)%s = '|'
+        if (len(active_do) > 1) then
+            do j = 1, nkids(e)
+                a = kid(e, j)
+                if (nodes(a)%kind /= N_NAME) cycle
+                if (index(active_do, '|'//nodes(a)%name//'|') > 0) &
+                    pcall_busy(npcall)%s = pcall_busy(npcall)%s//int_str(int(j, i8))//'|'
+            end do
+        end if
+    end subroutine note_call
+
+    !> Why the backend cannot put external procedure p in a module ('' if it
+    !> can): a call of it that is valid only without an explicit interface.
+    function external_why(p) result(why)
+        integer, value :: p
+        character(:), allocatable :: why
+        why = ''
+        if (.not. allocated(ext_why)) return
+        if (p <= 0 .or. p > size(ext_why)) return
+        if (allocated(ext_why(p)%s)) why = ext_why(p)%s
+    end function external_why
+
+    !> The calls of external procedures of the file that gfortran accepts
+    !> only without an explicit interface (as FORTRAN 77 code makes them),
+    !> by procedure (ext_why): the backend leaves those procedures external,
+    !> since in a module every call of them is checked against their
+    !> dummies, and a different number of arguments, an argument of another
+    !> type or kind, a scalar for an array (other than an array element or a
+    !> CHARACTER scalar, which sequence association allows), an array for a
+    !> scalar, or a procedure for a variable or the reverse, is an error.
+    subroutine check_file_calls()
+        integer :: i, e, p, bad, d, x, j
+        character(:), allocatable :: why
+        allocate (ext_why(size(nodes)), fixed_args(size(nodes)))
+        do i = 1, npcall
+            e = pcall_node(i)
+            if (nodes(e)%kind == N_CALL) then
+                if (ann(e)%callee /= CALLEE_PROC) cycle
+            end if
+            p = file_proc(nodes(e)%name, pcall_scope(i), .false.)
+            if (p == 0) cycle
+            ! (The actual arguments that cannot be changed.)
+            if (.not. allocated(fixed_args(p)%s)) fixed_args(p)%s = '|'
+            do j = 1, nkids(e)
+                if (definable(kid(e, j), pcall_scope(i)) .and. &
+                    index(pcall_busy(i)%s, '|'//int_str(int(j, i8))//'|') == 0) cycle
+                if (index(fixed_args(p)%s, '|'//int_str(int(j, i8))//'|') == 0) &
+                    fixed_args(p)%s = fixed_args(p)%s//int_str(int(j, i8))//'|'
+            end do
+            if (allocated(ext_why(p)%s)) cycle
+            why = call_mismatch(e, p, pcall_scope(i), bad)
+            if (len(why) == 0) cycle
+            ext_why(p)%s = why//' (line '//int_str(int(nodes(e)%line, i8))//')'
+            ! (A procedure passed for a variable that is the caller's own
+            ! EXTERNAL dummy of unknown kind: gfortran then takes that dummy
+            ! for a subroutine, and rejects a function passed to the caller.)
+            if (bad == 0) cycle
+            if (nodes(bad)%kind /= N_NAME) cycle
+            d = lookup(nodes(bad)%name, pcall_scope(i))
+            if (d == 0) cycle
+            if (syms(d)%what /= W_EXT) cycle
+            x = scope_node(syms(d)%scope)
+            if (x <= 0 .or. x > size(ext_why)) cycle
+            if (allocated(ext_why(x)%s)) cycle
+            ext_why(x)%s = 'passes its dummy procedure '//nodes(bad)%name//' on for a variable (line '// &
+                           int_str(int(nodes(e)%line, i8))//')'
+        end do
+    end subroutine check_file_calls
+
+    !> Whether actual argument a (in scope sc) is a variable that may be
+    !> changed: a variable (not a named constant, nor a dummy declared
+    !> INTENT(IN)), an element, section, substring or component of one.
+    recursive logical function definable(a, sc) result(yes)
+        integer, value :: a, sc
+        integer :: id, u, q, e
+        yes = .false.
+        select case (nodes(a)%kind)
+        case (N_NAME)
+            id = lookup(nodes(a)%name, sc)
+            if (id == 0) return
+            if (syms(id)%what /= W_VAR) return
+            u = scope_node(syms(id)%scope)
+            if (u > 0) then
+                if (nodes(u)%kind == N_FUNCTION .or. nodes(u)%kind == N_PROGRAM) then
+                    do q = 1, nkids(u)
+                        if (nodes(kid(u, q))%kind /= N_DECL) cycle
+                        if (iand(nodes(kid(u, q))%ival, int(DECL_INTENT_IN, i8)) == 0) cycle
+                        do e = 1, nkids(kid(u, q))
+                            if (nodes(kid(kid(u, q), e))%name == nodes(a)%name) return
+                        end do
+                    end do
+                end if
+            end if
+            yes = .true.
+        case (N_CALL)
+            if (a > size(ann)) return
+            if (ann(a)%callee /= CALLEE_NONE) return
+            id = lookup(nodes(a)%name, sc)
+            if (id == 0) return
+            yes = syms(id)%what == W_VAR
+        case (N_SUBSTR, N_COMPONENT)
+            yes = definable(nodes(a)%a, sc)
+        end select
+    end function definable
+
+    !> Whether dummy dn of procedure f (not given an INTENT, nor found to
+    !> have one) can be declared INTENT(INOUT): a data object of the kinds
+    !> dummy_in takes, to which no call in the file passes a value that
+    !> cannot be changed (by position).
+    logical function dummy_maybe_inout(f, dn) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, e, d, id, args, pos
+        integer(i8), parameter :: bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + &
+                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)
+        yes = .false.
+        if (f <= 0 .or. f > size(uscope)) return
+        if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
+        if (dn == '*') return
+        ! (An external procedure, whose calls the file has: check_file_calls.)
+        id = find_in(nodes(f)%name, 1)
+        if (id == 0) return
+        if (syms(id)%pnode /= f) return
+        id = find_in(dn, uscope(f))
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR) return
+        do q = 1, nkids(f)
+            d = kid(f, q)
+            select case (nodes(d)%kind)
+            case (N_DECL)
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= dn) cycle
+                    if (iand(nodes(d)%ival, bad) /= 0) return
+                    if (nodes(d)%op == BASE_PROCEDURE) return
+                end do
+            case (N_NAMELIST, N_INTERFACE)
+                if (mentions_name(d, dn)) return
+            end select
+        end do
+        args = nodes(f)%a
+        pos = 0
+        if (args > 0) then
+            do q = 1, nkids(args)
+                if (nodes(kid(args, q))%name == dn) pos = q
+            end do
+        end if
+        if (pos == 0) return
+        yes = .true.
+        if (.not. allocated(fixed_args)) return
+        if (f > size(fixed_args)) return
+        if (.not. allocated(fixed_args(f)%s)) return
+        yes = index(fixed_args(f)%s, '|'//int_str(int(pos, i8))//'|') == 0
+    end function dummy_maybe_inout
+
+    !> What in call e (in scope sc) of external procedure p does not match
+    !> p's dummies, or ''.
+    function call_mismatch(e, p, sc, bad) result(why)
+        integer, value :: e, p, sc
+        !> The actual argument passed as a procedure for a variable, if that
+        !> is what does not match.
+        integer, intent(out) :: bad
+        character(:), allocatable :: why
+        integer :: args, nd, j, a, ds, g, v
+        type(tinfo_t) :: at, dt
+        logical :: dproc
+        why = ''
+        bad = 0
+        args = nodes(p)%a
+        nd = 0
+        if (args > 0) nd = nkids(args)
+        if (nkids(e) /= nd) then
+            why = 'called with '//int_str(int(nkids(e), i8))//' arguments, not '//int_str(int(nd, i8))
+            return
+        end if
+        if (nodes(e)%kind == N_CALL .and. nodes(p)%op /= 1) then
+            ! (A function: its result as typed where it is called.)
+            g = find_in(nodes(p)%name, 1)
+            if (g > 0) then
+                dt = syms(g)%t
+                at = ann(e)
+                if (dt%ty /= TT_NONE .and. at%ty /= TT_NONE .and. (dt%ty /= at%ty .or. &
+                    (dt%ty /= TT_CHAR .and. dt%kind /= at%kind))) then
+                    why = 'its result typed differently where it is called'
+                    return
+                end if
+            end if
+        end if
+        do j = 1, nd
+            a = kid(e, j)
+            if (nodes(a)%kind == N_KWARG) then
+                why = 'called with a keyword argument'
+                return
+            end if
+            if (nodes(kid(args, j))%name == '*') cycle
+            ds = find_in(nodes(kid(args, j))%name, uscope(p))
+            dproc = .false.
+            if (ds > 0) dproc = syms(ds)%what == W_FUNC .or. syms(ds)%what == W_SUB .or. syms(ds)%what == W_EXT
+            if (a > size(ann)) cycle
+            at = ann(a)
+            if (dproc .neqv. at%ty == TT_PROC) then
+                why = 'passed '//trim(merge('a procedure', 'a variable ', at%ty == TT_PROC))//' for dummy '// &
+                      nodes(kid(args, j))%name
+                if (at%ty == TT_PROC) bad = a
+                return
+            end if
+            if (dproc .or. ds == 0) cycle
+            if (syms(ds)%what /= W_VAR) cycle
+            dt = syms(ds)%t
+            if (dt%ty /= TT_NONE .and. at%ty /= TT_NONE) then
+                if (dt%ty /= at%ty .or. (dt%ty /= TT_CHAR .and. dt%kind /= at%kind)) then
+                    why = 'passed an argument of another type for dummy '//nodes(kid(args, j))%name
+                    return
+                end if
+                if (dt%ty == TT_DERIVED) then
+                    if (allocated(dt%dt) .and. allocated(at%dt)) then
+                        if (dt%dt /= at%dt) then
+                            why = 'passed an argument of another type for dummy '//nodes(kid(args, j))%name
+                            return
+                        end if
+                    end if
+                end if
+            end if
+            if (dt%rank == 0 .and. at%rank > 0) then
+                why = 'passed an array for scalar dummy '//nodes(kid(args, j))%name
+                return
+            end if
+            if (dt%rank > 0 .and. at%rank == 0 .and. at%ty /= TT_CHAR) then
+                ! (An array element starts a sequence of elements.)
+                v = 0
+                if (nodes(a)%kind == N_CALL .and. ann(a)%callee == CALLEE_NONE) v = lookup(nodes(a)%name, sc)
+                if (v > 0) then
+                    if (syms(v)%t%rank > 0) cycle
+                end if
+                why = 'passed a scalar for array dummy '//nodes(kid(args, j))%name
+                return
+            end if
+        end do
+    end function call_mismatch
 
     !> Whether dummy argument dn of procedure f (not given an INTENT) can be
     !> declared INTENT(IN): a data object (not a procedure, POINTER,
@@ -2474,7 +2869,13 @@ contains
             t = type_expr(nodes(st)%b)
             t = type_expr(nodes(st)%c)
             if (nodes(st)%d /= 0) t = type_expr(nodes(st)%d)
-            call type_block(st)
+            block
+                integer :: was
+                was = len(active_do)
+                if (nodes(nodes(st)%a)%kind == N_NAME) active_do = active_do//nodes(nodes(st)%a)%name//'|'
+                call type_block(st)
+                active_do = active_do(1:was)
+            end block
         case (N_DO_WHILE)
             t = type_expr(nodes(st)%a)
             call type_block(st)
@@ -2543,6 +2944,7 @@ contains
                 call check_nil_arg(st, j)
             end do
             hoist_ok = .false.
+            call note_call(st)
             ! A generic subroutine: the specific its arguments select.
             if (k > 0) then
                 if (syms(k)%what == W_GENERIC) call call_specific(st, k)
@@ -3385,6 +3787,7 @@ contains
         integer :: id, j, r
         logical :: global
         t = tinfo_t()
+        call note_call(e)
         id = lookup(nodes(e)%name, cur_scope)
         global = id == 0
         if (id > 0) global = syms(id)%scope == 1
@@ -3409,7 +3812,10 @@ contains
             ! to F2018, referenced by a unit that does not declare it: the
             ! intrinsic, as the standard has it, and as the compiler takes
             ! it (intrinsic_references); NSWC's RCOMP calls GAMMA.)
-            if (syms(id)%scope == 1 .and. syms(id)%what == W_FUNC .and. nkids(e) > 0) then
+            ! So is one that a unit only gives a type (REAL GAMMA), which
+            ! does not make it external; gfortran takes it so too.
+            if (nkids(e) > 0 .and. ((syms(id)%scope == 1 .and. syms(id)%what == W_FUNC) .or. &
+                (syms(id)%what == W_VAR .and. syms(id)%t%rank == 0 .and. syms(id)%t%ty /= TT_CHAR))) then
                 if (index(STANDARD_FUNCTIONS, ' '//nodes(e)%name//' ') > 0) then
                     r = intrinsic_year(nodes(e)%name)
                     if (r >= 0 .and. r <= 2018 .and. (std_level == 0 .or. r <= std_level)) id = 0

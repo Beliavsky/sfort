@@ -71,4 +71,4 @@ C     EXTERNAL without one is a subroutine.
 ! EMIT-CONTAINS: integer, intent(in) :: ka
 ! EMIT-CONTAINS: real, external :: g
 ! EMIT-LACKS: external :: gamma
-! EMIT-CONTAINS: real :: x, y, f
+! EMIT-CONTAINS: real :: x, f
