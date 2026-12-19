@@ -16,7 +16,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
-    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external
+    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -180,6 +180,12 @@ module sf_emit_fortran
     !> changed (dummy_maybe_inout).
     integer :: intent_level = 2
     logical, allocatable :: make_pure(:)
+    !> `--elemental=`: external procedures declared ELEMENTAL where they may
+    !> be (plan_elemental): 0 none (the default), 1 those also PURE (as PURE
+    !> ELEMENTAL), 2 also the others (as IMPURE ELEMENTAL).
+    integer :: elemental_level = 0
+    !> The procedures plan_elemental makes ELEMENTAL (by node).
+    logical, allocatable :: make_elemental(:)
     type(str_t), allocatable :: iface_text(:)
     !> The module of the file's external procedures (plan_proc_module), ''
     !> for none: each procedure in it (in_pmod, by node), and a hash table of
@@ -372,6 +378,7 @@ contains
         call plan_proc_module(root, srcname)
         call plan_proc_ifaces(root)
         call plan_pure(root)
+        call plan_elemental(root)
         ! (The module of external procedures: after the modules it may use,
         ! before the units using it, which wait for it if they come first.)
         pm_at = nkids(root) + 1
@@ -2064,6 +2071,248 @@ contains
         end subroutine note_callee
     end subroutine plan_pure
 
+    !> `--elemental`: which external procedures of the module of procedures
+    !> become ELEMENTAL (make_elemental). An elemental procedure (F2018
+    !> 15.8) has scalar dummy data objects, neither POINTER nor ALLOCATABLE
+    !> (no dummy procedures, no alternate returns), a scalar result, neither
+    !> POINTER nor ALLOCATABLE, needs an explicit interface where it is
+    !> referenced, and may not be an actual argument or a procedure pointer
+    !> target. And so that the translation does what the source did: every
+    !> reference gives only scalars (an array actual would make the
+    !> reference elemental), and none is from a unit copied as written. Not
+    !> recursive, and no dummy in a specification expression (allowed there
+    !> only in an inquiry). With level 1 only PURE procedures.
+    subroutine plan_elemental(root)
+        integer, value :: root
+        integer :: i, u, k
+        logical, allocatable :: cand(:)
+        character(:), allocatable :: why
+        if (allocated(make_elemental)) deallocate (make_elemental)
+        allocate (make_elemental(size(nodes)), cand(size(nodes)))
+        make_elemental = .false.
+        cand = .false.
+        if (elemental_level == 0 .or. use_interfaces .or. .not. allocated(in_pmod)) return
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind /= N_FUNCTION) cycle
+            if (index(nodes(u)%name, ' ') > 0 .or. is_block_data(u) .or. pruned(u) .or. .not. unit_ok(u)) cycle
+            if (u > size(in_pmod)) cycle
+            if (.not. in_pmod(u)) cycle
+            if (iand(nodes(u)%ival, int(FN_ELEMENTAL + FN_RECURSIVE, i8)) /= 0) cycle
+            if (elemental_level == 1) then
+                if (.not. make_pure(u) .and. iand(nodes(u)%ival, int(FN_PURE, i8)) == 0) cycle
+            end if
+            why = shape_why(u)
+            if (len(why) > 0) then
+                report = report//'not elemental '//nodes(u)%name//': '//why//achar(10)
+                cycle
+            end if
+            cand(u) = .true.
+        end do
+        ! (How each is referenced, everywhere.)
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (pruned(u)) cycle
+            call refs_in(u, u, .not. unit_ok(u))
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. cand(u)) cycle
+            make_elemental(u) = .true.
+            if (iand(nodes(u)%ival, int(FN_PURE, i8)) /= 0 .or. make_pure(u)) then
+                report = report//'elemental  '//nodes(u)%name//achar(10)
+            else
+                report = report//'impure elemental '//nodes(u)%name//achar(10)
+            end if
+        end do
+    contains
+        !> Why procedure u's dummies, result or declarations keep it from
+        !> being elemental, or ''.
+        function shape_why(u) result(w)
+            integer, value :: u
+            character(:), allocatable :: w, nm, res
+            integer :: args, k, q, e, d
+            type(tinfo_t) :: t
+            w = ''
+            args = nodes(u)%a
+            if (args > 0) then
+                do k = 1, nkids(args)
+                    nm = nodes(kid(args, k))%name
+                    if (nm == '*') then
+                        w = 'an alternate return'
+                        return
+                    end if
+                    if (dummy_procedure(u, nm)) then
+                        w = 'dummy procedure '//nm
+                        return
+                    end if
+                    t = name_tinfo(u, nm)
+                    if (t%rank /= 0) then
+                        w = 'dummy '//nm//' is an array'
+                        return
+                    end if
+                end do
+            end if
+            res = ''
+            if (nodes(u)%op /= 1) then
+                res = nodes(u)%name
+                if (nodes(u)%b /= 0) res = nodes(nodes(u)%b)%name
+                t = name_tinfo(u, res)
+                if (t%rank /= 0) then
+                    w = 'the result is an array'
+                    return
+                end if
+                if (nodes(u)%c == BASE_CHARACTER .and. nodes(u)%d /= 0) then
+                    if (nodes(nodes(u)%d)%ival /= 0) then
+                        w = 'the result has assumed or deferred length'
+                        return
+                    end if
+                end if
+            end if
+            do q = 1, nkids(u)
+                d = kid(u, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do e = 1, nkids(d)
+                    nm = nodes(kid(d, e))%name
+                    if (.not. is_dummy(nm, args) .and. nm /= res) cycle
+                    if (iand(nodes(d)%ival, int(DECL_POINTER + DECL_ALLOCATABLE, i8)) /= 0) then
+                        w = nm//' is a POINTER or ALLOCATABLE'
+                        return
+                    end if
+                    if (nm == res .and. iand(nodes(d)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, i8)) /= 0) then
+                        w = 'the result has assumed or deferred length'
+                        return
+                    end if
+                end do
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) /= 0) cycle
+                ! (A dummy in a kind, length or bound.)
+                if (names_dummy(nodes(d)%a, args) .or. names_dummy(nodes(d)%b, args) .or. names_dummy(nodes(d)%c, args)) then
+                    w = 'a dummy in a specification expression (line '//int_str(int(nodes(d)%line, i8))//')'
+                    return
+                end if
+                do e = 1, nkids(d)
+                    if (names_dummy(nodes(kid(d, e))%b, args)) then
+                        w = 'a dummy in a specification expression (line '//int_str(int(nodes(d)%line, i8))//')'
+                        return
+                    end if
+                end do
+            end do
+        end function shape_why
+
+        logical function is_dummy(x, args)
+            character(*), intent(in) :: x
+            integer, value :: args
+            integer :: j
+            is_dummy = .false.
+            if (args <= 0) return
+            do j = 1, nkids(args)
+                if (nodes(kid(args, j))%name == x) is_dummy = .true.
+            end do
+        end function is_dummy
+
+        !> Whether the tree of n names a dummy of argument list args.
+        recursive logical function names_dummy(n, args) result(yes)
+            integer, value :: n, args
+            integer :: j
+            yes = .false.
+            if (n <= 0) return
+            if (allocated(nodes(n)%name)) then
+                if (is_dummy(nodes(n)%name, args)) then
+                    yes = .true.
+                    return
+                end if
+            end if
+            yes = names_dummy(nodes(n)%a, args) .or. names_dummy(nodes(n)%b, args) .or. &
+                  names_dummy(nodes(n)%c, args) .or. names_dummy(nodes(n)%d, args)
+            if (yes) return
+            do j = 1, nkids(n)
+                if (names_dummy(kid(n, j), args)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function names_dummy
+
+        !> The references under n, in unit sc (copied: a unit copied as
+        !> written, where any mention of a candidate rules it out): a
+        !> candidate named other than as called with scalars is not one.
+        recursive subroutine refs_in(n, sc, copied)
+            integer, value :: n, sc
+            logical, intent(in) :: copied
+            integer :: j, p, a
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_DECL, N_USE, N_ACCESS, N_INTERFACE, N_TYPEDEF)
+                if (.not. copied) return
+            case (N_FUNCTION)
+                if (n /= sc) then
+                    call refs_in(n, n, copied)
+                    return
+                end if
+            end select
+            if (allocated(nodes(n)%name) .and. n /= sc) then
+                p = 0
+                if (copied) then
+                    call rule_out_name(nodes(n)%name, 'a unit copied as written refers to it')
+                else
+                    p = file_procedure(sc, nodes(n)%name)
+                end if
+                if (p > 0) then
+                    if (cand(p)) then
+                        select case (nodes(n)%kind)
+                        case (N_CALL, N_CALL_STMT)
+                            if (p == sc) then
+                                call rule_out(p, 'it is recursive')
+                            else
+                                do j = 1, nkids(n)
+                                    a = kid(n, j)
+                                    if (nodes(a)%kind == N_KWARG) a = nodes(a)%b
+                                    if (a <= 0 .or. a > size(ann)) then
+                                        call rule_out(p, 'a reference '//at_line(n))
+                                    else if (ann(a)%rank /= 0) then
+                                        call rule_out(p, 'an array argument '//at_line(n))
+                                    end if
+                                end do
+                            end if
+                        case (N_NAME)
+                            if (p /= sc) call rule_out(p, 'it is an actual argument or a target '//at_line(n))
+                        end select
+                    end if
+                end if
+            end if
+            call refs_in(nodes(n)%a, sc, copied)
+            call refs_in(nodes(n)%b, sc, copied)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call refs_in(nodes(n)%c, sc, copied)
+            call refs_in(nodes(n)%d, sc, copied)
+            do j = 1, nkids(n)
+                call refs_in(kid(n, j), sc, copied)
+            end do
+        end subroutine refs_in
+
+        function at_line(n) result(t)
+            integer, value :: n
+            character(:), allocatable :: t
+            t = '(line '//int_str(int(nodes(n)%line, i8))//')'
+        end function at_line
+
+        subroutine rule_out(p, w)
+            integer, value :: p
+            character(*), intent(in) :: w
+            if (.not. cand(p)) return
+            cand(p) = .false.
+            report = report//'not elemental '//nodes(p)%name//': '//w//achar(10)
+        end subroutine rule_out
+
+        subroutine rule_out_name(nm, w)
+            character(*), intent(in) :: nm, w
+            integer :: k2
+            do k2 = 1, nkids(root)
+                if (nodes(kid(root, k2))%kind /= N_FUNCTION) cycle
+                if (nodes(kid(root, k2))%name == nm) call rule_out(kid(root, k2), w)
+            end do
+        end subroutine rule_out_name
+    end subroutine plan_elemental
+
     !> The INTENT dummy nm of u has: declared, VALUE (as IN), or inferred:
     !> 1 IN, 2 OUT, 3 INOUT, 0 none (or POINTER).
     integer function intent_of(u, nm) result(k)
@@ -2958,6 +3207,17 @@ contains
         if (allocated(make_pure)) then
             if (f <= size(make_pure)) then
                 if (make_pure(f)) h = 'pure '//h
+            end if
+        end if
+        if (allocated(make_elemental)) then
+            if (f <= size(make_elemental)) then
+                if (make_elemental(f)) then
+                    if (index(h, 'pure ') == 1) then
+                        h = 'pure elemental '//h(6:)
+                    else
+                        h = 'impure elemental '//h
+                    end if
+                end if
             end if
         end if
         what = merge('subroutine', 'function  ', nodes(f)%op == 1)

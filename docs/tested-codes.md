@@ -411,7 +411,10 @@ are entry points' (QAGI's F), which only the library's users reach, and
 FISHPACK passes REAL arrays to the COMPLEX ones of the procedures it
 passes. With `--procedure-interfaces=all` 22 dummies get one, from 17
 interfaces, 13 of them assumed, and 919 procedures are PURE; the library
-still compiles. Compiling it took 200 seconds
+still compiles. With `--elemental=impure`, 194 procedures are PURE ELEMENTAL
+and 23 IMPURE ELEMENTAL; of the rest, 759 have an array dummy, 83 a dummy
+procedure, and 2 are passed as arguments. The 16 drivers, translated with
+the library in one step, print what they print with the original. Compiling it took 200 seconds
 until a table of the file's procedures replaced the scan of all of them
 for each name that the analysis of which dummies a call may change met
 (nswc.f: 30 to 20 seconds).

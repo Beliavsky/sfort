@@ -2064,6 +2064,20 @@ unit from the source text as written, between the lines its node records
   point, a procedure calling one not pure is not. `--verbose` reports the
   reason for each (`why`). Interface bodies take PURE from the text.
 
+- `--elemental` (`elemental_level`, `plan_elemental`, after `plan_pure`)
+  marks ELEMENTAL (`make_elemental`) the external procedures of the
+  module of procedures that may be: `shape_why` checks the procedure
+  (scalar dummies and result, not POINTER or ALLOCATABLE, no dummy
+  procedure or alternate return, no dummy in a declaration's kind, length
+  or bounds), then `refs_in` walks every kept unit: a candidate the unit
+  names (`file_procedure`) other than in a reference with scalar
+  arguments (an actual argument, a pointer target), a reference with an
+  array argument (which would become elemental), one from itself
+  (recursion), or any mention in a unit copied as written rules it out.
+  Level 1 takes only procedures also PURE (`make_pure`, or PURE in the
+  source), written PURE ELEMENTAL; level 2 writes the others IMPURE
+  ELEMENTAL.
+
 - IMPLICIT NONE is written as `implicit none (type, external)`
   (`inone`, `inone_external`, `--implicit-none`), also in a top-level unit
   sfort gave no implicit typing without the statement

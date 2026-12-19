@@ -393,6 +393,18 @@ standard Fortran for each.
   [docs/compiler-bugs.md](docs/compiler-bugs.md)), so it gets plain
   `implicit none`. `--implicit-none=type` writes plain `implicit none`
   everywhere, for compilers without F2018.
+- `--elemental` (or `--elemental=pure`) declares PURE ELEMENTAL each
+  external procedure that is PURE and may be ELEMENTAL, so that it can be
+  called on whole arrays; `--elemental=impure` also declares IMPURE
+  ELEMENTAL those that are not PURE. A procedure qualifies when its
+  dummies and result are scalars (not POINTER or ALLOCATABLE, no dummy
+  procedures), no dummy is in a bound or length of its declarations, it is
+  not recursive, and every reference to it passes scalars and calls it
+  (an elemental procedure cannot be an actual argument). Only in the
+  module of procedures (not with `--interfaces` or for procedures kept
+  external), since an elemental procedure needs an explicit interface.
+  Off by default: ELEMENTAL keeps later code from passing the procedure
+  as an argument. `--verbose` gives the reason for each left out.
 - `--no-pure` declares no procedure PURE that is not so in the source. By
   default an external procedure is declared PURE where it may be: its
   dummies have INTENT (declared or inferred; a function's all IN) and none

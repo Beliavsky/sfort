@@ -13,7 +13,8 @@ module sf_driver
     use sf_typing, only: type_file, typing_implicit
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
-                               intent_level, proc_iface_level, inone_external
+                               intent_level, proc_iface_level, inone_external, &
+                               elemental_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -247,6 +248,12 @@ contains
                 proc_iface_level = 1
             case ('--procedure-interfaces=all')
                 proc_iface_level = 2
+            case ('--elemental', '--elemental=pure')
+                elemental_level = 1
+            case ('--elemental=impure')
+                elemental_level = 2
+            case ('--elemental=none')
+                elemental_level = 0
             case ('--implicit-none=type')
                 inone_external = .false.
             case ('--implicit-none=external')
@@ -925,6 +932,11 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --elemental[=pure|impure|none]'
+        write (output_unit, '(a)') '                     with --emit-fortran or --compile, declare ELEMENTAL each external'
+        write (output_unit, '(a)') '                     procedure that may be: pure (the same as --elemental) those that'
+        write (output_unit, '(a)') '                     are PURE, impure also the others (IMPURE ELEMENTAL); none, the'
+        write (output_unit, '(a)') '                     default, none'
         write (output_unit, '(a)') '  --implicit-none=external'
         write (output_unit, '(a)') '                     with --emit-fortran or --compile, IMPLICIT NONE as written: external'
         write (output_unit, '(a)') '                     (the default) IMPLICIT NONE (TYPE, EXTERNAL), F2018, with EXTERNAL'

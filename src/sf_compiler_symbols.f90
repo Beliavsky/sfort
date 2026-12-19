@@ -1509,6 +1509,9 @@ contains
         id = lookup(nodes(n)%name)
         if (id == 0) return
         if (syms(id)%scope /= ext_scope .or. procs(pid)%is_sub) return
+        ! (In the function itself, a RECURSIVE one with a RESULT name: the
+        ! result's type is its type.)
+        if (pid == cur_proc) return
         if (scopes(cur_scope)%implicit_none) &
             call error_at(n, 'external function "'//procs(pid)%name//'" has no type here; declare it, as in '// &
                           lower(type_name(procs(pid)%rty))//' :: '//procs(pid)%name//', or give an interface block')
