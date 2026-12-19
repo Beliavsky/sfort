@@ -7983,6 +7983,10 @@ contains
         select case (nodes(e)%kind)
         case (N_INT, N_REAL)
             s = nodes(e)%name
+            ! (.123 as 0.123.)
+            if (nodes(e)%kind == N_REAL .and. len(s) > 0) then
+                if (s(1:1) == '.') s = '0'//s
+            end if
         case (N_LOGIC)
             s = merge('.true. ', '.false.', nodes(e)%ival == 1)
             s = trim(s)

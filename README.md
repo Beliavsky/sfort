@@ -415,6 +415,8 @@ standard Fortran for each.
     is exact: `.not. (x == y)` as `x /= y`, and `<`, `<=`, `>`, `>=` of
     INTEGER or CHARACTER (not REAL, where a NaN makes both false), with
     De Morgan's laws for a whole condition of such relations;
+  - a REAL constant starting with its decimal point gets a 0: `.123` as
+    `0.123`;
   - a comment line of only `!` (an F77 `C` line) becomes a blank line
     between two paragraphs of comments, and is left out elsewhere.
 - The kind of DOUBLE PRECISION is written `dp`, a named constant
