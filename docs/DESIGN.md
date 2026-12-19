@@ -1930,6 +1930,22 @@ unit from the source text as written, between the lines its node records
     of dummies and locals is split. Left as written if it has an IMPLICIT,
     USE or directive, or if a name the moved declarations need is in
     another statement (PARAMETER, COMMON, DATA, ...).
+  - `with_constants`, on the finished text, finds the declarations of
+    named constants in programs and procedures (one line, without a
+    comment; values naming only intrinsics and `dp`, of `sfort_kinds` in
+    that unit), groups them by name and by declaration (`first_alike`, a
+    hash), reports each name defined more than once, and with
+    `share_constants` moves the definition most units have to a module
+    `sfort_constants`, which those units USE after their other USEs; not
+    in a unit with a USE without ONLY.
+  - `intrinsic_clashes`, once a program or procedure is written, finds
+    the names its declarations (at its body's indentation) give that are
+    in `STANDARD_FUNCTIONS`, and reports them or, with `rename_intrinsics`,
+    renames them in its text (`word_renamed`, `fresh_name`), internal
+    procedures included; it leaves a name it cannot rename by words alone
+    (a type keyword, `name=` inside parentheses, a name in EXTERNAL,
+    INTRINSIC or NAMELIST, a keyword argument of the source, a library's
+    dummy).
   - `emit_procedure` gives a function without RESULT one (unless
     `keep_results`, or the source has its name as a keyword argument,
     `kwarg_named`), named by `fresh_name`; the type of its prefix becomes a
@@ -1959,6 +1975,23 @@ unit from the source text as written, between the lines its node records
     the others of INTEGER and CHARACTER), De Morgan's laws over .AND. and
     .OR. of such (`demorgan`), and .EQV. as .NEQV.; `expr_text` flips
     .NOT. of a single relation anywhere.
+  - `expr_text` spaces a product (`heavy_product`: a factor in
+    parentheses or a function reference) where it is not an operand
+    (`in_operand`) nor inside a reference, its left factors of the same
+    product too (`in_chain`); `spaced_products` (default on).
+  - `plan_simple` (after `plan_pure`) finds the external procedures that
+    could be SIMPLE: pure, with no reference to a variable of COMMON or
+    from outside (`outer_variable`, which counts USE association by the
+    flag `used` of the typing pass's copies of a module's entities), and
+    calling only procedures found simple (a fixed point). `emit_procedure`
+    notes them; `add_interface` drops the note from interfaces.
+  - `no_comments` makes `comments_before`, `trailing_comment` and
+    `emit_logical_if` drop every comment but directives
+    (`directive_comment`).
+  - `cased` (from `put_comment` and the writers of trailing comments)
+    writes a comment in capitals only in sentence case with
+    `sentence_comments`: `cap_next` carries the end of a sentence from one
+    comment line to the next of the same paragraph (`cmt_end`).
   - `comments_before` writes a comment line of only `!`, or with no
     letter or digit unless `keep_rules` (`rule_comment`), as a blank line
     between two comment paragraphs, else not at all.

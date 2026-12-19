@@ -47,10 +47,10 @@ end subroutine more
 ! EMIT-CONTAINS: public :: pi, table, z0
 ! EMIT-CONTAINS: use sfort_kinds, only: sfort_dp => dp
 ! EMIT-CONTAINS: real(kind=sfort_dp) :: x, y
-! EMIT-CONTAINS: x = real(n, kind=sfort_dp)/2
+! EMIT-CONTAINS: x = real(n, kind=sfort_dp) / 2
 ! EMIT-CONTAINS: z = cmplx(x, y, kind=sfort_dp)
 ! EMIT-CONTAINS: real(kind=sfort_dp) :: area_res
-! EMIT-CONTAINS: y = real(2, kind=dp)*x
+! EMIT-CONTAINS: y = real(2, kind=dp) * x
 ! EMIT-LACKS: double precision
 ! EMIT-LACKS: real*8
 ! EMIT-LACKS: real(8)

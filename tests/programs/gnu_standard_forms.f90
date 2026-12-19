@@ -40,7 +40,7 @@ end program gnu_standard_forms
 ! EMIT-CONTAINS: iand(i, j), ior(i, j), ieor(i, j)
 ! EMIT-CONTAINS: shiftl(-8, 2), shifta(-8, 2)
 ! EMIT-CONTAINS: p .and. q, p .or. q, p .neqv. q
-! EMIT-CONTAINS: real(i, kind=dp)/3
+! EMIT-CONTAINS: real(i, kind=dp) / 3
 ! EMIT-CONTAINS: stop 4, quiet=.true.
 ! EMIT-LACKS: iargc
 ! EMIT-LACKS: call exit

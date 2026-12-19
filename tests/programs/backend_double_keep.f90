@@ -10,5 +10,5 @@ program backend_double_keep
   print *, x
 end program backend_double_keep
 ! EMIT-CONTAINS: double precision :: x
-! EMIT-CONTAINS: x = dble(n)/2
+! EMIT-CONTAINS: x = dble(n) / 2
 ! EMIT-LACKS: sfort_kinds

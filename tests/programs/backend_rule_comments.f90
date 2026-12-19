@@ -21,7 +21,7 @@ program backend_rule_comments
   i = -3
   print *, 2**(-i), i < -2
 end program backend_rule_comments
-! EMIT-CONTAINS: if (x < -37.0) print *, 'below', x*(-y), y - (-x), -x + y
+! EMIT-CONTAINS: if (x < -37.0) print *, 'below', x * (-y), y - (-x), -x + y
 ! EMIT-CONTAINS: if (x == -40.0 .and. y > -1.0) print *, max(-x, -y), [-1.0, -x]
 ! EMIT-CONTAINS: print *, 2**(-i), i < -2
 ! EMIT-CONTAINS: ! Second paragraph.

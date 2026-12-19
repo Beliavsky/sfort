@@ -14,7 +14,7 @@ module sf_driver
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -254,6 +254,18 @@ contains
                 elemental_level = 2
             case ('--elemental=none')
                 elemental_level = 0
+            case ('--simple=comment')
+                simple_notes = .true.
+            case ('--no-comments')
+                no_comments = .true.
+            case ('--tight-products')
+                spaced_products = .false.
+            case ('--sentence-case-comments')
+                sentence_comments = .true.
+            case ('--rename-intrinsic-names')
+                rename_intrinsics = .true.
+            case ('--share-constants')
+                share_constants = .true.
             case ('--keep-function-results')
                 keep_results = .true.
             case ('--keep-specific-names')
@@ -946,6 +958,21 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --simple=comment   with --emit-fortran or --compile, mark "! could be simple" the'
+        write (output_unit, '(a)') '                     external procedures that could be SIMPLE (F2023), which compilers'
+        write (output_unit, '(a)') '                     do not accept yet (--verbose lists why others could not)'
+        write (output_unit, '(a)') '  --no-comments      with --emit-fortran or --compile, leave out the source''s comments'
+        write (output_unit, '(a)') '                     (not directives such as !$omp)'
+        write (output_unit, '(a)') '  --tight-products   with --emit-fortran or --compile, write a * b * f(x) at the top of'
+        write (output_unit, '(a)') '                     an expression without blanks, as a*b*f(x)'
+        write (output_unit, '(a)') '  --sentence-case-comments  with --emit-fortran or --compile, write comments in'
+        write (output_unit, '(a)') '                     capitals only in sentence case'
+        write (output_unit, '(a)') '  --rename-intrinsic-names  with --emit-fortran or --compile, rename a variable or'
+        write (output_unit, '(a)') '                     named constant with the name of an intrinsic function (sum as'
+        write (output_unit, '(a)') '                     sum_; --verbose lists them either way)'
+        write (output_unit, '(a)') '  --share-constants  with --emit-fortran or --compile, define once, in a module'
+        write (output_unit, '(a)') '                     sfort_constants, named constants that several units define'
+        write (output_unit, '(a)') '                     alike (--verbose lists them either way)'
         write (output_unit, '(a)') '  --keep-function-results  with --emit-fortran or --compile, write functions without'
         write (output_unit, '(a)') '                     RESULT as written, not with RESULT(name_res)'
         write (output_unit, '(a)') '  --keep-specific-names  with --emit-fortran or --compile, keep specific names of'

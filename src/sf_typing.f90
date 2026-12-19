@@ -121,6 +121,8 @@ module sf_typing
         !> W_VAR, W_PARAM: the N_DECL declaring it (kept by USE association,
         !> for TYPEOF of a CHARACTER entity of a module: its length).
         integer :: dnode = 0
+        !> Accessed by USE association: a copy of a module's entity.
+        logical :: used = .false.
     end type tsym_t
 
     ! The annotations, by node.
@@ -886,7 +888,7 @@ contains
     end function file_procedure
 
     !> Whether name, in unit u, is a variable from outside it: of a module it
-    !> uses, or of its host.
+    !> uses (or its host uses), or of its host.
     logical function outer_variable(u, name) result(yes)
         integer, value :: u
         character(*), intent(in) :: name
@@ -896,7 +898,7 @@ contains
         if (uscope(u) == 0) return
         id = lookup(name, uscope(u))
         if (id == 0) return
-        yes = syms(id)%what == W_VAR .and. syms(id)%scope /= uscope(u)
+        yes = syms(id)%what == W_VAR .and. (syms(id)%scope /= uscope(u) .or. syms(id)%used)
     end function outer_variable
 
     !> Whether dummy name of procedure u is a procedure (called, or declared
@@ -2187,6 +2189,7 @@ contains
                 syms(id) = syms(n)
                 syms(id)%name = nodes(k)%name
                 syms(id)%scope = s
+                syms(id)%used = .true.
             end do
             return
         end if
@@ -2195,6 +2198,7 @@ contains
             id = add_sym(syms(i)%name, s, 0)
             syms(id) = syms(i)
             syms(id)%scope = s
+            syms(id)%used = .true.
             ! A rename: the local name for the module's.
             do k = 1, nkids(st)
                 if (module_name_of(kid(st, k)) == syms(i)%name) then

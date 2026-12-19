@@ -410,6 +410,18 @@ standard Fortran for each.
     argument list, after what their declarations refer to (`n` before
     `a(n)`, a named constant used in a bound); the comments describing
     the procedure come before all its declarations;
+  - named constants that several procedures and programs define alike
+    (name, type, attributes and value, the value naming only intrinsics
+    and `dp`) are listed by `--verbose`, with each definition and where it
+    is; with `--share-constants` each is defined once, in a module
+    `sfort_constants` those units USE (for a name defined several ways, the
+    definition most units have);
+  - a variable or named constant of a program or procedure with the name
+    of an intrinsic function (`sum`, `index`, `max`), which hides it, is
+    listed by `--verbose`; with `--rename-intrinsic-names` it is renamed
+    `sum_` (not a type keyword such as `real` or `kind`, a name in
+    EXTERNAL, INTRINSIC or NAMELIST, one the unit writes as `name=` inside
+    parentheses, such as a READ's `size=`, nor a dummy of a library);
   - a function without RESULT gets one, `function f(x) result(f_res)`
     (`f_res2` if the source has `f_res`), its name as the result renamed
     in its body, the type of its prefix declared after the dummies on a
@@ -435,6 +447,22 @@ standard Fortran for each.
     `amax0(i, j)` as `real(max(i, j))`; `--keep-specific-names` keeps them;
   - a signed operand after a relational or logical operator has no
     parentheses: `x < -37.0`;
+  - a product at the top of a statement's expression with a factor in
+    parentheses or a function reference has blanks around its `*` and `/`,
+    `r = b * (1.0 + gam1(b)) * exp(b*log(z))`; products of names and
+    numbers, products inside a sum, an argument or a subscript, and a
+    relation's operands stay tight (`--tight-products`: all tight);
+  - `--simple=comment` adds `! could be simple` to the first statement of
+    each external procedure that could be SIMPLE (F2023): pure, using no
+    variable of a module, host or COMMON (named constants it may), and
+    calling only simple procedures. No compiler accepts SIMPLE yet (ifx
+    2025 and gfortran reject it); `--verbose` says why others could not
+    be, as `it uses the COMMON variable c`;
+  - `--no-comments` leaves out the source's comments, whole lines and
+    trailing ones, but not directives such as `!$omp` and `!dir$`;
+  - with `--sentence-case-comments`, a comment in capitals only is written
+    in sentence case (`! The number of terms.`), a sentence going on across
+    the lines of a paragraph; names and acronyms lose their capitals too;
   - a comment line of only `!` (an F77 `C` line), or with no letter or
     digit (`!--------`), becomes a blank line between two paragraphs of
     comments, and is left out elsewhere; `--keep-rule-comments` keeps the
