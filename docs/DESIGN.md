@@ -1979,6 +1979,14 @@ unit from the source text as written, between the lines its node records
     parentheses or a function reference) where it is not an operand
     (`in_operand`) nor inside a reference, its left factors of the same
     product too (`in_chain`); `spaced_products` (default on).
+  - `emit_body` writes statement functions as internal functions:
+    `plan_stmt_fns` picks them (types from `name_tinfo`; none in an
+    internal procedure, `internal_depth`) and the names to drop,
+    `drop_entities` takes those out of the declarations written (a
+    continued one written anew by `put`), `put_stmt_fns` writes the
+    functions after CONTAINS, which it adds where the unit has none. The
+    syntax tree keeps the statement functions, so `plan_pure` and
+    `plan_simple` judge the unit as before.
   - `plan_simple` (after `plan_pure`) finds the external procedures that
     could be SIMPLE: pure, with no reference to a variable of COMMON or
     from outside (`outer_variable`, which counts USE association by the

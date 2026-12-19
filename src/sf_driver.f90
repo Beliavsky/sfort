@@ -14,7 +14,7 @@ module sf_driver
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -254,6 +254,8 @@ contains
                 elemental_level = 2
             case ('--elemental=none')
                 elemental_level = 0
+            case ('--keep-statement-functions')
+                keep_stmt_fns = .true.
             case ('--simple=comment')
                 simple_notes = .true.
             case ('--no-comments')
@@ -958,6 +960,8 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --keep-statement-functions  with --emit-fortran or --compile, keep statement'
+        write (output_unit, '(a)') '                     functions rather than make them internal functions'
         write (output_unit, '(a)') '  --simple=comment   with --emit-fortran or --compile, mark "! could be simple" the'
         write (output_unit, '(a)') '                     external procedures that could be SIMPLE (F2023), which compilers'
         write (output_unit, '(a)') '                     do not accept yet (--verbose lists why others could not)'

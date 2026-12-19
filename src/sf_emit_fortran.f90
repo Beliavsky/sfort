@@ -19,7 +19,8 @@ module sf_emit_fortran
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
     public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, &
-              sentence_comments, no_comments, spaced_products, simple_notes
+              sentence_comments, no_comments, spaced_products, simple_notes, &
+              keep_stmt_fns
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -180,6 +181,12 @@ module sf_emit_fortran
     !> comment saying so on their first line (`--simple=comment`;
     !> make_simple, plan_simple): no compiler accepts SIMPLE yet.
     logical :: simple_notes = .false.
+    !> Whether statement functions stay as written (`--keep-statement-functions`);
+    !> else each becomes an internal function of its unit (put_stmt_fns),
+    !> but in an internal procedure, which cannot have one (internal_depth:
+    !> how many internal procedures enclose the unit being written).
+    logical :: keep_stmt_fns = .false.
+    integer :: internal_depth = 0
     logical, allocatable :: make_simple(:)
     !> `--intents=`: the INTENTs the backend gives dummies that have none: 0
     !> none, 1 those it is sure of (IN, OUT, and INOUT where every call
@@ -5355,9 +5362,11 @@ contains
         integer, value :: u
         integer :: j, c, k, use_at, host_u, last, e
         character(:), allocatable :: host_need, host_seen
-        logical :: started, res_put, implicit_put
+        logical :: started, res_put, implicit_put, has_contains
         type(dinit_t), allocatable :: host_dinits(:)
-        integer, allocatable :: host_dsets(:)
+        integer, allocatable :: host_dsets(:), sfs(:)
+        integer :: sf_from
+        character(:), allocatable :: sf_drop
         ! (An internal procedure's are its own; its host's USE serves it.)
         host_u = cur_u
         host_need = '|'
@@ -5375,7 +5384,10 @@ contains
         if (allocated(dsets)) call move_alloc(dsets, host_dsets)
         call find_data_inits(u, .true.)
         call find_aliases(u)
+        sf_from = len(out)
         call emit_uses(u, use_at)
+        call plan_stmt_fns(u, sfs, sf_drop)
+        has_contains = .false.
         started = .false.
         last = nkids(u)
         if (last > 0) then
@@ -5388,6 +5400,8 @@ contains
             j = j + 1
             c = kid(u, j)
             if (nodes(c)%kind == N_USE) cycle
+            ! (A statement function: an internal function now.)
+            if (any(sfs == c)) cycle
             ! (After its IMPLICIT statements: where its declarations start,
             ! and the declaration of a function's result its prefix typed.)
             if (nodes(c)%kind == N_IMPLICIT_NONE) then
@@ -5401,6 +5415,7 @@ contains
                 call put_proc_dummies(u)
                 call put_externals(u)
                 call declare_hoists(u)
+                call drop_entities(sf_from, sf_drop)
                 call order_spec(u)
                 call start_execution()
                 started = .true.
@@ -5433,15 +5448,19 @@ contains
                 end if
             end if
             if (nodes(c)%kind == N_CONTAINS) then
+                has_contains = .true.
                 call close_aliases()
                 depth = depth - 1
                 call put('contains')
                 depth = depth + 1
                 call add_uses(use_at)
+                call put_stmt_fns(u, sfs)
+                if (nodes(u)%kind /= N_MODULE) internal_depth = internal_depth + 1
                 do k = 1, nkids(c)
                     call put_blank()
                     call emit_procedure(kid(c, k))
                 end do
+                if (nodes(u)%kind /= N_MODULE) internal_depth = internal_depth - 1
             else
                 call emit_stmt(c)
             end if
@@ -5452,8 +5471,17 @@ contains
             call put_proc_dummies(u)
             call put_externals(u)
             call declare_hoists(u)
+            call drop_entities(sf_from, sf_drop)
             call order_spec(u)
             call start_execution()
+        end if
+        if (size(sfs) > 0 .and. .not. has_contains) then
+            call close_aliases()
+            call comments_before(nodes(u)%end_line)
+            depth = depth - 1
+            call put('contains')
+            depth = depth + 1
+            call put_stmt_fns(u, sfs)
         end if
         call close_aliases()
         call add_uses(use_at)
@@ -5471,6 +5499,292 @@ contains
             res_decl = ''
         end subroutine put_result_decl
     end subroutine emit_body
+
+    !> The statement functions of unit u that become internal functions
+    !> (sfs: their definitions), and the names its declarations lose (drop,
+    !> '|f|x|'): the functions', and their dummies' that u names nowhere
+    !> else. None where keep_stmt_fns, in an internal procedure, or where
+    !> a type is not known.
+    subroutine plan_stmt_fns(u, sfs, drop)
+        integer, value :: u
+        integer, allocatable, intent(out) :: sfs(:)
+        character(:), allocatable, intent(out) :: drop
+        integer :: j, c, k, lhs
+        type(tinfo_t) :: t
+        character(:), allocatable :: elsewhere, dums
+        allocate (sfs(0))
+        drop = '|'
+        if (keep_stmt_fns .or. internal_depth > 0) return
+        if (nodes(u)%kind /= N_FUNCTION .and. nodes(u)%kind /= N_PROGRAM) return
+        dums = '|'
+        do j = 1, nkids(u)
+            c = kid(u, j)
+            if (.not. stmt_fn_def(c)) cycle
+            lhs = nodes(c)%a
+            t = name_tinfo(u, nodes(lhs)%name)
+            if (.not. plain_type(t)) then
+                deallocate (sfs)
+                allocate (sfs(0))
+                drop = '|'
+                return
+            end if
+            do k = 1, nkids(lhs)
+                t = name_tinfo(u, nodes(kid(lhs, k))%name)
+                if (.not. plain_type(t)) then
+                    deallocate (sfs)
+                    allocate (sfs(0))
+                    drop = '|'
+                    return
+                end if
+                dums = dums//nodes(kid(lhs, k))%name//'|'
+            end do
+            sfs = [sfs, c]
+            drop = drop//nodes(lhs)%name//'|'
+        end do
+        if (size(sfs) == 0) return
+        ! (A dummy's name that is also a variable of u stays declared.)
+        elsewhere = '|'
+        do j = 1, nkids(u)
+            c = kid(u, j)
+            if (any(sfs == c)) cycle
+            call names_in(c, .false.)
+        end do
+        if (nodes(u)%a > 0) call names_in(nodes(u)%a, .false.)
+        k = 2
+        do while (k <= len(dums))
+            j = index(dums(k:), '|') + k - 1
+            if (index(elsewhere, '|'//dums(k:j - 1)//'|') == 0 .and. index(drop, '|'//dums(k:j - 1)//'|') == 0) &
+                drop = drop//dums(k:j - 1)//'|'
+            k = j + 1
+        end do
+    contains
+        logical function plain_type(t)
+            type(tinfo_t), intent(in) :: t
+            plain_type = t%ty == TT_INT .or. t%ty == TT_REAL .or. t%ty == TT_COMPLEX .or. t%ty == TT_LOGICAL
+            if (plain_type) plain_type = t%rank == 0
+        end function plain_type
+        !> The names the tree of n refers to (not those a declaration gives).
+        recursive subroutine names_in(n, decl)
+            integer, value :: n
+            logical, value :: decl
+            integer :: q
+            if (n <= 0) return
+            if ((nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) .and. .not. decl) then
+                if (len(nodes(n)%name) > 0) elsewhere = elsewhere//nodes(n)%name//'|'
+            end if
+            if (nodes(n)%kind == N_DECL) then
+                call names_in(nodes(n)%a, .false.)
+                call names_in(nodes(n)%b, .false.)
+                do q = 1, nkids(n)
+                    call names_in(nodes(kid(n, q))%a, .false.)
+                    call names_in(nodes(kid(n, q))%b, .false.)
+                end do
+                return
+            end if
+            call names_in(nodes(n)%a, .false.)
+            call names_in(nodes(n)%b, .false.)
+            if (nodes(n)%kind /= N_FUNCTION) call names_in(nodes(n)%c, .false.)
+            call names_in(nodes(n)%d, .false.)
+            do q = 1, nkids(n)
+                if (nodes(n)%kind == N_CONTAINS) cycle
+                call names_in(kid(n, q), .false.)
+            end do
+        end subroutine names_in
+    end subroutine plan_stmt_fns
+
+    !> The statement functions sfs of unit u as internal functions: PURE
+    !> unless one calls a procedure (not intrinsic) and u is not pure, or
+    !> calls a statement function that is not; the dummies INTENT(IN).
+    subroutine put_stmt_fns(u, sfs)
+        integer, value :: u
+        integer, intent(in) :: sfs(:)
+        integer :: j, k, lhs, st
+        character(:), allocatable :: h, rn, impure_fns
+        type(tinfo_t) :: t
+        logical :: host_pure, pure_fn
+        host_pure = iand(nodes(u)%ival, int(FN_PURE + FN_ELEMENTAL, i8)) /= 0 .and. &
+                    iand(nodes(u)%ival, int(FN_IMPURE, i8)) == 0
+        if (allocated(make_pure)) then
+            if (u <= size(make_pure)) host_pure = host_pure .or. make_pure(u)
+        end if
+        impure_fns = '|'
+        do j = 1, size(sfs)
+            st = sfs(j)
+            lhs = nodes(st)%a
+            pure_fn = host_pure .or. .not. calls_procedure(nodes(st)%b)
+            if (pure_fn) pure_fn = .not. calls_impure_sf(nodes(st)%b)
+            if (.not. pure_fn) impure_fns = impure_fns//nodes(lhs)%name//'|'
+            call put_blank()
+            call comments_before(nodes(st)%line)
+            h = merge('pure function ', 'function      ', pure_fn)
+            h = trim(h)//' '//nodes(lhs)%name//'('
+            do k = 1, nkids(lhs)
+                if (k > 1) h = h//', '
+                h = h//nodes(kid(lhs, k))%name
+            end do
+            h = h//')'
+            rn = nodes(lhs)%name
+            if (.not. keep_results) then
+                rn = fresh_name(nodes(lhs)%name//'_res')
+                h = h//' result('//rn//')'
+            end if
+            call put(h)
+            depth = depth + 1
+            do k = 1, nkids(lhs)
+                t = name_tinfo(u, nodes(kid(lhs, k))%name)
+                call put(type_text(t)//', intent(in) :: '//nodes(kid(lhs, k))%name)
+            end do
+            call run_reset()
+            t = name_tinfo(u, nodes(lhs)%name)
+            call put(type_text(t)//' :: '//rn)
+            call put(rn//' = '//expr_text(nodes(st)%b))
+            depth = depth - 1
+            call put('end function '//nodes(lhs)%name)
+        end do
+    contains
+        !> Whether expression e references a procedure that is not intrinsic
+        !> nor a statement function.
+        recursive logical function calls_procedure(e) result(yes)
+            integer, value :: e
+            integer :: q
+            yes = .false.
+            if (e <= 0) return
+            if (nodes(e)%kind == N_CALL) then
+                if (callee_of(e) == CALLEE_PROC) then
+                    yes = .true.
+                    return
+                end if
+            end if
+            yes = calls_procedure(nodes(e)%a) .or. calls_procedure(nodes(e)%b)
+            if (yes) return
+            do q = 1, nkids(e)
+                if (calls_procedure(kid(e, q))) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function calls_procedure
+        !> Whether e references a statement function written impure.
+        recursive logical function calls_impure_sf(e) result(yes)
+            integer, value :: e
+            integer :: q
+            yes = .false.
+            if (e <= 0) return
+            if (nodes(e)%kind == N_CALL) then
+                if (index(impure_fns, '|'//nodes(e)%name//'|') > 0) then
+                    yes = .true.
+                    return
+                end if
+            end if
+            yes = calls_impure_sf(nodes(e)%a) .or. calls_impure_sf(nodes(e)%b)
+            if (yes) return
+            do q = 1, nkids(e)
+                if (calls_impure_sf(kid(e, q))) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function calls_impure_sf
+    end subroutine put_stmt_fns
+
+    !> The entities named in names ('|f|x|') left out of the declarations
+    !> written in out after position from; a declaration left with none
+    !> goes, a continued one is written anew. (Not one with a comment.)
+    subroutine drop_entities(from, names)
+        integer, value :: from
+        character(*), intent(in) :: names
+        character(:), allocatable :: t, r, ln, ents, kept, one, nm, phys, nx
+        integer :: p, q, z, i, lv, b, save_depth
+        character :: qc
+        logical :: cont
+        if (len(names) <= 1) return
+        if (from < 0 .or. from >= len(out)) return
+        t = out(from + 1:)
+        r = ''
+        p = 1
+        do while (p <= len(t))
+            q = index(t(p:), achar(10))
+            if (q == 0) q = len(t) - p + 2
+            ln = t(p:p + q - 2)
+            p = p + q
+            phys = ln//achar(10)
+            ! (A continued declaration, as one line.)
+            cont = .false.
+            do while (len_trim(ln) > 0 .and. index(ln, '!') == 0)
+                if (ln(len_trim(ln):len_trim(ln)) /= '&' .or. p > len(t)) exit
+                q = index(t(p:), achar(10))
+                if (q == 0) q = len(t) - p + 2
+                nx = adjustl(t(p:p + q - 2))
+                phys = phys//t(p:p + q - 1)
+                p = p + q
+                if (len(nx) > 0) then
+                    if (nx(1:1) == '&') nx = nx(2:)
+                end if
+                ln = ln(1:len_trim(ln) - 1)//nx
+                cont = .true.
+            end do
+            z = index(ln, ' :: ')
+            if (z > 0 .and. index(ln, '!') == 0 .and. index(ln, '&') == 0) then
+                if (is_decl_spec(adjustl(ln(1:z - 1))) .and. index(ln(1:z), 'parameter') == 0) then
+                    ents = ln(z + 4:)
+                    kept = ''
+                    lv = 0
+                    qc = ' '
+                    b = 1
+                    do i = 1, len(ents) + 1
+                        if (i <= len(ents)) then
+                            if (qc /= ' ') then
+                                if (ents(i:i) == qc) qc = ' '
+                                cycle
+                            end if
+                            select case (ents(i:i))
+                            case ('''', '"')
+                                qc = ents(i:i)
+                                cycle
+                            case ('(', '[')
+                                lv = lv + 1
+                                cycle
+                            case (')', ']')
+                                lv = lv - 1
+                                cycle
+                            case (',')
+                                if (lv > 0) cycle
+                            case default
+                                cycle
+                            end select
+                        end if
+                        one = trim(adjustl(ents(b:i - 1)))
+                        b = i + 1
+                        nm = one
+                        if (scan(nm, '(=* ') > 0) nm = nm(1:scan(nm, '(=* ') - 1)
+                        if (index(names, '|'//nm//'|') > 0) cycle
+                        if (len(kept) > 0) kept = kept//', '
+                        kept = kept//one
+                    end do
+                    if (len(kept) == 0) cycle
+                    if (kept /= ents) then
+                        ln = ln(1:z + 3)//kept
+                        if (cont .or. len(ln) > WRAP) then
+                            ! (Split again as put splits.)
+                            out = out(1:from)//r
+                            save_depth = depth
+                            depth = (verify(ln, ' ') - 1)/4
+                            call run_reset()
+                            call put(trim(adjustl(ln)))
+                            call run_reset()
+                            depth = save_depth
+                            r = out(from + 1:)
+                            cycle
+                        end if
+                        r = r//ln//achar(10)
+                        cycle
+                    end if
+                end if
+            end if
+            r = r//phys
+        end do
+        out = out(1:from)//r
+    end subroutine drop_entities
 
     !> The USEs of the module entities what the unit's statements need
     !> (use_need), one per module, put where its USE statements end (at, a

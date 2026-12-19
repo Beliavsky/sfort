@@ -452,6 +452,12 @@ standard Fortran for each.
     `r = b * (1.0 + gam1(b)) * exp(b*log(z))`; products of names and
     numbers, products inside a sum, an argument or a subscript, and a
     relation's operands stay tight (`--tight-products`: all tight);
+  - a statement function (obsolescent) becomes an internal function of
+    its unit, PURE unless it calls a procedure in a unit that is not, its
+    dummies INTENT(IN); its declarations in the unit go, and so do its
+    dummies' where the unit uses those names for nothing else. Not in an
+    internal procedure, which cannot have internal procedures
+    (`--keep-statement-functions` keeps them all);
   - `--simple=comment` adds `! could be simple` to the first statement of
     each external procedure that could be SIMPLE (F2023): pure, using no
     variable of a module, host or COMMON (named constants it may), and
