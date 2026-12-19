@@ -458,6 +458,13 @@ standard Fortran for each.
     dummies' where the unit uses those names for nothing else. Not in an
     internal procedure, which cannot have internal procedures
     (`--keep-statement-functions` keeps them all);
+  - `--error-stop` writes a STOP outside the main program as ERROR STOP
+    (F2008), which ends the program as an error (a nonzero exit status) and
+    may be in a pure procedure (F2018). The constant text a PRINT or WRITE
+    to the standard output writes just before a STOP without a code
+    becomes its code, `error stop 'singular matrix'`, so that such a
+    procedure may be found pure; `--verbose` lists each STOP changed, for
+    the user to check that none is a normal end;
   - `--simple=comment` adds `! could be simple` to the first statement of
     each external procedure that could be SIMPLE (F2023): pure, using no
     variable of a module, host or COMMON (named constants it may), and

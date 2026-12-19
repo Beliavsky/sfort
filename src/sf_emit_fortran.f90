@@ -20,7 +20,7 @@ module sf_emit_fortran
     public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
-              keep_stmt_fns
+              keep_stmt_fns, error_stop
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -186,6 +186,12 @@ module sf_emit_fortran
     !> but in an internal procedure, which cannot have one (internal_depth:
     !> how many internal procedures enclose the unit being written).
     logical :: keep_stmt_fns = .false.
+    !> Whether a STOP outside the main program becomes ERROR STOP
+    !> (`--error-stop`, plan_error_stop), the constant message written just
+    !> before it its code (stop_msg); the statements folded so, dropped.
+    logical :: error_stop = .false.
+    type(str_t), allocatable :: stop_msg(:)
+    logical, allocatable :: dropped(:)
     integer :: internal_depth = 0
     logical, allocatable :: make_simple(:)
     !> `--intents=`: the INTENTs the backend gives dummies that have none: 0
@@ -482,6 +488,7 @@ contains
         call emit_common_modules()
         call plan_proc_module(root, srcname)
         call plan_proc_ifaces(root)
+        call plan_error_stop(root)
         call plan_pure(root)
         call plan_elemental(root)
         call plan_simple(root)
@@ -2853,6 +2860,12 @@ contains
             if (n <= 0 .or. n > size(seen)) return
             if (seen(n)) return
             seen(n) = .true.
+            ! (Output folded into an ERROR STOP.)
+            if (allocated(dropped)) then
+                if (n <= size(dropped)) then
+                    if (dropped(n)) return
+                end if
+            end if
             yes = .false.
             blame = stmt_blame(n)
             select case (nodes(n)%kind)
@@ -2977,6 +2990,105 @@ contains
             callees(ncall) = merge(p, 0, explicit)
         end subroutine note_callee
     end subroutine plan_pure
+
+    !> `--error-stop`: each STOP of a procedure (not of the main program)
+    !> made ERROR STOP, which ends the program as an error and may be in a
+    !> pure procedure (F2018). One without a code takes as its code the
+    !> constant text that PRINT or WRITE to the standard output (list-
+    !> directed or "(a)", unlabelled) just before it write, lines joined by
+    !> NEW_LINE; those statements go (dropped, stop_msg).
+    subroutine plan_error_stop(root)
+        integer, value :: root
+        if (allocated(stop_msg)) deallocate (stop_msg)
+        if (allocated(dropped)) deallocate (dropped)
+        allocate (stop_msg(size(nodes)), dropped(size(nodes)))
+        dropped = .false.
+        if (.not. error_stop) return
+        call visit(root, .false., '')
+    contains
+        recursive subroutine visit(n, in_proc, unit)
+            integer, value :: n
+            logical, value :: in_proc
+            character(*), intent(in) :: unit
+            integer :: j, c, q
+            logical :: inner
+            character(:), allocatable :: un, msg, one
+            if (n <= 0) return
+            inner = in_proc
+            un = unit
+            select case (nodes(n)%kind)
+            case (N_FUNCTION)
+                inner = .true.
+                un = nodes(n)%name
+            case (N_PROGRAM, N_MODULE)
+                inner = .false.
+                un = nodes(n)%name
+            end select
+            do j = 1, nkids(n)
+                c = kid(n, j)
+                if (nodes(c)%kind == N_STOP .and. inner) then
+                    if (nodes(c)%ival /= 0) cycle
+                    nodes(c)%ival = 1
+                    report = report//'error stop '//un//': line '//int_str(int(nodes(c)%line, i8))
+                    if (nodes(c)%a == 0 .and. nodes(c)%b == 0) then
+                        msg = ''
+                        q = j - 1
+                        do while (q >= 1)
+                            one = const_output(kid(n, q))
+                            if (len(one) == 0) exit
+                            if (len(msg) > 0) one = one//'//new_line(''a'')//'
+                            msg = one//msg
+                            q = q - 1
+                        end do
+                        if (len(msg) > 0) then
+                            stop_msg(c)%s = msg
+                            do q = q + 1, j - 1
+                                dropped(kid(n, q)) = .true.
+                            end do
+                            report = report//', its message folded'
+                        end if
+                    end if
+                    report = report//achar(10)
+                    cycle
+                end if
+                call visit(c, inner, un)
+            end do
+            call visit(nodes(n)%a, inner, un)
+            call visit(nodes(n)%b, inner, un)
+        end subroutine visit
+        !> The text p writes, as an expression, if it is a PRINT or WRITE of
+        !> constant text alone to the standard output; else ''.
+        function const_output(p) result(t)
+            integer, value :: p
+            character(:), allocatable :: t, f
+            integer :: k
+            t = ''
+            if (nodes(p)%kind /= N_PRINT .or. nodes(p)%label /= 0) return
+            if (nodes(p)%name == 'unformatted' .or. nodes(p)%c /= 0 .or. nodes(p)%d /= 0 .or. nodes(p)%op /= 0) return
+            if (nkids(p) == 0) return
+            if (nodes(p)%b /= 0) then
+                if (nodes(nodes(p)%b)%kind /= N_INT) return
+                if (nodes(nodes(p)%b)%name /= '6') return
+            end if
+            if (nodes(p)%a /= 0) then
+                if (nodes(nodes(p)%a)%kind /= N_STR) return
+                f = lower(replace_all(nodes(nodes(p)%a)%name, ' ', ''))
+                if (f /= '(a)') return
+            end if
+            do k = 1, nkids(p)
+                if (nodes(kid(p, k))%kind /= N_STR) then
+                    t = ''
+                    return
+                end if
+                if (nodes(kid(p, k))%b /= 0) then
+                    t = ''
+                    return
+                end if
+                if (k > 1) t = t//'//'
+                t = t//expr_text(kid(p, k))
+            end do
+        end function const_output
+    end subroutine plan_error_stop
 
     !> `--simple=comment`: which external procedures could be SIMPLE
     !> (make_simple; F2023 15.8.1): pure ones (in the source, or found so)
@@ -8209,6 +8321,12 @@ contains
     recursive subroutine emit_stmt(st)
         integer, value :: st
         integer :: at
+        ! (Output folded into an ERROR STOP.)
+        if (allocated(dropped)) then
+            if (st <= size(dropped)) then
+                if (dropped(st)) return
+            end if
+        end if
         if (nodes(st)%line <= 0) then
             call emit_stmt_text(st)
             return
@@ -8576,6 +8694,11 @@ contains
                 s = trim(s)
             end if
             if (nodes(st)%a /= 0) s = s//' '//expr_text(nodes(st)%a)
+            if (allocated(stop_msg)) then
+                if (st <= size(stop_msg)) then
+                    if (allocated(stop_msg(st)%s)) s = s//' '//stop_msg(st)%s
+                end if
+            end if
             if (nodes(st)%b /= 0) s = s//', quiet='//expr_text(nodes(st)%b)
             call put(lb//s)
         case (N_PRINT)

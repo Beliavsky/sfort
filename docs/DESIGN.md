@@ -1987,6 +1987,10 @@ unit from the source text as written, between the lines its node records
     functions after CONTAINS, which it adds where the unit has none. The
     syntax tree keeps the statement functions, so `plan_pure` and
     `plan_simple` judge the unit as before.
+  - `plan_error_stop` (`--error-stop`, before `plan_pure`) makes the
+    STOP statements of procedures ERROR STOP in the syntax tree (`ival`),
+    keeps the constant message before one in `stop_msg` and marks its
+    output statements `dropped`, which `emit_stmt` and `plan_pure` skip.
   - `plan_simple` (after `plan_pure`) finds the external procedures that
     could be SIMPLE: pure, with no reference to a variable of COMMON or
     from outside (`outer_variable`, which counts USE association by the
