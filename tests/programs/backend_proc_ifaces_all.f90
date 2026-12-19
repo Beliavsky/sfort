@@ -19,7 +19,7 @@ C     array assumed-size.
       INTEG = (B - A)*(F(A) + F(B) + 4*F((A + B)/2))/6
       END
 ! EMIT-CONTAINS: pure subroutine sub_int_dpv_dpv_int(a1, a2, a3, a4)
-! EMIT-CONTAINS: real(kind=real64), intent(out) :: a3(*)
+! EMIT-CONTAINS: real(kind=dp), intent(out) :: a3(*)
 ! EMIT-CONTAINS: integer, intent(out) :: a4
 ! EMIT-CONTAINS: pure real function real_fn_real(a1)
 ! EMIT-CONTAINS: procedure(sub_int_dpv_dpv_int) :: fcn

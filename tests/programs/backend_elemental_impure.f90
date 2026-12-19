@@ -89,5 +89,5 @@ double precision function half(x)
 end function half
 ! EMIT-CONTAINS: impure elemental real function shout(x)
 ! EMIT-CONTAINS: pure elemental real function sq(x)
-! EMIT-CONTAINS: pure double precision function half(x)
-! EMIT-LACKS: elemental double precision function integ
+! EMIT-CONTAINS: pure real(kind=dp) function half(x)
+! EMIT-LACKS: elemental real(kind=dp) function integ

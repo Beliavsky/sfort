@@ -113,7 +113,7 @@ C     (An interface body, which the backend copies as written.)
       DATA S1, S2, P1, P2 /4.0D0, 5.0D0, 0.5D0, 0.25D0/
       END
 ! EMIT-CONTAINS: module common_state
-! EMIT-CONTAINS: real(kind=real64) :: w(4)
+! EMIT-CONTAINS: real(kind=dp) :: w(4)
 ! EMIT-CONTAINS: use common_state, only: x, w, n
 ! EMIT-CONTAINS: use common_state, only: y => x, v => w, m => n
 ! EMIT-CONTAINS: use common_tally, only: nc => ncall

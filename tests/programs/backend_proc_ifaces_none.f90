@@ -19,4 +19,4 @@ C     TOTAL, with one, cannot be PURE).
    10 CONTINUE
       END
 ! EMIT-LACKS: abstract interface
-! EMIT-LACKS: pure double precision function total
+! EMIT-LACKS: pure real(kind=dp) function total

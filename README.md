@@ -393,6 +393,15 @@ standard Fortran for each.
   [docs/compiler-bugs.md](docs/compiler-bugs.md)), so it gets plain
   `implicit none`. `--implicit-none=type` writes plain `implicit none`
   everywhere, for compilers without F2018.
+- The kind of DOUBLE PRECISION is written `dp`, a named constant
+  `kind(1.0d0)` of a module `sfort_kinds` the generated source starts
+  with: DOUBLE PRECISION, REAL*8 and REAL(8) become `real(kind=dp)`,
+  DOUBLE COMPLEX and COMPLEX*16 `complex(kind=dp)`, DBLE(x)
+  `real(x, kind=dp)` and DCMPLX(x, y) `cmplx(x, y, kind=dp)` (REAL(8) is
+  taken to be DOUBLE PRECISION, as it is in gfortran and ifx). A unit that
+  has its own `dp` gets `sfort_dp`; a kind constant the source already has
+  (such as `wp = kind(1.0d0)`) is used as is. Literals such as `1.0d0`
+  stay. `--double-precision=keep` writes them as the source does.
 - `--elemental` (or `--elemental=pure`) declares PURE ELEMENTAL each
   external procedure that is PURE and may be ELEMENTAL, so that it can be
   called on whole arrays; `--elemental=impure` also declares IMPURE

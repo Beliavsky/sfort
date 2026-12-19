@@ -185,6 +185,11 @@ module sf_typing
     !> names typed so are declared in the backend's output (implicit_decl,
     !> symbols), each unit given IMPLICIT NONE.
     logical :: typing_implicit = .false.
+    !> The Fortran backend: REAL and COMPLEX of the kind of DOUBLE PRECISION
+    !> written with kind dp, of the module sfort_kinds (kind_text), rather
+    !> than DOUBLE PRECISION, REAL(8) or real64 (`--double-precision=keep`
+    !> turns it off).
+    logical, public :: dp_kinds = .true.
     integer, allocatable :: imp_state(:), imp_ty(:, :), imp_kind(:, :), scope_node(:)
     integer, allocatable :: implicit_decl(:)
     integer :: nimplicit = 0
@@ -438,6 +443,21 @@ contains
             end select
         end select
         if (len(nm) == 0) return
+        ! (Double precision: dp of sfort_kinds, as sfort_dp where the unit
+        ! has another dp; iso is then "module:name".)
+        if (nm == 'real64' .and. dp_kinds) then
+            id = lookup('dp', sc0)
+            if (id == 0) then
+                s = 'dp'
+                iso = 'sfort_kinds:dp'
+            else if (syms(id)%what == W_PARAM .and. syms(id)%known .and. syms(id)%value == k) then
+                s = 'dp'
+            else
+                s = 'sfort_dp'
+                iso = 'sfort_kinds:sfort_dp => dp'
+            end if
+            return
+        end if
         id = lookup(nm, sc0)
         if (id > 0) then
             ! (Visible already, from ISO_FORTRAN_ENV or as another entity.)
@@ -4495,6 +4515,12 @@ contains
             t%kind = 4
             if (arg(e, 3, 'kind') /= 0) kexpr = arg(e, 3, 'kind')
             call kind_arg()
+            t%rank = maxr
+        case ('dcmplx')
+            ! (An extension: written as CMPLX of kind dp, with dp_kinds.)
+            if (.not. dp_kinds) call fail(e, 'intrinsic "dcmplx" is not translated yet')
+            t%ty = TT_COMPLEX
+            t%kind = 8
             t%rank = maxr
         case ('int', 'nint', 'floor', 'ceiling')
             t%ty = TT_INT

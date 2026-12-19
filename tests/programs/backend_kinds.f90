@@ -1,9 +1,9 @@
 ! Kinds in what the Fortran backend declares (temporaries of conditional
 ! expressions inside expressions): a kind the source names for that type (wp
 ! for REAL, ik for INTEGER, though both are 8) is written with that name, a
-! default kind as the type alone; another as an ISO_FORTRAN_ENV constant (with
-! a USE of it), or as a number where the program uses that name for something
-! else.
+! default kind as the type alone; that of DOUBLE PRECISION as dp of the module
+! sfort_kinds; another as an ISO_FORTRAN_ENV constant (with a USE of it), or
+! as a number where the program uses that name for something else.
 module kinds_m
    implicit none
    integer, parameter :: wp = kind(1.0d0)
@@ -55,8 +55,9 @@ end program backend_kinds
 ! EMIT-CONTAINS: integer(kind=ik) :: sfort_c
 ! EMIT-CONTAINS: complex(kind=wp) :: sfort_c
 ! EMIT-CONTAINS: real :: sfort_c
-! EMIT-CONTAINS: use, intrinsic :: iso_fortran_env, only: real64, int64
-! EMIT-CONTAINS: real(kind=real64) :: sfort_c
+! EMIT-CONTAINS: use sfort_kinds, only: dp
+! EMIT-CONTAINS: use, intrinsic :: iso_fortran_env, only: int64
+! EMIT-CONTAINS: real(kind=dp) :: sfort_c
 ! EMIT-CONTAINS: integer(kind=8) :: sfort_c
 ! EMIT-LACKS: real(4)
 ! EMIT-LACKS: integer(kind=wp)

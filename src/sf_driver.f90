@@ -10,7 +10,7 @@ module sf_driver
                            native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag, &
                          build_libraries
-    use sf_typing, only: type_file, typing_implicit
+    use sf_typing, only: type_file, typing_implicit, dp_kinds
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
@@ -254,6 +254,10 @@ contains
                 elemental_level = 2
             case ('--elemental=none')
                 elemental_level = 0
+            case ('--double-precision=keep')
+                dp_kinds = .false.
+            case ('--double-precision=dp')
+                dp_kinds = .true.
             case ('--implicit-none=type')
                 inone_external = .false.
             case ('--implicit-none=external')
@@ -932,6 +936,11 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --double-precision=dp|keep'
+        write (output_unit, '(a)') '                     with --emit-fortran or --compile: dp (the default) writes DOUBLE'
+        write (output_unit, '(a)') '                     PRECISION, REAL(8) and REAL*8 as REAL(KIND=dp), DOUBLE COMPLEX'
+        write (output_unit, '(a)') '                     and COMPLEX*16 as COMPLEX(KIND=dp), DBLE(x) as REAL(x, KIND=dp),'
+        write (output_unit, '(a)') '                     with dp = KIND(1.0D0) in a module sfort_kinds; keep, as written'
         write (output_unit, '(a)') '  --elemental[=pure|impure|none]'
         write (output_unit, '(a)') '                     with --emit-fortran or --compile, declare ELEMENTAL each external'
         write (output_unit, '(a)') '                     procedure that may be: pure (the same as --elemental) those that'

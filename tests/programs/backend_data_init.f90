@@ -65,7 +65,7 @@ end program backend_data_init
 ! EMIT-CONTAINS: character(len=4), parameter :: names(3) = ['ab', 'cd', 'ef']
 ! EMIT-CONTAINS: character(len=5), parameter :: words(2) = [character(len=5) :: 'one', 'three']
 ! EMIT-CONTAINS: character(len=2), parameter :: short(3) = [character(len=3) :: 'abc', "d'e", 'f']
-! EMIT-CONTAINS: double precision, parameter :: pi = 3.14159265358979d0
+! EMIT-CONTAINS: real(kind=dp), parameter :: pi = 3.14159265358979d0
 ! EMIT-CONTAINS: complex, parameter :: z = (1.0, -2.0)
 ! EMIT-CONTAINS: integer, save :: counter = 0
 ! EMIT-CONTAINS: real, save :: changed(2) = [1.0, 2.0]

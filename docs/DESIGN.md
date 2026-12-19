@@ -1911,6 +1911,21 @@ unit from the source text as written, between the lines its node records
   with a USE of it added to the unit (`need_use`, `add_uses`), else the
   number. Implicitly typed names are declared together, one declaration per
   type.
+- The kind of DOUBLE PRECISION (`dp_kinds`, unless
+  `--double-precision=keep`) is `dp`, a named constant `kind(1.0d0)` of a
+  module `sfort_kinds` written first when anything uses it (`kinds_used`,
+  `with_kinds`): `kind_text` gives it for REAL and COMPLEX of kind 8 (with
+  "sfort_kinds:dp" in `iso`, which `need_iso` turns into a USE), or
+  `sfort_dp` (USE with a rename) where the unit has another entity `dp`,
+  or the unit's own `dp` if that is a named constant of the value.
+  `type_spec` writes DOUBLE PRECISION, DOUBLE COMPLEX, and REAL or COMPLEX
+  with the literal kind 8 (REAL(8), REAL*8, COMPLEX*16) through it;
+  `expr_text` writes DBLE(x) as REAL(x, KIND=dp) and DCMPLX(x, y) as
+  CMPLX(x, y, KIND=dp); COMMON modules and assumed abstract interfaces
+  use it too. A module whose specification part uses it declares it
+  PRIVATE (`private_kinds`), so its users do not get it from there. A
+  procedure's prefix is written in its own scope, its USEs passed to its
+  body (`head_need`).
 - Statement labels are written only where something branches to them
   (`label_used`); a DO loop is written with END DO, so its CONTINUE goes.
 - A conditional expression that is the whole right side of an assignment

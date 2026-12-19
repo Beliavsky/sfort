@@ -92,6 +92,6 @@ end function half
 ! EMIT-CONTAINS: pure elemental subroutine twice(x, n)
 ! EMIT-CONTAINS: pure real function area2(a)
 ! EMIT-CONTAINS: pure real function scaled(x, n)
-! EMIT-CONTAINS: pure double precision function half(x)
+! EMIT-CONTAINS: pure real(kind=dp) function half(x)
 ! EMIT-LACKS: elemental real function shout
 ! EMIT-LACKS: elemental recursive
