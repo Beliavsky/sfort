@@ -16,7 +16,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
-    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level
+    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -130,6 +130,14 @@ module sf_emit_fortran
     !> from the text written for each procedure, and put in the output at
     !> iface_at, where the module goes.
     logical :: use_interfaces = .false.
+    !> `--implicit-none=`: whether IMPLICIT NONE is written as IMPLICIT NONE
+    !> (TYPE, EXTERNAL) (F2018; the default), which requires EXTERNAL for
+    !> each procedure referenced without an interface (put_externals), or
+    !> as IMPLICIT NONE (type).
+    logical :: inone_external = .true.
+    !> The names the unit being written has declared EXTERNAL so far (its
+    !> implicit declarations), as |a|b|.
+    character(:), allocatable :: ext_written
     !> How many units, procedures and interfaces were left out as never
     !> referenced (note_omitted): said once, in the header.
     integer :: omit_count = 0
@@ -1026,6 +1034,176 @@ contains
         r = t(1:p)//'! sfort: '//int_str(int(omit_count, i8))//' never referenced, left out (--verbose lists'// &
             ' them, --keep-unused keeps them).'//achar(10)//t(p + 1:)
     end function with_omitted
+
+    !> IMPLICIT NONE as the backend writes it in unit u (0 for one of its
+    !> own modules): with (TYPE, EXTERNAL) (inone_external), except in a
+    !> unit that references a dummy procedure as a function, which gfortran
+    !> rejects under IMPLICIT NONE (EXTERNAL) even when the dummy has the
+    !> EXTERNAL attribute or an interface (docs/compiler-bugs.md).
+    function inone(u) result(s)
+        integer, value :: u
+        character(:), allocatable :: s
+        s = 'implicit none'
+        if (.not. inone_external) return
+        if (u > 0) then
+            if (nodes(u)%kind == N_FUNCTION) then
+                if (calls_dummy_fn(u)) return
+            end if
+        end if
+        s = 'implicit none (type, external)'
+    end function inone
+
+    !> Whether procedure u references one of its dummies as a function.
+    logical function calls_dummy_fn(u) result(yes)
+        integer, value :: u
+        yes = .false.
+        if (nodes(u)%a == 0) return
+        call scan(nodes(u)%a, .true.)
+    contains
+        recursive subroutine scan(n, top)
+            integer, value :: n
+            logical, intent(in) :: top
+            integer :: j
+            if (n <= 0 .or. n > size(nodes) .or. yes) return
+            if (.not. top) then
+                if (nodes(n)%kind == N_FUNCTION) return
+                if (nodes(n)%kind == N_CALL .and. n <= size(ann)) then
+                    if (ann(n)%callee == CALLEE_PROC .and. allocated(nodes(n)%name)) then
+                        if (dummy_procedure(u, nodes(n)%name) .and. is_dummy(nodes(n)%name)) then
+                            yes = .true.
+                            return
+                        end if
+                    end if
+                end if
+                call scan(nodes(n)%a, .false.)
+                call scan(nodes(n)%b, .false.)
+                call scan(nodes(n)%c, .false.)
+                call scan(nodes(n)%d, .false.)
+                do j = 1, nkids(n)
+                    call scan(kid(n, j), .false.)
+                end do
+            else
+                do j = 1, nkids(u)
+                    call scan(kid(u, j), .false.)
+                end do
+            end if
+        end subroutine scan
+
+        logical function is_dummy(nm) result(d)
+            character(*), intent(in) :: nm
+            integer :: k
+            d = .false.
+            do k = 1, nkids(nodes(u)%a)
+                if (nodes(kid(nodes(u)%a, k))%name == nm) d = .true.
+            end do
+        end function is_dummy
+    end function calls_dummy_fn
+
+    !> s with each b in place of a.
+    function replace_all(s, a, b) result(r)
+        character(*), intent(in) :: s, a, b
+        character(:), allocatable :: r
+        integer :: i
+        r = ''
+        i = 1
+        do while (i <= len(s))
+            if (i + len(a) - 1 <= len(s)) then
+                if (s(i:i + len(a) - 1) == a) then
+                    r = r//b
+                    i = i + len(a)
+                    cycle
+                end if
+            end if
+            r = r//s(i:i)
+            i = i + 1
+        end do
+    end function replace_all
+
+    !> EXTERNAL for each procedure unit u references (calls, or calls as a
+    !> function) that has no interface there, which IMPLICIT NONE (TYPE,
+    !> EXTERNAL) requires: a dummy procedure without an abstract interface,
+    !> an external procedure of the file outside the module of procedures,
+    !> one outside the file (implicit_proc); not those u declares EXTERNAL
+    !> already, nor u itself.
+    subroutine put_externals(u)
+        integer, value :: u
+        character(:), allocatable :: names, list
+        integer :: k
+        if (.not. inone_external) return
+        if (nodes(u)%kind /= N_FUNCTION .and. nodes(u)%kind /= N_PROGRAM) return
+        names = '|'
+        do k = 1, nkids(u)
+            call scan_refs(kid(u, k))
+        end do
+        list = ''
+        do while (len(names) > 1)
+            k = index(names(2:), '|')
+            if (len(list) > 0) list = list//', '
+            list = list//names(2:k)
+            names = names(k + 1:)
+        end do
+        if (len(list) > 0) call put('external :: '//list)
+    contains
+        recursive subroutine scan_refs(n)
+            integer, value :: n
+            integer :: j
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_FUNCTION, N_INTERFACE, N_DECL, N_TYPEDEF)
+                return
+            case (N_CALL_STMT)
+                if (nodes(n)%a == 0) call consider(n)
+            case (N_CALL)
+                if (n <= size(ann)) then
+                    if (ann(n)%callee == CALLEE_PROC) call consider(n)
+                end if
+            end select
+            call scan_refs(nodes(n)%a)
+            call scan_refs(nodes(n)%b)
+            call scan_refs(nodes(n)%c)
+            call scan_refs(nodes(n)%d)
+            do j = 1, nkids(n)
+                call scan_refs(kid(n, j))
+            end do
+        end subroutine scan_refs
+
+        subroutine consider(n)
+            integer, value :: n
+            character(:), allocatable :: nm
+            integer :: p
+            nm = nodes(n)%name
+            if (index(names, '|'//nm//'|') > 0) return
+            if (nm == nodes(u)%name) return
+            if (n <= size(ann)) then
+                if (ann(n)%helper .or. ann(n)%callee == CALLEE_INTRINSIC .or. ann(n)%callee == CALLEE_STMT_FN) return
+            end if
+            if (.not. implicit_proc(u, nm)) return
+            if (pdum_iface(u, nm) > 0) return
+            p = file_procedure(u, nm)
+            if (p > 0 .and. allocated(in_pmod)) then
+                if (in_pmod(p)) return
+            end if
+            if (declared_external(nm)) return
+            names = names//nm//'|'
+        end subroutine consider
+
+        !> Whether u declares nm EXTERNAL already (in its declarations, or
+        !> the implicit ones the backend wrote).
+        logical function declared_external(nm) result(yes)
+            character(*), intent(in) :: nm
+            integer :: q, e
+            yes = .false.
+            if (allocated(ext_written)) yes = index(ext_written, '|'//nm//'|') > 0
+            if (yes) return
+            do q = 1, nkids(u)
+                if (nodes(kid(u, q))%kind /= N_DECL) cycle
+                if (iand(nodes(kid(u, q))%ival, int(DECL_EXTERNAL, i8)) == 0) cycle
+                do e = 1, nkids(kid(u, q))
+                    if (nodes(kid(kid(u, q), e))%name == nm) yes = .true.
+                end do
+            end do
+        end function declared_external
+    end subroutine put_externals
 
     !> Whether a dummy procedure of u has an abstract interface.
     logical function has_pdums(u) result(yes)
@@ -1979,7 +2157,11 @@ contains
                 spec = [spec, str_t(line(1:p - 1))]
                 ents = [ents, str_t(line(p + 4:))]
                 is_par = [is_par, index(line(1:p - 1), 'parameter') > 0]
-            else if (starts(line, 'intrinsic') .or. starts(line, 'save') .or. starts(line, 'data ')) then
+            else if (starts(line, 'intrinsic') .or. starts(line, 'save') .or. starts(line, 'data ') .or. &
+                     starts(line, 'common') .or. starts(line, 'equivalence') .or. starts(line, 'namelist') .or. &
+                     starts(line, 'parameter') .or. starts(line, 'import') .or. starts(line, 'format')) then
+                ! (Other specification statements: the declarations go on
+                ! after them.)
                 continue
             else
                 exit
@@ -2837,6 +3019,7 @@ contains
             if (.not. started .and. .not. is_spec(c)) then
                 call pm_uses(u, .true.)
                 call put_proc_dummies(u)
+                call put_externals(u)
                 call declare_hoists(u)
                 call start_execution()
                 started = .true.
@@ -2870,6 +3053,7 @@ contains
         if (.not. started) then
             call pm_uses(u, .true.)
             call put_proc_dummies(u)
+            call put_externals(u)
             call declare_hoists(u)
             call start_execution()
         end if
@@ -2973,14 +3157,18 @@ contains
         call emit_implicit(u)
     end subroutine emit_uses
 
-    !> Where implicit typing applied: IMPLICIT NONE (in a program, external
-    !> procedure or module), and declarations of the names it typed.
+    !> IMPLICIT NONE (in a program, external procedure or module) where
+    !> implicit typing applied or none did, and declarations of the names
+    !> it typed.
     subroutine emit_implicit(u)
         integer, value :: u
         type(why_t), allocatable :: lines(:)
         character(:), allocatable :: need, done
         integer :: j, i
-        if (implicit_none_for(u)) call put('implicit none')
+        ext_written = '|'
+        ! (Also where sfort had IMPLICIT NONE without the statement: in
+        ! free form, unless --implicit-typing.)
+        if (implicit_none_for(u) .or. implicit_none_unstated(u)) call put(inone(u))
         need = '|'
         call implicit_declarations(u, lines, need)
         done = ''
@@ -3009,6 +3197,9 @@ contains
         integer :: p, c, q, k
         character(len=*), parameter :: intents(3) = [', intent(in)   ', ', intent(out)  ', ', intent(inout)']
         p = index(line, ' :: ')
+        if (p > 0 .and. allocated(ext_written)) then
+            if (index(line(1:p), 'external') > 0) ext_written = ext_written//replace_all(line(p + 4:), ', ', '|')//'|'
+        end if
         if (p == 0) then
             call put(line)
             done = done//line//achar(10)
@@ -5132,8 +5323,9 @@ contains
         case (N_IMPLICIT_NONE)
             ! (IMPLICIT type (letters): every name is declared instead.)
             if (iand(int(nodes(st)%ival), IMPLICIT_MAP) /= 0) return
-            ! (Plain IMPLICIT NONE is IMPLICIT NONE (TYPE).)
-            s = 'implicit none'
+            ! (Plain IMPLICIT NONE is IMPLICIT NONE (TYPE): written as
+            ! the backend writes its own.)
+            s = inone(cur_u)
             if (nodes(st)%ival == int(IMPLICIT_NONE_EXTERNAL, i8)) s = 'implicit none (external)'
             if (nodes(st)%ival == int(IMPLICIT_NONE_TYPE + IMPLICIT_NONE_EXTERNAL, i8)) &
                 s = 'implicit none (type, external)'
@@ -7343,7 +7535,7 @@ contains
         call put('module sfort_f2023')
         depth = depth + 1
         call put('use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64')
-        call put('implicit none')
+        call put(inone(0))
         call put('private')
         call put('public :: sfort_tokenize')
         call put('interface sfort_tokenize')
@@ -7498,7 +7690,7 @@ contains
         call put('! The enumeration type '//t//' (F2023), as a derived type.')
         call put('module '//enum_mod(k)%s)
         depth = depth + 1
-        call put('implicit none')
+        call put(inone(0))
         call put('private')
         list = t
         do j = 1, n
@@ -8342,7 +8534,7 @@ contains
                 end do
                 call put('use, intrinsic :: iso_fortran_env, only: '//names)
             end if
-            call put('implicit none')
+            call put(inone(0))
             rest = cb_decls(b)%s
             k = 0
             do

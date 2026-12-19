@@ -2064,6 +2064,22 @@ unit from the source text as written, between the lines its node records
   point, a procedure calling one not pure is not. `--verbose` reports the
   reason for each (`why`). Interface bodies take PURE from the text.
 
+- IMPLICIT NONE is written as `implicit none (type, external)`
+  (`inone`, `inone_external`, `--implicit-none`), also in a top-level unit
+  sfort gave no implicit typing without the statement
+  (`implicit_none_unstated`). Each unit then declares EXTERNAL the
+  procedures it calls (CALL, or a function reference typing resolved to a
+  procedure) that have no interface there (`put_externals`, after
+  `put_proc_dummies`): the typing pass's `implicit_proc` excludes internal
+  and module procedures, statement functions, generics, and names a
+  module the unit or a host USEs declares (its symbols, or the text of a
+  module copied as written, `module_names`); the backend excludes the
+  procedures of the module of procedures (`in_pmod`), dummies with an
+  abstract interface, and names the unit declares EXTERNAL itself
+  (including the implicit declarations, `ext_written`). A procedure that
+  references a dummy function gets plain IMPLICIT NONE
+  (`calls_dummy_fn`), for gfortran's sake (docs/compiler-bugs.md).
+
 - A dummy procedure of a procedure of the module may be declared
   `procedure(name) ::` with an abstract interface (`plan_proc_ifaces`,
   after `plan_proc_module`, before `plan_pure`; `--procedure-interfaces`,

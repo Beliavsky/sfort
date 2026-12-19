@@ -20,9 +20,9 @@ module sf_typing
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
     public :: decl_type_text, kind_text, lower_bound_one
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
-    public :: typing_implicit, implicit_none_for, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
+    public :: typing_implicit, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
-    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo
+    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc
     !> What the calls of the file pass for dummy procedures of its external
     !> procedures, one entry per call and position: the procedure called
     !> (pe_p, a node) and the dummy's position (pe_j); what is passed
@@ -664,6 +664,21 @@ contains
         yes = implicit_on(s)
     end function implicit_none_for
 
+    !> Whether unit u (a program, external procedure or module) has no
+    !> IMPLICIT statement and sfort gave it no implicit typing (free form,
+    !> without --implicit-typing): IMPLICIT NONE in effect, but not stated.
+    logical function implicit_none_unstated(u) result(yes)
+        integer, value :: u
+        integer :: s, k
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        s = uscope(u)
+        if (s == 0) return
+        if (parent_of(s) /= 1) return
+        if (imp_state(s) /= 1) return
+        yes = .not. any([(nodes(kid(u, k))%kind == N_IMPLICIT_NONE, k=1, nkids(u))])
+    end function implicit_none_unstated
+
     !> The declarations of the names unit u typed implicitly (kinds as
     !> decl_type_text spells them, the ISO_FORTRAN_ENV names they need added
     !> to need, as |name|).
@@ -732,6 +747,91 @@ contains
         if (uscope(u) == 0) return
         yes = file_proc(name, uscope(u), .true.) > 0
     end function names_procedure
+
+    !> Whether name, in unit u, is a procedure without an interface of its
+    !> own there: a dummy procedure, an external procedure of the file, or
+    !> one outside it; not an internal or module procedure, one an interface
+    !> body declares, a statement function or a generic. (IMPLICIT NONE
+    !> (EXTERNAL) requires EXTERNAL for those the backend gives no
+    !> interface.)
+    logical function implicit_proc(u, name) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: name
+        integer :: id
+        yes = .false.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        id = lookup(name, uscope(u))
+        if (id == 0) return
+        if (syms(id)%what /= W_FUNC .and. syms(id)%what /= W_SUB .and. syms(id)%what /= W_EXT) return
+        if (syms(id)%stmt_fn) return
+        if (syms(id)%scope /= 1 .and. syms(id)%pnode > 0) return
+        ! (Not one a module or host declares: EXTERNAL there, or an
+        ! interface in a module copied as written.)
+        if (syms(id)%scope /= 1 .and. syms(id)%scope /= uscope(u)) return
+        if (module_names(uscope(u), name)) return
+        yes = .true.
+    end function implicit_proc
+
+    !> Whether a module that scope s or a host of it USEs names name in its
+    !> specification part (and the USE does not leave it out by ONLY).
+    logical function module_names(s, name) result(yes)
+        integer, value :: s
+        character(*), intent(in) :: name
+        integer :: sc, u, k, us, m
+        yes = .false.
+        sc = s
+        do while (sc > 1)
+            u = scope_node(sc)
+            if (u > 0) then
+                do k = 1, nkids(u)
+                    us = kid(u, k)
+                    if (nodes(us)%kind /= N_USE) cycle
+                    if (nodes(us)%op == 1) cycle
+                    if (nodes(us)%ival == 1) then
+                        if (.not. any([(nodes(kid(us, m))%name == name, m=1, nkids(us))])) cycle
+                    end if
+                    m = find_in(nodes(us)%name, 1)
+                    if (m == 0) cycle
+                    if (syms(m)%what /= W_MODULE .or. syms(m)%inner <= 0) cycle
+                    if (scope_node(syms(m)%inner) <= 0) cycle
+                    if (spec_mentions(scope_node(syms(m)%inner), name)) then
+                        yes = .true.
+                        return
+                    end if
+                end do
+            end if
+            sc = parent_of(sc)
+        end do
+    end function module_names
+
+    !> Whether name appears in the specification part of module m.
+    logical function spec_mentions(m, name) result(yes)
+        integer, value :: m
+        character(*), intent(in) :: name
+        integer :: k
+        yes = .false.
+        do k = 1, nkids(m)
+            if (nodes(kid(m, k))%kind == N_FUNCTION) cycle
+            call look(kid(m, k))
+            if (yes) return
+        end do
+    contains
+        recursive subroutine look(n)
+            integer, value :: n
+            integer :: j
+            if (n <= 0 .or. yes) return
+            if (allocated(nodes(n)%name)) then
+                if (nodes(n)%name == name) then
+                    yes = .true.
+                    return
+                end if
+            end if
+            do j = 1, nkids(n)
+                call look(kid(n, j))
+            end do
+        end subroutine look
+    end function spec_mentions
 
     !> Whether name, in procedure u, is a variable of u's own: not a dummy,
     !> named constant, or anything of a module or host.

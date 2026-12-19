@@ -13,7 +13,7 @@ module sf_driver
     use sf_typing, only: type_file, typing_implicit
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
-                               intent_level, proc_iface_level
+                               intent_level, proc_iface_level, inone_external
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -247,6 +247,10 @@ contains
                 proc_iface_level = 1
             case ('--procedure-interfaces=all')
                 proc_iface_level = 2
+            case ('--implicit-none=type')
+                inone_external = .false.
+            case ('--implicit-none=external')
+                inone_external = .true.
             case ('--specifics')
                 use_specifics = .true.
             case ('-ffixed-form')
@@ -921,6 +925,11 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --implicit-none=external'
+        write (output_unit, '(a)') '                     with --emit-fortran or --compile, IMPLICIT NONE as written: external'
+        write (output_unit, '(a)') '                     (the default) IMPLICIT NONE (TYPE, EXTERNAL), F2018, with EXTERNAL'
+        write (output_unit, '(a)') '                     for each procedure called without an interface; type, plain'
+        write (output_unit, '(a)') '                     IMPLICIT NONE, for compilers without F2018'
         write (output_unit, '(a)') '  --no-pure          with --emit-fortran or --compile, declare no procedure PURE that is'
         write (output_unit, '(a)') '                     not so in the source (by default an external procedure is where'
         write (output_unit, '(a)') '                     it may be: no side effects, its dummies with INTENT)'

@@ -381,6 +381,18 @@ standard Fortran for each.
   it is called: the procedures its users pass must then be PURE, have an
   explicit interface, and match it, INTENTs included. `none` keeps
   EXTERNAL.
+- Each translated program, module and external procedure has `implicit
+  none (type, external)` (F2018), including a unit that relied on sfort's
+  default of no implicit typing in free form, and declares EXTERNAL each
+  procedure it calls that has no interface there (one kept external, one
+  outside the translation, a dummy procedure without an abstract
+  interface), so that a misspelled procedure name in the translation, or
+  in later changes to it, is a compile-time error. The exception is a
+  procedure that references a dummy function: gfortran wrongly rejects
+  that under IMPLICIT NONE (EXTERNAL) (see
+  [docs/compiler-bugs.md](docs/compiler-bugs.md)), so it gets plain
+  `implicit none`. `--implicit-none=type` writes plain `implicit none`
+  everywhere, for compilers without F2018.
 - `--no-pure` declares no procedure PURE that is not so in the source. By
   default an external procedure is declared PURE where it may be: its
   dummies have INTENT (declared or inferred; a function's all IN) and none
