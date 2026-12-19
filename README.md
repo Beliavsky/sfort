@@ -393,6 +393,30 @@ standard Fortran for each.
   [docs/compiler-bugs.md](docs/compiler-bugs.md)), so it gets plain
   `implicit none`. `--implicit-none=type` writes plain `implicit none`
   everywhere, for compilers without F2018.
+- The generated source is tidied as a person would write it:
+  - modules are PRIVATE by default, with PUBLIC for what other units need:
+    for a module of the source everything it declares or imports by USE
+    ONLY (not a module with a USE without ONLY, whose names cannot be
+    listed); for the modules sfort makes (of procedures, of COMMON, of
+    interfaces) the names other units' USE statements take, or, for the
+    procedures of a library (`--keep-unused`), all. `--no-private` leaves
+    them PUBLIC by default;
+  - IMPLICIT NONE is written once in the module of procedures, not in each;
+  - consecutive declarations of the same type and attributes are joined,
+    up to 100 columns, unless one has a comment on its line;
+  - a RETURN just before END is left out;
+  - three or more assignments to consecutive elements of an array become
+    one assignment to the section, `a(1:3) = 0` or
+    `a(1:3) = [x, y, z]` (converted to the array's type and kind), where
+    that does the same: no value refers to the array or calls a procedure
+    of the program, no comment is among them, and nothing branches to a
+    later one. `--keep-element-assignments` writes them one by one;
+  - `.not.` of a relation is written as the opposite relation where that
+    is exact: `.not. (x == y)` as `x /= y`, and `<`, `<=`, `>`, `>=` of
+    INTEGER or CHARACTER (not REAL, where a NaN makes both false), with
+    De Morgan's laws for a whole condition of such relations;
+  - a comment line of only `!` (an F77 `C` line) becomes a blank line
+    between two paragraphs of comments, and is left out elsewhere.
 - The kind of DOUBLE PRECISION is written `dp`, a named constant
   `kind(1.0d0)` of a module `sfort_kinds` the generated source starts
   with: DOUBLE PRECISION, REAL*8 and REAL(8) become `real(kind=dp)`,

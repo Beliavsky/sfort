@@ -120,7 +120,7 @@ end function first
 ! EMIT-CONTAINS: real, intent(in) :: c
 ! EMIT-CONTAINS: real, intent(inout) :: y(m)
 ! EMIT-CONTAINS: real :: x(n)
-! EMIT-CONTAINS: integer :: k
+! EMIT-CONTAINS: integer :: n, k
 ! EMIT-CONTAINS: external :: f
 ! EMIT-CONTAINS: real, intent(inout) :: x
 ! EMIT-CONTAINS: real, pointer :: p

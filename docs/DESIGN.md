@@ -1911,6 +1911,44 @@ unit from the source text as written, between the lines its node records
   with a USE of it added to the unit (`need_use`, `add_uses`), else the
   number. Implicitly typed names are declared together, one declaration per
   type.
+- Tidying as written:
+  - `put` joins a declaration to the line before it (`joined`) when both
+    have the same indentation and text before ` :: ` (a type and
+    attributes, or an attribute statement, `is_decl_spec`), nothing else
+    was written between them (`md_line` is the end of `out`), the result
+    fits `JOIN_WIDTH`, and the statement has no comment on its line
+    (`no_join`, set by `emit_stmt` from `comment_on`).
+  - `emit_body` leaves out a RETURN that is the last statement of a
+    procedure and is not branched to.
+  - `element_run` (from `emit_range` and `emit_body`) writes a run of at
+    least 3 assignments to consecutive constant elements of a rank-1
+    array as one assignment to the section, where the values are
+    `plain_expr` (no calls but of intrinsics) and do not name the array,
+    no later statement is branched to, no comment is among them, and the
+    array is not CHARACTER, derived, or in EQUIVALENCE; values are
+    converted to the array's type and kind (`converted`), equal ones
+    written once.
+  - `negated` (the conditions GO TO restructuring makes) and `cond_text`
+    (an IF or DO WHILE condition that is .NOT. x) write the opposite
+    relation where it is exact (`flipped`: == and /= of intrinsic types,
+    the others of INTEGER and CHARACTER), De Morgan's laws over .AND. and
+    .OR. of such (`demorgan`), and .EQV. as .NEQV.; `expr_text` flips
+    .NOT. of a single relation anywhere.
+  - `comments_before` writes a comment line of only `!` as a blank line
+    between two comment paragraphs, else not at all.
+  - The module of procedures has the one IMPLICIT NONE (`pm_member`: its
+    procedures write none; `add_interface` gives interface bodies their
+    own).
+  - Modules are PRIVATE by default (`default_private`): a translated
+    module of the source gets `private` and PUBLIC for what it declares
+    and imports by ONLY, less what has an access already (`put_access`,
+    after its IMPLICIT statement); not one with a USE without ONLY, an
+    enumeration or a default access statement. The modules sfort makes are
+    noted (`note_gen_module`) and, in the finished text, given `private`
+    and PUBLIC for the names USE ONLY statements of them take, or all
+    their procedures for a library or the interfaces module
+    (`with_access`); one some unit USEs without ONLY stays PUBLIC.
+
 - The kind of DOUBLE PRECISION (`dp_kinds`, unless
   `--double-precision=keep`) is `dp`, a named constant `kind(1.0d0)` of a
   module `sfort_kinds` written first when anything uses it (`kinds_used`,

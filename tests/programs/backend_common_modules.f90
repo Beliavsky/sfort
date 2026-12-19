@@ -113,11 +113,11 @@ C     (An interface body, which the backend copies as written.)
       DATA S1, S2, P1, P2 /4.0D0, 5.0D0, 0.5D0, 0.25D0/
       END
 ! EMIT-CONTAINS: module common_state
-! EMIT-CONTAINS: real(kind=dp) :: w(4)
+! EMIT-CONTAINS: real(kind=dp) :: x, w(4)
 ! EMIT-CONTAINS: use common_state, only: x, w, n
 ! EMIT-CONTAINS: use common_state, only: y => x, v => w, m => n
 ! EMIT-CONTAINS: use common_tally, only: nc => ncall
-! EMIT-CONTAINS: integer :: kv(3) = 5
+! EMIT-CONTAINS: k1 = 8, kv(3) = 5
 ! EMIT-CONTAINS: character(len=6) :: tag = 'start'
 ! EMIT-CONTAINS: use common_labels, only: label => tag, list => names
 ! EMIT-CONTAINS: ! sfort: BLOCK DATA SETUP: its values initialize common_init, common_labels

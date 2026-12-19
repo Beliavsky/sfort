@@ -14,7 +14,7 @@ module sf_driver
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level
+                               elemental_level, join_elements, default_private
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -254,6 +254,10 @@ contains
                 elemental_level = 2
             case ('--elemental=none')
                 elemental_level = 0
+            case ('--no-private')
+                default_private = .false.
+            case ('--keep-element-assignments')
+                join_elements = .false.
             case ('--double-precision=keep')
                 dp_kinds = .false.
             case ('--double-precision=dp')
@@ -936,6 +940,12 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --no-private       with --emit-fortran or --compile, leave modules PUBLIC by default'
+        write (output_unit, '(a)') '                     rather than PRIVATE with PUBLIC for what other units use'
+        write (output_unit, '(a)') '  --keep-element-assignments'
+        write (output_unit, '(a)') '                     with --emit-fortran or --compile, write assignments to'
+        write (output_unit, '(a)') '                     consecutive elements of an array one by one rather than as'
+        write (output_unit, '(a)') '                     one assignment to a section, a(1:3) = [x, y, z]'
         write (output_unit, '(a)') '  --double-precision=dp|keep'
         write (output_unit, '(a)') '                     with --emit-fortran or --compile: dp (the default) writes DOUBLE'
         write (output_unit, '(a)') '                     PRECISION, REAL(8) and REAL*8 as REAL(KIND=dp), DOUBLE COMPLEX'
