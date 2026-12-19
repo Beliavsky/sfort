@@ -169,7 +169,7 @@ C     A block the statement before falls into: copied, and kept.
 ! EMIT-CONTAINS: if (n < 1) then
 ! EMIT-CONTAINS: if (x > 1.0) then
 ! EMIT-CONTAINS: if (m(i, j) < 0) cycle loop20
-! EMIT-CONTAINS: hyp = 0.0
+! EMIT-CONTAINS: hyp_res = 0.0
 ! EMIT-LACKS: go to 50
 ! EMIT-CONTAINS: if (y == 0.0) then
 ! EMIT-CONTAINS: !     Dividing by zero.

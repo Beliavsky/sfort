@@ -50,6 +50,6 @@ C     (W, changed). One with an element left out (P) keeps its DATA.
 ! EMIT-CONTAINS: integer, parameter :: imach(4) = [2, 31, 7, -5]
 ! EMIT-CONTAINS: real, parameter :: t(2, 2) = reshape([1.0, 2.0, 3.0, 4.0], [2, 2])
 ! EMIT-CONTAINS: real, parameter :: c(3) = [0.5, 1.5, 2.5]
-! EMIT-CONTAINS: pure real function csum()
+! EMIT-CONTAINS: pure function csum() result(csum_res)
 ! EMIT-CONTAINS: real, save :: w(2) = [1.0, 2.0]
 ! EMIT-CONTAINS: data p(1), p(2) /1.0, 2.0/

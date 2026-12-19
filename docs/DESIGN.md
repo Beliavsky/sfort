@@ -1912,12 +1912,37 @@ unit from the source text as written, between the lines its node records
   number. Implicitly typed names are declared together, one declaration per
   type.
 - Tidying as written:
-  - `put` joins a declaration to the line before it (`joined`) when both
-    have the same indentation and text before ` :: ` (a type and
-    attributes, or an attribute statement, `is_decl_spec`), nothing else
-    was written between them (`md_line` is the end of `out`), the result
-    fits `JOIN_WIDTH`, and the statement has no comment on its line
-    (`no_join`, set by `emit_stmt` from `comment_on`).
+  - `put` joins a declaration to a line of the run of declarations just
+    written (`joined`, `run_lines`: nothing else written since, checked
+    against the end of `out`) with the same indentation and text before
+    ` :: ` (a type and attributes, or an attribute statement,
+    `is_decl_spec`): the latest such, where the result fits `JOIN_WIDTH`
+    and the declaration names nothing the lines after that one declare;
+    in a type's components (`run_ordered`) only the line just before. Not
+    a statement with a comment on its line (`no_join`, set by `emit_stmt`
+    from `comment_on`).
+  - `order_spec`, as execution starts, reorders the written specification
+    part of a procedure (from `spec_from`, after USE, IMPLICIT and the
+    comments describing it, which `emit_implicit` writes before the
+    implicitly typed names' declarations): the declarations of dummies
+    first, in argument order, each after the declarations of what it
+    names (visited depth first), then the rest as written; a declaration
+    of dummies and locals is split. Left as written if it has an IMPLICIT,
+    USE or directive, or if a name the moved declarations need is in
+    another statement (PARAMETER, COMMON, DATA, ...).
+  - `emit_procedure` gives a function without RESULT one (unless
+    `keep_results`, or the source has its name as a keyword argument,
+    `kwarg_named`), named by `fresh_name`; the type of its prefix becomes a
+    declaration `emit_implicit` puts first (`res_decl`), which `order_spec`
+    places after the dummies (`res_name`: a class of its own, never
+    joined), and once the body is written its name is renamed in the text
+    (`word_renamed`: not in comments, literals or components). Interface
+    bodies made from it know the name (`added_result`).
+  - `expr_text` writes a DOUBLE PRECISION literal with the kind `dp`
+    (`dp_literal`) and KIND(1d0) as `dp`, where the unit takes `dp` from
+    `sfort_kinds` (`sfort_dp`: not in its own definition), and a call of
+    an intrinsic by a specific name as its generic (`generic_call`), where
+    every argument has the type and kind the specific name takes.
   - `emit_body` leaves out a RETURN that is the last statement of a
     procedure and is not branched to.
   - `element_run` (from `emit_range` and `emit_body`) writes a run of at
@@ -1934,8 +1959,11 @@ unit from the source text as written, between the lines its node records
     the others of INTEGER and CHARACTER), De Morgan's laws over .AND. and
     .OR. of such (`demorgan`), and .EQV. as .NEQV.; `expr_text` flips
     .NOT. of a single relation anywhere.
-  - `comments_before` writes a comment line of only `!` as a blank line
+  - `comments_before` writes a comment line of only `!`, or with no
+    letter or digit unless `keep_rules` (`rule_comment`), as a blank line
     between two comment paragraphs, else not at all.
+  - A signed right operand is in parentheses after an arithmetic
+    operator, a*(-b), not after a relational or logical one, x < -1.0.
   - The module of procedures has the one IMPLICIT NONE (`pm_member`: its
     procedures write none; `add_interface` gives interface bodies their
     own).

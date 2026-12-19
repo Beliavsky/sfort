@@ -36,7 +36,7 @@ C
       IF (.NOT. (N .EQ. 1 .OR. N .EQ. 2)) PRINT *, 'N IS NOT 1 OR 2'
       RETURN
       END
-! EMIT-CONTAINS: if (x == 1.0d0) exit
+! EMIT-CONTAINS: if (x == 1.0_dp) exit
 ! EMIT-CONTAINS: if (n /= 1 .and. n /= 2) print *, 'N IS NOT 1 OR 2'
 ! EMIT-CONTAINS: public :: f, check
 ! EMIT-LACKS: return

@@ -10,14 +10,14 @@
 !> for later backends, to lowering passes), so that another backend can
 !> replace this one.
 module sf_emit_fortran
-    use sf_base, only: i8, int_str
+    use sf_base, only: i8, int_str, lower
     use sf_ast
     use sf_typing
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
     public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
-              default_private
+              default_private, keep_rules, keep_specific, keep_results
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -194,11 +194,18 @@ module sf_emit_fortran
     !> The procedure of the module of procedures being written, which has
     !> the module's IMPLICIT NONE rather than its own (0 for none).
     integer :: pm_member = 0
-    !> Joining declarations (put): the last line written, if a declaration
-    !> another may join ('' if not), and the indentation and text before
-    !> its " :: "; no_join while a statement with a trailing comment is
-    !> written.
-    character(:), allocatable :: md_line, md_key
+    !> Joining declarations (put): the run of declaration lines last written
+    !> (nothing else between or after them), each with its key (the
+    !> indentation and text before " :: ") and the names it declares
+    !> ('|a|b|'); run_ordered where the run is the components of a type,
+    !> whose order is kept; no_join while a statement with a trailing
+    !> comment is written.
+    type(str_t), allocatable :: run_lines(:), run_keys(:), run_names(:)
+    !> Where the declarations of the unit being written start in out (after
+    !> its USE and IMPLICIT statements and the comments describing it), for
+    !> order_spec.
+    integer :: spec_from = -1
+    logical :: run_ordered = .false.
     logical :: no_join = .false.
     !> The longest line declarations are joined into.
     integer, parameter :: JOIN_WIDTH = 100
@@ -210,6 +217,25 @@ module sf_emit_fortran
     !> other units need (put_access, with_access; `--no-private` turns it
     !> off).
     logical :: default_private = .true.
+    !> Whether comment lines with no letter or digit (!-------) are kept
+    !> (`--keep-rule-comments`); else they go as lines of only "!" do.
+    logical :: keep_rules = .false.
+    !> Whether specific names of intrinsics (FLOAT, DSQRT, AMAX1) are kept
+    !> (`--keep-specific-names`); else their generics are written.
+    logical :: keep_specific = .false.
+    !> Whether a function without RESULT is written as written
+    !> (`--keep-function-results`); else with RESULT(name_res), its type
+    !> declared after its dummies (emit_procedure).
+    logical :: keep_results = .false.
+    !> The function being written gets a RESULT: its name (which names the
+    !> result in its text until result_named renames it), and the
+    !> declaration its prefix's type becomes (emit_implicit puts it).
+    character(:), allocatable :: res_name, res_decl
+    !> The functions given a RESULT, and its name ('|node=name|'), for
+    !> their interface bodies.
+    character(:), allocatable :: res_map
+    !> The source in lower case, to find names no unit uses (fresh_name).
+    character(:), allocatable :: lower_src
     !> The modules the backend makes (of procedures, of COMMON, of
     !> interfaces), for with_access: name, and the procedures that are
     !> public whatever uses them ('|a|b|': all, in library mode or for
@@ -2860,7 +2886,7 @@ contains
         logical function is_mine(x)
             character(*), intent(in) :: x
             integer :: j
-            is_mine = x == nodes(u)%name
+            is_mine = x == nodes(u)%name .or. x == added_result(u)
             if (nodes(u)%b /= 0) is_mine = is_mine .or. x == nodes(nodes(u)%b)%name
             if (args > 0) then
                 do j = 1, nkids(args)
@@ -3144,38 +3170,634 @@ contains
     !> indented further. Only where a part has no such place (a long
     !> literal or name) is it split inside it, the next line starting with
     !> "&" so that the statement continues right after it.
-    !> Declaration s (indented by ind) joined to the line before, a
-    !> declaration of the same type and attributes, where that is the last
-    !> line written and the result is no longer than JOIN_WIDTH; s noted as
-    !> one others may join to (md_line) where it is a declaration.
+    !> Declaration s (indented by ind) joined to a line of the same type and
+    !> attributes in the run of declarations just written (run_lines), the
+    !> latest such, where the result is no longer than JOIN_WIDTH and s
+    !> refers to nothing declared after that line (a bound, a length, a
+    !> value); within a type's components, only to the line just before.
+    !> Else s starts a line others may join to, or ends the run if it is not
+    !> a declaration.
     logical function joined(ind, s) result(yes)
         character(*), intent(in) :: ind, s
-        character(:), allocatable :: key, line
-        integer :: p, n
+        character(:), allocatable :: key, tail, ents, later
+        integer :: p, m, i, j
         yes = .false.
-        if (.not. allocated(md_line)) md_line = ''
+        if (.not. allocated(run_lines)) call run_reset()
         p = index(s, ' :: ')
         if (p == 0 .or. no_join .or. .not. is_decl_spec(s(1:p - 1)) .or. index(s, '!') > 0 .or. &
             index(s, '&') > 0) then
-            md_line = ''
+            call run_reset()
+            ! (A type's components follow.)
+            run_ordered = type_head(s)
             return
         end if
         key = ind//s(1:p - 1)
-        line = ind//s
-        if (len(md_line) > 0 .and. key == md_key) then
-            n = len(md_line) + 1
-            if (len(out) >= n .and. len(md_line) + 2 + len(s) - p - 3 <= JOIN_WIDTH) then
-                if (out(len(out) - n + 1:) == md_line//achar(10)) then
-                    md_line = md_line//', '//s(p + 4:)
-                    out = out(1:len(out) - n)//md_line//achar(10)
-                    yes = .true.
+        ents = s(p + 4:)
+        ! (A function's result has a line of its own.)
+        if (allocated(res_name)) then
+            if (len(res_name) > 0) then
+                if (index('|'//decl_names(ents), '|'//res_name//'|') > 0) then
+                    call run_reset()
                     return
                 end if
             end if
         end if
-        md_line = line
-        md_key = key
+        ! (The run is still the end of out: nothing written since.)
+        m = size(run_lines)
+        tail = ''
+        do i = 1, m
+            tail = tail//run_lines(i)%s//achar(10)
+        end do
+        if (m > 0) then
+            if (len(out) < len(tail)) then
+                call run_reset()
+            else if (out(len(out) - len(tail) + 1:) /= tail .or. run_keys(1)%s(1:len(ind)) /= ind .or. &
+                     verify(run_keys(1)%s(len(ind) + 1:len(ind) + 1), ' ') == 0) then
+                call run_reset()
+            end if
+            m = size(run_lines)
+        end if
+        do i = m, 1, -1
+            if (run_ordered .and. i < m) exit
+            if (run_keys(i)%s /= key) cycle
+            if (len(run_lines(i)%s) + 2 + len(ents) > JOIN_WIDTH) exit
+            later = '|'
+            do j = i + 1, m
+                later = later//run_names(j)%s(2:)
+            end do
+            if (names_any(ents, later)) exit
+            out = out(1:len(out) - len(tail))
+            run_lines(i)%s = run_lines(i)%s//', '//ents
+            run_names(i)%s = run_names(i)%s//decl_names(ents)
+            do j = 1, m
+                out = out//run_lines(j)%s//achar(10)
+            end do
+            yes = .true.
+            return
+        end do
+        run_lines = [run_lines, str_t(ind//s)]
+        run_keys = [run_keys, str_t(key)]
+        run_names = [run_names, str_t('|'//decl_names(ents))]
     end function joined
+
+    !> Whether the kind of DOUBLE PRECISION is written as the dp of
+    !> sfort_kinds in the unit being written, not a constant of its own
+    !> (whose definition, kind(1d0), must stay as it is).
+    logical function sfort_dp()
+        character(:), allocatable :: t, iso
+        t = kind_text(TT_REAL, 8, cur_u, iso)
+        sfort_dp = len(iso) > 0
+    end function sfort_dp
+
+    !> DOUBLE PRECISION literal t (1.5d-3) written with the kind dp:
+    !> 1.5e-3_dp, 2d0 as 2.0_dp; the same value, and it follows dp.
+    function dp_literal(t) result(s)
+        character(*), intent(in) :: t
+        character(:), allocatable :: s, m, ex
+        integer :: c, i
+        c = scan(t, 'dD')
+        m = t(1:c - 1)
+        ex = t(c + 1:)
+        if (index(m, '.') == 0) m = m//'.0'
+        if (m(len(m):len(m)) == '.') m = m//'0'
+        s = m
+        ! (The exponent, without + and leading zeros; none if 0.)
+        i = 1
+        if (len(ex) > 0) then
+            if (ex(1:1) == '+' .or. ex(1:1) == '-') i = 2
+        end if
+        if (verify(ex(i:), '0') /= 0) then
+            if (i == 2 .and. ex(1:1) == '-') then
+                s = s//'e-'
+            else
+                s = s//'e'
+            end if
+            s = s//ex(i - 1 + verify(ex(i:), '0'):)
+        end if
+        s = s//'_'//kind_used(TT_REAL, 8)
+    end function dp_literal
+
+    !> Call e of intrinsic nm (arguments args, written s) by a specific
+    !> name, as its generic: FLOAT(i) as REAL(i), DSQRT(x) as SQRT(x),
+    !> AMAX0(i, j) as REAL(MAX(i, j)). The same where every argument has the
+    !> type and kind the specific name takes (else s).
+    function generic_call(e, nm, args, s) result(r)
+        integer, value :: e
+        character(*), intent(in) :: nm, args, s
+        character(:), allocatable :: r, g, wrap
+        integer :: ty, k, j, x
+        type(tinfo_t) :: ti
+        r = s
+        wrap = ''
+        select case (nm)
+        case ('float'); g = 'real'; ty = TT_INT; k = 4
+        case ('sngl'); g = 'real'; ty = TT_REAL; k = 8
+        case ('ifix'); g = 'int'; ty = TT_REAL; k = 4
+        case ('idint'); g = 'int'; ty = TT_REAL; k = 8
+        case ('iabs', 'isign', 'idim', 'max0', 'min0'); ty = TT_INT; k = 4
+        case ('amax0', 'amin0'); ty = TT_INT; k = 4; wrap = 'real'
+        case ('max1', 'min1'); ty = TT_REAL; k = 4; wrap = 'int'
+        case ('alog', 'alog10', 'amod', 'amax1', 'amin1'); ty = TT_REAL; k = 4
+        case ('dabs', 'dsqrt', 'dexp', 'dlog', 'dlog10', 'dsin', 'dcos', 'dtan', 'dasin', 'dacos', 'datan', &
+              'datan2', 'dsinh', 'dcosh', 'dtanh', 'dmod', 'dsign', 'ddim', 'dmax1', 'dmin1', 'idnint', 'dnint', 'dint')
+            ty = TT_REAL; k = 8
+        case ('cabs', 'csqrt', 'cexp', 'clog', 'csin', 'ccos'); ty = TT_COMPLEX; k = 4
+        case default
+            return
+        end select
+        if (.not. allocated(g)) then
+            select case (nm)
+            case ('iabs', 'dabs', 'cabs'); g = 'abs'
+            case ('dsqrt', 'csqrt'); g = 'sqrt'
+            case ('dexp', 'cexp'); g = 'exp'
+            case ('alog', 'dlog', 'clog'); g = 'log'
+            case ('alog10', 'dlog10'); g = 'log10'
+            case ('dsin', 'csin'); g = 'sin'
+            case ('dcos', 'ccos'); g = 'cos'
+            case ('amod', 'dmod'); g = 'mod'
+            case ('isign', 'dsign'); g = 'sign'
+            case ('idim', 'ddim'); g = 'dim'
+            case ('max0', 'amax0', 'max1', 'amax1', 'dmax1'); g = 'max'
+            case ('min0', 'amin0', 'min1', 'amin1', 'dmin1'); g = 'min'
+            case ('idnint'); g = 'nint'
+            case ('dnint'); g = 'anint'
+            case ('dint'); g = 'aint'
+            case default; g = nm(2:)
+            end select
+        end if
+        do j = 1, nkids(e)
+            x = kid(e, j)
+            if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+            if (x > size(ann)) return
+            if (ann(x)%ty /= ty .or. ann(x)%kind /= k) return
+        end do
+        ! (Not where the unit has an entity of the generic's name: MAX0 in
+        ! a unit with a variable MAX.)
+        ti = name_tinfo(cur_u, g)
+        if (ti%ty /= TT_NONE) return
+        if (len(wrap) > 0) then
+            ti = name_tinfo(cur_u, wrap)
+            if (ti%ty /= TT_NONE) return
+        end if
+        r = g//'('//args//')'
+        if (len(wrap) > 0) r = wrap//'('//r//')'
+    end function generic_call
+
+    !> Whether c starts a name.
+    logical function name_start(c)
+        character, intent(in) :: c
+        name_start = (c >= 'a' .and. c <= 'z') .or. (c >= 'A' .and. c <= 'Z')
+    end function name_start
+
+    !> Whether c may be in a name.
+    logical function name_char(c)
+        character, intent(in) :: c
+        name_char = name_start(c) .or. (c >= '0' .and. c <= '9') .or. c == '_'
+    end function name_char
+
+    !> Whether text t names a word of list '|a|b|'.
+    logical function names_any(t, list)
+        character(*), intent(in) :: t, list
+        integer :: a, b
+        names_any = .false.
+        if (len(list) < 2) return
+        a = 1
+        do while (a <= len(t))
+            if (name_start(t(a:a))) then
+                b = a
+                do while (b < len(t))
+                    if (.not. name_char(t(b + 1:b + 1))) exit
+                    b = b + 1
+                end do
+                if (a == 1) then
+                    if (index(list, '|'//lower(t(a:b))//'|') > 0) names_any = .true.
+                else if (t(a - 1:a - 1) /= '%' .and. t(a - 1:a - 1) /= '_') then
+                    if (index(list, '|'//lower(t(a:b))//'|') > 0) names_any = .true.
+                end if
+                if (names_any) return
+                a = b + 1
+            else if (t(a:a) == '''' .or. t(a:a) == '"') then
+                b = index(t(a + 1:), t(a:a))
+                if (b == 0) return
+                a = a + b + 1
+            else
+                a = a + 1
+            end if
+        end do
+    end function names_any
+
+    !> The names entity list t declares, 'a|b|'.
+    function decl_names(t) result(r)
+        character(*), intent(in) :: t
+        character(:), allocatable :: r
+        integer :: a, b, lvl
+        r = ''
+        a = 1
+        lvl = 0
+        do while (a <= len(t))
+            if (lvl == 0 .and. name_start(t(a:a))) then
+                b = a
+                do while (b < len(t))
+                    if (.not. name_char(t(b + 1:b + 1))) exit
+                    b = b + 1
+                end do
+                r = r//lower(t(a:b))//'|'
+                ! (To the next comma at depth 0.)
+                a = b + 1
+                do while (a <= len(t))
+                    select case (t(a:a))
+                    case ('(', '[')
+                        lvl = lvl + 1
+                    case (')', ']')
+                        lvl = lvl - 1
+                    case ('''', '"')
+                        b = index(t(a + 1:), t(a:a))
+                        if (b == 0) return
+                        a = a + b
+                    case (',')
+                        if (lvl == 0) exit
+                    end select
+                    a = a + 1
+                end do
+            end if
+            a = a + 1
+        end do
+    end function decl_names
+
+    !> Statement t without a comment at its end.
+    function no_comment(t) result(r)
+        character(*), intent(in) :: t
+        character(:), allocatable :: r
+        integer :: a
+        character :: q
+        q = ' '
+        do a = 1, len(t)
+            if (q /= ' ') then
+                if (t(a:a) == q) q = ' '
+            else if (t(a:a) == '''' .or. t(a:a) == '"') then
+                q = t(a:a)
+            else if (t(a:a) == '!') then
+                r = trim(t(1:a - 1))
+                return
+            end if
+        end do
+        r = t
+    end function no_comment
+
+    !> The specification part of procedure u, as written in out from
+    !> spec_from, in the order a reader looks for: the declarations of its
+    !> dummy arguments first, in the order of the argument list, then the
+    !> rest as written. What a dummy's declaration refers to (a named
+    !> constant, a type, an interface) goes before it, and a declaration of
+    !> dummies and other entities is split. Left as written where that
+    !> could change its meaning: an IMPLICIT, USE or directive among them,
+    !> or a dummy's declaration referring to an entity of another
+    !> statement (PARAMETER, COMMON, ...).
+    subroutine order_spec(u)
+        integer, value :: u
+        type(str_t), allocatable :: lines(:), txt(:), stm(:), nms(:)
+        integer, allocatable :: cls(:), order(:)
+        logical, allocatable :: done(:)
+        character(:), allocatable :: seg, dums, pre, ind, st, ents, spec, dpart, lpart, rpart, nm, moved, kw, tail, rn
+        integer :: i, j, k, p, n, ni, a, lvl, q, nd
+        logical :: blk
+        integer, parameter :: C_LOCAL = 0, C_DUMMY = 1, C_PINNED = 2, C_RESULT = 3
+        if (spec_from < 0 .or. spec_from > len(out)) return
+        if (nodes(u)%kind /= N_FUNCTION) return
+        ! (rn: the result, given a RESULT, whose declaration comes next.)
+        rn = ''
+        if (allocated(res_name)) rn = res_name
+        if (len(rn) > 0) then
+            if (rn /= nodes(u)%name) rn = ''
+        end if
+        nd = 0
+        if (nodes(u)%a /= 0) nd = nkids(nodes(u)%a)
+        if (nd == 0 .and. len(rn) == 0) return
+        dums = '|'
+        do i = 1, nd
+            dums = dums//lower(nodes(kid(nodes(u)%a, i))%name)//'|'
+        end do
+        seg = out(spec_from + 1:)
+        if (len(seg) == 0) return
+        ind = repeat(' ', 4*min(depth, 10))
+        ! Its lines.
+        allocate (lines(0))
+        p = 1
+        do while (p <= len(seg))
+            q = index(seg(p:), achar(10))
+            if (q == 0) return
+            lines = [lines, str_t(seg(p:p + q - 2))]
+            p = p + q
+        end do
+        ! Its statements, each with the comments before it.
+        allocate (txt(0), stm(0), cls(0), nms(0))
+        pre = ''
+        i = 0
+        n = size(lines)
+        do while (i < n)
+            i = i + 1
+            st = lines(i)%s
+            if (len_trim(st) == 0 .or. index(adjustl(st), '!') == 1) then
+                if (index(adjustl(st), '!$') == 1 .or. index(adjustl(st), '!dir$') == 1 .or. &
+                    index(adjustl(st), '!DIR$') == 1 .or. index(adjustl(st), '!gcc$') == 1) return
+                pre = pre//st//achar(10)
+                cycle
+            end if
+            if (len(st) <= len(ind)) return
+            if (st(1:len(ind)) /= ind .or. st(len(ind) + 1:len(ind) + 1) == ' ') return
+            moved = st//achar(10)
+            st = no_comment(st(len(ind) + 1:))
+            ! (Continuation lines.)
+            do while (len(st) > 0)
+                if (st(len(st):len(st)) /= '&') exit
+                if (i >= n) return
+                i = i + 1
+                moved = moved//lines(i)%s//achar(10)
+                st = st(1:len(st) - 1)//no_comment(adjustl(lines(i)%s))
+                if (len(st) > 0) then
+                    if (st(len(st):len(st)) == '&') cycle
+                end if
+                exit
+            end do
+            ! (A type or interface: to its END.)
+            blk = type_head(st) .or. index(st, 'interface') == 1 .or. index(st, 'abstract interface') == 1 .or. &
+                  index(st, 'enum,') == 1
+            if (blk) then
+                nm = ''
+                if (type_head(st)) then
+                    p = index(st, '::', back=.true.)
+                    if (p > 0) then
+                        nm = '|'//lower(trim(adjustl(st(p + 2:))))//'|'
+                    else
+                        nm = '|'//lower(trim(adjustl(st(5:))))//'|'
+                    end if
+                else if (index(st, 'interface ') == 1) then
+                    nm = '|'//lower(trim(adjustl(st(10:))))//'|'
+                else
+                    nm = '|'
+                end if
+                do
+                    if (i >= n) return
+                    i = i + 1
+                    moved = moved//lines(i)%s//achar(10)
+                    if (len(lines(i)%s) > len(ind)) then
+                        if (lines(i)%s(1:len(ind)) == ind .and. lines(i)%s(len(ind) + 1:len(ind) + 1) /= ' ') then
+                            if (index(lines(i)%s(len(ind) + 1:), 'end') == 1) exit
+                        end if
+                    end if
+                    ! (The names of the procedures of an interface.)
+                    a = index(lines(i)%s, 'function ')
+                    if (a == 0) a = index(lines(i)%s, 'subroutine ')
+                    if (a > 0 .and. index(lines(i)%s, 'end ') == 0) then
+                        a = a + index(lines(i)%s(a:), ' ')
+                        q = scan(lines(i)%s(a:), '( ')
+                        if (q > 0) nm = nm//lower(lines(i)%s(a:a + q - 2))//'|'
+                    end if
+                end do
+                call add_item(pre//moved, st, C_LOCAL, nm)
+                pre = ''
+                cycle
+            end if
+            p = index(st, ' :: ')
+            if (index(st, 'implicit') == 1 .or. index(st, 'use ') == 1 .or. index(st, 'use,') == 1) return
+            if (p == 0) then
+                call add_item(pre//moved, st, C_PINNED, '|')
+            else if (.not. is_decl_spec(st(1:p - 1))) then
+                call add_item(pre//moved, st, C_PINNED, '|')
+            else
+                spec = st(1:p - 1)
+                ents = st(p + 4:)
+                nm = '|'//decl_names(ents)
+                ! (Of dummies, the result, others, or several: split.)
+                dpart = ''
+                lpart = ''
+                rpart = ''
+                a = 1
+                lvl = 0
+                do j = 1, len(ents) + 1
+                    if (j <= len(ents)) then
+                        select case (ents(j:j))
+                        case ('(', '[')
+                            lvl = lvl + 1
+                            cycle
+                        case (')', ']')
+                            lvl = lvl - 1
+                            cycle
+                        case (',')
+                            if (lvl /= 0) cycle
+                        case default
+                            cycle
+                        end select
+                    end if
+                    tail = trim(adjustl(ents(a:j - 1)))
+                    a = j + 1
+                    if (index(dums, '|'//decl_names(tail)) > 0) then
+                        if (len(dpart) > 0) dpart = dpart//', '
+                        dpart = dpart//tail
+                    else if (len(rn) > 0 .and. decl_names(tail) == rn//'|') then
+                        rpart = tail
+                    else
+                        if (len(lpart) > 0) lpart = lpart//', '
+                        lpart = lpart//tail
+                    end if
+                end do
+                if (len(lpart) == 0 .and. len(rpart) == 0) then
+                    call add_item(pre//moved, st, C_DUMMY, nm)
+                else if (len(lpart) == 0 .and. len(dpart) == 0) then
+                    call add_item(pre//moved, st, C_RESULT, nm)
+                else if ((len(dpart) == 0 .and. len(rpart) == 0) .or. count_lines(moved) > 1 .or. &
+                         index(moved, '!') > 0) then
+                    call add_item(pre//moved, st, C_LOCAL, nm)
+                else
+                    if (len(lpart) > 0) &
+                        call add_item(pre//ind//spec//' :: '//lpart//achar(10), spec//' :: '//lpart, C_LOCAL, &
+                                      '|'//decl_names(lpart))
+                    if (len(dpart) > 0) &
+                        call add_item(ind//spec//' :: '//dpart//achar(10), spec//' :: '//dpart, C_DUMMY, &
+                                      '|'//decl_names(dpart))
+                    if (len(rpart) > 0) &
+                        call add_item(ind//spec//' :: '//rpart//achar(10), spec//' :: '//rpart, C_RESULT, &
+                                      '|'//decl_names(rpart))
+                end if
+            end if
+            pre = ''
+        end do
+        ni = size(txt)
+        if (count(cls == C_DUMMY) + count(cls == C_RESULT) == 0) return
+        ! The order: each dummy's declaration (by its place in the argument
+        ! list), after what it refers to; then the rest.
+        allocate (done(ni), order(0))
+        done = .false.
+        moved = '|'
+        do a = 1, nd
+            nm = lower(nodes(kid(nodes(u)%a, a))%name)
+            do k = 1, ni
+                if (cls(k) == C_DUMMY .and. .not. done(k) .and. index(nms(k)%s, '|'//nm//'|') > 0) &
+                    call visit(k)
+            end do
+        end do
+        do k = 1, ni
+            if (cls(k) == C_DUMMY .and. .not. done(k)) call visit(k)
+        end do
+        do k = 1, ni
+            if (cls(k) == C_RESULT .and. .not. done(k)) call visit(k)
+        end do
+        ! (Unless what they refer to, declared here, is in another statement
+        ! too: PARAMETER, COMMON, ...)
+        kw = '|'
+        do k = 1, ni
+            if (cls(k) /= C_PINNED) kw = kw//nms(k)%s(2:)
+        end do
+        do k = 1, ni
+            if (cls(k) /= C_PINNED) cycle
+            if (names_any(stm(k)%s, both(moved, kw))) return
+        end do
+        do k = 1, ni
+            if (.not. done(k)) order = [order, k]
+        end do
+        tail = ''
+        do k = 1, size(order)
+            tail = tail//txt(order(k))%s
+        end do
+        out = out(1:spec_from)//joined_lines(tail)//pre
+        call run_reset()
+    contains
+        subroutine add_item(t, s, c, names)
+            character(*), intent(in) :: t, s, names
+            integer, intent(in) :: c
+            txt = [txt, str_t(t)]
+            stm = [stm, str_t(s)]
+            cls = [cls, c]
+            nms = [nms, str_t(names)]
+        end subroutine add_item
+        recursive subroutine visit(k)
+            integer, intent(in) :: k
+            integer :: m
+            character(:), allocatable :: w
+            done(k) = .true.
+            ! (The words it refers to, but for its own names.)
+            do m = 1, ni
+                if (done(m) .or. cls(m) == C_PINNED) cycle
+                if (names_any(stm(k)%s, nms(m)%s)) call visit(m)
+            end do
+            order = [order, k]
+            w = refs_words(stm(k)%s)
+            moved = moved//w
+        end subroutine visit
+        !> The names statement s refers to that may be an entity of another
+        !> statement: not a dummy, nor a keyword.
+        function refs_words(s0) result(r)
+            character(*), intent(in) :: s0
+            character(:), allocatable :: r, w
+            integer :: x, y
+            r = ''
+            x = 1
+            do while (x <= len(s0))
+                if (name_start(s0(x:x))) then
+                    y = x
+                    do while (y < len(s0))
+                        if (.not. name_char(s0(y + 1:y + 1))) exit
+                        y = y + 1
+                    end do
+                    w = lower(s0(x:y))
+                    if (x > 1) then
+                        if (s0(x - 1:x - 1) == '%' .or. s0(x - 1:x - 1) == '_') w = ''
+                    end if
+                    if (len(w) > 0) then
+                        if (index(dums, '|'//w//'|') == 0) r = r//w//'|'
+                    end if
+                    x = y + 1
+                else if (s0(x:x) == '''' .or. s0(x:x) == '"') then
+                    y = index(s0(x + 1:), s0(x:x))
+                    if (y == 0) return
+                    x = x + y + 1
+                else
+                    x = x + 1
+                end if
+            end do
+        end function refs_words
+        integer function count_lines(t)
+            character(*), intent(in) :: t
+            integer :: m
+            count_lines = count([(t(m:m) == achar(10), m=1, len(t))])
+        end function count_lines
+        !> The names of list x ('|a|b|') that list y has too.
+        function both(x, y) result(r)
+            character(*), intent(in) :: x, y
+            character(:), allocatable :: r, rest
+            integer :: c
+            r = '|'
+            rest = x(2:)
+            do while (len(rest) > 0)
+                c = index(rest, '|')
+                if (c == 0) exit
+                if (c > 1) then
+                    if (index(y, '|'//rest(1:c - 1)//'|') > 0) r = r//rest(1:c)
+                end if
+                rest = rest(c + 1:)
+            end do
+        end function both
+        !> Text t with each declaration joined to the one before it where
+        !> both have the same type and attributes and fit JOIN_WIDTH.
+        function joined_lines(t) result(r)
+            character(*), intent(in) :: t
+            character(:), allocatable :: r, prev, ln, pk, lk
+            integer :: x, y, z
+            r = ''
+            prev = ''
+            pk = ''
+            x = 1
+            do while (x <= len(t))
+                y = index(t(x:), achar(10))
+                ln = t(x:x + y - 2)
+                x = x + y
+                lk = ''
+                z = index(ln, ' :: ')
+                if (z > 0 .and. index(ln, '!') == 0 .and. index(ln, '&') == 0) then
+                    if (ln(1:len(ind)) == ind .and. ln(len(ind) + 1:len(ind) + 1) /= ' ') then
+                        if (is_decl_spec(ln(len(ind) + 1:z - 1))) lk = ln(1:z - 1)
+                    end if
+                    ! (The result on a line of its own.)
+                    if (len(rn) > 0) then
+                        if (index('|'//decl_names(ln(z + 4:)), '|'//rn//'|') > 0) lk = '|result'
+                    end if
+                end if
+                if (lk == '|result') then
+                    if (len(prev) > 0 .or. len(pk) > 0) r = r//prev//achar(10)
+                    r = r//ln//achar(10)
+                    prev = ''
+                    pk = ''
+                    cycle
+                end if
+                if (len(lk) > 0 .and. lk == pk .and. len(prev) + 2 + len(ln) - z - 3 <= JOIN_WIDTH) then
+                    prev = prev//', '//ln(z + 4:)
+                    cycle
+                end if
+                if (len(prev) > 0 .or. len(pk) > 0) r = r//prev//achar(10)
+                prev = ln
+                pk = lk
+            end do
+            if (len(prev) > 0 .or. len(pk) > 0) r = r//prev//achar(10)
+        end function joined_lines
+    end subroutine order_spec
+
+    !> No run of declarations to join to (joined).
+    subroutine run_reset()
+        run_lines = [str_t ::]
+        run_keys = [str_t ::]
+        run_names = [str_t ::]
+        run_ordered = .false.
+    end subroutine run_reset
+
+    !> Whether line s starts a derived-type definition (TYPE :: t, TYPE, ...
+    !> :: t, TYPE t), whose components keep their order.
+    logical function type_head(s)
+        character(*), intent(in) :: s
+        type_head = .false.
+        if (len(s) < 5) return
+        if (s(1:4) /= 'type') return
+        type_head = scan(s(5:5), ' ,:') > 0 .and. index(s, 'is (') == 0
+    end function type_head
 
     !> Whether t (what comes before " :: ") is a type and attributes, or an
     !> attribute statement, whose entities may be listed together.
@@ -3213,7 +3835,7 @@ contains
             out = out//ind//s//achar(10)
             return
         end if
-        md_line = ''
+        call run_reset()
         i = 1
         q = ' '
         inside = .false.
@@ -3623,8 +4245,9 @@ contains
     !> signature, specification part, statements and internal procedures.
     recursive subroutine emit_procedure(f)
         integer, value :: f
-        character(:), allocatable :: h, what, saved_need
-        integer :: j, d, mark, at, saved_u
+        character(:), allocatable :: h, what, saved_need, tp, rname, host_res, host_decl
+        integer :: j, d, mark, at, saved_u, body_at
+        logical :: give
         ! (Its prefix's kinds as in f, the USEs they need f's: head_need.)
         saved_u = cur_u
         if (.not. allocated(use_need)) use_need = '|'
@@ -3632,6 +4255,18 @@ contains
         use_need = '|'
         cur_u = f
         h = ''
+        tp = ''
+        ! (A function without RESULT: one, name_res, unless a keyword
+        ! argument has its name.)
+        give = nodes(f)%op /= 1 .and. nodes(f)%b == 0 .and. .not. keep_results
+        if (give) give = .not. kwarg_named(f, nodes(f)%name)
+        if (.not. allocated(res_name)) res_name = ''
+        if (.not. allocated(res_decl)) res_decl = ''
+        if (.not. allocated(res_map)) res_map = '|'
+        host_res = res_name
+        host_decl = res_decl
+        res_name = ''
+        res_decl = ''
         if (iand(nodes(f)%ival, int(FN_IMPURE, i8)) /= 0) h = h//'impure '
         if (iand(nodes(f)%ival, int(FN_PURE, i8)) /= 0) h = h//'pure '
         if (iand(nodes(f)%ival, int(FN_ELEMENTAL, i8)) /= 0) h = h//'elemental '
@@ -3640,12 +4275,13 @@ contains
             d = nodes(f)%d
             select case (nodes(f)%c)
             case (BASE_CHARACTER)
-                h = h//type_spec(BASE_CHARACTER, nodes(d)%a, nodes(d)%b, int(nodes(d)%ival), '')//' '
+                tp = type_spec(BASE_CHARACTER, nodes(d)%a, nodes(d)%b, int(nodes(d)%ival), '')
             case (BASE_DERIVED)
-                h = h//'type('//nodes(d)%name//') '
+                tp = 'type('//nodes(d)%name//')'
             case default
-                h = h//type_spec(nodes(f)%c, d, 0, 0, '')//' '
+                tp = type_spec(nodes(f)%c, d, 0, 0, '')
             end select
+            if (.not. give) h = h//tp//' '
         end if
         if (allocated(make_pure)) then
             if (f <= size(make_pure)) then
@@ -3672,6 +4308,13 @@ contains
         end do
         h = h//')'
         if (nodes(f)%b /= 0) h = h//' result('//nodes(nodes(f)%b)%name//')'
+        if (give) then
+            rname = fresh_name(nodes(f)%name//'_res')
+            h = h//' result('//rname//')'
+            res_name = nodes(f)%name
+            if (len(tp) > 0) res_decl = tp//' :: '//nodes(f)%name
+            res_map = res_map//int_str(int(f, i8))//'='//rname//'|'
+        end if
         head_need = use_need
         use_need = saved_need
         cur_u = saved_u
@@ -3679,15 +4322,178 @@ contains
         at = len(out)
         call put(h)
         call trailing_comment(nodes(f)%line, at)
+        body_at = len(out)
         depth = depth + 1
         mark = nval
         call find_value_arrays(f)
         call emit_body(f)
         nval = mark
         call comments_before(nodes(f)%end_line)
+        ! (Its name, as the result, now the RESULT's.)
+        if (give) out = out(1:body_at)//word_renamed(out(body_at + 1:), nodes(f)%name, rname)
+        res_name = host_res
+        res_decl = host_decl
         depth = depth - 1
         call put('end '//what//' '//nodes(f)%name)
     end subroutine emit_procedure
+
+    !> Whether the source of procedure f has nm as a keyword argument, as
+    !> "(nm =" or ", nm =" (then a RESULT is not given: the renaming of its
+    !> name in the text would take it for the result).
+    logical function kwarg_named(f, nm) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: nm
+        integer :: p, q, e, b
+        yes = .false.
+        if (.not. allocated(lower_src)) lower_src = lower(src_text)
+        if (nodes(f)%line < 1 .or. nodes(f)%end_line > nlines) return
+        b = line_start(nodes(f)%line)
+        e = line_start(nodes(f)%end_line + 1) - 1
+        p = b
+        do
+            q = index(lower_src(p:e), nm)
+            if (q == 0) return
+            q = p + q - 1
+            p = q + 1
+            if (q > 1) then
+                if (name_char(lower_src(q - 1:q - 1))) cycle
+            end if
+            ! (After it, "=" but not "==".)
+            b = q + len(nm)
+            do while (b <= e)
+                if (lower_src(b:b) /= ' ') exit
+                b = b + 1
+            end do
+            if (b >= e) cycle
+            if (lower_src(b:b) /= '=' .or. lower_src(b + 1:b + 1) == '=') cycle
+            ! (Before it, "(" or ",".)
+            b = q - 1
+            do while (b >= 1)
+                if (lower_src(b:b) /= ' ') exit
+                b = b - 1
+            end do
+            if (b < 1) cycle
+            if (lower_src(b:b) == '(' .or. lower_src(b:b) == ',') then
+                if (.not. in_comment(q)) then
+                    yes = .true.
+                    return
+                end if
+            end if
+        end do
+    end function kwarg_named
+
+    !> Whether position x of the source is in a comment: after a "!" on
+    !> its line, or on a fixed-form comment line ("C" or "*" in column
+    !> 1, not followed by a letter).
+    logical function in_comment(x)
+        integer, intent(in) :: x
+        integer :: l0
+        l0 = index(lower_src(1:x), achar(10), back=.true.) + 1
+        in_comment = index(lower_src(l0:x), '!') > 0
+        if (in_comment .or. l0 >= x) return
+        if (lower_src(l0:l0) == '*') in_comment = .true.
+        if (lower_src(l0:l0) == 'c') in_comment = .not. name_start(lower_src(l0 + 1:l0 + 1))
+    end function in_comment
+
+    !> Name nm, or nm2, nm3, ... if the source has nm as a word (but in a
+    !> comment).
+    function fresh_name(nm) result(r)
+        character(*), intent(in) :: nm
+        character(:), allocatable :: r
+        integer :: k
+        if (.not. allocated(lower_src)) lower_src = lower(src_text)
+        r = nm
+        k = 1
+        do while (has_word(lower_src, r))
+            k = k + 1
+            r = nm//int_str(int(k, i8))
+        end do
+    contains
+        logical function has_word(t, w)
+            character(*), intent(in) :: t, w
+            integer :: p, q
+            has_word = .false.
+            p = 1
+            do
+                q = index(t(p:), w)
+                if (q == 0) return
+                q = p + q - 1
+                has_word = .true.
+                if (q > 1) then
+                    if (name_char(t(q - 1:q - 1))) has_word = .false.
+                end if
+                if (q + len(w) <= len(t)) then
+                    if (name_char(t(q + len(w):q + len(w)))) has_word = .false.
+                end if
+                if (has_word) has_word = .not. in_comment(q)
+                if (has_word) return
+                p = q + 1
+            end do
+        end function has_word
+    end function fresh_name
+
+    !> Text t with name a, as a word of the code (not of a comment or a
+    !> character literal, nor a component, x%a), written b.
+    function word_renamed(t, a, b) result(r)
+        character(*), intent(in) :: t, a, b
+        character(:), allocatable :: r
+        integer :: p, q
+        character :: c
+        r = ''
+        p = 1
+        do while (p <= len(t))
+            c = t(p:p)
+            if (c == '!') then
+                q = index(t(p:), achar(10))
+                if (q == 0) q = len(t) - p + 1
+                r = r//t(p:p + q - 1)
+                p = p + q
+            else if (c == '''' .or. c == '"') then
+                q = index(t(p + 1:), c)
+                if (q == 0) q = len(t) - p
+                r = r//t(p:p + q)
+                p = p + q + 1
+            else if (name_start(c)) then
+                q = p
+                do while (q < len(t))
+                    if (.not. name_char(t(q + 1:q + 1))) exit
+                    q = q + 1
+                end do
+                if (t(p:q) == a .and. .not. (p > 1 .and. t(max(p - 1, 1):max(p - 1, 1)) == '%')) then
+                    r = r//b
+                else
+                    r = r//t(p:q)
+                end if
+                p = q + 1
+            else if (c >= '0' .and. c <= '9') then
+                ! (A number, with its exponent or kind: 1.5e3_dp.)
+                q = p
+                do while (q < len(t))
+                    if (.not. name_char(t(q + 1:q + 1)) .and. t(q + 1:q + 1) /= '.') exit
+                    q = q + 1
+                end do
+                r = r//t(p:q)
+                p = q + 1
+            else
+                r = r//c
+                p = p + 1
+            end if
+        end do
+    end function word_renamed
+
+    !> The name of the RESULT the backend gave function u ('' if none).
+    function added_result(u) result(r)
+        integer, value :: u
+        character(:), allocatable :: r
+        integer :: p, q
+        r = ''
+        if (.not. allocated(res_map)) return
+        p = index(res_map, '|'//int_str(int(u, i8))//'=')
+        if (p == 0) return
+        p = p + len(int_str(int(u, i8))) + 2
+        q = index(res_map(p:), '|')
+        r = res_map(p:p + q - 2)
+    end function added_result
 
     !> The statements of a unit, then its internal procedures. USE statements
     !> come first (with those of the unit's enumeration types); the copies of
@@ -3696,7 +4502,7 @@ contains
         integer, value :: u
         integer :: j, c, k, use_at, host_u, last, e
         character(:), allocatable :: host_need, host_seen
-        logical :: started
+        logical :: started, res_put, implicit_put
         type(dinit_t), allocatable :: host_dinits(:)
         integer, allocatable :: host_dsets(:)
         ! (An internal procedure's are its own; its host's USE serves it.)
@@ -3723,15 +4529,26 @@ contains
             if (nodes(kid(u, last))%kind == N_CONTAINS) last = last - 1
         end if
         j = 0
+        res_put = .false.
+        implicit_put = .false.
         do while (j < nkids(u))
             j = j + 1
             c = kid(u, j)
             if (nodes(c)%kind == N_USE) cycle
+            ! (After its IMPLICIT statements: where its declarations start,
+            ! and the declaration of a function's result its prefix typed.)
+            if (nodes(c)%kind == N_IMPLICIT_NONE) then
+                implicit_put = .true.
+            else if (.not. res_put) then
+                res_put = .true.
+                call put_result_decl()
+            end if
             if (.not. started .and. .not. is_spec(c)) then
                 call pm_uses(u, .true.)
                 call put_proc_dummies(u)
                 call put_externals(u)
                 call declare_hoists(u)
+                call order_spec(u)
                 call start_execution()
                 started = .true.
             end if
@@ -3776,11 +4593,13 @@ contains
                 call emit_stmt(c)
             end if
         end do
+        if (.not. res_put) call put_result_decl()
         if (.not. started) then
             call pm_uses(u, .true.)
             call put_proc_dummies(u)
             call put_externals(u)
             call declare_hoists(u)
+            call order_spec(u)
             call start_execution()
         end if
         call close_aliases()
@@ -3791,6 +4610,13 @@ contains
         deallocate (dinits, dsets)
         if (allocated(host_dinits)) call move_alloc(host_dinits, dinits)
         if (allocated(host_dsets)) call move_alloc(host_dsets, dsets)
+    contains
+        subroutine put_result_decl()
+            if (implicit_put) spec_from = len(out)
+            if (.not. allocated(res_decl)) return
+            if (len(res_decl) > 0) call put(res_decl)
+            res_decl = ''
+        end subroutine put_result_decl
     end subroutine emit_body
 
     !> The USEs of the module entities what the unit's statements need
@@ -3895,6 +4721,16 @@ contains
         ! (Also where sfort had IMPLICIT NONE without the statement: in
         ! free form, unless --implicit-typing.)
         if ((implicit_none_for(u) .or. implicit_none_unstated(u)) .and. u /= pm_member) call put(inone(u))
+        ! (The comments before its first declaration, which describe the
+        ! unit, before the declarations of what was typed implicitly;
+        ! spec_from, where its declarations start, for order_spec.)
+        do j = 1, nkids(u)
+            i = kid(u, j)
+            if (nodes(i)%kind == N_USE .or. nodes(i)%kind == N_IMPLICIT_NONE) cycle
+            if (is_spec(i)) call comments_before(nodes(i)%line)
+            exit
+        end do
+        spec_from = len(out)
         need = '|'
         call implicit_declarations(u, lines, need)
         done = ''
@@ -6224,7 +7060,6 @@ contains
         at = len(out)
         ! (A declaration with a comment on its line: not joined to the one
         ! before, put.)
-        if (len(comment_on(nodes(st)%line)) > 0) md_line = ''
         no_join = len(comment_on(nodes(st)%line)) > 0
         call emit_stmt_text(st)
         no_join = .false.
@@ -6255,6 +7090,23 @@ contains
         end do
     end function comment_on
 
+    !> Whether comment line t (trimmed) says nothing: only "!", or, unless
+    !> keep_rules, no letter or digit (!------, !****). Not a directive.
+    logical function rule_comment(t)
+        character(*), intent(in) :: t
+        rule_comment = .false.
+        if (len(t) == 0) return
+        if (t(1:1) /= '!') return
+        if (verify(t, '!') == 0) then
+            rule_comment = .true.
+        else if (.not. keep_rules) then
+            if (len(t) > 1) then
+                if (t(2:2) == '$') return
+            end if
+            rule_comment = scan(t, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') == 0
+        end if
+    end function rule_comment
+
     !> The comment lines of the source after those written, up to line k
     !> (not included), indented as the code: whole-line comments, and
     !> directives (!$omp ...) as written.
@@ -6275,18 +7127,19 @@ contains
             t = trim(adjustl(source_line(q)))
             if (len(t) == 0) cycle
             if (t(1:1) /= '!') cycle
-            ! (A line of only "!", as an F77 "C" line: a blank line between
-            ! two paragraphs of comments, else nothing.)
-            if (verify(t, '!') == 0) then
+            ! (A line of only "!", as an F77 "C" line, or with no letter or
+            ! digit, as !-------: a blank line between two paragraphs of
+            ! comments, else nothing.)
+            if (rule_comment(t)) then
                 if (.not. prev_text) cycle
                 nx = ''
                 do r = q + 1, k - 1
                     nx = trim(adjustl(source_line(r)))
                     if (len(nx) == 0) exit
-                    if (verify(nx, '!') /= 0) exit
+                    if (.not. rule_comment(nx)) exit
                 end do
                 if (len(nx) == 0) cycle
-                if (nx(1:1) /= '!' .or. verify(nx, '!') == 0) cycle
+                if (nx(1:1) /= '!' .or. rule_comment(nx)) cycle
                 out = out//achar(10)
                 prev_text = .false.
                 cycle
@@ -7983,9 +8836,12 @@ contains
         select case (nodes(e)%kind)
         case (N_INT, N_REAL)
             s = nodes(e)%name
-            ! (.123 as 0.123.)
+            ! (.123 as 0.123; 1.5d-3 as 1.5e-3_dp.)
             if (nodes(e)%kind == N_REAL .and. len(s) > 0) then
                 if (s(1:1) == '.') s = '0'//s
+                if (dp_kinds .and. scan(s, 'dD') > 0 .and. index(s, '_') == 0) then
+                    if (sfort_dp()) s = dp_literal(s)
+                end if
             end if
         case (N_LOGIC)
             s = merge('.true. ', '.false.', nodes(e)%ival == 1)
@@ -8058,14 +8914,26 @@ contains
                 s = expr_text(nodes(e)%a)
             end if
             s = s//op_text(nodes(e)%op, nodes(e)%name)
+            ! (A signed right operand in parentheses, a*(-b), but after a
+            ! relational or logical operator, x < -1.0, which allow a sign.)
             if (prec(nodes(e)%b) < p .or. (prec(nodes(e)%b) == p .and. nodes(e)%op /= OP_POW) .or. &
                 (nodes(nodes(e)%b)%kind == N_UNARY .and. nodes(nodes(e)%b)%ival /= 1 .and. &
-                 nodes(nodes(e)%b)%op /= OP_NOT)) then
+                 nodes(nodes(e)%b)%op /= OP_NOT .and. p > P_REL)) then
                 s = s//'('//expr_text(nodes(e)%b)//')'
             else
                 s = s//expr_text(nodes(e)%b)
             end if
         case (N_CALL)
+            if (dp_kinds .and. nodes(e)%name == 'kind' .and. nkids(e) == 1) then
+                ! (KIND(1d0) as dp.)
+                if (nodes(kid(e, 1))%kind == N_REAL) then
+                    if (scan(nodes(kid(e, 1))%name, 'dD') > 0 .and. index(nodes(kid(e, 1))%name, '_') == 0 .and. &
+                        sfort_dp()) then
+                        s = kind_used(TT_REAL, 8)
+                        return
+                    end if
+                end if
+            end if
             if (nodes(e)%name == 'present') then
                 ! (Of the dummy itself, not of its VALUE copy.)
                 no_rename = .true.
@@ -8096,6 +8964,10 @@ contains
                             s = 'cmplx('//args//', kind='//kind_used(TT_COMPLEX, 8)//')'
                         end if
                     end if
+                end if
+                ! (A specific name of an intrinsic, obsolescent: its generic.)
+                if (.not. keep_specific .and. e <= size(ann)) then
+                    if (ann(e)%callee == CALLEE_INTRINSIC) s = generic_call(e, nm, args, s)
                 end if
             end if
         case (N_KWARG)

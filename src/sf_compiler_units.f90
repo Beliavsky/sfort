@@ -2066,6 +2066,9 @@ contains
         logical :: use_handle, any_decl, is_ar
         integer(i8), allocatable :: dlo(:, :)
         character(:), allocatable :: fname, nm, what
+        !> The types the procedure defines ('|a|b|'): its declarations of
+        !> those are of local variables, declared with the body.
+        character(:), allocatable :: ltypes
         integer :: sdt, kx, clen_k
         integer, allocatable :: ddt(:)
         type(proc_t), allocatable :: tmp(:)
@@ -2240,11 +2243,14 @@ contains
             k = base_type(nodes(f)%c, nodes(f)%d)
             procs(pid)%rty = k
         end if
+        ltypes = '|'
         do k = 1, nkids(f)
             s = kid(f, k)
+            if (nodes(s)%kind == N_TYPEDEF) ltypes = ltypes//nodes(s)%name//'|'
             if (nodes(s)%kind == N_IMPLICIT_NONE .or. nodes(s)%kind == N_USE .or. nodes(s)%kind == N_DATA .or. &
                 nodes(s)%kind == N_INTERFACE .or. nodes(s)%kind == N_ENUM_TYPE .or. nodes(s)%kind == N_EQUIV .or. &
-                nodes(s)%kind == N_COMMON .or. nodes(s)%kind == N_ATTR) cycle
+                nodes(s)%kind == N_COMMON .or. nodes(s)%kind == N_ATTR .or. nodes(s)%kind == N_TYPEDEF .or. &
+                nodes(s)%kind == N_NAMELIST .or. nodes(s)%kind == N_ACCESS) cycle
             if (nodes(s)%kind /= N_DECL) exit
             attrs = int(nodes(s)%ival)
             if (iand(attrs, DECL_PARAMETER) /= 0) cycle
@@ -2263,6 +2269,7 @@ contains
             else if (nodes(s)%op == BASE_DERIVED .and. enum_decl_type(nodes(s)%name) /= 0) then
                 ty = enum_decl_type(nodes(s)%name)
             else if (nodes(s)%op == BASE_DERIVED) then
+                if (index(ltypes, '|'//nodes(s)%name//'|') > 0) cycle
                 pdt_in_signature = .true.
                 call resolve_pdt_decl(s)
                 pdt_in_signature = .false.

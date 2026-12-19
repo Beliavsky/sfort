@@ -42,14 +42,14 @@ subroutine more(x)
   print *, y
 end subroutine more
 ! EMIT-CONTAINS: integer, parameter, public :: dp = kind(1.0d0)
-! EMIT-CONTAINS: real(kind=dp), parameter :: pi = 3.141592653589793d0
-! EMIT-CONTAINS: complex(kind=dp) :: z0 = (1d0, 2d0)
+! EMIT-CONTAINS: real(kind=dp), parameter :: pi = 3.141592653589793_dp
+! EMIT-CONTAINS: complex(kind=dp) :: z0 = (1.0_dp, 2.0_dp)
 ! EMIT-CONTAINS: public :: pi, table, z0
 ! EMIT-CONTAINS: use sfort_kinds, only: sfort_dp => dp
 ! EMIT-CONTAINS: real(kind=sfort_dp) :: x, y
 ! EMIT-CONTAINS: x = real(n, kind=sfort_dp)/2
 ! EMIT-CONTAINS: z = cmplx(x, y, kind=sfort_dp)
-! EMIT-CONTAINS: real(kind=sfort_dp) function area(r)
+! EMIT-CONTAINS: real(kind=sfort_dp) :: area_res
 ! EMIT-CONTAINS: y = real(2, kind=dp)*x
 ! EMIT-LACKS: double precision
 ! EMIT-LACKS: real*8

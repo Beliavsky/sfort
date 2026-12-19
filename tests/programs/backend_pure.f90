@@ -51,7 +51,7 @@ C     dummy procedure, TALLY keeps a saved total.
       T = T + X
       PRINT *, T
       END
-! EMIT-CONTAINS: pure real function poly(x)
+! EMIT-CONTAINS: pure function poly(x) result(poly_res)
 ! EMIT-CONTAINS: pure subroutine scale(v, n, f)
 ! EMIT-CONTAINS: pure subroutine sq(x)
 ! EMIT-LACKS: pure real function noisy

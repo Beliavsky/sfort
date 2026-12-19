@@ -87,7 +87,7 @@ double precision function half(x)
   double precision, intent(in) :: x
   half = x/2
 end function half
-! EMIT-CONTAINS: impure elemental real function shout(x)
-! EMIT-CONTAINS: pure elemental real function sq(x)
-! EMIT-CONTAINS: pure real(kind=dp) function half(x)
+! EMIT-CONTAINS: impure elemental function shout(x) result(shout_res)
+! EMIT-CONTAINS: pure elemental function sq(x) result(sq_res)
+! EMIT-CONTAINS: pure function half(x) result(half_res)
 ! EMIT-LACKS: elemental real(kind=dp) function integ

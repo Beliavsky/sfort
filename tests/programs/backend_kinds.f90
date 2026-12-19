@@ -54,10 +54,10 @@ end program backend_kinds
 ! EMIT-CONTAINS: real(kind=wp) :: sfort_c
 ! EMIT-CONTAINS: integer(kind=ik) :: sfort_c
 ! EMIT-CONTAINS: complex(kind=wp) :: sfort_c
-! EMIT-CONTAINS: real :: sfort_c
+! EMIT-CONTAINS: real :: s = 1.5, t, sfort_c
 ! EMIT-CONTAINS: use sfort_kinds, only: dp
 ! EMIT-CONTAINS: use, intrinsic :: iso_fortran_env, only: int64
-! EMIT-CONTAINS: real(kind=dp) :: sfort_c
+! EMIT-CONTAINS: a2, sfort_c
 ! EMIT-CONTAINS: integer(kind=8) :: sfort_c
 ! EMIT-LACKS: real(4)
 ! EMIT-LACKS: integer(kind=wp)

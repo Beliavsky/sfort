@@ -66,11 +66,11 @@ C     it), keeps EXTERNAL: no one interface fits both.
       CALL U(V)
       END
 ! EMIT-CONTAINS: abstract interface
-! EMIT-CONTAINS: pure real(kind=dp) function dp_fn_dp(x)
+! EMIT-CONTAINS: pure function dp_fn_dp(x) result(sq_res)
 ! EMIT-CONTAINS: procedure(dp_fn_dp) :: f
 ! EMIT-CONTAINS: procedure(dp_fn_dp) :: g
 ! EMIT-CONTAINS: procedure(sub_dp) :: s
-! EMIT-CONTAINS: pure real(kind=dp) function total(f, n)
-! EMIT-CONTAINS: pure real(kind=dp) function pass(g, n)
+! EMIT-CONTAINS: pure function total(f, n) result(total_res)
+! EMIT-CONTAINS: pure function pass(g, n) result(pass_res)
 ! EMIT-CONTAINS: pure subroutine apply(s, x)
 ! EMIT-LACKS: procedure(sub_real) :: u

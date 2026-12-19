@@ -14,7 +14,7 @@ module sf_driver
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -254,6 +254,12 @@ contains
                 elemental_level = 2
             case ('--elemental=none')
                 elemental_level = 0
+            case ('--keep-function-results')
+                keep_results = .true.
+            case ('--keep-specific-names')
+                keep_specific = .true.
+            case ('--keep-rule-comments')
+                keep_rules = .true.
             case ('--no-private')
                 default_private = .false.
             case ('--keep-element-assignments')
@@ -940,6 +946,12 @@ contains
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
         write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '  --keep-function-results  with --emit-fortran or --compile, write functions without'
+        write (output_unit, '(a)') '                     RESULT as written, not with RESULT(name_res)'
+        write (output_unit, '(a)') '  --keep-specific-names  with --emit-fortran or --compile, keep specific names of'
+        write (output_unit, '(a)') '                     intrinsics (FLOAT, DSQRT, AMAX1) rather than their generics'
+        write (output_unit, '(a)') '  --keep-rule-comments  with --emit-fortran or --compile, keep comment lines with no'
+        write (output_unit, '(a)') '                     letter or digit, such as !--------'
         write (output_unit, '(a)') '  --no-private       with --emit-fortran or --compile, leave modules PUBLIC by default'
         write (output_unit, '(a)') '                     rather than PRIVATE with PUBLIC for what other units use'
         write (output_unit, '(a)') '  --keep-element-assignments'

@@ -402,8 +402,19 @@ standard Fortran for each.
     procedures of a library (`--keep-unused`), all. `--no-private` leaves
     them PUBLIC by default;
   - IMPLICIT NONE is written once in the module of procedures, not in each;
-  - consecutive declarations of the same type and attributes are joined,
-    up to 100 columns, unless one has a comment on its line;
+  - declarations of the same type and attributes are joined, up to 100
+    columns, also with others between them where the later one refers to
+    nothing declared between; not across a comment, nor where one has a
+    comment on its line, nor a type's components;
+  - a procedure's dummy arguments are declared first, in the order of the
+    argument list, after what their declarations refer to (`n` before
+    `a(n)`, a named constant used in a bound); the comments describing
+    the procedure come before all its declarations;
+  - a function without RESULT gets one, `function f(x) result(f_res)`
+    (`f_res2` if the source has `f_res`), its name as the result renamed
+    in its body, the type of its prefix declared after the dummies on a
+    line of its own; a RESULT of the source keeps its name.
+    `--keep-function-results` leaves functions as written;
   - a RETURN just before END is left out;
   - three or more assignments to consecutive elements of an array become
     one assignment to the section, `a(1:3) = 0` or
@@ -416,9 +427,18 @@ standard Fortran for each.
     INTEGER or CHARACTER (not REAL, where a NaN makes both false), with
     De Morgan's laws for a whole condition of such relations;
   - a REAL constant starting with its decimal point gets a 0: `.123` as
-    `0.123`;
-  - a comment line of only `!` (an F77 `C` line) becomes a blank line
-    between two paragraphs of comments, and is left out elsewhere.
+    `0.123`; a DOUBLE PRECISION one has the kind `dp`: `1.5d-3` as
+    `1.5e-3_dp`, and `kind(1d0)` is `dp` (not in a unit with a `dp` of its
+    own);
+  - specific names of intrinsics, obsolescent, are written as their
+    generics: `float(i)` as `real(i)`, `dsqrt` as `sqrt`, `amax1` as `max`,
+    `amax0(i, j)` as `real(max(i, j))`; `--keep-specific-names` keeps them;
+  - a signed operand after a relational or logical operator has no
+    parentheses: `x < -37.0`;
+  - a comment line of only `!` (an F77 `C` line), or with no letter or
+    digit (`!--------`), becomes a blank line between two paragraphs of
+    comments, and is left out elsewhere; `--keep-rule-comments` keeps the
+    second kind.
 - The kind of DOUBLE PRECISION is written `dp`, a named constant
   `kind(1.0d0)` of a module `sfort_kinds` the generated source starts
   with: DOUBLE PRECISION, REAL*8 and REAL(8) become `real(kind=dp)`,

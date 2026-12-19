@@ -86,12 +86,12 @@ double precision function half(x)
   double precision, intent(in) :: x
   half = x/2
 end function half
-! EMIT-CONTAINS: pure elemental real function sq(x)
-! EMIT-CONTAINS: pure elemental real function cube(x)
+! EMIT-CONTAINS: pure elemental function sq(x) result(sq_res)
+! EMIT-CONTAINS: pure elemental function cube(x) result(cube_res)
 ! EMIT-CONTAINS: pure elemental subroutine clip(x, hi)
 ! EMIT-CONTAINS: pure elemental subroutine twice(x, n)
-! EMIT-CONTAINS: pure real function area2(a)
-! EMIT-CONTAINS: pure real function scaled(x, n)
-! EMIT-CONTAINS: pure real(kind=dp) function half(x)
+! EMIT-CONTAINS: pure function area2(a) result(area2_res)
+! EMIT-CONTAINS: pure function scaled(x, n) result(scaled_res)
+! EMIT-CONTAINS: pure function half(x) result(half_res)
 ! EMIT-LACKS: elemental real function shout
 ! EMIT-LACKS: elemental recursive

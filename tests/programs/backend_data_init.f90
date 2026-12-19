@@ -65,14 +65,12 @@ end program backend_data_init
 ! EMIT-CONTAINS: character(len=4), parameter :: names(3) = ['ab', 'cd', 'ef']
 ! EMIT-CONTAINS: character(len=5), parameter :: words(2) = [character(len=5) :: 'one', 'three']
 ! EMIT-CONTAINS: character(len=2), parameter :: short(3) = [character(len=3) :: 'abc', "d'e", 'f']
-! EMIT-CONTAINS: real(kind=dp), parameter :: pi = 3.14159265358979d0
+! EMIT-CONTAINS: real(kind=dp), parameter :: pi = 3.14159265358979_dp
 ! EMIT-CONTAINS: complex, parameter :: z = (1.0, -2.0)
 ! EMIT-CONTAINS: integer, save :: counter = 0
 ! EMIT-CONTAINS: real, save :: changed(2) = [1.0, 2.0]
-! EMIT-CONTAINS: integer, parameter :: n = 5
+! EMIT-CONTAINS: integer, parameter :: two = 2, n = 5, m = 4
 ! EMIT-CONTAINS: real, save :: changed(2) = [1.0, 2.0], unread = 1.5
 ! EMIT-CONTAINS: data part(1), part(2) /7, 8/
-! EMIT-CONTAINS: integer, parameter :: m = 4
-! EMIT-CONTAINS: integer, save :: looped = 0
 ! EMIT-CONTAINS: data by_two /two, two/
-! EMIT-CONTAINS: integer, save :: by_two(2), viahost = 10
+! EMIT-CONTAINS: integer, save :: counter = 0, part(4), looped = 0, by_two(2), viahost = 10

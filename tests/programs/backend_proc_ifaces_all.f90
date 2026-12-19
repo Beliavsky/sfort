@@ -23,4 +23,4 @@ C     array assumed-size.
 ! EMIT-CONTAINS: integer, intent(out) :: a4
 ! EMIT-CONTAINS: pure real function real_fn_real(a1)
 ! EMIT-CONTAINS: procedure(sub_int_dpv_dpv_int) :: fcn
-! EMIT-CONTAINS: pure real function integ(f, a, b)
+! EMIT-CONTAINS: pure function integ(f, a, b) result(integ_res)
