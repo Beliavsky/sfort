@@ -26,6 +26,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [minpack](https://github.com/fortran-lang/minpack) | 11 | 11 (100%) | | 2026-12-13 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 19 (18.1%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 115 (38.9%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
+| [John Burkardt's Fortran 90 codes](https://github.com/Beliavsky/Burkardt-Fortran-90-codes) | 855 (747 comparable) | 587 (78.6%): see [the list of problems](#john-burkardts-fortran-90-codes) | | 2026-12-19 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -70,6 +71,48 @@ objects of different types or of arrays with each other, which sfort does
 not support. In Fortran 90 they are mostly calls without the explicit
 interface that an assumed-shape dummy requires, and actual arguments passed
 twice where the procedure can change one of them.
+
+## John Burkardt's Fortran 90 codes
+
+[Burkardt-Fortran-90-codes](https://github.com/Beliavsky/Burkardt-Fortran-90-codes)
+(commit `76692c2`) is a copy of John Burkardt's
+[collection](https://people.sc.fsu.edu/~jburkardt/f_src/f_src.html): about
+850 libraries, each with a test program in a directory `NAME_test`, which
+build them with shell scripts. [`tools/burkardt_manifests.py`](../tools/burkardt_manifests.py)
+writes a manifest for each test program from its script (the libraries it
+links, in reverse link order, then its sources), and for each library that is
+itself a program; programs that need software from outside the collection
+(MPI, OpenMP, DISLIN, C sources) are skipped. Programs that call TIMESTAMP,
+which older versions of r8lib had, get the collection's timestamp library.
+`compare_manifests.py` fixes random seeds and clocks (CPU_TIME,
+SYSTEM_CLOCK and DATE_AND_TIME), so that the timings and dates the programs
+print are the same in both runs.
+
+Of 855 programs, 747 are comparable; of those 587 pass (78.6%, on
+2026-12-19; 585 match gfortran's output line for line). Fixing the clocks
+made 62 more programs comparable, whose output had varied only in
+timings, and sfort's run-time checks stop most of those. The others:
+- sfort reports a run-time error in 62. Each is a bug in the code (see
+  [code-bugs.md](code-bugs.md)): 33 that `gfortran -fcheck=all -ftrapv
+  -finit-real=snan` also finds (subscripts out of bounds, unallocated
+  arrays, INTEGER overflow, REAL variables used before they are set), and
+  INTEGER variables used before they are set, dummy arrays longer than
+  their actual arguments, INTEGERs written with A. One, quality_test, was
+  sfort's: a procedure argument called with an array of another rank
+  (fixed);
+- sfort rejects 68 at compile time: about 50 bugs in the code (calls with
+  an argument too many, arrays for scalars and scalars for arrays,
+  arguments of the wrong type, aliasing in calls of `s_cat`, branches into
+  blocks, references to procedures that do not exist), the rest sfort's
+  limits: alternate returns, `REC=` in READ and WRITE, functions with
+  `len=*` results, REAL kind 10, Hollerith constants in free form;
+- 26 take sfort more than the time limit, as an interpreter;
+- 4 differ: three formats without commas, on which gfortran stops (sfort
+  now stops too), and an interactive program reading past the end of its
+  input;
+- gfortran cannot build 79 (most need modules from outside the collection),
+  8 give different output in different gfortran runs, 14 take gfortran more
+  than the time limit, 7 crash under gfortran.
 
 ## amiller-statistics
 
