@@ -9070,7 +9070,9 @@ contains
         case (F_ERF); r = erf(x)
         case (F_ERFC); r = erfc(x)
         case (F_ERFC_SCALED); r = erfc_scaled(x)
-        case (F_GAMMA); r = gamma(x)
+        ! (GAMMA in double, rounded once: glibc before 2.39 is several ulps off,
+        ! gamma(4.0) = 6.00000048, where gfortran folds a constant exactly.)
+        case (F_GAMMA); r = real(gamma(real(x, dp)), sp)
         case (F_LOG_GAMMA); r = log_gamma(x)
         case (F_BESSEL_J0); r = bessel_j0(x)
         case (F_BESSEL_J1); r = bessel_j1(x)

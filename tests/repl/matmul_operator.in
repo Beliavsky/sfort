@@ -19,7 +19,7 @@ a @ (b @ a)
 a @ transpose(b)
 a(:, 1) @ b(1, :)
 a @ b**2
-1.5e-1*a @ b
+2.5e-1*a @ b
 (/1., 2./) @ y
 a(@v)
 z @ z
