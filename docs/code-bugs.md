@@ -80,3 +80,7 @@ compare it with `exact(k)`; quoted strings for the Hollerith constants, and
 `1.0_rk` in correlation's MIN; `cluster(1:point_num) = 0` in kmeans_test,
 `integer, save :: ncall = 0` in newton_rc, `b = 0` before the loop in
 set_theory, `'(a,i8)'` for the formats that write an INTEGER with A.
+Most of these, and others, are corrected (88 commits, each with its
+explanation, kept small and in Burkardt's style) in
+[Burkardt-Fortran-90-codes-changes](https://github.com/Beliavsky/Burkardt-Fortran-90-codes-changes);
+its README also lists what was found but not changed.
