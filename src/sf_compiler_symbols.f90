@@ -323,7 +323,6 @@ contains
     !> add_symbol (done by find_symbol), and after renaming a symbol.
     module subroutine index_symbol(id)
         integer, value :: id
-        integer :: h
         integer, allocatable :: t(:)
         if (.not. allocated(sym_head)) call rebuild_symbol_index()
         if (id > nsym_indexed) return
@@ -339,12 +338,19 @@ contains
             t(1:nsym_ent) = sym_next(1:nsym_ent)
             call move_alloc(t, sym_next)
         end if
+        call insert_symbol(id)
+    end subroutine index_symbol
+
+    !> Symbol id into its bucket of the index, which has room for it.
+    subroutine insert_symbol(id)
+        integer, value :: id
+        integer :: h
         nsym_ent = nsym_ent + 1
         h = symbol_hash(syms(id)%scope, syms(id)%name, size(sym_head))
         sym_ent(nsym_ent) = id
         sym_next(nsym_ent) = sym_head(h)
         sym_head(h) = nsym_ent
-    end subroutine index_symbol
+    end subroutine insert_symbol
 
     !> The index of symbols made again, for symbols 1..nsyms, with room for
     !> twice as many.
@@ -360,7 +366,7 @@ contains
         nsym_ent = 0
         nsym_indexed = nsyms
         do id = 1, nsyms
-            call index_symbol(id)
+            call insert_symbol(id)
         end do
     end subroutine rebuild_symbol_index
 
@@ -1418,7 +1424,8 @@ contains
     !> the standard has it, also when the program has an external function
     !> of that name (as Numerical Recipes' erf): only EXTERNAL makes the name
     !> that function's. (Unless the intrinsic is of a later standard than
-    !> the one asked for.)
+    !> the one asked for.) Also a function of gfortran's with a standard
+    !> equivalent, as "INTEGER IARGC" (gnu_function).
     module logical function intrinsic_type_decl(s, e) result(yes)
         integer, value :: s, e
         integer :: u, id, y
@@ -1427,7 +1434,7 @@ contains
         name = nodes(e)%name
         if (iand(int(nodes(s)%ival), DECL_EXTERNAL + DECL_PARAMETER) /= 0) return
         if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
-        if (.not. is_elemental(name)) return
+        if (.not. is_elemental(name) .and. .not. gnu_function(name)) return
         id = lookup(name)
         if (id /= 0) then
             if (syms(id)%scope /= ext_scope .or. syms(id)%proc == 0) return
@@ -1444,7 +1451,7 @@ contains
             u = main_node
         end if
         if (u <= 0) return
-        if (.not. called_in(u, name, .false.)) return
+        if (.not. called_in(u, name, .false., no_args=gnu_function(name))) return
         if (changes_dummy(u, name)) return
         yes = .true.
         if (id /= 0) then

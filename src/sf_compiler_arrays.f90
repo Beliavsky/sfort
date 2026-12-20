@@ -61,7 +61,8 @@ contains
         character(:), allocatable :: fname
         fname = upper(nodes(n)%name)
         if (fname(1:1) == '$') fname = fname(2:)
-        if (present(user)) fname = 'function "'//nodes(n)%name//'"'
+        if (present(user)) fname = trim(merge('subroutine', 'function  ', nodes(n)%kind == N_CALL_STMT))//' "'// &
+                                   nodes(n)%name//'"'
         if (present(constructor)) fname = 'type('//nodes(n)%name//')'
         actual = 0
         pos = 0

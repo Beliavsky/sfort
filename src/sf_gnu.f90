@@ -1,7 +1,9 @@
 ! SPDX-License-Identifier: MIT
 !> gfortran's extension intrinsic procedures that have an exact standard
 !> equivalent (IARGC, GETARG, GETENV, LNBLNK, DFLOAT, DREAL, LSHIFT, RSHIFT,
-!> AND, OR, XOR, EXIT, FLUSH), rewritten in the syntax tree into that
+!> LGAMMA, DGAMMA, the Bessel functions BESJ0 and the like, IMAG, IMAGPART,
+!> REALPART, COMPLEX, AND, OR, XOR, EXIT,
+!> FLUSH), rewritten in the syntax tree into that
 !> equivalent wherever the name is not one of the program's own. The
 !> compiler and the Fortran backend both work on the standard form, so
 !> --emit-fortran translates them into standard Fortran. (Under -std= they
@@ -10,7 +12,7 @@ module sf_gnu
     use sf_ast
     implicit none
     private
-    public :: gnu_standard_form, gnu_bitwise
+    public :: gnu_standard_form, gnu_bitwise, gnu_function
 
 contains
 
@@ -20,7 +22,7 @@ contains
     !> see gnu_bitwise.
     subroutine gnu_standard_form(n)
         integer, value :: n
-        integer :: k, q
+        integer :: k, q, s
         if (nodes(n)%kind == N_CALL) then
             select case (nodes(n)%name)
             case ('iargc')
@@ -36,6 +38,44 @@ contains
             case ('rshift')
                 ! (An arithmetic shift: the sign bit is copied in.)
                 nodes(n)%name = 'shifta'
+            case ('lgamma', 'algama', 'dlgama')
+                nodes(n)%name = 'log_gamma'
+            case ('dgamma')
+                nodes(n)%name = 'gamma'
+            case ('complex')
+                ! COMPLEX(X, Y): of the kind of the more precise REAL
+                ! argument (default COMPLEX for two INTEGERs), which is
+                ! CMPLX(X, Y, KIND(X + Y)).
+                if (nkids(n) /= 2) return
+                if (nodes(kid(n, 1))%kind == N_KWARG .or. nodes(kid(n, 2))%kind == N_KWARG) return
+                nodes(n)%name = 'cmplx'
+                s = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+                nodes(s)%op = OP_ADD
+                k = copy_of(kid(n, 1))
+                call set_a(s, k)
+                k = copy_of(kid(n, 2))
+                call set_b(s, k)
+                k = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+                nodes(k)%name = 'kind'
+                call add_kid(k, s)
+                call add_kid(n, k)
+            case ('imag', 'imagpart')
+                nodes(n)%name = 'aimag'
+            case ('realpart')
+                ! (Of the argument's kind, as REAL of a COMPLEX is.)
+                nodes(n)%name = 'real'
+            case ('besj0', 'dbesj0')
+                nodes(n)%name = 'bessel_j0'
+            case ('besj1', 'dbesj1')
+                nodes(n)%name = 'bessel_j1'
+            case ('besjn', 'dbesjn')
+                nodes(n)%name = 'bessel_jn'
+            case ('besy0', 'dbesy0')
+                nodes(n)%name = 'bessel_y0'
+            case ('besy1', 'dbesy1')
+                nodes(n)%name = 'bessel_y1'
+            case ('besyn', 'dbesyn')
+                nodes(n)%name = 'bessel_yn'
             end select
         else if (nodes(n)%kind == N_CALL_STMT .and. nodes(n)%a == 0) then
             select case (nodes(n)%name)
@@ -89,6 +129,51 @@ contains
             end select
         end if
     end subroutine gnu_standard_form
+
+    !> A deep copy of the tree at n (0 for none), as the parser's clone.
+    recursive integer function copy_of(n) result(c)
+        integer, value :: n
+        integer :: j, x
+        c = 0
+        if (n == 0) return
+        c = new_node(nodes(n)%kind, nodes(n)%line, nodes(n)%col)
+        nodes(c) = nodes(n)
+        x = copy_of(nodes(n)%a)
+        nodes(c)%a = x
+        x = copy_of(nodes(n)%b)
+        nodes(c)%b = x
+        ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type, not a node.)
+        if (nodes(n)%kind /= N_TYPEDEF .and. nodes(n)%kind /= N_FUNCTION) then
+            x = copy_of(nodes(n)%c)
+            nodes(c)%c = x
+        end if
+        x = copy_of(nodes(n)%d)
+        nodes(c)%d = x
+        x = copy_of(nodes(n)%branches)
+        nodes(c)%branches = x
+        do j = 1, nkids(n)
+            x = copy_of(kid(n, j))
+            nodes(c)%kids(j) = x
+        end do
+    end function copy_of
+
+    !> Whether name is a function of gfortran's that gnu_standard_form
+    !> rewrites into a standard one (IARGC and the like), or that sfort
+    !> provides itself (ETIME, RAND, ...), so that a type declaration of it,
+    !> "INTEGER IARGC", "REAL ETIME", gives that function's type, as in
+    !> gfortran.
+    logical function gnu_function(name)
+        character(*), intent(in) :: name
+        select case (name)
+        case ('iargc', 'lnblnk', 'dfloat', 'dreal', 'lshift', 'rshift', 'lgamma', 'algama', 'dlgama', &
+              'imag', 'imagpart', 'realpart', 'dgamma', 'complex', &
+              'besj0', 'besj1', 'besjn', 'besy0', 'besy1', 'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', &
+              'dbesy1', 'dbesyn', 'etime', 'dtime', 'second', 'rand', 'irand', 'time', 'time8', 'ctime', 'fdate')
+            gnu_function = .true.
+        case default
+            gnu_function = .false.
+        end select
+    end function gnu_function
 
     !> AND(I, J), OR(I, J) and XOR(I, J), reference n: of INTEGER arguments
     !> IAND, IOR and IEOR; of LOGICAL ones (logical true) the operators

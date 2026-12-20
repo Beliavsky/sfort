@@ -53,6 +53,11 @@ module sf_format
         integer :: rev = 1
         logical :: has_data = .false.
         character(:), allocatable :: source
+        !> Where the first comma is missing between two items, as in
+        !> (F5.1 F5.1) (0 for none): gfortran's run-time error "Missing comma
+        !> between descriptors" when the format is used. (None is needed
+        !> after P, a string or a group's "(", or around / and :.)
+        integer :: no_comma = 0
     end type format_t
 
     !> Set when an output operation fails; the caller reports it.
@@ -866,6 +871,7 @@ contains
         character(:), allocatable, intent(out) :: msg
         integer, intent(out) :: at
         integer :: i, depth, open_at(64), last_top
+        logical :: need_comma, saw_comma
         msg = ''
         at = 0
         fmt%source = text
@@ -884,7 +890,9 @@ contains
         i = i + 1
         depth = 0
         last_top = 0
+        need_comma = .false.
         do
+            saw_comma = .false.
             call skip_separators()
             if (i > len(text)) then
                 call fail_at('the format has no closing ")"')
@@ -899,10 +907,19 @@ contains
                 fmt%e(fmt%ne)%match = open_at(depth)
                 depth = depth - 1
                 i = i + 1
+                need_comma = .true.
                 cycle
             end if
+            if (need_comma .and. .not. saw_comma .and. text(i:i) /= '/' .and. text(i:i) /= ':' .and. &
+                fmt%no_comma == 0) fmt%no_comma = i
             call parse_item()
             if (len(msg) > 0) return
+            select case (fmt%e(fmt%ne)%kind)
+            case (ED_SCALE, ED_STR, ED_SLASH, ED_COLON, ED_GSTART)
+                need_comma = .false.
+            case default
+                need_comma = .true.
+            end select
         end do
         call skip_blanks()
         if (i <= len(text)) then
@@ -1282,6 +1299,7 @@ contains
         subroutine skip_separators()
             do while (i <= len(text))
                 if (text(i:i) /= ' ' .and. text(i:i) /= ',') exit
+                if (text(i:i) == ',') saw_comma = .true.
                 i = i + 1
             end do
         end subroutine skip_separators

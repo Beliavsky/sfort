@@ -12,7 +12,7 @@
 module sf_typing
     use sf_base, only: i8, int_str, fixed_line, real_kind_for, int_kind_for, logical_kind_for
     use sf_ast
-    use sf_gnu, only: gnu_standard_form, gnu_bitwise
+    use sf_gnu, only: gnu_standard_form, gnu_bitwise, gnu_function
     use sf_std, only: std_level, intrinsic_year, STANDARD_FUNCTIONS
     use sf_format, only: format_t, parse_format, data_edits_for
     implicit none
@@ -4039,11 +4039,16 @@ contains
             ! it (intrinsic_references); NSWC's RCOMP calls GAMMA.)
             ! So is one that a unit only gives a type (REAL GAMMA), which
             ! does not make it external; gfortran takes it so too.
-            if (nkids(e) > 0 .and. ((syms(id)%scope == 1 .and. syms(id)%what == W_FUNC) .or. &
+            ! (And gfortran's IARGC and the like, INTEGER IARGC, with no
+            ! arguments too.)
+            if ((nkids(e) > 0 .or. gnu_function(nodes(e)%name)) .and. &
+                ((syms(id)%scope == 1 .and. syms(id)%what == W_FUNC) .or. &
                 (syms(id)%what == W_VAR .and. syms(id)%t%rank == 0 .and. syms(id)%t%ty /= TT_CHAR))) then
                 if (index(STANDARD_FUNCTIONS, ' '//nodes(e)%name//' ') > 0) then
                     r = intrinsic_year(nodes(e)%name)
                     if (r >= 0 .and. r <= 2018 .and. (std_level == 0 .or. r <= std_level)) id = 0
+                else if (gnu_function(nodes(e)%name) .and. std_level == 0) then
+                    id = 0
                 end if
             end if
         end if
@@ -4438,6 +4443,16 @@ contains
               'atanpi', 'atan2pi')
             t = t1
             t%rank = maxr
+        case ('bessel_jn', 'bessel_yn')
+            ! (BESSEL_JN(N, X), elemental, of X's type; BESSEL_JN(N1, N2,
+            ! X), the orders N1 to N2, of rank 1.)
+            if (arg(e, 3, 'x') /= 0) then
+                t = ann_of(arg(e, 3, 'x'))
+                t%rank = 1
+            else
+                t = ann_of(arg(e, 2, 'x'))
+                t%rank = maxr
+            end if
         case ('abs')
             t = t1
             if (t%ty == TT_COMPLEX) t%ty = TT_REAL

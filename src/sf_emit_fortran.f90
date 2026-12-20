@@ -12,6 +12,7 @@
 module sf_emit_fortran
     use sf_base, only: i8, int_str, lower
     use sf_std, only: STANDARD_FUNCTIONS
+    use sf_gnu, only: gnu_function
     use sf_ast
     use sf_typing
     implicit none
@@ -5499,6 +5500,7 @@ contains
         sf_from = len(out)
         call emit_uses(u, use_at)
         call plan_stmt_fns(u, sfs, sf_drop)
+        sf_drop = sf_drop//gnu_decls(u)
         has_contains = .false.
         started = .false.
         last = nkids(u)
@@ -5703,6 +5705,52 @@ contains
             end do
         end subroutine names_in
     end subroutine plan_stmt_fns
+
+    !> The names of gfortran's functions (IARGC, LGAMMA) that unit u gives a
+    !> type, "INTEGER IARGC", and references only as those functions, now
+    !> their standard equivalents: their declarations go ('|iargc|').
+    function gnu_decls(u) result(r)
+        integer, value :: u
+        character(:), allocatable :: r, seen
+        integer :: j, d, e
+        r = ''
+        seen = '|'
+        do j = 1, nkids(u)
+            d = kid(u, j)
+            if (nodes(d)%kind /= N_DECL) cycle
+            if (iand(nodes(d)%ival, int(DECL_EXTERNAL + DECL_PARAMETER, i8)) /= 0) cycle
+            do e = 1, nkids(d)
+                if (.not. gnu_function(nodes(kid(d, e))%name)) cycle
+                if (nodes(kid(d, e))%a /= 0 .or. nodes(kid(d, e))%b /= 0 .or. nodes(d)%b /= 0) cycle
+                seen = seen//nodes(kid(d, e))%name//'|'
+            end do
+        end do
+        if (len(seen) == 1) return
+        do j = 1, nkids(u)
+            d = kid(u, j)
+            if (nodes(d)%kind == N_DECL) cycle
+            call unseen(d)
+        end do
+        if (len(seen) > 1) r = seen(2:)
+    contains
+        !> seen without the names the tree of n refers to.
+        recursive subroutine unseen(n)
+            integer, value :: n
+            integer :: q, p
+            if (n <= 0) return
+            if (nodes(n)%kind == N_NAME .or. nodes(n)%kind == N_CALL) then
+                p = index(seen, '|'//nodes(n)%name//'|')
+                if (p > 0 .and. len(nodes(n)%name) > 0) seen = seen(1:p)//seen(p + len(nodes(n)%name) + 2:)
+            end if
+            call unseen(nodes(n)%a)
+            call unseen(nodes(n)%b)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call unseen(nodes(n)%c)
+            call unseen(nodes(n)%d)
+            do q = 1, nkids(n)
+                call unseen(kid(n, q))
+            end do
+        end subroutine unseen
+    end function gnu_decls
 
     !> The statement functions sfs of unit u as internal functions: PURE
     !> unless one calls a procedure (not intrinsic) and u is not pure, or

@@ -2,6 +2,9 @@
 !> Part of the compiler (see sf_compiler.f90): units.
 submodule (sf_compiler) sf_compiler_units
     implicit none
+    !> Set by dummy_unchanged(seen_only=.true.): changes_dummy counts calls
+    !> through the procedure's dummy procedures as leaving their arguments.
+    logical :: unseen_keep = .false.
     !> The external procedures of the file (the N_FUNCTION kids of
     !> root_node), by name: a hash table of their nodes, open addressing.
     !> Built for root_node with top_count kids, so that changes_dummy does
@@ -1845,9 +1848,15 @@ contains
                         ! (A POINTER scalar's use, once compiled, is its
                         ! dereference, ival -1; a structure's, its object in
                         ! a heap, -2 or -3.)
+                        ! (Or an element of the dummy array, f(u(i)), as
+                        ! pink_noise's RAN1F passes to RANH, or a substring
+                        ! or component of it.)
                         if (nodes(kid(n, q))%kind == N_NAME .or. nodes(kid(n, q))%kind == N_KWARG .or. &
                             (nodes(kid(n, q))%kind == N_CALL .and. nodes(kid(n, q))%ival <= -1 .and. &
-                             nodes(kid(n, q))%ival >= -3)) then
+                             nodes(kid(n, q))%ival >= -3) .or. &
+                            (nodes(kid(n, q))%kind == N_CALL .and. nodes(kid(n, q))%name == dn .and. &
+                             declared_with_shape(dn)) .or. &
+                            nodes(kid(n, q))%kind == N_SUBSTR .or. nodes(kid(n, q))%kind == N_COMPONENT) then
                             if (base_is(kid(n, q))) then
                                 ! (Not an external function of the program
                                 ! that leaves it unchanged.)
@@ -1908,8 +1917,17 @@ contains
                 if (nodes(kid(fn, j))%kind == N_CONTAINS) return
             end do
             f = top_unit(nodes(n)%name, merge(1, 2, nodes(n)%kind == N_CALL_STMT))
-            if (f == 0) return
-            if (.not. has_body(f)) return
+            ! (With unseen_keep, a procedure that is not one of the program's,
+            ! such as a dummy procedure, which a call through it names
+            ! $$ifc..., leaves its arguments: what it does is not seen.)
+            if (f == 0) then
+                keeps = unseen_keep
+                return
+            end if
+            if (.not. has_body(f)) then
+                keeps = unseen_keep
+                return
+            end if
             args = nodes(f)%a
             if (args <= 0) return
             v = kid(n, q)
@@ -2031,13 +2049,16 @@ contains
 
     !> Whether dummy i (without INTENT) of procedure pid is never changed by
     !> its body, so that it is passed in only: known when the procedure has a
-    !> body (not an interface's), its executable statements.
-    module logical function dummy_unchanged(pid, i, direct) result(yes)
+    !> body (not an interface's), its executable statements. With seen_only,
+    !> what the procedures it calls through its dummy procedures do (unseen
+    !> here) does not count: for the aliasing error, which needs the change.
+    module logical function dummy_unchanged(pid, i, direct, seen_only) result(yes)
         integer, value :: pid, i
-        logical, intent(in), optional :: direct
+        logical, intent(in), optional :: direct, seen_only
         integer :: f, q, at
         character(:), allocatable :: dn
         yes = .false.
+        if (present(seen_only)) unseen_keep = seen_only
         if (procs(pid)%dintent(i) /= 0) return
         f = procs(pid)%node
         if (f <= 0) return
@@ -2052,9 +2073,11 @@ contains
                 at = index(dn, '%')
                 if (at > 0) dn = dn(1:at - 1)
                 yes = .not. changes_dummy(f, dn, direct)
+                unseen_keep = .false.
                 return
             end select
         end do
+        unseen_keep = .false.
     end function dummy_unchanged
 
     !> Collect the signature of function f: the types and ranks of its dummy
@@ -3317,7 +3340,8 @@ contains
         do i = 1, procs(a)%nd
             if (procs(a)%dty(i) /= procs(b)%dty(i)) return
             if (procs(a)%drank(i) /= procs(b)%drank(i) .and. .not. (seq_dummy(a, i) .and. procs(b)%dproc(i) == 0 &
-                .and. .not. procs(b)%dalloc(i) .and. .not. procs(b)%dpointer(i))) return
+                .and. .not. procs(b)%dalloc(i) .and. .not. procs(b)%dpointer(i)) .and. &
+                .not. array_sequence(i)) return
             if (procs(a)%dproc(i) /= 0 .neqv. procs(b)%dproc(i) /= 0) return
         end do
         if (.not. procs(a)%is_sub) then
@@ -3325,6 +3349,21 @@ contains
             if (procs(a)%rty == TY_DT .and. procs(a)%rdt /= procs(b)%rdt) return
         end if
         yes = .true.
+    contains
+        !> Whether dummy i of b is an explicit-shape or assumed-size array
+        !> and that of a an array of another rank (an interface made from a
+        !> call passing x(n) to b's x(n,1), as quality's CHI_MEASURE calls
+        !> SAMPLE_ROUTINE): sequence association, b's dummy taking the
+        !> elements in order.
+        logical function array_sequence(i) result(ok)
+            integer, value :: i
+            ok = .false.
+            if (procs(a)%drank(i) == 0 .or. procs(b)%drank(i) == 0) return
+            if (.not. allocated(procs(b)%dshape)) return
+            if (i > size(procs(b)%dshape)) return
+            ok = procs(b)%dshape(i) /= 0 .and. procs(b)%dproc(i) == 0 .and. .not. procs(b)%dalloc(i) .and. &
+                 .not. procs(b)%dpointer(i)
+        end function array_sequence
     end function same_interface
 
     !> Whether dummy i of interface pid, made from a call, was given an array

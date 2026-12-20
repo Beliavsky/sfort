@@ -90,10 +90,15 @@ unknown to sfort, and so are reported as unknown procedures.
 
 | GNU | Standard Fortran | Notes |
 |---|---|---|
-| `iargc()` | `command_argument_count()` (F2003) | |
+| `iargc()` | `command_argument_count()` (F2003) | A type declaration of the name, `integer iargc`, as old programs have, gives the function its type: it stays the function, as in gfortran (so for the other functions here) |
 | `call getarg(pos, value)` | `call get_command_argument(pos, value)` (F2003) | Keyword `POS=` becomes `NUMBER=`. Argument 0 is the program's name in both |
 | `call getenv(name, value)` | `call get_environment_variable(name, value)` (F2003) | `value` is blank when the variable is not set, in both |
 | `lnblnk(s)` | `len_trim(s)` (F90) | |
+| `lgamma(x)`, `algama(x)`, `dlgama(x)` | `log_gamma(x)` (F2008) | |
+| `imag(z)`, `imagpart(z)`, `realpart(z)` | `aimag(z)`, `aimag(z)`, `real(z)` (F77) | Of the kind of `z` |
+| `dgamma(x)` | `gamma(x)` (F2008) | |
+| `complex(x, y)` | `cmplx(x, y, kind(x + y))` (F90) | Of the kind of the more precise REAL argument (default COMPLEX for two INTEGERs), as gfortran's manual says. gfortran itself (17.0) gives the kind of X when X is REAL: `complex(1.0, 2.1d0)` is COMPLEX(4) there, COMPLEX(8) in sfort |
+| `besj0(x)`, `besj1(x)`, `besjn(n, x)`, `besy0(x)`, `besy1(x)`, `besyn(n, x)`, and the `dbes` forms | `bessel_j0(x)`, `bessel_j1(x)`, `bessel_jn(n, x)`, `bessel_y0(x)`, `bessel_y1(x)`, `bessel_yn(n, x)` (F2008) | |
 | `dfloat(i)` | `dble(i)` (F77) | |
 | `dreal(z)` | `real(z)` (F77) | Of a `COMPLEX(8)` `z`, a `REAL(8)` |
 | `lshift(i, n)` | `shiftl(i, n)` (F2008) | |

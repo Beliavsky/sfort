@@ -1846,8 +1846,11 @@ contains
                 ! (An array element given through an interface made from a
                 ! call, to a scalar dummy: the element, copied in and out.)
                 pc = emit(OP_ALOADX, procs(pid)%xstore(i), procs(base)%xstore(i), zero%slot, 0, 0, at_line, at_col)
-            else if (seq_dummy(base, i)) then
-                ! (To an array, of any rank: it starts at the element.)
+            else if (seq_dummy(base, i) .or. (procs(pid)%drank(i) > 0 .and. procs(base)%drank(i) > 0 .and. &
+                                              procs(pid)%drank(i) /= procs(base)%drank(i))) then
+                ! (To an array, of any rank: it starts at the element, or at
+                ! the first element of an array of another rank, sequence
+                ! association.)
                 pc = emit(OP_BIND_AT, procs(pid)%xstore(i), procs(base)%xstore(i), zero%slot, 0, 0, at_line, at_col)
             else if (procs(pid)%drank(i) == 0) then
                 pc = emit(OP_MOVX, procs(pid)%xstore(i), procs(base)%xstore(i), bank_of(procs(pid)%dty(i)), 0, 0, &

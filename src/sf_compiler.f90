@@ -31,7 +31,7 @@ module sf_compiler
     use sf_std, only: std_level, intrinsic_year, STANDARD_FUNCTIONS, std_require, std_intrinsic, std_extension, &
                       std_deleted, std_obsolescent, std_format, &
                       gnu_replacement
-    use sf_gnu, only: gnu_standard_form, gnu_bitwise
+    use sf_gnu, only: gnu_standard_form, gnu_bitwise, gnu_function
     use sf_ast
     use sf_bytecode
     use sf_vm, only: vm_run, ib, rb, lb, cb, zb, arrs
@@ -3052,9 +3052,9 @@ module sf_compiler
             integer, value :: f
         end function has_body
 
-        module logical function dummy_unchanged(pid, i, direct) result(yes)
+        module logical function dummy_unchanged(pid, i, direct, seen_only) result(yes)
             integer, value :: pid, i
-            logical, intent(in), optional :: direct
+            logical, intent(in), optional :: direct, seen_only
         end function dummy_unchanged
 
         module subroutine fix_forward_interfaces()

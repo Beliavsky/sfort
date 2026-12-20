@@ -613,6 +613,9 @@ contains
         end select
     end function const_slot
 
+    !> A new slot of bank, with the initial value given. (The value may be an
+    !> element of the table that grows here, prog%iinit(s): it is copied
+    !> before the table grows.)
     integer function new_slot(bank, name, defined, ival, rval, lval, sval, zval) result(slot)
         integer, intent(in) :: bank
         character(*), intent(in) :: name
@@ -624,6 +627,21 @@ contains
         complex(dp), intent(in), optional :: zval
         type(string_t), allocatable :: stmp(:)
         complex(dp), allocatable :: ztmp(:)
+        integer(i8) :: iv
+        real(dp) :: rv
+        logical :: lv
+        character(:), allocatable :: sv
+        complex(dp) :: zv
+        iv = 0
+        rv = 0
+        lv = .false.
+        sv = ''
+        zv = 0
+        if (present(ival)) iv = ival
+        if (present(rval)) rv = rval
+        if (present(lval)) lv = lval
+        if (present(sval)) sv = sval
+        if (present(zval)) zv = zval
         select case (bank)
         case (BANK_COMPLEX)
             if (.not. allocated(prog%zinit)) allocate (prog%zinit(16))
@@ -635,8 +653,7 @@ contains
             call reserve_meta(prog%nz, prog%zdef, prog%zname)
             prog%nz = prog%nz + 1
             slot = prog%nz
-            prog%zinit(slot) = 0
-            if (present(zval)) prog%zinit(slot) = zval
+            prog%zinit(slot) = zv
             prog%zdef(slot) = defined
             prog%zname(slot)%s = name
         case (BANK_CHAR)
@@ -649,16 +666,14 @@ contains
             call reserve_meta(prog%ncs, prog%cdef, prog%cname)
             prog%ncs = prog%ncs + 1
             slot = prog%ncs
-            prog%cinit(slot)%s = ''
-            if (present(sval)) prog%cinit(slot)%s = sval
+            prog%cinit(slot)%s = sv
             prog%cdef(slot) = defined
             prog%cname(slot)%s = name
         case (BANK_INT)
             call reserve(prog%ni, prog%iinit, prog%idef, prog%iname)
             prog%ni = prog%ni + 1
             slot = prog%ni
-            prog%iinit(slot) = 0
-            if (present(ival)) prog%iinit(slot) = ival
+            prog%iinit(slot) = iv
             prog%idef(slot) = defined
             prog%iname(slot)%s = name
         case (BANK_REAL)
@@ -667,8 +682,7 @@ contains
             call reserve_meta(prog%nr, prog%rdef, prog%rname)
             prog%nr = prog%nr + 1
             slot = prog%nr
-            prog%rinit(slot) = 0
-            if (present(rval)) prog%rinit(slot) = rval
+            prog%rinit(slot) = rv
             prog%rdef(slot) = defined
             prog%rname(slot)%s = name
         case default
@@ -677,8 +691,7 @@ contains
             call reserve_meta(prog%nl, prog%ldef, prog%lname)
             prog%nl = prog%nl + 1
             slot = prog%nl
-            prog%linit(slot) = .false.
-            if (present(lval)) prog%linit(slot) = lval
+            prog%linit(slot) = lv
             prog%ldef(slot) = defined
             prog%lname(slot)%s = name
         end select

@@ -2368,10 +2368,12 @@ contains
             end if
             formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
+                call check_commas(prog%formats(a))
                 call fmt_begin(prog%formats(a), out_unit, capture, out_advance)
             else if (b /= 0) then
                 call parse_format(getc(b), run_format, msg, at)
                 if (len(msg) > 0) call fail('invalid format "'//trim(getc(b))//'": '//msg)
+                call check_commas(run_format)
                 call fmt_begin(run_format, out_unit, capture, out_advance)
             end if
             call start_modes(out_unit, capture)
@@ -7230,10 +7232,12 @@ contains
             end if
             rd_formatted = a /= 0 .or. b /= 0
             if (a /= 0) then
+                call check_commas(prog%formats(a))
                 call fmt_in_begin(prog%formats(a))
             else if (b /= 0) then
                 call parse_format(getc(b), run_format, msg, at)
                 if (len(msg) > 0) call fail('invalid format "'//trim(getc(b))//'": '//msg)
+                call check_commas(run_format)
                 call fmt_in_begin(run_format)
             else
                 call ld_begin()
@@ -8625,6 +8629,15 @@ contains
             end select
         end function element_text
     end subroutine repl_show
+
+    !> A format used with a comma missing between two items, (F5.1 F5.1):
+    !> gfortran's run-time error, though it compiles the format.
+    subroutine check_commas(fm)
+        type(format_t), intent(in) :: fm
+        if (fm%no_comma == 0) return
+        call fail('Missing comma between descriptors in the format "'//fm%source//'", before "'// &
+                  fm%source(fm%no_comma:min(fm%no_comma + 5, len(fm%source)))//'"')
+    end subroutine check_commas
 
     subroutine fail(msg)
         character(*), intent(in) :: msg

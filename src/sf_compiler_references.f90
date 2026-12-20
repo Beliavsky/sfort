@@ -4169,6 +4169,14 @@ contains
             if (procs(pid)%dintent(i) /= 0 .or. procs(pid)%dintent(j) /= 0) return
             ok = .not. definable_actual(actual(j)) .or. dummy_unchanged(pid, j)
             if (ok) return
+            ! Scalars for two dummies without INTENT that the procedure does
+            ! not change, only pass to its dummy procedures (MINPACK's CALL
+            ! LMDER1(FCN, M, N, X, FVEC, FJAC, M, ...), M passed on to FCN):
+            ! the results differ from compiled code only if one is defined,
+            ! which the standard forbids.
+            ok = procs(pid)%drank(i) == 0 .and. procs(pid)%drank(j) == 0
+            if (ok) ok = dummy_unchanged(pid, i, seen_only=.true.) .and. dummy_unchanged(pid, j, seen_only=.true.)
+            if (ok) return
             ok = nodes(actual(i))%kind == N_NAME .and. procs(pid)%drank(i) > 0 .and. &
                  nodes(actual(j))%kind == N_NAME .and. procs(pid)%drank(j) > 0
             if (ok) return

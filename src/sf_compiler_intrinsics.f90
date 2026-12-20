@@ -2949,8 +2949,11 @@ contains
         t = v%ty
     end function value_type
 
-    !> Whether n is a variable or a part of one (not a function reference).
-    logical function inquired_variable(n) result(yes)
+    !> Whether n is a variable or a part of one (not a function reference),
+    !> or an operation on such and on constants, kind(x + y): only its type
+    !> is used, as gfortran and ifx accept in a constant expression (the
+    !> backend writes gfortran's COMPLEX(X, Y) so).
+    recursive logical function inquired_variable(n) result(yes)
         integer, value :: n
         integer :: id
         yes = .false.
@@ -2959,7 +2962,22 @@ contains
             id = lookup(base_name(n))
             if (id == 0) return
             yes = syms(id)%proc == 0 .and. .not. syms(id)%is_type
+        case (N_BINARY)
+            if (nodes(n)%op == OP_DEFINED) return
+            yes = (inquired_variable(nodes(n)%a) .or. constant_leaf(nodes(n)%a)) .and. &
+                  (inquired_variable(nodes(n)%b) .or. constant_leaf(nodes(n)%b)) .and. &
+                  (inquired_variable(nodes(n)%a) .or. inquired_variable(nodes(n)%b))
+        case (N_UNARY)
+            if (nodes(n)%op == OP_DEFINED) return
+            yes = inquired_variable(nodes(n)%a)
         end select
+    contains
+        !> Whether x is a literal constant.
+        logical function constant_leaf(x)
+            integer, value :: x
+            constant_leaf = nodes(x)%kind == N_INT .or. nodes(x)%kind == N_REAL .or. nodes(x)%kind == N_STR .or. &
+                            nodes(x)%kind == N_LOGIC
+        end function constant_leaf
     end function inquired_variable
 
     module integer function arg_type(a) result(t)

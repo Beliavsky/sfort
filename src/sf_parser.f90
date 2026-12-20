@@ -531,7 +531,8 @@ contains
             do
                 call skip_eos()
                 if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END MODULE')
-                if (block_end() == S_END_MODULE) exit
+                stop_at = block_end()
+                if (stop_at == S_END_MODULE .or. stop_at == S_END) exit
                 if (is_word(0, 'module') .and. is_word(1, 'procedure')) then
                     f = parse_separate_procedure()
                 else
@@ -539,12 +540,17 @@ contains
                 end if
                 call add_kid(m, f)
             end do
-        else if (stop_at /= S_END_MODULE) then
-            if (stop_at == S_END .or. stop_at == S_END_PROGRAM) call error_here('expected END MODULE')
+        else if (stop_at /= S_END_MODULE .and. stop_at /= S_END) then
+            if (stop_at == S_END_PROGRAM) call error_here('expected END MODULE')
             call stray_end(stop_at)
         end if
-        ! END MODULE [name]
+        ! END MODULE [name], or END alone
         nodes(m)%end_line = cur_line()
+        if (stop_at == S_END) then
+            p = p + 1
+            call expect_eos()
+            return
+        end if
         if (is_word(0, 'endmodule')) then
             p = p + 1
         else

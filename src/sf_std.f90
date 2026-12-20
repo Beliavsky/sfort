@@ -237,7 +237,8 @@ contains
         case ('isnan', 'dimag', 'dconjg', 'dcmplx', 'dreal', 'iargc', 'getarg', 'getenv', 'system', 'sleep', &
               'flush', 'rand', 'srand', 'irand', 'etime', 'dtime', 'fdate', 'time', 'ctime', 'lnblnk', 'dfloat', &
               'lshift', 'rshift', 'and', 'or', 'xor', 'exit', 'abort', 'second', 'time8', 'itime', 'idate', &
-              'ltime', 'gmtime')
+              'ltime', 'gmtime', 'lgamma', 'algama', 'dlgama', 'besj0', 'besj1', 'besjn', 'besy0', 'besy1', &
+              'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', 'dbesy1', 'dbesyn', 'imag', 'imagpart', 'realpart', 'dgamma', 'complex')
             y = -1
         case default
             y = 1990
@@ -260,6 +261,17 @@ contains
         case ('abort'); s = 'ERROR STOP'
         case ('flush'); s = 'the FLUSH statement'
         case ('lnblnk'); s = 'LEN_TRIM'
+        case ('lgamma', 'algama', 'dlgama'); s = 'LOG_GAMMA'
+        case ('imag', 'imagpart'); s = 'AIMAG'
+        case ('dgamma'); s = 'GAMMA'
+        case ('complex'); s = 'CMPLX with KIND='
+        case ('realpart'); s = 'REAL'
+        case ('besj0', 'dbesj0'); s = 'BESSEL_J0'
+        case ('besj1', 'dbesj1'); s = 'BESSEL_J1'
+        case ('besjn', 'dbesjn'); s = 'BESSEL_JN'
+        case ('besy0', 'dbesy0'); s = 'BESSEL_Y0'
+        case ('besy1', 'dbesy1'); s = 'BESSEL_Y1'
+        case ('besyn', 'dbesyn'); s = 'BESSEL_YN'
         case ('dfloat'); s = 'DBLE'
         case ('dreal'); s = 'REAL'
         case ('dimag'); s = 'AIMAG'
