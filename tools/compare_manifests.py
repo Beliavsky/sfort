@@ -10,12 +10,13 @@ writes.
 Your directory is not written to. Each program runs in its own scratch
 directory (one for the gfortran build, one for sfort), into which the data
 files its sources name in string literals ('prices.dat', "x.csv", ...) are
-copied. The sources are compiled from copies in the scratch directory,
-each in a directory of its own with the files it INCLUDEs, so that
-gfortran sees only the module files it builds: not old .mod files beside
-the sources, which would hide a manifest that is out of order or lacks a
-source (messages name the sources themselves). gnuplot is taken off PATH
-for the runs, standard input is empty.
+copied, from DIR or else from a source's own directory. The sources are
+compiled from copies in the scratch directory, each in a directory of
+its own with the files it INCLUDEs, so that gfortran sees only the
+module files it builds: not old .mod files beside the sources, which
+would hide a manifest that is out of order or lacks a source (messages
+name the sources themselves). gnuplot is taken off PATH for the runs,
+standard input is empty.
 A difference is checked by running the gfortran executable again: a
 program whose own runs differ (random seeds, times) is reported as
 nondeterministic, not as an sfort problem. When only some lines of output
@@ -43,6 +44,16 @@ says in how many places
 sources as they are are used ("seeds not fixed"). --no-fixed-seed runs
 the sources as they are. Seeds made otherwise (from SYSTEM_CLOCK, say)
 are left alone.
+
+Clocks are fixed too, by default: each call of CPU_TIME, SYSTEM_CLOCK or
+DATE_AND_TIME goes to a replacement in a module added to the sources
+(sfort_fixed_clock, given a USE in each unit that calls one), whose
+clocks start at 2000-01-01 12:00:00 and advance a millisecond at each
+call, so a program prints the same dates, times and elapsed times in
+every run (and one that waits for the clock to move still ends). A
+program's own procedure of such a name is left alone; if gfortran cannot
+build the changed sources, the sources as they are are used ("clocks not
+fixed"). --no-fixed-clock runs the sources as they are.
 
 --max-failures N stops after N programs that sfort fails on (any outcome
 below from "output differs" to "sfort timeout", or a nondeterministic one
@@ -118,6 +129,18 @@ LITERAL = re.compile(r"""['"]([A-Za-z0-9_.\-]+\.[A-Za-z0-9]{1,6})['"]""")
 RANDOM_SEED_CALL = re.compile(r"\bcall(\s+)random_seed(\s*\(\s*\))?(?=\s*(?:!|;|$))", re.IGNORECASE | re.MULTILINE)
 # (Of the length of "random_seed", so fixed-form lines keep their columns.)
 FIXED_SEED_NAME = "fixseed_rnd"
+# "call cpu_time(", "call system_clock(", "call date_and_time(" (not in a
+# comment line), and the replacements of the same lengths (so fixed-form
+# lines keep their columns) in module FIXED_CLOCK_MODULE.
+CLOCK_CALL = re.compile(r"\bcall(\s+)(cpu_time|system_clock|date_and_time)(?=\s*\()", re.IGNORECASE)
+CLOCK_NAMES = {"cpu_time": "cpu_tfix", "system_clock": "system_clfix", "date_and_time": "date_and_tfix"}
+FIXED_CLOCK_MODULE = "sfort_fixed_clock"
+# The first statement of a program unit or subprogram (a function's type
+# and prefixes before it), and the END of one.
+UNIT_HEAD = re.compile(r"^(?:(?:pure|impure|elemental|recursive|non_recursive|module)\s+|"
+                       r"(?:integer|real|double\s*precision|double\s*complex|complex|logical|character|type|class)"
+                       r"(?:\s*\*\s*\(?[\w*]+\)?|\s*\([^)]*\))?\s+)*(?:program|subroutine|function)\s+\w+", re.IGNORECASE)
+UNIT_END = re.compile(r"^end\s*(?:(?:program|subroutine|function)\b.*)?$", re.IGNORECASE)
 FIXED_SEED_SOURCE = """! Added by tools/compare_manifests.py: a fixed seed in place of the
 ! operating system's, for RANDOM_SEED called without arguments.
 subroutine fixseed_rnd()
@@ -129,6 +152,74 @@ subroutine fixseed_rnd()
    seed = [(1234567 + 7919*i, i = 1, n)]
    call random_seed(put=seed)
 end subroutine fixseed_rnd
+"""
+FIXED_CLOCK_SOURCE = """! Added by tools/compare_manifests.py: clocks that give the same times in
+! every run, each call a millisecond after the one before, in place of
+! CPU_TIME, SYSTEM_CLOCK and DATE_AND_TIME (2000-01-01 12:00:00.000 at the
+! start).
+module sfort_fixed_clock
+   implicit none
+   private
+   public :: cpu_tfix, system_clfix, date_and_tfix
+   integer, save :: ticks = 0
+contains
+   subroutine cpu_tfix(time)
+      class(*), intent(out) :: time
+      ticks = ticks + 1
+      select type (time)
+      type is (real)
+         time = real(ticks, kind(time))/1000
+      type is (double precision)
+         time = real(ticks, kind(time))/1000
+      end select
+   end subroutine cpu_tfix
+   subroutine system_clfix(count, count_rate, count_max)
+      class(*), intent(out), optional :: count, count_rate, count_max
+      ticks = ticks + 1
+      if (present(count)) then
+         select type (count)
+         type is (integer)
+            count = ticks
+         type is (integer(8))
+            count = ticks
+         end select
+      end if
+      if (present(count_rate)) then
+         select type (count_rate)
+         type is (integer)
+            count_rate = 1000
+         type is (integer(8))
+            count_rate = 1000
+         type is (real)
+            count_rate = 1000
+         type is (double precision)
+            count_rate = 1000
+         end select
+      end if
+      if (present(count_max)) then
+         select type (count_max)
+         type is (integer)
+            count_max = huge(count_max)
+         type is (integer(8))
+            count_max = huge(count_max)
+         end select
+      end if
+   end subroutine system_clfix
+   subroutine date_and_tfix(date, time, zone, values)
+      character(*), intent(out), optional :: date, time, zone
+      integer, intent(out), optional :: values(:)
+      integer :: ms, v(8)
+      character(len=10) :: t
+      ticks = ticks + 1
+      ms = mod(ticks, 60000)
+      v = [2000, 1, 1, 0, 12, 0, ms/1000, mod(ms, 1000)]
+      write (t, '(3i2.2,".",i3.3)') v(5), v(6), v(7), v(8)
+      if (present(date)) date = '20000101'
+      if (present(time)) time = t
+      if (present(zone)) zone = '+0000'
+      if (present(values)) values = v
+   end subroutine date_and_tfix
+end module sfort_fixed_clock
 """
 OUTCOMES = ["pass", "pass (stable lines)", "output differs", "files differ", "exit status differs", "sfort rejects",
             "sfort run-time error", "sfort timeout", "nondeterministic", "gfortran build fails",
@@ -305,14 +396,83 @@ def fix_seed_lines(lines, fixed):
     return n
 
 
-def stage_sources(sources, work, fix_seeds):
+def fix_clock_lines(lines, fixed, own):
+    """Put the fixed clocks of FIXED_CLOCK_MODULE in place of the calls of
+    CPU_TIME, SYSTEM_CLOCK and DATE_AND_TIME (not those of names in own, the
+    program's own procedures), with a USE of the module in each program
+    unit or subprogram that has one: the number of calls changed."""
+    n = 0
+    stack = []          # the line after each open unit's first statement
+    need = set()        # those lines, of units that call a clock
+    j = 0
+    while j < len(lines):
+        line = lines[j]
+        if fixed:
+            if line[:1] in ("c", "C", "*", "!") or (len(line) > 5 and line[5] not in (" ", "0", "\t", "\r")):
+                j += 1
+                continue
+            st = line[6:].strip() if len(line) > 6 else ""
+        else:
+            st = line.strip()
+        code = st.split("!")[0].rstrip()
+        if not code:
+            j += 1
+            continue
+        low = code.lower()
+        if UNIT_END.match(low) and stack:
+            stack.pop()
+        elif UNIT_HEAD.match(low) and not low.startswith("end"):
+            # (After its continuation lines.)
+            k = j
+            if fixed:
+                while k + 1 < len(lines) and len(lines[k + 1]) > 5 and lines[k + 1][:1] not in ("c", "C", "*", "!") \
+                        and lines[k + 1][5] not in (" ", "0", "\t", "\r"):
+                    k += 1
+            else:
+                while lines[k].split("!")[0].rstrip().endswith("&") and k + 1 < len(lines):
+                    k += 1
+            stack.append(k + 1)
+            j = k + 1
+            continue
+        part, bang, comment = line.partition("!")
+        new, c = CLOCK_CALL.subn(lambda m: m.group(0) if m.group(2).lower() in own else
+                                 "call" + m.group(1) + CLOCK_NAMES[m.group(2).lower()], part)
+        if c and new != part:
+            lines[j] = new + bang + comment
+            n += c
+            if stack:
+                need.add(stack[-1])
+        j += 1
+    for k in sorted(need, reverse=True):
+        if fixed:
+            lines.insert(k, "      use " + FIXED_CLOCK_MODULE)
+        else:
+            ref = lines[k] if k < len(lines) else ""
+            indent = ref[:len(ref) - len(ref.lstrip())] or "  "
+            lines.insert(k, indent + "use " + FIXED_CLOCK_MODULE + " ! (added by compare_manifests.py)")
+    return n
+
+
+OWN_PROC = re.compile(r"^\s*(?:\w+\s+)*subroutine\s+(cpu_time|system_clock|date_and_time)\b",
+                      re.IGNORECASE | re.MULTILINE)
+
+
+def stage_sources(sources, work, fix_seeds, fix_clock=False):
     """Copies of the sources in work/src, each in a directory of its own
     with the files it includes, so that gfortran sees no module files but
     those it builds (not old .mod files beside the sources); with
     fix_seeds, random seeds fixed in them (and the subroutine's source
-    added): (copies, places changed)."""
-    out, total = [], 0
+    added); with fix_clock, the clocks fixed (and the module's source
+    first): (copies, places of seeds changed, clock calls changed)."""
+    out, total, nclock = [], 0, 0
     seen = set()
+    own = set()
+    if fix_clock:
+        for src in sources:
+            try:
+                own |= {m.lower() for m in OWN_PROC.findall(open(src, encoding="utf-8", errors="replace").read())}
+            except OSError:
+                pass
     for i, src in enumerate(sources):
         d = os.path.join(work, "src", str(i))
         os.makedirs(d, exist_ok=True)
@@ -322,11 +482,13 @@ def stage_sources(sources, work, fix_seeds):
         except OSError:
             out.append(src)
             continue
-        if fix_seeds:
+        if fix_seeds or fix_clock:
             # (Line ends kept: "\r" stays at the end of each line.)
             lines = text.split("\n")
-            n = fix_seed_lines(lines, fixed_form(src))
-            if n:
+            n = fix_seed_lines(lines, fixed_form(src)) if fix_seeds else 0
+            c = fix_clock_lines(lines, fixed_form(src), own) if fix_clock else 0
+            nclock += c
+            if n or c:
                 cr = "\r" if text.count("\r\n") > text.count("\n") // 2 else ""
                 for j in range(len(lines)):
                     if cr and lines[j] and not lines[j].endswith("\r") and j < len(lines) - 1:
@@ -341,13 +503,19 @@ def stage_sources(sources, work, fix_seeds):
         p = os.path.join(work, "src", FIXED_SEED_NAME + ".f90")
         open(p, "w", encoding="utf-8").write(FIXED_SEED_SOURCE)
         out.append(p)
-    return out, total
+    if nclock:
+        p = os.path.join(work, "src", FIXED_CLOCK_MODULE + ".f90")
+        open(p, "w", encoding="utf-8").write(FIXED_CLOCK_SOURCE)
+        out.insert(0, p)
+    return out, total, nclock
 
 
 def data_files(sources, directory, max_mb):
-    """Files of directory named in string literals of the sources (not
-    sources), up to max_mb in all: (names, names left out as too big)."""
+    """Files named in string literals of the sources (not sources), of
+    directory or else of a source's own directory, up to max_mb in all:
+    ([(name, path)], names left out as too big)."""
     names, big, total = [], [], 0
+    dirs = [directory] + [os.path.dirname(s) for s in sources]
     seen = set()
     for s in sources:
         try:
@@ -360,15 +528,15 @@ def data_files(sources, directory, max_mb):
             if n.lower() in seen or n.lower().endswith(BUILD_PRODUCTS):
                 continue
             seen.add(n.lower())
-            p = os.path.join(directory, n)
-            if not os.path.isfile(p):
+            p = next((os.path.join(d, n) for d in dirs if os.path.isfile(os.path.join(d, n))), None)
+            if p is None:
                 continue
             size = os.path.getsize(p)
             if total + size > max_mb * 2**20:
                 big.append(n)
                 continue
             total += size
-            names.append(n)
+            names.append((n, p))
     return names, big
 
 
@@ -448,10 +616,12 @@ def manifest_digest(manifest, sources, args):
     comparison."""
     h = hashlib.sha1()
     opts = "%s|%s|%s" % (args.gfortran_flags, args.fixed_seed, args.mask_unstable)
+    if not args.fixed_clock:
+        opts += "|clock"
     if args.sfort_flags:
         opts += "|" + args.sfort_flags
     h.update(opts.encode())
-    names = [manifest] + sources + [os.path.join(args.dir, n) for n in data_files(sources, args.dir, args.max_copy_mb)[0]]
+    names = [manifest] + sources + [p for _, p in data_files(sources, args.dir, args.max_copy_mb)[0]]
     for p in names:
         h.update(os.path.basename(p).lower().encode() + b"\0")
         try:
@@ -485,27 +655,33 @@ def compare(manifest, args, env, work_root):
     os.makedirs(sdir)
     try:
         data, big = data_files(sources, args.dir, args.max_copy_mb)
-        for n in data:
-            shutil.copy2(os.path.join(args.dir, n), os.path.join(gdir, n))
-            shutil.copy2(os.path.join(args.dir, n), os.path.join(sdir, n))
+        for n, p in data:
+            shutil.copy2(p, os.path.join(gdir, n))
+            shutil.copy2(p, os.path.join(sdir, n))
         if big:
             r["not copied (too big)"] = big
         # (Copies of the sources, so that old .mod files beside them are not
-        # seen; with random seeds fixed.)
-        build, nfixed = stage_sources(sources, work, args.fixed_seed)
+        # seen; with random seeds and clocks fixed.)
+        build, nfixed, nclock = stage_sources(sources, work, args.fixed_seed, args.fixed_clock)
         if nfixed:
             r["seeds fixed"] = nfixed
+        if nclock:
+            r["clocks fixed"] = nclock
         sfort_list = os.path.join(work, "manifest.txt")
         open(sfort_list, "w", encoding="utf-8").write("\n".join(build) + "\n")
         # gfortran: build, run
         gcmd = [args.gfortran] + args.gfortran_flags.split() + build + ["-o", "prog.exe"]
         rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
-        if rc != 0 and nfixed:
+        if rc != 0 and (nfixed or nclock):
             # (The changed sources do not build: the sources as they are.)
-            del r["seeds fixed"]
-            r["seeds not fixed"] = "gfortran cannot build the changed sources: " + \
-                first_error(originals(err, build, sources))
-            build, _ = stage_sources(sources, work, False)
+            why = "gfortran cannot build the changed sources: " + first_error(originals(err, build, sources))
+            if nfixed:
+                del r["seeds fixed"]
+                r["seeds not fixed"] = why
+            if nclock:
+                del r["clocks fixed"]
+                r["clocks not fixed"] = why
+            build, _, _ = stage_sources(sources, work, False)
             open(sfort_list, "w", encoding="utf-8").write("\n".join(build) + "\n")
             gcmd = [args.gfortran] + args.gfortran_flags.split() + build + ["-o", "prog.exe"]
             rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
@@ -558,8 +734,8 @@ def compare(manifest, args, env, work_root):
         # (Is gfortran's own output stable?)
         shutil.rmtree(gdir, ignore_errors=True)
         os.makedirs(gdir)
-        for n in data:
-            shutil.copy2(os.path.join(args.dir, n), os.path.join(gdir, n))
+        for n, p in data:
+            shutil.copy2(p, os.path.join(gdir, n))
         rc, out, err, secs = run(gcmd, gdir, args.compile_timeout, env)
         if rc == 0:
             before_g2 = snapshot(gdir)
@@ -684,6 +860,28 @@ def sfort_failed(r):
     return r["outcome"] == "nondeterministic" and r.get("sfort exit same") is False
 
 
+def elapsed_text(elapsed):
+    """Elapsed seconds as minutes:seconds.tenths, rounded once (so 839.96 s
+    is 14:00.0, not 13:60.0)."""
+    tenths = int(round(elapsed * 10))
+    return "{}:{:02d}.{}".format(tenths // 600, tenths % 600 // 10, tenths % 10)
+
+
+def times_line(start, jobs):
+    """When the run started and ended, and how long it took (as
+    tests/run_tests.py says it)."""
+    end = time.time()
+    elapsed = end - start
+    t0, t1 = time.localtime(start), time.localtime(end)
+    # (The date once when the run starts and ends on the same day.)
+    if t0[:3] == t1[:3]:
+        when = "{} {} to {}".format(time.strftime("%Y-%m-%d", t0), time.strftime("%H:%M:%S", t0),
+                                    time.strftime("%H:%M:%S", t1))
+    else:
+        when = "{} to {}".format(time.strftime("%Y-%m-%d %H:%M:%S", t0), time.strftime("%Y-%m-%d %H:%M:%S", t1))
+    return "Ran {}; elapsed time {} ({:.1f} s); {} at once".format(when, elapsed_text(elapsed), elapsed, jobs)
+
+
 def summary(results, args, started, ended, stopped=""):
     by = {}
     for r in results:
@@ -706,6 +904,15 @@ def summary(results, args, started, ended, stopped=""):
                       "; not in %d whose changed sources gfortran cannot build" % len(unfixed) if unfixed else ""))
     else:
         lines.append("random seeds as in the sources (--no-fixed-seed)")
+    if args.fixed_clock:
+        fixed = [r for r in results if r.get("clocks fixed")]
+        unfixed = [r for r in results if r.get("clocks not fixed")]
+        lines.append("clocks fixed (CPU_TIME, SYSTEM_CLOCK and DATE_AND_TIME give the same times in every run) in "
+                     "%d programs, %d calls%s; --no-fixed-clock to run the sources as they are" %
+                     (len(fixed), sum(r["clocks fixed"] for r in fixed),
+                      "; not in %d whose changed sources gfortran cannot build" % len(unfixed) if unfixed else ""))
+    else:
+        lines.append("clocks as in the sources (--no-fixed-clock)")
     lines.append("")
     if stopped:
         lines += [stopped, ""]
@@ -765,6 +972,9 @@ def main():
                     help="stop after N programs that sfort fails on (default: no limit)")
     ap.add_argument("--no-fixed-seed", dest="fixed_seed", action="store_false",
                     help="run the sources as they are, without replacing RANDOM_SEED() calls by a fixed seed")
+    ap.add_argument("--no-fixed-clock", dest="fixed_clock", action="store_false",
+                    help="run the sources as they are, without replacing CPU_TIME, SYSTEM_CLOCK and DATE_AND_TIME "
+                         "by clocks that give the same times in every run")
     ap.add_argument("--no-mask-unstable", dest="mask_unstable", action="store_false",
                     help="report programs whose gfortran runs differ in some lines as nondeterministic, without "
                          "comparing the other lines")
@@ -824,7 +1034,8 @@ def main():
           (len(manifests), len(results), args.sfort, prefix, prefix), file=sys.stderr)
     env = run_env()
     work_root = tempfile.mkdtemp(prefix="sfort_manifests_")
-    started = time.strftime("%Y-%m-%d %H:%M:%S")
+    start = time.time()
+    started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start))
     progress = Progress(len(manifests))
     lock = threading.Lock()
     stopped = ""
@@ -861,9 +1072,11 @@ def main():
             shutil.rmtree(work_root, ignore_errors=True)
     sys.stderr.write("\n")
     text = summary(results, args, started, time.strftime("%Y-%m-%d %H:%M:%S"), stopped)
-    open(prefix + ".txt", "w", encoding="utf-8").write(text)
+    ran = times_line(start, max(1, args.jobs))
+    open(prefix + ".txt", "w", encoding="utf-8").write(text.rstrip("\n") + "\n\n" + ran + "\n")
     print("\n".join(text.split("\n")[:22]))
     print("details in %s.txt" % prefix)
+    print(ran)
 
 
 if __name__ == "__main__":
