@@ -49,6 +49,9 @@ TIMESTAMP = re.compile(
     r"^\s*(\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2}\s+\d{4})\s+\d{1,2}:\d{2}:\d{2}\.\d{3}\s+[AP]M\s*$",
     re.M)
 LICENSE_LINE = re.compile(r"distributed under the (MIT|GNU LGPL|GNU GPL) license", re.I)
+# Another author's terms, such as Zhang and Jin's in special_functions
+# ("This routine is copyrighted by ..."): such codes are left out.
+OTHER_NOTICE = re.compile(r"\bcopyrighted by\b", re.I)
 TIMEOUT = 300
 
 
@@ -116,6 +119,18 @@ def license_of(paths):
         for m in LICENSE_LINE.finditer(open(p, encoding="utf-8", errors="replace").read()):
             found.add(m.group(1).upper().replace("GNU ", ""))
     return found
+
+
+def license_problem(paths):
+    """Why the sources cannot go in a package under the licenses above, or
+    an empty string."""
+    for p in paths:
+        text = open(p, encoding="utf-8", errors="replace").read()
+        if OTHER_NOTICE.search(text):
+            return "left out: " + os.path.basename(p) + " has another author's copyright notice"
+        if not LICENSE_LINE.search(text):
+            return "left out: " + os.path.basename(p) + " states no license"
+    return ""
 
 
 def convert_code(code, manifest, args, work):
@@ -334,6 +349,10 @@ def make_package(cat, codes, args, report):
                 report.append((cat, code, r))
                 continue
             mods, test_out, data, fixed = r
+            why = license_problem([m[2] for m in mods if m[0] not in modules])
+            if why:
+                report.append((cat, code, why))
+                continue
             trial = dict(helpers)
             try:
                 for mname, mfile, msrc in mods:
