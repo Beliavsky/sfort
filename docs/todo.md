@@ -153,3 +153,213 @@ the sides may overlap), zero-size arrays, MINLOC/MAXLOC ties, SUM adding
 in order. Tested by the backend suite with the option, as the others.
 
 Proposed 2026-12-20.
+
+## Backend: pointer and ASSOCIATE abbreviations
+
+Programs often name an array section or a component with a pointer
+(`p => a(i,:)`) or an ASSOCIATE (`associate (p => x%grid%u)`) to shorten
+the code. A pointer needs TARGET on what it points to, and a variable with
+TARGET may be aliased by any compatible pointer, which can keep the
+compiler from holding values in registers, hoisting loads or vectorizing;
+a pointer to a section is also not known to be contiguous. An associate
+name needs no TARGET and is known to be its selector, so it costs less, if
+anything (compilers build a descriptor for a section selector, and gfortran
+has had occasional bugs there).
+
+Proposed option (`--pointer-aliases=associate`): a pointer used only as an
+abbreviation becomes an ASSOCIATE of its target, and TARGET goes from a
+variable no other pointer (nor C_LOC) refers to. As readable as before,
+without the aliasing. Writing the selector out at each use instead (more
+verbose) only if timings show ASSOCIATE itself costs something.
+
+Safe only where the alias always means what was written when it was made:
+- The bounds are fixed at association: after `p => a(i,:)` a change of
+  `i` does not move `p`, so nothing in the target's subscripts (nor an
+  allocation of it) may change while the alias is in use.
+- The pointer is associated once and never reassociated, nullified,
+  passed where it may change, returned, saved or stored, and every use is
+  in that region.
+- Not for an expression selector (`associate (s => f(x) + 1)`): written at
+  each use it would be computed again.
+- Lower bounds: `p => a` keeps those of `a`, a section's start at 1; whole
+  arrays, whole sections and components are exact, `p => a(2:5)` would
+  need its indices shifted and is left alone.
+
+First timing tests, without changing sfort: kernels using a pointer alias,
+an ASSOCIATE alias and the section written out, built with gfortran and
+ifx at `-O2` and `-O3`.
+
+Proposed 2026-12-21.
+
+## Backend: POINTER arrays that could be ALLOCATABLE
+
+Code written before Fortran 2003 (and TR 15581) used POINTER where
+ALLOCATABLE was not allowed: dummy arguments, function results, derived-type
+components; Numerical Recipes in Fortran 90's `reallocate` is an example.
+An ALLOCATABLE is freed at the end of its scope (no leaks), is known not to
+alias anything and to be contiguous (faster code), and its errors are
+easier to check. Proposed option: such pointers written as ALLOCATABLE,
+where the whole program shows it keeps the meaning.
+
+Pointers that exchange values (by argument association or pointer
+assignment) form a group, converted together or not at all. A group
+qualifies when its pointers are only allocated and deallocated: never
+`p => x` or `q => p`, no C_LOC, no `associated(p, q)`; NULLIFY and
+`=> null()` only where the pointer is known unallocated (they go);
+`associated(p)` becomes `allocated(p)`. An assignment `p = expr` already
+needs matching shapes, so it means the same for an ALLOCATABLE.
+
+In order, each with tests:
+1. Local variables and function results (`p => f(x)` in the callers
+   becomes `a = f(x)`, where leaks are commonest).
+2. Dummy arguments, when every actual argument is converted too.
+3. Derived-type components, the risky case: assigning a type copies a
+   POINTER component's address (the copies share the memory) but an
+   ALLOCATABLE component's data. Only for a type never assigned whole nor
+   copied by a structure constructor or a call that may copy it.
+
+First: count the cases in the codes sfort is tested on (`compare_manifests.py`
+manifests, NR90), and time a few conversions.
+
+Proposed 2026-12-21.
+
+## Backend: assumed-size dummies as explicit-shape
+
+`x(*)` written as `x(E)`, E an expression of dummies and constants (for a
+dummy of several dimensions, the last: `a(lda,*)` as `a(lda,n)`). Explicit
+shape and assumed size are both passed by sequence association, so callers
+do not change (an element `a(k)` is still a valid actual argument). The
+gain: `-fcheck=bounds` checks the last dimension, whole-array operations
+are allowed (`x = 0`, `sum(x)`, `print *, x`), and the declaration says how
+big the array is; the code compiled is the same.
+
+Correct when both hold:
+1. The procedure references only elements 1 to E, also through the
+   procedures it passes `x` to.
+2. Every call passes at least E elements, from the actual element to the
+   end of the actual array (F2018 15.5.2.11); otherwise the program is no
+   longer conforming (the "dummy longer than the actual" bugs of
+   Burkardt's codes).
+
+E from analysis, not from the documentation: the subscripts of `x` and
+the bounds of the loops around them as linear expressions of the dummies
+(`do i = 1, n` with `x(i)` gives `n`; a BLAS stride, `1 + (n-1)*abs(incx)`;
+LAPACK's workspace query writes `work(1)` with `lwork = -1`, so
+`max(1, lwork)`), giving up on anything not linear (an index read from
+data, indirect addressing, a bound computed in the procedure). Condition
+2 proved where it can be (the caller declares `a(n)` and passes that `n`);
+otherwise a level of the option that relies on sfort's run-time check
+over the test runs (each call passes at least E elements, each access is
+within E), which is evidence for those inputs, not proof.
+
+Assumed shape (`x(:)`) is the more modern target, the procedures being in
+modules already, but it changes the callers (`a(k)` becomes `a(k:)`, a
+2-D actual for a 1-D dummy is reshaped, a non-contiguous actual may be
+copied): a later step, on the same analysis.
+
+Proposed 2026-12-21.
+
+## Backend: assumed-shape wrappers of explicit-shape procedures
+
+For a library (`--library-module`, or the module of a file's procedures):
+beside a procedure whose dummies include array extents, a wrapper taking
+the arrays assumed-shape and passing the extents from SIZE, so that
+`call r8vec_print(n, x, title)` can be `call r8vec_print(x, title)`. The
+original is unchanged and the wrapper only calls it, so the risk is low.
+
+    subroutine r8vec_print_a(x, title)
+      real(dp), intent(in) :: x(:)
+      character(*), intent(in) :: title
+      call r8vec_print(size(x), x, title)
+    end subroutine
+
+An extent dummy (`n`) is one that appears in array bounds, is INTENT(IN)
+and is never assigned (a loop bound is fine). No wrapper where it is
+changed or returned, or where the arrays are assumed-size. Leading
+dimensions: `a(lda,n)` with a separate `m` (the m-by-n block of an
+lda-by-n array) passes `lda = size(a,1)` and keeps `m`, or drops `m` where
+the analysis shows `m` and `lda` play those roles (which subscripts each
+one bounds, as in the assumed-size item above).
+
+The wrapper checks that the dimensions are correct and consistent before
+the call, and stops with ERROR STOP (allowed in PURE procedures since
+F2018, so a wrapper of a PURE procedure is PURE) and a message naming the
+procedure, the argument and the sizes, as
+`r8vec_dot: size(y) = 5, expected 4 = size(x)`:
+- Arrays sharing an extent: `x(n), y(n)` takes `n = size(x)` and checks
+  `size(y) == n`.
+- Expressions: `z(n+m)` checks `size(z) == size(x) + size(y)`; `w(2*n)`
+  solves for `n` from one array and checks the others.
+- Dimensions of one array: `a(n,n)` checks `size(a,1) == size(a,2)`;
+  `a(lda,n)` with `m` kept checks `m <= size(a,1)`.
+- Extents still passed: each array they bound is checked against them,
+  and a negative one rejected where the arrays need it non-negative.
+- Exact sizes: the original accepts any actual with enough elements, but
+  a wrong size given to a wrapper is almost always the caller's error, so
+  it requires equality (at least, where the original documents a minimum,
+  as for a workspace).
+
+A non-contiguous section passed to the wrapper is copied in and out for
+the explicit-shape call: correct, slower; the wrapper's comment says so
+(no CONTIGUOUS, which would move the copy to the caller).
+
+Function results: `r(n)` becomes `r(size(x))`. Names: a generic interface
+of the original name with both specifics, so that the old and the new call
+both work, where the two are distinguishable (F2018 15.4.3.4.5: the extent
+the only INTEGER scalar dropped, or the arguments differing in type or
+rank); otherwise the wrapper gets a suffix. Later: workspace arrays
+(`work(lwork)`) allocated in the wrapper and dropped from its arguments,
+which needs telling workspace from output.
+
+Tests: programs calling both forms with the same output, wrong sizes
+stopping with the message (error tests), `EMIT-CONTAINS` for the checks.
+
+Proposed 2026-12-21.
+
+## Backend: OPEN(NEWUNIT=) for free-unit searches
+
+Older code finds a free unit with a procedure that tries units in a loop,
+`inquire ( unit = i, opened = lopen, iostat = ios )` for i = 1 to 99
+(Burkardt's `get_unit`, in some 460 of his files; others call it `lun`,
+`free_unit`, ...), then opens the file on it. Proposed option
+(`--newunit`):
+
+    call get_unit ( iunit )
+    open ( unit = iunit, file = filename, status = 'old', iostat = ios )
+
+becomes `open ( newunit = iunit, file = filename, status = 'old', iostat =
+ios )` (F2008), where:
+- the call and the OPEN pair up: the same variable, nothing between them
+  using or changing it;
+- the procedure called is a free-unit search, known from its body (it only
+  sets its argument from an INQUIRE (UNIT=, OPENED=) loop), not its name;
+- nothing depends on the unit's value: NEWUNIT gives a negative number, so
+  a test such as `iunit < 1`, or printing the unit, keeps the code as it
+  is; `if ( iunit == 0 )` (no free unit) becomes dead and goes.
+
+A procedure no call then needs is left out, or, in a library module,
+kept PRIVATE.
+
+Priority: before the Burkardt modules are published (see the next item):
+each of those libraries now exports its own `get_unit`, so a program using
+two of them has an ambiguous name.
+
+Proposed 2026-12-21.
+
+## Burkardt modules: before publication
+
+`tools/burkardt_modules.py` converts 522 of the 647 test programs
+(2026-12-21). Before publishing the result as Burkardt-Fortran-Modules:
+1. The failures that are likely the tool's: tests whose output differs
+   with a fixed seed (19), COMMON blocks a library and its test share,
+   written as a module by both runs (5), tests of several files (21).
+2. `--newunit` (above).
+3. Helpers copied into many libraries (`timestamp`, `r8vec_print`,
+   `i4_uniform_ab`, ...) PRIVATE where a module does not document them as
+   its own, so that programs using several modules do not get ambiguous
+   names.
+4. One clean full run, then a permanent directory for the output and its
+   README (license notes: codes that state none or carry another author's
+   copyright notice are listed).
+
+Proposed 2026-12-21.
