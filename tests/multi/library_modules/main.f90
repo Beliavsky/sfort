@@ -23,6 +23,8 @@ program main
   write ( *, '(a,4f8.4)' ) '  scaled = ', x
   write ( *, '(a,f10.6)' ) '  integral = ', r8_integral ( square, 0.0D+00, 1.0D+00, 100 )
   call report ( x )
+  call r8vec_ramp ( 3, x )
+  write ( *, '(a,4f8.4)' ) '  ramp = ', x
 
   stop
 end
@@ -35,10 +37,16 @@ function square ( x )
   return
 end
 subroutine report ( x )
+!
+!  (MONTH_NAME, a CHARACTER function of the library given only its type
+!  here, is USEd from the module too.)
+!
   implicit none
   integer, parameter :: rk = kind ( 1.0D+00 )
+  character ( len = 3 ) month_name
   real ( kind = rk ) r8_mean
   real ( kind = rk ) x(4)
   write ( *, '(a,f8.4)' ) '  mean of scaled = ', r8_mean ( 4, x )
+  write ( *, '(a,a3,1x,a3)' ) '  months 2 and 13: ', month_name ( 2 ), month_name ( 13 )
   return
 end

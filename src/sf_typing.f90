@@ -901,6 +901,18 @@ contains
         yes = syms(id)%what == W_VAR .and. (syms(id)%scope /= uscope(u) .or. syms(id)%used)
     end function outer_variable
 
+    !> Whether reference e, name(...), of a CHARACTER scalar cannot be a
+    !> substring: it has arguments, none a range (lo:hi). It is then a
+    !> function reference, as CHARACTER(2) STATE_ID declares a function.
+    logical function not_substring(e) result(yes)
+        integer, value :: e
+        integer :: j
+        yes = nkids(e) > 0
+        do j = 1, nkids(e)
+            if (nodes(kid(e, j))%kind == N_RANGE) yes = .false.
+        end do
+    end function not_substring
+
     !> Whether dummy name of procedure u is a procedure (called, or declared
     !> EXTERNAL).
     logical function dummy_procedure(u, name) result(yes)
@@ -4057,7 +4069,7 @@ contains
             case (W_VAR, W_PARAM)
                 t = syms(id)%t
                 t%callee = CALLEE_NONE
-                if (t%rank == 0 .and. t%ty /= TT_CHAR .and. syms(id)%what == W_VAR .and. &
+                if (t%rank == 0 .and. (t%ty /= TT_CHAR .or. not_substring(e)) .and. syms(id)%what == W_VAR .and. &
                     file_function(nodes(e)%name)) then
                     ! (A type declaration of an external function of the file,
                     ! referenced without EXTERNAL.)
@@ -4068,7 +4080,7 @@ contains
                     t%callee = CALLEE_PROC
                     return
                 end if
-                if (t%rank == 0 .and. t%ty /= TT_CHAR .and. syms(id)%what == W_VAR .and. &
+                if (t%rank == 0 .and. (t%ty /= TT_CHAR .or. not_substring(e)) .and. syms(id)%what == W_VAR .and. &
                     unit_dummy(nodes(e)%name)) then
                     ! (A dummy given only a type, referenced as a function: a
                     ! dummy function, as FORTRAN 77 has it.)

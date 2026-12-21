@@ -375,8 +375,9 @@ standard Fortran for each.
   filled in a loop, an error flag) INTENT(INOUT), unless a call in the
   translation passes it a constant, an expression or the variable of a DO
   loop running there; a caller compiled with the result that passes it a
-  constant is then an error, as it is if the procedure changes it.
-  `none` adds none.
+  constant is then an error, as it is if the procedure changes it. Only
+  where the files have a main program: a library's users' calls are not
+  seen, so there it is `sure`. `none` adds none.
 - `--procedure-interfaces=none|passed|all|functions` chooses the dummy procedures
   declared `procedure(name)` with an abstract interface rather than
   EXTERNAL, which lets a procedure with one be PURE. `passed` (the
@@ -389,8 +390,9 @@ standard Fortran for each.
   explicit interface, and match it, INTENTs included. `functions` (for a
   library) gives one only to such a dummy called as a function, not PURE,
   its arguments INTENT(IN), so that users may pass any function whose
-  arguments are INTENT(IN); dummy subroutines keep EXTERNAL. `none` keeps
-  EXTERNAL.
+  arguments are INTENT(IN); dummy subroutines keep EXTERNAL, and so do
+  functions passed an array (the function a user passes may declare it
+  x(2), and an interface must give its shape). `none` keeps EXTERNAL.
 - Each translated program, module and external procedure has `implicit
   none (type, external)` (F2018), including a unit that relied on sfort's
   default of no implicit typing in free form, and declares EXTERNAL each

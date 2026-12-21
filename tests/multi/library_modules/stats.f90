@@ -77,3 +77,52 @@ function r8_unused ( x )
 
   return
 end
+function month_name ( m )
+
+!*****************************************************************************80
+!
+!! month_name() returns the first three letters of the name of month M.
+!
+  implicit none
+
+  character ( len = 3 ) month_name
+  integer m
+  character ( len = 3 ), parameter, dimension(12) :: names = (/ &
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', &
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec' /)
+
+  if ( m < 1 .or. 12 < m ) then
+    month_name = '???'
+  else
+    month_name = names(m)
+  end if
+
+  return
+end
+subroutine r8vec_ramp ( n, x )
+
+!*****************************************************************************80
+!
+!! r8vec_ramp() sets X(I) = I; a negative N asks only for the default size,
+!  returned in N. (N is changed only sometimes: in a library, whose users'
+!  calls are not seen, it gets no INTENT, since a user may pass a constant.)
+!
+  implicit none
+
+  integer, parameter :: rk = kind ( 1.0D+00 )
+
+  integer i
+  integer n
+  real ( kind = rk ) x(*)
+
+  if ( n < 0 ) then
+    n = 4
+    return
+  end if
+
+  do i = 1, n
+    x(i) = real ( i, kind = rk )
+  end do
+
+  return
+end

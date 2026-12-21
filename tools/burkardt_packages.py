@@ -3,26 +3,20 @@
 
 The categories are the sections of a README listing the codes
 ([name](link) description, under "## Category"), as in
-https://github.com/Beliavsky/Burkardt-Fortran-90. Each category becomes a
-directory OUT/CATEGORY that is a complete fpm package: each code's library
-NAME.f90, written by sfort's Fortran backend as module NAME_mod
-(--emit-fortran --keep-unused --module-name), in src/; its test program,
-written with --library-module so that it USEs the modules, in test/; the
-libraries the test links (burkardt_manifests.py lists them) as modules in
-src/ too; the test's data files in the package's directory. A code with a
-corrected copy (the repository of corrections) is converted from that.
-
-Each test is checked before it is kept: the modules and the test program,
-built with gfortran, must print what the original program prints, and
-pass gfortran's run-time checks as fpm test builds it (but
-for lines with the date and time; and a program whose own runs differ, as
-one using RANDOM_NUMBER without a seed, is reported as such). A code that
-fails a step is left out of the package and listed in OUT/report.txt with
-the reason.
+https://github.com/Beliavsky/Burkardt-Fortran-90. The codes come already
+converted and checked from burkardt_modules.py's directory (--modules):
+each category becomes a directory OUT/CATEGORY that is a complete fpm
+package, with each code's library (module NAME_mod) and the libraries its
+test uses in src/, its test program in test/, and the tests' data files in
+the package's directory. A code whose test burkardt_modules.py did not
+keep, or whose library states no license or has another author's
+copyright notice, is left out and listed in OUT/report.txt with the
+reason.
 
 Usage:
-  python tools/burkardt_packages.py --out DIR --category "Root-finding" --category "Special Functions"
-  python tools/burkardt_packages.py --out DIR            (every category)
+  python tools/burkardt_modules.py --out MODS
+  python tools/burkardt_packages.py --modules MODS --out DIR --category "Root-finding" --category "Special Functions"
+  python tools/burkardt_packages.py --modules MODS --out DIR            (every category)
 then, in DIR/CATEGORY, fpm test.
 """
 
@@ -32,27 +26,12 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import compare_manifests as cm  # (fix_seed_lines, FIXED_SEED_SOURCE)
 
 ROOT = r"c:\fortran\public_domain"
 DEFAULT_README = os.path.join(ROOT, "github", "Burkardt-Fortran-90", "README.md")
-DEFAULT_SRC = os.path.join(ROOT, "github", "Burkardt-Fortran-90-codes")
-DEFAULT_FIXES = os.path.join(ROOT, "github", "Burkardt-Fortran-90-codes-changes")
-DEFAULT_MANIFESTS = os.path.join(ROOT, "burkardt_manifests")
-
-# A line that is a date and time (TIMESTAMP's, in either of its forms).
-TIMESTAMP = re.compile(
-    r"^\s*(\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2}\s+\d{4})\s+\d{1,2}:\d{2}:\d{2}\.\d{3}\s+[AP]M\s*$",
-    re.M)
 LICENSE_LINE = re.compile(r"distributed under the (MIT|GNU LGPL|GNU GPL) license", re.I)
-# Another author's terms, such as Zhang and Jin's in special_functions
-# ("This routine is copyrighted by ..."): such codes are left out.
-OTHER_NOTICE = re.compile(r"\bcopyrighted by\b", re.I)
-TIMEOUT = 300
+USES = re.compile(r"^\s*use\s+(\w+)\s*(,|$)", re.I | re.M)
+EXTERNAL = re.compile(r"^\s*[^!\n]*\bexternal\s*::", re.I | re.M)
 
 
 def categories(readme):
@@ -76,180 +55,54 @@ def slug(name):
     return s if s[:1].isalpha() else "c_" + s
 
 
-def corrected(path, src, fixes):
-    """path, or its corrected copy (the same place in the repository of
-    corrections) where there is one; and whether it is."""
-    rel = os.path.relpath(path, src)
-    alt = os.path.join(fixes, rel)
-    return (alt, True) if os.path.isfile(alt) else (path, False)
+def modules_report(mods):
+    """burkardt_modules.py's report: directory name: what became of it."""
+    rep = {}
+    for line in open(os.path.join(mods, "report.txt"), encoding="utf-8"):
+        name, _, why = line.rstrip("\n").partition("\t")
+        rep[name] = why
+    return rep
+
+
+def module_file(mods, name):
+    """The file of module name (NAME_mod, or a helper such as sfort_kinds)
+    in mods, or None."""
+    d = name[:-4] if name.lower().endswith("_mod") else name
+    f = os.path.join(mods, d, d + ".f90")
+    return f if os.path.isfile(f) else None
+
+
+def used_files(mods, text):
+    """The module files that text uses, directly or through others, those
+    used first."""
+    order, seen = [], set()
+
+    def visit(t):
+        for m in USES.findall(t):
+            n = m[0].lower()
+            if n in seen:
+                continue
+            seen.add(n)
+            f = module_file(mods, n)
+            if f:
+                visit(open(f, encoding="utf-8").read())
+                order.append(f)
+    visit(text)
+    return order
 
 
 def run(cmd, cwd=None):
-    """(exit status, stdout, stderr) of cmd; status None for a timeout or a
-    program that could not be started. (A program just linked may not
-    start at once on Windows, while a virus scanner reads it: one retry.)"""
-    for attempt in range(2):
-        try:
-            p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            return None, b"", b"timeout"
-        except OSError as e:
-            if attempt == 0:
-                time.sleep(2)
-                continue
-            return None, b"", ("cannot run " + cmd[0] + ": " + str(e)).encode()
-        return p.returncode, p.stdout, p.stderr
+    try:
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL)
+    except OSError as e:
+        return None, b"", str(e).encode()
+    return p.returncode, p.stdout, p.stderr
 
 
 def first_line(err):
     for line in err.decode(errors="replace").splitlines():
         if line.strip():
             return line.strip()
-    return ""
-
-
-def masked(out):
-    return TIMESTAMP.sub("<time>", out.decode(errors="replace").replace("\r\n", "\n"))
-
-
-def license_of(paths):
-    """The licenses the sources state."""
-    found = set()
-    for p in paths:
-        for m in LICENSE_LINE.finditer(open(p, encoding="utf-8", errors="replace").read()):
-            found.add(m.group(1).upper().replace("GNU ", ""))
-    return found
-
-
-def license_problem(paths):
-    """Why the sources cannot go in a package under the licenses above, or
-    an empty string."""
-    for p in paths:
-        text = open(p, encoding="utf-8", errors="replace").read()
-        if OTHER_NOTICE.search(text):
-            return "left out: " + os.path.basename(p) + " has another author's copyright notice"
-        if not LICENSE_LINE.search(text):
-            return "left out: " + os.path.basename(p) + " states no license"
-    return ""
-
-
-def convert_code(code, manifest, args, work):
-    """Code's library and test as module sources and a test program, in
-    work; checked against the original. Returns (libraries [(module,
-    file)], test file, data files, corrected?) or a reason (str)."""
-    files = [l.strip() for l in open(manifest, encoding="utf-8") if l.strip()]
-    tdir = os.path.join(args.src, code + "_test")
-    tests = [f for f in files if os.path.dirname(os.path.abspath(f)).lower() == os.path.abspath(tdir).lower()]
-    libs = [f for f in files if f not in tests]
-    if len(tests) != 1:
-        return "the test is not one file"
-    srcs, fixed = [], False
-    for f in files:
-        g, c = corrected(f, args.src, args.fixes)
-        srcs.append(g)
-        fixed = fixed or c
-    lib_srcs, test_src = srcs[:len(libs)], srcs[len(libs)]
-    # (Each library alone, with those before it, which it may call, as
-    # library modules.)
-    mods = []
-    for i, lib in enumerate(lib_srcs):
-        name = os.path.splitext(os.path.basename(lib))[0] + "_mod"
-        out = os.path.join(work, name + ".f90")
-        opts = []
-        for mname, _, msrc in mods:
-            opts += ["--library-module", mname + "=" + msrc]
-        rc, _, err = run([args.sfort, "--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran", "--keep-unused", "--module-name", name]
-                         + opts + [m[2] for m in mods] + [lib, "-o", out])
-        if rc != 0:
-            return "library " + os.path.basename(lib) + ": " + first_line(err)
-        mods.append((name, out, lib))
-    test_out = os.path.join(work, os.path.basename(test_src))
-    opts = []
-    for mname, _, msrc in mods:
-        opts += ["--library-module", mname + "=" + msrc]
-    rc, _, err = run([args.sfort, "--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran"] + opts + lib_srcs + [test_src, "-o", test_out])
-    if rc != 0:
-        return "test: " + first_line(err)
-    # Build both, and run them in a directory with the test's data files.
-    data = [os.path.join(tdir, f) for f in os.listdir(tdir)
-            if not f.endswith((".f90", ".f", ".sh", ".html", ".o", ".exe")) and f != code + "_test.txt"
-            and os.path.isfile(os.path.join(tdir, f))]
-    rund = os.path.join(work, "run")
-    os.makedirs(rund, exist_ok=True)
-    for f in data:
-        shutil.copy(f, rund)
-    new_exe, old_exe = os.path.join(work, "new.exe"), os.path.join(work, "old.exe")
-    fl = ["-O2", "-ffp-contract=off"]
-    rc, _, err = run([args.gfortran] + fl + ["-J", work] + [m[1] for m in mods] + [test_out, "-o", new_exe], work)
-    if rc != 0:
-        return "gfortran: " + next((l for l in err.decode(errors="replace").splitlines() if "Error" in l), first_line(err))
-    odir = os.path.join(work, "orig")
-    os.makedirs(odir, exist_ok=True)
-    rc, _, err = run([args.gfortran] + fl + ["-J", odir] + srcs + ["-o", old_exe], odir)
-    if rc != 0:
-        return "the original does not build"
-    o1 = run([old_exe], rund)
-    o2 = run([old_exe], rund)
-    n1 = run([new_exe], rund)
-    if (o1[0], masked(o1[1])) != (o2[0], masked(o2[1])):
-        # (Random numbers without a seed: the test with a fixed seed,
-        # compare_manifests.py's, converted and compared instead.)
-        why = seeded_check(test_src, lib_srcs, srcs[:len(libs)], mods, args, work, rund)
-        if why:
-            return why
-    elif (n1[0], masked(n1[1])) != (o1[0], masked(o1[1])):
-        return "the output differs from the original's"
-    # (fpm test builds with run-time checks, -fcheck=bounds and the like: a
-    # test that fails them fails fpm test, even where the original prints
-    # the same without them.)
-    chk_exe = os.path.join(work, "chk.exe")
-    rc, _, err = run([args.gfortran, "-g", "-fcheck=bounds,array-temps", "-J", work] + [m[1] for m in mods]
-                     + [test_out, "-o", chk_exe], work)
-    if rc != 0:
-        return "gfortran with run-time checks: " + first_line(err)
-    c = run([chk_exe], rund)
-    if c[0] != o1[0]:
-        msg = next((l.strip() for l in c[2].decode(errors="replace").splitlines() if "runtime error" in l), "")
-        return "fails gfortran's run-time checks (as fpm test builds it): " + msg
-    return [(m[0], m[1], m[2]) for m in mods], test_out, data, fixed
-
-
-def seeded_check(test_src, lib_srcs, lib_orig, mods, args, work, rund):
-    """For a test whose runs differ: the test with its seed fixed, as
-    converted, must print what the original with its seed fixed does; ''
-    if so, else why not."""
-    sd = os.path.join(work, "seeded")
-    os.makedirs(sd, exist_ok=True)
-    text = open(test_src, encoding="utf-8", errors="surrogateescape", newline="").read()
-    lines = text.replace("\r\n", "\n").split("\n")
-    if cm.fix_seed_lines(lines, False) == 0:
-        return "the original's runs differ, not from RANDOM_NUMBER"
-    seeded = os.path.join(sd, os.path.basename(test_src))
-    with open(seeded, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
-        f.write("\n".join(lines))
-    fix = os.path.join(sd, cm.FIXED_SEED_NAME + ".f90")
-    with open(fix, "w", encoding="utf-8", newline="\n") as f:
-        f.write(cm.FIXED_SEED_SOURCE)
-    gen = os.path.join(sd, "seeded_test.f90")
-    opts = []
-    for mname, _, msrc in mods:
-        opts += ["--library-module", mname + "=" + msrc]
-    rc, _, err = run([args.sfort, "--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran"] + opts + lib_srcs + [fix, seeded, "-o", gen])
-    if rc != 0:
-        return "test with a fixed seed: " + first_line(err)
-    fl = ["-O2", "-ffp-contract=off"]
-    new_exe, old_exe = os.path.join(sd, "new.exe"), os.path.join(sd, "old.exe")
-    rc, _, err = run([args.gfortran] + fl + ["-J", sd] + [m[1] for m in mods] + [gen, "-o", new_exe], sd)
-    if rc != 0:
-        return "gfortran, with a fixed seed: " + first_line(err)
-    od = os.path.join(sd, "orig")
-    os.makedirs(od, exist_ok=True)
-    rc, _, err = run([args.gfortran] + fl + ["-J", od] + lib_orig + [fix, seeded, "-o", old_exe], od)
-    if rc != 0:
-        return "the original with a fixed seed does not build"
-    o, n = run([old_exe], rund), run([new_exe], rund)
-    if (o[0], masked(o[1])) != (n[0], masked(n[1])):
-        return "the output with a fixed seed differs from the original's"
     return ""
 
 
@@ -295,36 +148,7 @@ SOFTWARE.
 """
 
 
-EXTERNAL = re.compile(r"^\s*[^!\n]*\bexternal\s*::", re.I | re.M)
-HELPER = re.compile(r"^module (sfort_\w+)\s*$.*?^end module \1\s*$\n?", re.M | re.S)
-
-
-def local_paths(text, args):
-    """Text with the collection's and the corrections' directories left
-    out of the paths it names (the first line's "generated by sfort from
-    ..."), which are this machine's."""
-    for d, label in ((args.fixes, "corrected copy of "), (args.src, "")):
-        for form in {d, d.replace("\\", "/"), d.replace("/", "\\")}:
-            for sep in ("\\", "/"):
-                text = text.replace(form + sep, label)
-    return text
-
-
-def place(text, dest, helpers):
-    """Text written by the backend, put in file dest without the helper
-    modules it defines (sfort_kinds, ...), which each output that needs
-    them has: those go in helpers (name: text), once for the package. A
-    helper whose text differs from one already there is an error."""
-    for m in HELPER.finditer(text):
-        name, body = m.group(1), m.group(0)
-        if name in helpers and helpers[name] != body:
-            raise ValueError("helper module " + name + " differs between outputs")
-        helpers[name] = body
-    with open(dest, "w", encoding="utf-8", newline="\n") as f:
-        f.write(HELPER.sub("", text))
-
-
-def make_package(cat, codes, args, report):
+def make_package(cat, codes, args, rep, report):
     """The package of category cat (codes: [(code, description)])."""
     pkg = slug(cat)
     pdir = os.path.join(args.out, pkg)
@@ -332,63 +156,52 @@ def make_package(cat, codes, args, report):
         shutil.rmtree(pdir)
     os.makedirs(os.path.join(pdir, "src"))
     os.makedirs(os.path.join(pdir, "test"))
-    kept, origins = [], []
-    modules, helpers = {}, {}
+    kept, files, lic = [], [], set()
     for code, desc in codes:
-        manifest = os.path.join(args.manifests, code + "_test_files.txt")
-        if not os.path.isfile(os.path.join(args.src, code, code + ".f90")):
-            report.append((cat, code, "no source in the collection"))
+        t = rep.get(code + "_test")
+        if t is None:
+            report.append((cat, code, "not in the modules (no test that builds from the collection alone)"))
             continue
-        if not os.path.isfile(manifest):
-            report.append((cat, code, "no test program that builds from the collection alone"))
+        if not t.startswith("kept"):
+            report.append((cat, code, "test not converted: " + t))
             continue
-        work = tempfile.mkdtemp(prefix="bfp_" + code + "_")
-        try:
-            r = convert_code(code, manifest, args, work)
-            if isinstance(r, str):
-                report.append((cat, code, r))
-                continue
-            mods, test_out, data, fixed = r
-            why = license_problem([m[2] for m in mods if m[0] not in modules])
-            if why:
-                report.append((cat, code, why))
-                continue
-            trial = dict(helpers)
-            try:
-                for mname, mfile, msrc in mods:
-                    if mname not in modules:
-                        place(local_paths(open(mfile, encoding="utf-8").read(), args),
-                              os.path.join(pdir, "src", mname + ".f90"), trial)
-                place(local_paths(open(test_out, encoding="utf-8").read(), args),
-                      os.path.join(pdir, "test", os.path.basename(test_out)), trial)
-            except ValueError as e:
-                report.append((cat, code, str(e)))
-                continue
-            helpers = trial
-            for mname, _, msrc in mods:
-                modules.setdefault(mname, msrc)
-            for f in data:
-                shutil.copy(f, pdir)
-            kept.append((code, desc, fixed))
-            origins += [m[2] for m in mods]
-            report.append((cat, code, "kept" + (" (corrected copy)" if fixed else "")))
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+        tdir = os.path.join(args.modules, code + "_test")
+        text = open(os.path.join(tdir, code + "_test.f90"), encoding="utf-8").read()
+        used = used_files(args.modules, text)
+        why = ""
+        for f in used:
+            n = os.path.basename(os.path.dirname(f))
+            note = rep.get(n, "")
+            if "copyright notice" in note or "no license" in note:
+                why = "left out: " + n + " " + note.split("; ", 1)[1]
+                break
+        if why:
+            report.append((cat, code, why))
+            continue
+        for f in used:
+            if f not in files:
+                files.append(f)
+                shutil.copy(f, os.path.join(pdir, "src"))
+                lic.update(m.group(1).upper().replace("GNU ", "")
+                           for m in LICENSE_LINE.finditer(open(f, encoding="utf-8").read()))
+        shutil.copy(os.path.join(tdir, code + "_test.f90"), os.path.join(pdir, "test"))
+        for f in sorted(os.listdir(tdir)):
+            if not f.endswith(".f90"):
+                shutil.copy(os.path.join(tdir, f), pdir)
+        fixed = "corrected" in t or "corrected" in rep.get(code, "")
+        kept.append((code, desc, fixed))
+        report.append((cat, code, "kept" + (" (corrected copy)" if fixed else "")))
     if not kept:
         shutil.rmtree(pdir)
         return None
-    for name, body in helpers.items():
-        with open(os.path.join(pdir, "src", name + ".f90"), "w", encoding="utf-8", newline="\n") as f:
-            f.write("! Written by sfort's Fortran backend: a module the other modules use.\n" + body)
-    lic = license_of(origins)
     # (A dummy subroutine stays EXTERNAL, called without an explicit
-    # interface, which fpm's default -Werror=implicit-interface refuses; a
-    # dummy function gets an interface, --procedure-interfaces=functions.)
+    # interface, which fpm's default -Werror=implicit-interface refuses.)
     fortran = ""
     if any(EXTERNAL.search(open(os.path.join(pdir, d, f), encoding="utf-8").read())
            for d in ("src", "test") for f in os.listdir(os.path.join(pdir, d))):
         fortran = ("\n[fortran]\n# (Some dummy procedures are EXTERNAL, as in the original codes.)\n"
                    "implicit-external = true\n")
+    lic.discard("")
     with open(os.path.join(pdir, "fpm.toml"), "w", newline="\n") as f:
         f.write(FPM_TOML.format(name=pkg, license="MIT" if lic <= {"MIT"} else " AND ".join(sorted(lic)),
                                 desc="John Burkardt's Fortran 90 codes: " + cat, fortran=fortran))
@@ -407,26 +220,24 @@ def make_package(cat, codes, args, report):
                 "distribution of his codes.\n\n")
         for code, desc, fixed in kept:
             f.write("- **" + code + "**" + ("*" if fixed else "") + ": " + desc + "\n")
-        others = sorted(set(modules) - {c + "_mod" for c, _, _ in kept})
+        others = sorted({os.path.basename(os.path.dirname(x)) for x in files}
+                        - {c for c, _, _ in kept} - {"sfort_kinds"})
         if others:
             f.write("\nLibraries the tests use, also modules here: " + ", ".join(others) + ".\n")
-        f.write("\nLicense: " + ", ".join(sorted(lic)) + ", as the sources state.\n")
+        f.write("\nLicense: " + (", ".join(sorted(lic)) or "MIT") + ", as the sources state.\n")
     return pdir
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--modules", required=True, help="the directory burkardt_modules.py wrote")
     ap.add_argument("--out", required=True, help="directory of the packages")
     ap.add_argument("--category", action="append", help="a category to make (default every one)")
     ap.add_argument("--readme", default=DEFAULT_README)
-    ap.add_argument("--src", default=DEFAULT_SRC)
-    ap.add_argument("--fixes", default=DEFAULT_FIXES)
-    ap.add_argument("--manifests", default=DEFAULT_MANIFESTS)
-    ap.add_argument("--sfort", default="sfort")
-    ap.add_argument("--gfortran", default="gfortran")
     ap.add_argument("--fpm-test", action="store_true", help="run fpm test in each package made")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    rep = modules_report(args.modules)
     cats = categories(args.readme)
     if args.category:
         want = {c.lower() for c in args.category}
@@ -435,12 +246,12 @@ def main():
             sys.exit("unknown category among " + ", ".join(args.category))
     report = []
     for cat, codes in cats:
-        pdir = make_package(cat, codes, args, report)
+        pdir = make_package(cat, codes, args, rep, report)
         if pdir and args.fpm_test:
             rc, out, err = run(["fpm", "test"], pdir)
             report.append((cat, "(fpm test)", "passed" if rc == 0 else "failed: " + first_line(err or out)))
         kept = sum(1 for r in report if r[0] == cat and r[2].startswith("kept"))
-        print("{}: {} of {} codes".format(cat, kept, len(codes)))
+        print("{}: {} of {} codes".format(cat, kept, len(codes)), flush=True)
     with open(os.path.join(args.out, "report.txt"), "w", newline="\n") as f:
         for cat, code, why in report:
             f.write("{}\t{}\t{}\n".format(cat, code, why))

@@ -216,6 +216,10 @@ module sf_emit_fortran
     !> sometimes, unless a call of the file passes it a value that cannot be
     !> changed (dummy_maybe_inout).
     integer :: intent_level = 2
+    !> Whether the file has a main program, so that its calls are all the
+    !> calls there are; a library's (no main program) are not, and the INTENT
+    !> of a dummy changed only sometimes is then not assumed (intent_for).
+    logical :: whole_program = .true.
     logical, allocatable :: make_pure(:)
     !> `--elemental=`: external procedures declared ELEMENTAL where they may
     !> be (plan_elemental): 0 none (the default), 1 those also PURE (as PURE
@@ -475,6 +479,10 @@ contains
         allocate (val_decl(16), val_ent(16), val_active(16))
         call find_enums(root)
         lower_pdts = all_translated(root)
+        whole_program = .false.
+        do i = 1, nkids(root)
+            if (nodes(kid(root, i))%kind == N_PROGRAM) whole_program = .true.
+        end do
         if (allocated(hoist_no)) deallocate (hoist_no)
         allocate (hoist_no(size(nodes)))
         hoist_no = 0
@@ -2588,7 +2596,9 @@ contains
     !> constant or an expression, OUT where every call passes a local
     !> variable p has not referenced before it, else INOUT. Nothing (key
     !> '') where p's calls disagree, pass it on, or pass what is not of an
-    !> intrinsic type.
+    !> intrinsic type; at --procedure-interfaces=functions also where they
+    !> pass an array: the actual function's dummy may be explicit-shape,
+    !> x(2), and an interface's dummy must have its shape.
     subroutine assumed_iface(p, j, key, text)
         integer, value :: p, j
         character(:), allocatable, intent(out) :: key, text
@@ -2643,6 +2653,10 @@ contains
                 end if
                 if (t%rank > 0) rk = 1
             end do
+            if (rk > 0 .and. proc_iface_level == 3) then
+                key = ''
+                return
+            end if
             how = 0
             do c = 1, size(calls)
                 t = arg_type(calls(c), a)
@@ -9752,7 +9766,8 @@ contains
         character(:), allocatable :: s
         integer :: j, e
         integer(i8) :: at
-        logical :: first
+        logical :: first, dim_attr
+        integer :: nshared
         at = nodes(st)%ival
         if (present(only)) then
             if (entity_rank(st, kid(st, only)) > 0 .and. iand(at, int(DECL_VALUE, i8)) /= 0) then
@@ -9791,7 +9806,24 @@ contains
         if (has(DECL_PROTECTED)) s = s//', protected'
         if (has(DECL_PUBLIC)) s = s//', public'
         if (has(DECL_PRIVATE)) s = s//', private'
-        if (nodes(st)%b /= 0) s = s//', dimension('//shape_text(nodes(st)%b)//')'
+        ! (DIMENSION only where it gives two or more of the entities written
+        ! their shape; else each its own, x(n), which reads more easily. A
+        ! statement of attributes alone keeps it, having nothing else.)
+        dim_attr = .false.
+        if (nodes(st)%b /= 0) then
+            nshared = 0
+            do j = 1, nkids(st)
+                if (present(omit)) then
+                    if (omit(j)) cycle
+                end if
+                if (present(only)) then
+                    if (j /= only) cycle
+                end if
+                if (nodes(kid(st, j))%b == 0) nshared = nshared + 1
+            end do
+            dim_attr = nshared > 1 .or. (nodes(st)%op == BASE_IMPLICIT .and. ann(st)%ty == TT_NONE)
+        end if
+        if (dim_attr) s = s//', dimension('//shape_text(nodes(st)%b)//')'
         if (nodes(st)%op == BASE_IMPLICIT .and. ann(st)%ty == TT_NONE) s = s(3:)
         s = s//' :: '
         first = .true.
@@ -9807,7 +9839,11 @@ contains
             end if
             first = .false.
             s = s//nodes(e)%name
-            if (nodes(e)%b /= 0) s = s//'('//shape_text(nodes(e)%b)//')'
+            if (nodes(e)%b /= 0) then
+                s = s//'('//shape_text(nodes(e)%b)//')'
+            else if (nodes(st)%b /= 0 .and. .not. dim_attr) then
+                s = s//'('//shape_text(nodes(st)%b)//')'
+            end if
             if (nodes(e)%a /= 0) then
                 if (nodes(e)%ival == 1) then
                     s = s//' => '//expr_text(nodes(e)%a)
@@ -12657,7 +12693,9 @@ contains
             k = 2
         else if (dummy_inout(u, nm)) then
             k = 3
-        else if (intent_level == 2) then
+        else if (intent_level == 2 .and. whole_program) then
+            ! (Not in a library: its users' calls, unseen, may pass a
+            ! constant.)
             if (dummy_maybe_inout(u, nm)) k = 3
         end if
     end function intent_for

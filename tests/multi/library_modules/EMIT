@@ -10,3 +10,6 @@ PROGRAM CONTAINS: module main_procs
 LIBRARY CONTAINS: real(kind=dp) function dp_fn_dp(a1)
 LIBRARY CONTAINS: procedure(dp_fn_dp) :: f
 PROGRAM CONTAINS: real(rk), intent(in) :: x
+PROGRAM CONTAINS: use stats_mod, only: r8_mean, month_name
+PROGRAM LACKS: character(len=3) :: month_name
+LIBRARY LACKS: integer, intent(inout) :: n

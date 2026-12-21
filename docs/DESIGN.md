@@ -2223,7 +2223,10 @@ unit from the source text as written, between the lines its node records
   section, substring or component, a named constant, a dummy declared
   INTENT(IN), or the variable of a DO loop running there, which the typing
   pass keeps in `active_do` and records with each call, `pcall_busy`);
-  `check_file_calls` collects those positions (`fixed_args`).
+  `check_file_calls` collects those positions (`fixed_args`). Only when
+  the file has a main program (`whole_program`): without one (a library
+  written alone) the calls of its users are not seen, and one of them may
+  pass a constant where the change does not happen.
 
 - External procedures are declared PURE where they may be (`plan_pure`,
   after `plan_proc_module`; `--no-pure` turns it off; `make_pure`, by
@@ -2307,8 +2310,11 @@ unit from the source text as written, between the lines its node records
   be passed where the interface is not PURE), so users may pass any
   function whose arguments are INTENT(IN); a dummy subroutine keeps
   EXTERNAL, since the INTENTs assumed for it (INOUT for a variable used
-  before the call) rarely match those users write. A call through such
-  an interface keeps its caller from being PURE (`impure_iface`).
+  before the call) rarely match those users write; so does a dummy
+  function passed an array, since the shape of an interface's dummy must
+  be the shape of the procedure's (x(2) is not x(*)), which a library
+  cannot know. A call through such an interface keeps its caller from
+  being PURE (`impure_iface`).
 
 - What is never referenced is left out (`prune_units`, before the
   plans above): external procedures, modules and module procedures that

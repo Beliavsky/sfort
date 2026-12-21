@@ -340,6 +340,28 @@ ios )` (F2008), where:
 A procedure no call then needs is left out, or, in a library module,
 kept PRIVATE.
 
+A second level (`--newunit=all`): units given as a literal or a named
+constant. Units are global to the program, so every reference to the unit
+(OPEN, READ, WRITE, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE, FLUSH,
+WAIT) is rewritten together, or none:
+- A literal confined to one procedure (its OPEN, its I/O and its CLOSE
+  there, no other reference to that number in the program): a local
+  variable takes it, `open ( newunit = u10, ... )`.
+- A named constant (`integer, parameter :: data_unit = 10`) referenced
+  only by its name becomes a variable set by the OPEN (a module variable
+  where the constant is a module's), the most natural case; references by
+  the name and by the literal together are rewritten together or not at
+  all.
+- Never: the preconnected units (5, 6, 0) and units used without an OPEN
+  (gfortran's `fort.10`); computed units (`10 + i`) or ones passed in
+  variables the analysis cannot follow; a unit opened again without a
+  CLOSE before on every path (OPEN on an open unit reconnects it or changes
+  its specifiers; NEWUNIT would make a new one); a unit whose value is used
+  (printed, compared).
+The gain is mostly in libraries, where a hard-coded unit 10 collides with
+the user's unit 10; in a library written alone (users' code unseen) only
+the case confined to one procedure applies.
+
 Priority: before the Burkardt modules are published (see the next item):
 each of those libraries now exports its own `get_unit`, so a program using
 two of them has an ambiguous name.
