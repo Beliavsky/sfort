@@ -68,7 +68,9 @@ contains
             if (nodes(u)%kind == N_FUNCTION) call compile_function(find_proc(u))
         end do
         call patch_target(start, prog%nc + 1)
-        call compile_main(main)
+        ! (None in a library, which only the Fortran backend compiles: to
+        ! report errors, never to run.)
+        if (main > 0) call compile_main(main)
         ! (After the main program's end: reached only by its calls.)
         cur_scope = ext_scope
         unit_scope = ext_scope

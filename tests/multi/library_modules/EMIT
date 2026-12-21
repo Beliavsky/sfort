@@ -1,0 +1,9 @@
+LIBRARY CONTAINS: module stats_mod
+LIBRARY CONTAINS: public :: r8_mean, r8vec_scale, r8_integral, r8_unused
+LIBRARY CONTAINS: function r8_unused(x) result(r8_unused_res)
+PROGRAM CONTAINS: use stats_mod, only: r8_mean, r8vec_scale, r8_integral
+PROGRAM CONTAINS: use stats_mod, only: r8_mean
+PROGRAM LACKS: function r8_mean
+PROGRAM LACKS: real(rk) :: r8_integral
+PROGRAM LACKS: external :: r8vec_scale
+PROGRAM CONTAINS: module main_procs

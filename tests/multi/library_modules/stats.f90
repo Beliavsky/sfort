@@ -1,0 +1,79 @@
+function r8_mean ( n, x )
+
+!*****************************************************************************80
+!
+!! r8_mean() returns the mean of a vector.
+!
+  implicit none
+
+  integer, parameter :: rk = kind ( 1.0D+00 )
+
+  integer n
+  real ( kind = rk ) r8_mean
+  real ( kind = rk ) x(n)
+
+  r8_mean = sum ( x(1:n) ) / real ( n, kind = rk )
+
+  return
+end
+subroutine r8vec_scale ( n, s, x )
+
+!*****************************************************************************80
+!
+!! r8vec_scale() multiplies a vector by a scalar.
+!
+  implicit none
+
+  integer, parameter :: rk = kind ( 1.0D+00 )
+
+  integer n
+  real ( kind = rk ) s
+  real ( kind = rk ) x(n)
+
+  x(1:n) = s * x(1:n)
+
+  return
+end
+function r8_integral ( f, a, b, n )
+
+!*****************************************************************************80
+!
+!! r8_integral() estimates the integral of f over [a,b] by the midpoint rule.
+!
+  implicit none
+
+  integer, parameter :: rk = kind ( 1.0D+00 )
+
+  real ( kind = rk ) a
+  real ( kind = rk ) b
+  real ( kind = rk ), external :: f
+  real ( kind = rk ) h
+  integer i
+  integer n
+  real ( kind = rk ) r8_integral
+
+  h = ( b - a ) / real ( n, kind = rk )
+  r8_integral = 0.0D+00
+  do i = 1, n
+    r8_integral = r8_integral + h * f ( a + ( real ( i, kind = rk ) - 0.5D+00 ) * h )
+  end do
+
+  return
+end
+function r8_unused ( x )
+
+!*****************************************************************************80
+!
+!! r8_unused() is called by nothing here, but is part of the library.
+!
+  implicit none
+
+  integer, parameter :: rk = kind ( 1.0D+00 )
+
+  real ( kind = rk ) r8_unused
+  real ( kind = rk ) x
+
+  r8_unused = 2.0D+00 * x
+
+  return
+end

@@ -2058,7 +2058,8 @@ unit from the source text as written, between the lines its node records
   variable, an argument of a CALL or of a reference to a procedure that is
   neither intrinsic nor a statement function (the typing pass records which,
   `tinfo_t%callee`; not one passed to an external procedure of the file
-  whose dummy is INTENT(IN), declared or inferred, `keeps_arg`), a
+  whose dummy is INTENT(IN), declared or inferred, or to an internal
+  procedure of the unit whose dummy is, `keeps_arg`), a
   selector, any mention in a READ, OPEN, ALLOCATE, pointer assignment,
   FORALL and the like. An array DATA sets give element by element
   (`element_inits`: every set naming it names only its elements, at
@@ -2066,6 +2067,37 @@ unit from the source text as written, between the lines its node records
   value so too, the values put in array element order. Runs of four or more equal values
   become SPREAD, rank 2 and more RESHAPE, and CHARACTER values of different
   lengths a constructor with a type spec of the longest.
+- With `--named-constants` (`named_constants`), local variables of a
+  program or procedure that get a value once and that nothing may define
+  (as above) become named constants too, added to the unit's `dinits`:
+  - one whose declaration initializes it (`init_constants`): such a
+    variable is SAVE and keeps that value, so PARAMETER means the same; a
+    whole variable of intrinsic type declared once, with no attribute a
+    named constant cannot have, not in COMMON, EQUIVALENCE, a NAMELIST, a
+    DATA or an attribute statement; the declaration is written with
+    PARAMETER and its own initializer (an empty `init`);
+  - one given its value by one of the unlabeled assignments that begin the
+    executable part (`lead_constants`), which runs once before anything
+    else: a whole variable declared once as above (no initializer,
+    constant bounds and length) or typed implicitly, not a dummy or the
+    function's result, not mentioned by the assignments before it, with a
+    constant expression (`const_ok`: literals, a named kind only one the
+    declaration's kind names, operators, the standard intrinsic functions
+    a constant expression may reference (not COMMAND_ARGUMENT_COUNT,
+    PRESENT, THIS_IMAGE, ...), array constructors, and named constants declared in an earlier statement,
+    `earlier`; for a name typed implicitly, whose declaration is written
+    first, no names); the assignment goes (it joins `dsets`).
+  Neither takes an array an element of which is an actual argument of a
+  procedure (`element_passed`): sequence association needs a variable;
+  nor a variable in the argument of IS_CONTIGUOUS or LOC, whose results
+  for a constant's section differ from a variable's. A
+  procedure whose saved variables all become constants may be PURE
+  (`data_all_constants` lists them). Not the default: gfortran folds
+  expressions of named constants as it compiles, exactly, where it
+  evaluates expressions of variables at run time with the C library (the
+  last digit of BESSEL_JN or of 10.0**37 can differ), refuses an INTEGER
+  overflow it would otherwise wrap, and folds FINDLOC of a REAL array for
+  an INTEGER value wrongly (see compiler-bugs.md).
 - GO TOs that form loops and branches are written as constructs
   (`try_goto_patterns`, as each statement list is written; `--keep-goto`
   turns it off), each only where no branch from elsewhere enters the
@@ -2164,6 +2196,24 @@ unit from the source text as written, between the lines its node records
   declares it INTRINSIC, since the module's procedure would hide it.
   A name a unit only gives a type (REAL GAMMA) is still the intrinsic of
   that name (`type_call`), as gfortran has it.
+- A library, a file of external procedures meant to be used by other
+  programs, is written as a module in two runs. First the file alone, with
+  `--keep-unused --module-name NAME`: with `--emit-fortran` a set of files
+  needs no main program (`parse_source`'s `library`; `compile_program`
+  then compiles no main program, only to report errors), and the module
+  of procedures holds them all. Then the programs using it, with
+  `--library-module NAME=FILE` and FILE among the sources, so that their
+  calls are typed and checked against its procedures: the driver records
+  the lines of the joined source that are FILE's (`lib_modules`), its
+  units are left out (`lib_of`, `emit_unit`), and each unit calling its
+  procedures USEs NAME for them (`lib_need`, written by `pm_uses`), the
+  procedures of a unit's own module in each procedure that calls them,
+  and their declarations (EXTERNAL, a type) go (`pm_ref`,
+  `put_externals`). The other external procedures form the usual module,
+  named after the first file that is not a library. Being written by the
+  other run, the library's procedures do not count as PURE for their
+  callers (`note_callee`). A test directory with a LIBRARY file
+  (`tests/multi/library_modules`) checks the two runs.
 
 - The INTENT of a dummy that has none is `intent_for` at `--intents`
   (`intent_level`): `dummy_in`, `dummy_out`, `dummy_inout` at `sure`, and

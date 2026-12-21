@@ -18,8 +18,8 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
-    public :: keep_external, module_name_opt, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
-              default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, &
+    public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
+              default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
               keep_stmt_fns, error_stop
 
@@ -129,6 +129,15 @@ module sf_emit_fortran
     !> module's name, instead of the first file's base name and _procs.
     logical :: keep_external = .false.
     character(:), allocatable :: module_name_opt
+    !> `--library-module NAME=FILE`: a source file whose external procedures
+    !> a module NAME gives (written by another run, with --module-name): its
+    !> units, lines first to last of the joined source, are left out, and
+    !> the units calling its procedures USE the module for them.
+    type :: lib_module_t
+        character(:), allocatable :: name
+        integer :: first = 0, last = -1
+    end type lib_module_t
+    type(lib_module_t), allocatable :: lib_modules(:)
     !> `--interfaces`: the external procedures stay external, and the module
     !> (named with _interfaces) holds an interface body for each, which the
     !> units calling them USE: the interface bodies (iface_text) are made
@@ -252,6 +261,13 @@ module sf_emit_fortran
     !> alike are defined once, in a module sfort_constants they USE
     !> (`--share-constants`, with_constants); they are reported either way.
     logical :: share_constants = .false.
+    !> Local variables given a value once, by an initializer or an assignment
+    !> beginning the executable part, that nothing changes, written as named
+    !> constants (init_constants, lead_constants). Not the default: gfortran
+    !> evaluates expressions of named constants as it compiles, which can
+    !> differ from evaluating them at run time (a last digit of a math
+    !> function, an INTEGER overflow refused).
+    logical :: named_constants = .false.
     !> Whether a variable or named constant of a program or procedure that
     !> has the name of an intrinsic function (SUM, INDEX) is renamed, sum_
     !> (`--rename-intrinsic-names`, intrinsic_clashes); else it is reported.
@@ -310,6 +326,11 @@ module sf_emit_fortran
     !> module (declared INTRINSIC there). Each as |name|.
     integer, allocatable :: pm_unit(:)
     type(str_t), allocatable :: pm_need(:)
+    !> The units of library files (lib_modules), by node: the library's
+    !> index, else 0; by unit of the file and library, the library's
+    !> procedures the unit refers to (|name|), which it USEs.
+    integer, allocatable :: lib_of(:)
+    type(str_t), allocatable :: lib_need(:, :)
     !> The COMMON blocks written as modules (plan_commons): a block whose
     !> every unit lays it out alike (objects of the same intrinsic types and
     !> constant shapes, in order) becomes module common_NAME declaring the
@@ -616,6 +637,11 @@ contains
         !> Unit u of the file, written (or copied, or omitted).
         subroutine emit_unit(u)
             integer, value :: u
+            if (lib_unit(u) > 0) then
+                ! (A module given by another run has it; its comments too.)
+                cmt_last = max(cmt_last, nodes(u)%end_line)
+                return
+            end if
             if (pruned(u)) then
                 ! (Its comments go with it.)
                 cmt_last = max(cmt_last, nodes(u)%end_line)
@@ -716,8 +742,9 @@ contains
         allocate (in_pmod(size(nodes)))
         in_pmod = .false.
         allocate (pm_unit(0), pm_need(0))
-        if (keep_external) return
         cnt = 0
+        call plan_libraries()
+        if (keep_external) return
         do i = 1, nkids(root)
             u = kid(root, i)
             if (nodes(u)%kind /= N_FUNCTION) cycle
@@ -727,7 +754,7 @@ contains
             cnt = cnt + 1
             call pm_add(u, cnt)
         end do
-        if (cnt == 0) return
+        if (.not. any(in_pmod)) return
         ! (Those that cannot go in it, for the reasons above.)
         do i = 1, nkids(root)
             u = kid(root, i)
@@ -799,6 +826,67 @@ contains
             end do
         end if
     contains
+        !> The units of the library files (lib_of), candidates of the hash
+        !> table so that pm_find finds them, and what each other unit of the
+        !> file refers to of them (lib_need).
+        subroutine plan_libraries()
+            integer :: k
+            if (allocated(lib_of)) deallocate (lib_of)
+            if (allocated(lib_need)) deallocate (lib_need)
+            allocate (lib_of(size(nodes)))
+            lib_of = 0
+            if (.not. allocated(lib_modules)) return
+            if (size(lib_modules) == 0) return
+            do i = 1, nkids(root)
+                u = kid(root, i)
+                do k = 1, size(lib_modules)
+                    if (nodes(u)%line >= lib_modules(k)%first .and. nodes(u)%line <= lib_modules(k)%last) lib_of(u) = k
+                end do
+                if (lib_of(u) == 0 .or. nodes(u)%kind /= N_FUNCTION) cycle
+                if (index(nodes(u)%name, ' ') > 0 .or. is_block_data(u)) cycle
+                if (pm_find(nodes(u)%name) > 0) cycle
+                cnt = cnt + 1
+                call pm_add(u, cnt)
+            end do
+            allocate (lib_need(size(nodes), size(lib_modules)))
+            do i = 1, nkids(root)
+                u = kid(root, i)
+                if (lib_of(u) > 0) cycle
+                if (nodes(u)%kind /= N_FUNCTION .and. nodes(u)%kind /= N_PROGRAM) cycle
+                call lib_refs(u, u, u)
+            end do
+        end subroutine plan_libraries
+
+        !> The library procedures the tree of n (in unit top, and the
+        !> innermost unit in) refers to, for top's USE of them.
+        recursive subroutine lib_refs(n, top, in)
+            integer, value :: n, top, in
+            integer :: q, f, k
+            if (n <= 0 .or. n > size(nodes)) return
+            if (n /= top .and. (nodes(n)%kind == N_FUNCTION .or. nodes(n)%kind == N_PROGRAM)) in = n
+            if (allocated(nodes(n)%name) .and. (nodes(n)%kind == N_CALL .or. nodes(n)%kind == N_CALL_STMT .or. &
+                                                nodes(n)%kind == N_NAME)) then
+                f = pm_find(nodes(n)%name)
+                if (f > 0) then
+                    k = lib_of(f)
+                    if (k > 0 .and. nodes(n)%name /= nodes(in)%name) then
+                        if (names_procedure(in, nodes(n)%name)) then
+                            if (.not. allocated(lib_need(top, k)%s)) lib_need(top, k)%s = '|'
+                            if (index(lib_need(top, k)%s, '|'//nodes(n)%name//'|') == 0) &
+                                lib_need(top, k)%s = lib_need(top, k)%s//nodes(n)%name//'|'
+                        end if
+                    end if
+                end if
+            end if
+            call lib_refs(nodes(n)%a, top, in)
+            call lib_refs(nodes(n)%b, top, in)
+            call lib_refs(nodes(n)%d, top, in)
+            if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call lib_refs(nodes(n)%c, top, in)
+            do q = 1, nkids(n)
+                call lib_refs(kid(n, q), top, in)
+            end do
+        end subroutine lib_refs
+
         !> Procedure u left out of the module, and why.
         subroutine pm_out(u, why)
             integer, value :: u
@@ -2023,8 +2111,9 @@ contains
     !> EXTERNAL for each procedure unit u references (calls, or calls as a
     !> function) that has no interface there, which IMPLICIT NONE (TYPE,
     !> EXTERNAL) requires: a dummy procedure without an abstract interface,
-    !> an external procedure of the file outside the module of procedures,
-    !> one outside the file (implicit_proc); not those u declares EXTERNAL
+    !> an external procedure of the file outside the module of procedures
+    !> and the library modules, one outside the file (implicit_proc); not
+    !> those u declares EXTERNAL
     !> already, nor u itself.
     subroutine put_externals(u)
         integer, value :: u
@@ -2084,6 +2173,7 @@ contains
             if (p > 0 .and. allocated(in_pmod)) then
                 if (in_pmod(p)) return
             end if
+            if (lib_unit(p) > 0) return
             if (declared_external(nm)) return
             names = names//nm//'|'
         end subroutine consider
@@ -2781,7 +2871,8 @@ contains
                     end if
                     if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) == 0) then
                         do e = 1, nkids(st)
-                            if (nodes(kid(st, e))%a /= 0) return
+                            if (nodes(kid(st, e))%a /= 0 .and. &
+                                index(consts, '|'//nodes(kid(st, e))%name//'|') == 0) return
                         end do
                     end if
                 case (N_COMMON)
@@ -2811,6 +2902,8 @@ contains
             if (allocated(dsets)) call move_alloc(dsets, keep_dsets)
             call find_data_inits(u, .true.)
             yes = all(dinits%param)
+            call init_constants(u)
+            call lead_constants(u)
             do k = 1, size(dinits)
                 consts = consts//dinits(k)%name//'|'
             end do
@@ -3808,6 +3901,14 @@ contains
         h = int(mod(x, int(size(pm_slot), i8))) + 1
     end function pm_hash
 
+    !> The library (lib_modules) unit u is of, or 0.
+    integer function lib_unit(u) result(k)
+        integer, value :: u
+        k = 0
+        if (.not. allocated(lib_of) .or. u <= 0) return
+        if (u <= size(lib_of)) k = lib_of(u)
+    end function lib_unit
+
     !> Whether unit u is outside the module of external procedures and
     !> refers to procedures of it.
     logical function pm_user(u) result(yes)
@@ -3830,8 +3931,14 @@ contains
         character(*), intent(in) :: nm
         integer :: f
         yes = .false.
+        if (u <= 0) return
+        if (lib_unit(pm_find(nm)) > 0) then
+            ! (A procedure of a library module.)
+            yes = nm /= nodes(u)%name .and. names_procedure(u, nm)
+            return
+        end if
         if (.not. allocated(pmod)) return
-        if (len(pmod) == 0 .or. u <= 0) return
+        if (len(pmod) == 0) return
         ! (A dummy procedure declared PROCEDURE(name) instead.)
         yes = pdum_iface(u, nm) > 0
         if (yes) return
@@ -3849,6 +3956,16 @@ contains
         logical, intent(in) :: after_implicit
         integer :: q
         character(:), allocatable :: s
+        if (.not. after_implicit .and. allocated(lib_need)) then
+            do q = 1, size(lib_need, 2)
+                if (.not. allocated(lib_need(u, q)%s)) cycle
+                s = lib_need(u, q)%s(2:len(lib_need(u, q)%s) - 1)
+                do while (index(s, '|') > 0)
+                    s(index(s, '|'):index(s, '|')) = ','
+                end do
+                call put('use '//lib_modules(q)%name//', only: '//replace_commas(s))
+            end do
+        end if
         if (.not. allocated(pmod)) return
         if (len(pmod) == 0) return
         do q = 1, size(pm_unit)
@@ -4190,6 +4307,67 @@ contains
         name_char = name_start(c) .or. (c >= '0' .and. c <= '9') .or. c == '_'
     end function name_char
 
+    !> Where the numeric literal constant starting at t(a:a), a digit, ends:
+    !> digits, a fraction, an exponent (E, D or Q, a sign, digits) and a
+    !> kind (_ and a name or digits); not the "." of an operator, 1.eq.d.
+    integer function number_end(t, a) result(b)
+        character(*), intent(in) :: t
+        integer, intent(in) :: a
+        integer :: c
+        b = a
+        do while (b < len(t))
+            if (t(b + 1:b + 1) < '0' .or. t(b + 1:b + 1) > '9') exit
+            b = b + 1
+        end do
+        if (b < len(t)) then
+            if (t(b + 1:b + 1) == '.') then
+                c = b + 1
+                ! (1.eq.: an operator follows; 1.e5, 1.d0: an exponent.)
+                if (c < len(t)) then
+                    if (name_start(t(c + 1:c + 1)) .and. .not. exponent_at(c + 1)) return
+                end if
+                b = c
+                do while (b < len(t))
+                    if (t(b + 1:b + 1) < '0' .or. t(b + 1:b + 1) > '9') exit
+                    b = b + 1
+                end do
+            end if
+        end if
+        if (b < len(t)) then
+            if (exponent_at(b + 1)) then
+                b = b + 1
+                if (t(b + 1:b + 1) == '+' .or. t(b + 1:b + 1) == '-') b = b + 1
+                do while (b < len(t))
+                    if (t(b + 1:b + 1) < '0' .or. t(b + 1:b + 1) > '9') exit
+                    b = b + 1
+                end do
+            end if
+        end if
+        if (b < len(t)) then
+            if (t(b + 1:b + 1) == '_') then
+                b = b + 1
+                do while (b < len(t))
+                    if (.not. name_char(t(b + 1:b + 1))) exit
+                    b = b + 1
+                end do
+            end if
+        end if
+    contains
+        !> Whether an exponent starts at t(q:q): its letter, then digits or
+        !> a sign and digits.
+        logical function exponent_at(q) result(yes)
+            integer, intent(in) :: q
+            integer :: s
+            yes = .false.
+            if (q >= len(t)) return
+            if (index('eEdDqQ', t(q:q)) == 0) return
+            s = q + 1
+            if (t(s:s) == '+' .or. t(s:s) == '-') s = s + 1
+            if (s > len(t)) return
+            yes = t(s:s) >= '0' .and. t(s:s) <= '9'
+        end function exponent_at
+    end function number_end
+
     !> Whether text t names a word of list '|a|b|'.
     logical function names_any(t, list)
         character(*), intent(in) :: t, list
@@ -4211,6 +4389,9 @@ contains
                 end if
                 if (names_any) return
                 a = b + 1
+            else if (t(a:a) >= '0' .and. t(a:a) <= '9') then
+                ! (Not the exponent letter or kind of a number, 1.0d+00_rk.)
+                a = number_end(t, a) + 1
             else if (t(a:a) == '''' .or. t(a:a) == '"') then
                 b = index(t(a + 1:), t(a:a))
                 if (b == 0) return
@@ -4542,6 +4723,8 @@ contains
                         if (index(dums, '|'//w//'|') == 0) r = r//w//'|'
                     end if
                     x = y + 1
+                else if (s0(x:x) >= '0' .and. s0(x:x) <= '9') then
+                    x = number_end(s0, x) + 1
                 else if (s0(x:x) == '''' .or. s0(x:x) == '"') then
                     y = index(s0(x + 1:), s0(x:x))
                     if (y == 0) return
@@ -5496,6 +5679,8 @@ contains
         if (allocated(dinits)) call move_alloc(dinits, host_dinits)
         if (allocated(dsets)) call move_alloc(dsets, host_dsets)
         call find_data_inits(u, .true.)
+        call init_constants(u)
+        call lead_constants(u)
         call find_aliases(u)
         sf_from = len(out)
         call emit_uses(u, use_at)
@@ -6166,7 +6351,8 @@ contains
     end function dinit_of
 
     !> Declaration s of one entity with the value of dinits(q): PARAMETER
-    !> (not SAVE) for a named constant, and " = value".
+    !> (not SAVE) for a named constant, and " = value" (none for a variable
+    !> whose declaration has its value, init_constants).
     function initialized(s, q) result(r)
         character(*), intent(in) :: s
         integer, value :: q
@@ -6179,7 +6365,8 @@ contains
             if (p > 0) r = r(1:p - 1)//r(p + 6:)
             r = r//', parameter'
         end if
-        r = r//s(index(s, ' :: '):)//' = '//dinits(q)%init
+        r = r//s(index(s, ' :: '):)
+        if (len(dinits(q)%init) > 0) r = r//' = '//dinits(q)%init
     end function initialized
 
     !> The variables of unit u that DATA statements initialize whole and that
@@ -6234,6 +6421,335 @@ contains
         end do
         call element_inits(u, consts)
     end subroutine find_data_inits
+
+    !> The local variables of program or procedure u whose declaration gives
+    !> them a value that nothing in u (internal procedures included) may
+    !> change, added to dinits as named constants with that value (an empty
+    !> init: the declaration's own). Such a variable is SAVE and keeps its
+    !> value, so a named constant means the same: a whole variable of
+    !> intrinsic type declared once, with no attribute but SAVE and
+    !> DIMENSION that a named constant could not have, not named in
+    !> COMMON, EQUIVALENCE, NAMELIST or an attribute statement.
+    subroutine init_constants(u)
+        integer, value :: u
+        integer :: j, k, st, e, i, e2
+        integer(i8), parameter :: bad = int(DECL_PARAMETER + DECL_ALLOCATABLE + DECL_POINTER + DECL_TARGET + &
+                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + &
+                                            DECL_OPTIONAL + DECL_VOLATILE + DECL_EXTERNAL + DECL_PROTECTED + &
+                                            DECL_VALUE + DECL_CLASS + DECL_BIND + DECL_LEN_STAR + &
+                                            DECL_LEN_COLON + DECL_KIND + DECL_LEN + DECL_CONTIGUOUS, i8)
+        character(:), allocatable :: x
+        type(dinit_t) :: f
+        logical :: ok
+        if (.not. named_constants) return
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            if (nodes(st)%kind /= N_DECL) cycle
+            if (iand(nodes(st)%ival, bad) /= 0) cycle
+            select case (nodes(st)%op)
+            case (BASE_DERIVED, BASE_PROCEDURE, BASE_TYPEOF, BASE_IMPLICIT)
+                cycle
+            end select
+            do k = 1, nkids(st)
+                e = kid(st, k)
+                if (nodes(e)%a == 0 .or. nodes(e)%ival == 1 .or. nodes(e)%c /= 0) cycle
+                x = nodes(e)%name
+                if (dinit_of(st, x) > 0) cycle
+                ok = .true.
+                do i = 1, nkids(u)
+                    select case (nodes(kid(u, i))%kind)
+                    case (N_COMMON, N_EQUIV, N_NAMELIST, N_ATTR, N_DATA)
+                        if (mentions(kid(u, i), x)) ok = .false.
+                    case (N_DECL)
+                        ! (Declared once: not also in another declaration.)
+                        if (kid(u, i) /= st) then
+                            if (any([(nodes(kid(kid(u, i), e2))%name == x, e2=1, nkids(kid(u, i)))])) ok = .false.
+                        end if
+                    end select
+                    if (.not. ok) exit
+                end do
+                if (.not. ok) cycle
+                if (stmts_define(u, x)) cycle
+                if (element_passed(u, x)) cycle
+                f%name = x
+                f%decl = st
+                f%init = ''
+                f%param = .true.
+                dinits = [dinits, f]
+            end do
+        end do
+    end subroutine init_constants
+
+    !> The local variables of program or procedure u given a value by one of
+    !> the unlabeled assignments that begin its executable part, a constant
+    !> expression, and changed by nothing else in u (internal procedures
+    !> included): added to dinits as named constants with that value, the
+    !> assignment to dsets (left out). The assignment is reached once, before
+    !> anything else, so the variable holds that value wherever it is used.
+    !> A whole variable of intrinsic type, declared once with constant bounds
+    !> and length (as init_constants asks) or typed implicitly, not a dummy
+    !> or the function's result; the expression names only named constants
+    !> declared before its declaration (none, for one typed implicitly).
+    subroutine lead_constants(u)
+        integer, value :: u
+        integer :: j, k, st, decl, ent, at, i, e2
+        integer(i8), parameter :: bad = int(DECL_PARAMETER + DECL_ALLOCATABLE + DECL_POINTER + DECL_TARGET + &
+                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT + &
+                                            DECL_OPTIONAL + DECL_VOLATILE + DECL_EXTERNAL + DECL_PROTECTED + &
+                                            DECL_VALUE + DECL_CLASS + DECL_BIND + DECL_LEN_STAR + &
+                                            DECL_LEN_COLON + DECL_KIND + DECL_LEN + DECL_CONTIGUOUS, i8)
+        character(:), allocatable :: x
+        integer, allocatable :: run(:)
+        type(dinit_t) :: f
+        logical :: ok, started
+        if (.not. named_constants) return
+        allocate (run(0))
+        started = .false.
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            select case (nodes(st)%kind)
+            case (N_DECL, N_ATTR, N_DATA, N_IMPLICIT_NONE, N_USE, N_COMMON, N_EQUIV, N_NAMELIST, N_INTERFACE, &
+                  N_TYPEDEF, N_ACCESS, N_ENUM_TYPE)
+                if (started) exit
+                cycle
+            case (N_ASSIGN)
+                if (nodes(st)%label /= 0) exit
+            case default
+                exit
+            end select
+            started = .true.
+            run = [run, st]
+            if (nodes(nodes(st)%a)%kind /= N_NAME) cycle
+            x = nodes(nodes(st)%a)%name
+            ! (Not mentioned by an assignment before it, nor taken already.)
+            if (any([(mentions(run(i), x), i=1, size(run) - 1)])) cycle
+            if (any([(dinits(i)%name == x, i=1, size(dinits))])) cycle
+            if (x == nodes(u)%name) cycle
+            if (nodes(u)%b /= 0) then
+                if (nodes(nodes(u)%b)%name == x) cycle
+            end if
+            if (nodes(u)%a /= 0) then
+                if (any([(nodes(kid(nodes(u)%a, i))%name == x, i=1, nkids(nodes(u)%a))])) cycle
+            end if
+            ! (Its declaration, the only one.)
+            decl = 0
+            ent = 0
+            at = 0
+            ok = .true.
+            do i = 1, nkids(u)
+                select case (nodes(kid(u, i))%kind)
+                case (N_COMMON, N_EQUIV, N_NAMELIST, N_ATTR, N_DATA)
+                    if (mentions(kid(u, i), x)) ok = .false.
+                case (N_DECL)
+                    do e2 = 1, nkids(kid(u, i))
+                        if (nodes(kid(kid(u, i), e2))%name /= x) cycle
+                        if (decl /= 0) ok = .false.
+                        decl = kid(u, i)
+                        ent = kid(decl, e2)
+                        at = i
+                    end do
+                end select
+            end do
+            if (.not. ok) cycle
+            if (decl /= 0) then
+                if (.not. decl_ok()) cycle
+            else
+                if (ann(nodes(st)%a)%ty == TT_NONE .or. ann(nodes(st)%a)%ty == TT_DERIVED) cycle
+                if (ann(nodes(st)%a)%rank /= 0) cycle
+            end if
+            if (.not. const_ok(nodes(st)%b)) cycle
+            ! (Defined by nothing else.)
+            if (defined_elsewhere()) cycle
+            if (element_passed(u, x)) cycle
+            f%name = x
+            f%decl = decl
+            f%init = expr_text(nodes(st)%b)
+            f%param = .true.
+            dinits = [dinits, f]
+            dsets = [dsets, st]
+        end do
+    contains
+        !> The declaration allows a named constant: no attribute that one
+        !> cannot have, intrinsic type, no initializer, constant bounds and
+        !> length.
+        logical function decl_ok() result(yes)
+            integer :: sh, q, bnd
+            yes = .false.
+            if (iand(nodes(decl)%ival, bad) /= 0) return
+            select case (nodes(decl)%op)
+            case (BASE_DERIVED, BASE_PROCEDURE, BASE_TYPEOF, BASE_IMPLICIT)
+                return
+            end select
+            if (nodes(ent)%a /= 0 .or. nodes(ent)%c /= 0) return
+            if (nodes(decl)%c /= 0) then
+                if (nodes(nodes(decl)%c)%kind /= N_INT) return
+            end if
+            sh = nodes(ent)%b
+            if (sh == 0) sh = nodes(decl)%b
+            if (sh /= 0) then
+                if (nkids(sh) == 0) return
+                do q = 1, nkids(sh)
+                    bnd = kid(sh, q)
+                    if (nodes(bnd)%kind == N_RANGE) then
+                        if (nodes(bnd)%ival == 1 .or. nodes(bnd)%c /= 0) return
+                        if (.not. lit(nodes(bnd)%a) .or. .not. lit(nodes(bnd)%b)) return
+                    else if (.not. lit(bnd)) then
+                        return
+                    end if
+                end do
+            end if
+            yes = .true.
+        end function decl_ok
+
+        logical function lit(n)
+            integer, value :: n
+            integer(i8) :: v
+            lit = int_literal(n, v)
+        end function lit
+
+        !> Expression e is constant: literals (a named kind only one the
+        !> declaration's kind names), operators, intrinsic functions, array
+        !> constructors, and named constants declared before decl.
+        recursive logical function const_ok(e) result(yes)
+            integer, value :: e
+            integer :: q, v, p
+            character(:), allocatable :: t
+            yes = .false.
+            if (e <= 0 .or. e > size(ann)) return
+            select case (nodes(e)%kind)
+            case (N_INT, N_REAL, N_LOGIC, N_STR)
+                t = nodes(e)%name
+                p = index(t, '_', back=.true.)
+                if (nodes(e)%kind == N_STR) then
+                    p = 0
+                    if (len(t) > 0) then
+                        if (t(1:1) /= '"' .and. t(1:1) /= "'") p = index(t, '_')
+                    end if
+                end if
+                if (p > 0) then
+                    if (verify(t(p + 1:), '0123456789') /= 0) then
+                        if (decl == 0) return
+                        if (.not. mentions(nodes(decl)%a, t(p + 1:)) .and. .not. earlier(t(p + 1:))) return
+                    end if
+                end if
+                yes = .true.
+            case (N_CPLX)
+                yes = const_ok(nodes(e)%a) .and. const_ok(nodes(e)%b)
+            case (N_UNARY)
+                if (nodes(e)%op == OP_DEFINED) return
+                yes = const_ok(nodes(e)%a)
+            case (N_BINARY)
+                if (nodes(e)%op == OP_DEFINED) return
+                yes = const_ok(nodes(e)%a) .and. const_ok(nodes(e)%b)
+            case (N_CALL)
+                ! (A standard intrinsic function a constant expression may
+                ! reference, F2018 10.1.12: not one that asks about the
+                ! program's run, its images or a variable's status.)
+                if (ann(e)%callee /= CALLEE_INTRINSIC) return
+                if (index(STANDARD_FUNCTIONS, ' '//nodes(e)%name//' ') == 0) return
+                if (index(' allocated associated command_argument_count coshape extends_type_of failed_images '// &
+                          'get_team image_index image_status is_contiguous lcobound null num_images present '// &
+                          'same_type_as stopped_images team_number this_image ucobound ', &
+                          ' '//nodes(e)%name//' ') > 0) return
+                do q = 1, nkids(e)
+                    v = kid(e, q)
+                    if (nodes(v)%kind == N_KWARG) v = nodes(v)%a
+                    if (.not. const_ok(v)) return
+                end do
+                yes = .true.
+            case (N_ARRAY_CONS)
+                if (nodes(e)%op /= 0) return
+                do q = 1, nkids(e)
+                    if (.not. const_ok(kid(e, q))) return
+                end do
+                yes = .true.
+            case (N_NAME)
+                if (decl == 0) return
+                yes = earlier(nodes(e)%name)
+            end select
+        end function const_ok
+
+        !> Name nm is a named constant declared in u before decl: a
+        !> PARAMETER, or a variable taken as one (dinits) with its own
+        !> declaration.
+        logical function earlier(nm) result(yes)
+            character(*), intent(in) :: nm
+            integer :: q, d
+            yes = .false.
+            do q = 1, at - 1
+                d = kid(u, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                if (.not. any([(nodes(kid(d, e2))%name == nm, e2=1, nkids(d))])) cycle
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) /= 0) yes = .true.
+                if (dinit_of(d, nm) > 0) yes = dinits(dinit_of(d, nm))%param
+                return
+            end do
+        end function earlier
+
+        !> A statement of u other than st (internal procedures included) may
+        !> define x.
+        logical function defined_elsewhere() result(yes)
+            integer :: was, q
+            was = def_unit
+            def_unit = u
+            yes = .false.
+            do q = 1, nkids(u)
+                if (kid(u, q) == st) cycle
+                if (stmt_defines(kid(u, q), x)) then
+                    yes = .true.
+                    exit
+                end if
+            end do
+            def_unit = was
+        end function defined_elsewhere
+    end subroutine lead_constants
+
+    !> Whether an element of array x is an actual argument of a procedure
+    !> reference in the tree at n (other than of an intrinsic): sequence
+    !> association, which an element of a named constant cannot give; or x
+    !> is in the argument of IS_CONTIGUOUS or LOC.
+    recursive logical function element_passed(n, x) result(yes)
+        integer, value :: n
+        character(*), intent(in) :: x
+        integer :: j, v
+        logical :: call_like
+        yes = .false.
+        if (n <= 0 .or. n > size(nodes)) return
+        call_like = nodes(n)%kind == N_CALL_STMT
+        if (nodes(n)%kind == N_CALL .and. n <= size(ann)) then
+            call_like = ann(n)%callee /= CALLEE_NONE .and. ann(n)%callee /= CALLEE_INTRINSIC
+            ! (IS_CONTIGUOUS and LOC of a section of a constant differ from
+            ! those of a variable's.)
+            if (ann(n)%callee == CALLEE_INTRINSIC .and. &
+                (nodes(n)%name == 'is_contiguous' .or. nodes(n)%name == 'loc')) then
+                if (mentions(n, x)) then
+                    yes = .true.
+                    return
+                end if
+            end if
+        end if
+        if (call_like) then
+            do j = 1, nkids(n)
+                v = kid(n, j)
+                if (nodes(v)%kind == N_KWARG) v = nodes(v)%a
+                if (v <= 0 .or. v > size(ann)) cycle
+                if (nodes(v)%kind /= N_CALL .or. ann(v)%callee /= CALLEE_NONE) cycle
+                if (nodes(v)%name == x) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end if
+        ! (Of a program or procedure only its statements: its own fields are
+        ! not all expressions.)
+        if (nodes(n)%kind /= N_PROGRAM .and. nodes(n)%kind /= N_FUNCTION) &
+            yes = element_passed(nodes(n)%a, x) .or. element_passed(nodes(n)%b, x) .or. &
+                  element_passed(nodes(n)%c, x) .or. element_passed(nodes(n)%d, x)
+        do j = 1, nkids(n)
+            if (yes) return
+            yes = element_passed(kid(n, j), x)
+        end do
+    end function element_passed
 
     !> Arrays that DATA sets initialize element by element (DATA IMACH(1)
     !> /2/, IMACH(2) /31/, ...), each element once, with constant subscripts
@@ -6848,8 +7364,9 @@ contains
     end function actuals_define
 
     !> Whether call n (in unit def_unit) of an external procedure of the
-    !> file keeps its j-th actual argument: the dummy is INTENT(IN),
-    !> declared or as the typing pass finds it.
+    !> file, or of an internal procedure of def_unit, keeps its j-th actual
+    !> argument: the dummy is INTENT(IN), declared or as the typing pass
+    !> finds it.
     logical function keeps_arg(n, j) result(yes)
         integer, value :: n, j
         integer :: p, args, q, e
@@ -6862,6 +7379,7 @@ contains
             return
         end if
         p = file_procedure(def_unit, nodes(n)%name)
+        if (p <= 0) p = internal_named(def_unit, nodes(n)%name)
         if (p <= 0) return
         args = nodes(p)%a
         if (args <= 0) return
@@ -6875,6 +7393,22 @@ contains
         end do
         if (.not. yes) yes = dummy_in(p, nodes(kid(args, j))%name)
     end function keeps_arg
+
+    !> The internal procedure of unit u named nm, or 0.
+    integer function internal_named(u, nm) result(p)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: j, k, c
+        p = 0
+        do j = 1, nkids(u)
+            c = kid(u, j)
+            if (nodes(c)%kind /= N_CONTAINS) cycle
+            do k = 1, nkids(c)
+                if (.not. allocated(nodes(kid(c, k))%name)) cycle
+                if (nodes(kid(c, k))%name == nm) p = kid(c, k)
+            end do
+        end do
+    end function internal_named
 
     !> The variable designator e names (x in x, x(i), x(i)(1:2), x%c), or ''.
     recursive function designator_base(e) result(s)
@@ -8671,6 +9205,10 @@ contains
         case (N_TYPEDEF)
             call emit_typedef(st)
         case (N_ASSIGN)
+            ! (One that gives a named constant its value, lead_constants.)
+            if (allocated(dsets)) then
+                if (any(dsets == st)) return
+            end if
             call emit_hoists(st, lb)
             if (cond_assigned(st)) then
                 ! (Assigned in each branch, by emit_hoists.)

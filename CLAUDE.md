@@ -119,7 +119,9 @@ topic, and check `sf_typing.f90`/`sf_emit_fortran.f90` for the backend and
   what the Fortran backend writes (`--emit-fortran`).
 - `tests/errors/name.f90`: a program sfort must reject, ending with
   `! EXPECT-EXIT:` and `! EXPECT-STDERR:` comments.
-- `tests/multi/NAME/`: programs of several files (`ORDER` lists them).
+- `tests/multi/NAME/`: programs of several files (`ORDER` lists them; a
+  `LIBRARY` file also tests the backend writing library files as modules,
+  `--library-module`).
 
 and with documentation:
 - `docs/feature-status.md`: the feature's row (status, notes, test names).

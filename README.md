@@ -349,6 +349,13 @@ standard Fortran for each.
   interface body. `--verbose` lists those it keeps external and why.
   Callers compiled apart from the translation must then USE the module,
   or the translation be made with `--keep-external` or `--interfaces`.
+- A library (a file of procedures without a main program) becomes a module
+  of all its procedures with `sfort --emit-fortran --keep-unused
+  --module-name lib_mod lib.f90`; then `sfort --emit-fortran
+  --library-module lib_mod=lib.f90 lib.f90 test.f90` writes the programs
+  using it, which USE `lib_mod` for its procedures, leaving it out. The
+  two can be built apart, as the library and the test program of an fpm
+  package.
 - `--interfaces` keeps the external procedures external, as written, and
   writes a module of interfaces for them instead (`<file>_interfaces`, or
   `--module-name`), which every unit calling them USEs. Their names and
@@ -557,7 +564,9 @@ Old code comes out modernized: names typed implicitly (by IMPLICIT
 statements, `--implicit-typing` or a file in fixed form) are declared, each
 unit gets `implicit none`, IMPLICIT statements go, statement functions keep
 their form with their names declared, a variable DATA initializes and
-nothing changes becomes a named constant, and GO TOs that form loops and
+nothing changes becomes a named constant (with `--named-constants`, so does
+one an initializer or an assignment at the start of the executable part
+gives a constant value), and GO TOs that form loops and
 branches become DO, IF and SELECT CASE constructs (`--keep-goto` keeps
 them as written), COMMON blocks laid out alike in every unit become
 modules (`--keep-common` keeps them), external procedures become the

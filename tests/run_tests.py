@@ -36,7 +36,14 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       a backslash in a path runs only on Windows. GFORTRAN_ARGS
                       holds options gfortran needs too (-D, -I, ...). PREBUILD
                       lists sources compiled by "gfortran -c" before sfort
-                      runs (modules it reads from .mod files).
+                      runs (modules it reads from .mod files). A LIBRARY file
+                      (lines "MODULE FILE") also tests the Fortran backend
+                      writing each such FILE alone as module MODULE
+                      (--emit-fortran --keep-unused --module-name), then the
+                      program with --library-module MODULE=FILE: built with
+                      gfortran, it must print what the original does. EMIT
+                      lines "LIBRARY|PROGRAM CONTAINS|LACKS: text" check the
+                      text written for the libraries or the program.
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
                       --prompt ''"; its standard output and error must equal
                       name.out and name.err (an absent .err means none);
@@ -413,6 +420,51 @@ def multi_test(args, sfort, workdir, d):
         if s_err:
             detail += "sfort stderr: " + s_err.decode(errors="replace").strip() + "\n"
         return detail
+    if os.path.exists(os.path.join(d, "LIBRARY")):
+        return library_test(args, sfort, wdir, d, files, g_rc, g_out)
+    return None
+
+
+def library_test(args, sfort, wdir, d, files, g_rc, g_out):
+    """The backend's library modules (LIBRARY): each library file written
+    alone as its module, then the program using them; None if, built with
+    gfortran, it prints what the original (g_rc, g_out) does."""
+    libs = [line.split() for line in open(os.path.join(d, "LIBRARY"), encoding="utf-8") if line.strip()]
+    texts = {"LIBRARY": "", "PROGRAM": ""}
+    gens = []
+    for name, src in libs:
+        gen = os.path.join(wdir, name + ".f90")
+        rc, _, err = run([sfort, "--emit-fortran", "--keep-unused", "--module-name", name, src, "-o", gen], d)
+        if rc != 0:
+            return "sfort --emit-fortran of library " + src + " failed:\n" + err.decode(errors="replace")
+        gens.append(gen)
+        texts["LIBRARY"] += open(gen, encoding="utf-8").read()
+    gen = os.path.join(wdir, "program_lib.f90")
+    opts = []
+    for name, src in libs:
+        opts += ["--library-module", name + "=" + src]
+    rc, _, err = run([sfort, "--emit-fortran"] + opts + files + ["-o", gen], d)
+    if rc != 0:
+        return "sfort --emit-fortran --library-module failed:\n" + err.decode(errors="replace")
+    texts["PROGRAM"] = open(gen, encoding="utf-8").read()
+    emit = os.path.join(d, "EMIT")
+    if os.path.exists(emit):
+        for line in open(emit, encoding="utf-8").read().splitlines():
+            m = re.match(r"^(LIBRARY|PROGRAM) (CONTAINS|LACKS): (.*?)\s*$", line)
+            if not m:
+                continue
+            lines = [x.lstrip() for x in texts[m.group(1)].splitlines()]
+            has = any(m.group(3) in x for x in lines)
+            if has != (m.group(2) == "CONTAINS"):
+                return "the {} text {} {!r}".format(m.group(1).lower(), "lacks" if not has else "has", m.group(3))
+    exe = os.path.join(wdir, "library_test.exe")
+    rc, _, err = run([args.gfortran, "-J", wdir, "-o", exe] + gens + [gen], wdir)
+    if rc != 0:
+        return "gfortran could not compile the library modules and program:\n" + err.decode(errors="replace")
+    l_rc, l_out, _ = run([exe], wdir)
+    if l_rc != g_rc or normalize(l_out) != normalize(g_out):
+        return "with library modules: exit status {} (gfortran {})\n".format(l_rc, g_rc) + \
+            first_difference(normalize(l_out), normalize(g_out))
     return None
 
 

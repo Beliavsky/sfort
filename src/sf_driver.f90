@@ -12,9 +12,9 @@ module sf_driver
                          build_libraries
     use sf_typing, only: type_file, typing_implicit, dp_kinds
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
-                               keep_external, module_name_opt, use_interfaces, no_pure, &
+                               keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -40,6 +40,8 @@ module sf_driver
     !> their dummies) once the translation puts the units in one file.
     logical :: std_legacy = .false.
     character(:), allocatable :: out_path, fc_name
+    !> `--library-module NAME=FILE`, by option: NAME, and FILE.
+    type(string_t), allocatable :: lib_names(:), lib_files(:)
 
     !> A REPL step: where to save the state when the program stops; where to
     !> write the compile and run times ('' for nowhere), and the clock.
@@ -111,7 +113,7 @@ contains
     !> Fortran (--emit-fortran, --compile), or starts the REPL when no source
     !> file is given.
     subroutine run_command_line()
-        integer :: i, n, length
+        integer :: i, n, length, j, k
         character(:), allocatable :: arg, src, prompt
         type(string_t), allocatable :: paths(:)
         logical :: check_only, nologo, dump, background_compile
@@ -270,6 +272,8 @@ contains
                 rename_intrinsics = .true.
             case ('--share-constants')
                 share_constants = .true.
+            case ('--named-constants')
+                named_constants = .true.
             case ('--keep-function-results')
                 keep_results = .true.
             case ('--keep-specific-names')
@@ -322,7 +326,7 @@ contains
                 keep_generated = .true.
             case ('--dump-types')
                 want_types = .true.
-            case ('-o', '--fc', '--module-name')
+            case ('-o', '--fc', '--module-name', '--library-module')
                 if (i == n) then
                     write (error_unit, '(a)') 'sfort: '//arg//' needs a value'
                     call quit(EXIT_SOURCE_ERROR)
@@ -337,6 +341,14 @@ contains
                         out_path = v
                     else if (arg == '--module-name') then
                         module_name_opt = v
+                    else if (arg == '--library-module') then
+                        if (index(v, '=') < 2 .or. index(v, '=') == len(v)) then
+                            write (error_unit, '(a)') 'sfort: --library-module needs NAME=FILE'
+                            call quit(EXIT_SOURCE_ERROR)
+                        end if
+                        if (.not. allocated(lib_names)) allocate (lib_names(0), lib_files(0))
+                        lib_names = [lib_names, string_t(lower(v(1:index(v, '=') - 1)))]
+                        lib_files = [lib_files, string_t(v(index(v, '=') + 1:))]
                     else
                         fc_name = v
                     end if
@@ -411,7 +423,15 @@ contains
         ! first, and the sources read again.)
         if (add_module_stubs(src, paths)) call read_sources(paths, src)
         if (emit_only .or. compile_exe .or. want_types) then
-            call backend(paths(1)%s, src)
+            ! (Named after the first file that is not a library's.)
+            k = 1
+            if (allocated(lib_files)) then
+                do while (k < size(paths))
+                    if (.not. any([(lib_files(j)%s == paths(k)%s, j=1, size(lib_files))])) exit
+                    k = k + 1
+                end do
+            end if
+            call backend(paths(k)%s, src)
             call quit(0)
         end if
         call register_native(src)
@@ -432,9 +452,11 @@ contains
         integer :: root, k
         character(:), allocatable :: text, summary
         call register_native(src)
-        call compile_program(parse_source(src))
+        ! (With --emit-fortran, procedures with no main program: a library,
+        ! written as the module of its procedures; with --keep-unused, all.)
+        call compile_program(parse_source(src, emit_only .and. .not. compile_exe))
         call report_long_line()
-        root = parse_source(src)
+        root = parse_source(src, emit_only .and. .not. compile_exe)
         typing_implicit = implicit_typing
         if (allocated(ext_mods)) then
             allocate (external_modules(size(ext_mods)))
@@ -952,6 +974,10 @@ contains
         write (output_unit, '(a)') '  --interfaces       keep external procedures external, and write a module of interfaces'
         write (output_unit, '(a)') '                     for them instead (named with _interfaces), which their callers USE'
         write (output_unit, '(a)') '  --module-name NAME the name of that module'
+        write (output_unit, '(a)') '  --library-module NAME=FILE  with --emit-fortran or --compile, the external'
+        write (output_unit, '(a)') '                     procedures of source file FILE are those of a module NAME (written'
+        write (output_unit, '(a)') '                     by --emit-fortran --keep-unused --module-name NAME FILE): they'
+        write (output_unit, '(a)') '                     are left out, and the units calling them USE NAME'
         write (output_unit, '(a)') '  --intents=all      with --emit-fortran or --compile, the INTENTs given dummies without:'
         write (output_unit, '(a)') '                     none; sure (IN, OUT, and INOUT where every call changes one); all'
         write (output_unit, '(a)') '                     (the default: also INOUT for one changed only sometimes, unless a'
@@ -982,6 +1008,10 @@ contains
         write (output_unit, '(a)') '  --share-constants  with --emit-fortran or --compile, define once, in a module'
         write (output_unit, '(a)') '                     sfort_constants, named constants that several units define'
         write (output_unit, '(a)') '                     alike (--verbose lists them either way)'
+        write (output_unit, '(a)') '  --named-constants  with --emit-fortran or --compile, write as named constants the'
+        write (output_unit, '(a)') '                     local variables given a value once, by an initializer or by'
+        write (output_unit, '(a)') '                     an assignment at the start of the executable part, that'
+        write (output_unit, '(a)') '                     nothing changes'
         write (output_unit, '(a)') '  --keep-function-results  with --emit-fortran or --compile, write functions without'
         write (output_unit, '(a)') '                     RESULT as written, not with RESULT(name_res)'
         write (output_unit, '(a)') '  --keep-specific-names  with --emit-fortran or --compile, keep specific names of'
@@ -1961,7 +1991,21 @@ contains
                 call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)], 0)
             end if
             if (fixed_now) call add_fixed_range(first, line)
+            ! (Lines first to line - 1 are the file's: a library module's?)
+            if (allocated(lib_names)) then
+                if (.not. allocated(lib_modules)) allocate (lib_modules(0))
+                do j = 1, size(lib_files)
+                    if (lib_files(j)%s == paths(k)%s) &
+                        lib_modules = [lib_modules, lib_module_t(lib_names(j)%s, first, line - 1)]
+                end do
+            end if
         end do
+        if (allocated(lib_names)) then
+            if (size(lib_modules) < size(lib_names)) then
+                write (error_unit, '(a)') 'sfort: the FILE of --library-module NAME=FILE must be one of the source files'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+        end if
     end subroutine read_sources
 
     !> Append the text of file path to src, line being the line of the text

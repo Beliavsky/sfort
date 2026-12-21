@@ -1,0 +1,1 @@
+--emit-fortran --library-module stats_mod=stats.f90 main.f90

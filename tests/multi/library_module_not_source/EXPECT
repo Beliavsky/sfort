@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: the FILE of --library-module NAME=FILE must be one of the source files

@@ -40,6 +40,7 @@ Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortr
 | A deferred-length array assigned a zero-size constructor, `s = [character(len=5) ::]`, gets length 0, not 5 (F2018 10.2.1.3). 16.2 too. Test: zero_size_char_length | [gfortran_zero_size_char_length.f90](compiler-bugs/gfortran_zero_size_char_length.f90) | `0 5` | `0 0` | `0 5` | `0 5` |
 | The extension DTIME (function or subroutine form) stops the program with SIGSEGV on Windows (MinGW-w64); 16.2 works. Test: gnu_dtime | [gfortran_dtime_crash.f90](compiler-bugs/gfortran_dtime_crash.f90) | `T T T` | SIGSEGV | not tried | `T T T` |
 | Under IMPLICIT NONE (EXTERNAL) in the procedure itself, a reference to a dummy function that has the EXTERNAL attribute or an interface: "Dummy procedure 'f' at (1) requires an EXTERNAL attribute" (also in 16.2; a CALL of a dummy subroutine is accepted) | [gfortran_implicit_none_external_dummy.f90](compiler-bugs/gfortran_implicit_none_external_dummy.f90) | `6.0` | error | `6.0` | `6.0`; the backend writes plain IMPLICIT NONE in a procedure that references a dummy function |
+| FINDLOC of a named constant REAL array for an INTEGER value, folded as it compiles, finds nothing: `findloc(rp, 7, dim=2)` gives `0 0` (for a variable, or for the value 7.0, `2 1`); VALUE need only be in type conformance with ARRAY as for == (F2018 16.9.80). 16.2 too. Found by `sfort --compile --named-constants` on location_dim | [gfortran_findloc_constant_mixed.f90](compiler-bugs/gfortran_findloc_constant_mixed.f90) | `2 1` on each line | `0 0` on lines 2 and 4 | refuses the INTEGER value | `2 1` on each line |
 
 Larger programs that gfortran 17 fails on, kept as tests with `.out` files:
 
@@ -81,6 +82,7 @@ get them wrong:
 | Bug | Reproducer | Expected | ifx 2025 | gfortran 17 | sfort |
 |---|---|---|---|---|---|
 | The ASSOCIATE name of a zero-size CHARACTER constructor, `associate (c => [character(len=6) ::])`, has length 0, not its selector's 6. Test: zero_size_char_length | [ifx_associate_zero_size_char.f90](compiler-bugs/ifx_associate_zero_size_char.f90) | `0 6` | `0 0` | `0 6` | `0 6` |
+| FINDLOC of a REAL array for an INTEGER value is refused ("The intrinsic data types of the arguments must be the same"); VALUE need only be in type conformance with ARRAY as for == (F2018 16.9.80) | [gfortran_findloc_constant_mixed.f90](compiler-bugs/gfortran_findloc_constant_mixed.f90) | `2 1` on each line | a compile error | `0 0` on lines 2 and 4 (folded) | `2 1` on each line |
 
 - The structure constructor bug in the table above: ifx says the component
   is allocated; on the fuller test,
