@@ -394,3 +394,214 @@ REPL's line editing, signals), later a JIT, and TypeScript for an editor
 client. See [other-languages.md](other-languages.md).
 
 Proposed 2026-12-21.
+
+## sfix: name the values whose parts are taken, as Python allows
+
+`(a + b)%x`, `f(x)%comp`, `(s // t)(2:3)` and `[...](i)` are not Fortran
+(sfort reports them, with the standard form), but code written by LLMs has
+them, by analogy with Python. sfix could rewrite them with ASSOCIATE, which
+needs no declaration and so no type:
+
+```fortran
+print *, (a + b)%x
+```
+becomes
+```fortran
+associate (ab => a + b)
+    print *, ab%x
+end associate
+```
+
+- For statements evaluated once: assignment, CALL, PRINT/WRITE, an IF
+  statement, and the condition of an IF construct (the ASSOCIATE around
+  the whole construct).
+- Not a DO WHILE condition (evaluated on each pass) or an ELSE IF one
+  (evaluated only when the branches before are not taken): moving the
+  expression before them changes the program; report the line instead.
+- The associate name from the expression where short (`ab`), otherwise
+  `tmp`, not one of the names in scope.
+- Tests in `tests/sfix/`.
+
+Proposed 2026-12-21.
+
+## Backend: names in the case they are written
+
+The backend writes every name in lowercase (`totalSum` declared, `TOTALSUM`
+used: `totalsum` throughout). An option (`--name-case=declared`) would write
+each name as it is spelled where it is declared, or for a name without a
+declaration (implicitly typed, a dummy typed implicitly, the dummy of a
+statement function) where it first occurs:
+
+- every reference in its scope the same: `totalSum`, `MeanVal`, a component
+  `Xc` as in its type, a module procedure as in its module, the names the
+  backend makes from it (`MeanVal_res`);
+- intrinsic procedures and keywords in lowercase, as now;
+- code written all in capitals (a file or unit with no lowercase letters
+  outside comments and strings, as in most FORTRAN 77) in lowercase, as now;
+  otherwise the option would keep `TOTAL` and `X(I)` in modern code.
+
+Proposed 2026-12-21.
+
+## -Wunreachable: warn about code that cannot run
+
+An opt-in warning (not by default) for dead code that usually means a
+mistake, which neither gfortran nor ifx reports:
+
+- statements after an unconditional RETURN, STOP, ERROR STOP, GO TO, EXIT
+  or CYCLE that no label reaches (the backend's GO TO restructuring already
+  finds statements no branch reaches);
+- an ELSE IF or CASE arm that an earlier arm already covers, as a second
+  `else if (x > 0)` after `if (x > 0)`, or overlapping CASE ranges of
+  constants;
+- a DO loop whose constant bounds give no iterations.
+
+Not `if (.false.)` and conditions on named constants: those are written on
+purpose (debug output switched off, configuration flags). The backend's
+removal of `if (.false.)` code lists what it removes under `--verbose`.
+
+Proposed 2026-12-21.
+
+## -Wunused: warn about entities declared and never used
+
+An opt-in warning, with gfortran's messages where it has one (`-Wall`):
+
+- local variables never referenced (`Unused variable 'x'`), and those set
+  but never read (`Variable 'x' set but never used`);
+- dummy arguments never referenced (`Unused dummy argument`);
+- named constants never referenced (`Unused parameter`);
+- PRIVATE entities of a module that nothing in the module uses: variables
+  and named constants (gfortran reports only the variables), procedures,
+  types, interfaces and namelists. Without a public reference they cannot
+  be reached from outside, so they are dead code or a missing PUBLIC.
+
+Not COMMON objects or EQUIVALENCE and NAMELIST members. A dummy of a
+procedure passed as an argument or bound to a type has an interface fixed
+by others, so unused dummies are reported only with `-Wunused-dummy`
+(gfortran: with `-Wextra`).
+
+Proposed 2026-12-21.
+
+## Backend: leave out unused local variables
+
+The backend leaves out procedures and modules nothing refers to, and
+PRIVATE module entities nothing in the module uses, but keeps every local
+declaration. By default it would also leave out local variables and named
+constants of a procedure that nothing references (common in FORTRAN 77
+code: Burkardt's, NSWC's), with `--keep-unused-variables` to keep them and
+`--verbose` listing them. Not dummies, COMMON or module variables, or
+anything EQUIVALENCE, NAMELIST or DATA refers to (a DATA statement for an
+unused variable goes too); after the removal of `if (.false.)` code, which
+can leave more unused.
+
+Proposed 2026-12-21.
+
+## -Wdead-store: warn about values assigned and never read
+
+An opt-in warning for a dead store: an assignment whose value no path
+reads, because the variable is assigned again, or the procedure ends,
+before any reference to it.
+
+```fortran
+x = 0.0        ! dead: assigned again before a read
+x = f(y)
+```
+
+gfortran reports only variables never read at all
+(`-Wunused-but-set-variable`); GCC has no dead-store warning, Clang's
+static analyzer has. One usually means a mistake: a result assigned to the
+wrong variable, a misspelled name, an update overwritten before it is used.
+
+- Liveness over each procedure: branches, loops (a value read on the next
+  pass is read), GO TOs, early RETURN and STOP. The backend's analysis of
+  the dummies a call changes on some paths has part of it.
+- Not variables whose value is seen elsewhere: dummies with INTENT(OUT) or
+  INOUT (or none), function results, module and COMMON variables, SAVE
+  variables (read on the next call), TARGET and POINTER variables,
+  EQUIVALENCE members, the host's variables that internal procedures use,
+  VOLATILE and ASYNCHRONOUS ones.
+- By default only stores of computed values; a dead store of a constant,
+  often a deliberate initialization (`x = 0` before branches that all set
+  x), only with `-Wdead-store=all`.
+
+Proposed 2026-12-21.
+
+## -Wunguarded-optional: OPTIONAL dummies used without present()
+
+sfort stops at run time when an absent OPTIONAL dummy is referenced
+(`OPTIONAL argument "b" is not present`), but only on a run that omits it;
+`--check` and `gfortran -Wall -Wextra` say nothing. A static check would
+report each reference to an OPTIONAL dummy not in a branch where
+`present()` is known true (flow analysis, as for `-Wdead-store`; the
+backend's OPTIONAL specialization tracks present() guards already).
+
+Needing no guard: `present(b)`; passing b to an OPTIONAL dummy of another
+procedure; the F2023 conditional expression `(present(b) ? b : 0)`.
+
+Reported even without the option, since each is wrong whenever b is
+absent:
+
+- `if (present(b) .and. b > 0)`: Fortran does not promise to skip the
+  second operand, so b may be referenced while absent (nested IFs or a
+  conditional expression instead);
+- `merge(b, 0, present(b))`: every argument of MERGE is evaluated.
+
+Proposed 2026-12-21.
+
+## Warnings: a -W framework, and the warnings to add first
+
+sfort has no warnings: a program is accepted, rejected, or stopped at run
+time. Modeled on rfort's (see its `docs/usage.md`, about 100 warnings) and
+gfortran's: `-W<name>`, `-Wno-<name>`, `-Werror=<name>`, `-Wall`, `-Wextra`,
+gfortran's names where gfortran has the warning, each message at the
+source position as errors are. The entries above for `-Wunreachable`,
+`-Wunused`, `-Wdead-store` and `-Wunguarded-optional` use it.
+
+High priority: mistakes the run-time checks miss, or find only on the
+paths a run takes.
+
+- `-Wimplicit-save`: an initializer in a procedure's declaration gives the
+  variable SAVE (`integer :: count = 0` is not reset on each call); common
+  in LLM-written code.
+- `-Winteger-division`: an INTEGER quotient made REAL (`x = n/m` with REAL
+  x, `1/n*x`), and constant divisions with a remainder.
+- `-Wprecision-loss`: a default REAL literal or computation widened to a
+  higher kind (`real(dp) :: x = 0.1`).
+- `-Wcharacter-truncation`: a value of known length assigned or given as
+  initializer to a shorter CHARACTER variable.
+- `-Wshort-circuit` (`allocated(x) .and. size(x) > 0`) and `-Wmerge-guard`
+  (`merge(a(i), 0, i > 0)`, `merge(1/n, 0, n /= 0)`): with the
+  `.and.`/MERGE cases of `-Wunguarded-optional`.
+- `-Wformat-reversion` and `-Wformat-unused`: more output items than a
+  format's data edit descriptors (new records), or descriptors no item
+  reaches.
+- `-Wmaybe-uninitialized` (a local read on a path that does not assign it)
+  and `-Wintent-out-unset` (an INTENT(OUT) dummy some path does not
+  assign): sfort stops on such a read only on a path a run takes; the same
+  liveness as `-Wdead-store`.
+
+Medium priority: cheap, since the backend has the analysis already; the
+warning reports what it would change.
+
+- `-Wmissing-intent`, `-Wcould-be-intent-in`, `-Wcould-be-intent-out`
+  (INTENT inference);
+- `-Wcould-be-parameter` (`--named-constants`);
+- `-Wuse-without-only`, `-Wunused-only` (the ONLY lists the backend writes);
+- `-Wintrinsic-shadow`, `-Wkeyword-name` (names hiding intrinsics, which
+  `--rename-intrinsic-names` reports);
+- `-Wduplicate-constant` (`--share-constants`);
+- `-Wname-case` (with the name-case entry above);
+- `-Wunused-label` (labels the backend leaves out);
+- `-Wcould-be-allocatable`, `-Wcould-be-associate` (with the
+  POINTER-to-ALLOCATABLE and pointer-abbreviation entries above);
+- `-Wloop-runs-once`, `-Winfinite-loop`;
+- `-Wconversion` (narrowing conversions in assignments);
+- `-Wimplicit-open` (READ or WRITE on a unit never opened, which uses a
+  file `fort.N`).
+
+Left out: layout and style warnings (tabs, trailing blanks, semicolons,
+quotes, keyword case, line length, indentation, `::`, bare END, `.lt.`,
+`(/ /)`, labelled DO), which the backend rewrites anyway; and leaks,
+allocation state, ACTION mismatches and recursive I/O, which sfort stops
+on at run time.
+
+Proposed 2026-12-21.

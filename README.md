@@ -465,6 +465,10 @@ standard Fortran for each.
     `r = b * (1.0 + gam1(b)) * exp(b*log(z))`; products of names and
     numbers, products inside a sum, an argument or a subscript, and a
     relation's operands stay tight (`--tight-products`: all tight);
+  - with `--one-line-ifs`, an IF construct with no ELSE whose body is one
+    statement, written or made from `IF (c) GO TO`, becomes an IF statement,
+    `if (n == 0) return`, where it fits on a line; not when the body has a
+    comment line, another IF statement or a construct;
   - a statement function (obsolescent) becomes an internal function of
     its unit, PURE unless it calls a procedure in a unit that is not, its
     dummies INTENT(IN); its declarations in the unit go, and so do its

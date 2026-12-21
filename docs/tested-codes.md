@@ -480,6 +480,21 @@ CYCLE and EXIT, and GO TOs where control goes next anyway left out); most
 of those left jump forward past statements to a label several GO TOs
 share.
 
+Compared on 2026-12-21 with the repository's own modernization (Python
+passes, `nswc_mod.f90`): the library alone (`--keep-unused --elemental`)
+has 915 PURE procedures, 206 of them ELEMENTAL, against that version's
+689 and 175; every procedure that version declares PURE is PURE in
+sfort's too (the 9 it lists apart are statement functions, internal PURE
+functions in both). The translation compiles with `-std=f2018` once the
+backend stopped repeating an INTRINSIC statement the source has (DERFI's
+`INTRINSIC ERF`, where the library defines its own ERF), and with
+`--keep-external` the repository's 52 numerical tests
+(`tools/validate_sources.py`, linked with `-ffpe-trap=invalid,zero,overflow`)
+print exactly what they print with `nswc.f90`. Its COMMON blocks stay
+COMMON (1103 obsolescence warnings), since a library without a main
+program keeps them for its callers; that version makes them private
+module variables.
+
 Its size (1062 procedures, 106,000 lines) showed costs that grew with the
 square of a program's size, fixed on 2026-12-17: looking a name up scanned
 every symbol of the program (in the compiler and in the backend's typing),

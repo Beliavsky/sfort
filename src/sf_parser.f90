@@ -5271,6 +5271,7 @@ contains
                 slash_depth = slash_depth + 1
                 e = parse_constructor(l, c, '/')
                 slash_depth = slash_depth - 1
+                call part_of_value('(/ ... /)')
             else if (is_op(0, '(')) then
                 p = p + 1
                 e = parse_expr()
@@ -5300,6 +5301,7 @@ contains
                     end if
                 else
                     call expect_op(')')
+                    call part_of_value('(a + b)')
                     ! A variable in parentheses is a value, not the variable:
                     ! (x) passed as an argument is a copy.
                     select case (nodes(e)%kind)
@@ -5315,10 +5317,25 @@ contains
                 call std_require(2003, 'an array constructor in [ ]', l, c)
                 p = p + 1
                 e = parse_constructor(l, c, ']')
+                call part_of_value('[ ... ]')
             else
                 call error_here('expected an expression'//found())
             end if
         end select
+    contains
+        !> A component, subscript or substring of a value that is not a
+        !> variable, such as (a + b)%x or [1, 2, 3](2), is not Fortran (an
+        !> analogue of Python's (a + b).x): the value must be named first.
+        subroutine part_of_value(what)
+            character(*), intent(in) :: what
+            if (is_op(0, '%')) then
+                call error_here('a component of an expression, as in '//what//'%x, is not Fortran;'// &
+                                ' name the value first: associate (t => ...) ... t%x ... end associate')
+            else if (is_op(0, '(')) then
+                call error_here('a subscript or substring of an expression, as in '//what//'(2), is not'// &
+                                ' Fortran; name the value first: associate (t => ...) ... t(2) ... end associate')
+            end if
+        end subroutine part_of_value
     end function parse_primary
 
     !> Whether the parentheses starting here hold a substring range (a ":" at

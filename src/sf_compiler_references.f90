@@ -37,8 +37,23 @@ contains
             call resolve(nodes(n)%a, parent, pfound)
             ! (z%re and z%im of COMPLEX z are not components: complex_part.)
             if (complex_base(nodes(n)%a, parent, pfound)) return
-            if (.not. pfound .or. parent%dt == 0) &
+            if (.not. pfound .or. parent%dt == 0) then
+                ! (The result of a function is a value, not a variable.)
+                if (nodes(nodes(n)%a)%kind == N_CALL .and. .not. pfound) then
+                    id = lookup(nodes(nodes(n)%a)%name)
+                    if (id == 0) then
+                        k = 1
+                    else if (syms(id)%proc > 0) then
+                        k = 1
+                    else
+                        k = 0
+                    end if
+                    if (k == 1) call error_at(n, 'a component of a function result, as in f(x)%'// &
+                        nodes(n)%name//', is not Fortran; name the value first: associate (t => f(x)) ... t%'// &
+                        nodes(n)%name//' ... end associate')
+                end if
                 call error_at(n, 'only a variable of derived type has components, such as "%'//nodes(n)%name//'"')
+            end if
             dt = parent%dt
             c = 0
             do k = 1, dtypes(dt)%ncomp

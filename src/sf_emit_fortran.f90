@@ -21,7 +21,7 @@ module sf_emit_fortran
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
-              keep_stmt_fns, error_stop
+              keep_stmt_fns, error_stop, one_line_ifs
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -299,6 +299,11 @@ module sf_emit_fortran
     !> the expression being written is an operand of an operator; in_chain,
     !> a factor of a product being spaced.
     logical :: spaced_products = .true.
+    !> Whether an IF construct with no ELSE whose body is one statement is
+    !> written as an IF statement (`--one-line-ifs`), as IF (c) statement,
+    !> where that is one line and the statement may be the action of an
+    !> IF statement (not another IF statement, nor a construct).
+    logical :: one_line_ifs = .false.
     logical :: in_operand = .false., in_chain = .false.
     logical :: cap_next = .true.
     integer :: cmt_end = -1
@@ -3997,6 +4002,48 @@ contains
         yes = names_procedure(u, nm)
     end function pm_ref
 
+    !> The names of the list s (separated by ", ") that no INTRINSIC
+    !> statement of unit u lists: a name may be given the attribute only once.
+    function not_declared_intrinsic(u, s) result(r)
+        integer, value :: u
+        character(*), intent(in) :: s
+        character(:), allocatable :: r, nm
+        integer :: i, j, k, st
+        logical :: listed
+        r = ''
+        i = 1
+        do while (i <= len(s))
+            j = index(s(i:), ',')
+            if (j == 0) then
+                j = len(s) + 1
+            else
+                j = i + j - 1
+            end if
+            nm = trim(adjustl(s(i:j - 1)))
+            i = j + 1
+            listed = .false.
+            do k = 1, nkids(u)
+                st = kid(u, k)
+                if (nodes(st)%kind /= N_ATTR) cycle
+                if (any_kid_named(st, nm)) listed = .true.
+            end do
+            if (listed .or. len(nm) == 0) cycle
+            if (len(r) > 0) r = r//', '
+            r = r//nm
+        end do
+    contains
+        logical function any_kid_named(st, nm)
+            integer, value :: st
+            character(*), intent(in) :: nm
+            integer :: q
+            any_kid_named = .false.
+            do q = 1, nkids(st)
+                if (.not. allocated(nodes(kid(st, q))%name)) cycle
+                if (nodes(kid(st, q))%name == nm) any_kid_named = .true.
+            end do
+        end function any_kid_named
+    end function not_declared_intrinsic
+
     !> What unit u of the file needs from the module of external procedures
     !> (USE of it; or, in it, INTRINSIC for intrinsics of its names).
     subroutine pm_uses(u, after_implicit)
@@ -4027,7 +4074,9 @@ contains
             if (use_interfaces) then
                 if (.not. after_implicit) call put('use '//pmod//', only: '//s)
             else if (in_pmod(u) .and. after_implicit) then
-                call put('intrinsic :: '//s)
+                ! (Not the names the unit's own INTRINSIC statement lists.)
+                s = not_declared_intrinsic(u, s)
+                if (len(s) > 0) call put('intrinsic :: '//s)
             else if (.not. in_pmod(u) .and. .not. after_implicit) then
                 call put('use '//pmod//', only: '//s)
             end if
@@ -8906,7 +8955,7 @@ contains
     !> more statements that start at l, those its ELSE block.
     recursive integer function skip_pattern(p, k, to) result(e)
         integer, value :: p, k, to
-        integer :: s, l, c, g, j, u, ml, m2, gm
+        integer :: s, l, c, g, j, u, ml, m2, gm, at
         logical :: with_else
         e = 0
         s = kid(p, k)
@@ -8931,7 +8980,10 @@ contains
             end if
         end if
         call replace_refs(g, GOTO_DROPPED)
+        ! (Where the IF line starts, for collapse_if.)
+        at = len(out) + 1
         call put_from(s, label_of(s)//'if ('//negated(c)//') then')
+        at = max(at, index(out(1:len(out) - 1), achar(10), back=.true.) + 1)
         if (with_else) then
             call replace_refs(gm, GOTO_DROPPED)
             call emit_range_in(p, k + 1, j - 2)
@@ -8941,6 +8993,7 @@ contains
         else
             call emit_range_in(p, k + 1, j - 1)
             e = j - 1
+            if (collapse_if(at)) return
         end if
         call put('end if')
     end function skip_pattern
@@ -9267,7 +9320,7 @@ contains
                 call put(lb//expr_text(nodes(st)%a)//' = '//expr_text(nodes(st)%b))
             end if
         case (N_IF)
-            if (nodes(st)%ival == 1) then
+            if (nodes(st)%ival == 1 .or. one_line_if(st)) then
                 call emit_logical_if(st, lb)
                 return
             end if
@@ -9611,6 +9664,102 @@ contains
     !> A logical IF (with label lb): IF (c) statement as in the source when
     !> its statement is written as one line, else (temporaries before it, or
     !> continuation lines) an IF construct.
+    !> Whether IF construct st may be written as an IF statement
+    !> (`--one-line-ifs`): unnamed, with no ELSE IF or ELSE (emit_logical_if
+    !> keeps the construct unless its body is written as one statement that
+    !> an IF statement may hold, one_line_body).
+    logical function one_line_if(st) result(yes)
+        integer, value :: st
+        integer :: arm
+        yes = .false.
+        if (.not. one_line_ifs) return
+        if (nkids(st) /= 1) return
+        if (allocated(nodes(st)%name)) then
+            if (len(nodes(st)%name) > 0) return
+        end if
+        arm = kid(st, 1)
+        yes = nodes(arm)%a /= 0
+    end function one_line_if
+
+    !> Whether text, the body of an IF construct as written, is one line an
+    !> IF statement may hold: not a comment, continued, labelled, another
+    !> IF statement, or the start or end of a construct.
+    logical function one_line_body(text) result(ok)
+        character(*), intent(in) :: text
+        character(:), allocatable :: body
+        integer :: nl
+        ok = .false.
+        nl = index(text, achar(10))
+        if (nl /= len(text) .or. nl < 2) return
+        body = trim(adjustl(text(1:nl - 1)))
+        if (len(body) == 0) return
+        if (body(1:1) == '!' .or. body(len(body):len(body)) == '&') return
+        if (verify(body(1:1), '0123456789') == 0) return
+        if (starts_word(body, 'if') .or. starts_word(body, 'end') .or. starts_word(body, 'else') .or. &
+            starts_word(body, 'do') .or. starts_word(body, 'select') .or. starts_word(body, 'block') .or. &
+            starts_word(body, 'associate') .or. starts_word(body, 'where') .or. starts_word(body, 'forall') .or. &
+            starts_word(body, 'case') .or. starts_word(body, 'critical')) return
+        ! (A construct with a name, n: do.)
+        if (index(body, ':') > 1) then
+            if (verify(body(1:index(body, ':') - 1), 'abcdefghijklmnopqrstuvwxyz0123456789_') == 0 .and. &
+                body(index(body, ':') + 1:min(len(body), index(body, ':') + 1)) /= ':') return
+        end if
+        ok = .true.
+    contains
+        logical function starts_word(s, w)
+            character(*), intent(in) :: s, w
+            starts_word = .false.
+            if (len(s) < len(w)) return
+            if (s(1:len(w)) /= w) return
+            if (len(s) == len(w)) then
+                starts_word = .true.
+            else
+                starts_word = verify(s(len(w) + 1:len(w) + 1), 'abcdefghijklmnopqrstuvwxyz0123456789_') /= 0
+            end if
+        end function starts_word
+    end function one_line_body
+
+    !> With `--one-line-ifs`, the IF construct written so far from position
+    !> at of out (its IF line and a body, without END IF) made an IF
+    !> statement, if (c) statement, where its body is one line that an IF
+    !> statement may hold and the result fits on a line; whether it was.
+    logical function collapse_if(at) result(done)
+        integer, intent(in) :: at
+        character(:), allocatable :: head, rest, body, code, c
+        integer :: nl, i
+        character :: q
+        done = .false.
+        if (.not. one_line_ifs) return
+        if (at < 1 .or. at > len(out)) return
+        nl = index(out(at:), achar(10))
+        if (nl == 0) return
+        head = out(at:at + nl - 2)
+        rest = out(at + nl:)
+        if (len(head) < 6) return
+        if (head(len(head) - 5:) /= ') then' .or. index(head, '!') > 0) return
+        if (.not. one_line_body(rest)) return
+        body = trim(adjustl(rest(1:len(rest) - 1)))
+        ! (Its trailing comment, kept for the end.)
+        code = body
+        c = ''
+        q = ' '
+        do i = 1, len(body)
+            if (q /= ' ') then
+                if (body(i:i) == q) q = ' '
+            else if (body(i:i) == '"' .or. body(i:i) == "'") then
+                q = body(i:i)
+            else if (body(i:i) == '!') then
+                code = trim(body(1:i - 1))
+                c = '  '//body(i:)
+                exit
+            end if
+        end do
+        head = head(1:len(head) - 4)//code//c
+        if (len(head) > 132) return
+        out = out(1:at - 1)//head//achar(10)
+        done = .true.
+    end function collapse_if
+
     recursive subroutine emit_logical_if(st, lb)
         integer, value :: st
         character(*), intent(in) :: lb
@@ -9626,10 +9775,7 @@ contains
         out = saved
         nl = index(block_body, achar(10))
         body = ''
-        if (nl == len(block_body) .and. nl > 0) body = trim(adjustl(block_body(1:nl - 1)))
-        if (len(body) > 0) then
-            if (body(1:1) == '!' .or. body(len(body):len(body)) == '&') body = ''
-        end if
+        if (one_line_body(block_body)) body = trim(adjustl(block_body(1:nl - 1)))
         if (len(body) == 0) then
             call put(lb//'if ('//cond_text(nodes(arm)%a)//') then')
             out = out//block_body
