@@ -126,3 +126,19 @@ subroutine r8vec_ramp ( n, x )
 
   return
 end
+subroutine count_call ( )
+
+!*****************************************************************************80
+!
+!! count_call() counts its calls in COMMON /calls/, which the program also
+!  declares: a library's COMMON blocks stay COMMON, shared with its users.
+!
+  implicit none
+
+  integer ncall
+  common /calls/ ncall
+
+  ncall = ncall + 1
+
+  return
+end

@@ -330,7 +330,7 @@ output, 60 are rejected and 15 stop with a run-time error:
 
 - 37 stop at `character*(*) A, B*n` (DMATP, DPRPL, DPLOT): CHARACTER
   entities of different lengths in one declaration with `*`, not
-  supported yet.
+  supported then (supported since 2026-12-21, `char_entity_lengths_star`).
 - 14 stop at a bug in DERF and SERF, which pass one variable for two
   dummies that are both assigned (see [code-bugs.md](code-bugs.md)).
 - 6 stop at DATA for an object of a COMMON block that EQUIVALENCE lays an

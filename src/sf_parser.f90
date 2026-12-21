@@ -3088,6 +3088,23 @@ contains
     !> declaration to the statement (so that a PARAMETER value or a DIMENSION
     !> may use constants defined before it). A name with no type
     !> declaration gets a BASE_IMPLICIT one. nd dummies (from args) keep SAVE off.
+    !> Declaration d, of entity e alone, given e's length of its own (from
+    !> name*n, in d of e): n, or assumed length for the node "*"; the
+    !> length the statement had (and its * or :) is not e's.
+    subroutine own_length(d, e)
+        integer, value :: d, e
+        integer :: x
+        x = nodes(e)%d
+        nodes(e)%d = 0
+        nodes(d)%ival = iand(nodes(d)%ival, not(int(DECL_LEN_STAR + DECL_LEN_COLON, i8)))
+        if (nodes(x)%kind == N_NAME .and. nodes(x)%name == '*') then
+            nodes(d)%c = 0
+            nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_STAR, i8))
+        else
+            nodes(d)%c = x
+        end if
+    end subroutine own_length
+
     subroutine normalize_spec(unit, args)
         integer, value :: unit, args
         integer, allocatable :: list(:), out(:)
@@ -3122,11 +3139,9 @@ contains
                     nodes(d)%nk = 0
                     deallocate (nodes(d)%kids)
                     call add_kid(d, kid(s, j))
-                    ! (CHARACTER name*n of a length of its own.)
-                    if (nodes(kid(s, j))%d /= 0) then
-                        nodes(d)%c = nodes(kid(s, j))%d
-                        nodes(kid(s, j))%d = 0
-                    end if
+                    ! (CHARACTER name*n of a length of its own; name*(*)
+                    ! assumed length, its d the node "*".)
+                    if (nodes(kid(s, j))%d /= 0) call own_length(d, kid(s, j))
                     call push(list, nl, d)
                 end do
             else
@@ -3242,6 +3257,9 @@ contains
                 if (nodes(s)%kind /= N_DECL) cycle
                 if (iand(nodes(s)%ival, int(DECL_PARAMETER, i8)) /= 0) cycle
                 if (is_arg(nodes(kid(s, 1))%name)) cycle
+                ! (Not an object of a COMMON block, which may not have the
+                ! SAVE attribute: the block is saved, F2018 8.5.16.)
+                if (in_common_stmt(nodes(kid(s, 1))%name)) cycle
                 nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
             end do
         end if
@@ -3261,6 +3279,20 @@ contains
         nodes(unit)%kids = out(1:no)
         nodes(unit)%nk = no
     contains
+        !> Whether name is an object of a COMMON statement of the unit.
+        logical function in_common_stmt(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q, g, t, w
+            yes = .false.
+            do q = 1, n
+                t = kid(unit, q)
+                if (nodes(t)%kind /= N_COMMON) cycle
+                do g = 1, nkids(t)
+                    if (any([(nodes(kid(kid(t, g), w))%name == name, w=1, nkids(kid(t, g)))])) yes = .true.
+                end do
+            end do
+        end function in_common_stmt
+
         !> A variable given a value by DATA is SAVEd, as by an initializer.
         subroutine data_saves()
             integer :: q, t, w, x
@@ -3813,20 +3845,21 @@ contains
                     nodes(s)%c = ent_len
                     if (ent_star) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_LEN_STAR, i8))
                     len_from_entity = .true.
-                else if (.not. (len_from_entity .and. same_length(nodes(s)%c, ent_len))) then
+                else if (.not. (len_from_entity .and. same_length(nodes(s)%c, ent_len) .and. &
+                                (ent_star .eqv. iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0))) then
                     ! A length of its own: d, for normalize_spec, which
-                    ! gives the entity a declaration of its own.
-                    if (ent_star .or. iand(int(nodes(s)%ival), DECL_LEN_STAR + DECL_LEN_COLON) /= 0) &
-                        call error_here('CHARACTER entities of different lengths in one declaration are not '// &
-                                        'supported yet with * or :; declare them separately')
-                    nodes(e)%d = ent_len
+                    ! gives the entity a declaration of its own (name*(*):
+                    ! a node "*", assumed length).
+                    if (ent_star) then
+                        call set_d(e, new_node(N_NAME, cur_line(), cur_col()))
+                        nodes(nodes(e)%d)%name = '*'
+                    else
+                        nodes(e)%d = ent_len
+                    end if
                 end if
             else if (base == BASE_CHARACTER) then
                 if (len_from_entity) then
                     ! (The declaration's length, 1, after name*n set it.)
-                    if (iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0) &
-                        call error_here('CHARACTER entities of different lengths in one declaration are not '// &
-                                        'supported yet with *; declare them separately')
                     call set_d(e, new_node(N_INT, cur_line(), cur_col()))
                     nodes(nodes(e)%d)%name = '1'
                     nodes(nodes(e)%d)%ival = 1
@@ -5504,10 +5537,7 @@ contains
                     nodes(dd)%nk = 0
                     deallocate (nodes(dd)%kids)
                     call add_kid(dd, kid(d, j))
-                    if (nodes(kid(d, j))%d /= 0) then
-                        nodes(dd)%c = nodes(kid(d, j))%d
-                        nodes(kid(d, j))%d = 0
-                    end if
+                    if (nodes(kid(d, j))%d /= 0) call own_length(dd, kid(d, j))
                     call add_kid(s, dd)
                 end do
             else

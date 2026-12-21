@@ -385,3 +385,12 @@ Proposed 2026-12-21.
    copyright notice are listed).
 
 Proposed 2026-12-21.
+
+## A branch allowing other languages
+
+sfort stays in Fortran; a branch could use C where Fortran cannot do the
+job (calls of compiled libraries through libffi, threaded VM dispatch, the
+REPL's line editing, signals), later a JIT, and TypeScript for an editor
+client. See [other-languages.md](other-languages.md).
+
+Proposed 2026-12-21.

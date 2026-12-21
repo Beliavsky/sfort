@@ -2146,7 +2146,10 @@ unit from the source text as written, between the lines its node records
 
 - A COMMON block becomes a module, `common_NAME`, when every unit written
   lays it out alike (`plan_commons`, before any unit is written;
-  `--keep-common` turns it off): the same sequence of objects (or the
+  `--keep-common` turns it off; not in a library: written alone, without
+  a main program, its users may declare the block, and in the program
+  using it, `--library-module`, a block a library unit has stays COMMON,
+  `library_lines`, the two runs writing the block alike): the same sequence of objects (or the
   first of them), each INTEGER, REAL, COMPLEX, LOGICAL or CHARACTER of the
   same kind, length and shape, the bounds and lengths constants (named
   constants by their values, `unit_const_int`). The module declares the

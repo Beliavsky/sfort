@@ -91,6 +91,19 @@ def used_files(mods, text):
     return order
 
 
+def test_file(mods, code):
+    """The converted test of code in mods: NAME_test/NAME_test.f90, or in
+    another directory (sgmga_test/sgmga_size_test.f90); None if none."""
+    f = os.path.join(mods, code + "_test", code + "_test.f90")
+    if os.path.isfile(f):
+        return f
+    for d in sorted(os.listdir(mods)):
+        f = os.path.join(mods, d, code + "_test.f90")
+        if os.path.isfile(f):
+            return f
+    return None
+
+
 def run(cmd, cwd=None):
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL)
@@ -165,8 +178,12 @@ def make_package(cat, codes, args, rep, report):
         if not t.startswith("kept"):
             report.append((cat, code, "test not converted: " + t))
             continue
-        tdir = os.path.join(args.modules, code + "_test")
-        text = open(os.path.join(tdir, code + "_test.f90"), encoding="utf-8").read()
+        tfile = test_file(args.modules, code)
+        if tfile is None:
+            report.append((cat, code, "the test kept is not in " + args.modules))
+            continue
+        tdir = os.path.dirname(tfile)
+        text = open(tfile, encoding="utf-8").read()
         used = used_files(args.modules, text)
         why = ""
         for f in used:
@@ -184,9 +201,9 @@ def make_package(cat, codes, args, rep, report):
                 shutil.copy(f, os.path.join(pdir, "src"))
                 lic.update(m.group(1).upper().replace("GNU ", "")
                            for m in LICENSE_LINE.finditer(open(f, encoding="utf-8").read()))
-        shutil.copy(os.path.join(tdir, code + "_test.f90"), os.path.join(pdir, "test"))
+        shutil.copy(tfile, os.path.join(pdir, "test"))
         for f in sorted(os.listdir(tdir)):
-            if not f.endswith(".f90"):
+            if not f.endswith(".f90") and os.path.isfile(os.path.join(tdir, f)):
                 shutil.copy(os.path.join(tdir, f), pdir)
         fixed = "corrected" in t or "corrected" in rep.get(code, "")
         kept.append((code, desc, fixed))

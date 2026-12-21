@@ -13,6 +13,8 @@ burkardt_packages.py:
   OUT/NAME_test/NAME_test.f90  its test program, which USEs the modules
                                (--library-module), with the test's data
                                files and the original output NAME_test.txt
+                               (a test in another directory, as
+                               sgmga_test/sgmga_size_test.f90, stays there)
   OUT/sfort_kinds/             the module of the kind dp that the others use
   OUT/report.txt               what became of each code, and why
   OUT/README.md
@@ -23,7 +25,8 @@ from that. Each library is converted once, in the context of its own test
 USEd). Each test is checked before it is kept: built with gfortran from
 the files as written in OUT, it must print what the original program
 prints (but for lines with the date and time; a program whose runs differ,
-from RANDOM_NUMBER without a seed, is compared with its seed fixed), and
+from random numbers or the clocks, is compared with the seed and the
+clocks fixed in it and its libraries, converted the same way), and
 pass gfortran's run-time checks as fpm test builds code. A library is kept
 when a test that uses it is kept.
 
@@ -207,9 +210,9 @@ def check_test(code, corpus, libs, work):
     """Code's test converted and checked: {text, helpers, data, uses,
     fixed} or a reason (str). libs: name: convert_library's result."""
     manifest = corpus.tests[code]
-    tdir = os.path.join(corpus.src, code + "_test")
-    if os.path.dirname(os.path.abspath(manifest[-1])).lower() != os.path.abspath(tdir).lower():
-        return "the test is not one file in " + code + "_test"
+    # (The test's directory, usually NAME_test; some codes have several
+    # tests in one, as sgmga_test/sgmga_size_test.f90.)
+    tdir = os.path.dirname(os.path.abspath(manifest[-1]))
     names = [lib_name(l) for l in manifest[:-1]]
     for n in names:
         if isinstance(libs.get(n), str):
@@ -273,7 +276,7 @@ def check_test(code, corpus, libs, work):
         return "the original does not build"
     o1, o2, n1 = run([old_exe], rund), run([old_exe], rund), run([new_exe], rund)
     if (o1[0], masked(o1[1])) != (o2[0], masked(o2[1])):
-        why = seeded_check(test_src, lib_srcs, files[:-1], corpus, work, rund)
+        why = fixed_check(srcs, corpus, work, rund)
         if why:
             return why
     elif (n1[0], masked(n1[1])) != (o1[0], masked(o1[1])):
@@ -288,48 +291,188 @@ def check_test(code, corpus, libs, work):
     if c[0] != o1[0]:
         return "fails gfortran's run-time checks: " + first_line(c[2], "runtime error")
     return {"text": text, "helpers": helpers, "data": data, "uses": order, "fixed": fixed,
-            "source": test_src}
+            "source": test_src, "dir": os.path.relpath(tdir, corpus.src),
+            "name": os.path.splitext(os.path.basename(test_src))[0] + ".f90"}
 
 
-def seeded_check(test_src, lib_srcs, lib_files, corpus, work, rund):
-    """For a test whose runs differ: the test with its seed fixed, as
-    converted, must print what the original with its seed fixed does; ''
-    if so, else why not."""
-    sd = os.path.join(work, "seeded")
+# The fixed seed as a module (compare_manifests.py's is an external
+# subroutine, which a library converted alone could not call).
+FIXED_SEED_MODULE = "sfort_fixed_seed"
+FIXED_SEED_MODULE_SOURCE = """! A fixed seed in place of the operating system's, for RANDOM_SEED called
+! without arguments (added by burkardt_modules.py, for its checks).
+module sfort_fixed_seed
+   implicit none
+   private
+   public :: fixseed_rnd
+contains
+   subroutine fixseed_rnd()
+      integer :: n, i
+      integer, allocatable :: seed(:)
+      call random_seed(size=n)
+      allocate (seed(n))
+      seed = [(1234567 + 7919*i, i = 1, n)]
+      call random_seed(put=seed)
+   end subroutine fixseed_rnd
+end module sfort_fixed_seed
+"""
+SEED_CALL = re.compile(r"\bcall\s+" + cm.FIXED_SEED_NAME + r"\b", re.I)
+
+
+def add_seed_uses(lines, fixed):
+    """A USE of FIXED_SEED_MODULE in each unit of lines that calls
+    fixseed_rnd (as fix_seed_lines puts it in), after the unit's first
+    statement."""
+    stack, need, j = [], set(), 0
+    while j < len(lines):
+        line = lines[j]
+        if fixed:
+            if line[:1] in ("c", "C", "*", "!") or (len(line) > 5 and line[5] not in (" ", "0", "\t", "\r")):
+                j += 1
+                continue
+            st = line[6:].strip() if len(line) > 6 else ""
+        else:
+            st = line.strip()
+        code = st.split("!")[0].rstrip()
+        low = code.lower()
+        if not code:
+            j += 1
+            continue
+        if cm.UNIT_END.match(low) and stack:
+            stack.pop()
+        elif cm.UNIT_HEAD.match(low) and not low.startswith("end"):
+            k = j
+            if fixed:
+                while k + 1 < len(lines) and len(lines[k + 1]) > 5 and lines[k + 1][:1] not in ("c", "C", "*", "!") \
+                        and lines[k + 1][5] not in (" ", "0", "\t", "\r"):
+                    k += 1
+            else:
+                while lines[k].split("!")[0].rstrip().endswith("&") and k + 1 < len(lines):
+                    k += 1
+            stack.append(k + 1)
+            j = k + 1
+            continue
+        if SEED_CALL.search(code) and stack:
+            need.add(stack[-1])
+        j += 1
+    for k in sorted(need, reverse=True):
+        lines.insert(k, ("      " if fixed else "  ") + "use " + FIXED_SEED_MODULE)
+    return len(need)
+
+
+def fixed_copies(srcs, d):
+    """Copies in d of srcs (libraries, then the test) with the random seed
+    and the clocks fixed (compare_manifests.py's fix_seed_lines and
+    fix_clock_lines, the seed from FIXED_SEED_MODULE), and the two modules'
+    sources first: (support files, copies)."""
+    own = set()
+    for s in srcs:
+        own |= {m.lower() for m in cm.OWN_PROC.findall(open(s, encoding="utf-8", errors="replace").read())}
+    support = [os.path.join(d, FIXED_SEED_MODULE + ".f90"), os.path.join(d, cm.FIXED_CLOCK_MODULE + ".f90")]
+    open(support[0], "w", encoding="utf-8", newline="\n").write(FIXED_SEED_MODULE_SOURCE)
+    open(support[1], "w", encoding="utf-8", newline="\n").write(cm.FIXED_CLOCK_SOURCE)
+    out = []
+    for i, s in enumerate(srcs):
+        fixed = cm.fixed_form(s)
+        lines = open(s, encoding="utf-8", errors="surrogateescape", newline="").read() \
+            .replace("\r\n", "\n").split("\n")
+        cm.fix_seed_lines(lines, fixed)
+        add_seed_uses(lines, fixed)
+        cm.fix_clock_lines(lines, fixed, own)
+        sub = os.path.join(d, str(i))
+        os.makedirs(sub)
+        out.append(os.path.join(sub, os.path.basename(s)))
+        open(out[-1], "w", encoding="utf-8", errors="surrogateescape", newline="\n").write("\n".join(lines))
+    return support, out
+
+
+def fixed_check(srcs, corpus, work, rund):
+    """For a test whose runs differ: the program with its seed and clocks
+    fixed (fixed_copies), converted as the libraries and the test are, must
+    print what the original so fixed does; '' if so, else why not."""
+    sd = os.path.join(work, "fixed")
     os.makedirs(sd)
-    lines = open(test_src, encoding="utf-8", errors="surrogateescape", newline="").read() \
-        .replace("\r\n", "\n").split("\n")
-    if cm.fix_seed_lines(lines, False) == 0:
-        return "the original's runs differ, not from RANDOM_NUMBER"
-    seeded = os.path.join(sd, os.path.basename(test_src))
-    open(seeded, "w", encoding="utf-8", errors="surrogateescape", newline="\n").write("\n".join(lines))
-    fix = os.path.join(sd, cm.FIXED_SEED_NAME + ".f90")
-    open(fix, "w", encoding="utf-8", newline="\n").write(cm.FIXED_SEED_SOURCE)
-    gen = os.path.join(sd, "seeded_test.f90")
+    support, copies = fixed_copies(srcs, sd)
+    lib_srcs, test_src = copies[:-1], copies[-1]
+    helpers, texts = {}, []
+    support_names = {FIXED_SEED_MODULE, cm.FIXED_CLOCK_MODULE}
+
+    def split(text):
+        # (The support modules, which each output has as far as it uses
+        # them, are built from their sources instead.)
+        found = {}
+        for m in HELPER.finditer(text):
+            if m.group(1) not in support_names:
+                found[m.group(1)] = m.group(0)
+        for h, body in found.items():
+            if h in helpers and helpers[h] != body:
+                raise ValueError("helper module " + h + " differs between outputs")
+            helpers[h] = body
+        return HELPER.sub("", text)
+    for i, lib in enumerate(lib_srcs):
+        opts = []
+        for b in lib_srcs[:i]:
+            opts += ["--library-module", lib_name(b) + "_mod=" + b]
+        out = os.path.join(sd, "lib%d.f90" % i)
+        rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + ["--keep-unused", "--module-name", lib_name(lib) + "_mod"]
+                         + opts + support + lib_srcs[:i] + [lib, "-o", out])
+        if rc != 0:
+            return "with the seed and clocks fixed: library " + lib_name(lib) + ": sfort: " + first_line(err)
+        try:
+            texts.append(split(open(out, encoding="utf-8").read()))
+        except ValueError as e:
+            return "with the seed and clocks fixed: " + str(e)
     opts = []
     for s in lib_srcs:
         opts += ["--library-module", lib_name(s) + "_mod=" + s]
-    rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + opts + lib_srcs + [fix, seeded, "-o", gen])
+    out = os.path.join(sd, "test.f90")
+    # (The test's procedures module named as without the support modules,
+    # which come first.)
+    rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + ["--module-name", lib_name(test_src) + "_procs"]
+                     + opts + support + lib_srcs + [test_src, "-o", out])
     if rc != 0:
-        return "test with a fixed seed: sfort: " + first_line(err)
+        return "with the seed and clocks fixed: test: sfort: " + first_line(err)
+    try:
+        texts.append(split(open(out, encoding="utf-8").read()))
+    except ValueError as e:
+        return "with the seed and clocks fixed: " + str(e)
+    # (The libraries in an order gfortran can build: each after those it uses.)
+    names = [lib_name(l) for l in lib_srcs]
+    order, seen = [], set()
+
+    def visit(i):
+        if i in seen:
+            return
+        seen.add(i)
+        for d in USES.findall(texts[i]):
+            if d.lower() in names:
+                visit(names.index(d.lower()))
+        order.append(i)
+    for i in range(len(names)):
+        visit(i)
+    gd = os.path.join(sd, "new")
+    os.makedirs(gd)
+    files = list(support)
+    for h in sorted(helpers):
+        files.append(os.path.join(gd, h + ".f90"))
+        open(files[-1], "w", encoding="utf-8", newline="\n").write(helpers[h])
+    for i in order + [len(texts) - 1]:
+        files.append(os.path.join(gd, "u%d.f90" % i))
+        open(files[-1], "w", encoding="utf-8", newline="\n").write(texts[i])
     g = corpus.args.gfortran
     new_exe, old_exe = os.path.join(sd, "new.exe"), os.path.join(sd, "old.exe")
-    gd = os.path.join(sd, "gen")
-    os.makedirs(gd)
-    text = HELPER.sub("", open(gen, encoding="utf-8").read())
-    gen2 = os.path.join(gd, "seeded_test.f90")
-    open(gen2, "w", encoding="utf-8", newline="\n").write(text)
-    rc, _, err = run([g] + GF_OPT + ["-J", gd] + lib_files + [gen2, "-o", new_exe], gd)
+    rc, _, err = run([g] + GF_OPT + ["-J", gd] + files + ["-o", new_exe], gd)
     if rc != 0:
-        return "gfortran, with a fixed seed: " + first_line(err, "Error")
+        return "gfortran, with the seed and clocks fixed: " + first_line(err, "Error")
     od = os.path.join(sd, "orig")
     os.makedirs(od)
-    rc, _, err = run([g] + GF_OPT + ["-J", od] + lib_srcs + [fix, seeded, "-o", old_exe], od)
+    rc, _, err = run([g] + GF_OPT + ["-J", od] + support + copies + ["-o", old_exe], od)
     if rc != 0:
-        return "the original with a fixed seed does not build"
-    o, n = run([old_exe], rund), run([new_exe], rund)
-    if (o[0], masked(o[1])) != (n[0], masked(n[1])):
-        return "the output with a fixed seed differs from the original's"
+        return "the original with the seed and clocks fixed does not build: " + first_line(err, "Error")
+    o1, o2, n = run([old_exe], rund), run([old_exe], rund), run([new_exe], rund)
+    if (o1[0], masked(o1[1])) != (o2[0], masked(o2[1])):
+        return "the original's runs differ even with the seed and clocks fixed"
+    if (o1[0], masked(o1[1])) != (n[0], masked(n[1])):
+        return "the output with the seed and clocks fixed differs from the original's"
     return ""
 
 
@@ -442,11 +585,9 @@ def main():
         if isinstance(r, str):
             report[code + "_test"] = r
             continue
-        d = os.path.join(args.out, code + "_test")
-        if os.path.isdir(d):
-            shutil.rmtree(d)
-        os.makedirs(d)
-        open(os.path.join(d, code + "_test.f90"), "w", encoding="utf-8", newline="\n").write(r["text"])
+        d = os.path.join(args.out, r["dir"])
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, r["name"]), "w", encoding="utf-8", newline="\n").write(r["text"])
         for f in r["data"]:
             shutil.copy(f, d)
         kept_libs.update(r["uses"])

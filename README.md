@@ -334,7 +334,8 @@ standard Fortran for each.
   every unit lays out alike (objects of the same types and constant shapes
   and lengths, in order) becomes a module, `common_NAME`, which each unit
   uses, renaming the objects to its own names; the values BLOCK DATA gives
-  them become the module's initializers.
+  them become the module's initializers. A library's blocks (no main
+  program, or `--library-module`) stay COMMON, shared with its users.
 - `--keep-external` writes external procedures as they are. By default they
   become the procedures of one module, named after the first file with
   `_procs` (`--module-name NAME` names it otherwise), so that every call has

@@ -3937,6 +3937,18 @@ contains
         h = int(mod(x, int(size(pm_slot), i8))) + 1
     end function pm_hash
 
+    !> Whether unit u is in the lines of a library (--library-module); for
+    !> plans made before plan_libraries records lib_of.
+    logical function library_lines(u) result(yes)
+        integer, value :: u
+        integer :: k
+        yes = .false.
+        if (.not. allocated(lib_modules) .or. u <= 0) return
+        do k = 1, size(lib_modules)
+            if (nodes(u)%line >= lib_modules(k)%first .and. nodes(u)%line <= lib_modules(k)%last) yes = .true.
+        end do
+    end function library_lines
+
     !> The library (lib_modules) unit u is of, or 0.
     integer function lib_unit(u) result(k)
         integer, value :: u
@@ -12090,7 +12102,10 @@ contains
     !> EQUIVALENCE or in DATA outside BLOCK DATA, or declares one of a
     !> derived type or with an attribute, an initial value, or bounds or a
     !> length not constant; and every block of a BLOCK DATA unit stays
-    !> COMMON where one does.
+    !> COMMON where one does. A library's blocks stay COMMON: written alone
+    !> (no main program) its users, unseen, may declare them, and the
+    !> program using it (--library-module) shares them with the library as
+    !> COMMON, the library's module being written by the other run.
     subroutine plan_commons(root)
         integer, value :: root
         integer :: i
@@ -12102,7 +12117,7 @@ contains
         cm_of = 0
         if (allocated(ci_block)) deallocate (ci_block, ci_pos, ci_text)
         allocate (ci_block(0), ci_pos(0), ci_text(0))
-        if (keep_common) return
+        if (keep_common .or. .not. whole_program) return
         do i = 1, nkids(root)
             if (.not. pruned(kid(root, i))) call scan_unit(kid(root, i), kid(root, i), .false.)
         end do
@@ -12141,6 +12156,10 @@ contains
                     grp = kid(st, g)
                     b = block_index(nodes(grp)%name)
                     if (.not. cb_ok(b)) cycle
+                    if (.not. mark .and. library_lines(top)) then
+                        cb_ok(b) = .false.
+                        cycle
+                    end if
                     if (mark) then
                         cm_of(grp) = b
                         do k = 1, nkids(grp)

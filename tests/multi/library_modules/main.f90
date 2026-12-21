@@ -16,7 +16,13 @@ program main
   real ( kind = rk ) r8_mean
   real ( kind = rk ), external :: square
   real ( kind = rk ) x(4)
+  integer ncall
+  common /calls/ ncall
 
+  ncall = 0
+  call count_call ( )
+  call count_call ( )
+  write ( *, '(a,i2)' ) '  calls = ', ncall
   x = (/ 1.0D+00, 2.0D+00, 3.0D+00, 4.0D+00 /)
   write ( *, '(a,f8.4)' ) '  mean = ', r8_mean ( 4, x )
   call r8vec_scale ( 4, 0.5D+00, x )
