@@ -161,7 +161,13 @@ module sf_emit_fortran
     !> procedures are declared PROCEDURE(name) with an abstract interface
     !> (plan_proc_ifaces): 0 none; 1 (the default) those the file passes
     !> only its own procedures to, all with the same characteristics; 2 also
-    !> those no call of the file reaches, from how they are called.
+    !> those no call of the file reaches, from how they are called (a PURE
+    !> interface); 3 (functions) instead only those of them called as
+    !> functions, by an interface that is not PURE, every argument
+    !> INTENT(IN), so that a caller may pass any function with arguments of
+    !> those types declared INTENT(IN) (a library's users: INTENT is a
+    !> characteristic the procedure passed must match, purity is not, F2018
+    !> 15.5.2.9).
     integer :: proc_iface_level = 1
     !> A dummy procedure given an abstract interface: the procedure (node),
     !> the dummy's position, the interface (index of aifaces).
@@ -1135,7 +1141,7 @@ contains
                 if (len(key) > 0) then
                     if (.not. calls_fit(dp(d), dj(d), src(d)%v(1))) key = ''
                 end if
-            else if (proc_iface_level == 2 .and. .not. hasent(d)) then
+            else if (proc_iface_level >= 2 .and. .not. hasent(d)) then
                 call assumed_iface(dp(d), dj(d), key, text)
             end if
             keys(d)%s = key
@@ -1161,7 +1167,8 @@ contains
             end do
             if (f == 0) then
                 key1 = iface_name(key)
-                aifaces = [aifaces, aiface_t(key1, key, text, src(d)%v, len(text) > 0, len(text) > 0)]
+                aifaces = [aifaces, aiface_t(key1, key, text, src(d)%v, len(text) > 0 .and. proc_iface_level /= 3, &
+                                             len(text) > 0)]
                 f = size(aifaces)
             else if (.not. aifaces(f)%assumed) then
                 do q = 1, size(src(d)%v)
@@ -2258,7 +2265,8 @@ contains
                     b = b(1:q - 1)//aifaces(f)%name//b(q + 2:)
                     q = index(b, '@@')
                 end do
-                report = report//'interface  '//aifaces(f)%name//': assumed, PURE'//achar(10)
+                report = report//'interface  '//aifaces(f)%name//': assumed'// &
+                         trim(merge(', PURE', '      ', aifaces(f)%pure))//achar(10)
             else
                 q = aifaces(f)%srcs(1)
                 call add_interface(q, member_text(q)%s, b)
@@ -2572,7 +2580,9 @@ contains
 
     !> The interface assumed for dummy procedure number j of p, which no
     !> call of the file reaches (--procedure-interfaces=all), as key and
-    !> text: PURE, a function or subroutine as p calls it, each argument of
+    !> text: PURE (not at --procedure-interfaces=functions, which assumes
+    !> one only for a function), a function or subroutine as p calls it,
+    !> each argument of
     !> the type and rank of what p passes (an array assumed-size), INTENT(IN)
     !> for a function's; for a subroutine's IN where every call passes a
     !> constant or an expression, OUT where every call passes a local
@@ -2598,6 +2608,7 @@ contains
         do c = 2, size(calls)
             if (nkids(calls(c)) /= n) return
         end do
+        if (as_fn /= 1 .and. proc_iface_level == 3) return
         if (as_fn == 1) then
             t = name_tinfo(p, f)
             ty = type_word(t)
@@ -2659,10 +2670,12 @@ contains
             if (rk > 0) decls = decls//'(*)'
             decls = decls//achar(10)
         end do
-        ! (Its own: PURE, which one made from procedures may not be.)
-        key = 'A'//key//'='//nm
+        ! (Its own: PURE, which one made from procedures may not be; at
+        ! level 3 not PURE.)
+        key = trim(merge('A', 'I', proc_iface_level /= 3))//key//'='//nm
         ! (Its text, the name put in by the caller, "@@".)
         text = '        pure '
+        if (proc_iface_level == 3) text = '        '
         if (as_fn == 1) then
             text = text//spec_of(ty)//' function @@('
         else
@@ -2992,6 +3005,7 @@ contains
                 if (p > 0) then
                     call note_callee(u, p)
                 else if (pdum_iface(u, nm) > 0) then
+                    if (impure_iface(pdum_iface(u, nm))) return
                     call note_iface(u, pdum_iface(u, nm))
                 else if (nm /= 'mvbits' .and. nm /= 'move_alloc') then
                     return
@@ -3009,6 +3023,7 @@ contains
                     if (ann(n)%callee == CALLEE_PROC) then
                         p = file_procedure(u, nodes(n)%name)
                         if (p == 0 .and. pdum_iface(u, nodes(n)%name) > 0) then
+                            if (impure_iface(pdum_iface(u, nodes(n)%name))) return
                             call note_iface(u, pdum_iface(u, nodes(n)%name))
                         else
                             if (p == 0) return
@@ -3058,6 +3073,13 @@ contains
         !> explicit interface there (0 recorded where it has none).
         !> A call of a dummy procedure with abstract interface f: of each
         !> procedure it was made from (none for one assumed PURE).
+        !> Whether abstract interface f is one assumed not PURE
+        !> (--procedure-interfaces=functions): a call through it is not pure.
+        logical function impure_iface(f) result(yes)
+            integer, value :: f
+            yes = aifaces(f)%assumed .and. .not. aifaces(f)%pure
+        end function impure_iface
+
         subroutine note_iface(u, f)
             integer, value :: u, f
             integer :: q

@@ -377,7 +377,7 @@ standard Fortran for each.
   loop running there; a caller compiled with the result that passes it a
   constant is then an error, as it is if the procedure changes it.
   `none` adds none.
-- `--procedure-interfaces=none|passed|all` chooses the dummy procedures
+- `--procedure-interfaces=none|passed|all|functions` chooses the dummy procedures
   declared `procedure(name)` with an abstract interface rather than
   EXTERNAL, which lets a procedure with one be PURE. `passed` (the
   default) gives one to a dummy the translation passes only its own
@@ -386,7 +386,10 @@ standard Fortran for each.
   that matches it. `all` also gives one to a dummy nothing in the
   translation reaches (a library's entry point), PURE and assumed from how
   it is called: the procedures its users pass must then be PURE, have an
-  explicit interface, and match it, INTENTs included. `none` keeps
+  explicit interface, and match it, INTENTs included. `functions` (for a
+  library) gives one only to such a dummy called as a function, not PURE,
+  its arguments INTENT(IN), so that users may pass any function whose
+  arguments are INTENT(IN); dummy subroutines keep EXTERNAL. `none` keeps
   EXTERNAL.
 - Each translated program, module and external procedure has `implicit
   none (type, external)` (F2018), including a unit that relied on sfort's

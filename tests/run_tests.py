@@ -41,7 +41,8 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       writing each such FILE alone as module MODULE
                       (--emit-fortran --keep-unused --module-name), then the
                       program with --library-module MODULE=FILE: built with
-                      gfortran, it must print what the original does. EMIT
+                      gfortran, it must print what the original does
+                      (LIBRARY_OPTIONS: backend options for both runs). EMIT
                       lines "LIBRARY|PROGRAM CONTAINS|LACKS: text" check the
                       text written for the libraries or the program.
 tests/repl/*.in       REPL sessions: the input is given to "sfort --nologo
@@ -430,11 +431,13 @@ def library_test(args, sfort, wdir, d, files, g_rc, g_out):
     alone as its module, then the program using them; None if, built with
     gfortran, it prints what the original (g_rc, g_out) does."""
     libs = [line.split() for line in open(os.path.join(d, "LIBRARY"), encoding="utf-8") if line.strip()]
+    lopts_file = os.path.join(d, "LIBRARY_OPTIONS")
+    lopts = open(lopts_file, encoding="utf-8").read().split() if os.path.exists(lopts_file) else []
     texts = {"LIBRARY": "", "PROGRAM": ""}
     gens = []
     for name, src in libs:
         gen = os.path.join(wdir, name + ".f90")
-        rc, _, err = run([sfort, "--emit-fortran", "--keep-unused", "--module-name", name, src, "-o", gen], d)
+        rc, _, err = run([sfort, "--emit-fortran", "--keep-unused", "--module-name", name] + lopts + [src, "-o", gen], d)
         if rc != 0:
             return "sfort --emit-fortran of library " + src + " failed:\n" + err.decode(errors="replace")
         gens.append(gen)
@@ -443,7 +446,7 @@ def library_test(args, sfort, wdir, d, files, g_rc, g_out):
     opts = []
     for name, src in libs:
         opts += ["--library-module", name + "=" + src]
-    rc, _, err = run([sfort, "--emit-fortran"] + opts + files + ["-o", gen], d)
+    rc, _, err = run([sfort, "--emit-fortran"] + lopts + opts + files + ["-o", gen], d)
     if rc != 0:
         return "sfort --emit-fortran --library-module failed:\n" + err.decode(errors="replace")
     texts["PROGRAM"] = open(gen, encoding="utf-8").read()

@@ -7,3 +7,6 @@ PROGRAM LACKS: function r8_mean
 PROGRAM LACKS: real(rk) :: r8_integral
 PROGRAM LACKS: external :: r8vec_scale
 PROGRAM CONTAINS: module main_procs
+LIBRARY CONTAINS: real(kind=dp) function dp_fn_dp(a1)
+LIBRARY CONTAINS: procedure(dp_fn_dp) :: f
+PROGRAM CONTAINS: real(rk), intent(in) :: x

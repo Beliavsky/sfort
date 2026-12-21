@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare_manifests as cm  # (fix_seed_lines, FIXED_SEED_SOURCE)
@@ -81,11 +82,20 @@ def corrected(path, src, fixes):
 
 
 def run(cmd, cwd=None):
-    try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return None, b"", b"timeout"
-    return p.returncode, p.stdout, p.stderr
+    """(exit status, stdout, stderr) of cmd; status None for a timeout or a
+    program that could not be started. (A program just linked may not
+    start at once on Windows, while a virus scanner reads it: one retry.)"""
+    for attempt in range(2):
+        try:
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return None, b"", b"timeout"
+        except OSError as e:
+            if attempt == 0:
+                time.sleep(2)
+                continue
+            return None, b"", ("cannot run " + cmd[0] + ": " + str(e)).encode()
+        return p.returncode, p.stdout, p.stderr
 
 
 def first_line(err):
@@ -133,7 +143,7 @@ def convert_code(code, manifest, args, work):
         opts = []
         for mname, _, msrc in mods:
             opts += ["--library-module", mname + "=" + msrc]
-        rc, _, err = run([args.sfort, "--implicit-typing", "--emit-fortran", "--keep-unused", "--module-name", name]
+        rc, _, err = run([args.sfort, "--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran", "--keep-unused", "--module-name", name]
                          + opts + [m[2] for m in mods] + [lib, "-o", out])
         if rc != 0:
             return "library " + os.path.basename(lib) + ": " + first_line(err)
@@ -142,7 +152,7 @@ def convert_code(code, manifest, args, work):
     opts = []
     for mname, _, msrc in mods:
         opts += ["--library-module", mname + "=" + msrc]
-    rc, _, err = run([args.sfort, "--implicit-typing", "--emit-fortran"] + opts + lib_srcs + [test_src, "-o", test_out])
+    rc, _, err = run([args.sfort, "--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran"] + opts + lib_srcs + [test_src, "-o", test_out])
     if rc != 0:
         return "test: " + first_line(err)
     # Build both, and run them in a directory with the test's data files.
@@ -209,7 +219,7 @@ def seeded_check(test_src, lib_srcs, lib_orig, mods, args, work, rund):
     opts = []
     for mname, _, msrc in mods:
         opts += ["--library-module", mname + "=" + msrc]
-    rc, _, err = run([args.sfort, "--implicit-typing", "--emit-fortran"] + opts + lib_srcs + [fix, seeded, "-o", gen])
+    rc, _, err = run([args.sfort, "--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran"] + opts + lib_srcs + [fix, seeded, "-o", gen])
     if rc != 0:
         return "test with a fixed seed: " + first_line(err)
     fl = ["-O2", "-ffp-contract=off"]
@@ -238,11 +248,7 @@ description = "{desc}"
 [build]
 auto-executables = false
 auto-tests = true
-
-[fortran]
-# (Dummy procedures stay EXTERNAL, as in the original codes.)
-implicit-external = true
-
+{fortran}
 [install]
 library = true
 """
@@ -274,6 +280,7 @@ SOFTWARE.
 """
 
 
+EXTERNAL = re.compile(r"^\s*[^!\n]*\bexternal\s*::", re.I | re.M)
 HELPER = re.compile(r"^module (sfort_\w+)\s*$.*?^end module \1\s*$\n?", re.M | re.S)
 
 
@@ -355,9 +362,17 @@ def make_package(cat, codes, args, report):
         with open(os.path.join(pdir, "src", name + ".f90"), "w", encoding="utf-8", newline="\n") as f:
             f.write("! Written by sfort's Fortran backend: a module the other modules use.\n" + body)
     lic = license_of(origins)
+    # (A dummy subroutine stays EXTERNAL, called without an explicit
+    # interface, which fpm's default -Werror=implicit-interface refuses; a
+    # dummy function gets an interface, --procedure-interfaces=functions.)
+    fortran = ""
+    if any(EXTERNAL.search(open(os.path.join(pdir, d, f), encoding="utf-8").read())
+           for d in ("src", "test") for f in os.listdir(os.path.join(pdir, d))):
+        fortran = ("\n[fortran]\n# (Some dummy procedures are EXTERNAL, as in the original codes.)\n"
+                   "implicit-external = true\n")
     with open(os.path.join(pdir, "fpm.toml"), "w", newline="\n") as f:
         f.write(FPM_TOML.format(name=pkg, license="MIT" if lic <= {"MIT"} else " AND ".join(sorted(lic)),
-                                desc="John Burkardt's Fortran 90 codes: " + cat))
+                                desc="John Burkardt's Fortran 90 codes: " + cat, fortran=fortran))
     if lic <= {"MIT"}:
         with open(os.path.join(pdir, "LICENSE"), "w", newline="\n") as f:
             f.write(MIT)

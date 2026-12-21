@@ -250,6 +250,8 @@ contains
                 proc_iface_level = 1
             case ('--procedure-interfaces=all')
                 proc_iface_level = 2
+            case ('--procedure-interfaces=functions')
+                proc_iface_level = 3
             case ('--elemental', '--elemental=pure')
                 elemental_level = 1
             case ('--elemental=impure')
@@ -987,7 +989,10 @@ contains
         write (output_unit, '(a)') '                     abstract interface, PROCEDURE(name): none; passed (the default:'
         write (output_unit, '(a)') '                     those the file passes only its own procedures, alike); all (also'
         write (output_unit, '(a)') '                     those no call of the file reaches, given a PURE interface assumed'
-        write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match)'
+        write (output_unit, '(a)') '                     from how they are called, which the procedures passed must match);'
+        write (output_unit, '(a)') '                     functions (instead of all: only those called as functions, by an'
+        write (output_unit, '(a)') '                     interface that is not PURE, the arguments INTENT(IN), for a library'
+        write (output_unit, '(a)') '                     whose users pass their own functions)'
         write (output_unit, '(a)') '  --error-stop       with --emit-fortran or --compile, write a STOP outside the main'
         write (output_unit, '(a)') '                     program as ERROR STOP, the constant message printed just before'
         write (output_unit, '(a)') '                     it as its code (--verbose lists them)'

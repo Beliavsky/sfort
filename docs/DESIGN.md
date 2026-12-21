@@ -2300,7 +2300,15 @@ unit from the source text as written, between the lines its node records
   or the dummy is passed on. A call of such a dummy counts for PURE as a
   call of the procedures passed for it (`note_iface`), and an argument it
   passes to an INTENT(IN) argument is not changed by it (`keeps_arg`,
-  `iface_arg_in`), so a dummy only passed there is INTENT(IN).
+  `iface_arg_in`), so a dummy only passed there is INTENT(IN). At
+  `functions` (level 3, for a library), only a dummy called as a function
+  gets one, not PURE, its arguments INTENT(IN): INTENT is a characteristic
+  the procedure passed must match, but purity is not (a PURE procedure may
+  be passed where the interface is not PURE), so users may pass any
+  function whose arguments are INTENT(IN); a dummy subroutine keeps
+  EXTERNAL, since the INTENTs assumed for it (INOUT for a variable used
+  before the call) rarely match those users write. A call through such
+  an interface keeps its caller from being PURE (`impure_iface`).
 
 - What is never referenced is left out (`prune_units`, before the
   plans above): external procedures, modules and module procedures that
