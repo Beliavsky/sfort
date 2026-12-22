@@ -248,7 +248,8 @@ contains
                     end if
                 end if
                 if (i < n) then
-                    if (index('eEdD', src(i:i)) > 0) then
+                    ! (Q, quad precision, is a GNU extension: the parser.)
+                    if (index('eEdDqQ', src(i:i)) > 0) then
                         if (is_digit(src(i + 1:i + 1))) then
                             is_real = .true.
                             i = i + 1

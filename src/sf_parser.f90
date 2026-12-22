@@ -3585,6 +3585,76 @@ contains
     !> CHARACTER length) in its fields, the attributes as DECL_ bits in ival,
     !> and an N_ENTITY kid for each name with its dimensions, length and
     !> initial value.
+    !> The values of an old-style initialization, after its first "/" (as in
+    !> DATA: constants, signed, and repeats r*c, then "/"): the initializer of
+    !> an entity, an array (is_array) of the declaration's type (base, kind,
+    !> len) given an array constructor of them, or one value given alone.
+    integer function old_style_init(is_array, base, kind_expr, len_expr) result(init)
+        logical, intent(in) :: is_array
+        integer, value :: base, kind_expr, len_expr
+        integer :: v, r, n, j, nvals
+        integer, allocatable :: vals(:), reps(:)
+        character(:), allocatable :: count_text
+        allocate (vals(0), reps(0))
+        in_data_values = .true.
+        do
+            n = 1
+            if (tk(0) == T_INT .and. is_op(1, '*')) then
+                count_text = tx(0)
+                read (count_text, *) n
+                p = p + 2
+            else if (tk(0) == T_NAME .and. is_op(1, '*')) then
+                call error_here('a repeat count of old-style initialization that is a named constant'// &
+                                ' is not supported yet; write a DATA statement')
+            end if
+            v = init_constant()
+            vals = [vals, v]
+            reps = [reps, n]
+            if (.not. is_op(0, ',')) exit
+            p = p + 1
+        end do
+        in_data_values = .false.
+        call expect_op('/')
+        if (size(vals) == 1 .and. (reps(1) == 1 .or. is_array)) then
+            ! (n /1/, or a(100) /100*1/: every element.)
+            init = vals(1)
+            return
+        end if
+        if (.not. is_array) call error_here('more than one value initializes a scalar')
+        if (base /= BASE_INTEGER .and. base /= BASE_REAL .and. base /= BASE_LOGICAL .and. &
+            base /= BASE_COMPLEX .and. base /= BASE_CHARACTER .and. base /= BASE_DOUBLE) &
+            call error_here('old-style initialization of an array of this type is not supported yet;'// &
+                            ' write a DATA statement')
+        init = new_node(N_ARRAY_CONS, nodes(vals(1))%line, nodes(vals(1))%col)
+        nodes(init)%op = base
+        nodes(init)%a = kind_expr
+        nodes(init)%b = len_expr
+        nvals = 0
+        do j = 1, size(vals)
+            do r = 1, reps(j)
+                if (r == 1) then
+                    call add_kid(init, vals(j))
+                else
+                    call add_kid(init, clone(vals(j)))
+                end if
+                nvals = nvals + 1
+            end do
+        end do
+    contains
+        integer function init_constant() result(c)
+            integer :: x
+            if (is_op(0, '-') .or. is_op(0, '+')) then
+                c = new_node(N_UNARY, cur_line(), cur_col())
+                nodes(c)%op = merge(OP_NEG, OP_PLUS, is_op(0, '-'))
+                p = p + 1
+                x = parse_primary()
+                nodes(c)%a = x
+            else
+                c = parse_primary()
+            end if
+        end function init_constant
+    end function old_style_init
+
     integer function parse_declaration() result(s)
         integer :: base, kind_expr, e, init, line, col, attrs, dims, sh, len_expr, len_flags, targs, ent_len
         logical :: has_colons, is_class, ent_star, seen_plain, len_from_entity, wrapped
@@ -3882,6 +3952,15 @@ contains
                 if (iand(attrs, DECL_POINTER) /= 0) call error_here('a pointer is initialized with "=> null()"')
                 p = p + 1
                 init = parse_expr()
+                nodes(e)%a = init
+            else if (is_op(0, '/') .and. .not. has_colons) then
+                ! Old-style initialization, integer n /1/ (an extension):
+                ! as DATA, the values given an initializer.
+                call std_extension('old-style initialization, as in INTEGER n /1/,', cur_line(), cur_col())
+                if (iand(attrs, DECL_PARAMETER + DECL_POINTER + DECL_ALLOCATABLE) /= 0) &
+                    call error_here('old-style initialization is for variables, not PARAMETERs, POINTERs or ALLOCATABLEs')
+                p = p + 1
+                init = old_style_init(nodes(e)%b /= 0 .or. dims /= 0, base, kind_expr, len_expr)
                 nodes(e)%a = init
             else if (iand(attrs, DECL_PARAMETER) /= 0) then
                 call error_here('PARAMETER "'//nodes(e)%name//'" requires an initializer')
@@ -5185,6 +5264,20 @@ contains
         case (T_REAL)
             e = new_node(N_REAL, l, c)
             nodes(e)%name = tx(0)
+            block
+                integer :: q
+                character(:), allocatable :: lit
+                lit = tx(0)
+                q = scan(lit, 'q_')
+                if (q > 0) then
+                    if (lit(q:q) == 'q') then
+                        ! (GNU's exponent letter Q, 1.0q0: REAL(16).)
+                        call std_extension('the exponent letter Q, as in 1.0Q0,', l, c)
+                        lit = lit(:q - 1)//'e'//lit(q + 1:)//'_16'
+                        nodes(e)%name = lit
+                    end if
+                end if
+            end block
             p = p + 1
         case (T_BOZ)
             if (.not. in_data_values) call std_require(2003, 'a BOZ constant outside DATA', l, c)
