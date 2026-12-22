@@ -14,7 +14,7 @@ module sf_driver
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show
     use sf_bytecode, only: string_t, prog
@@ -270,6 +270,8 @@ contains
                 no_comments = .true.
             case ('--one-line-ifs')
                 one_line_ifs = .true.
+            case ('--newunit')
+                newunit_level = 1
             case ('--tight-products')
                 spaced_products = .false.
             case ('--sentence-case-comments')
@@ -1012,6 +1014,10 @@ contains
         write (output_unit, '(a)') '                     do not accept yet (--verbose lists why others could not)'
         write (output_unit, '(a)') '  --no-comments      with --emit-fortran or --compile, leave out the source''s comments'
         write (output_unit, '(a)') '                     (not directives such as !$omp)'
+        write (output_unit, '(a)') '  --newunit          with --emit-fortran or --compile, open a file with NEWUNIT= where'
+        write (output_unit, '(a)') '                     a free-unit search (a subroutine setting its argument from an'
+        write (output_unit, '(a)') '                     INQUIRE (UNIT=, OPENED=) loop) is called just before, and leave'
+        write (output_unit, '(a)') '                     the call out'
         write (output_unit, '(a)') '  --one-line-ifs     with --emit-fortran or --compile, write an IF construct with no'
         write (output_unit, '(a)') '                     ELSE and one statement in its body as an IF statement, if (c) x = 1,'
         write (output_unit, '(a)') '                     where that fits on a line'

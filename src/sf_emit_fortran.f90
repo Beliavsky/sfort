@@ -21,7 +21,7 @@ module sf_emit_fortran
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
-              keep_stmt_fns, error_stop, one_line_ifs
+              keep_stmt_fns, error_stop, one_line_ifs, newunit_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -304,6 +304,9 @@ module sf_emit_fortran
     !> where that is one line and the statement may be the action of an
     !> IF statement (not another IF statement, nor a construct).
     logical :: one_line_ifs = .false.
+    !> `--newunit`: 1 to open files with NEWUNIT= in place of a free-unit
+    !> search (plan_newunits); 0 not to.
+    integer :: newunit_level = 0
     logical :: in_operand = .false., in_chain = .false.
     logical :: cap_next = .true.
     integer :: cmt_end = -1
@@ -509,6 +512,7 @@ contains
                 exit
             end if
         end do
+        if (newunit_level > 0) call plan_newunits(root)
         call find_used_labels()
         call move_blocks()
         call copy_tails()
@@ -8043,6 +8047,152 @@ contains
         mv_hi(nmv) = hi
         mv_entered(nmv) = .false.
     end subroutine add_move_range
+
+    !> `--newunit`: a free-unit search (as Burkardt's GET_UNIT: a subroutine
+    !> whose one dummy it sets from an INQUIRE (UNIT=, OPENED=) loop) called
+    !> only to open a file on the unit it finds is left out, and the OPEN
+    !> given NEWUNIT= (F2008), with which the processor picks a free unit
+    !> itself. Where the next statement of the block that mentions the
+    !> variable is OPEN (UNIT=variable) with FILE= or STATUS='SCRATCH', as
+    !> NEWUNIT= needs; the search, if nothing else calls it, is then left out.
+    subroutine plan_newunits(root)
+        integer, value :: root
+        character(:), allocatable :: finders
+        integer :: i, j, u, cur
+        logical :: inq, other
+        finders = '|'
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (nodes(u)%kind == N_FUNCTION) then
+                if (unit_search(u)) finders = finders//nodes(u)%name//'|'
+            else if (nodes(u)%kind == N_MODULE) then
+                do j = 1, nkids(u)
+                    if (nodes(kid(u, j))%kind /= N_FUNCTION) cycle
+                    if (unit_search(kid(u, j))) finders = finders//nodes(kid(u, j))%name//'|'
+                end do
+            end if
+        end do
+        if (finders == '|') return
+        call walk(root)
+    contains
+        !> Whether procedure u is a free-unit search.
+        logical function unit_search(u) result(yes)
+            integer, value :: u
+            integer :: args
+            yes = .false.
+            if (nodes(u)%op /= 1) return
+            args = nodes(u)%a
+            if (args <= 0) return
+            if (nkids(args) /= 1) return
+            inq = .false.
+            other = .false.
+            cur = u
+            call scan(u)
+            yes = inq .and. .not. other
+        end function unit_search
+
+        !> In the tree of n, of procedure cur: inq, whether an INQUIRE (UNIT=,
+        !> OPENED=) is there; other, whether other I/O, a CALL, a STOP or an
+        !> internal procedure is.
+        recursive subroutine scan(n)
+            integer, value :: n
+            integer :: q
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_IOCTL)
+                if (nodes(n)%name == 'inquire' .and. has_spec(n, 'unit') .and. has_spec(n, 'opened')) then
+                    inq = .true.
+                else
+                    other = .true.
+                end if
+            case (N_READ, N_PRINT, N_CALL_STMT, N_STOP)
+                other = .true.
+            end select
+            if (nodes(n)%kind /= N_FUNCTION .or. n == cur) then
+                do q = 1, nkids(n)
+                    call scan(kid(n, q))
+                end do
+            else
+                other = .true.
+            end if
+        end subroutine scan
+
+        !> The statement lists in the tree of n: each call of a search that
+        !> pairs with an OPEN after it.
+        recursive subroutine walk(n)
+            integer, value :: n
+            integer :: k
+            if (n <= 0 .or. n > size(nodes)) return
+            k = 1
+            do while (k <= nkids(n))
+                if (.not. paired(n, k)) then
+                    call walk(kid(n, k))
+                    k = k + 1
+                end if
+            end do
+        end subroutine walk
+
+        !> Whether statement k of n is such a call, then left out of n and its
+        !> OPEN given NEWUNIT=.
+        logical function paired(n, k) result(done)
+            integer, value :: n, k
+            integer :: s, v, j, o, spec
+            character(:), allocatable :: var
+            done = .false.
+            s = kid(n, k)
+            if (nodes(s)%kind /= N_CALL_STMT .or. nodes(s)%label /= 0 .or. nodes(s)%a /= 0) return
+            if (index(finders, '|'//nodes(s)%name//'|') == 0 .or. nkids(s) /= 1) return
+            v = kid(s, 1)
+            if (nodes(v)%kind /= N_NAME) return
+            var = nodes(v)%name
+            o = 0
+            do j = k + 1, nkids(n)
+                if (mentions(kid(n, j), var)) then
+                    o = kid(n, j)
+                    exit
+                end if
+            end do
+            if (o == 0) return
+            if (nodes(o)%kind /= N_IOCTL .or. nodes(o)%name /= 'open') return
+            spec = spec_of(o, 'unit')
+            if (spec == 0) return
+            if (nodes(nodes(spec)%a)%kind /= N_NAME) return
+            if (nodes(nodes(spec)%a)%name /= var) return
+            if (.not. has_spec(o, 'file') .and. .not. scratch(o)) return
+            nodes(spec)%name = 'newunit'
+            call set_kid_list(n, [(kid(n, j), j = 1, k - 1), (kid(n, j), j = k + 1, nkids(n))])
+            done = .true.
+        end function paired
+
+        !> The specifier name of I/O statement n, or 0.
+        integer function spec_of(n, name) result(r)
+            integer, value :: n
+            character(*), intent(in) :: name
+            integer :: q
+            r = 0
+            do q = 1, nkids(n)
+                if (nodes(kid(n, q))%kind /= N_KWARG) cycle
+                if (nodes(kid(n, q))%name == name) r = kid(n, q)
+            end do
+        end function spec_of
+
+        logical function has_spec(n, name)
+            integer, value :: n
+            character(*), intent(in) :: name
+            has_spec = spec_of(n, name) > 0
+        end function has_spec
+
+        !> Whether OPEN n has STATUS='SCRATCH'.
+        logical function scratch(n) result(yes)
+            integer, value :: n
+            integer :: q
+            yes = .false.
+            q = spec_of(n, 'status')
+            if (q == 0) return
+            if (nodes(nodes(q)%a)%kind /= N_STR) return
+            yes = lower(trim(nodes(nodes(q)%a)%name)) == 'scratch'
+        end function scratch
+    end subroutine plan_newunits
 
     !> The statements of node n: list, their up and pos.
     subroutine set_kid_list(n, list)

@@ -340,6 +340,11 @@ ios )` (F2008), where:
 A procedure no call then needs is left out, or, in a library module,
 kept PRIVATE.
 
+Done 2026-12-21 (`--newunit`): the call and the OPEN pair where the next
+statement of the block mentioning the variable is the OPEN; a test of the
+unit's value before it (`if ( iunit == 0 )`) keeps the code as written for
+now. Left: the PRIVATE search in a library module, and the level below.
+
 A second level (`--newunit=all`): units given as a literal or a named
 constant. Units are global to the program, so every reference to the unit
 (OPEN, READ, WRITE, CLOSE, INQUIRE, REWIND, BACKSPACE, ENDFILE, FLUSH,

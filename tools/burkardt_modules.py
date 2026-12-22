@@ -63,7 +63,7 @@ OTHER_NOTICE = re.compile(r"\bcopyrighted by\b", re.I)
 EXTERNAL = re.compile(r"^\s*[^!\n]*\bexternal\s*::", re.I | re.M)
 HELPER = re.compile(r"^module (sfort_\w+)\s*$.*?^end module \1\s*$\n?", re.M | re.S)
 USES = re.compile(r"^\s*use\s+(\w+)_mod\b", re.I | re.M)
-SFORT_OPTS = ["--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran"]
+SFORT_OPTS = ["--implicit-typing", "--procedure-interfaces=functions", "--newunit", "--emit-fortran"]
 # A library alone: calls of subroutines its test supplies (asa113's CRSWAP)
 # stay calls of external procedures.
 LIB_OPTS = ["--allow-undefined"]

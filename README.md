@@ -469,6 +469,11 @@ standard Fortran for each.
     `r = b * (1.0 + gam1(b)) * exp(b*log(z))`; products of names and
     numbers, products inside a sum, an argument or a subscript, and a
     relation's operands stay tight (`--tight-products`: all tight);
+  - with `--newunit`, a free-unit search (a subroutine that sets its
+    argument from an INQUIRE (UNIT=, OPENED=) loop, as Burkardt's
+    `get_unit`) called just to open a file is left out, and the OPEN given
+    `newunit=`: `open (newunit=iunit, file=name)`; not where the unit's
+    value is used before the OPEN. A search no longer called is left out;
   - with `--one-line-ifs`, an IF construct with no ELSE whose body is one
     statement, written or made from `IF (c) GO TO`, becomes an IF statement,
     `if (n == 0) return`, where it fits on a line; not when the body has a
