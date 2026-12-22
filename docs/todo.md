@@ -389,7 +389,12 @@ Proposed 2026-12-21.
    README (license notes: codes that state none or carry another author's
    copyright notice are listed).
 
-Proposed 2026-12-21.
+Proposed 2026-12-21. Steps 2 and 3 done 2026-12-21: `--newunit`, and a
+copied procedure public only in its home library (the library of its name,
+or r8lib, i4lib, ...) and where something imports it; a test imports a copy
+identical to the home's from the home. Copies that differ from the home's
+(most `timestamp`s write the day as `i2`, the timestamp library's as `i2.2`)
+stay public where tests import them. Step 4: `c:\fortran\Burkardt-Fortran-Modules`.
 
 ## A branch allowing other languages
 

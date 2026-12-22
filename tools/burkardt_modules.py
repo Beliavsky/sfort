@@ -30,6 +30,13 @@ clocks fixed in it and its libraries, converted the same way), and
 pass gfortran's run-time checks as fpm test builds code. A library is kept
 when a test that uses it is kept.
 
+A procedure that many libraries copy (timestamp, r8vec_print, get_unit)
+is PUBLIC only in its home, the library of its name or else a base library
+(r8lib, i4lib, ...): elsewhere it is PRIVATE, but where something written
+imports it from there. A test importing a copy whose text is the home's
+imports it from the home instead, so the copy can be PRIVATE too. (After
+the checks: neither changes what a program does.)
+
 Usage:
   python tools/burkardt_modules.py --out DIR [--code NAME ...] [--limit N] [-j N]
 """
@@ -505,6 +512,118 @@ source-dir = "."
 """
 
 
+# Libraries of utilities that other codes copy procedures from.
+BASE_LIBS = ["r8lib", "i4lib", "c8lib", "l4lib"]
+PUBLIC = re.compile(r"^(\s*)public\s*::\s*((?:[^\n&]*&\s*\n\s*&?)*[^\n]*)\n", re.I | re.M)
+USE_ONLY = re.compile(r"^\s*use\s+(\w+)_mod\s*,\s*only\s*:\s*((?:[^\n&]*&\s*\n\s*&?)*[^\n]*)", re.I | re.M)
+
+
+PROC_START = re.compile(r"^[ \t]*(?:[\w(),=* \t]+\s)?(subroutine|function)\s+(\w+)", re.I | re.M)
+PROC_END = re.compile(r"^\s*end\s+(subroutine|function)\s+(\w+)", re.I | re.M)
+
+
+def procedure_texts(text):
+    """{name: text} of the module procedures in text, each without comments
+    and blank lines."""
+    out, opened = {}, {}
+    for m in sorted(list(PROC_START.finditer(text)) + list(PROC_END.finditer(text)), key=lambda m: m.start()):
+        name = m.group(2).lower()
+        if m.re is PROC_START:
+            if m.group(0).lstrip().lower().startswith("end"):
+                continue
+            opened.setdefault(name, m.start())
+        elif name in opened:
+            lines = [ln.split("!")[0].strip().lower() for ln in text[opened.pop(name):m.end()].splitlines()]
+            out[name] = "\n".join(ln for ln in lines if ln)
+    return out
+
+
+def private_copies(libs, texts, tests=()):
+    """The libraries' texts with each procedure copied from another library
+    no longer PUBLIC: a name public in several libraries stays public only in
+    its home, the library of that name (timestamp) or else a base library
+    (BASE_LIBS) that has it, and wherever something in texts (every module
+    and test written) imports it. A test (in tests, {text}) importing it from
+    another library whose copy is the home's text imports it from the home
+    instead. Returns {library: names made private}."""
+    public = {}
+    for n, lib in libs.items():
+        names = set()
+        for m in PUBLIC.finditer(lib["text"]):
+            names.update(x.strip().lower() for x in re.sub(r"&\s*\n\s*&?", " ", m.group(2)).split(","))
+        public[n] = names
+    owners = {}
+    for n, names in public.items():
+        for x in names:
+            owners.setdefault(x, set()).add(n)
+
+    procs = {}
+
+    def proc(n, x):
+        if n not in procs:
+            procs[n] = procedure_texts(libs[n]["text"])
+        return procs[n].get(x)
+
+    def home_of(x):
+        ns = owners.get(x, ())
+        if len(ns) < 2:
+            return None
+        return x if x in ns else next((b for b in BASE_LIBS if b in ns), None)
+
+    def reimport(m):
+        n, ind = m.group(1).lower(), re.match(r"\s*", m.group(0)).group(0)
+        if n not in libs:
+            return m.group(0)
+        stay, moved = [], {}
+        for item in re.sub(r"&\s*\n\s*&?", " ", m.group(2)).split(","):
+            x = item.split("=>")[-1].strip().lower()
+            h = home_of(x)
+            if h and h != n and "=>" not in item and proc(n, x) is not None and proc(n, x) == proc(h, x):
+                moved.setdefault(h, []).append(item.strip())
+            else:
+                stay.append(item.strip())
+        if not moved:
+            return m.group(0)
+        out = [ind + "use " + m.group(1) + "_mod, only: " + ", ".join(stay)] if stay else []
+        out += [ind + "use " + h + "_mod, only: " + ", ".join(xs) for h, xs in moved.items()]
+        return "\n".join(out)
+    for r in tests:
+        r["text"] = USE_ONLY.sub(reimport, r["text"])
+        texts.append(r["text"])
+    imported = set()
+    for text in texts:
+        for m in USE_ONLY.finditer(text):
+            for x in re.sub(r"&\s*\n\s*&?", " ", m.group(2)).split(","):
+                x = x.split("=>")[-1].strip().lower()
+                imported.add((m.group(1).lower(), x))
+    hidden = {}
+    for x, ns in owners.items():
+        if len(ns) < 2:
+            continue
+        home = home_of(x)
+        if home is None:
+            continue
+        for n in ns:
+            if n != home and (n, x) not in imported and proc(n, x) is not None and proc(home, x) is not None:
+                hidden.setdefault(n, set()).add(x)
+    for n, names in hidden.items():
+        def keep(m):
+            kept = [x.strip() for x in re.sub(r"&\s*\n\s*&?", " ", m.group(2)).split(",")
+                    if x.strip() and x.strip().lower() not in names]
+            if not kept:
+                return ""
+            line, out = m.group(1) + "public :: ", []
+            for x in kept:
+                if len(line) + len(x) > 100:
+                    out.append(line.rstrip() + " &")
+                    line = m.group(1) + "    "
+                line += x + ", "
+            out.append(line[:-2])
+            return "\n".join(out) + "\n"
+        libs[n]["text"] = PUBLIC.sub(keep, libs[n]["text"])
+    return hidden
+
+
 def write_library(out, name, lib, report_note):
     d = os.path.join(out, name)
     os.makedirs(d, exist_ok=True)
@@ -582,8 +701,15 @@ def main():
                 print("{} of {} tests ({:.0f} s)".format(i + 1, len(codes), time.time() - t0), flush=True)
     shutil.rmtree(work, ignore_errors=True)
 
-    # Write what passed: the tests, and the libraries a kept test uses.
+    # Write what passed: the tests, and the libraries a kept test uses, a
+    # procedure copied from another library private.
     kept_libs, helpers = set(), {}
+    for r in tests.values():
+        if isinstance(r, dict):
+            kept_libs.update(r["uses"])
+    written = {n: lib for n, lib in libs.items() if isinstance(lib, dict) and n in kept_libs}
+    kept_tests = [r for r in tests.values() if isinstance(r, dict)]
+    hidden = private_copies(written, [lib["text"] for lib in written.values()], kept_tests)
     for code, r in tests.items():
         if isinstance(r, str):
             report[code + "_test"] = r
@@ -609,6 +735,8 @@ def main():
         write_library(args.out, n, lib, report)
         note = license_note(lib["source"])
         report[n] = "kept" + (" (corrected copy)" if lib["fixed"] else "") + ("; " + note if note else "")
+        if n in hidden:
+            report[n] += "; {} procedures copied from other libraries private".format(len(hidden[n]))
     for h, body in helpers.items():
         d = os.path.join(args.out, h)
         os.makedirs(d, exist_ok=True)
