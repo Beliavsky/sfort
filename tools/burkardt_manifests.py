@@ -36,7 +36,7 @@ import sys
 DEFAULT_SRC = r"c:\fortran\public_domain\github\Burkardt-Fortran-90-codes"
 DEFAULT_OUT = r"c:\fortran\public_domain\burkardt_manifests"
 
-LIB_O = re.compile(r"\$HOME/lib/(\w+)\.o")
+LIB_O = re.compile(r"(?:\$HOME|~)/lib/(\w+)\.o")  # ($HOME, or ~ as in fem2d_heat_test.sh)
 COMPILE = re.compile(r"^\s*gfortran\s+-c\b(.*)$", re.MULTILINE)
 # (Libraries of the system that the link may name and gfortran has.)
 SYSTEM_LIBS = {"-lm", "-lc"}

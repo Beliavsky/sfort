@@ -206,8 +206,10 @@ def make_package(cat, codes, args, rep, report):
             if not f.endswith(".f90") and os.path.isfile(os.path.join(tdir, f)):
                 shutil.copy(os.path.join(tdir, f), pdir)
         fixed = "corrected" in t or "corrected" in rep.get(code, "")
-        kept.append((code, desc, fixed))
-        report.append((cat, code, "kept" + (" (corrected copy)" if fixed else "")))
+        unchecked = "Not run with gfortran's run-time checks" in t
+        kept.append((code, desc, fixed, unchecked))
+        report.append((cat, code, "kept" + (" (corrected copy)" if fixed else "") +
+                       ("; not checked with gfortran's run-time checks (too slow with them)" if unchecked else "")))
     if not kept:
         shutil.rmtree(pdir)
         return None
@@ -235,10 +237,14 @@ def make_package(cat, codes, args, rep, report):
                 "the [corrected copies](https://github.com/Beliavsky/Burkardt-Fortran-90-codes-changes).\n"
                 "Each test prints what the original program does. This is not an official\n"
                 "distribution of his codes.\n\n")
-        for code, desc, fixed in kept:
+        for code, desc, fixed, unchecked in kept:
             f.write("- **" + code + "**" + ("*" if fixed else "") + ": " + desc + "\n")
+            if unchecked:
+                f.write("  (Its test runs for minutes with gfortran's run-time checks, as `fpm test`\n"
+                        "  builds it, so it was checked without them; `fpm test --profile release`\n"
+                        "  runs it quickly.)\n")
         others = sorted({os.path.basename(os.path.dirname(x)) for x in files}
-                        - {c for c, _, _ in kept} - {"sfort_kinds"})
+                        - {c[0] for c in kept} - {"sfort_kinds"})
         if others:
             f.write("\nLibraries the tests use, also modules here: " + ", ".join(others) + ".\n")
         f.write("\nLicense: " + (", ".join(sorted(lic)) or "MIT") + ", as the sources state.\n")

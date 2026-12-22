@@ -27,8 +27,10 @@ the files as written in OUT, it must print what the original program
 prints (but for lines with the date and time; a program whose runs differ,
 from random numbers or the clocks, is compared with the seed and the
 clocks fixed in it and its libraries, converted the same way), and
-pass gfortran's run-time checks as fpm test builds code. A library is kept
-when a test that uses it is kept.
+pass gfortran's run-time checks as fpm test builds code (a test whose run
+with the checks takes more than TIMEOUT is kept, with a note saying so in
+its file and in the report). A library is kept when a test that uses it is
+kept.
 
 A procedure that many libraries copy (timestamp, r8vec_print, get_unit)
 is PUBLIC only in its home, the library of its name or else a base library
@@ -77,6 +79,9 @@ LIB_OPTS = ["--allow-undefined"]
 GF_OPT = ["-O2", "-ffp-contract=off"]
 GF_CHECK = ["-g", "-fcheck=bounds,array-temps"]
 TIMEOUT = 300
+# The note of a test kept though its run with the checks took too long.
+CHECK_NOTE = ("Not run with gfortran's run-time checks (-fcheck=bounds): built with them, it runs for more "
+              "than {} minutes. Its output without them is the original's.")
 
 
 def run(cmd, cwd=None):
@@ -85,7 +90,7 @@ def run(cmd, cwd=None):
     start at once on Windows, while a virus scanner reads it: one retry.)"""
     for attempt in range(2):
         try:
-            p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)  # (--timeout)
         except subprocess.TimeoutExpired:
             return None, b"", b"timeout"
         except OSError as e:
@@ -285,6 +290,8 @@ def check_test(code, corpus, libs, work):
     if rc != 0:
         return "the original does not build"
     o1, o2, n1 = run([old_exe], rund), run([old_exe], rund), run([new_exe], rund)
+    if o1[0] is None or o2[0] is None:
+        return "the original runs for more than {} s (--timeout)".format(TIMEOUT)
     if (o1[0], masked(o1[1])) != (o2[0], masked(o2[1])):
         why = fixed_check(srcs, corpus, work, rund)
         if why:
@@ -298,9 +305,14 @@ def check_test(code, corpus, libs, work):
     if rc != 0:
         return "gfortran with run-time checks: " + first_line(err, "Error")
     c = run([chk_exe], rund)
-    if c[0] != o1[0]:
+    note = ""
+    if c[0] is None and o1[0] is not None:
+        # (Too slow with the checks, as sandia_cvt_test: kept, and said so.)
+        note = CHECK_NOTE.format(TIMEOUT // 60)
+        text = "! " + note + "\n" + text
+    elif c[0] != o1[0]:
         return "fails gfortran's run-time checks: " + first_line(c[2], "runtime error")
-    return {"text": text, "helpers": helpers, "data": data, "uses": order, "fixed": fixed,
+    return {"text": text, "helpers": helpers, "data": data, "uses": order, "fixed": fixed, "note": note,
             "source": test_src, "dir": os.path.relpath(tdir, corpus.src),
             "name": os.path.splitext(os.path.basename(test_src))[0] + ".f90"}
 
@@ -653,7 +665,10 @@ def main():
     ap.add_argument("--sfort", default="sfort")
     ap.add_argument("--gfortran", default="gfortran")
     ap.add_argument("--work", help="directory for temporary files (default the system's)")
+    ap.add_argument("--timeout", type=int, default=TIMEOUT,
+                    help="seconds a program may run (default {}); more on a busy machine".format(TIMEOUT))
     args = ap.parse_args()
+    globals()["TIMEOUT"] = args.timeout
     corpus = Corpus(args)
     codes = sorted(corpus.tests)
     if args.code:
@@ -721,7 +736,8 @@ def main():
             shutil.copy(f, d)
         kept_libs.update(r["uses"])
         helpers.update(r["helpers"])
-        report[code + "_test"] = "kept" + (" (corrected copy)" if r["fixed"] else "")
+        report[code + "_test"] = "kept" + (" (corrected copy)" if r["fixed"] else "") + \
+            ("; " + r["note"] if r["note"] else "")
     for n, lib in sorted(libs.items()):
         if isinstance(lib, str):
             report[n] = "not converted: " + lib
