@@ -789,6 +789,10 @@ contains
                 call refs_out(u, 'a module, '//nodes(u)%name//', refers to it')
             else if (.not. unit_ok(u) .and. (nodes(u)%kind == N_FUNCTION .or. nodes(u)%kind == N_PROGRAM)) then
                 call refs_out(u, 'a unit copied as written, '//nodes(u)%name//', refers to it')
+            else if (lib_unit(u) > 0) then
+                ! (A procedure of the program that a library calls by name, as
+                ! asa113 calls CRSWAP: the library's module has it EXTERNAL.)
+                call refs_out(u, 'a library procedure, '//nodes(u)%name//', calls it')
             end if
         end do
         do i = 1, size(pending_subs)

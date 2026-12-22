@@ -64,6 +64,9 @@ EXTERNAL = re.compile(r"^\s*[^!\n]*\bexternal\s*::", re.I | re.M)
 HELPER = re.compile(r"^module (sfort_\w+)\s*$.*?^end module \1\s*$\n?", re.M | re.S)
 USES = re.compile(r"^\s*use\s+(\w+)_mod\b", re.I | re.M)
 SFORT_OPTS = ["--implicit-typing", "--procedure-interfaces=functions", "--emit-fortran"]
+# A library alone: calls of subroutines its test supplies (asa113's CRSWAP)
+# stay calls of external procedures.
+LIB_OPTS = ["--allow-undefined"]
 GF_OPT = ["-O2", "-ffp-contract=off"]
 GF_CHECK = ["-g", "-fcheck=bounds,array-temps"]
 TIMEOUT = 300
@@ -176,7 +179,7 @@ def convert_library(name, manifest, corpus, work):
     for b in before:
         opts += ["--library-module", lib_name(b) + "_mod=" + b]
     out = os.path.join(work, name + ".f90")
-    rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + ["--keep-unused", "--module-name", name + "_mod"]
+    rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + LIB_OPTS + ["--keep-unused", "--module-name", name + "_mod"]
                      + opts + before + [src, "-o", out])
     if rc != 0:
         return "sfort: " + first_line(err)
@@ -413,7 +416,7 @@ def fixed_check(srcs, corpus, work, rund):
         for b in lib_srcs[:i]:
             opts += ["--library-module", lib_name(b) + "_mod=" + b]
         out = os.path.join(sd, "lib%d.f90" % i)
-        rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + ["--keep-unused", "--module-name", lib_name(lib) + "_mod"]
+        rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + LIB_OPTS + ["--keep-unused", "--module-name", lib_name(lib) + "_mod"]
                          + opts + support + lib_srcs[:i] + [lib, "-o", out])
         if rc != 0:
             return "with the seed and clocks fixed: library " + lib_name(lib) + ": sfort: " + first_line(err)

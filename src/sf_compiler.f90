@@ -38,7 +38,7 @@ module sf_compiler
     use sf_format, only: format_t, parse_format
     implicit none
     private
-    public :: compile_program, implicit_typing, complex_as_real, repl_skip_line, repl_storage, add_native_module, native_probe, &
+    public :: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, add_native_module, native_probe, &
               native_external, name_t, probe_name, probe_decl
 
     !> The REPL's LET and CONST (its step mode "type"): the associate name
@@ -57,6 +57,12 @@ module sf_compiler
     !> realft, four1, fourn): converted into a temporary, and back after the
     !> call.
     logical :: complex_as_real = .false.
+
+    !> `--allow-undefined`: a CALL of a subroutine no file defines compiles as a
+    !> call of an external procedure that the program using the code supplies
+    !> (a library's callback by name, as asa113's CRSWAP); reaching it at run
+    !> time is an error. Without it the call is an error, as at link time.
+    logical :: allow_undefined = .false.
 
     !> --native-probe (the REPL's background builds): whether the program's
     !> native modules can stand in for interpreted code with nothing lost; a

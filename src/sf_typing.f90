@@ -20,7 +20,7 @@ module sf_typing
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
     public :: decl_type_text, kind_text, lower_bound_one
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
-    public :: typing_implicit, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
+    public :: typing_implicit, typing_undefined, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
     public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc
     !> What the calls of the file pass for dummy procedures of its external
@@ -187,6 +187,9 @@ module sf_typing
     !> names typed so are declared in the backend's output (implicit_decl,
     !> symbols), each unit given IMPLICIT NONE.
     logical :: typing_implicit = .false.
+    !> Whether a CALL of a subroutine no file defines is of an external
+    !> procedure that the program using the code supplies (--allow-undefined).
+    logical :: typing_undefined = .false.
     !> The Fortran backend: REAL and COMPLEX of the kind of DOUBLE PRECISION
     !> written with kind dp, of the module sfort_kinds (kind_text), rather
     !> than DOUBLE PRECISION, REAL(8) or real64 (`--double-precision=keep`
@@ -3165,6 +3168,10 @@ contains
             if (k == 0 .and. unit_dummy(nodes(st)%name)) then
                 ! (A dummy only called, without EXTERNAL: a dummy subroutine,
                 ! as FORTRAN 77 has it.)
+                k = add_sym(nodes(st)%name, cur_scope, W_EXT)
+            end if
+            if (k == 0 .and. typing_undefined .and. .not. intrinsic_subroutine(nodes(st)%name)) then
+                ! (A subroutine the program using the code supplies.)
                 k = add_sym(nodes(st)%name, cur_scope, W_EXT)
             end if
             if (k > 0) then

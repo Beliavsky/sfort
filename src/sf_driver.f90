@@ -5,12 +5,12 @@ module sf_driver
     use sf_base
     use sf_parser, only: parse_source
     use sf_std, only: std_set, std_level, std_name
-    use sf_compiler, only: compile_program, implicit_typing, complex_as_real, repl_skip_line, repl_storage, add_native_module, &
+    use sf_compiler, only: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, add_native_module, &
         probe_name, probe_decl, &
                            native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag, &
                          build_libraries
-    use sf_typing, only: type_file, typing_implicit, dp_kinds
+    use sf_typing, only: type_file, typing_implicit, typing_undefined, dp_kinds
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
@@ -226,6 +226,8 @@ contains
                 wrap_ints = .true.
             case ('--complex-as-real')
                 complex_as_real = .true.
+            case ('--allow-undefined')
+                allow_undefined = .true.
             case ('--keep-unused')
                 keep_unused = .true.
             case ('--keep-goto')
@@ -462,6 +464,7 @@ contains
         call report_long_line()
         root = parse_source(src, emit_only .and. .not. compile_exe)
         typing_implicit = implicit_typing
+        typing_undefined = allow_undefined
         if (allocated(ext_mods)) then
             allocate (external_modules(size(ext_mods)))
             do k = 1, size(ext_mods)
@@ -944,6 +947,9 @@ contains
         write (output_unit, '(a)') '  --complex-as-real  pass a COMPLEX array to a REAL dummy array as twice as many REALs'
         write (output_unit, '(a)') '                     (real and imaginary parts), and a REAL one to a COMPLEX dummy'
         write (output_unit, '(a)') '                     as half as many COMPLEX values, as old programs do'
+        write (output_unit, '(a)') '  --allow-undefined  accept a CALL of a subroutine no source file defines, as an'
+        write (output_unit, '(a)') '                     external procedure the program using the code supplies (a'
+        write (output_unit, '(a)') '                     library''s callback by name); reaching it is a run-time error'
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
@@ -1556,6 +1562,7 @@ contains
             if (implicit_typing) cmd = cmd//' --implicit-typing'
             if (wrap_ints) cmd = cmd//' -fwrapv'
             if (complex_as_real) cmd = cmd//' --complex-as-real'
+            if (allow_undefined) cmd = cmd//' --allow-undefined'
             if (windows()) cmd = '"'//cmd//'"'
             flush (output_unit)
             call execute_command_line(cmd, exitstat=es, cmdstat=cs)

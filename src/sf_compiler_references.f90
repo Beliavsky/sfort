@@ -4758,6 +4758,12 @@ contains
                 call error('the intrinsic subroutine "'//name//'" is not supported yet')
             if (len(gnu_replacement(name)) > 0) &
                 call error('the GNU extension "'//name//'" is not supported; the standard has '//gnu_replacement(name))
+            if (allow_undefined) then
+                ! (An external procedure supplied by the program using the code.)
+                pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='the subroutine "'//name// &
+                          '" is defined in no source file'), 0, 0, 0, at_line, at_col)
+                return
+            end if
             call error('unknown subroutine "'//name//'"; a subroutine from a module needs a USE statement')
         end select
 

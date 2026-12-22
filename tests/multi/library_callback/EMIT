@@ -1,0 +1,4 @@
+LIBRARY CONTAINS: external :: report
+PROGRAM CONTAINS: subroutine report(step, value)
+PROGRAM CONTAINS: use sorter_mod, only: sort_report
+PROGRAM LACKS: _procs

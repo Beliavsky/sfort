@@ -56,6 +56,7 @@ sfort --verbose program.f90          # report how native modules are built or lo
 sfort --implicit-typing program.f90  # allow implicit typing
 sfort -fwrapv program.f90            # INTEGER overflow wraps around instead of stopping
 sfort --complex-as-real old.f       # pass COMPLEX arrays as REAL ones (and back), as old code does
+sfort --allow-undefined --check lib.f90  # a CALL of a subroutine no file defines is not an error
 sfort --compile program.f90 -o prog  # build an executable, through Fortran compiled by gfortran
 sfort --emit-fortran program.f90     # write that Fortran to standard output (or -o file)
 sfort program.f90 -- a b c           # pass arguments a, b, c to the program
@@ -356,7 +357,10 @@ standard Fortran for each.
   --library-module lib_mod=lib.f90 lib.f90 test.f90` writes the programs
   using it, which USE `lib_mod` for its procedures, leaving it out. The
   two can be built apart, as the library and the test program of an fpm
-  package.
+  package. A library that calls a subroutine its user supplies, by name
+  (asa113 calls CRSWAP), needs `--allow-undefined`: the call compiles as
+  one of an external procedure, declared EXTERNAL in `lib_mod`, and the
+  program's procedure the library calls stays external, so the two link.
 - `--interfaces` keeps the external procedures external, as written, and
   writes a module of interfaces for them instead (`<file>_interfaces`, or
   `--module-name`), which every unit calling them USEs. Their names and
