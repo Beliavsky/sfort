@@ -2562,7 +2562,9 @@ contains
                         ! (Its allocation status too: unallocated gives unallocated.)
                         call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
                     else if (sub%dt == 0) then
-                        call emit_assignment(leaf_node(sub, 0), v)
+                        ! (Of an array of structures, an array value is that of
+                        ! each element's component.)
+                        call assign_leaf(leaf_node(sub, 0), v, dtypes(dt)%leaves(dtypes(dt)%comps(c)%leaf0))
                     else
                         call assign_struct(sub, v)
                     end if
@@ -3115,8 +3117,46 @@ contains
             end if
             return
         end if
+        if (rank_of(v) > 0 .and. rank_of(t) > rank_of(v)) then
+            ! (A structure assigned to every element of an array of them: the
+            ! value of its array component in each.)
+            call emit_assignment(t, every_element(t, v))
+            return
+        end if
         call emit_assignment(t, v)
     contains
+        !> Array value v of a component made the leaf t of an array of
+        !> structures, for each element: RESHAPE(SPREAD(v, rank+1,
+        !> SIZE(t)/SIZE(v)), SHAPE(t)).
+        integer function every_element(t, v) result(r)
+            integer, value :: t, v
+            integer :: sp, q, x
+            sp = new_node(N_CALL, nodes(v)%line, nodes(v)%col)
+            nodes(sp)%name = 'spread'
+            call add_kid(sp, v)
+            x = new_node(N_INT, nodes(v)%line, nodes(v)%col)
+            nodes(x)%name = int_str(int(rank_of(v) + 1, i8))
+            call add_kid(sp, x)
+            q = new_node(N_BINARY, nodes(v)%line, nodes(v)%col)
+            nodes(q)%op = OP_DIV
+            x = new_node(N_CALL, nodes(v)%line, nodes(v)%col)
+            nodes(x)%name = 'size'
+            call add_kid(x, t)
+            call set_a(q, x)
+            x = new_node(N_CALL, nodes(v)%line, nodes(v)%col)
+            nodes(x)%name = 'size'
+            call add_kid(x, v)
+            call set_b(q, x)
+            call add_kid(sp, q)
+            r = new_node(N_CALL, nodes(v)%line, nodes(v)%col)
+            nodes(r)%name = 'reshape'
+            call add_kid(r, sp)
+            x = new_node(N_CALL, nodes(v)%line, nodes(v)%col)
+            nodes(x)%name = 'shape'
+            call add_kid(x, t)
+            call add_kid(r, x)
+        end function every_element
+
         !> Whether t names a ragged leaf (the boxes of an array of structures).
         logical function ragged_name(t) result(yes)
             integer, value :: t
@@ -4056,6 +4096,9 @@ contains
                 pc = emit(OP_BIND, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
             case (5)
                 pc = emit(OP_AMOVE, procs(pid)%xstore(i), target(i), 0, 0, 0, at_line, at_col)
+                ! (A POINTER actual stays associated with the same target during
+                ! the call, for references to it by its own name, as a module's.)
+                if (procs(pid)%dpointer(i)) pc = emit(OP_PASSOC, target(i), procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
             case (6)
                 pc = emit(OP_BIND_AT, procs(pid)%xstore(i), target(i), idx(i), 0, 0, at_line, at_col)
             case (9)
@@ -4414,9 +4457,16 @@ contains
         call check_not_intent_in(id)
     end subroutine check_heap_target
 
-    module subroutine check_not_intent_in(id)
+    module subroutine check_not_intent_in(id, association)
         integer, value :: id
-        if (syms(id)%intent_in) call error('cannot assign to INTENT(IN) argument "'//syms(id)%name//'"')
+        logical, intent(in), optional :: association
+        ! (INTENT(IN) of a POINTER keeps its association, not the values of
+        ! its target: those an assignment may change.)
+        if (syms(id)%intent_in .and. syms(id)%is_pointer .and. present(association)) then
+            call error('cannot change the association of INTENT(IN) pointer "'//syms(id)%name//'"')
+        else if (syms(id)%intent_in .and. .not. syms(id)%is_pointer) then
+            call error('cannot assign to INTENT(IN) argument "'//syms(id)%name//'"')
+        end if
         if (syms(id)%assoc_value) call error('cannot change associate name "'//syms(id)%name// &
                                              '": its selector is an expression or cannot be changed')
         if (syms(id)%is_protected) &
@@ -4466,7 +4516,7 @@ contains
             sid = variable(nodes(actual(3))%name)
             if (syms(sid)%rank > 0 .or. .not. is_int(syms(sid)%ty) .or. syms(sid)%is_param) &
                 call error('STAT= needs an INTEGER variable')
-            call check_not_intent_in(sid)
+            call check_not_intent_in(sid, association=.true.)
             z = constant_int(0_i8, syms(sid)%ty)
             pc = emit(OP_MOVI, syms(sid)%slot, z%slot, 0, 0, 0, at_line, at_col)
         end if
@@ -4482,7 +4532,7 @@ contains
                 if (ids(j) == 0) call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be '// &
                                             'an ALLOCATABLE scalar of derived type, as the '// &
                                             upper(trim(dn(3 - j)))//' argument is')
-                call check_not_intent_in(ids(j))
+                call check_not_intent_in(ids(j), association=.true.)
             end do
             dtf = syms(ids(1))%ptr_dt
             dtt = syms(ids(2))%ptr_dt
@@ -4522,7 +4572,7 @@ contains
                 id = lookup(nodes(actual(2))%name)
                 if (.not. syms(id)%is_alloc .and. index(syms(id)%name, '%') == 0) &
                     call error('the TO argument of MOVE_ALLOC must be ALLOCATABLE')
-                call check_not_intent_in(id)
+                call check_not_intent_in(id, association=.true.)
             end if
             zn = new_node(N_INT, at_line, at_col)
             nodes(zn)%name = '0'
@@ -4544,7 +4594,7 @@ contains
                 syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0) &
                 call error('MOVE_ALLOC to a CLASS(*) scalar from this is not supported yet; give an ALLOCATABLE '// &
                            'scalar of intrinsic type or CLASS(*)')
-            call check_not_intent_in(id)
+            call check_not_intent_in(id, association=.true.)
             ! (Only if FROM is allocated.)
             q = new_node(N_CALL, at_line, at_col)
             nodes(q)%name = 'allocated'
@@ -4591,8 +4641,8 @@ contains
                     call error('MOVE_ALLOC of arrays of a type with ALLOCATABLE scalar components of derived '// &
                                'type is not supported yet')
                 if (m == 1) then
-                    call check_not_intent_in(fid)
-                    call check_not_intent_in(tid)
+                    call check_not_intent_in(fid, association=.true.)
+                    call check_not_intent_in(tid, association=.true.)
                 end if
                 call locate(s)
                 if (lf%owned .and. lf%is_any) then
@@ -4615,7 +4665,7 @@ contains
                                             'ALLOCATABLE')
                 if (.not. syms(ids(j))%is_alloc .or. syms(ids(j))%rank == 0) &
                     call error('the '//upper(trim(dn(j)))//' argument of MOVE_ALLOC must be ALLOCATABLE')
-                call check_not_intent_in(ids(j))
+                call check_not_intent_in(ids(j), association=.true.)
             end do
             if (syms(ids(1))%ty /= syms(ids(2))%ty .or. syms(ids(1))%rank /= syms(ids(2))%rank .or. &
                 (syms(ids(1))%alloc_scalar .neqv. syms(ids(2))%alloc_scalar)) &

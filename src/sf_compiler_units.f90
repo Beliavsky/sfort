@@ -462,7 +462,22 @@ contains
             call add_kid(ifn, arm)
             call gen_stmt(ifn)
         end do
+        call component_targets(.false.)
     end subroutine flush_ptr_inits
+
+    !> The POINTER components initialized with targets of the variables of
+    !> modules (mods), or of the unit being compiled: associated (see pcomp_dst).
+    subroutine component_targets(mods)
+        logical, intent(in) :: mods
+        integer :: k, pc
+        if (.not. allocated(pcomp_dst)) return
+        do k = 1, size(pcomp_dst)
+            if (pcomp_done(k) .or. (pcomp_mod(k) .neqv. mods)) cycle
+            if (.not. mods .and. pcomp_unit(k) /= unit_scope) cycle
+            pcomp_done(k) = .true.
+            pc = emit(OP_PASSOC, pcomp_dst(k), pcomp_src(k), 0, 0, 0, at_line, at_col)
+        end do
+    end subroutine component_targets
 
     !> The pointers of modules initialized with targets: associated at the
     !> start of the main program, each in its module's scope.
@@ -483,6 +498,7 @@ contains
             call gen_stmt(ptr_init_stmt(pinit_e(k)))
         end do
         cur_scope = saved
+        call component_targets(.true.)
     end subroutine module_ptr_inits
 
     !> The target of pointer entity e, initialized in a procedure: a variable
@@ -1139,6 +1155,16 @@ contains
                     syms(id)%intrinsic_name = .true.
                     cur_scope = saved
                 end if
+                ! (Otherwise, with implicit typing, a variable of the module of
+                ! its implicit type.)
+                if (id == 0 .and. .not. scopes(sc)%implicit_none) then
+                    saved = cur_scope
+                    cur_scope = sc
+                    id = add_symbol(nodes(kid(s, j))%name, implicit_type(nodes(kid(s, j))%name), &
+                                    new_slot(bank_of(implicit_type(nodes(kid(s, j))%name)), nodes(kid(s, j))%name, &
+                                             .false.), .false.)
+                    cur_scope = saved
+                end if
                 if (id == 0) call error('"'//nodes(kid(s, j))%name//'" in a '// &
                                         trim(merge('PRIVATE', 'PUBLIC ', want == 2))// &
                                         ' statement is not an entity of module "'//nodes(m)%name//'"')
@@ -1293,11 +1319,15 @@ contains
                 syms(old)%dt == s0%dt .and. (syms(old)%is_type .eqv. s0%is_type) .and. &
                 syms(old)%enum == s0%enum .and. syms(old)%ieee == s0%ieee .and. &
                 syms(old)%pdt_node == s0%pdt_node) return
-            call error('"'//local//'" is already declared')
+            ! (Two entities of one name from two modules: allowed, unless the
+            ! name is referenced.)
+            syms(old)%ambiguous = .true.
+            return
         end if
         nid = add_symbol(local, s0%ty, s0%slot, s0%is_param)
         syms(nid)%rank = s0%rank
         syms(nid)%arr = s0%arr
+        syms(nid)%ambiguous = s0%ambiguous
         syms(nid)%is_alloc = s0%is_alloc
         syms(nid)%proc = s0%proc
         syms(nid)%dt = s0%dt
@@ -4071,7 +4101,37 @@ contains
                 actual(procs(pid)%ofirst(j) + m - 1) = leaf_node(sr, m)
             end do
         end do
+        ! A section of every element of an array, x(:, :), is the array:
+        ! passed as it is, sharing its storage, as gfortran passes it (so
+        ! that LOC of the dummy is the array's), not copied in and out. (Not
+        ! to a POINTER or ALLOCATABLE dummy, which a section cannot be given.)
+        do e = 1, size(actual)
+            if (actual(e) == 0) cycle
+            if (procs(pid)%dpointer(e) .or. procs(pid)%dalloc(e)) cycle
+            if (.not. whole_section(actual(e))) cycle
+            k = new_node(N_NAME, nodes(actual(e))%line, nodes(actual(e))%col)
+            nodes(k)%name = nodes(actual(e))%name
+            actual(e) = k
+        end do
     contains
+        !> Whether n is x(:, ..., :) of an array variable x of intrinsic type.
+        logical function whole_section(n) result(yes)
+            integer, value :: n
+            integer :: q, id, r
+            yes = .false.
+            if (nodes(n)%kind /= N_CALL) return
+            id = lookup(nodes(n)%name)
+            if (id == 0) return
+            if (syms(id)%proc /= 0 .or. syms(id)%is_param .or. syms(id)%arr == 0 .or. syms(id)%ty == TY_DT) return
+            if (syms(id)%rank == 0 .or. syms(id)%rank /= nkids(n)) return
+            do q = 1, nkids(n)
+                r = kid(n, q)
+                if (nodes(r)%kind /= N_RANGE) return
+                if (nodes(r)%a /= 0 .or. nodes(r)%b /= 0 .or. nodes(r)%c /= 0) return
+            end do
+            yes = .true.
+        end function whole_section
+
         !> Actual argument j, for dummy e, a procedure name (as F77 code
         !> passes on a function to a subroutine whose argument for it is
         !> unused, NSWC's ITERT): when the procedure does not mention that

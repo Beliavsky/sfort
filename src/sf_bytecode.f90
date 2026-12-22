@@ -141,6 +141,11 @@ module sf_bytecode
         ! a REAL(16) operand, OP_CVT_R_R (c = the result's kind, 4 or 8),
         ! OP_CVT_R_I, OP_NINT, OP_FLOOR and OP_CEILING (c = the INTEGER kind)
         OP_QUAD = 297, &
+        ! Pass one of a FORALL assignment to a section: the storage offset of
+        ! each element of the current section (OP_SEC_BEGIN ...) appended to
+        ! array constructor d, and its value to array constructor a: from
+        ! array b, of the section's shape, or (b = 0) the scalar in slot c
+        OP_SEC_OFFSETS = 298, &
         ! TOKENIZE (F2023): rank-1 array d becomes the tokens (c = 1), the
         ! separators (2), or the first (3) or last (4) positions of the
         ! tokens of the string in slot a, delimited by characters of slot b
@@ -163,7 +168,7 @@ module sf_bytecode
         ! of the boundaries (EOSHIFT), each one per line along DIM, or 0
         OP_SHIFT_OPTS = 290, &
         ! BESSEL_JN(N1, N2, X) (k = 10*kind) or BESSEL_YN (k = 10*kind + 1):
-        ! array d of the values for orders ib(a) to ib(b) at rb(c); k + 100 for
+        ! array d of the values for orders ib(a) to ib(b) at rb(c); k + 1000 for
         ! constant arguments, which gfortran folds by its own recurrence
         OP_BESSEL3 = 291, &
         ! OUT_OF_RANGE(X, MOLD [, ROUND]) (F2018): LOGICAL d for the value in

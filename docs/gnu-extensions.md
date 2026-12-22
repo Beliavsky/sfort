@@ -100,6 +100,7 @@ unknown to sfort, and so are reported as unknown procedures.
 | `complex(x, y)` | `cmplx(x, y, kind(x + y))` (F90) | Of the kind of the more precise REAL argument (default COMPLEX for two INTEGERs), as gfortran's manual says. gfortran itself (17.0) gives the kind of X when X is REAL: `complex(1.0, 2.1d0)` is COMPLEX(4) there, COMPLEX(8) in sfort |
 | `besj0(x)`, `besj1(x)`, `besjn(n, x)`, `besy0(x)`, `besy1(x)`, `besyn(n, x)`, and the `dbes` forms | `bessel_j0(x)`, `bessel_j1(x)`, `bessel_jn(n, x)`, `bessel_y0(x)`, `bessel_y1(x)`, `bessel_yn(n, x)` (F2008) | |
 | `dfloat(i)` | `dble(i)` (F77) | |
+| `sizeof(x)` | `storage_size(x, 8)/8 * product(shape(x, kind=8))` (F2008) | The bytes of `x`, an INTEGER(8), of its declared type (sfort's own storage is not counted); not of an assumed-size array |
 | `dreal(z)` | `real(z)` (F77) | Of a `COMPLEX(8)` `z`, a `REAL(8)` |
 | `lshift(i, n)` | `shiftl(i, n)` (F2008) | |
 | `rshift(i, n)` | `shifta(i, n)` (F2008) | `RSHIFT` is an arithmetic shift: it copies the sign bit in. `SHIFTR`, the logical shift, fills with zeros |
@@ -138,7 +139,6 @@ counterpart in sfort, and no exact one in the standard:
 
 | GNU | Standard Fortran |
 |---|---|
-| `sizeof(x)` | `storage_size(x)/8` (F2008), or `c_sizeof(x)` |
 | `malloc`, `free` | ALLOCATABLE variables, `allocate` and `deallocate` |
 | `access(file, mode)` | `inquire (file=file, exist=there)` for existence only |
 | `unlink(file)` | `open (newunit=u, file=file)` then `close (u, status='delete')` |

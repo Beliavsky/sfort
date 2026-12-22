@@ -282,6 +282,8 @@ contains
             id = find_symbol(sc, name, .false.)
             if (id > 0) then
                 if (syms(id)%intrinsic_name) exit
+                if (syms(id)%ambiguous) call error('"'//name//'" is ambiguous: modules it is used from '// &
+                                                   'have different entities of that name')
                 return
             end if
             sc = scopes(sc)%parent
@@ -1483,6 +1485,7 @@ contains
         integer, value :: n, pid
         integer :: id, i
         character(:), allocatable :: why
+        logical, allocatable :: own(:)
         id = lookup(nodes(n)%name)
         if (id == 0) return
         ! IMPLICIT NONE (EXTERNAL): only the external scope declares it.
@@ -1492,11 +1495,18 @@ contains
         if (syms(id)%iface .or. procs(pid)%scope /= ext_scope) return
         if (syms(id)%proc /= pid) return
         why = ''
-        if (any(procs(pid)%drank(1:procs(pid)%nd) > 0 .and. procs(pid)%dshape(1:procs(pid)%nd) == 0)) &
+        ! (Not the hidden dummies of the components of a derived-type
+        ! argument, x%c: a POINTER or ALLOCATABLE component needs no
+        ! explicit interface.)
+        allocate (own(procs(pid)%nd))
+        do i = 1, procs(pid)%nd
+            own(i) = index(procs(pid)%dname(i)%s, '%') == 0
+        end do
+        if (any(own .and. procs(pid)%drank(1:procs(pid)%nd) > 0 .and. procs(pid)%dshape(1:procs(pid)%nd) == 0)) &
             why = 'it has an assumed-shape array argument'
-        if (any(procs(pid)%dopt(1:procs(pid)%nd))) why = 'it has an OPTIONAL argument'
-        if (any(procs(pid)%dalloc(1:procs(pid)%nd))) why = 'it has an ALLOCATABLE argument'
-        if (any(procs(pid)%dpointer(1:procs(pid)%nd)) .or. any(procs(pid)%dptr_dt(1:procs(pid)%nd) > 0)) &
+        if (any(own .and. procs(pid)%dopt(1:procs(pid)%nd))) why = 'it has an OPTIONAL argument'
+        if (any(own .and. procs(pid)%dalloc(1:procs(pid)%nd))) why = 'it has an ALLOCATABLE argument'
+        if (any(own .and. (procs(pid)%dpointer(1:procs(pid)%nd) .or. procs(pid)%dptr_dt(1:procs(pid)%nd) > 0))) &
             why = 'it has a POINTER argument'
         if (procs(pid)%rrank > 0) why = 'its result is an array'
         if (procs(pid)%rcdeferred) why = 'its result has deferred length'

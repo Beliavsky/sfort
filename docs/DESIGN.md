@@ -487,10 +487,19 @@ Subroutines use the same storage and calls. For an INTENT(OUT) or
 INTENT(INOUT) argument the actual must be a variable. A scalar variable or
 array element is copied into the dummy (for INOUT) and back after the call,
 together with whether it is defined, so an INTENT(OUT) argument left unset
-makes the actual undefined. A whole array is shared, and after the call the
+makes the actual undefined. An ALLOCATABLE or POINTER array is moved
+into the dummy (`OP_AMOVE`) and back after the call; a POINTER actual is
+meanwhile associated with the dummy's target (`OP_PASSOC`), so that a
+reference to it by its own name (a module's pointer) still sees it. An
+INTENT(IN) POINTER dummy may be given an array that is not a pointer (a
+TARGET, or a section of a pointer or TARGET): a hidden pointer associated
+with it is passed in its place (`alloc_actual`). A
+whole array is shared, and after the call the
 actual takes back the dummy's record of which elements are defined
-(`OP_UNBIND`). An array section is copied into a temporary with its defined
-flags and copied back afterwards. An INTENT(OUT) dummy is made undefined on
+(`OP_UNBIND`). A section of every element, `x(:, :)`, is passed as the
+whole array (`expand_actuals`), as gfortran passes it. Another array
+section is copied into a temporary with its defined flags and copied back
+afterwards. An INTENT(OUT) dummy is made undefined on
 entry. An explicit-shape dummy array of derived type is received as an
 assumed-shape one (with its constant lower bounds), and on entry the
 actual's extents are checked against the declared ones; an automatic
@@ -754,12 +763,18 @@ done for all index values in turn:
   slab of `a` and reads only that slab, before assigning it. This covers
   `x(i)%c = f(x(i)%c)`, `x(:, i) = c * x(:, i) + y` and a mask
   `sum(x(:, i)) > 0` for a target `x(2:3, i)`.
-- Otherwise (for an element of an array of intrinsic type; a section that
-  reads what other index values assign, as `a(:, i) = a(:, i - 1)`, is not
-  supported yet) pass one runs the same loops and saves each value and the
-  linear index of its target element in two arrays, built with the array
-  constructor instructions; pass two assigns them. This is how the standard
-  defines FORALL: every value is computed before any is assigned.
+- Otherwise (for an element or section of an array of intrinsic type; one
+  of a derived-type array is not supported yet) pass one runs the same loops
+  and saves each value and the linear index of its target element in two
+  arrays, built with the array constructor instructions; for a section, as
+  `a(:, i) = a(:, i - 1)`, `OP_SEC_OFFSETS` adds each of its elements and
+  their values (an array of the section's shape, or a scalar for every
+  element). Pass two assigns them. This is how the standard defines FORALL:
+  every value is computed before any is assigned.
+
+A component reference `x(i)%c` has become a reference to the leaf array
+`x%c` before these checks, so a reference to a target `x` includes those to
+its leaves (`names_part_of`).
 
 Functions called in a FORALL must be pure, so they cannot change the
 target. One that reads it through host or module association while it is
@@ -864,6 +879,18 @@ main program, at the start of the main program for a module's. Its uses
 are those of a heap element, so `p => x` stores its handle and the
 pointer aliases it. (Locals of procedures are not yet held this way: they
 would need freeing on return.)
+
+A component of such a TARGET object is a pointer target as its own
+variables are: `p => x%c` points into the heap's leaf `$heap#dt%c`.
+
+A POINTER component initialized with a target, `integer, pointer :: p => t`
+in the type (F2008), has a hidden pointer of the type's scope declared as
+the component is and initialized with `t` there, where `t` is known even
+when it is PRIVATE (`component_initial_target`). Its array is the leaf's
+`pinit_arr`; each variable of the type (`make_leaf`) takes its association
+with OP_PASSOC, after the hidden pointer is associated: at the start of the
+main program for a module's variables, at the end of the specification part
+of its unit for the others (`pcomp_dst`, `component_targets`).
 
 An array of pointers to a derived type, `type(t), pointer :: p(:)`, is
 instead a structure whose leaves are array pointers: `p%c` is a POINTER

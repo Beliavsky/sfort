@@ -61,7 +61,7 @@ contains
         !> Whether a file without a main program is fine (sfix, which edits
         !> any source file).
         logical, intent(in), optional :: library
-        integer :: u
+        integer :: u, lbl
         logical :: have_program
         call tokenize(src, tl)
         p = 1
@@ -70,6 +70,22 @@ contains
         do
             call skip_eos()
             if (tk(0) == T_EOF) exit
+            ! (A label on a MODULE, SUBMODULE, BLOCK DATA, PROGRAM or
+            ! procedure statement: no statement can branch to it.)
+            if (tk(0) == T_INT .and. tk(1) == T_NAME) then
+                if (is_word(1, 'module') .or. is_word(1, 'submodule') .or. is_word(1, 'program') .or. &
+                    is_word(1, 'block') .or. is_word(1, 'blockdata')) then
+                    lbl = read_label()
+                else
+                    p = p + 1
+                    if (.not. starts_procedure()) then
+                        p = p - 1
+                    else
+                        p = p - 1
+                        lbl = read_label()
+                    end if
+                end if
+            end if
             if (starts_procedure()) then
                 ! An external procedure.
                 u = parse_function()
@@ -531,6 +547,8 @@ contains
             do
                 call skip_eos()
                 if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END MODULE')
+                ! (A label on a procedure or END statement: not a branch target.)
+                if (tk(0) == T_INT) f = read_label()
                 stop_at = block_end()
                 if (stop_at == S_END_MODULE .or. stop_at == S_END) exit
                 if (is_word(0, 'module') .and. is_word(1, 'procedure')) then
@@ -594,7 +612,9 @@ contains
             do
                 call skip_eos()
                 if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END SUBMODULE')
-                if (block_end() == S_END_SUBMODULE) exit
+                if (tk(0) == T_INT) f = read_label()
+                stop_at = block_end()
+                if (stop_at == S_END_SUBMODULE .or. stop_at == S_END) exit
                 if (is_word(0, 'module') .and. is_word(1, 'procedure')) then
                     f = parse_separate_procedure()
                 else
@@ -602,12 +622,17 @@ contains
                 end if
                 call add_kid(m, f)
             end do
-        else if (stop_at /= S_END_SUBMODULE) then
-            if (stop_at == S_END .or. stop_at == S_END_PROGRAM .or. stop_at == S_END_MODULE) &
-                call error_here('expected END SUBMODULE')
+        else if (stop_at /= S_END_SUBMODULE .and. stop_at /= S_END) then
+            if (stop_at == S_END_PROGRAM .or. stop_at == S_END_MODULE) call error_here('expected END SUBMODULE')
             call stray_end(stop_at)
         end if
+        ! END SUBMODULE [name], or END alone
         nodes(m)%end_line = cur_line()
+        if (stop_at == S_END) then
+            p = p + 1
+            call expect_eos()
+            return
+        end if
         if (is_word(0, 'endsubmodule')) then
             p = p + 1
         else
@@ -1563,7 +1588,7 @@ contains
             b = block_end()
             if (b == S_END .or. b == S_END_PROGRAM .or. b == S_END_FUNCTION .or. b == S_END_SUBROUTINE .or. &
                 b == S_END_MODULE .or. b == S_END_PROCEDURE) exit
-            if (lbl /= 0) call error_here('a statement label is not allowed here')
+            lbl = 0
             if (is_word(0, 'module')) call error_here('a module cannot be inside a program or procedure')
             f = parse_function()
             call add_kid(c, f)
@@ -1783,8 +1808,12 @@ contains
                 block_end_label = 0
                 select case (stop_at)
                 case (S_END_DO, S_END, S_END_PROGRAM, S_END_FUNCTION, S_END_SUBROUTINE)
-                    ! Branching to END DO continues the loop; to END, ends the unit.
-                    if (lbl /= 0) call add_stmt(parent, 0, lbl)
+                    ! Branching to END DO continues the loop; to END, ends the
+                    ! unit (of a module, no statement can branch to it).
+                    if (lbl /= 0 .and. nodes(parent)%kind /= N_MODULE) call add_stmt(parent, 0, lbl)
+                case (S_END_MODULE, S_END_SUBMODULE, S_CONTAINS, S_END_INTERFACE, S_END_TYPE)
+                    ! (Not a branch target.)
+                    continue
                 case (S_END_IF, S_END_SELECT)
                     block_end_label = lbl
                 case default
@@ -1796,6 +1825,9 @@ contains
                 call parse_format_stmt(lbl)
                 cycle
             end if
+            ! (IMPORT gives no node, and its label no CONTINUE: that would end
+            ! the specification part.)
+            if (is_word(0, 'import')) lbl = 0
             s = parse_statement()
             call add_stmt(parent, s, lbl)
         end do
@@ -2787,6 +2819,8 @@ contains
         do
             call skip_eos()
             if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END INTERFACE')
+            ! (A label on a statement here: not a branch target.)
+            if (tk(0) == T_INT) f = read_label()
             if (block_end() == S_END_INTERFACE) exit
             if ((is_word(0, 'module') .and. is_word(1, 'procedure')) .or. is_word(0, 'procedure')) then
                 if (nodes(s)%name == '') call error_here('MODULE PROCEDURE needs a generic interface, '// &
@@ -5618,6 +5652,8 @@ contains
         do
             call skip_eos()
             if (tk(0) == T_EOF) call error_here('unexpected end of file: missing END TYPE')
+            ! (A label on a statement here: not a branch target.)
+            if (tk(0) == T_INT) stop_at = read_label()
             if (is_word(0, 'contains') .and. tk(1) == T_EOS) then
                 p = p + 2
                 call parse_bindings(s)

@@ -1597,6 +1597,10 @@ contains
                         call error('a pointer component is initialized with "=> null()"')
                     call add_component(dt, cname, ty, cdt, max(nkids_or_zero(shape), 1), lo, ext, clen, 0, &
                                        .false., .false., .true., shape == 0)
+                    if (nodes(e)%a /= 0) then
+                        if (.not. (nodes(nodes(e)%a)%kind == N_CALL .and. nodes(nodes(e)%a)%name == 'null')) &
+                            call component_initial_target(dt, d, e)
+                    end if
                     cycle
                 end if
                 if (shape /= 0) then
@@ -1811,6 +1815,30 @@ contains
             end do
         end function uses_assumed
     end subroutine compile_typedef
+
+    !> POINTER component e (of declaration d) of type dt initialized with a
+    !> target, => t (F2008): a hidden pointer of the type's scope, declared
+    !> as the component is and initialized with t there (where t is known,
+    !> PRIVATE or not), whose association each object's component takes.
+    subroutine component_initial_target(dt, d, e)
+        integer, value :: dt, d, e
+        integer :: decl, ent, sid, lf
+        character(:), allocatable :: hname
+        nhidden = nhidden + 1
+        hname = '$pinit_c'//int_str(int(nhidden, i8))
+        lf = dtypes(dt)%nleaf
+        decl = new_node(N_DECL, nodes(d)%line, nodes(d)%col)
+        ent = new_node(N_ENTITY, nodes(e)%line, nodes(e)%col)
+        nodes(decl) = nodes(d)
+        nodes(decl)%nk = 0
+        nodes(ent) = nodes(e)
+        nodes(ent)%name = hname
+        call add_kid(decl, ent)
+        call declare(decl)
+        call note_ptr_inits(decl, in_module .and. cur_proc == 0)
+        sid = lookup(hname)
+        dtypes(dt)%leaves(lf)%pinit_arr = syms(sid)%arr
+    end subroutine component_initial_target
 
     !> The heap for objects of type dt that are allocated through pointers: a
     !> hidden array of the type, which grows. An ALLOCATABLE component is a

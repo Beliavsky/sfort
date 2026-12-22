@@ -3067,6 +3067,11 @@ contains
             ! (A parameterized type named here stands for its instances.)
             do j = 1, nkids(st)
                 k = lookup(nodes(kid(st, j))%name, cur_scope)
+                ! (A name in a PUBLIC or PRIVATE statement that the module
+                ! declares nowhere else: with implicit typing, a variable.)
+                if (k == 0 .and. nodes(st)%kind == N_ACCESS .and. implicit_on(cur_scope) .and. &
+                    index(nodes(kid(st, j))%name, '(') == 0) &
+                    k = add_implicit(nodes(kid(st, j))%name, cur_scope, W_VAR)
                 if (k == 0) cycle
                 if (syms(k)%what /= W_TYPE) cycle
                 if (.not. syms(syms(k)%t%dts)%pdt) cycle
@@ -4175,6 +4180,11 @@ contains
         end if
         ! (gfortran's extensions with a standard equivalent: that equivalent.)
         call gnu_standard_form(e)
+        ! (One that became an operation, as SIZEOF does: typed as that.)
+        if (nodes(e)%kind /= N_CALL) then
+            t = type_expr(e)
+            return
+        end if
         t = type_intrinsic(e)
         t%callee = CALLEE_INTRINSIC
     end function type_call

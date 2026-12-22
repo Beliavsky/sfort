@@ -901,10 +901,11 @@ contains
                 call setl(d, out_of_range_op(a, b, c, k))
             case (OP_BESSEL3)
                 ! d = BESSEL_JN or BESSEL_YN(n1 = a, n2 = b, x = c), a rank-1 array.
-                ! k = 10*kind + (0 for JN, 1 for YN), + 100 for constant arguments
-                ! (folded with the recurrence gfortran uses at compile time)
+                ! k = 10*kind + (0 for JN, 1 for YN), + 1000 for constant arguments
+                ! (folded with the recurrence gfortran uses at compile time; REAL(16)
+                ! by the host's real(16) functions, held in zv)
                 block
-                    integer(i8) :: lo1(MAX_RANK), ex1(MAX_RANK), n1, n2
+                    integer(i8) :: lo1(MAX_RANK), ex1(MAX_RANK), n1, n2, q
                     n1 = geti(a)
                     n2 = geti(b)
                     if (n1 < 0) call fail('N1 of BESSEL_'//merge('JN', 'YN', mod(k, 10) == 0)//' is negative')
@@ -912,8 +913,26 @@ contains
                     ex1 = 0
                     ex1(1) = max(0_i8, n2 - n1 + 1)
                     call arr_allocate(d, lo1, ex1, .false.)
-                    if (ex1(1) > 0 .and. k >= 100) then
-                        call bessel_fold(d, int(n1), int(n2), getr(c), mod(k, 100))
+                    if (ex1(1) > 0 .and. mod(k, 1000)/10 == 16 .and. k >= 1000 .and. getq(c) == 0) then
+                        ! (Folded, as gfortran folds them: J0(0) = 1, Jn(0) = 0,
+                        ! Yn(0) = -Infinity; its library gives 1 for J1(0) too.)
+                        do q = 1, ex1(1)
+                            if (mod(k, 10) == 0) then
+                                arrs(d)%zv(q) = transfer(merge(1.0_qp, 0.0_qp, n1 + q - 1 == 0), (0.0_dp, 0.0_dp))
+                            else
+                                arrs(d)%zv(q) = transfer(ieee_value(1.0_qp, ieee_negative_inf), (0.0_dp, 0.0_dp))
+                            end if
+                        end do
+                    else if (ex1(1) > 0 .and. mod(k, 1000)/10 == 16) then
+                        if (mod(k, 10) == 0) then
+                            arrs(d)%zv(1:ex1(1)) = transfer(bessel_jn(int(n1), int(n2), getq(c)), (0.0_dp, 0.0_dp), &
+                                                            ex1(1))
+                        else
+                            arrs(d)%zv(1:ex1(1)) = transfer(bessel_yn(int(n1), int(n2), getq(c)), (0.0_dp, 0.0_dp), &
+                                                            ex1(1))
+                        end if
+                    else if (ex1(1) > 0 .and. k >= 1000) then
+                        call bessel_fold(d, int(n1), int(n2), getr(c), mod(k, 1000))
                     else if (ex1(1) > 0) then
                         if (k/10 == 4) then
                             if (mod(k, 10) == 0) then
@@ -981,7 +1000,7 @@ contains
                 ! Run file-control statement a (OPEN, CLOSE, INQUIRE, REWIND, ...) with the
                 ! specifiers given by OP_IOSPEC
                 call io_control(a)
-            case (OP_ADIM:199)
+            case (OP_ADIM:199, OP_SEC_OFFSETS)
                 ! Array instructions are in their own routine, which keeps this
                 ! dispatch loop small enough for the compiler to inline the slot
                 ! accessors into it.
@@ -2639,6 +2658,10 @@ contains
         case (OP_SEC_SETX)
             ! The current section = array a, with its defined flags (arguments back)
             call sec_setx(a)
+        case (OP_SEC_OFFSETS)
+            ! d = offsets, a = values (array constructors), b = value array or
+            ! 0 for the scalar in slot c: see OP_SEC_OFFSETS
+            call sec_offsets(d, a, b, c)
         case (OP_SEC_SHAPE)
             ! (a: a whole component of an element, whose array's lower
             ! bounds, of its first dimensions, are the component's.)
@@ -4716,6 +4739,34 @@ contains
             off = off + (x - arrs(sec_arr)%lo(dm))*arrs(sec_arr)%mult(dm)
         end do
     end function sec_offset
+
+    !> `OP_SEC_OFFSETS`: each element of the current section, its storage
+    !> offset onto constructor d and its value onto constructor a, from array
+    !> b (of as many elements) or the scalar in slot c when b = 0.
+    subroutine sec_offsets(d, a, b, c)
+        integer, intent(in) :: d, a, b, c
+        integer(i8) :: n, i, m, pos(MAX_RANK)
+        n = sec_size()
+        if (b /= 0) then
+            if (.not. arrs(b)%alloc) call not_allocated(b)
+            if (arrs(b)%n /= n) call fail('the value of a FORALL assignment has '//int_str(arrs(b)%n)// &
+                                          ' elements, its target section '//int_str(n))
+            call acon_append(a, b)
+        else
+            do i = 1, n
+                call acon_push(a, c)
+            end do
+        end if
+        m = arrs(d)%n
+        call acon_reserve(d, m + n)
+        pos = 0
+        do i = 1, n
+            arrs(d)%iv(m + i) = sec_offset(pos)
+            call sec_advance(pos)
+        end do
+        arrs(d)%n = m + n
+        arrs(d)%ndef = m + n
+    end subroutine sec_offsets
 
     subroutine sec_advance(pos)
         integer(i8), intent(inout) :: pos(:)
@@ -8270,7 +8321,7 @@ contains
             end if
         case (OP_ZCONJG); call setz(d, conjg(getz(a)), k)
         case (OP_ZFUNC)
-            ! d = f(a) of COMPLEX kind k, f the F_ code c (SQRT, EXP, LOG, SIN, ...)
+            ! d = f(a) of COMPLEX kind k, f the F_ code c (SQRT, EXP, LOG, SIN, ..., ASINH, ACOSH, ATANH)
             x = getz(a)
             if (k == 4) then
                 xs = cmplx(x, kind=sp)
@@ -8287,6 +8338,9 @@ contains
                 case (F_SINH); xs = sinh(xs)
                 case (F_COSH); xs = cosh(xs)
                 case (F_TANH); xs = tanh(xs)
+                case (F_ASINH); xs = asinh(xs)
+                case (F_ACOSH); xs = acosh(xs)
+                case (F_ATANH); xs = atanh(xs)
                 end select
                 call setz(d, cmplx(xs, kind=dp), 4)
             else
@@ -8303,6 +8357,9 @@ contains
                 case (F_SINH); x = sinh(x)
                 case (F_COSH); x = cosh(x)
                 case (F_TANH); x = tanh(x)
+                case (F_ASINH); x = asinh(x)
+                case (F_ACOSH); x = acosh(x)
+                case (F_ATANH); x = atanh(x)
                 end select
                 call setz(d, x, 8)
             end if

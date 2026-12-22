@@ -1197,7 +1197,7 @@ contains
                 if (syms(sid)%rank > 0 .or. .not. is_int(syms(sid)%ty) .or. syms(sid)%is_param .or. &
                     syms(sid)%intent_in .or. syms(sid)%proc > 0) &
                     call error('STAT= needs an INTEGER variable')
-                call check_not_intent_in(sid)
+                call check_not_intent_in(sid, association=.true.)
                 stat = syms(sid)%slot
                 stat_ty = syms(sid)%ty
             case ('source')
@@ -1302,7 +1302,7 @@ contains
                 ! handles, and an object (with default values) for each.
                 dm = syms(oid)%ptr_dt
                 onm = syms(oid)%name
-                call check_not_intent_in(oid)
+                call check_not_intent_in(oid, association=.true.)
                 if (nodes(s)%kind == N_ALLOCATE) then
                     if (source /= 0 .or. mold /= 0 .or. nodes(s)%name /= '') &
                         call error('ALLOCATE of an array component of its own type with SOURCE=, MOLD= or a '// &
@@ -1438,7 +1438,7 @@ contains
                         if (syms(id)%rank == 0 .and. syms(id)%cdeferred .and. syms(id)%proc == 0) then
                             ! A deferred-length CHARACTER scalar: its length from the
                             ! type-spec or MOLD= (blanks) or its value from SOURCE=.
-                            call check_not_intent_in(id)
+                            call check_not_intent_in(id, association=.true.)
                             if (source /= 0) then
                                 call emit_assignment(k, source)
                             else if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
@@ -1462,7 +1462,7 @@ contains
                         if (syms(id)%rank > 0 .and. syms(id)%is_alloc .and. .not. syms(id)%alloc_scalar .and. &
                             syms(id)%ty /= TY_DT .and. (source /= 0 .or. mold /= 0)) then
                             ! The shape (and with SOURCE=, the values) of the source.
-                            call check_not_intent_in(id)
+                            call check_not_intent_in(id, association=.true.)
                             if (rank_of(merge(source, mold, source /= 0)) /= syms(id)%rank) &
                                 call error('SOURCE= or MOLD= for the array "'//syms(id)%name//'" must have its rank, '// &
                                            'when no bounds are given')
@@ -1475,7 +1475,7 @@ contains
                         if (syms(id)%ptr_scalar .or. syms(id)%alloc_scalar) then
                             ! A scalar pointer: a new element of its own; an
                             ! ALLOCATABLE scalar: its element.
-                            call check_not_intent_in(id)
+                            call check_not_intent_in(id, association=.true.)
                             if (syms(id)%ptr_scalar) pc = emit(OP_PNULLIFY, 0, syms(id)%arr, 0, 0, 0, at_line, at_col)
                             lo = constant_int(1_i8, TY_I8)
                             pc = emit(OP_ADIM, 0, 1, lo%slot, lo%slot, 0, at_line, at_col)
@@ -1569,13 +1569,13 @@ contains
                 id = lookup(nodes(k)%name)
                 if (id > 0) then
                     if (syms(id)%is_pointer) then
-                        call check_not_intent_in(id)
+                        call check_not_intent_in(id, association=.true.)
                         pc = emit(OP_PDEALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
                         cycle
                     end if
                     if (syms(id)%rank == 0 .and. syms(id)%cdeferred .and. syms(id)%proc == 0) then
                         ! A deferred-length CHARACTER scalar becomes unallocated.
-                        call check_not_intent_in(id)
+                        call check_not_intent_in(id, association=.true.)
                         pc = emit(OP_UNDEF, 0, syms(id)%slot, BANK_CHAR, 0, 0, at_line, at_col)
                         cycle
                     end if
@@ -1732,7 +1732,7 @@ contains
             if (tid == 0) call error('"'//nodes(e)%name//'" is not declared')
             if (.not. (syms(tid)%is_alloc .or. syms(tid)%is_pointer)) &
                 call error('"'//nodes(e)%name//'" is not an ALLOCATABLE array or a pointer')
-            call check_not_intent_in(tid)
+            call check_not_intent_in(tid, association=.true.)
         end function alloc_target
 
         function bound_value(e) result(v)
@@ -1841,7 +1841,7 @@ contains
             integer :: from, ty, dt, a2, obj, vid, varr, ipc, iv, top, jexit, row, el, src_el
             type(val_t) :: lv
             if (.not. syms(aid)%is_alloc) call error('"'//syms(aid)%name//'" is not ALLOCATABLE')
-            call check_not_intent_in(aid)
+            call check_not_intent_in(aid, association=.true.)
             from = source
             if (from == 0) from = mold
             dt = 0
@@ -2018,7 +2018,7 @@ contains
             if (nodes(k)%kind /= N_CALL) call error('ALLOCATE of "'//nodes(k)%name//'" needs bounds, as in '// &
                                                     nodes(k)%name//'(n)')
             if (.not. syms(cid)%is_alloc) call error('"'//nodes(k)%name//'" is not ALLOCATABLE')
-            call check_not_intent_in(cid)
+            call check_not_intent_in(cid, association=.true.)
             cadt = cdm
             if (nodes(s)%name /= '') then
                 cadt = find_type(nodes(s)%name)

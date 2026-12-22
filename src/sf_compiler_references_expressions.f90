@@ -186,7 +186,9 @@ contains
     !> so it is compiled as those (a DO for each index, an IF for the mask).
     !> Otherwise every value and target element is computed first (pass one)
     !> and the assignments follow (pass two), as the standard requires. The
-    !> index variables are local to the FORALL. Functions in a FORALL are pure,
+    !> limits and strides are evaluated once, before the first statement (so a
+    !> function they call, or a statement changing what they use, does not
+    !> change them). The index variables are local to the FORALL. Functions in a FORALL are pure,
     !> so they cannot change the target; one reading it through host or module
     !> association while it is assigned is not detected.
     module recursive subroutine gen_forall(s)
@@ -211,6 +213,12 @@ contains
             t = concurrent_index_type(h, sp, 'FORALL')
             cur_scope = sc
             id = add_symbol(nodes(sp)%name, t, new_slot(BANK_INT, nodes(sp)%name, .false.), .false.)
+        end do
+        do i = 1, nkids(h)
+            sp = kid(h, i)
+            call evaluate_once(sp, 1)
+            call evaluate_once(sp, 2)
+            call evaluate_once(sp, 3)
         end do
         do i = 1, nkids(s)
             st = kid(s, i)
@@ -238,6 +246,37 @@ contains
         end do
         cur_scope = saved
     contains
+        !> Limit which (1 start, 2 end, 3 stride) of index specification sp,
+        !> unless an integer literal: assigned to a hidden variable now, which
+        !> the loops use in its place.
+        recursive subroutine evaluate_once(sp, which)
+            integer, value :: sp, which
+            integer :: e, asg, v, hid
+            character(:), allocatable :: hname
+            select case (which)
+            case (1); e = nodes(sp)%a
+            case (2); e = nodes(sp)%b
+            case default; e = nodes(sp)%c
+            end select
+            if (e == 0) return
+            if (nodes(e)%kind == N_INT) return
+            hname = '$forall_limit_'//int_str(int(sp, i8))//'_'//int_str(int(which, i8))
+            hid = add_symbol(hname, TY_I8, new_slot(BANK_INT, hname, .false.), .false.)
+            v = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+            nodes(v)%name = hname
+            asg = new_node(N_ASSIGN, nodes(e)%line, nodes(e)%col)
+            nodes(asg)%a = v
+            nodes(asg)%b = e
+            call gen_stmt(asg)
+            v = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
+            nodes(v)%name = hname
+            select case (which)
+            case (1); call set_a(sp, v)
+            case (2); call set_b(sp, v)
+            case default; call set_c(sp, v)
+            end select
+        end subroutine evaluate_once
+
         !> For gen_forall: assignment st of the FORALL, as DO loops when no value
         !> depends on another element of the target, else in two passes (values
         !> and target elements saved, then assigned).
@@ -256,13 +295,12 @@ contains
             tid = 0
             if (nodes(lhs)%kind == N_CALL) tid = lookup(nodes(lhs)%name)
             if (tid > 0) then
-                if (syms(tid)%rank == 0 .or. syms(tid)%proc > 0 .or. syms(tid)%ty == TY_DT .or. &
-                    rank_of(lhs) > 0) tid = 0
+                if (syms(tid)%rank == 0 .or. syms(tid)%proc > 0 .or. syms(tid)%ty == TY_DT) tid = 0
             end if
             call locate(st)
             if (tid == 0) call error('a FORALL assignment whose right side or mask reads elements of its '// &
                                      'target that other index values assign is only supported yet for an '// &
-                                     'element of an array of intrinsic type, such as a(i) = a(i - 1)')
+                                     'element or section of an array of intrinsic type, such as a(i) = a(i - 1)')
             tv = new_temp_array(1, syms(tid)%ty)
             tx = new_temp_array(1, TY_I8)
             pc = emit(OP_ACON_BEGIN, tv, 0, 0, 0, 0, at_line, at_col)
@@ -289,12 +327,38 @@ contains
     end subroutine gen_forall
 
     !> Pass one of a FORALL assignment done in two passes: the value and the
-    !> element of the target, pushed onto arrays ival and op of node s.
+    !> element of the target, pushed onto arrays ival and op of node s; for a
+    !> section, each of its elements and its value (OP_SEC_OFFSETS).
     module recursive subroutine gen_forall_push(s)
         integer, value :: s
         integer :: id, idx, pc
         type(val_t) :: v
+        type(subs_t) :: ss
         id = lookup(nodes(nodes(s)%a)%name)
+        if (rank_of(nodes(s)%a) > 0) then
+            if (rank_of(nodes(s)%b) > 0) then
+                v = gen_array(nodes(s)%b, TY_NONE)
+            else
+                v = gen_expr(nodes(s)%b)
+            end if
+            call locate(s)
+            if (syms(id)%ty == TY_STR .neqv. v%ty == TY_STR) &
+                call error('cannot assign a '//type_name(v%ty)//' value to a '//type_name(syms(id)%ty)//' array')
+            if (rank_of(nodes(s)%b) > 0) then
+                if (v%ty /= TY_STR .and. v%ty /= syms(id)%ty) v = convert_array(v, syms(id)%ty)
+            else if (v%ty /= TY_STR) then
+                v = convert(v, syms(id)%ty)
+            end if
+            ss = eval_subscripts(nodes(s)%a, id)
+            call locate(s)
+            call emit_section(syms(id)%arr, ss)
+            if (rank_of(nodes(s)%b) > 0) then
+                pc = emit(OP_SEC_OFFSETS, nodes(s)%op, int(nodes(s)%ival), v%slot, 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_SEC_OFFSETS, nodes(s)%op, int(nodes(s)%ival), 0, v%slot, 0, at_line, at_col)
+            end if
+            return
+        end if
         v = gen_expr(nodes(s)%b)
         call locate(s)
         if (syms(id)%ty == TY_STR .neqv. v%ty == TY_STR) &
@@ -401,12 +465,12 @@ contains
             if (n <= 0) return
             select case (nodes(n)%kind)
             case (N_NAME)
-                bad = nodes(n)%name == name
+                bad = names_part_of(nodes(n)%name, name)
                 return
             case (N_INT, N_REAL, N_LOGIC, N_STR)
                 return
             case (N_CALL)
-                if (nodes(n)%name == name) then
+                if (names_part_of(nodes(n)%name, name)) then
                     if (nkids(n) /= nkids(base)) then
                         bad = .true.
                         return
@@ -554,12 +618,12 @@ contains
         if (n <= 0) return
         select case (nodes(n)%kind)
         case (N_NAME)
-            yes = nodes(n)%name == name .and. .not. present(subscripts_only)
+            yes = names_part_of(nodes(n)%name, name) .and. .not. present(subscripts_only)
             return
         case (N_INT, N_REAL, N_LOGIC, N_STR)
             return
         case (N_CALL)
-            if (nodes(n)%name == name .and. .not. present(subscripts_only)) yes = .true.
+            if (names_part_of(nodes(n)%name, name) .and. .not. present(subscripts_only)) yes = .true.
         case (N_COMPONENT, N_SUBSTR)
             if (refers_to(nodes(n)%a, name, subscripts_only)) yes = .true.
         case (N_UNARY, N_BINARY, N_RANGE, N_KWARG, N_IMPLIED_DO, N_ARRAY_CONS)
@@ -572,6 +636,15 @@ contains
             if (refers_to(kid(n, i), name)) yes = .true.
         end do
     end function refers_to
+
+    !> Whether reference name nm is variable name or one of its components: the
+    !> leaf a%b of a derived-type variable a (see DESIGN.md, Derived types),
+    !> to which a reference a(i)%b is rewritten.
+    logical function names_part_of(nm, name) result(yes)
+        character(*), intent(in) :: nm, name
+        yes = nm == name
+        if (.not. yes .and. len(nm) > len(name)) yes = nm(:len(name) + 1) == name//'%'
+    end function names_part_of
 
     !> A counted DO loop s: the DO variable, its start, end and step evaluated
     !> once, the trip count computed, then the body, the increment and the

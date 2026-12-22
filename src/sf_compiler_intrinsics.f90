@@ -116,9 +116,9 @@ contains
             if (actual(2) /= 0) call check_dim_one(actual(2))
             v = gen_reduction(name, actual(1), 0)
         case ('count', 'any', 'all')
-            if (actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             if (actual(2) /= 0) call check_dim_one(actual(2))
             v = gen_reduction(name, actual(1), 0)
+            if (actual(3) /= 0) v = convert(v, kind_arg_type(actual(3)))
         case ('norm2')
             if (actual(2) /= 0) call check_dim_one(actual(2))
             if (rank_of(actual(1)) == 0) call error('the X argument of NORM2 must be an array')
@@ -129,11 +129,9 @@ contains
             pc = emit(OP_CALL_INTRINSIC, v%slot, x%slot, 0, S_NORM2, kind_of(x%ty), at_line, at_col)
         case ('maxloc', 'minloc', 'findloc')
             if (name == 'findloc') then
-                if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
                 call check_dim_one(actual(3))
                 call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
             else
-                if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
                 call check_dim_one(actual(2))
                 call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
             end if
@@ -141,6 +139,8 @@ contains
             v = temp(TY_I4)
             one = constant_int(1_i8, TY_I4)
             pc = emit(OP_IADD, v%slot, bi%slot, one%slot, 0, 4, at_line, at_col)
+            if (actual(merge(5, 4, name == 'findloc')) /= 0) &
+                v = convert(v, kind_arg_type(actual(merge(5, 4, name == 'findloc'))))
         case default
             v = gen_dot_product(actual(1), actual(2))
         end select
@@ -849,10 +849,16 @@ contains
         call locate(n)
         select case (name)
         case ('lbound', 'ubound', 'shape')
-            if (name == 'shape') then
-                if (actual(2) /= 0) call error('KIND= is not supported yet for SHAPE')
-            else if (actual(3) /= 0) then
-                call error('KIND= is not supported yet for '//upper(name))
+            if (name == 'shape' .and. rank_of(actual(1)) == 0) then
+                ! SHAPE of a scalar: an empty array.
+                rt = TY_I4
+                if (actual(2) /= 0) rt = kind_arg_type(actual(2))
+                t = new_temp_array(1, rt)
+                call locate(n)
+                pc = emit(OP_ACON_BEGIN, t, 0, 0, 0, 0, at_line, at_col)
+                pc = emit(OP_ACON_END, t, 0, 0, 0, 0, at_line, at_col)
+                av = val_t(t, rt)
+                return
             end if
             if (rank_of(actual(1)) == 0) call error('the argument of '//upper(name)//' must be an array')
             actual(1) = struct_value(actual(1))
@@ -873,12 +879,13 @@ contains
             case default; which = B_SHAPE
             end select
             call locate(n)
-            t = new_temp_array(1, TY_I4)
+            rt = TY_I4
+            if (actual(merge(2, 3, name == 'shape')) /= 0) rt = kind_arg_type(actual(merge(2, 3, name == 'shape')))
+            t = new_temp_array(1, rt)
             pc = emit(OP_BOUNDS_ARRAY, t, a, 0, which, 0, at_line, at_col)
-            av = val_t(t, TY_I4)
+            av = val_t(t, rt)
         case ('sum', 'product', 'maxval', 'minval', 'count', 'any', 'all', 'norm2', 'iany', 'iall', 'iparity', &
               'parity')
-            if (name == 'count' .and. actual(3) /= 0) call error('KIND= is not supported yet for COUNT')
             src = gen_array(actual(1), TY_NONE)
             call locate(n)
             if (name == 'norm2' .and. .not. is_real(src%ty)) &
@@ -904,6 +911,7 @@ contains
             case ('count')
                 if (.not. is_logical(src%ty)) call error('the argument of COUNT must be LOGICAL')
                 rt = TY_I4
+                if (actual(3) /= 0) rt = kind_arg_type(actual(3))
             case ('iany', 'iall', 'iparity')
                 if (.not. is_int(src%ty)) &
                     call error('the argument of '//upper(name)//' must be INTEGER, not '//type_name(src%ty))
@@ -938,23 +946,25 @@ contains
         case ('maxloc', 'minloc', 'findloc')
             if (name == 'findloc' .and. actual(3) /= 0) then
                 av = loc_along_dim(3, actual(1), actual(3), actual(4), actual(2), actual(6))
+                if (actual(5) /= 0) av = convert_array(av, kind_arg_type(actual(5)))
                 return
             end if
             if (name /= 'findloc' .and. actual(2) /= 0) then
                 av = loc_along_dim(merge(1, 2, name == 'maxloc'), actual(1), actual(2), actual(3), 0, actual(5))
+                if (actual(4) /= 0) av = convert_array(av, kind_arg_type(actual(4)))
                 return
             end if
             if (name == 'findloc') then
-                if (actual(5) /= 0) call error('KIND= is not supported yet for FINDLOC')
                 call gen_location(name, actual(1), actual(4), bi, first, actual(2), actual(6))
             else
-                if (actual(4) /= 0) call error('KIND= is not supported yet for '//upper(name))
                 call gen_location(name, actual(1), actual(3), bi, first, back_node=actual(5))
             end if
             call locate(n)
-            t = new_temp_array(1, TY_I4)
+            rt = TY_I4
+            if (actual(merge(5, 4, name == 'findloc')) /= 0) rt = kind_arg_type(actual(merge(5, 4, name == 'findloc')))
+            t = new_temp_array(1, rt)
             pc = emit(OP_LIN_TO_SUB, t, bi%slot, first, 0, 0, at_line, at_col)
-            av = val_t(t, TY_I4)
+            av = val_t(t, rt)
         case ('matmul')
             ! MATMUL(TRANSPOSE(a), b) and MATMUL(a, TRANSPOSE(b)) of REAL(4) or
             ! REAL(8): a and b as they are, with bits of c saying which the VM
@@ -1085,7 +1095,7 @@ contains
             if (.not. is_real(dv%ty) .or. is_complex(dv%ty)) call error('X of '//upper(name(2:len(name) - 1))//' must be REAL')
             t = new_temp_array(1, dv%ty)
             which = 10*kind_of(dv%ty) + merge(0, 1, name == '$bessel_jn3')
-            if (const_arg(actual(1)) .and. const_arg(actual(2)) .and. const_arg(actual(3))) which = which + 100
+            if (const_arg(actual(1)) .and. const_arg(actual(2)) .and. const_arg(actual(3))) which = which + 1000
             pc = emit(OP_BESSEL3, t, x%slot, y%slot, dv%slot, which, at_line, at_col)
             av = val_t(t, dv%ty)
         case ('reshape')
@@ -1230,7 +1240,7 @@ contains
         type(val_t) :: v
         character(:), allocatable :: name
         integer :: nargs, i, a, kind_node, pc, op, f, k, t, id, sel, spec_arg, spec_result, boz_k
-        integer :: args(16)
+        integer :: args(16), kwargs(16), nkw
         type(val_t) :: x, y, z, ln, tp
 
         name = nodes(n)%name
@@ -1406,6 +1416,8 @@ contains
         ! Separate positional arguments from the KIND= keyword.
         nargs = 0
         kind_node = 0
+        kwargs = 0
+        nkw = 0
         do i = 1, nkids(n)
             a = kid(n, i)
             if (nodes(a)%kind == N_KWARG) then
@@ -1419,19 +1431,31 @@ contains
                     args(nargs) = nodes(a)%a
                 case ('p', 'r', 'radix')
                     ! P=, R= and RADIX= are read directly by SELECTED_REAL_KIND.
-                    if (name /= 'selected_real_kind') call error_at(a, 'keyword argument '// &
-                        upper(nodes(a)%name)//'= is not supported for '//upper(name))
+                    if (name /= 'selected_real_kind') call keyword_arg()
                 case default
-                    call error_at(a, 'keyword argument '//upper(nodes(a)%name)//'= is not supported for '//upper(name))
+                    call keyword_arg()
                 end select
             else
-                if (kind_node /= 0) call error_at(a, 'a positional argument cannot follow a keyword argument')
+                if (kind_node /= 0 .or. nkw > 0) &
+                    call error_at(a, 'a positional argument cannot follow a keyword argument')
                 if (nargs == size(args)) call error('too many arguments')
                 nargs = nargs + 1
                 args(nargs) = a
             end if
         end do
         call locate(n)
+        ! Arguments given by keyword, after those by position.
+        do i = 1, nkw
+            if (i <= nargs) then
+                if (kwargs(i) /= 0) call error('argument '//int_str(int(i, i8))//' of '//upper(name)// &
+                                               ' is given both by position and by keyword')
+            else
+                if (kwargs(i) == 0) call error('an argument of '//upper(name)//' before one given by keyword '// &
+                                               'is missing')
+                nargs = i
+                args(i) = kwargs(i)
+            end if
+        end do
         ! The KIND argument may also be given by position.
         select case (name)
         case ('int', 'nint', 'floor', 'ceiling', 'real', 'aint', 'anint', 'maskl', 'maskr', 'logical')
@@ -1633,7 +1657,7 @@ contains
                     call error('the argument of '//upper(name)//' must be REAL')
             end if
             if (nargs >= 1) then
-                if (is_complex(arg_type(args(1))) .and. index(' asinh acosh atanh erf erfc erfc_scaled gamma '// &
+                if (is_complex(arg_type(args(1))) .and. index(' erf erfc erfc_scaled gamma '// &
                     'log_gamma bessel_j0 bessel_j1 bessel_y0 bessel_y1 ', ' '//name//' ') > 0) &
                     call error('COMPLEX arguments of '//upper(name)//' are not supported yet')
             end if
@@ -1660,6 +1684,9 @@ contains
                 case ('atan'); f = F_ATAN
                 case ('sinh'); f = F_SINH
                 case ('cosh'); f = F_COSH
+                case ('asinh'); f = F_ASINH
+                case ('acosh'); f = F_ACOSH
+                case ('atanh'); f = F_ATANH
                 case default; f = F_TANH
                 end select
                 v = temp(x%ty)
@@ -2154,6 +2181,17 @@ contains
         if (spec_result /= TY_NONE) v = convert(v, spec_result)
 
     contains
+        !> Keyword argument a by the standard's name of the argument (X= of
+        !> SIN): stored at its position, in kwargs.
+        subroutine keyword_arg()
+            k = keyword_position(name, nodes(a)%name, n)
+            if (k == 0) &
+                call error_at(a, 'keyword argument '//upper(nodes(a)%name)//'= is not supported for '//upper(name))
+            if (kwargs(k) /= 0) call error_at(a, 'argument '//upper(nodes(a)%name)//'= is given twice')
+            kwargs(k) = nodes(a)%a
+            nkw = max(nkw, k)
+        end subroutine keyword_arg
+
         !> name(x, kind=8)
         integer function call_node(nm, x) result(c)
             character(*), intent(in) :: nm
@@ -3380,5 +3418,79 @@ contains
             value = ior(shiftl(value, width), int(index('0123456789abcdef', text(i:i)) - 1, i8))
         end do
     end function boz_bits
+
+    !> The INTEGER type a KIND= argument k of an inquiry or location function
+    !> (SHAPE, LBOUND, COUNT, MAXLOC, ...) gives its result: k must be a
+    !> constant INTEGER kind.
+    integer function kind_arg_type(k) result(ty)
+        integer, value :: k
+        integer :: h
+        h = int(const_int(k))
+        call locate(k)
+        if (h /= 1 .and. h /= 2 .and. h /= 4 .and. h /= 8) call error(kind_message('INTEGER', h))
+        ty = int_type(h)
+    end function kind_arg_type
+
+    !> The position of the argument named kw of elemental intrinsic name
+    !> (call n), by the standard's argument names, or 0 if not known here.
+    integer function keyword_position(name, kw, n) result(k)
+        character(*), intent(in) :: name, kw
+        integer, value :: n
+        integer :: i, j
+        character(:), allocatable :: names
+        k = 0
+        select case (name)
+        case ('max', 'min')
+            ! A1, A2, A3, ...
+            if (len(kw) >= 2 .and. kw(1:1) == 'a' .and. verify(kw(2:), '0123456789') == 0) &
+                read (kw(2:), *) k
+            if (k > 16) k = 0
+            return
+        case ('atan', 'atand', 'atanpi')
+            ! ATAN(X) or ATAN(Y, X).
+            if (kw == 'y') k = 1
+            if (kw == 'x') then
+                k = 1
+                do j = 1, nkids(n)
+                    if (nodes(kid(n, j))%kind == N_KWARG) then
+                        if (nodes(kid(n, j))%name == 'y') k = 2
+                    end if
+                end do
+            end if
+            return
+        case ('sqrt', 'exp', 'log', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', &
+              'asinh', 'acosh', 'atanh', 'erf', 'erfc', 'erfc_scaled', 'gamma', 'log_gamma', 'bessel_j0', &
+              'bessel_j1', 'bessel_y0', 'bessel_y1', 'sind', 'cosd', 'tand', 'asind', 'acosd', 'sinpi', &
+              'cospi', 'tanpi', 'asinpi', 'acospi', 'fraction', 'exponent', 'spacing', 'rrspacing', 'epsilon', &
+              'huge', 'tiny', 'digits', 'precision', 'range', 'radix', 'minexponent', 'maxexponent')
+            names = 'x'
+        case ('atan2', 'atan2d', 'atan2pi'); names = 'y x'
+        case ('hypot', 'dim', 'dprod'); names = 'x y'
+        case ('set_exponent', 'scale'); names = 'x i'
+        case ('nearest'); names = 'x s'
+        case ('cmplx'); names = 'x y'
+        case ('aimag', 'conjg'); names = 'z'
+        case ('abs', 'int', 'nint', 'real', 'aint', 'anint', 'ceiling', 'floor', 'dble', 'sngl'); names = 'a'
+        case ('sign'); names = 'a b'
+        case ('mod', 'modulo'); names = 'a p'
+        case ('char', 'achar', 'not', 'bit_size'); names = 'i'
+        case ('ichar', 'iachar'); names = 'c'
+        case ('len', 'len_trim', 'trim', 'adjustl', 'adjustr'); names = 'string'
+        case ('index'); names = 'string substring back'
+        case ('scan', 'verify'); names = 'string set back'
+        case ('repeat'); names = 'string ncopies'
+        case ('btest', 'ibset', 'ibclr'); names = 'i pos'
+        case ('iand', 'ior', 'ieor'); names = 'i j'
+        case ('ishft'); names = 'i shift'
+        case ('ibits'); names = 'i pos len'
+        case default
+            return
+        end select
+        names = ' '//names//' '
+        j = index(names, ' '//kw//' ')
+        if (j == 0) return
+        ! (Its position: the blanks up to it.)
+        k = count([(names(i:i) == ' ', i = 1, j)])
+    end function keyword_position
 
 end submodule sf_compiler_intrinsics

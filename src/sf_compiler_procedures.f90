@@ -1314,6 +1314,10 @@ contains
                 else if (how(i) == -3) then
                     call pass_present(pid, i)
                     pc = emit(OP_AMOVE, procs(pid)%xstore(i), vals(i)%slot, 0, 0, 0, at_line, at_col)
+                    ! (A POINTER actual stays associated with the same target
+                    ! during the call: see gen_sub_call.)
+                    if (procs(pid)%dpointer(i)) &
+                        pc = emit(OP_PASSOC, vals(i)%slot, procs(pid)%xstore(i), 0, 0, 0, at_line, at_col)
                 else if (how(i) == -4) then
                     call pass_present(pid, i)
                     pc = emit(OP_BIND_AT, procs(pid)%xstore(i), vals(i)%slot, idx_of(i), 0, 0, at_line, at_col)
@@ -1637,6 +1641,10 @@ contains
         id = 0
         if (procs(pid)%dpointer(i)) then
             id = pointer_of(k)
+            if (id == 0 .and. procs(pid)%dintent(i) == INTENT_IN) then
+                arr = target_for_pointer(k, pid, i)
+                if (arr /= 0) return
+            end if
             if (id == 0) call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' is a POINTER, so it '// &
                                     'must be a pointer')
             if (syms(id)%ptr_scalar .neqv. procs(pid)%dptr_scalar(i)) &
@@ -1664,9 +1672,41 @@ contains
         ! (Not for a dummy without INTENT: an INTENT(IN) argument may be passed
         ! to one that the procedure does not redefine, as M_list's locate
         ! is given self%key.)
-        if (procs(pid)%dintent(i) /= INTENT_IN .and. procs(pid)%dintent(i) /= 0) call check_not_intent_in(id)
+        if (procs(pid)%dintent(i) /= INTENT_IN .and. procs(pid)%dintent(i) /= 0) call check_not_intent_in(id, association=.true.)
         arr = syms(id)%arr
     contains
+        !> An INTENT(IN) POINTER dummy array may be given a target that is not
+        !> a pointer (F2008 12.5.2.7): an array that is a TARGET or a pointer,
+        !> or a section of one, of the dummy's type and rank. The dummy is then
+        !> associated with it: a hidden pointer to it is passed (0 for another
+        !> actual).
+        integer function target_for_pointer(k, pid, i) result(t)
+            integer, value :: k, pid, i
+            integer :: vid, pc
+            type(subs_t) :: ss
+            t = 0
+            if (procs(pid)%dptr_scalar(i)) return
+            if (nodes(k)%kind /= N_NAME .and. nodes(k)%kind /= N_CALL) return
+            if (nodes(k)%kind == N_CALL .and. nodes(k)%ival == -1) return
+            vid = lookup(nodes(k)%name)
+            if (vid == 0) return
+            if (syms(vid)%proc /= 0 .or. syms(vid)%is_param .or. syms(vid)%arr <= 0 .or. syms(vid)%rank == 0) return
+            if (.not. (syms(vid)%is_target .or. syms(vid)%is_pointer)) return
+            if (syms(vid)%ty /= procs(pid)%dty(i) .or. syms(vid)%ty == TY_DT) return
+            if (rank_of(k) /= procs(pid)%drank(i)) return
+            t = new_temp_array(procs(pid)%drank(i), syms(vid)%ty)
+            prog%arrays(t)%clen = prog%arrays(syms(vid)%arr)%clen
+            call locate(k)
+            if (nodes(k)%kind == N_NAME) then
+                pc = emit(OP_PASSOC, t, syms(vid)%arr, 0, 0, 0, at_line, at_col)
+            else
+                ss = eval_subscripts(k, vid)
+                call locate(k)
+                call emit_section(syms(vid)%arr, ss)
+                pc = emit(OP_PASSOC_SEC, t, 0, 0, 0, 0, at_line, at_col)
+            end if
+        end function target_for_pointer
+
         subroutine alloc_error()
             call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' is ALLOCATABLE, so it must be an '// &
                        'ALLOCATABLE array variable')

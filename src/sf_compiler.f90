@@ -248,6 +248,9 @@ module sf_compiler
         logical :: assoc_value = .false.
         !> A generic name (index into generics), possibly also a specific one.
         integer :: gen = 0
+        !> Use associated from two modules as different entities: an error
+        !> only where it is referenced (F2018 14.2.2).
+        logical :: ambiguous = .false.
         !> A POINTER (a scalar one is held as an array of one element, and its
         !> uses are rewritten to that element), and a TARGET.
         logical :: is_pointer = .false., ptr_scalar = .false., is_target = .false.
@@ -451,6 +454,10 @@ module sf_compiler
         integer :: box_rank = 0
         !> A POINTER component (a scalar one has rank 1, of one element).
         logical :: pointer = .false., ptr_scalar = .false.
+        !> A POINTER component initialized with a target (=> t, F2008): the
+        !> array of a hidden pointer of the type's scope associated with t,
+        !> whose association each object's component takes; else 0.
+        integer :: pinit_arr = 0
         !> An ALLOCATABLE scalar component of intrinsic type: an ALLOCATABLE
         !> array of one element (rank 1), like an ALLOCATABLE scalar variable.
         logical :: alloc_scalar = .false.
@@ -851,6 +858,14 @@ module sf_compiler
     integer, allocatable :: pinit_e(:), pinit_sc(:)
     logical, allocatable :: pinit_mod(:), pinit_done(:)
     integer :: npinit = 0
+    !> POINTER components of variables whose type initializes them with a
+    !> target: the component's array (pcomp_dst) is associated with the
+    !> type's hidden pointer (pcomp_src) after that pointer is, with the
+    !> pointers of pinit_e: those of module variables (pcomp_mod) at the
+    !> start of the main program, the others at the end of the specification
+    !> part of their unit (pcomp_unit, its scope).
+    integer, allocatable :: pcomp_dst(:), pcomp_src(:), pcomp_unit(:)
+    logical, allocatable :: pcomp_mod(:), pcomp_done(:)
     !> The names of the targets of => in the whole program, as |a|b|: a
     !> TARGET scalar of derived type named there, in a module or the main
     !> program, is held as an object of its type's heap (see heap_target).
@@ -2761,8 +2776,9 @@ module sf_compiler
         module subroutine check_heap_target(t)
             integer, value :: t
         end subroutine check_heap_target
-        module subroutine check_not_intent_in(id)
+        module subroutine check_not_intent_in(id, association)
             integer, value :: id
+            logical, intent(in), optional :: association
         end subroutine check_not_intent_in
 
         module subroutine gen_move_alloc(s)

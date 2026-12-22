@@ -2916,6 +2916,17 @@ contains
             if (lf%ty == TY_STR) prog%arrays(arr)%clen = lf%clen
             prog%arrays(arr)%is_pointer = .true.
             if (.not. static_decl) pc = emit(OP_PNULLIFY, 0, arr, 0, 0, 0, at_line, at_col)
+            ! (A component initialized with a target: associated with it with
+            ! the unit's initialized pointers, see flush_ptr_inits.)
+            if (lf%pinit_arr /= 0) then
+                if (.not. allocated(pcomp_dst)) allocate (pcomp_dst(0), pcomp_src(0), pcomp_unit(0), pcomp_mod(0), &
+                                                          pcomp_done(0))
+                pcomp_dst = [pcomp_dst, arr]
+                pcomp_src = [pcomp_src, lf%pinit_arr]
+                pcomp_unit = [pcomp_unit, unit_scope]
+                pcomp_mod = [pcomp_mod, in_module .and. cur_proc == 0]
+                pcomp_done = [pcomp_done, .false.]
+            end if
             id = add_symbol(full, lf%ty, 0, .false.)
             syms(id)%rank = lf%rank
             syms(id)%arr = arr

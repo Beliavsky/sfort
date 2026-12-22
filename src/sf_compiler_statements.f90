@@ -1488,9 +1488,11 @@ contains
         integer, value :: arr, ty, r, rhs
         character(*), intent(in) :: name
         logical, intent(in) :: implied
-        integer :: saved, pc, saved_loop, saved_idx
+        integer :: saved, pc, saved_loop, saved_idx, v
         integer(i8) :: n
         logical :: saved_mode
+        ! (Canonicalized as statements are: BESSEL_JN(N1, N2, X), an array.)
+        v = canon_expr(rhs)
         saved = prog%nc
         saved_mode = const_mode
         saved_loop = cur_loop
@@ -1499,11 +1501,11 @@ contains
         const_mode = .true.
         prog%arrays(arr)%has_init = .true.
         if (implied) prog%arrays(arr)%is_allocatable = .true.
-        call assign_whole_array(arr, ty, r, implied, boz_as(rhs, ty), name)
+        call assign_whole_array(arr, ty, r, implied, boz_as(v, ty), name)
         pc = emit(OP_HALT, 0, 0, 0, 0, 0, at_line, at_col)
         call vm_run(saved + 1, .true.)
         n = arrs(arr)%n
-        if (arrs(arr)%ndef < n) call error_at(rhs, 'internal error: initializer of "'//name//'" left elements undefined')
+        if (arrs(arr)%ndef < n) call error_at(v, 'internal error: initializer of "'//name//'" left elements undefined')
         prog%arrays(arr)%lo(1:r) = arrs(arr)%lo(1:r)
         prog%arrays(arr)%ext(1:r) = arrs(arr)%ext(1:r)
         select case (bank_of(ty))
@@ -2645,7 +2647,7 @@ contains
         integer, value :: t
         integer :: id
         id = pointer_of(t)
-        if (id > 0) call check_not_intent_in(id)
+        if (id > 0) call check_not_intent_in(id, association=.true.)
     end subroutine check_pure_pointer
 
     !> t => v: v is null(), a pointer, or a variable (or element, contiguous
@@ -2696,6 +2698,10 @@ contains
             end if
         end if
         if (nodes(v)%kind == N_CALL) then
+            ! (z%re or z%im, a part of a COMPLEX, made AIMAG(z) or REAL(z).)
+            if ((nodes(v)%name == 'aimag' .or. nodes(v)%name == 'real') .and. lookup(nodes(v)%name) == 0) &
+                call error_at(v, 'a pointer to the real or imaginary part of a COMPLEX (z%re, z%im) is not '// &
+                              'supported yet')
             ! (An ALLOCATABLE CLASS result is not a pointer.)
             vid = lookup(nodes(v)%name)
             if (vid > 0) then
@@ -2766,8 +2772,11 @@ contains
         if (syms(vid)%ty == TY_DT) call error('pointers to derived types are not supported yet')
         if (syms(vid)%ty /= syms(id)%ty) call error('pointer "'//syms(id)%name//'" is '//type_name(syms(id)%ty)// &
                                                     ', but its target is '//type_name(syms(vid)%ty))
+        ! (A component of an object in a heap of derived-type objects, $heap#dt:
+        ! of a TARGET or a pointer's target, as only those are held there.)
         if (.not. (syms(vid)%is_pointer .or. syms(vid)%is_target .or. syms(vid)%intent_in .or. &
-                   is_dummy_symbol(vid) .or. leaf_ptr_assign)) &
+                   is_dummy_symbol(vid) .or. leaf_ptr_assign .or. index(syms(vid)%name, '$heap#') == 1 .or. &
+                   target_owner(syms(vid)%name))) &
             call error('"'//syms(vid)%name//'" needs the TARGET attribute to be the target of a pointer')
         if (syms(vid)%is_pointer .and. (nodes(v)%kind == N_NAME .or. nodes(v)%ival == -1)) then
             if (syms(vid)%ptr_scalar .neqv. syms(id)%ptr_scalar .or. syms(vid)%rank /= syms(id)%rank) &
@@ -3003,6 +3012,18 @@ contains
             call emit_assignment(t, name_node_of(hid))
             raw_any = .false.
         end subroutine ptr_to_object
+        !> Whether leaf name x%c... is a component of a TARGET (or POINTER)
+        !> structure x, and so a target itself.
+        logical function target_owner(name) result(yes)
+            character(*), intent(in) :: name
+            integer :: q, oid
+            yes = .false.
+            q = index(name, '%')
+            if (q <= 1) return
+            oid = lookup(name(:q - 1))
+            if (oid == 0) return
+            yes = syms(oid)%is_target .or. syms(oid)%is_pointer
+        end function target_owner
     end subroutine gen_ptr_assign
 
     module logical function is_dummy_symbol(id)
@@ -3051,7 +3072,8 @@ contains
     module recursive function gen_associated(n) result(v)
         integer, value :: n
         type(val_t) :: v
-        integer :: p, t, id, tid, pc, idx, h, hdt, ht, tdt, parr, pty, fid
+        integer :: p, t, id, tid, pc, idx, h, hdt, ht, tdt, parr, pty, fid, sec
+        type(subs_t) :: ss
         type(val_t) :: x, y, z, c
         if (nkids(n) < 1 .or. nkids(n) > 2) call error_at(n, 'ASSOCIATED requires 1 or 2 arguments')
         p = kid(n, 1)
@@ -3213,12 +3235,20 @@ contains
         if (tid == 0) call error_at(t, 'the TARGET argument of ASSOCIATED must be a variable or a pointer')
         if (syms(tid)%ty /= pty) call error_at(t, 'the arguments of ASSOCIATED must have the same type')
         call locate(n)
-        if (syms(tid)%is_pointer .or. (nodes(t)%kind == N_NAME .and. syms(tid)%rank > 0)) then
+        if (nodes(t)%kind == N_CALL .and. nodes(t)%ival /= -1 .and. rank_of(t) > 0) then
+            ! A section: compared as a pointer to it would be.
+            sec = new_temp_array(rank_of(t), syms(tid)%ty)
+            ss = eval_subscripts(t, tid)
+            call locate(n)
+            call emit_section(syms(tid)%arr, ss)
+            pc = emit(OP_PASSOC_SEC, sec, 0, 0, 0, 0, at_line, at_col)
+            pc = emit(OP_PASSOC_TEST, v%slot, parr, sec, 0, 1, at_line, at_col)
+        else if ((syms(tid)%is_pointer .and. (nodes(t)%kind == N_NAME .or. nodes(t)%ival == -1)) .or. &
+                 (nodes(t)%kind == N_NAME .and. syms(tid)%rank > 0)) then
             pc = emit(OP_PASSOC_TEST, v%slot, parr, syms(tid)%arr, 0, 1, at_line, at_col)
         else if (nodes(t)%kind == N_NAME) then
             pc = emit(OP_PASSOC_TEST, v%slot, parr, syms(tid)%slot, bank_of(syms(tid)%ty), 2, at_line, at_col)
         else
-            if (rank_of(t) > 0) call error_at(t, 'a section as the TARGET of ASSOCIATED is not supported yet')
             idx = gen_index(t, tid)
             call locate(n)
             pc = emit(OP_PASSOC_TEST, v%slot, parr, syms(tid)%arr, idx, 3, at_line, at_col)

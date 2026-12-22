@@ -2,7 +2,7 @@
 !> gfortran's extension intrinsic procedures that have an exact standard
 !> equivalent (IARGC, GETARG, GETENV, LNBLNK, DFLOAT, DREAL, LSHIFT, RSHIFT,
 !> LGAMMA, DGAMMA, the Bessel functions BESJ0 and the like, IMAG, IMAGPART,
-!> REALPART, COMPLEX, AND, OR, XOR, EXIT,
+!> REALPART, COMPLEX, SIZEOF, AND, OR, XOR, EXIT,
 !> FLUSH), rewritten in the syntax tree into that
 !> equivalent wherever the name is not one of the program's own. The
 !> compiler and the Fortran backend both work on the standard form, so
@@ -59,6 +59,30 @@ contains
                 nodes(k)%name = 'kind'
                 call add_kid(k, s)
                 call add_kid(n, k)
+            case ('sizeof')
+                ! SIZEOF(X), the bytes of X: STORAGE_SIZE(X, 8) / 8 times
+                ! its number of elements, PRODUCT(SHAPE(X, KIND=8)) (1 for
+                ! a scalar), an INTEGER(8) as gfortran's.
+                if (nkids(n) /= 1) return
+                if (nodes(kid(n, 1))%kind == N_KWARG) return
+                s = new_node(N_BINARY, nodes(n)%line, nodes(n)%col)
+                nodes(s)%op = OP_DIV
+                k = intrinsic_of('storage_size', copy_of(kid(n, 1)), n)
+                call add_kid(k, int_literal('8', n))
+                call set_a(s, k)
+                k = int_literal('8', n)
+                call set_b(s, k)
+                q = intrinsic_of('shape', copy_of(kid(n, 1)), n)
+                k = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
+                nodes(k)%name = 'kind'
+                call set_a(k, int_literal('8', n))
+                call add_kid(q, k)
+                q = intrinsic_of('product', q, n)
+                nodes(n)%kind = N_BINARY
+                nodes(n)%op = OP_MUL
+                nodes(n)%nk = 0
+                nodes(n)%a = s
+                nodes(n)%b = q
             case ('imag', 'imagpart')
                 nodes(n)%name = 'aimag'
             case ('realpart')
@@ -130,6 +154,24 @@ contains
         end if
     end subroutine gnu_standard_form
 
+    !> A reference to intrinsic name with the one argument x, at the position
+    !> of node at.
+    integer function intrinsic_of(name, x, at) result(c)
+        character(*), intent(in) :: name
+        integer, value :: x, at
+        c = new_node(N_CALL, nodes(at)%line, nodes(at)%col)
+        nodes(c)%name = name
+        call add_kid(c, x)
+    end function intrinsic_of
+
+    !> The INTEGER literal text, at the position of node at.
+    integer function int_literal(text, at) result(c)
+        character(*), intent(in) :: text
+        integer, value :: at
+        c = new_node(N_INT, nodes(at)%line, nodes(at)%col)
+        nodes(c)%name = text
+    end function int_literal
+
     !> A deep copy of the tree at n (0 for none), as the parser's clone.
     recursive integer function copy_of(n) result(c)
         integer, value :: n
@@ -168,7 +210,7 @@ contains
         case ('iargc', 'lnblnk', 'dfloat', 'dreal', 'lshift', 'rshift', 'lgamma', 'algama', 'dlgama', &
               'imag', 'imagpart', 'realpart', 'dgamma', 'complex', &
               'besj0', 'besj1', 'besjn', 'besy0', 'besy1', 'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', &
-              'dbesy1', 'dbesyn', 'etime', 'dtime', 'second', 'rand', 'irand', 'time', 'time8', 'ctime', 'fdate', 'loc')
+              'dbesy1', 'dbesyn', 'etime', 'dtime', 'second', 'rand', 'irand', 'time', 'time8', 'ctime', 'fdate', 'loc', 'sizeof')
             gnu_function = .true.
         case default
             gnu_function = .false.
