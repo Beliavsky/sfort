@@ -152,6 +152,10 @@ contains
         case ('$c_loc')
             call c_args(n, uname, ['x'], 1, x)
             v = c_address(x, uname)
+        case ('loc')
+            ! (gfortran's LOC(X): an address as an INTEGER(8).)
+            call c_args(n, 'LOC', ['x'], 1, x)
+            v = c_address(x, 'LOC', .true.)
         case ('$c_associated')
             call c_args(n, uname, ['c_ptr_1', 'c_ptr_2'], 1, x, y)
             cx = gen_expr(x)
@@ -278,13 +282,16 @@ contains
     end function c_pointer_type
 
     !> The address of variable x, for C_LOC: of a scalar's slot, or of an
-    !> element of an array (the first of a whole array).
-    recursive function c_address(x, what) result(v)
+    !> element of an array (the first of a whole array). With gnu_loc,
+    !> gfortran's LOC (see S_LOC_SLOT): INTEGER(8), of any variable.
+    recursive function c_address(x, what, gnu_loc) result(v)
         integer, value :: x
         character(*), intent(in) :: what
+        logical, intent(in), optional :: gnu_loc
         type(val_t) :: v
-        integer :: id, idx, pc
+        integer :: id, idx, pc, code_slot, code_elem, k
         type(val_t) :: z
+        logical :: loc
         call locate(x)
         id = 0
         if (nodes(x)%kind == N_NAME .or. nodes(x)%kind == N_CALL) id = lookup(nodes(x)%name)
@@ -294,12 +301,26 @@ contains
         if (id == 0) call error('the argument of '//what//' must be a variable')
         if (syms(id)%ty == TY_DT .or. syms(id)%ptr_dt /= 0 .or. syms(id)%is_any) &
             call error(what//' of a variable of derived type or CLASS(*) is not supported yet')
-        if (.not. (syms(id)%is_target .or. syms(id)%is_pointer .or. is_dummy_symbol(id))) &
-            call error('the argument of '//what//' must have the TARGET or POINTER attribute')
-        v = temp(TY_ENUM0 + cptr_eid)
+        loc = .false.
+        if (present(gnu_loc)) loc = gnu_loc
+        if (loc) then
+            v = temp(TY_I8)
+            code_slot = S_LOC_SLOT
+            code_elem = S_LOC_ELEM
+            ! (The object's size in bytes: 0, not scaled, for CHARACTER.)
+            k = kind_of(syms(id)%ty)
+            if (is_complex(syms(id)%ty)) k = 2*k
+            if (syms(id)%ty == TY_STR) k = 0
+        else
+            if (.not. (syms(id)%is_target .or. syms(id)%is_pointer .or. is_dummy_symbol(id))) &
+                call error('the argument of '//what//' must have the TARGET or POINTER attribute')
+            v = temp(TY_ENUM0 + cptr_eid)
+            code_slot = S_CLOC_SLOT
+            code_elem = S_CLOC_ELEM
+            k = any_type_code(syms(id)%ty)
+        end if
         if (nodes(x)%kind == N_NAME .and. syms(id)%rank == 0 .and. syms(id)%slot > 0) then
-            pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%slot, bank_of(syms(id)%ty), S_CLOC_SLOT, &
-                      any_type_code(syms(id)%ty), at_line, at_col)
+            pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%slot, bank_of(syms(id)%ty), code_slot, k, at_line, at_col)
             return
         end if
         if (syms(id)%arr == 0) call error('the argument of '//what//' must be a variable')
@@ -313,8 +334,7 @@ contains
             idx = gen_index(x, id)
             call locate(x)
         end if
-        pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%arr, idx, S_CLOC_ELEM, any_type_code(syms(id)%ty), &
-                  at_line, at_col)
+        pc = emit(OP_CALL_INTRINSIC, v%slot, syms(id)%arr, idx, code_elem, k, at_line, at_col)
     end function c_address
 
     !> The arguments of call n of ISO_C_BINDING procedure what, by position or

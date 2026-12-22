@@ -288,6 +288,12 @@ module sf_bytecode
     !> seconds. `S_GNU_ABORT`: ABORT.
     integer, parameter, public :: S_GNU_CLOCK = 77, S_GNU_PART = 78, S_GNU_CTIME = 79, S_GNU_SLEEP = 80, &
                                   S_GNU_ABORT = 81
+    !> gfortran's LOC, INTEGER(8) d: of slot a in bank b (`S_LOC_SLOT`), or of
+    !> element ib(b) (from 0) of array a (`S_LOC_ELEM`). The address of
+    !> sfort's storage, scaled from the bank's element size to k bytes (the
+    !> object's own; 0 not to scale), so that elements are k apart as in
+    !> gfortran, and two names of the same storage have the same LOC.
+    integer, parameter, public :: S_LOC_SLOT = 82, S_LOC_ELEM = 83
     !> The dynamic type of a CLASS(*) array of handles to objects of derived
     !> type dt, as S_ARR_TYPE gives it: ANY_ARR_DT + dt (codes of intrinsic
     !> types, bank*32 + kind, are smaller).

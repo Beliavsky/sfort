@@ -1242,6 +1242,18 @@ contains
             v = gen_c_pointer_fn(n)
             return
         end if
+        if (name == 'loc') then
+            ! (gfortran's LOC, unless the program has a procedure or array
+            ! of that name; a type declaration of it is of the intrinsic.)
+            id = lookup(name)
+            if (id == 0) then
+                v = gen_c_pointer_fn(n)
+                return
+            else if (syms(id)%proc == 0 .and. syms(id)%rank == 0 .and. syms(id)%gen == 0) then
+                v = gen_c_pointer_fn(n)
+                return
+            end if
+        end if
         id = lookup(name)
         if (id > 0) then
             ! (A generic that extends an intrinsic falls back to the intrinsic.)

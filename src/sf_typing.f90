@@ -4515,6 +4515,10 @@ contains
         case ('irand')
             t%ty = TT_INT
             t%kind = 4
+        case ('loc')
+            ! (gfortran's: an address.)
+            t%ty = TT_INT
+            t%kind = 8
         case ('transfer')
             ! MOLD's type; a scalar for a scalar MOLD without SIZE.
             dm = arg(e, 2, 'mold')

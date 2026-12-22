@@ -1312,7 +1312,7 @@ contains
             idf(s) = .true.
         case (S_IEEE_IS_NAN:S_IEEE_MIN_MAG)
             call ieee_op(which, s, k, a, b)
-        case (S_CLOC_SLOT, S_CLOC_ELEM, S_CF_POINTER)
+        case (S_CLOC_SLOT, S_CLOC_ELEM, S_CF_POINTER, S_LOC_SLOT, S_LOC_ELEM)
             call c_pointer_op(which, s, k, a, b)
         case default
             call fail('internal error: unknown intrinsic subroutine')
@@ -1358,6 +1358,30 @@ contains
             end select
             addr = transfer(cp, addr)
             call remember(addr, k)
+            ib(s) = addr
+            idf(s) = .true.
+        case (S_LOC_SLOT)
+            ! (LOC: k, the object's size in bytes, see S_LOC_SLOT.)
+            select case (b)
+            case (BANK_INT); addr = scaled(c_loc(ib(a)), storage_size(ib(a))/8)
+            case (BANK_REAL); addr = scaled(c_loc(rb(a)), storage_size(rb(a))/8)
+            case (BANK_COMPLEX); addr = scaled(c_loc(zb(a)), storage_size(zb(a))/8)
+            case (BANK_CHAR); addr = scaled(c_loc(cb(a)), 0)
+            case default; addr = scaled(c_loc(lb(a)), storage_size(lb(a))/8)
+            end select
+            ib(s) = addr
+            idf(s) = .true.
+        case (S_LOC_ELEM)
+            if (.not. arrs(a)%alloc) call not_allocated(a)
+            off = geti(b) + 1
+            if (off < 1 .or. off > arrs(a)%n) call fail('the argument of LOC is outside its array')
+            select case (arrs(a)%bank)
+            case (BANK_INT); addr = scaled(c_loc(arrs(a)%iv(off)), storage_size(arrs(a)%iv(off))/8)
+            case (BANK_REAL); addr = scaled(c_loc(arrs(a)%rv(off)), storage_size(arrs(a)%rv(off))/8)
+            case (BANK_COMPLEX); addr = scaled(c_loc(arrs(a)%zv(off)), storage_size(arrs(a)%zv(off))/8)
+            case (BANK_CHAR); addr = scaled(c_loc(arrs(a)%sv(off)), 0)
+            case default; addr = scaled(c_loc(arrs(a)%lv(off)), storage_size(arrs(a)%lv(off))/8)
+            end select
             ib(s) = addr
             idf(s) = .true.
         case (S_CF_POINTER)
@@ -1408,6 +1432,15 @@ contains
             cloc_addr(hh) = ad
             cloc_code(hh) = cd
         end subroutine remember
+
+        !> `LOC`: address cp of an element of bsize bytes, scaled to k bytes
+        !> (unscaled when either is 0).
+        integer(i8) function scaled(cp, bsize)
+            type(c_ptr), intent(in) :: cp
+            integer, intent(in) :: bsize
+            scaled = transfer(cp, scaled)
+            if (bsize > 0 .and. k > 0) scaled = scaled/bsize*k
+        end function scaled
     end subroutine c_pointer_op
 
     !> A function of IEEE_ARITHMETIC, computed by the host's, of REAL slots a

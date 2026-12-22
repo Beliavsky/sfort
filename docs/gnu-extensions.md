@@ -128,6 +128,7 @@ unknown to sfort, and so are reported as unknown procedures.
 | `call ltime(t, v)`, `call gmtime(t, v)` | `call date_and_time(values=dt)`, for now only. `dt(4)` is the offset from UTC in minutes | The 9 fields of C's `struct tm` for time `t`, local or UTC: second, minute, hour, day, month from 0, year less 1900, weekday from 0 (Sunday), day of the year from 0, daylight saving (1, 0). Local times follow the system's time zone, with daylight saving, as gfortran's do. The standard has no conversion from a time to a date |
 | `call sleep(n)` | None. `call execute_command_line('sleep n')` on POSIX systems, or a loop on `system_clock` | `n` seconds |
 | `call abort()` | `error stop` (F2008) | `Program aborted.` and sfort's backtrace on standard error, then C's `abort`, so the exit status is gfortran's |
+| `loc(x)` | `transfer(c_loc(x), 0_c_intptr_t)` (F2003, `use iso_c_binding`); `x` needs TARGET | The address of `x`, INTEGER(8): of sfort's storage, scaled so that elements are their size in bytes apart, as in gfortran, and names of the same storage have the same LOC. An array element passed to a scalar dummy is copied in and out, so its LOC there differs from the element's. Not of derived-type objects |
 
 ### Not supported
 
@@ -137,7 +138,6 @@ counterpart in sfort, and no exact one in the standard:
 
 | GNU | Standard Fortran |
 |---|---|
-| `loc(x)` | `c_loc(x)` (F2003, `use iso_c_binding`); `x` needs TARGET |
 | `sizeof(x)` | `storage_size(x)/8` (F2008), or `c_sizeof(x)` |
 | `malloc`, `free` | ALLOCATABLE variables, `allocate` and `deallocate` |
 | `access(file, mode)` | `inquire (file=file, exist=there)` for existence only |

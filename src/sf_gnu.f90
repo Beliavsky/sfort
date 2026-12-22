@@ -168,7 +168,7 @@ contains
         case ('iargc', 'lnblnk', 'dfloat', 'dreal', 'lshift', 'rshift', 'lgamma', 'algama', 'dlgama', &
               'imag', 'imagpart', 'realpart', 'dgamma', 'complex', &
               'besj0', 'besj1', 'besjn', 'besy0', 'besy1', 'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', &
-              'dbesy1', 'dbesyn', 'etime', 'dtime', 'second', 'rand', 'irand', 'time', 'time8', 'ctime', 'fdate')
+              'dbesy1', 'dbesyn', 'etime', 'dtime', 'second', 'rand', 'irand', 'time', 'time8', 'ctime', 'fdate', 'loc')
             gnu_function = .true.
         case default
             gnu_function = .false.

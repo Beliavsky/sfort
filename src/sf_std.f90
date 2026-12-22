@@ -238,7 +238,8 @@ contains
               'flush', 'rand', 'srand', 'irand', 'etime', 'dtime', 'fdate', 'time', 'ctime', 'lnblnk', 'dfloat', &
               'lshift', 'rshift', 'and', 'or', 'xor', 'exit', 'abort', 'second', 'time8', 'itime', 'idate', &
               'ltime', 'gmtime', 'lgamma', 'algama', 'dlgama', 'besj0', 'besj1', 'besjn', 'besy0', 'besy1', &
-              'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', 'dbesy1', 'dbesyn', 'imag', 'imagpart', 'realpart', 'dgamma', 'complex')
+              'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', 'dbesy1', 'dbesyn', 'imag', 'imagpart', 'realpart', 'dgamma', 'complex', &
+              'loc')
             y = -1
         case default
             y = 1990
@@ -286,6 +287,7 @@ contains
         case ('etime', 'dtime', 'second'); s = 'CPU_TIME'
         case ('time', 'time8', 'ctime', 'fdate', 'itime', 'idate', 'ltime', 'gmtime'); s = 'DATE_AND_TIME'
         case ('sleep'); s = 'EXECUTE_COMMAND_LINE'
+        case ('loc'); s = 'TRANSFER(C_LOC(x), 0_C_INTPTR_T), x a TARGET'
         case default; s = ''
         end select
     end function gnu_replacement

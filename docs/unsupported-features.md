@@ -24,6 +24,7 @@ supported); the notes say what is missing.
 |---|---|---|---|
 | INTEGER kind 16 | F90 | ❌ |  |
 | COMPLEX kind 16 | F90 | ❌ | A COMPLEX value from a REAL(16) one (`z*q`) is an error too |
+| `LOC(x)`, the address of a variable | Extension | 🟡 | GNU's, INTEGER(8): an address in sfort's storage, scaled so that elements are their size in bytes apart; a whole array passed to a dummy keeps its LOC, but an element passed to a scalar dummy is copied, so its LOC differs there. Not of derived-type objects. An error with `-std=` |
 | Complex part designators `z%re` and `z%im` | F2008 | 🟡 | Of COMPLEX scalars, arrays, elements, sections and components, as values and as assignment targets (each element's part, also in WHERE, FORALL and DO CONCURRENT and through pointers); not yet as input items or as actual arguments of subroutines. A generic named REAL, AIMAG or CMPLX does not change them |
 | CHARACTER | F77 or earlier | 🟡 | Kind 1 only (kind 4, ISO 10646, is not supported) |
 | ISO_FORTRAN_ENV | F2003 | 🟡 | The named constants (`int64`, `real64`, `output_unit`, `iostat_end`, ..., F2008's `integer_kinds`, `real_kinds`, `logical_kinds` and `character_kinds` with sfort's kinds, `real128` 16, and F2023's `logical8` ... `logical64` and `real16`; `character_storage_size`, `numeric_storage_size`, `file_storage_size`); COMPILER_VERSION (sfort's, and the compiler that built it) and COMPILER_OPTIONS (sfort's options) |
