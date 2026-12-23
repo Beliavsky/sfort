@@ -436,7 +436,9 @@ contains
         ! The target's subscripts: FORALL indices by themselves (each in one
         ! dimension, at least one), which keep the elements of different
         ! iterations apart; any others (a section's ":" or bounds, other
-        ! scalars) not using the target. Each iteration then assigns within
+        ! scalars) using neither the target nor an index (b(j, i + 1) = b(j, i)
+        ! does not keep them apart: (1, 1) assigns what (1, 2) reads). Each
+        ! iteration then assigns within
         ! its own slab (the elements with those indices in those dimensions),
         ! and a reference to the target elsewhere with the same indices in
         ! the same dimensions reads only its own slab, before assigning it:
@@ -445,8 +447,12 @@ contains
         nplain = 0
         do i = 1, nkids(base)
             if (refers_to(kid(base, i), name)) return
-            if (nodes(kid(base, i))%kind /= N_NAME) cycle
-            if (.not. any([(nodes(kid(h, j))%name == nodes(kid(base, i))%name, j = 1, nkids(h))])) cycle
+            if (.not. plain(kid(base, i))) then
+                do j = 1, nkids(h)
+                    if (refers_to(kid(base, i), nodes(kid(h, j))%name)) return
+                end do
+                cycle
+            end if
             do j = 1, i - 1
                 if (nodes(kid(base, j))%kind /= N_NAME) cycle
                 if (nodes(kid(base, j))%name == nodes(kid(base, i))%name) return

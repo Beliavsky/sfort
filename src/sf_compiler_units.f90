@@ -2202,11 +2202,15 @@ contains
         procs(pid)%dpres = 0
         allocate (procs(pid)%dalloc(nd), procs(pid)%ddefer(nd), procs(pid)%oclass(nd), procs(pid)%dshape(nd))
         procs(pid)%dshape = 0
+        allocate (procs(pid)%dlo_shape(nd))
+        procs(pid)%dlo_shape = 0
         allocate (procs(pid)%dpointer(nd), procs(pid)%dptr_scalar(nd), procs(pid)%dptr_dt(nd), procs(pid)%dcls(nd))
         procs(pid)%dpointer = .false.
         procs(pid)%dptr_scalar = .false.
         allocate (procs(pid)%dalloc_scalar(nd), procs(pid)%dassumed_rank(nd), procs(pid)%dtarget_arr(nd))
         procs(pid)%dalloc_scalar = .false.
+        allocate (procs(pid)%dlen_given(nd))
+        procs(pid)%dlen_given = .false.
         procs(pid)%dassumed_rank = .false.
         procs(pid)%dtarget_arr = .false.
         procs(pid)%dptr_dt = 0
@@ -2479,7 +2483,8 @@ contains
                             procs(pid)%dpointer(j) = .true.
                         end if
                     end if
-                    if (iand(attrs, DECL_ALLOCATABLE) /= 0 .and. shape == 0 .and. ty == TY_STR) then
+                    if (iand(attrs, DECL_ALLOCATABLE) /= 0 .and. shape == 0 .and. ty == TY_STR .and. &
+                        iand(attrs, DECL_LEN_COLON) /= 0) then
                         ! A deferred-length CHARACTER scalar: passed as a CHARACTER
                         ! scalar of deferred length, its allocation status that of
                         ! its value (defined or not), as for such a variable.
@@ -2500,6 +2505,7 @@ contains
                     if (nodes(e)%a /= 0) call error('a dummy argument cannot have an initializer')
                     if (procs(pid)%dty(j) /= TY_NONE) call error('"'//nm//'" is already declared')
                     procs(pid)%dty(j) = ty
+                    procs(pid)%dlen_given(j) = ty == TY_STR .and. iand(attrs, DECL_LEN_COLON) == 0
                     ddt(j) = sdt
                     procs(pid)%oclass(j) = iand(attrs, DECL_CLASS) /= 0
                     procs(pid)%dany(j) = any_decl
@@ -2598,7 +2604,14 @@ contains
                                 spec = kid(shape, dm)
                                 if (procs(pid)%dalloc(j) .and. nodes(spec)%a /= 0) call error( &
                                     'ALLOCATABLE dummy array "'//nm//'" must have a deferred shape, such as (:)')
-                                if (nodes(spec)%a /= 0) dlo(dm, j) = const_int(nodes(spec)%a)
+                                if (nodes(spec)%a == 0) cycle
+                                if (sdt == 0 .and. .not. is_const_scalar(nodes(spec)%a)) then
+                                    ! (A lower bound from the other arguments, as
+                                    ! a(k:): set on entry.)
+                                    procs(pid)%dlo_shape(j) = shape
+                                else
+                                    dlo(dm, j) = const_int(nodes(spec)%a)
+                                end if
                             end do
                         else
                             ! Explicit shape, as in x(n) or x(0:n), or assumed size, as in x(*).
@@ -2626,6 +2639,13 @@ contains
                 else if (nm == procs(pid)%rname) then
                     if (iand(attrs, DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT) /= 0) &
                         call error('INTENT is only for dummy arguments')
+                    if (nodes(s)%op == BASE_IMPLICIT .and. procs(pid)%rty /= TY_NONE) then
+                        ! (Attributes only, as in "dimension zz(3)", of a result
+                        ! whose type the FUNCTION statement gives.)
+                        ty = procs(pid)%rty
+                        sdt = procs(pid)%rdt
+                        procs(pid)%rty = TY_NONE
+                    end if
                     if (any_decl) then
                         if (shape /= 0) call error('CLASS(*) array function results are not supported yet')
                         if (iand(attrs, DECL_ALLOCATABLE + DECL_POINTER) == 0) &
@@ -3554,9 +3574,38 @@ contains
                     cycle
                 end if
             end if
-            if (iand(attrs, DECL_POINTER) == 0) &
-                call error('PROCEDURE(...) declares procedure pointers and dummy procedures here; "'// &
-                           nodes(e)%name//'" needs the POINTER attribute')
+            if (iand(attrs, DECL_POINTER) == 0) then
+                ! PROCEDURE(iface) :: f, not a dummy: an external procedure with
+                ! that interface, as EXTERNAL with the result's type (the
+                ! interface itself not checked).
+                d = new_node(N_DECL, nodes(s)%line, nodes(s)%col)
+                nodes(d)%op = BASE_IMPLICIT
+                if (len(nodes(s)%name) > 0) then
+                    ipid = interface_proc(nodes(s)%name)
+                    if (.not. procs(ipid)%is_sub) then
+                        if (procs(ipid)%rrank /= 0) call error('PROCEDURE(...) for the external function "'// &
+                                                               nodes(e)%name//'" of an array result is not '// &
+                                                               'supported yet; use an interface block')
+                        if (is_int(procs(ipid)%rty)) then
+                            nodes(d)%op = BASE_INTEGER
+                        else if (is_real(procs(ipid)%rty)) then
+                            nodes(d)%op = BASE_REAL
+                        else if (is_complex(procs(ipid)%rty)) then
+                            nodes(d)%op = BASE_COMPLEX
+                        else if (is_logical(procs(ipid)%rty)) then
+                            nodes(d)%op = BASE_LOGICAL
+                        else
+                            call error('PROCEDURE(...) for the external function "'//nodes(e)%name//'" of '// &
+                                       type_name(procs(ipid)%rty)//' is not supported yet; use an interface block')
+                        end if
+                        call set_a(d, int_node(int(kind_of(procs(ipid)%rty), i8)))
+                    end if
+                end if
+                nodes(d)%ival = ior(attrs, DECL_EXTERNAL)
+                call add_kid(d, e)
+                call declare(d)
+                cycle
+            end if
             if (nodes(e)%b /= 0 .or. nodes(s)%b /= 0) call error('a procedure pointer cannot be an array')
             if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
             ipid = interface_proc(nodes(s)%name)
@@ -3607,8 +3656,8 @@ contains
         integer, allocatable :: nty(:), nrank(:), nintent(:), npres(:), nstore(:)
         logical, allocatable :: nanyp(:), ntgt(:), nart(:), nanyt(:)
         logical, allocatable :: nopt(:), nalloc(:), ndefer(:), npointer(:), nptrs(:), ncls(:), nany(:), nascal(:), &
-                                nar(:)
-        integer, allocatable :: nshape(:), nptrdt(:)
+                                nar(:), nlgiven(:)
+        integer, allocatable :: nshape(:), nptrdt(:), nloshape(:)
         integer(i8), allocatable :: nlo(:, :)
         no = procs(pid)%nd
         procs(pid)%ono = no
@@ -3633,7 +3682,9 @@ contains
         allocate (nname(ne), nty(ne), nrank(ne), nintent(ne), npres(ne), nstore(ne), nopt(ne), nlo(MAX_RANK, ne), &
                   nalloc(ne), ndefer(ne), nshape(ne), npointer(ne), nptrs(ne), nptrdt(ne), ncls(ne), nany(ne), &
                   nascal(ne), nar(ne))
-        allocate (nanyp(ne), ntgt(ne), nart(ne), nanyt(ne))
+        allocate (nanyp(ne), ntgt(ne), nart(ne), nanyt(ne), nlgiven(ne), nloshape(ne))
+        nloshape = 0
+        nlgiven = .false.
         nart = .false.
         nany = .false.
         nanyp = .false.
@@ -3660,9 +3711,11 @@ contains
                 nalloc(k) = procs(pid)%dalloc(j)
                 ndefer(k) = procs(pid)%ddefer(j)
                 nshape(k) = procs(pid)%dshape(j)
+                nloshape(k) = procs(pid)%dlo_shape(j)
                 npointer(k) = procs(pid)%dpointer(j)
                 nptrs(k) = procs(pid)%dptr_scalar(j)
                 nascal(k) = procs(pid)%dalloc_scalar(j)
+                nlgiven(k) = procs(pid)%dlen_given(j)
                 nar(k) = procs(pid)%dassumed_rank(j)
                 nart(k) = procs(pid)%dtarget_arr(j)
                 nptrdt(k) = procs(pid)%dptr_dt(j)
@@ -3735,9 +3788,11 @@ contains
         call move_alloc(nalloc, procs(pid)%dalloc)
         call move_alloc(ndefer, procs(pid)%ddefer)
         call move_alloc(nshape, procs(pid)%dshape)
+        call move_alloc(nloshape, procs(pid)%dlo_shape)
         call move_alloc(npointer, procs(pid)%dpointer)
         call move_alloc(nptrs, procs(pid)%dptr_scalar)
         call move_alloc(nascal, procs(pid)%dalloc_scalar)
+        call move_alloc(nlgiven, procs(pid)%dlen_given)
         call move_alloc(nar, procs(pid)%dassumed_rank)
         call move_alloc(nart, procs(pid)%dtarget_arr)
         call move_alloc(nptrdt, procs(pid)%dptr_dt)

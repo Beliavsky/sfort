@@ -264,6 +264,10 @@ module sf_compiler
         !> A scalar TARGET dummy, held as a scalar pointer to its actual
         !> argument: not a pointer to the program (=>, NULLIFY, ASSOCIATED).
         logical :: target_dummy = .false.
+        !> A CHARACTER dummy whose length is not deferred, CHARACTER(*) or
+        !> CHARACTER(n): its length is its actual argument's (also when ALLOCATE
+        !> gives it new storage).
+        logical :: len_given = .false.
         !> An array of pointers to a derived type: each leaf is a POINTER array.
         logical :: ptr_leaves = .false.
         !> A pointer to derived type ptr_dt: the pointer itself (ty = TY_DT, its
@@ -377,6 +381,9 @@ module sf_compiler
         logical, allocatable :: dpointer(:), dptr_scalar(:)
         !> ALLOCATABLE scalar dummies of intrinsic type: arrays of one element.
         logical, allocatable :: dalloc_scalar(:)
+        !> CHARACTER dummies whose length is not deferred, CHARACTER(*) or
+        !> CHARACTER(n): their actual argument's.
+        logical, allocatable :: dlen_given(:)
         !> An assumed-rank dummy array, x(..): its storage takes the rank of
         !> the actual argument (rank 0 for a scalar, passed in a temporary).
         logical, allocatable :: dassumed_rank(:)
@@ -418,6 +425,9 @@ module sf_compiler
         logical, allocatable :: oclass(:)
         !> Explicit-shape or assumed-size dummy arrays: the N_SHAPE (else 0).
         integer, allocatable :: dshape(:)
+        !> Assumed-shape dummy arrays with a lower bound that is not constant,
+        !> as a(k:): the N_SHAPE (else 0).
+        integer, allocatable :: dlo_shape(:)
         !> An abstract interface (no body).
         logical :: abstract_iface = .false.
         !> The scope of the body, and for an internal procedure its host (0 for
@@ -1278,8 +1288,9 @@ module sf_compiler
             integer, value :: pid
         end subroutine compile_function
 
-        module recursive subroutine emit_rebound(arr, shape)
+        module recursive subroutine emit_rebound(arr, shape, assumed)
             integer, value :: arr, shape
+            logical, intent(in), optional :: assumed
         end subroutine emit_rebound
 
         module subroutine declare_result_leaves(pid)

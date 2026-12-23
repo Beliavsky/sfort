@@ -3205,7 +3205,8 @@ contains
         spec_end = n + 1
         do i = 1, n
             select case (nodes(kid(unit, i))%kind)
-            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, N_EQUIV, N_COMMON)
+            case (N_USE, N_IMPLICIT_NONE, N_DECL, N_TYPEDEF, N_ACCESS, N_ATTR, N_DATA, N_INTERFACE, N_ENUM_TYPE, N_EQUIV, &
+                  N_COMMON, N_NAMELIST)
             case default
                 spec_end = i
                 exit

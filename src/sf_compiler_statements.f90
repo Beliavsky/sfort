@@ -129,6 +129,15 @@ contains
             return
         end if
         if (base == BASE_IMPLICIT) then
+            if (all([(is_dummy_or_result(nodes(kid(s, i))%name), i=1, nkids(s))])) then
+                ! (Attributes of dummies or the result, as dimension zz(3) for a
+                ! result whose type the FUNCTION statement gives: declared with
+                ! the signature.)
+                if (iand(int(nodes(s)%ival), DECL_ALLOCATABLE) /= 0) &
+                    call std_require(2003, 'an ALLOCATABLE dummy argument or function result', nodes(s)%line, &
+                                     nodes(s)%col)
+                return
+            end if
             ! (The implicit type and kind of the name, by IMPLICIT too.)
             call implicit_decl(s, base, k)
             if (base == BASE_DERIVED) return
@@ -459,6 +468,10 @@ contains
                         call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
                     if (syms(id)%ty == TY_STR .and. syms(id)%cdeferred) &
                         call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
+                    if (syms(id)%ptr_scalar .and. .not. is_dummy_or_result(syms(id)%name)) then
+                        call common_pointer(x, id, key)
+                        cycle
+                    end if
                     if (syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. syms(id)%proc /= 0 .or. &
                         syms(id)%slot <= 0 .or. is_dummy_or_result(syms(id)%name)) &
                         call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
@@ -533,6 +546,11 @@ contains
                 call error_at(x, 'COMMON objects of '//type_name(syms(id)%ty)//' are not supported yet')
             if (syms(id)%ty == TY_STR .and. prog%arrays(syms(id)%arr)%clen < 0) &
                 call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
+            if (syms(id)%is_pointer .and. .not. syms(id)%is_param .and. syms(id)%proc == 0 .and. &
+                .not. is_dummy_or_result(syms(id)%name)) then
+                call common_pointer(x, id, key)
+                return
+            end if
             if (sh == 0 .or. syms(id)%is_param .or. syms(id)%is_pointer .or. syms(id)%is_alloc .or. &
                 is_dummy_or_result(syms(id)%name)) &
                 call error_at(x, '"'//syms(id)%name//'" cannot be in a COMMON block')
@@ -584,6 +602,35 @@ contains
             call add_common(key, -arr, syms(id)%ty)
             syms(id)%arr = arr
         end subroutine common_array
+
+        !> POINTER id (scalar or array) in a COMMON block (its object key):
+        !> every unit's pointer of that object is one pointer, of the same
+        !> type, rank and length in each.
+        subroutine common_pointer(x, id, key)
+            integer, value :: x, id
+            character(*), intent(in) :: key
+            integer :: k, arr
+            character(:), allocatable :: aname
+            do k = 1, ncommon_obj
+                if (common_key(k)%s /= key) cycle
+                if (common_slot(k) > 0) &
+                    call error_at(x, '"'//syms(id)%name//'" is a pointer, but this object of the COMMON block '// &
+                                  'is a scalar elsewhere; that is not supported yet')
+                arr = -common_slot(k)
+                if (common_ty(k) /= syms(id)%ty .or. prog%arrays(arr)%rank /= prog%arrays(syms(id)%arr)%rank .or. &
+                    prog%arrays(arr)%clen /= prog%arrays(syms(id)%arr)%clen) &
+                    call error_at(x, 'the pointer "'//syms(id)%name//'" differs in type, rank or length from this '// &
+                                  'object of the COMMON block elsewhere; that is not supported')
+                syms(id)%arr = arr
+                return
+            end do
+            aname = syms(id)%name
+            arr = new_array(aname, prog%arrays(syms(id)%arr)%rank)
+            prog%arrays(arr) = prog%arrays(syms(id)%arr)
+            prog%arrays(arr)%name = aname
+            call add_common(key, -arr, syms(id)%ty)
+            syms(id)%arr = arr
+        end subroutine common_pointer
 
         subroutine add_common(kname, kslot, kty)
             character(*), intent(in) :: kname

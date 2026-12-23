@@ -63,6 +63,7 @@ contains
             syms(id)%target_dummy = procs(pid)%dtarget(i)
             syms(id)%ptr_scalar = procs(pid)%dptr_scalar(i)
             syms(id)%alloc_scalar = procs(pid)%dalloc_scalar(i)
+            syms(id)%len_given = procs(pid)%dlen_given(i)
             if (procs(pid)%dalloc_scalar(i)) prog%arrays(procs(pid)%dstore(i))%is_scalar = .true.
             syms(id)%assumed_rank = procs(pid)%dassumed_rank(i)
             syms(id)%ptr_dt = procs(pid)%dptr_dt(i)
@@ -221,6 +222,15 @@ contains
         allocate (late_rebound(procs(pid)%nd))
         late_rebound = .false.
         do i = 1, procs(pid)%nd
+            if (procs(pid)%dlo_shape(i) /= 0) then
+                ! (Assumed shape, with lower bounds that are not constant.)
+                if (names_known(procs(pid)%dlo_shape(i))) then
+                    call assumed_lower(i)
+                else
+                    late_rebound(i) = .true.
+                end if
+                cycle
+            end if
             if (procs(pid)%dshape(i) == 0) cycle
             if (names_known(procs(pid)%dshape(i))) then
                 call emit_rebound(procs(pid)%dstore(i), procs(pid)%dshape(i))
@@ -600,11 +610,27 @@ contains
             integer :: q
             do q = 1, procs(pid)%nd
                 if (.not. late_rebound(q)) cycle
-                call locate(procs(pid)%dshape(q))
-                call emit_rebound(procs(pid)%dstore(q), procs(pid)%dshape(q))
+                if (procs(pid)%dlo_shape(q) /= 0) then
+                    call assumed_lower(q)
+                else
+                    call locate(procs(pid)%dshape(q))
+                    call emit_rebound(procs(pid)%dstore(q), procs(pid)%dshape(q))
+                end if
                 late_rebound(q) = .false.
             end do
         end subroutine late_rebounds
+
+        !> Assumed-shape dummy q takes the lower bounds of its declaration,
+        !> which are not constant (when present, if OPTIONAL).
+        subroutine assumed_lower(q)
+            integer, value :: q
+            integer :: jp
+            call locate(procs(pid)%dlo_shape(q))
+            jp = 0
+            if (procs(pid)%dopt(q)) jp = emit(OP_JMPF, 0, procs(pid)%dpres(q), 0, 0, 0, at_line, at_col)
+            call emit_rebound(procs(pid)%dstore(q), procs(pid)%dlo_shape(q), assumed=.true.)
+            if (jp /= 0) call patch_target(jp, prog%nc + 1)
+        end subroutine assumed_lower
 
         !> Whether the names in expression (or shape) n are all declared.
         recursive logical function names_known(n) result(ok)
@@ -710,15 +736,43 @@ contains
 
     !> Explicit-shape or assumed-size dummy array arr takes the bounds of its
     !> declaration, shape: OP_ADIM for each dimension, then OP_REBOUND (k = 1
-    !> when the last is *).
-    module recursive subroutine emit_rebound(arr, shape)
+    !> when the last is *). With assumed, an assumed-shape array, as a(k:):
+    !> each dimension from its lower bound, with the actual argument's extent.
+    module recursive subroutine emit_rebound(arr, shape, assumed)
         integer, value :: arr, shape
-        integer :: dm, spec, pc, star
+        logical, intent(in), optional :: assumed
+        integer :: dm, spec, pc, star, x, y
         type(val_t) :: lo, hi
         star = 0
         do dm = 1, nkids(shape)
             spec = kid(shape, dm)
             call locate(spec)
+            if (present(assumed)) then
+                ! lo + size(arr, dm) - 1
+                x = new_node(N_CALL, nodes(spec)%line, nodes(spec)%col)
+                nodes(x)%name = 'size'
+                y = new_node(N_NAME, nodes(spec)%line, nodes(spec)%col)
+                nodes(y)%name = prog%arrays(arr)%name
+                call add_kid(x, y)
+                y = int_node(int(dm, i8))
+                call add_kid(x, y)
+                lo = constant_int(1_i8, TY_I8)
+                if (nodes(spec)%a /= 0) then
+                    lo = bound_expr(nodes(spec)%a)
+                    y = new_node(N_BINARY, nodes(spec)%line, nodes(spec)%col)
+                    nodes(y)%op = OP_ADD
+                    call set_a(y, x)
+                    call set_b(y, nodes(spec)%a)
+                    x = new_node(N_BINARY, nodes(spec)%line, nodes(spec)%col)
+                    nodes(x)%op = OP_SUB
+                    call set_a(x, y)
+                    y = int_node(1_i8)
+                    call set_b(x, y)
+                end if
+                hi = bound_expr(x)
+                pc = emit(OP_ADIM, 0, dm, lo%slot, hi%slot, 0, at_line, at_col)
+                cycle
+            end if
             if (nodes(spec)%kind == N_RANGE) then
                 lo = constant_int(1_i8, TY_I8)
                 if (nodes(spec)%a /= 0) lo = bound_expr(nodes(spec)%a)

@@ -1484,7 +1484,10 @@ contains
                             lo = constant_int(1_i8, TY_I8)
                             pc = emit(OP_ADIM, 0, 1, lo%slot, lo%slot, 0, at_line, at_col)
                             pc = emit(OP_ALLOC, 0, syms(id)%arr, stat, 0, 0, at_line, at_col)
-                            if (syms(id)%ty == TY_STR .and. prog%arrays(syms(id)%arr)%clen < 0) then
+                            ! (A dummy whose length is not deferred keeps its actual
+                            ! argument's.)
+                            if (syms(id)%ty == TY_STR .and. prog%arrays(syms(id)%arr)%clen < 0 .and. &
+                                .not. syms(id)%len_given) then
                                 ! Deferred length: from the type-spec, or the
                                 ! SOURCE= or MOLD= value.
                                 if (spec_ty == TY_STR .and. nodes(s)%b /= 0) then
