@@ -9,7 +9,9 @@ C     without a declaration is the intrinsic, as the standard has it. An
 C     EXTERNAL dummy without a type, only passed on (F of PASS, G of MID),
 C     is a function when the procedure it reaches calls it as one (H of
 C     USEF): the output gives it that type, since under IMPLICIT NONE an
-C     EXTERNAL without one is a subroutine.
+C     EXTERNAL without one is a subroutine. The output is in the .out
+C     file: gfortran on Linux takes REAL(4) GAMMA from glibc's tgammaf,
+C     whose GAMMA(4.0) is not 6 (RATIO prints 1.00000012, not 1).
       PROGRAM BF77D
       EXTERNAL SQ
       REAL B(3)

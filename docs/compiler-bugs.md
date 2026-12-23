@@ -62,7 +62,18 @@ gfortran 16.2.0 (MinGW-W64 build by Brecht Sanders), the version CI used.
 | Bug | Reproducer | Expected | gfortran 16.2 | gfortran 17 | sfort |
 |---|---|---|---|---|---|
 | A structure constructor given the result of a CHARACTER(:), ALLOCATABLE function called with an assumed-length dummy argument (`x = string_t(f(d))`) crashes the compiler: "internal compiler error: in expand_expr_real_1, at expr.cc:11648". It broke CI's build of sfort in four places (`with_sep` in [src/sf_driver.f90](../src/sf_driver.f90), `native_wrapper` in [src/sf_compiler_units.f90](../src/sf_compiler_units.f90)), which now assign the result to a variable first | [gfortran16_constructor_deferred_result.f90](compiler-bugs/gfortran16_constructor_deferred_result.f90) | `a/` | internal compiler error | `a/` | `a/` |
+| A function with a side effect giving a FORALL limit is called once per statement of the FORALL and once more, not once (F2018 10.2.4.2.2: the limits are evaluated before the first statement). Also on CI's gfortran 16, on Windows and Linux. Test: forall_limits_once (its output in the `.out` file) | [gfortran_ifx_forall_limit_function.f90](compiler-bugs/gfortran_ifx_forall_limit_function.f90) | `3 4 3 4 1` | `6 8 9 12 3` | `3 4 3 4 1` | `3 4 3 4 1` |
 | A typed array constructor whose CHARACTER length is a variable, `[character(len=n) :: 'a', 'bcdef']`, is rejected: "Error: size of variable 'A.0' is too large" (also on CI's Linux gfortran 16) | [constructor_char_len_runtime.f90](../tests/programs/constructor_char_len_runtime.f90) (its output in the `.out` file) | `[a  bcd]` | compile error | `[a  bcd]` | `[a  bcd]` |
+
+## The C library on Linux
+
+Not compiler bugs: the accuracy of glibc's functions, which gfortran on Linux
+calls for intrinsics it does not compute itself. Seen on CI (Ubuntu,
+gfortran 16).
+
+| Bug | Reproducer | Expected | gfortran on Linux | gfortran on Windows | sfort |
+|---|---|---|---|---|---|
+| Accuracy: REAL(4) GAMMA (glibc's `tgammaf`) is up to two ulps off: `gamma(2.5)` is 1.32934058, not the correctly rounded 1.32934034, and `gamma(4.0)` is not exactly 6. Tests: intrinsics_math2008, backend_f77_dummies (their output in `.out` files) | [glibc_gamma_real4.f90](compiler-bugs/glibc_gamma_real4.f90) | `1.32934034 1.00000000` | `1.32934058 1.00000012` | `1.32934034 1.00000000` | `1.32934034 1.00000000` |
 
 ## Older gfortran versions (fixed in 17)
 
@@ -83,6 +94,7 @@ get them wrong:
 | Bug | Reproducer | Expected | ifx 2025 | gfortran 17 | sfort |
 |---|---|---|---|---|---|
 | The ASSOCIATE name of a zero-size CHARACTER constructor, `associate (c => [character(len=6) ::])`, has length 0, not its selector's 6. Test: zero_size_char_length | [ifx_associate_zero_size_char.f90](compiler-bugs/ifx_associate_zero_size_char.f90) | `0 6` | `0 0` | `0 6` | `0 6` |
+| A function that is not PURE giving a FORALL limit is refused: "Any function referenced in a forall-body-stmt must have the PURE attribute explicitly declared", pointing at the limit. Only procedures referenced in the mask and the statements must be pure (F2018 C1037, C1038). Test: forall_limits_once | [gfortran_ifx_forall_limit_function.f90](compiler-bugs/gfortran_ifx_forall_limit_function.f90) | `3 4 3 4 1` | a compile error | `3 4 3 4 1` | `3 4 3 4 1` |
 | FINDLOC of a REAL array for an INTEGER value is refused ("The intrinsic data types of the arguments must be the same"); VALUE need only be in type conformance with ARRAY as for == (F2018 16.9.80) | [gfortran_findloc_constant_mixed.f90](compiler-bugs/gfortran_findloc_constant_mixed.f90) | `2 1` on each line | a compile error | `0 0` on lines 2 and 4 (folded) | `2 1` on each line |
 
 - The structure constructor bug in the table above: ifx says the component

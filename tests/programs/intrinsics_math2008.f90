@@ -1,5 +1,7 @@
 ! The Fortran 2008 elemental functions: inverse hyperbolic, error and gamma
-! functions, Bessel functions and HYPOT.
+! functions, Bessel functions and HYPOT. The output is in the .out file:
+! gfortran on Linux takes REAL(4) GAMMA from glibc's tgammaf, two ulps off
+! (gamma(2.5) 1.32934058, not 1.32934034, the value correctly rounded).
 program intrinsics_math2008
     implicit none
     real :: x, y
