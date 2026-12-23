@@ -1,5 +1,5 @@
 ! SPDX-License-Identifier: MIT
-!> Standard conformance (-std=f90, f95, f2003, f2008, f2018, f2023): with a
+!> Standard conformance (-std=f90, f95, f2003, f2008, f2018, f2023, f2028): with a
 !> standard chosen, a feature of a later standard, an extension, or a
 !> feature deleted by then is an error, and an obsolescent one a warning.
 !> Without -std (std_level 0, as for -std=legacy or gnu), nothing is checked.
@@ -32,7 +32,7 @@ module sf_std
         ' min0 amin0 min1 amin1 dmin1 ifix idint idnint dnint dint dprod sngl float '
 
     !> The standard checked against, by its year (1990, 1995, 2003, 2008,
-    !> 2018, 2023), or 0 for none.
+    !> 2018, 2023, 2028), or 0 for none.
     integer :: std_level = 0
 
 contains
@@ -48,6 +48,7 @@ contains
         case ('f2008'); std_level = 2008
         case ('f2018'); std_level = 2018
         case ('f2023'); std_level = 2023
+        case ('f2028'); std_level = 2028
         case ('legacy', 'gnu'); std_level = 0
         case default; ok = .false.
         end select

@@ -1,0 +1,4 @@
+ S2 UNITNAME_M:S2=qQ
+ OUTER=Outer_C
+ OUTER.IN
+ MAIN PROGRAM           12

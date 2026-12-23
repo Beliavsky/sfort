@@ -36,6 +36,7 @@ module sf_compiler
     use sf_bytecode
     use sf_vm, only: vm_run, ib, rb, lb, cb, zb, arrs
     use sf_format, only: format_t, parse_format
+    use sf_source_info
     implicit none
     private
     public :: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, add_native_module, native_probe, &

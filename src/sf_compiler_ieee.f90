@@ -104,6 +104,48 @@ contains
         syms(id)%enum = eid
     end function add_opaque_type
 
+    !> Reference n of PROCEDURE_NAME, SOURCE_FILE or SOURCE_LINE (which, an
+    !> ENV_ code) rewritten as its value (sf_source_info).
+    subroutine env_source_ref(n, which)
+        integer, value :: n, which
+        character(:), allocatable :: short, full, msg
+        integer :: line, ctx, unit, s1, s0, m, ln
+        logical :: known, value
+        ! (For a node made while compiling, as from a statement function:
+        ! the procedure being compiled, or the main program.)
+        unit = 0
+        if (cur_proc > 0) then
+            unit = procs(cur_proc)%node
+        else if (root_node > 0) then
+            do line = 1, nkids(root_node)
+                if (nodes(kid(root_node, line))%kind == N_PROGRAM) unit = kid(root_node, line)
+            end do
+        end if
+        call source_ref(n, which, unit, short, full, line, ctx, known, value, msg)
+        if (len(msg) > 0) call error_at(n, msg)
+        if (known) then
+            if (value) then
+                call source_literal(n, which, full, line)
+            else
+                call source_literal(n, which, short, line)
+            end if
+            return
+        end if
+        ln = max(len(short), len(full))
+        s1 = new_node(N_STR, nodes(n)%line, nodes(n)%col)
+        nodes(s1)%name = full//repeat(' ', ln - len(full))
+        s0 = new_node(N_STR, nodes(n)%line, nodes(n)%col)
+        nodes(s0)%name = short//repeat(' ', ln - len(short))
+        m = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+        nodes(m)%name = 'merge'
+        call add_kid(m, s1)
+        call add_kid(m, s0)
+        call add_kid(m, ctx)
+        nodes(n)%name = 'trim'
+        nodes(n)%kids = [m]
+        nodes(n)%nk = 1
+    end subroutine env_source_ref
+
     !> A call of an IEEE_ARITHMETIC procedure, by whatever local name: its
     !> hidden name, '$ieee_...'.
     module subroutine ieee_resolve(n)
@@ -122,6 +164,13 @@ contains
         if (syms(id)%ieee == -100 .or. syms(id)%ieee == -101) then
             ! ISO_FORTRAN_ENV: COMPILER_VERSION or COMPILER_OPTIONS.
             nodes(n)%name = trim(merge('$compiler_version', '$compiler_options', syms(id)%ieee == -100))
+            return
+        end if
+        if (syms(id)%ieee <= -102 .and. syms(id)%ieee >= -104) then
+            ! ISO_FORTRAN_ENV (F2028): PROCEDURE_NAME, SOURCE_FILE or
+            ! SOURCE_LINE, a literal (trim(merge(full, short, context)) for
+            ! a CONTEXT known only at run time).
+            call env_source_ref(n, -101 - syms(id)%ieee)
             return
         end if
         if (syms(id)%ieee < 0) then

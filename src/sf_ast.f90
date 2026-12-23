@@ -251,6 +251,9 @@ module sf_ast
         integer :: label = 0, branches = 0
         !> READ and WRITE: an N_ARGLIST of N_KWARG mode specifiers (DECIMAL=,
         !> SIGN=, ROUND=, DELIM=, BLANK=, PAD=, LEADING_ZERO=), or 0.
+        !> N_FUNCTION: the NAME= expression of its BIND(C, NAME=...); of a
+        !> BLOCK DATA, an N_NAME of its name (the unit's name is "block data
+        !> n"); else 0.
         integer :: modes = 0
         !> N_PROGRAM, N_MODULE, N_FUNCTION: the line of the unit's END
         !> statement (with line, the unit's source lines, for backends).

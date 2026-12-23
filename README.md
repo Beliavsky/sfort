@@ -48,7 +48,7 @@ sfort --fpm report                   # run its executable "report"
 sfort --test                         # run its test programs (--test NAME for one; --example too)
 sfort -cpp -DDEBUG program.f90       # preprocess (#if, #define, ...); .F90 files always are
 sfort old.f                          # fixed source form, by the suffix (or -ffixed-form)
-sfort -std=f2008 --check prog.f90    # check against a standard (f90 ... f2023)
+sfort -std=f2008 --check prog.f90    # check against a standard (f90 ... f2023, f2028)
 sfort --check program.f90            # compile only, reporting errors
 sfort -Wall --check program.f90      # also warn about likely mistakes (see Warnings)
 sfort --dump program.f90             # also write the bytecode to standard error
@@ -69,7 +69,7 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 Warnings, all off by default, report likely mistakes that the run-time
 checks miss or find only on the paths a run takes, as
 `file:line:col: warning: message [-Wname]` in the order of the source.
-`-Wall` turns on all but `unnamed-optional`, `-Wextra` all, `-W<name>` one, `-Wno-<name>` turns one
+`-Wall` turns on all but the two of style, `-Wextra` all, `-W<name>` one, `-Wno-<name>` turns one
 off; `-Werror` makes those on errors (`-Werror=<name>` one), so that the
 program does not run. The warnings: `implicit-save` (a variable of a
 procedure initialized in its declaration, which gives it SAVE),
@@ -82,7 +82,9 @@ descriptors that do not match), `maybe-uninitialized` (a variable read where
 some path has not set it) and `intent-out-unset` (an INTENT(OUT) dummy or
 function result some path leaves unset); and, of style, `unnamed-optional`
 (an argument of an OPTIONAL dummy of a procedure with an explicit
-interface given by position, not with its keyword). `sfort --help`
+interface given by position, not with its keyword) and
+`attribute-statement` (`optional :: c` after `integer :: c`, where
+`integer, optional :: c` would do; the backend writes the latter). `sfort --help`
 describes each.
 
 With `--dep`, sfort reads the files of the modules a program uses, and of
@@ -770,8 +772,10 @@ Limits:
   pointers (`c_ptr`, `c_loc`, `c_f_pointer`, ...) or calling C functions.
 - LOGICAL of kinds 1, 2, 4 and 8, with literals such as `.true._1`; an
   operation on two kinds gives the larger, as in gfortran.
-- Standard conformance: `-std=f90`, `f95`, `f2003`, `f2008`, `f2018` or
-  `f2023` makes a feature of a later standard an error ("DO CONCURRENT is
+- Standard conformance: `-std=f90`, `f95`, `f2003`, `f2008`, `f2018`,
+  `f2023` or `f2028` (the draft of Fortran 2028, whose PROCEDURE_NAME,
+  SOURCE_FILE and SOURCE_LINE of ISO_FORTRAN_ENV sfort has) makes a feature
+  of a later standard an error ("DO CONCURRENT is
   Fortran 2008, not allowed with -std=f2003"), as it makes extensions
   (REAL*8, DOUBLE COMPLEX) and features deleted by then (the arithmetic IF
   from Fortran 2018), and obsolescent ones warnings; lines longer than 132

@@ -15,6 +15,7 @@ module sf_typing
     use sf_gnu, only: gnu_standard_form, gnu_bitwise, gnu_function
     use sf_std, only: std_level, intrinsic_year, STANDARD_FUNCTIONS
     use sf_format, only: format_t, parse_format, data_edits_for
+    use sf_source_info, only: scan_units, source_ref, source_literal, quoted, ENV_NAMES
     implicit none
     private
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
@@ -75,6 +76,11 @@ module sf_typing
         !> of a generic): its N_FUNCTION node, whose dummies name the
         !> arguments; else 0.
         integer :: proc = 0
+        !> A reference of PROCEDURE_NAME or SOURCE_FILE (F2028) whose
+        !> CONTEXT is known only at run time: the Fortran text the backend
+        !> writes for it (references with their values known become
+        !> literals in the tree).
+        character(:), allocatable :: env_text
     end type tinfo_t
 
     !> An instance of a parameterized derived type (its TYPE definition node,
@@ -119,6 +125,9 @@ module sf_typing
         integer :: enum_n = 0
         !> An ALLOCATABLE variable or component.
         logical :: alloc = .false.
+        !> PROCEDURE_NAME, SOURCE_FILE or SOURCE_LINE of ISO_FORTRAN_ENV
+        !> (an ENV_ code of sf_source_info), else 0.
+        integer :: env_fn = 0
         !> `W_TYPE`: a parameterized derived type (not an instance); for an
         !> instance, the scope holding its type parameters as constants.
         logical :: pdt = .false.
@@ -241,6 +250,7 @@ contains
         integer, value :: root
         integer :: i, u, j, k, c
         file_root = root
+        call scan_units(root)
         if (allocated(din_proc)) deallocate (din_proc, din_state, din_name)
         allocate (din_proc(0), din_state(0), din_name(0))
         if (allocated(ann)) deallocate (ann)
@@ -2330,6 +2340,11 @@ contains
                     call add_kinds(local)
                     cycle
                 end if
+                if (findloc(ENV_NAMES, want, 1) > 0) then
+                    id = add_sym(local, s, W_FUNC)
+                    syms(id)%env_fn = findloc(ENV_NAMES, want, 1)
+                    cycle
+                end if
                 if (i > size(names)) then
                     if (want == 'compiler_version' .or. want == 'compiler_options') then
                         call fail(kid(st, k), 'ISO_FORTRAN_ENV procedures are not translated yet')
@@ -2354,6 +2369,10 @@ contains
             end do
             call add_kinds('integer_kinds'); call add_kinds('real_kinds')
             call add_kinds('logical_kinds'); call add_kinds('character_kinds')
+            do k = 1, size(ENV_NAMES)
+                id = add_sym(trim(ENV_NAMES(k)), s, W_FUNC)
+                syms(id)%env_fn = k
+            end do
         end if
     contains
         !> Whether nm is one of the F2008 arrays of kinds.
@@ -4151,6 +4170,12 @@ contains
             end if
         end if
         if (id > 0) then
+            if (syms(id)%env_fn > 0) then
+                ! PROCEDURE_NAME, SOURCE_FILE or SOURCE_LINE (F2028): a
+                ! literal, or the text choosing between two.
+                call env_reference(e, syms(id)%env_fn, t)
+                return
+            end if
             select case (syms(id)%what)
             case (W_VAR, W_PARAM)
                 t = syms(id)%t
@@ -4295,6 +4320,43 @@ contains
         t%proc = interface_node(syms(p)%pnode)
         spec_src = e
     end function generic_call
+
+    !> Reference e of PROCEDURE_NAME, SOURCE_FILE or SOURCE_LINE (which, an
+    !> ENV_ code): rewritten as its value, a literal, and typed; with a
+    !> CONTEXT known only at run time, a CHARACTER value written by the
+    !> backend as trim(merge(full, short, context)) (env_text holds the text
+    !> before the CONTEXT; no nodes are added, which the tables by node
+    !> would not cover).
+    recursive subroutine env_reference(e, which, t)
+        integer, value :: e, which
+        type(tinfo_t), intent(out) :: t
+        character(:), allocatable :: short, full, msg
+        integer :: line, ctx, ln
+        logical :: known, value
+        type(tinfo_t) :: tc
+        call source_ref(e, which, 0, short, full, line, ctx, known, value, msg)
+        if (len(msg) > 0) then
+            call fail(e, msg)
+            return
+        end if
+        if (known) then
+            if (value) then
+                call source_literal(e, which, full, line)
+            else
+                call source_literal(e, which, short, line)
+            end if
+            t = type_expr(e)
+            return
+        end if
+        tc = type_expr(ctx)
+        ln = max(len(short), len(full))
+        t = tinfo_t()
+        t%ty = TT_CHAR
+        t%kind = 1
+        t%env_text = 'trim(merge('//quoted(full//repeat(' ', ln - len(full)))//', '// &
+                     quoted(short//repeat(' ', ln - len(short)))//', '
+        ann(e) = t
+    end subroutine env_reference
 
     !> CALL st of generic subroutine g: the specific its arguments select,
     !> kept in ann(st)%specific.

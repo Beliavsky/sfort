@@ -31,6 +31,7 @@ contains
         call mark_recursive_cycles(root)
         call note_ptr_targets()
         call find_sequenced_commons(root)
+        call scan_units(root)
         root_node = root
         start = emit(OP_JMP, 0, 0, 0, 0, 0, 1, 1)
         ! External procedures are in a scope that encloses all program units.
@@ -1435,6 +1436,16 @@ contains
             syms(cid)%ieee = -100
             cid = add_symbol('compiler_options', TY_STR, 0, .false.)
             syms(cid)%ieee = -101
+            ! PROCEDURE_NAME, SOURCE_FILE and SOURCE_LINE (F2028): calls
+            ! become their values (env_source_ref).
+            if (std_level == 0 .or. std_level >= 2028) then
+                cid = add_symbol('procedure_name', TY_STR, 0, .false.)
+                syms(cid)%ieee = -102
+                cid = add_symbol('source_file', TY_STR, 0, .false.)
+                syms(cid)%ieee = -103
+                cid = add_symbol('source_line', TY_I4, 0, .false.)
+                syms(cid)%ieee = -104
+            end if
             cur_scope = saved
         end if
         sc = env_scope

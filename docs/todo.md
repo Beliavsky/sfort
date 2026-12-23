@@ -564,8 +564,9 @@ The framework (`-W<name>`, `-Wno-<name>`, `-Wall`, `-Wextra`, `-Werror`,
 are done (2026-12-23): `-Wimplicit-save`, `-Winteger-division`,
 `-Wprecision-loss`, `-Wcharacter-truncation`, `-Wshort-circuit`,
 `-Wmerge-guard`, `-Wformat-reversion`, `-Wformat-unused`,
-`-Wmaybe-uninitialized`, `-Wintent-out-unset`, and `-Wunnamed-optional`
-(see "Optional arguments by keyword" below; feature-status.md). The
+`-Wmaybe-uninitialized`, `-Wintent-out-unset`, and of style
+`-Wunnamed-optional` (see "Optional arguments by keyword" below) and
+`-Wattribute-statement` (feature-status.md). The
 entries above for `-Wunreachable`, `-Wunused`, `-Wdead-store` and
 `-Wunguarded-optional` would use it. Still to do for those done: the flow
 analysis skips units with GO TO, and treats derived-type variables and the

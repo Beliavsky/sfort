@@ -207,6 +207,7 @@ contains
             end block
         case (N_CALL)
             call ieee_resolve(n)
+            if (nodes(n)%kind /= N_CALL) return
             id = lookup(nodes(n)%name)
             if (generic_intrinsic(n)) id = 0
             if (id > 0) then

@@ -3,7 +3,7 @@
 !> Note: helpers that create nodes may reallocate the node array, so results are
 !> always stored in a local before being written into another node.
 module sf_parser
-    use sf_base, only: die, EXIT_SOURCE_ERROR, i8
+    use sf_base, only: die, EXIT_SOURCE_ERROR, i8, warning, warning_on, W_ATTRIBUTE_STATEMENT
     use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
     use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
     use sf_lexer
@@ -33,6 +33,8 @@ module sf_parser
     integer :: internal_depth = 0
     !> (The BLOCK DATA units seen, for the names of their subroutines.)
     integer :: nblock_data = 0
+    !> The NAME= expression of the last BIND(C, NAME=...) parsed, or 0.
+    integer :: bind_name_expr = 0
     !> Inside SELECT RANK, where RANK (n) and RANK DEFAULT begin blocks.
     integer :: rank_depth = 0
 
@@ -1241,6 +1243,7 @@ contains
                 if (iand(int(nodes(f)%ival), FN_BIND) /= 0) call error_here('BIND is given twice')
                 call parse_bind_spec()
                 nodes(f)%ival = ior(int(nodes(f)%ival), FN_BIND)
+                nodes(f)%modes = bind_name_expr
             else
                 exit
             end if
@@ -1532,6 +1535,7 @@ contains
     !> code, which a program run by sfort does not have.)
     subroutine parse_bind_spec()
         integer :: e
+        bind_name_expr = 0
         p = p + 1
         call expect_op('(')
         if (.not. is_word(0, 'c')) call error_here('expected BIND(C)'//found())
@@ -1542,7 +1546,7 @@ contains
             p = p + 1
             call expect_op('=')
             e = parse_expr()
-            if (e < 0) continue
+            bind_name_expr = e
         end if
         call expect_op(')')
     end subroutine parse_bind_spec
@@ -1667,6 +1671,11 @@ contains
         nblock_data = nblock_data + 1
         write (num, '(i0)') nblock_data
         nodes(f)%name = 'block data '//trim(num)
+        if (len(bname) > 0) then
+            q = new_node(N_NAME, line, col)
+            nodes(q)%name = bname
+            nodes(f)%modes = q
+        end if
         args = new_node(N_ARGLIST, line, col)
         nodes(f)%a = args
         call parse_block(f, stop_at)
@@ -3251,6 +3260,7 @@ contains
                 ! Marks a declaration as giving the type of an external function.
                 do j = 1, nkids(s)
                     k = find_decl(nodes(kid(s, j))%name)
+                    call attribute_statement(s, kid(s, j), k)
                     if (k == 0) then
                         ! No type: an attribute-only declaration (of a subroutine).
                         k = new_node(N_DECL, nodes(kid(s, j))%line, nodes(kid(s, j))%col)
@@ -3267,6 +3277,7 @@ contains
             do j = 1, nkids(s)
                 e = kid(s, j)
                 k = find_decl(nodes(e)%name)
+                call attribute_statement(s, e, k)
                 ! VOLATILE for a variable of the host or of a module, which has
                 ! no effect in sfort.
                 if (k == 0 .and. nodes(s)%name == 'volatile') cycle
@@ -3631,6 +3642,22 @@ contains
             end do
             dd = 0
         end function find_decl
+
+        !> `-Wattribute-statement`: attribute statement st gives entity e,
+        !> declared by type declaration dd (0: none), an attribute its type
+        !> declaration could give, as in integer, optional :: c. Not for an
+        !> implicitly typed entity, which has no type declaration to give it.
+        subroutine attribute_statement(st, e, dd)
+            integer, value :: st, e, dd
+            character(:), allocatable :: kw
+            if (.not. warning_on(W_ATTRIBUTE_STATEMENT)) return
+            if (dd == 0) return
+            if (nodes(dd)%op == BASE_IMPLICIT) return
+            kw = upper_kw(nodes(st)%name)
+            call warning(W_ATTRIBUTE_STATEMENT, nodes(e)%line, nodes(e)%col, kw//' statement for "'// &
+                         nodes(e)%name//'", declared at line '//int_text(nodes(dd)%line)// &
+                         ': give the attribute in its type declaration')
+        end subroutine attribute_statement
 
         logical function in_out(dd)
             integer, value :: dd

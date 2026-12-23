@@ -369,7 +369,7 @@ contains
                         std_legacy = arg(index(arg, '=') + 1:) == 'legacy'
                         if (.not. std_set(arg(index(arg, '=') + 1:))) then
                             write (error_unit, '(a)') 'sfort: unknown standard in '//arg//'; use f90, f95, f2003, '// &
-                                'f2008, f2018, f2023 or legacy'
+                                'f2008, f2018, f2023, f2028 or legacy'
                             call quit(EXIT_SOURCE_ERROR)
                         end if
                         deallocate (arg)
@@ -980,8 +980,9 @@ contains
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
         write (output_unit, '(a)') '  -fwrapv            INTEGER overflow wraps around, as with gfortran -fwrapv (by default'
         write (output_unit, '(a)') '                     it is an error)'
-        write (output_unit, '(a)') '  -Wall              turn on the warnings below but unnamed-optional (all are off by'
-        write (output_unit, '(a)') '                     default); -Wextra turns on all'
+        write (output_unit, '(a)') '  -Wall              turn on the warnings below but unnamed-optional and'
+        write (output_unit, '(a)') '                     attribute-statement, of style (all are off by default);'
+        write (output_unit, '(a)') '                     -Wextra turns on all'
         write (output_unit, '(a)') '  -W<name>           turn on a warning; -Wno-<name> turns it off; -Werror=<name> makes it'
         write (output_unit, '(a)') '                     an error, -Werror all that are on. The warnings:'
         write (output_unit, '(a)') '    implicit-save         a variable of a procedure initialized in its declaration, which'
@@ -1002,6 +1003,8 @@ contains
         write (output_unit, '(a)') '    intent-out-unset      an INTENT(OUT) dummy or function result some path leaves unset'
         write (output_unit, '(a)') '    unnamed-optional      an argument of an OPTIONAL dummy of a procedure of the program'
         write (output_unit, '(a)') '                          given by position, not with its keyword'
+        write (output_unit, '(a)') '    attribute-statement   an attribute given by a statement of its own (OPTIONAL :: x)'
+        write (output_unit, '(a)') '                          to an entity with a type declaration that could give it'
         write (output_unit, '(a)') '  --complex-as-real  pass a COMPLEX array to a REAL dummy array as twice as many REALs'
         write (output_unit, '(a)') '                     (real and imaginary parts), and a REAL one to a COMPLEX dummy'
         write (output_unit, '(a)') '                     as half as many COMPLEX values, as old programs do'
@@ -1012,7 +1015,8 @@ contains
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
         write (output_unit, '(a)') '  -std=f2008         check the program against a standard (f90, f95, f2003, f2008, f2018,'
-        write (output_unit, '(a)') '                     f2023): later features and extensions are errors'
+        write (output_unit, '(a)') '                     f2023, f2028 as in its draft): later features and extensions are'
+        write (output_unit, '(a)') '                     errors'
         write (output_unit, '(a)') '                     (legacy: no checks, and --compile gives gfortran -std=legacy)'
         write (output_unit, '(a)') '  -ffixed-form, -ffree-form  the source form of every file (by default, fixed for'
         write (output_unit, '(a)') '                     .f, .for, .ftn, .f77 and .fpp); -ffixed-line-length-n (72, or none)'

@@ -2091,6 +2091,11 @@ contains
             v = gen_binary(n)
         case (N_CALL)
             call ieee_resolve(n)
+            ! (SOURCE_LINE and the like of ISO_FORTRAN_ENV: now a literal.)
+            if (nodes(n)%kind /= N_CALL) then
+                v = gen_expr(n)
+                return
+            end if
             if (nodes(n)%name == '$elem') then
                 ! Element k of an array value (from a multiple subscript).
                 av = gen_array(kid(n, 1), TY_NONE)

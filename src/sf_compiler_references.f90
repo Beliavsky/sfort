@@ -3184,12 +3184,13 @@ contains
         !> SIZE(t)/SIZE(v)), SHAPE(t)).
         integer function every_element(t, v) result(r)
             integer, value :: t, v
-            integer :: sp, q, x
+            integer :: sp, q, x, rv
             sp = new_node(N_CALL, nodes(v)%line, nodes(v)%col)
             nodes(sp)%name = 'spread'
             call add_kid(sp, v)
             x = new_node(N_INT, nodes(v)%line, nodes(v)%col)
-            nodes(x)%name = int_str(int(rank_of(v) + 1, i8))
+            rv = rank_of(v)
+            nodes(x)%name = int_str(int(rv + 1, i8))
             call add_kid(sp, x)
             q = new_node(N_BINARY, nodes(v)%line, nodes(v)%col)
             nodes(q)%op = OP_DIV

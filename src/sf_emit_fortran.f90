@@ -15,6 +15,7 @@ module sf_emit_fortran
     use sf_gnu, only: gnu_function
     use sf_ast
     use sf_typing
+    use sf_source_info, only: ENV_NAMES
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
@@ -1353,6 +1354,7 @@ contains
             case (N_USE)
                 do e = 1, nkids(x)
                     y = kid(x, e)
+                    if (env_use_item(x, y)) cycle
                     call add(nodes(y)%name)
                 end do
             case (N_DECL)
@@ -10257,6 +10259,7 @@ contains
                 if (has_key(replaced_keys, nodes(access_mod)%name//':'//nodes(k)%name)) cycle
                 if (nodes(st)%ival == 1 .and. has_key(pub_keys, nodes(access_mod)%name//':'//nodes(k)%name)) cycle
             end if
+            if (renames .and. env_use_item(st, k)) cycle
             if (len(s) > 0) s = s//', '
             s = s//nodes(k)%name
             if (renames .and. nodes(k)%a /= 0) s = s//' => '//nodes(nodes(k)%a)%name
@@ -10272,6 +10275,20 @@ contains
             end do
         end if
     end function names_text
+
+    !> Whether item k of USE statement st is PROCEDURE_NAME, SOURCE_FILE or
+    !> SOURCE_LINE of ISO_FORTRAN_ENV (F2028), which gfortran lacks: their
+    !> references are written as their values, and the names left out.
+    logical function env_use_item(st, k) result(yes)
+        integer, value :: st, k
+        yes = .false.
+        if (nodes(st)%name /= 'iso_fortran_env') return
+        if (nodes(k)%a /= 0) then
+            yes = any(ENV_NAMES == nodes(nodes(k)%a)%name)
+        else
+            yes = any(ENV_NAMES == nodes(k)%name)
+        end if
+    end function env_use_item
 
     !> Whether key is in list.
     logical function has_key(list, key) result(yes)
@@ -11280,6 +11297,16 @@ contains
             in_operand = save_op
             in_chain = save_ch
         case (N_CALL)
+            ! (PROCEDURE_NAME or SOURCE_FILE with a CONTEXT known at run time:
+            ! a choice between two literals.)
+            if (e <= size(ann)) then
+                if (allocated(ann(e)%env_text)) then
+                    x = kid(e, 1)
+                    if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+                    s = ann(e)%env_text//expr_text(x)//'))'
+                    return
+                end if
+            end if
             if (dp_kinds .and. nodes(e)%name == 'kind' .and. nkids(e) == 1) then
                 ! (KIND(1d0) as dp.)
                 if (nodes(kid(e, 1))%kind == N_REAL) then
