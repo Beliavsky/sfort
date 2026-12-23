@@ -765,6 +765,19 @@ Limits:
   and `__SFORT__` are defined. Line numbers in messages stay those of the
   file. As in gfortran, a file named by a Fortran INCLUDE line is not
   preprocessed (sfort reports a `#` line in it rather than ignoring it).
+  `#line` sets the line and file that messages, `__LINE__`, `__FILE__` and
+  SOURCE_LINE give; `/* */` comments in directives are removed; `#include
+  NAME` takes the file name a macro gives.
+- With `-std=f2028`, the preprocessor of the Fortran 2028 drafts (J3 papers
+  25-142r2 and 25-176r3) instead, for every file: macros replaced as C 2023
+  does it (rescanning, a macro not replaced in its own replacement), `#` making
+  a Fortran character literal, `##`, variadic macros with `__VA_ARGS__` and
+  `__VA_OPT__`, commas in `[ ]` and `{ }` not separating arguments, macro
+  calls continued with `&` (their comments removed), INCLUDE files
+  preprocessed with the same macros, `__STDF__` defined as 1, `>>` a logical
+  shift. A macro redefined differently, `#undef` of a predefined macro, a
+  character constant in `#if` and `#pragma STDF` are errors. Fixed form
+  keeps gfortran's way, as the papers leave it to the processor.
 - ISO_C_BINDING: the kinds of the C types (`real(c_double)`,
   `integer(c_int)`, ... with gfortran's values on the system), the special
   characters (`c_null_char`, ...) and `c_sizeof`, `logical(c_bool)`; `bind(c)` and

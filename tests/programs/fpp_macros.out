@@ -1,0 +1,14 @@
+The "quick" brown fox
+           5
+ hello
+ pair           1           2
+           7
+           3          16
+           1          49           1
+__LINE__
+          19
+f(2 * (y+1)) + f(2 * (f(2 * (z[0])))) % f(2 * (0)) + t(1);
+int i[] = { 1, 23, 4, 5, };
+ff(0 , a,b,c) ff(0) ff(0) ff(0, a , b,c) ff(0, a) ff(0, a)
+S foo; S bar = { 1, 2 };
+arr(5,6)[7,8] = foo{T1, T2}(9, b[10,11])

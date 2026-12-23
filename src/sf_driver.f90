@@ -20,7 +20,8 @@ module sf_driver
     use sf_bytecode, only: string_t, prog
     use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
-    use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file
+    use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file, cpp_set_mode, &
+                          cpp_set_form
     use sf_fixed, only: fixed_to_free
     use sf_warnings, only: tree_warnings
     use sf_modfile, only: mod_stub, mstring_t => string_t
@@ -1012,7 +1013,8 @@ contains
         write (output_unit, '(a)') '                     external procedure the program using the code supplies (a'
         write (output_unit, '(a)') '                     library''s callback by name); reaching it is a run-time error'
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
-        write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses)'
+        write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses;'
+        write (output_unit, '(a)') '                     every file, with Fortran 2028''s preprocessor, with -std=f2028)'
         write (output_unit, '(a)') '  -DNAME[=VALUE]     define a preprocessor macro; -UNAME undefines one'
         write (output_unit, '(a)') '  -std=f2008         check the program against a standard (f90, f95, f2003, f2008, f2018,'
         write (output_unit, '(a)') '                     f2023, f2028 as in its draft): later features and extensions are'
@@ -1784,7 +1786,6 @@ contains
         character(:), allocatable :: text, ln, out, inc, st, w, rest
         integer :: i, j, local, k, p, q
         logical :: pp
-        integer :: jj
         allocate (f%provides(0), f%needs(0), f%parents(0))
         inquire (file=path, exist=pp)
         if (.not. pp) call dep_fail('cannot find '//path)
@@ -1793,14 +1794,7 @@ contains
         if (fixed_form(path) .and. .not. pp) text = fixed_to_free(text, fixed_len)
         if (pp) then
             call set_source_name(path)
-            call cpp_reset()
-            do jj = 1, size(cpp_opts)
-                if (cpp_opts(jj)%s(1:1) == 'D') then
-                    call cpp_define(cpp_opts(jj)%s(2:))
-                else
-                    call cpp_undef(cpp_opts(jj)%s(2:))
-                end if
-            end do
+            call start_cpp(fixed_form(path))
         end if
         local = 0
         i = 1
@@ -2001,13 +1995,32 @@ contains
         end if
     end subroutine add_cpp_option
 
+    !> The preprocessor at the start of a file (in fixed form if fixed):
+    !> only the predefined and -D macros, as gfortran compiles each file by
+    !> itself; the Fortran 2028 preprocessor with -std=f2028.
+    subroutine start_cpp(fixed)
+        logical, intent(in) :: fixed
+        integer :: j
+        call cpp_set_mode(std_level >= 2028)
+        call cpp_set_form(fixed)
+        call cpp_reset()
+        do j = 1, size(cpp_opts)
+            if (cpp_opts(j)%s(1:1) == 'D') then
+                call cpp_define(cpp_opts(j)%s(2:))
+            else
+                call cpp_undef(cpp_opts(j)%s(2:))
+            end if
+        end do
+    end subroutine start_cpp
+
     !> Whether to preprocess file path: with -cpp, or for the suffixes
-    !> gfortran preprocesses.
+    !> gfortran preprocesses; every file with -std=f2028, whose
+    !> preprocessor is part of the language (but not with -nocpp).
     logical function preprocessed(path)
         character(*), intent(in) :: path
         integer :: k
-        preprocessed = cpp_mode == 1
-        if (cpp_mode /= 0) return
+        preprocessed = cpp_mode == 1 .or. (cpp_mode == 0 .and. std_level >= 2028)
+        if (cpp_mode /= 0 .or. preprocessed) return
         k = index(path, '.', back=.true.)
         if (k == 0) return
         select case (path(k + 1:))
@@ -2060,16 +2073,7 @@ contains
             fixed_now = fixed_form(paths(k)%s)
             first = line
             if (preprocessed(paths(k)%s)) then
-                ! (Each file starts with only the predefined and -D macros, as
-                ! gfortran compiles each file by itself.)
-                call cpp_reset()
-                do j = 1, size(cpp_opts)
-                    if (cpp_opts(j)%s(1:1) == 'D') then
-                        call cpp_define(cpp_opts(j)%s(2:))
-                    else
-                        call cpp_undef(cpp_opts(j)%s(2:))
-                    end if
-                end do
+                call start_cpp(fixed_now)
                 call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)], 1)
             else
                 call add_file(paths(k)%s, src, line, [string_t(paths(k)%s)], 0)
@@ -2169,9 +2173,12 @@ contains
         character(:), allocatable, intent(inout) :: src
         integer, intent(inout) :: line
         type(string_t), intent(in) :: stack(:)
-        character(:), allocatable :: buf, out, inc, name, full
-        integer :: i, j, local, nbuf, col, d, kind
+        character(:), allocatable :: buf, out, inc, name, full, pname, lfile
+        integer :: i, j, local, nbuf, col, d, kind, delta, lnum
         d = cpp_begin_file()
+        ! (After #line, the presumed file pname, and line local + delta.)
+        pname = path
+        delta = 0
         allocate (character(len(text) + 1024) :: buf)
         nbuf = 0
         local = 0
@@ -2182,30 +2189,48 @@ contains
             j = i + j - 1
             local = local + 1
             if (std_level > 0 .and. .not. fixed_now) call check_line_length(j - i, line)
-            call cpp_line(text(i:j - 1), line, local, path, out, inc)
+            call cpp_line(text(i:j - 1), line, local + delta, pname, out, inc, lnum, lfile)
             kind = 0
             if (len(inc) > 0) then
                 kind = 1
                 name = inc
                 col = 1
             else if (include_line(out, name, col)) then
-                kind = 2
+                ! (With -std=f2028 an INCLUDE file is preprocessed too, with
+                ! the same macros.)
+                kind = merge(1, 2, std_level >= 2028)
             end if
             if (kind > 0) then
                 call flush_buf()
                 nbuf = 0
                 full = find_include(name, path, stack(1)%s, line, col)
                 call add_file(full, src, line, [stack, string_t(full)], kind)
-                call add_source_file(path, line, local + 1)
+                call add_source_file(shown(), line, local + delta + 1)
             else
                 call put(out//achar(10))
                 line = line + 1
+            end if
+            if (lnum > 0) then
+                ! (#line: the next line is line lnum of file lfile.)
+                delta = lnum - local - 1
+                if (len(lfile) > 0) pname = lfile
+                call add_source_file(shown(), line, lnum)
             end if
             i = j + 1
         end do
         call cpp_end_file(d)
         call flush_buf()
     contains
+        !> The name of the file for messages: as #line gives it, or as given.
+        function shown() result(s)
+            character(:), allocatable :: s
+            if (pname == path) then
+                s = shown_name(path)
+            else
+                s = pname
+            end if
+        end function shown
+
         !> (The lines so far, in free form if the file is fixed form: after the
         !> preprocessor, as gfortran does.)
         subroutine flush_buf()
