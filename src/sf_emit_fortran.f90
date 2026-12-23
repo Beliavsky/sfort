@@ -504,6 +504,7 @@ contains
         pos = 0
         goto_as = GOTO_KEPT
         goto_loop = 0
+        call modules_before_program(root)
         call link_kids(root)
         fresh_start = root
         do i = 1, size(up)
@@ -622,6 +623,28 @@ contains
         text = with_access(with_constants(with_kinds(with_omitted(text))))
         summary = report
     contains
+        !> Modules that come after the main program in the file: moved before
+        !> it, as gfortran compiles units in turn and the program may use
+        !> them (sfort takes units in any order).
+        subroutine modules_before_program(r)
+            integer, value :: r
+            integer :: q, at, m, w
+            at = 0
+            do q = 1, nkids(r)
+                if (nodes(kid(r, q))%kind == N_PROGRAM) at = q
+            end do
+            if (at == 0) return
+            do q = at + 1, nkids(r)
+                if (nodes(kid(r, q))%kind /= N_MODULE) cycle
+                m = kid(r, q)
+                do w = q, at + 1, -1
+                    call set_kid(r, w, kid(r, w - 1))
+                end do
+                call set_kid(r, at, m)
+                at = at + 1
+            end do
+        end subroutine modules_before_program
+
         !> The text written from position a + 1 to b (written, then out).
         function text_range(a, b) result(t)
             integer, value :: a, b
@@ -4359,18 +4382,20 @@ contains
               'datan2', 'dsinh', 'dcosh', 'dtanh', 'dmod', 'dsign', 'ddim', 'dmax1', 'dmin1', 'idnint', 'dnint', 'dint')
             ty = TT_REAL; k = 8
         case ('cabs', 'csqrt', 'cexp', 'clog', 'csin', 'ccos'); ty = TT_COMPLEX; k = 4
+        case ('cdabs', 'zabs', 'cdsqrt', 'zsqrt', 'cdexp', 'zexp', 'cdlog', 'zlog', 'cdsin', 'zsin', 'cdcos', 'zcos')
+            ty = TT_COMPLEX; k = 8
         case default
             return
         end select
         if (.not. allocated(g)) then
             select case (nm)
-            case ('iabs', 'dabs', 'cabs'); g = 'abs'
-            case ('dsqrt', 'csqrt'); g = 'sqrt'
-            case ('dexp', 'cexp'); g = 'exp'
-            case ('alog', 'dlog', 'clog'); g = 'log'
+            case ('iabs', 'dabs', 'cabs', 'cdabs', 'zabs'); g = 'abs'
+            case ('dsqrt', 'csqrt', 'cdsqrt', 'zsqrt'); g = 'sqrt'
+            case ('dexp', 'cexp', 'cdexp', 'zexp'); g = 'exp'
+            case ('alog', 'dlog', 'clog', 'cdlog', 'zlog'); g = 'log'
             case ('alog10', 'dlog10'); g = 'log10'
-            case ('dsin', 'csin'); g = 'sin'
-            case ('dcos', 'ccos'); g = 'cos'
+            case ('dsin', 'csin', 'cdsin', 'zsin'); g = 'sin'
+            case ('dcos', 'ccos', 'cdcos', 'zcos'); g = 'cos'
             case ('amod', 'dmod'); g = 'mod'
             case ('isign', 'dsign'); g = 'sign'
             case ('idim', 'ddim'); g = 'dim'

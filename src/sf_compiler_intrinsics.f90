@@ -2272,6 +2272,8 @@ contains
                   'datan2', 'dsinh', 'dcosh', 'dtanh', 'dmod', 'dsign', 'ddim', 'dmax1', 'dmin1', 'idint', &
                   'idnint', 'dnint', 'dint'); arg = TY_R8
             case ('cabs', 'csqrt', 'cexp', 'clog', 'csin', 'ccos'); arg = TY_C4
+            case ('cdabs', 'zabs', 'cdsqrt', 'zsqrt', 'cdexp', 'zexp', 'cdlog', 'zlog', 'cdsin', 'zsin', 'cdcos', &
+                  'zcos'); arg = TY_C8
             case default; arg = TY_NONE
             end select
         end subroutine specific_name
@@ -2279,13 +2281,13 @@ contains
         subroutine generic_of(s)
             character(:), allocatable, intent(inout) :: s
             select case (s)
-            case ('iabs', 'dabs', 'cabs'); s = 'abs'
-            case ('dsqrt', 'csqrt'); s = 'sqrt'
-            case ('dexp', 'cexp'); s = 'exp'
-            case ('alog', 'dlog', 'clog'); s = 'log'
+            case ('iabs', 'dabs', 'cabs', 'cdabs', 'zabs'); s = 'abs'
+            case ('dsqrt', 'csqrt', 'cdsqrt', 'zsqrt'); s = 'sqrt'
+            case ('dexp', 'cexp', 'cdexp', 'zexp'); s = 'exp'
+            case ('alog', 'dlog', 'clog', 'cdlog', 'zlog'); s = 'log'
             case ('alog10', 'dlog10'); s = 'log10'
-            case ('dsin', 'csin'); s = 'sin'
-            case ('dcos', 'ccos'); s = 'cos'
+            case ('dsin', 'csin', 'cdsin', 'zsin'); s = 'sin'
+            case ('dcos', 'ccos', 'cdcos', 'zcos'); s = 'cos'
             case ('dtan'); s = 'tan'
             case ('dasin'); s = 'asin'
             case ('dacos'); s = 'acos'
@@ -3037,6 +3039,12 @@ contains
         logical :: saved_mode
         type(val_t) :: v
         if (nodes(a)%kind == N_NAME) then
+            if (const_mode .and. lookup(nodes(a)%name) == 0 .and. .not. scopes(cur_scope)%implicit_none) then
+                ! (A variable not declared yet, of its implicit type, as
+                ! character(kind=kind(r8)/4) in a declaration.)
+                t = implicit_type(nodes(a)%name)
+                return
+            end if
             id = variable(nodes(a)%name)
             t = syms(id)%ty
             return

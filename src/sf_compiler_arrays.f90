@@ -25,6 +25,7 @@ contains
               'set_exponent', 'nearest', 'spacing', 'rrspacing', 'hypot', 'asinh', 'acosh', 'atanh', 'erf', &
               'erfc', 'erfc_scaled', 'gamma', 'log_gamma', 'bessel_j0', 'bessel_j1', 'bessel_y0', &
               'bessel_y1', 'bessel_jn', 'bessel_yn', 'iabs', 'dabs', 'cabs', 'dsqrt', 'csqrt', 'dexp', 'cexp', &
+              'cdabs', 'zabs', 'cdsqrt', 'zsqrt', 'cdexp', 'zexp', 'cdlog', 'zlog', 'cdsin', 'zsin', 'cdcos', 'zcos', &
               'alog', 'dlog', 'clog', 'alog10', 'dlog10', 'dsin', 'csin', 'dcos', 'ccos', 'dtan', 'dasin', &
               'dacos', 'datan', 'datan2', 'dsinh', 'dcosh', 'dtanh', 'amod', 'dmod', 'isign', 'dsign', 'idim', &
               'ddim', 'max0', 'amax0', 'max1', 'amax1', 'dmax1', 'min0', 'amin0', 'min1', 'amin1', 'dmin1', &

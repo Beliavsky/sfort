@@ -1359,10 +1359,27 @@ contains
                     yes = .not. refers(u)
                     call walk_end(wk)
                     if (yes) return
+                    call error('"'//name//'" is declared EXTERNAL, but there is no such external function in '// &
+                               'this file')
+                else if (in_module .and. cur_proc == 0) then
+                    ! In a module, whose specification is compiled before the
+                    ! external procedures are declared: one later in the file,
+                    ! declared from its FUNCTION statement now, as from an
+                    ! interface body; otherwise (as Fujitsu's "integer,
+                    ! external :: v", which no unit calls) an entity of the
+                    ! type, which USE can name, a call failing where it is.
+                    u = later_function()
+                    if (u == 0) return
+                    call forward_external(u)
+                    id = find_in_scope(ext_scope, name)
+                    pid = syms(id)%proc
+                else
+                    call error('"'//name//'" is declared EXTERNAL, but there is no such external function in '// &
+                               'this file')
                 end if
-                call error('"'//name//'" is declared EXTERNAL, but there is no such external function in this file')
+            else
+                return
             end if
-            return
         end if
         if (lookup(name) /= id) return
         if (nodes(e)%a /= 0 .or. nodes(e)%b /= 0 .or. nodes(s)%b /= 0) return
@@ -1387,6 +1404,16 @@ contains
         call declare_external_here(id, .false.)
         yes = .true.
     contains
+        !> The external FUNCTION of this name in the file, or 0.
+        integer function later_function() result(fn)
+            integer :: q
+            fn = 0
+            do q = 1, nkids(root_node)
+                if (nodes(kid(root_node, q))%kind /= N_FUNCTION) cycle
+                if (nodes(kid(root_node, q))%name == name) fn = kid(root_node, q)
+            end do
+        end function later_function
+
         !> Whether the statements under n refer to name: a reference to a
         !> function (with or without arguments) or the name itself, as an
         !> actual argument (not in declarations).

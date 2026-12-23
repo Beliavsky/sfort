@@ -1211,8 +1211,10 @@ contains
 
     module integer function find_proc(node) result(pid)
         integer, value :: node
+        ! (Not one declared ahead from it, which the procedure replaces: see
+        ! forward_external.)
         do pid = 1, nprocs
-            if (procs(pid)%node == node) return
+            if (procs(pid)%node == node .and. .not. procs(pid)%fwd_iface) return
         end do
         pid = 0
     end function find_proc
@@ -2857,6 +2859,10 @@ contains
             if (n == 0) return
             if (nodes(n)%kind == N_NAME) then
                 yes = lookup(nodes(n)%name) == 0
+                ! (The function's own name or result, kind(f) in its body: a
+                ! local, not an external function of that name.)
+                if (.not. procs(pid)%is_sub) yes = yes .or. nodes(n)%name == procs(pid)%rname .or. &
+                                                   nodes(n)%name == nodes(f)%name
                 return
             end if
             if (nodes(n)%kind == N_KWARG) then

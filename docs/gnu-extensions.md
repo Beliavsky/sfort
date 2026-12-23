@@ -102,6 +102,7 @@ unknown to sfort, and so are reported as unknown procedures.
 | `dfloat(i)` | `dble(i)` (F77) | |
 | `sizeof(x)` | `storage_size(x, 8)/8 * product(shape(x, kind=8))` (F2008) | The bytes of `x`, an INTEGER(8), of its declared type (sfort's own storage is not counted); not of an assumed-size array |
 | `dreal(z)` | `real(z)` (F77) | Of a `COMPLEX(8)` `z`, a `REAL(8)` |
+| `cdabs(z)`, `zabs(z)`; `cdsqrt`, `cdexp`, `cdlog`, `cdsin`, `cdcos` and their `z` forms | `abs(z)`; `sqrt`, `exp`, `log`, `sin`, `cos` (F77) | Specific names for a `COMPLEX(8)` `z`, as `cabs` ... `ccos` are for `COMPLEX(4)` |
 | `lshift(i, n)` | `shiftl(i, n)` (F2008) | |
 | `rshift(i, n)` | `shifta(i, n)` (F2008) | `RSHIFT` is an arithmetic shift: it copies the sign bit in. `SHIFTR`, the logical shift, fills with zeros |
 | `and(i, j)`, `or(i, j)`, `xor(i, j)` of INTEGERs | `iand(i, j)`, `ior(i, j)`, `ieor(i, j)` (F90) | |

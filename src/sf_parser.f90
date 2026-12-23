@@ -104,13 +104,13 @@ contains
                 call add_kid(root, u)
                 cycle
             end if
-            if (have_program) then
-                if (is_word(0, 'module')) call error_here('modules must come before the main program')
-                call error_here('only one main program is supported; text follows END PROGRAM')
-            end if
             if (is_word(0, 'module') .and. tk(1) == T_NAME .and. .not. is_word(1, 'procedure')) then
+                ! (After the main program too: program units come in any
+                ! order, though a module must come before the units that use
+                ! it, as gfortran and ifx compile them in turn.)
                 u = parse_module()
             else
+                if (have_program) call error_here('only one main program is supported; text follows END PROGRAM')
                 u = parse_program()
                 have_program = .true.
             end if

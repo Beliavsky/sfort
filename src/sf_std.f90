@@ -239,7 +239,8 @@ contains
               'lshift', 'rshift', 'and', 'or', 'xor', 'exit', 'abort', 'second', 'time8', 'itime', 'idate', &
               'ltime', 'gmtime', 'lgamma', 'algama', 'dlgama', 'besj0', 'besj1', 'besjn', 'besy0', 'besy1', &
               'besyn', 'dbesj0', 'dbesj1', 'dbesjn', 'dbesy0', 'dbesy1', 'dbesyn', 'imag', 'imagpart', 'realpart', 'dgamma', 'complex', &
-              'loc', 'sizeof')
+              'loc', 'sizeof', 'cdabs', 'zabs', 'cdsqrt', 'zsqrt', 'cdexp', 'zexp', 'cdlog', 'zlog', 'cdsin', 'zsin', &
+              'cdcos', 'zcos')
             y = -1
         case default
             y = 1990
@@ -276,6 +277,12 @@ contains
         case ('dfloat'); s = 'DBLE'
         case ('dreal'); s = 'REAL'
         case ('dimag'); s = 'AIMAG'
+        case ('cdabs', 'zabs'); s = 'ABS'
+        case ('cdsqrt', 'zsqrt'); s = 'SQRT'
+        case ('cdexp', 'zexp'); s = 'EXP'
+        case ('cdlog', 'zlog'); s = 'LOG'
+        case ('cdsin', 'zsin'); s = 'SIN'
+        case ('cdcos', 'zcos'); s = 'COS'
         case ('dconjg'); s = 'CONJG'
         case ('dcmplx'); s = 'CMPLX with KIND='
         case ('lshift'); s = 'SHIFTL'

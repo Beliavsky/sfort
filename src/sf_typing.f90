@@ -4499,6 +4499,14 @@ contains
             t%ty = TT_COMPLEX
             t%kind = 4
             t%rank = maxr
+        case ('cdabs', 'zabs')
+            t%ty = TT_REAL
+            t%kind = 8
+            t%rank = maxr
+        case ('cdsqrt', 'zsqrt', 'cdexp', 'zexp', 'cdlog', 'zlog', 'cdsin', 'zsin', 'cdcos', 'zcos')
+            t%ty = TT_COMPLEX
+            t%kind = 8
+            t%rank = maxr
         case ('iabs', 'isign', 'idim', 'max0', 'min0', 'idint', 'ifix', 'idnint', 'max1', 'min1', 'maskl', 'maskr')
             t%ty = TT_INT
             t%kind = 4
