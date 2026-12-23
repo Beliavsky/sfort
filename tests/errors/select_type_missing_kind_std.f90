@@ -1,12 +1,12 @@
 ! SFORT-OPTIONS: -std=f2018
 ! TYPE IS of a kind sfort lacks: accepted as a branch never taken, but not
-! with -std=, as sfort has no COMPLEX kind 16.
+! with -std=, as sfort has no COMPLEX kind 10.
 program p
   implicit none
   class(*), allocatable :: x
   x = 1.0
   select type (x)
-  type is (complex(kind=16)); print *, 'quad'
+  type is (complex(kind=10)); print *, 'ext'
   type is (real); print *, x
   end select
 end program p

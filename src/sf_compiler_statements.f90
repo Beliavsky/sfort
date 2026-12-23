@@ -152,7 +152,7 @@ contains
             if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('REAL', k))
             ty = real_type(k)
         case (BASE_COMPLEX, BASE_DCOMPLEX)
-            if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
+            if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('COMPLEX', k))
             ty = complex_type(k)
         case default
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
@@ -1260,8 +1260,8 @@ contains
         character(:), allocatable :: msg, has
         if (what == 'INTEGER') then
             has = '; sfort has INTEGER kinds 1, 2, 4 and 8'
-        else if (what == 'REAL') then
-            has = '; sfort has REAL kinds 4, 8 and 16'
+        else if (what == 'REAL' .or. what == 'COMPLEX') then
+            has = '; sfort has '//what//' kinds 4, 8 and 16'
         else
             has = '; sfort has '//what//' kinds 4 and 8'
         end if
@@ -1398,8 +1398,7 @@ contains
             end if
         end do
         arr = new_array(name, r)
-        prog%arrays(arr)%bank = bank_of(ty)
-        prog%arrays(arr)%kind = kind_of(ty)
+        call set_array_type(arr, ty)
         if (ty == TY_STR) then
             prog%arrays(arr)%clen = decl_clen
             if (decl_len_node /= 0) then
@@ -1634,6 +1633,13 @@ contains
         v%ty = ty
         if (ty == TY_R16) then
             v = constant_quad(real(value, qp))
+        else if (ty == TY_C16) then
+            ! (A CHARACTER-bank slot holding the bytes of the COMPLEX(16) value.)
+            block
+                character(len=32) :: bytes
+                bytes = transfer(cmplx(value, 0.0_qp, qp), bytes)
+                v%slot = new_slot(BANK_CHAR, '', .true., sval=bytes)
+            end block
         else if (is_complex(ty)) then
             v%slot = new_slot(BANK_COMPLEX, '', .true., zval=cmplx(value, 0.0_dp, dp))
         else
@@ -2492,7 +2498,7 @@ contains
     contains
         !> The type of guard gg (a wrapper type for an intrinsic type), or
         !> NO_SUCH_KIND for an intrinsic type of a kind that gfortran has and
-        !> sfort lacks, which no value can have: real(10), complex(16) or
+        !> sfort lacks, which no value can have: real(10), complex(10) or
         !> integer(16). (An extension: a processor rejects a kind it lacks, so
         !> with -std= it is an error. M_io has such guards.)
         integer function guard_type(gg) result(gty)
@@ -2515,7 +2521,7 @@ contains
                 kk = const_int(nodes(gg)%a)
                 gty = NO_SUCH_KIND
                 if ((bt == BASE_REAL .and. (kk == 10 .or. kk < 0)) .or. &
-                    (bt == BASE_COMPLEX .and. (kk == 10 .or. kk == 16 .or. kk < 0)) .or. &
+                    (bt == BASE_COMPLEX .and. (kk == 10 .or. kk < 0)) .or. &
                     ((bt == BASE_INTEGER .or. bt == BASE_LOGICAL) .and. (kk == 16 .or. kk < 0))) then
                     call std_extension('a TYPE IS guard of a kind sfort lacks', at_line, at_col)
                     return

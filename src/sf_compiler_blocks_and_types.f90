@@ -751,7 +751,12 @@ contains
         case (BANK_REAL); pc = emit(OP_MOVR, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_COMPLEX); pc = emit(OP_MOVZ, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_CHAR)
-            pc = emit(OP_CSET, syms(id)%slot, v%slot, merge(0, 1, syms(id)%cdeferred), 0, 0, at_line, at_col)
+            if (syms(id)%ty == TY_C16) then
+                ! (The 32 bytes of a COMPLEX(16) value.)
+                pc = emit(OP_CMOV, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
+            else
+                pc = emit(OP_CSET, syms(id)%slot, v%slot, merge(0, 1, syms(id)%cdeferred), 0, 0, at_line, at_col)
+            end if
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
     contains
@@ -1990,7 +1995,8 @@ contains
             dtypes(dt)%scope = cur_scope
             dtypes(dt)%root = dt
             allocate (dtypes(dt)%comps(2), dtypes(dt)%leaves(2), dtypes(dt)%binds(1))
-            call add_component(dt, 'v', ty, 0, 0, lo, ext, -1, 0, .false., ty == TY_STR, .false., .false.)
+            call add_component(dt, 'v', ty, 0, 0, lo, ext, merge(32, -1, ty == TY_C16), 0, .false., ty == TY_STR, .false., &
+                               .false.)
             call make_heap(dt)
             wrapper(ty) = dt
         end do

@@ -1894,7 +1894,7 @@ contains
         case (TY_I4, TY_I8, TY_I1, TY_I2); pc = emit(OP_READ_INT, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_R4, TY_R8, TY_R16); pc = emit(OP_READ_REAL, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case (TY_L, TY_L1, TY_L2, TY_L8); pc = emit(OP_READ_LOG, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
-        case (TY_C4, TY_C8); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
+        case (TY_C4, TY_C8, TY_C16); pc = emit(OP_READ_COMPLEX, slot, 0, 0, 0, kind_of(ty), at_line, at_col)
         case default; pc = emit(OP_READ_CHAR, slot, 0, merge(0, 1, deferred), 0, 0, at_line, at_col)
         end select
     end subroutine emit_read
@@ -1952,7 +1952,7 @@ contains
                     pc = emit(OP_PRINT_INT, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_R4, TY_R8, TY_R16)
                     pc = emit(OP_PRINT_REAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
-                case (TY_C4, TY_C8)
+                case (TY_C4, TY_C8, TY_C16)
                     pc = emit(OP_PRINT_COMPLEX, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
                 case (TY_L, TY_L1, TY_L2, TY_L8)
                     pc = emit(OP_PRINT_LOGICAL, 0, v%slot, 0, 0, kind_of(v%ty), at_line, at_col)
@@ -2449,7 +2449,7 @@ contains
             if (is_complex(t)) then
                 if (op /= OP_EQ .and. op /= OP_NE) &
                     call error('COMPLEX values cannot be compared with '//op_symbol(op)//'; only == and /= apply')
-                pc = emit(merge(OP_ZEQ, OP_ZNE, op == OP_EQ), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
+                pc = emit(merge(OP_ZEQ, OP_ZNE, op == OP_EQ), v%slot, x%slot, y%slot, 0, kind_of(t), at_line, at_col)
                 return
             end if
             pc = emit(compare_op(op, is_int(t)), v%slot, x%slot, y%slot, 0, merge(16, 0, t == TY_R16), at_line, at_col)

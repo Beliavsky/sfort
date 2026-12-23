@@ -87,8 +87,14 @@ module sf_compiler
     !> storage, copies, arrays and TRANSFER need nothing new; its operations
     !> are OP_QUAD (see sf_bytecode), which the host computes in real(16).
     integer, parameter :: TY_R16 = 15
+    !> COMPLEX(16): its values are held in the CHARACTER bank (and CHARACTER
+    !> arrays of length 32), 32 bytes each, as the bits of the host's
+    !> complex(16), so that storage, copies, arrays and TRANSFER need nothing
+    !> new; its operations are OP_CQUAD (see sf_bytecode), computed in
+    !> complex(16).
+    integer, parameter :: TY_C16 = 16
     !> The largest TY_ code of an intrinsic type.
-    integer, parameter :: TY_LAST_INTRINSIC = TY_R16
+    integer, parameter :: TY_LAST_INTRINSIC = TY_C16
     !> An enumeration type (F2023) is the type TY_ENUM0 + its number; its values
     !> are INTEGER(4) ordinals, from 1.
     integer, parameter :: TY_ENUM0 = 100

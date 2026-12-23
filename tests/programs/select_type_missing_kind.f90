@@ -1,7 +1,7 @@
-! TYPE IS guards of kinds gfortran has and sfort lacks, complex(16) and
-! integer(16), as in M_io: no value can have the kind in sfort, so the branch
-! is never taken (with gfortran it is not taken either, as no such value is
-! given here); and real(real128), which sfort has.
+! TYPE IS guards of a kind gfortran has and sfort lacks, integer(16), as in
+! M_io: no value can have the kind in sfort, so the branch is never taken
+! (with gfortran it is not taken either, as no such value is given here);
+! and complex(16) and real(real128), which sfort has.
 program select_type_missing_kind
   use, intrinsic :: iso_fortran_env, only: int64, real32, real64, real128
   implicit none

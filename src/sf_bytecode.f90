@@ -146,6 +146,12 @@ module sf_bytecode
         ! array constructor d, and its value to array constructor a: from
         ! array b, of the section's shape, or (b = 0) the scalar in slot c
         OP_SEC_OFFSETS = 298, &
+        ! An operation on COMPLEX(16) values, which the CHARACTER bank holds
+        ! (their 32 bytes): k = the COMPLEX operation (OP_ZADD ... OP_ZFUNC;
+        ! emit makes OP_CQUAD of one with k = 16), d, a, b, c as for it, its
+        ! REAL parts and results REAL(16). OP_ZCVT_Z: c = 0, d = COMPLEX(16)
+        ! of COMPLEX(4) or (8) a; c = 4 or 8, d = COMPLEX(c) of COMPLEX(16) a.
+        OP_CQUAD = 299, &
         ! TOKENIZE (F2023): rank-1 array d becomes the tokens (c = 1), the
         ! separators (2), or the first (3) or last (4) positions of the
         ! tokens of the string in slot a, delimited by characters of slot b
@@ -501,6 +507,17 @@ contains
             case (OP_RLT:OP_RNE, OP_RADD:OP_RATAN2, OP_RFUNC, OP_CVT_I_R, OP_CVT_R_R, OP_RMODEL, OP_RATAN2D, &
                   OP_RATAN2PI)
                 prog%op(pc) = OP_QUAD
+                prog%k(pc) = op
+                prog%d(pc) = d
+                prog%a(pc) = a
+                prog%b(pc) = b
+                prog%c(pc) = c
+                prog%line(pc) = line
+                prog%col(pc) = col
+                return
+            case (OP_ZADD:OP_ZFUNC)
+                ! (A COMPLEX operation of kind 16: OP_CQUAD of it.)
+                prog%op(pc) = OP_CQUAD
                 prog%k(pc) = op
                 prog%d(pc) = d
                 prog%a(pc) = a

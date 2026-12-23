@@ -994,10 +994,13 @@ contains
         integer, intent(out) :: iv, top, jexit
         integer :: hv, pc
         type(val_t) :: c
+        character(:), allocatable :: name
+        ! (A copy: arr may be a symbol's name, and the table grows below.)
+        name = arr
         iv = hidden_handle()
         hv = hidden_handle()
-        call emit_assignment(name_node_of(iv), bound_call('lbound', arr))
-        call emit_assignment(name_node_of(hv), bound_call('ubound', arr))
+        call emit_assignment(name_node_of(iv), bound_call('lbound', name))
+        call emit_assignment(name_node_of(hv), bound_call('ubound', name))
         top = prog%nc + 1
         c = temp(TY_L)
         pc = emit(OP_ILE, c%slot, syms(iv)%slot, syms(hv)%slot, 0, 0, at_line, at_col)

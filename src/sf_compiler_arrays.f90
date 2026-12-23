@@ -565,6 +565,8 @@ contains
         integer, value :: t, ty
         prog%arrays(t)%bank = bank_of(ty)
         prog%arrays(t)%kind = kind_of(ty)
+        ! (COMPLEX(16): CHARACTER elements of its 32 bytes.)
+        if (ty == TY_C16) prog%arrays(t)%clen = 32
     end subroutine set_array_type
 
     !> Start a loop over the elements of array src. Nodes prepared for loop lid
@@ -979,7 +981,7 @@ contains
             if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('REAL', k))
             ty = real_type(k)
         case (BASE_COMPLEX, BASE_DCOMPLEX)
-            if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
+            if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('COMPLEX', k))
             ty = complex_type(k)
         case default
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &

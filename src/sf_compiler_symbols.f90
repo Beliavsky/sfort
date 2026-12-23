@@ -36,6 +36,7 @@ contains
         case (TY_R16); s = 'REAL(16)'
         case (TY_C4); s = 'COMPLEX(4)'
         case (TY_C8); s = 'COMPLEX(8)'
+        case (TY_C16); s = 'COMPLEX(16)'
         case (TY_L); s = 'LOGICAL(4)'
         case (TY_L1); s = 'LOGICAL(1)'
         case (TY_L2); s = 'LOGICAL(2)'
@@ -103,7 +104,7 @@ contains
 
     module logical function is_complex(ty)
         integer, value :: ty
-        is_complex = ty == TY_C4 .or. ty == TY_C8
+        is_complex = ty == TY_C4 .or. ty == TY_C8 .or. ty == TY_C16
     end function is_complex
 
     module logical function is_numeric(ty)
@@ -114,15 +115,14 @@ contains
     module integer function complex_type(k)
         integer, value :: k
         complex_type = merge(TY_C8, TY_C4, k == 8)
-        if (k == 16) call error('COMPLEX kind 16 (quadruple precision) is not supported yet; sfort has COMPLEX '// &
-                                'kinds 4 and 8')
+        if (k == 16) complex_type = TY_C16
     end function complex_type
 
     module integer function kind_of(ty)
         integer, value :: ty
         select case (ty)
         case (TY_I8, TY_R8, TY_C8, TY_L8); kind_of = 8
-        case (TY_R16); kind_of = 16
+        case (TY_R16, TY_C16); kind_of = 16
         case (TY_STR, TY_L1, TY_I1); kind_of = 1
         case (TY_L2, TY_I2); kind_of = 2
         case default; kind_of = 4
@@ -135,6 +135,8 @@ contains
             bank_of = BANK_INT
         else if (ty == TY_R16) then
             bank_of = BANK_COMPLEX
+        else if (ty == TY_C16) then
+            bank_of = BANK_CHAR
         else if (is_real(ty)) then
             bank_of = BANK_REAL
         else if (is_complex(ty)) then
@@ -212,6 +214,25 @@ contains
         end if
         if (.not. is_numeric(v%ty) .or. .not. is_numeric(ty)) &
             call error('cannot convert '//type_name(v%ty)//' to '//type_name(ty))
+        if (v%ty == TY_C16) then
+            ! (Of a COMPLEX(16) value: another COMPLEX kind directly; else its
+            ! real part, REAL(16), converted.)
+            if (is_complex(ty)) then
+                r = temp(ty)
+                pc = emit(OP_CQUAD, r%slot, v%slot, 0, kind_of(ty), OP_ZCVT_Z, at_line, at_col)
+            else
+                r = temp(TY_R16)
+                pc = emit(OP_ZREAL, r%slot, v%slot, 0, 0, 16, at_line, at_col)
+                r = convert(r, ty)
+            end if
+            return
+        end if
+        if (is_complex(ty) .and. is_real(v%ty) .and. kind_of(v%ty) /= kind_of(ty)) then
+            ! (The real part of the COMPLEX kind first: CMPLX takes REAL parts
+            ! of its own kind.)
+            r = convert(convert(v, real_type(kind_of(ty))), ty)
+            return
+        end if
         if (is_complex(ty)) then
             r = temp(ty)
             if (is_complex(v%ty)) then

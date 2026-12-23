@@ -16,7 +16,7 @@ module sf_listfmt
     use sf_base, only: i8, dp, qp
     implicit none
     private
-    public :: ld_integer, ld_real, ld_real16, ld_logical, ld_complex, ld_modes
+    public :: ld_integer, ld_real, ld_real16, ld_logical, ld_complex, ld_complex16, ld_modes
     !> A statement's modes (F2003): DECIMAL='COMMA', SIGN='PLUS', and a
     !> ROUND= mode as an edit descriptor (RU, RD, ...) or ''.
     logical :: ld_comma = .false., ld_plus = .false.
@@ -111,6 +111,18 @@ contains
         bar = index(buf, '|', back=.true.)
         s = buf(2:bar - 2)
     end function ld_real16
+
+    !> A COMPLEX(16) value as list-directed output writes it: the host's own
+    !> field, as for REAL(16).
+    function ld_complex16(v) result(s)
+        complex(qp), intent(in) :: v
+        character(:), allocatable :: s
+        character(256) :: buf
+        integer :: bar
+        write (buf, *, sign=merge('plus    ', 'suppress', ld_plus), decimal=merge('comma', 'point', ld_comma)) v, '|'
+        bar = index(buf, '|', back=.true.)
+        s = buf(2:bar - 2)
+    end function ld_complex16
 
     !> A REAL value v of the given kind as list-directed output writes it,
     !> digit for digit as gfortran does: 9 significant digits for kind 4, 17

@@ -102,7 +102,7 @@ All values live in plain arrays, one per bank:
 | real | REAL(4) and REAL(8) | `real(real64)` |
 | complex | COMPLEX, and REAL(16) (its bits) | `complex(real64)` |
 | logical | LOGICAL | `logical` |
-| character | CHARACTER | a string per slot |
+| character | CHARACTER, and COMPLEX(16) (its 32 bytes) | a string per slot |
 
 Each variable, constant and temporary is a slot index in one bank, and
 instructions name slots directly. The type and kind of every slot are known at
@@ -151,9 +151,29 @@ SUM, NORM2 and MATMUL (with DIM= too), and list-directed and formatted
 output, which the host writes. gfortran has no real(16) SINPI ...
 ATAN2PI (they do not link), so those are computed as sfort folds constants.
 The numeric inquiries (HUGE, EPSILON, PRECISION, ...) are the host's.
-COMPLEX(16) is not supported: a COMPLEX value from a REAL(16) one is an
-error. The dynamic type of a CLASS(*) array is bank*32 + kind, so that
-kind 16 fits.
+The dynamic type of a CLASS(*) array is bank*32 + kind, so that kind 16
+fits.
+
+### COMPLEX(16)
+
+COMPLEX(16) is TY_C16. Its values are held in the CHARACTER bank as the 32
+bytes of a gfortran `complex(16)`: a scalar is a slot of length 32, an array
+a CHARACTER array of kind 16 with `clen` 32 (a CHARACTER array of kind 16
+always means COMPLEX(16), since sfort has only CHARACTER kind 1). The
+complex bank was not used because its elements are `complex(real64)`, which
+holds one REAL(16) but not two. Assignment copies the bytes (OP_CMOV, which
+also sets the length); structure leaves, CLASS(*) objects, TRANSFER,
+namelists and unformatted I/O work on the bytes as they do for CHARACTER.
+
+As for REAL(16), `emit` rewrites the COMPLEX ops OP_ZADD ... OP_ZFUNC of
+kind 16 into OP_CQUAD, with the original op in `k`, so the compiler emits
+COMPLEX(16) arithmetic as it emits COMPLEX(8). `cquad_op` in the VM computes
+each in gfortran's complex(16). The parts (REAL, AIMAG, ABS) and CMPLX's
+arguments are REAL(16), in the complex bank. OP_ZCVT_Z under OP_CQUAD
+converts between kinds: `c` = 0 from COMPLEX(4) or (8) to COMPLEX(16), `c` =
+4 or 8 from COMPLEX(16) to that kind. Output is the host's (list-directed by
+`ld_complex16`, formatted as two REAL(16) values), as are SUM, PRODUCT and
+MATMUL.
 
 A constant REAL power with an INTEGER exponent, such as `10.0**37`, is
 folded when compiled: computed in REAL(16) and rounded, as gfortran folds

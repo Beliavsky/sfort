@@ -2371,7 +2371,7 @@ contains
             kk = int(const_int(kind_node))
             call locate(n)
             if (what == 'INTEGER' .and. (kk == 1 .or. kk == 2)) return
-            if (what == 'REAL' .and. kk == 16) return
+            if ((what == 'REAL' .or. what == 'COMPLEX') .and. kk == 16) return
             if (kk /= 4 .and. kk /= 8) &
                 call error(kind_message(what, kk))
         end function supported_kind
@@ -2929,6 +2929,7 @@ contains
         case (TY_C4); bytes = 8; align = 4
         case (TY_C8); bytes = 16; align = 8
         case (TY_R16); bytes = 16; align = 16
+        case (TY_C16); bytes = 32; align = 16
         case (TY_STR); bytes = max(clen, 0); align = 1
         case default
             ! An enumeration type: its INTEGER(4) ordinal.

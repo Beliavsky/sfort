@@ -630,6 +630,9 @@ contains
             case (OP_QUAD)
                 ! A REAL(16) operation (see sf_bytecode): k = the operation
                 call quad_op(k, d, a, b, c)
+            case (OP_CQUAD)
+                ! A COMPLEX(16) operation (see sf_bytecode): k = the operation
+                call cquad_op(k, d, a, b, c)
             case (OP_RMODEL)
                 ! Numeric model function c (an MD_ code) of REAL kind k: d = f(a), or
                 ! f(a, b) with b INTEGER (SCALE, SET_EXPONENT) or REAL (NEAREST, DIM,
@@ -1802,6 +1805,10 @@ contains
             end if
         case (OP_PRINT_LOGICAL); call add_int(merge(1_i8, 0_i8, getl(a)), lkind(k))
         case (OP_PRINT_COMPLEX)
+            if (k == 16) then
+                call ub_add(transfer(getcq(a), repeat(' ', 32)))
+                return
+            end if
             z = getz(a)
             call add_real(real(z, dp), k)
             call add_real(aimag(z), k)
@@ -2034,7 +2041,9 @@ contains
             call setl(d, verify(b, achar(0)) /= 0)
         case (OP_READ_COMPLEX)
             if (.not. unf_bytes(int(2*k, i8), b)) return
-            if (k == 4) then
+            if (k == 16) then
+                call setcq(d, transfer(b, (0.0_qp, 0.0_qp)))
+            else if (k == 4) then
                 call setz(d, cmplx(transfer(b, (0.0_sp, 0.0_sp)), kind=dp), 4)
             else
                 call setz(d, transfer(b, (0.0_dp, 0.0_dp)), 8)
@@ -2350,8 +2359,13 @@ contains
             case (OP_PRINT_LOGICAL); call fmt_logical(getl(a))
             case (OP_PRINT_STR); call fmt_string(getc(a))
             case (OP_PRINT_COMPLEX)
-                call fmt_real(real(getz(a), dp), k)
-                if (len(fmt_error) == 0) call fmt_real(aimag(getz(a)), k)
+                if (k == 16) then
+                    call fmt_real16(real(getcq(a), qp))
+                    if (len(fmt_error) == 0) call fmt_real16(aimag(getcq(a)))
+                else
+                    call fmt_real(real(getz(a), dp), k)
+                    if (len(fmt_error) == 0) call fmt_real(aimag(getz(a)), k)
+                end if
             case default
                 ! Each element of an array is one output item.
                 if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -2367,7 +2381,15 @@ contains
                             call fmt_real(real(arrs(a)%zv(i), dp), arrs(a)%kind)
                             if (len(fmt_error) == 0) call fmt_real(aimag(arrs(a)%zv(i)), arrs(a)%kind)
                         end if
-                    case (BANK_CHAR); call fmt_string(arrs(a)%sv(i)%s)
+                    case (BANK_CHAR)
+                        if (arrs(a)%kind == 16) then
+                            ! (COMPLEX(16): its bytes.)
+                            call fmt_real16(real(transfer(arrs(a)%sv(i)%s, (0.0_qp, 0.0_qp)), qp))
+                            if (len(fmt_error) == 0) &
+                                call fmt_real16(aimag(transfer(arrs(a)%sv(i)%s, (0.0_qp, 0.0_qp))))
+                        else
+                            call fmt_string(arrs(a)%sv(i)%s)
+                        end if
                     case default; call fmt_logical(arrs(a)%lv(i))
                     end select
                     if (len(fmt_error) > 0) exit
@@ -2443,7 +2465,11 @@ contains
             call put(' '//ld_logical(getl(a)))
             first_item = .false.; prev_string = .false.
         case (OP_PRINT_COMPLEX)
-            call put(' '//ld_complex(getz(a), k))
+            if (k == 16) then
+                call put(' '//ld_complex16(getcq(a)))
+            else
+                call put(' '//ld_complex(getz(a), k))
+            end if
             first_item = .false.; prev_string = .false.
         case (OP_PRINT_STR)
             if (cur_delim /= 'NONE') then
@@ -2782,6 +2808,13 @@ contains
                     call put(' '//ld_complex(arrs(a)%zv(i), arrs(a)%kind))
                 end if
             case (BANK_CHAR)
+                if (arrs(a)%kind == 16) then
+                    ! (COMPLEX(16): its bytes.)
+                    call put(' '//ld_complex16(transfer(arrs(a)%sv(i)%s, (0.0_qp, 0.0_qp))))
+                    first_item = .false.
+                    prev_string = .false.
+                    cycle
+                end if
                 if (cur_delim /= 'NONE') then
                     call put(' '//delimited(arrs(a)%sv(i)%s))
                     first_item = .false.
@@ -2830,6 +2863,8 @@ contains
             arrs(id)%kind = prog%arrays(id)%kind
             arrs(id)%rank = prog%arrays(id)%rank
             arrs(id)%clen = prog%arrays(id)%clen
+            ! (COMPLEX(16): CHARACTER elements of its 32 bytes, however declared.)
+            if (arrs(id)%bank == BANK_CHAR .and. arrs(id)%kind == 16) arrs(id)%clen = 32
             if (.not. prog%arrays(id)%is_static) cycle
             if (const_eval .and. .not. prog%arrays(id)%has_init) cycle
             call arr_allocate(id, prog%arrays(id)%lo, prog%arrays(id)%ext, .not. prog%arrays(id)%untracked)
@@ -5072,6 +5107,21 @@ contains
                         end if
                     end do
                     arrs(d)%zv(dst) = zacc
+                case (BANK_CHAR)
+                    ! COMPLEX(16) (SUM, PRODUCT): the elements' bytes.
+                    block
+                        complex(qp) :: qacc, x
+                        qacc = merge((1.0_qp, 0.0_qp), (0.0_qp, 0.0_qp), which == R_PRODUCT)
+                        do jj = 0, e - 1
+                            x = transfer(arrs(a)%sv(il + lstride*(jj + e*ih) + 1)%s, x)
+                            if (which == R_PRODUCT) then
+                                qacc = qacc*x
+                            else
+                                qacc = qacc + x
+                            end if
+                        end do
+                        arrs(d)%sv(dst)%s = cq_bytes(qacc)
+                    end block
                 case default
                     select case (which)
                     case (R_COUNT); iacc = 0
@@ -5240,6 +5290,22 @@ contains
             else
                 call matmul_t4()
             end if
+            return
+        end if
+        if (arrs(a)%bank == BANK_CHAR .and. k == 16) then
+            ! COMPLEX(16): gfortran's own MATMUL of complex(16).
+            block
+                complex(qp), allocatable :: ca(:), cb2(:)
+                ca = cq_values(a, n*m)
+                cb2 = cq_values(b, m*p)
+                if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
+                    call cq_store(d, reshape(matmul(reshape(ca, [n, m]), reshape(cb2, [m, p])), [n*p]))
+                else if (arrs(a)%rank == 2) then
+                    call cq_store(d, matmul(reshape(ca, [n, m]), cb2))
+                else
+                    call cq_store(d, matmul(ca, reshape(cb2, [m, p])))
+                end if
+            end block
             return
         end if
         if (arrs(a)%bank == BANK_COMPLEX .and. k == 16) then
@@ -5938,6 +6004,7 @@ contains
         arrs(i)%n = 0
         arrs(i)%ndef = 0
         arrs(i)%clen = prog%arrays(i)%clen
+        if (arrs(i)%bank == BANK_CHAR .and. arrs(i)%kind == 16) arrs(i)%clen = 32
     end subroutine reset_entry
 
     ! ------------------------------------------------------------ TRANSFER
@@ -6314,7 +6381,7 @@ contains
             character(*), intent(in) :: text
             integer, intent(in) :: count
             logical :: no_sep
-            no_sep = nml_ents(e)%bank == BANK_CHAR .and. nml_delim == 'NONE'
+            no_sep = nml_ents(e)%bank == BANK_CHAR .and. nml_ents(e)%kind /= 16 .and. nml_delim == 'NONE'
             if (count > 1) then
                 line = line//' '//int_str(int(count, i8))//'*'//adjustl(text)
             else
@@ -6378,6 +6445,15 @@ contains
                     s = ld_logical(getl(st))
                 end if
             case default
+                if (kd == 16) then
+                    ! (COMPLEX(16): its bytes.)
+                    if (arr) then
+                        s = trim(adjustl(ld_complex16(transfer(arrs(st)%sv(i)%s, (0.0_qp, 0.0_qp)))))
+                    else
+                        s = trim(adjustl(ld_complex16(getcq(st))))
+                    end if
+                    return
+                end if
                 if (arr) then
                     s = arrs(st)%sv(i)%s
                 else
@@ -6604,6 +6680,14 @@ contains
                 end block
             case default
                 rd_item = rd_item + 1
+                if (nml_ents(e)%kind == 16) then
+                    ! (COMPLEX(16): its bytes.)
+                    block
+                        complex(qp) :: qz
+                        if (read_complex16(qz)) call setcq(s, qz)
+                    end block
+                    return
+                end if
                 call read_text(len(cb(s)%s), nml_ents(e)%flags == 2, text)
                 if (rd_failed) return
                 if (allocated(text)) then
@@ -6799,7 +6883,12 @@ contains
             integer, intent(in) :: x
             select case (arrs(x)%bank)
             case (BANK_CHAR)
-                sz = geti(len_slot)
+                if (arrs(x)%kind == 16) then
+                    ! (COMPLEX(16).)
+                    sz = 32
+                else
+                    sz = geti(len_slot)
+                end if
             case (BANK_COMPLEX)
                 sz = merge(16, 2*arrs(x)%kind, arrs(x)%kind == 16)
             case default
@@ -7354,10 +7443,15 @@ contains
         case (OP_READ_COMPLEX)
             block
                 complex(dp) :: zv
+                complex(qp) :: qz
                 call check_eor()
                 if (rd_failed) return
                 rd_item = rd_item + 1
-                if (read_complex(k, zv)) call setz(d, zv, k)
+                if (k == 16) then
+                    if (read_complex16(qz)) call setcq(d, qz)
+                else
+                    if (read_complex(k, zv)) call setz(d, zv, k)
+                end if
             end block
         case (OP_READ_CHAR)
             call check_eor()
@@ -7560,6 +7654,16 @@ contains
                 arrs(a)%zv(i) = zv
             end block
         case default
+            if (arrs(a)%kind == 16) then
+                ! (COMPLEX(16): its bytes.)
+                block
+                    complex(qp) :: qz
+                    if (.not. read_complex16(qz)) return
+                    arrs(a)%sv(i)%s = cq_bytes(qz)
+                end block
+                if (arrs(a)%tracked) call mark_defined(a, i)
+                return
+            end if
             n = arrs(a)%clen
             if (n < 0) n = len(arrs(a)%sv(i)%s)
             call read_text(n, arrs(a)%clen < 0, text)
@@ -7590,6 +7694,41 @@ contains
 
     !> One COMPLEX item: list-directed, the value (re, im); formatted, two REAL
     !> fields. False for a null value or an error (v is then unchanged).
+    !> A COMPLEX(16) input item, as read_complex reads the other kinds.
+    logical function read_complex16(v) result(ok)
+        complex(qp), intent(out) :: v
+        character(:), allocatable :: text, hfmt
+        character(len=200) :: hm
+        logical :: quoted
+        real(dp) :: rv
+        real(qp) :: re, im
+        integer :: ios
+        ok = .false.
+        v = 0
+        if (rd_formatted) then
+            call next_input('R', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_real(text, hfmt, quoted, 16, rv, re)) return
+            call next_input('R', 0, text, hfmt, quoted)
+            if (rd_failed .or. .not. allocated(text)) return
+            if (.not. convert_real(text, hfmt, quoted, 16, rv, im)) return
+            v = cmplx(re, im, qp)
+            ok = .true.
+            return
+        end if
+        call next_input('R', 0, text, hfmt, quoted)
+        if (rd_failed .or. .not. allocated(text)) return
+        ios = 1
+        hm = ''
+        if (.not. quoted) read (text, *, iostat=ios, iomsg=hm) v
+        ok = ios == 0
+        if (.not. ok) then
+            if (quoted .or. len_trim(hm) == 0) hm = 'Bad complex value in item 1 of list input'
+            call read_error(IOSTAT_BAD_VALUE, 'bad COMPLEX value "'//trim(text)//'" for input item '// &
+                            int_str(int(rd_item, i8)), host_message(hm, .true.))
+        end if
+    end function read_complex16
+
     logical function read_complex(k, v) result(ok)
         integer, intent(in) :: k
         complex(dp), intent(inout) :: v
@@ -8160,6 +8299,116 @@ contains
             call fail('internal error: REAL(16) operation '//int_str(int(op, i8)))
         end select
     end subroutine quad_op
+
+    !> The 32 bytes of COMPLEX(16) value v, as the CHARACTER bank holds it.
+    function cq_bytes(v) result(s)
+        complex(qp), intent(in) :: v
+        character(len=32) :: s
+        s = transfer(v, s)
+    end function cq_bytes
+
+    !> The first n elements of COMPLEX(16) array a (CHARACTER elements of
+    !> their bytes).
+    function cq_values(a, n) result(r)
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: n
+        complex(qp) :: r(n)
+        integer(i8) :: i
+        do i = 1, n
+            r(i) = transfer(arrs(a)%sv(i)%s, r(i))
+        end do
+    end function cq_values
+
+    !> COMPLEX(16) values v into the first elements of array d.
+    subroutine cq_store(d, v)
+        integer, intent(in) :: d
+        complex(qp), intent(in) :: v(:)
+        integer(i8) :: i
+        do i = 1, size(v, kind=i8)
+            arrs(d)%sv(i)%s = cq_bytes(v(i))
+        end do
+    end subroutine cq_store
+
+    !> The COMPLEX(16) value of CHARACTER-bank slot s (its bytes).
+    complex(qp) function getcq(s)
+        integer, intent(in) :: s
+        if (.not. cdf(s)) call undefined_slot(BANK_CHAR, s)
+        getcq = transfer(cb(s)%s, (0.0_qp, 0.0_qp))
+    end function getcq
+
+    subroutine setcq(s, v)
+        integer, intent(in) :: s
+        complex(qp), intent(in) :: v
+        character(len=32) :: bytes
+        bytes = transfer(v, bytes)
+        cb(s)%s = bytes
+        cdf(s) = .true.
+    end subroutine setcq
+
+    !> `OP_CQUAD`: COMPLEX operation op on COMPLEX(16) values, computed by the
+    !> host in complex(16), so that the results are gfortran's (see
+    !> sf_bytecode for the fields).
+    subroutine cquad_op(op, d, a, b, c)
+        integer, intent(in) :: op, d, a, b, c
+        complex(qp) :: x, y
+        real(qp) :: im
+        select case (op)
+        case (OP_ZADD); call setcq(d, getcq(a) + getcq(b))
+        case (OP_ZSUB); call setcq(d, getcq(a) - getcq(b))
+        case (OP_ZMUL); call setcq(d, getcq(a)*getcq(b))
+        case (OP_ZDIV); call setcq(d, getcq(a)/getcq(b))
+        case (OP_ZPOW)
+            x = getcq(a); y = getcq(b)
+            call setcq(d, x**y)
+        case (OP_ZPOWI)
+            ! c = kind of the INTEGER exponent
+            if (c == 4) then
+                call setcq(d, getcq(a)**int(geti(b), i4))
+            else
+                call setcq(d, getcq(a)**geti(b))
+            end if
+        case (OP_ZNEG); call setcq(d, -getcq(a))
+        case (OP_ZEQ); call setl(d, getcq(a) == getcq(b))
+        case (OP_ZNE); call setl(d, getcq(a) /= getcq(b))
+        case (OP_ZCMPLX)
+            im = 0
+            if (b /= 0) im = getq(b)
+            call setcq(d, cmplx(getq(a), im, qp))
+        case (OP_ZCVT_I); call setcq(d, cmplx(real(geti(a), qp), 0.0_qp, qp))
+        case (OP_ZCVT_Z)
+            if (c == 0) then
+                call setcq(d, cmplx(getz(a), kind=qp))
+            else
+                call setz(d, cmplx(getcq(a), kind=dp), c)
+            end if
+        case (OP_ZREAL); call setq(d, real(getcq(a), qp))
+        case (OP_ZIMAG); call setq(d, aimag(getcq(a)))
+        case (OP_ZABS); call setq(d, abs(getcq(a)))
+        case (OP_ZCONJG); call setcq(d, conjg(getcq(a)))
+        case (OP_ZFUNC)
+            x = getcq(a)
+            select case (c)
+            case (F_SQRT); x = sqrt(x)
+            case (F_EXP); x = exp(x)
+            case (F_LOG); x = log(x)
+            case (F_SIN); x = sin(x)
+            case (F_COS); x = cos(x)
+            case (F_TAN); x = tan(x)
+            case (F_ASIN); x = asin(x)
+            case (F_ACOS); x = acos(x)
+            case (F_ATAN); x = atan(x)
+            case (F_SINH); x = sinh(x)
+            case (F_COSH); x = cosh(x)
+            case (F_TANH); x = tanh(x)
+            case (F_ASINH); x = asinh(x)
+            case (F_ACOSH); x = acosh(x)
+            case (F_ATANH); x = atanh(x)
+            end select
+            call setcq(d, x)
+        case default
+            call fail('internal error: COMPLEX(16) operation '//int_str(int(op, i8)))
+        end select
+    end subroutine cquad_op
 
     !> INT(x, k) of a REAL(16) whole number x, failing for NaN or out of range.
     integer(i8) function quad_to_int(x, k) result(r)

@@ -4389,7 +4389,7 @@ contains
                     ty = TY_R8
                 case (BASE_COMPLEX)
                     if (k == 0) k = 4
-                    if (k /= 4 .and. k /= 8) call error(kind_message('COMPLEX', k))
+                    if (k /= 4 .and. k /= 8 .and. k /= 16) call error(kind_message('COMPLEX', k))
                     ty = complex_type(k)
                 case (BASE_DCOMPLEX)
                     ty = TY_C8
