@@ -799,11 +799,13 @@ contains
     end function implicit_proc
 
     !> Whether a module that scope s or a host of it USEs names name in its
-    !> specification part (and the USE does not leave it out by ONLY).
+    !> specification part (and the USE does not leave it out by ONLY), under
+    !> its own name or one the USE renames to name.
     logical function module_names(s, name) result(yes)
         integer, value :: s
         character(*), intent(in) :: name
         integer :: sc, u, k, us, m
+        character(:), allocatable :: mname
         yes = .false.
         sc = s
         do while (sc > 1)
@@ -816,11 +818,17 @@ contains
                     if (nodes(us)%ival == 1) then
                         if (.not. any([(nodes(kid(us, m))%name == name, m=1, nkids(us))])) cycle
                     end if
+                    ! (Its name in the module, where the USE renames it: w => v.)
+                    mname = name
+                    do m = 1, nkids(us)
+                        if (nodes(kid(us, m))%name == name .and. nodes(kid(us, m))%a > 0) &
+                            mname = nodes(nodes(kid(us, m))%a)%name
+                    end do
                     m = find_in(nodes(us)%name, 1)
                     if (m == 0) cycle
                     if (syms(m)%what /= W_MODULE .or. syms(m)%inner <= 0) cycle
                     if (scope_node(syms(m)%inner) <= 0) cycle
-                    if (spec_mentions(scope_node(syms(m)%inner), name)) then
+                    if (spec_mentions(scope_node(syms(m)%inner), mname)) then
                         yes = .true.
                         return
                     end if
