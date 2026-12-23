@@ -1,0 +1,2237 @@
+! SPDX-License-Identifier: MIT
+!> Warnings found from the syntax tree alone, before compiling (see the -W
+!> options in sf_base): a procedure's variables initialized in their
+!> declarations (-Wimplicit-save); a variable tested in one operand of .AND.
+!> or .OR., or in MERGE's mask, and used where the test was to protect it
+!> (-Wshort-circuit, -Wmerge-guard); and from a flow analysis of each
+!> program unit, variables read where some path has not set them
+!> (-Wmaybe-uninitialized) and INTENT(OUT) dummies and function results some
+!> path leaves unset (-Wintent-out-unset); and with the types the backend's
+!> typing pass gives the tree, INTEGER quotients converted to REAL
+!> (-Winteger-division), inexact default REAL constants converted to a
+!> higher kind (-Wprecision-loss), CHARACTER values truncated
+!> (-Wcharacter-truncation) and formats whose data edit descriptors do not
+!> match the output items (-Wformat-reversion, -Wformat-unused).
+module sf_warnings
+    use sf_base, only: warning, warning_on, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
+                       W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
+                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, i8, sp, dp, qp, int_str
+    use sf_ast
+    use sf_std, only: STANDARD_FUNCTIONS
+    use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE
+    use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
+    implicit none
+    private
+    public :: tree_warnings
+
+    !> Intrinsic functions that ask about an argument without its value (or
+    !> whose first argument need not be defined).
+    character(*), parameter :: INQUIRY = ' allocated associated present size shape lbound ubound kind len bit_size' // &
+        ' digits epsilon huge tiny precision range radix maxexponent minexponent rank storage_size' // &
+        ' is_contiguous loc c_loc c_funloc c_sizeof sizeof new_line same_type_as extends_type_of lcobound' // &
+        ' ucobound image_index this_image coshape '
+
+    !> A variable of the flow analysis: a local variable (or INTENT(OUT)
+    !> dummy, or function result) with no initial value.
+    type :: var_t
+        character(:), allocatable :: name
+        logical :: array = .false., char = .false., out = .false., result = .false.
+        integer :: at = 0
+        logical :: reported = .false.
+    end type var_t
+
+    !> The state of the variables at a point of the unit: for each, bit 1 if
+    !> some path reaches it with the variable unset, bit 2 if some path with
+    !> it set. live is false where no path reaches.
+    type :: flow_t
+        integer, allocatable :: s(:)
+        logical :: live = .true.
+    end type flow_t
+
+    !> A construct that EXIT (and CYCLE, for loops) may leave: the states of
+    !> those statements, joined.
+    type :: target_t
+        character(:), allocatable :: name
+        logical :: loop = .false.
+        type(flow_t) :: exits, cycles
+    end type target_t
+
+    type(var_t), allocatable :: vars(:)
+    integer :: nv = 0
+    type(target_t), allocatable :: targets(:)
+    integer :: ntargets = 0
+    !> Whether a pass of a loop body reports (the last, once the states at
+    !> its start are known).
+    logical :: quiet = .false.
+    !> The unit analyzed, and the states at its exits for -Wintent-out-unset.
+    integer :: unit_node = 0
+    type(flow_t) :: at_exits
+    !> The procedures of the file (N_FUNCTION nodes), for the INTENT of their
+    !> dummies.
+    integer, allocatable :: procs(:)
+    integer :: nprocs = 0
+    logical, allocatable :: seen(:)
+    !> The units enclosing the statement the typed warnings look at
+    !> (module, procedure, internal procedure), for declarations.
+    integer :: scopes(32), nscopes = 0
+    !> The format format_items looks at.
+    type(format_t), target :: current_fmt
+
+contains
+
+    !> The warnings of the parsed program root that need only its tree.
+    subroutine tree_warnings(root)
+        integer, intent(in) :: root
+        allocate (seen(size(nodes)))
+        seen = .false.
+        nprocs = 0
+        allocate (procs(16))
+        call find_procs(root)
+        seen = .false.
+        if (warning_on(W_SHORT_CIRCUIT) .or. warning_on(W_MERGE_GUARD)) call guards(root)
+        call units(root)
+        if (warning_on(W_INTEGER_DIVISION) .or. warning_on(W_PRECISION_LOSS) .or. &
+            warning_on(W_CHARACTER_TRUNCATION) .or. warning_on(W_FORMAT_REVERSION) .or. &
+            warning_on(W_FORMAT_UNUSED)) then
+            seen = .false.
+            nscopes = 0
+            call typed(root)
+        end if
+        deallocate (seen, procs)
+    end subroutine tree_warnings
+
+    !> The procedures under n.
+    recursive subroutine find_procs(n)
+        integer, intent(in) :: n
+        integer :: i
+        integer, allocatable :: tmp(:)
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_FILE, N_MODULE, N_PROGRAM, N_CONTAINS)
+            do i = 1, nkids(n)
+                call find_procs(kid(n, i))
+            end do
+        case (N_FUNCTION)
+            if (nprocs == size(procs)) then
+                allocate (tmp(2*nprocs))
+                tmp(1:nprocs) = procs(1:nprocs)
+                call move_alloc(tmp, procs)
+            end if
+            nprocs = nprocs + 1
+            procs(nprocs) = n
+            do i = 1, nkids(n)
+                if (nodes(kid(n, i))%kind == N_CONTAINS) call find_procs(kid(n, i))
+            end do
+        end select
+    end subroutine find_procs
+
+    !> Each program unit under n (procedures, internal ones too, and the main
+    !> program): -Wimplicit-save and the flow analysis.
+    recursive subroutine units(n)
+        integer, intent(in) :: n
+        integer :: i
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_FILE, N_MODULE, N_CONTAINS)
+            do i = 1, nkids(n)
+                call units(kid(n, i))
+            end do
+        case (N_FUNCTION, N_PROGRAM)
+            if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_IMPLICIT_SAVE)) call implicit_save(n)
+            if (warning_on(W_MAYBE_UNINITIALIZED) .or. warning_on(W_INTENT_OUT_UNSET)) call flow_unit(n)
+            do i = 1, nkids(n)
+                if (nodes(kid(n, i))%kind == N_CONTAINS) call units(kid(n, i))
+            end do
+        end select
+    end subroutine units
+
+    ! ---------------------------------------------------------------- SAVE
+
+    !> `-Wimplicit-save`: a variable of procedure f initialized in its
+    !> declaration has the SAVE attribute (F2018 8.5.16), so it keeps its
+    !> value between calls instead of starting from it on each; one declared
+    !> SAVE, or saved by a SAVE statement, is meant to. Not a pointer
+    !> initialized to NULL(), whose association is what is kept.
+    subroutine implicit_save(f)
+        integer, intent(in) :: f
+        call decls(f)
+    contains
+        recursive subroutine decls(u)
+            integer, intent(in) :: u
+            integer :: i, j, s, e
+            do i = 1, nkids(u)
+                s = kid(u, i)
+                if (nodes(s)%kind == N_BLOCK) then
+                    call decls(s)
+                    cycle
+                end if
+                if (nodes(s)%kind /= N_DECL) cycle
+                if (iand(nodes(s)%ival, int(DECL_PARAMETER + DECL_SAVE, i8)) /= 0) cycle
+                do j = 1, nkids(s)
+                    e = kid(s, j)
+                    if (nodes(e)%kind /= N_ENTITY .or. nodes(e)%a == 0) cycle
+                    if (nodes(e)%ival == 1) cycle
+                    call warning(W_IMPLICIT_SAVE, nodes(e)%line, nodes(e)%col, '"'//nodes(e)%name// &
+                                 '" has the SAVE attribute from its initializer: it keeps its value between '// &
+                                 'calls, and is not initialized again on each call')
+                end do
+            end do
+        end subroutine decls
+    end subroutine implicit_save
+
+    ! ---------------------------------------------------------- the guards
+
+    !> -Wshort-circuit and -Wmerge-guard under n: Fortran may evaluate both
+    !> operands of .AND. and .OR. (F2018 10.1.5.4.2, 10.1.7), and evaluates
+    !> every argument of MERGE, so a test in one does not protect the other.
+    recursive subroutine guards(n)
+        integer, intent(in) :: n
+        integer :: i
+        if (n <= 0 .or. n > size(nodes)) return
+        if (seen(n)) return
+        seen(n) = .true.
+        if (nodes(n)%kind == N_BINARY) then
+            if (nodes(n)%op == OP_AND .or. nodes(n)%op == OP_OR) call check_logical(n)
+        else if (nodes(n)%kind == N_CALL) then
+            if (nodes(n)%name == 'merge' .and. nkids(n) == 3) call check_merge(n)
+        end if
+        call guards(nodes(n)%a)
+        call guards(nodes(n)%b)
+        call guards(cfield(n))
+        call guards(dfield(n))
+        do i = 1, nkids(n)
+            call guards(kid(n, i))
+        end do
+    end subroutine guards
+
+    !> a .AND. b, a .OR. b: what b uses that a tests.
+    subroutine check_logical(n)
+        integer, intent(in) :: n
+        character(:), allocatable :: msg, op
+        op = '.AND.'
+        if (nodes(n)%op == OP_OR) op = '.OR.'
+        msg = guarded_use(nodes(n)%a, nodes(n)%op == OP_AND, nodes(n)%b, 'the first')
+        if (len(msg) > 0) call warning(W_SHORT_CIRCUIT, nodes(n)%line, nodes(n)%col, 'the second operand of '//op// &
+                                       ' '//msg//': Fortran may evaluate both operands; nest IF statements instead')
+    end subroutine check_logical
+
+    !> MERGE(tsource, fsource, mask): what tsource uses that mask tests true,
+    !> and fsource what mask tests false.
+    subroutine check_merge(n)
+        integer, intent(in) :: n
+        integer :: ts, fs, mk, i, x
+        character(:), allocatable :: msg
+        ts = kid(n, 1)
+        fs = kid(n, 2)
+        mk = kid(n, 3)
+        do i = 1, 3
+            x = kid(n, i)
+            if (nodes(x)%kind /= N_KWARG) cycle
+            select case (nodes(x)%name)
+            case ('tsource'); ts = nodes(x)%a
+            case ('fsource'); fs = nodes(x)%a
+            case ('mask'); mk = nodes(x)%a
+            end select
+        end do
+        msg = guarded_use(mk, .true., ts, 'MASK')
+        if (len(msg) > 0) then
+            call warning(W_MERGE_GUARD, nodes(n)%line, nodes(n)%col, 'MERGE evaluates all its arguments: TSOURCE '// &
+                         msg//'; use an IF statement or a conditional expression instead')
+            return
+        end if
+        msg = guarded_use(mk, .false., fs, 'MASK')
+        if (len(msg) > 0) call warning(W_MERGE_GUARD, nodes(n)%line, nodes(n)%col, &
+                                       'MERGE evaluates all its arguments: FSOURCE '//msg// &
+                                       '; use an IF statement or a conditional expression instead')
+    end subroutine check_merge
+
+    !> What e uses that test t protects, where e is evaluated only when t is
+    !> true (when_true) or false: a variable whose ALLOCATED, ASSOCIATED or
+    !> PRESENT t tests, used other than in such an inquiry; or one t compares,
+    !> used as a subscript or a divisor. '' for none; else the words, as
+    !> 'uses "x", which the first tests with ALLOCATED'.
+    function guarded_use(t, when_true, e, who) result(msg)
+        integer, intent(in) :: t, e
+        logical, intent(in) :: when_true
+        character(*), intent(in) :: who
+        character(:), allocatable :: msg
+        character(:), allocatable :: names, how
+        integer :: k, p
+        character(:), allocatable :: v, rest
+        msg = ''
+        names = ' '
+        call tested(t, when_true, names)
+        ! names: " i:inquiry-name x:compare ..." entries.
+        rest = names
+        do
+            rest = adjustl(rest)
+            if (len_trim(rest) == 0) exit
+            p = index(rest, ' ')
+            v = rest(1:p - 1)
+            rest = rest(p:)
+            k = index(v, ':')
+            how = v(k + 1:)
+            v = v(1:k - 1)
+            if (how == 'compare') then
+                if (in_subscript(e, v)) then
+                    msg = 'uses "'//v//'" as a subscript, which '//who//' tests'
+                    return
+                end if
+                if (in_divisor(e, v)) then
+                    msg = 'divides by "'//v//'", which '//who//' tests'
+                    return
+                end if
+            else if (uses_name(e, v)) then
+                msg = 'uses "'//v//'", which '//who//' tests with '//upper(how)
+                return
+            end if
+        end do
+    end function guarded_use
+
+    !> The variables test t protects when it is true (when_true) or false,
+    !> added to names as "v:how" (how = allocated, associated, present or
+    !> compare).
+    recursive subroutine tested(t, when_true, names)
+        integer, intent(in) :: t
+        logical, intent(in) :: when_true
+        character(:), allocatable, intent(inout) :: names
+        integer :: x
+        x = unparen(t)
+        if (x <= 0) return
+        select case (nodes(x)%kind)
+        case (N_BINARY)
+            select case (nodes(x)%op)
+            case (OP_AND)
+                ! (Both true when the .AND. is.)
+                if (when_true) then
+                    call tested(nodes(x)%a, .true., names)
+                    call tested(nodes(x)%b, .true., names)
+                end if
+            case (OP_OR)
+                if (.not. when_true) then
+                    call tested(nodes(x)%a, .false., names)
+                    call tested(nodes(x)%b, .false., names)
+                end if
+            case (OP_LT, OP_LE, OP_GT, OP_GE)
+                call compared(x)
+            case (OP_NE)
+                if (when_true) call compared(x)
+            case (OP_EQ)
+                if (.not. when_true) call compared(x)
+            end select
+        case (N_UNARY)
+            if (nodes(x)%op == OP_NOT) call tested(nodes(x)%a, .not. when_true, names)
+        case (N_CALL)
+            if (.not. when_true) return
+            select case (nodes(x)%name)
+            case ('allocated', 'associated', 'present')
+                if (nkids(x) < 1) return
+                call add(arg_name(kid(x, 1)), nodes(x)%name)
+            end select
+        end select
+    contains
+        subroutine compared(c)
+            integer, intent(in) :: c
+            call add(plain_name(nodes(c)%a), 'compare')
+            call add(plain_name(nodes(c)%b), 'compare')
+        end subroutine compared
+
+        subroutine add(v, how)
+            character(*), intent(in) :: v, how
+            if (len(v) == 0) return
+            if (index(names, ' '//v//':'//how//' ') > 0) return
+            names = names//v//':'//how//' '
+        end subroutine add
+    end subroutine tested
+
+    !> x without parentheses around it.
+    integer function unparen(x) result(y)
+        integer, intent(in) :: x
+        y = x
+        do while (y > 0)
+            if (nodes(y)%kind /= N_UNARY .or. nodes(y)%op /= OP_PLUS .or. nodes(y)%ival /= 1) exit
+            y = nodes(y)%a
+        end do
+    end function unparen
+
+    !> The name of variable x (an N_NAME), or ''.
+    function plain_name(x) result(v)
+        integer, intent(in) :: x
+        character(:), allocatable :: v
+        integer :: y
+        v = ''
+        y = unparen(x)
+        if (y <= 0) return
+        if (nodes(y)%kind == N_NAME) v = nodes(y)%name
+    end function plain_name
+
+    !> The variable named by actual argument x (a name, a component's base,
+    !> or a keyword argument's value), or ''.
+    function arg_name(x) result(v)
+        integer, intent(in) :: x
+        character(:), allocatable :: v
+        integer :: y
+        v = ''
+        y = x
+        if (y <= 0) return
+        if (nodes(y)%kind == N_KWARG) y = nodes(y)%a
+        if (y <= 0) return
+        if (nodes(y)%kind == N_NAME) v = nodes(y)%name
+    end function arg_name
+
+    !> Whether e refers to variable v other than as the argument of an
+    !> inquiry (ALLOCATED, ASSOCIATED, PRESENT) or as a whole actual argument
+    !> of a procedure of the program (which may take it as OPTIONAL, or
+    !> ALLOCATABLE).
+    recursive logical function uses_name(e, v) result(yes)
+        integer, intent(in) :: e
+        character(*), intent(in) :: v
+        integer :: i, x
+        yes = .false.
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_NAME)
+            yes = nodes(e)%name == v
+            return
+        case (N_CALL)
+            select case (nodes(e)%name)
+            case ('allocated', 'associated', 'present')
+                return
+            end select
+            if (nodes(e)%name == v) then
+                yes = .true.
+                return
+            end if
+            do i = 1, nkids(e)
+                x = kid(e, i)
+                if (.not. is_intrinsic(nodes(e)%name) .and. arg_name(x) == v) cycle
+                if (uses_name(x, v)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+            return
+        end select
+        yes = uses_name(nodes(e)%a, v) .or. uses_name(nodes(e)%b, v) .or. uses_name(cfield(e), v) .or. &
+              uses_name(dfield(e), v)
+        if (yes) return
+        do i = 1, nkids(e)
+            if (uses_name(kid(e, i), v)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function uses_name
+
+    !> Whether e has v in a subscript (or substring bound) of an array
+    !> element: in the arguments of a reference that is not to an intrinsic
+    !> or to a function of the program.
+    recursive logical function in_subscript(e, v) result(yes)
+        integer, intent(in) :: e
+        character(*), intent(in) :: v
+        integer :: i
+        yes = .false.
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_CALL)
+            if (.not. is_intrinsic(nodes(e)%name) .and. proc_named(nodes(e)%name) == 0) then
+                do i = 1, nkids(e)
+                    if (mentions(kid(e, i), v)) then
+                        yes = .true.
+                        return
+                    end if
+                end do
+            end if
+        case (N_SUBSTR)
+            if (mentions(nodes(e)%b, v)) then
+                yes = .true.
+                return
+            end if
+        case (N_COMPONENT)
+            do i = 1, nkids(e)
+                if (mentions(kid(e, i), v)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end select
+        yes = in_subscript(nodes(e)%a, v) .or. in_subscript(nodes(e)%b, v) .or. in_subscript(cfield(e), v) .or. &
+              in_subscript(dfield(e), v)
+        if (yes) return
+        do i = 1, nkids(e)
+            if (in_subscript(kid(e, i), v)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function in_subscript
+
+    !> Whether e divides by an expression that has v in it (/, MOD, MODULO).
+    recursive logical function in_divisor(e, v) result(yes)
+        integer, intent(in) :: e
+        character(*), intent(in) :: v
+        integer :: i
+        yes = .false.
+        if (e <= 0) return
+        if (nodes(e)%kind == N_BINARY .and. nodes(e)%op == OP_DIV) then
+            if (mentions(nodes(e)%b, v)) then
+                yes = .true.
+                return
+            end if
+        end if
+        if (nodes(e)%kind == N_CALL .and. nkids(e) == 2) then
+            if (nodes(e)%name == 'mod' .or. nodes(e)%name == 'modulo') then
+                if (mentions(kid(e, 2), v)) then
+                    yes = .true.
+                    return
+                end if
+            end if
+        end if
+        yes = in_divisor(nodes(e)%a, v) .or. in_divisor(nodes(e)%b, v) .or. in_divisor(cfield(e), v) .or. &
+              in_divisor(dfield(e), v)
+        if (yes) return
+        do i = 1, nkids(e)
+            if (in_divisor(kid(e, i), v)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function in_divisor
+
+    !> Whether name v appears in e.
+    recursive logical function mentions(e, v) result(yes)
+        integer, intent(in) :: e
+        character(*), intent(in) :: v
+        integer :: i
+        yes = .false.
+        if (e <= 0) return
+        if (nodes(e)%kind == N_NAME .and. nodes(e)%name == v) then
+            yes = .true.
+            return
+        end if
+        yes = mentions(nodes(e)%a, v) .or. mentions(nodes(e)%b, v) .or. mentions(cfield(e), v) .or. &
+              mentions(dfield(e), v)
+        if (yes) return
+        do i = 1, nkids(e)
+            if (mentions(kid(e, i), v)) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function mentions
+
+    !> Whether name is a standard intrinsic function's (not a procedure of
+    !> the program of that name).
+    logical function is_intrinsic(name)
+        character(*), intent(in) :: name
+        is_intrinsic = index(STANDARD_FUNCTIONS, ' '//name//' ') > 0 .and. proc_named(name) == 0
+    end function is_intrinsic
+
+    !> The procedure of the file named name, or 0 (also where there are
+    !> several, as in different modules).
+    integer function proc_named(name) result(f)
+        character(*), intent(in) :: name
+        integer :: i
+        f = 0
+        do i = 1, nprocs
+            if (nodes(procs(i))%name /= name) cycle
+            if (f /= 0) then
+                f = -1
+                return
+            end if
+            f = procs(i)
+        end do
+    end function proc_named
+
+    function upper(s) result(u)
+        character(*), intent(in) :: s
+        character(len(s)) :: u
+        integer :: i
+        u = s
+        do i = 1, len(s)
+            if (s(i:i) >= 'a' .and. s(i:i) <= 'z') u(i:i) = achar(iachar(s(i:i)) - 32)
+        end do
+    end function upper
+
+    ! ------------------------------------------------------- the flow
+
+    !> -Wmaybe-uninitialized and -Wintent-out-unset for unit u, a procedure
+    !> or the main program: the states of its variables along its statements.
+    !> Not a unit with GO TO, an arithmetic IF or a branch specifier (END=,
+    !> ERR=), whose paths the structure does not show. The variables are the
+    !> unit's own (not its BLOCKs'), of intrinsic type, with no initial value
+    !> and none of the attributes that let others set them (SAVE, POINTER,
+    !> TARGET, ALLOCATABLE, VOLATILE), in no COMMON, EQUIVALENCE, NAMELIST or
+    !> DATA, and not referred to by an internal procedure or as the selector
+    !> of an ASSOCIATE; and its non-OPTIONAL INTENT(OUT) dummies and function
+    !> result, of intrinsic type.
+    subroutine flow_unit(u)
+        integer, intent(in) :: u
+        type(flow_t) :: st
+        integer :: i, v
+        logical :: any_set
+        if (branches(u)) return
+        unit_node = u
+        call find_vars(u)
+        if (nv == 0) return
+        allocate (st%s(nv))
+        st%s = 1
+        st%live = .true.
+        at_exits%live = .false.
+        allocate (at_exits%s(nv))
+        at_exits%s = 0
+        ntargets = 0
+        if (.not. allocated(targets)) allocate (targets(16))
+        quiet = .false.
+        do i = 1, nkids(u)
+            if (nodes(kid(u, i))%kind == N_CONTAINS) exit
+            call statement(kid(u, i), st)
+        end do
+        call exit_here(st)
+        if (warning_on(W_INTENT_OUT_UNSET) .and. at_exits%live) then
+            do v = 1, nv
+                if (.not. (vars(v)%out .or. vars(v)%result)) cycle
+                if (iand(at_exits%s(v), 1) == 0) cycle
+                any_set = iand(at_exits%s(v), 2) /= 0
+                if ((vars(v)%array .or. vars(v)%char) .and. any_set) cycle
+                if (vars(v)%result) then
+                    if (any_set) then
+                        call warning(W_INTENT_OUT_UNSET, nodes(vars(v)%at)%line, nodes(vars(v)%at)%col, &
+                                     'return value of function "'//nodes(u)%name//'" not set on every path')
+                    else
+                        call warning(W_INTENT_OUT_UNSET, nodes(vars(v)%at)%line, nodes(vars(v)%at)%col, &
+                                     'return value of function "'//nodes(u)%name//'" not set')
+                    end if
+                else if (any_set) then
+                    call warning(W_INTENT_OUT_UNSET, nodes(vars(v)%at)%line, nodes(vars(v)%at)%col, 'dummy argument "'// &
+                                 vars(v)%name//'" is INTENT(OUT) but is not set on every path')
+                else
+                    call warning(W_INTENT_OUT_UNSET, nodes(vars(v)%at)%line, nodes(vars(v)%at)%col, 'dummy argument "'// &
+                                 vars(v)%name//'" was declared INTENT(OUT) but was not set')
+                end if
+            end do
+        end if
+        deallocate (at_exits%s)
+    end subroutine flow_unit
+
+    !> Whether unit u branches by label: GO TO, an arithmetic IF, END=, ERR=
+    !> or EOR= (not in its internal procedures).
+    logical function branches(u) result(yes)
+        integer, intent(in) :: u
+        integer :: i
+        yes = .false.
+        do i = 1, nkids(u)
+            if (nodes(kid(u, i))%kind == N_CONTAINS) exit
+            if (has_branch(kid(u, i))) then
+                yes = .true.
+                return
+            end if
+        end do
+    contains
+        recursive logical function has_branch(n) result(b)
+            integer, intent(in) :: n
+            integer :: j
+            b = .false.
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_GOTO, N_ARITH_IF)
+                b = .true.
+                return
+            case (N_KWARG)
+                select case (nodes(n)%name)
+                case ('err', 'end', 'eor')
+                    b = .true.
+                    return
+                end select
+            case (N_READ, N_PRINT)
+                if (nodes(n)%branches /= 0) then
+                    b = .true.
+                    return
+                end if
+            end select
+            b = has_branch(nodes(n)%a) .or. has_branch(nodes(n)%b) .or. has_branch(cfield(n)) .or. &
+                has_branch(dfield(n))
+            if (b) return
+            do j = 1, nkids(n)
+                if (has_branch(kid(n, j))) then
+                    b = .true.
+                    return
+                end if
+            end do
+        end function has_branch
+    end function branches
+
+    !> The variables of unit u that the analysis follows (see flow_unit).
+    subroutine find_vars(u)
+        integer, intent(in) :: u
+        character(:), allocatable :: excluded, dummies, rname
+        integer :: i, j, s, e, bits
+        logical :: is_dummy
+        nv = 0
+        if (.not. allocated(vars)) allocate (vars(32))
+        ! Names others may set: in COMMON, EQUIVALENCE, NAMELIST, DATA, an
+        ! ASSOCIATE's selectors, a BLOCK's declarations (which hide the
+        ! unit's), the internal procedures.
+        excluded = ' '
+        do i = 1, nkids(u)
+            s = kid(u, i)
+            select case (nodes(s)%kind)
+            case (N_COMMON, N_EQUIV, N_NAMELIST, N_DATA, N_CONTAINS)
+                call all_names(s, excluded)
+            case (N_ASSIGN)
+                if (stmt_function(s, u)) call all_names(s, excluded)
+            case default
+                call hidden(s, excluded)
+            end select
+        end do
+        dummies = ' '
+        if (nodes(u)%kind == N_FUNCTION) then
+            if (nodes(u)%a > 0) then
+                do i = 1, nkids(nodes(u)%a)
+                    dummies = dummies//nodes(kid(nodes(u)%a, i))%name//' '
+                end do
+            end if
+        end if
+        rname = ''
+        if (nodes(u)%kind == N_FUNCTION .and. nodes(u)%op /= 1) then
+            rname = nodes(u)%name
+            if (nodes(u)%b > 0) rname = nodes(nodes(u)%b)%name
+        end if
+        do i = 1, nkids(u)
+            s = kid(u, i)
+            if (nodes(s)%kind /= N_DECL) cycle
+            select case (nodes(s)%op)
+            case (BASE_INTEGER, BASE_REAL, BASE_LOGICAL, BASE_DOUBLE, BASE_CHARACTER, BASE_COMPLEX, BASE_DCOMPLEX)
+            case default
+                cycle
+            end select
+            bits = int(nodes(s)%ival)
+            if (iand(bits, DECL_PARAMETER + DECL_ALLOCATABLE + DECL_SAVE + DECL_EXTERNAL + DECL_POINTER + &
+                     DECL_TARGET + DECL_VOLATILE) /= 0) cycle
+            do j = 1, nkids(s)
+                e = kid(s, j)
+                if (nodes(e)%kind /= N_ENTITY) cycle
+                if (nodes(e)%a /= 0) cycle
+                if (index(excluded, ' '//nodes(e)%name//' ') > 0) cycle
+                is_dummy = index(dummies, ' '//nodes(e)%name//' ') > 0
+                if (is_dummy) then
+                    if (iand(bits, DECL_INTENT_OUT) == 0 .or. iand(bits, DECL_OPTIONAL) /= 0) cycle
+                end if
+                if (zero_size(s, e)) cycle
+                call add_var(nodes(e)%name, e)
+                vars(nv)%array = nodes(s)%b /= 0 .or. nodes(e)%b /= 0
+                vars(nv)%char = nodes(s)%op == BASE_CHARACTER
+                vars(nv)%out = is_dummy
+                vars(nv)%result = nodes(e)%name == rname
+            end do
+        end do
+        ! A result typed only in the FUNCTION statement.
+        if (len(rname) > 0) then
+            if (nodes(u)%c /= 0 .and. find_var(rname) == 0 .and. index(excluded, ' '//rname//' ') == 0) then
+                select case (nodes(u)%c)
+                case (BASE_INTEGER, BASE_REAL, BASE_LOGICAL, BASE_DOUBLE, BASE_CHARACTER, BASE_COMPLEX, &
+                      BASE_DCOMPLEX)
+                    if (.not. declared(u, rname)) then
+                        call add_var(rname, u)
+                        vars(nv)%result = .true.
+                        vars(nv)%char = nodes(u)%c == BASE_CHARACTER
+                    end if
+                end select
+            end if
+        end if
+    end subroutine find_vars
+
+    !> Whether assignment s of unit u is the definition of a statement
+    !> function, f(x, y) = expression: its target names no array of the unit,
+    !> and its arguments are names.
+    logical function stmt_function(s, u) result(yes)
+        integer, intent(in) :: s, u
+        integer :: x, i, j, d
+        yes = .false.
+        x = nodes(s)%a
+        if (x <= 0) return
+        if (nodes(x)%kind /= N_CALL) return
+        do i = 1, nkids(x)
+            if (nodes(kid(x, i))%kind /= N_NAME) return
+        end do
+        do i = 1, nkids(u)
+            d = kid(u, i)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do j = 1, nkids(d)
+                if (nodes(kid(d, j))%name /= nodes(x)%name) cycle
+                if (nodes(d)%b /= 0 .or. nodes(kid(d, j))%b /= 0) return
+            end do
+        end do
+        yes = .true.
+    end function stmt_function
+
+    !> Whether entity e of declaration s is an array of size zero by
+    !> literal bounds, as a(0) or a(1:0): it has no element to set.
+    logical function zero_size(s, e)
+        integer, intent(in) :: s, e
+        integer :: sh, j, b
+        integer(i8) :: lo, hi
+        logical :: ok1, ok2
+        zero_size = .false.
+        sh = nodes(s)%b
+        if (nodes(e)%b /= 0) sh = nodes(e)%b
+        if (sh <= 0) return
+        do j = 1, nkids(sh)
+            b = kid(sh, j)
+            if (nodes(b)%kind == N_RANGE) then
+                call int_value(nodes(b)%a, lo, ok1)
+                call int_value(nodes(b)%b, hi, ok2)
+            else
+                lo = 1
+                ok1 = .true.
+                call int_value(b, hi, ok2)
+            end if
+            if (ok1 .and. ok2 .and. hi < lo) zero_size = .true.
+        end do
+    end function zero_size
+
+    !> Whether name is declared by a declaration statement of unit u (with
+    !> attributes the analysis left out).
+    logical function declared(u, name)
+        integer, intent(in) :: u
+        character(*), intent(in) :: name
+        integer :: i, j, s
+        declared = .false.
+        do i = 1, nkids(u)
+            s = kid(u, i)
+            if (nodes(s)%kind /= N_DECL) cycle
+            do j = 1, nkids(s)
+                if (nodes(kid(s, j))%name == name) declared = .true.
+            end do
+        end do
+    end function declared
+
+    subroutine add_var(name, at)
+        character(*), intent(in) :: name
+        integer, intent(in) :: at
+        type(var_t), allocatable :: tmp(:)
+        if (nv == size(vars)) then
+            allocate (tmp(2*nv))
+            tmp(1:nv) = vars(1:nv)
+            call move_alloc(tmp, vars)
+        end if
+        nv = nv + 1
+        vars(nv) = var_t()
+        vars(nv)%name = name
+        vars(nv)%at = at
+    end subroutine add_var
+
+    !> The variable named name, or 0.
+    integer function find_var(name) result(v)
+        character(*), intent(in) :: name
+        do v = 1, nv
+            if (vars(v)%name == name) return
+        end do
+        v = 0
+    end function find_var
+
+    !> The names under n, added to set.
+    recursive subroutine all_names(n, set)
+        integer, intent(in) :: n
+        character(:), allocatable, intent(inout) :: set
+        integer :: i
+        if (n <= 0) return
+        if (len(nodes(n)%name) > 0) then
+            if (index(set, ' '//nodes(n)%name//' ') == 0) set = set//nodes(n)%name//' '
+        end if
+        call all_names(nodes(n)%a, set)
+        call all_names(nodes(n)%b, set)
+        call all_names(cfield(n), set)
+        call all_names(dfield(n), set)
+        do i = 1, nkids(n)
+            call all_names(kid(n, i), set)
+        end do
+    end subroutine all_names
+
+    !> The names under statement n that a construct makes others' or binds:
+    !> the selectors and associate names of ASSOCIATE, SELECT TYPE and SELECT
+    !> RANK, and the entities a BLOCK declares.
+    recursive subroutine hidden(n, set)
+        integer, intent(in) :: n
+        character(:), allocatable, intent(inout) :: set
+        integer :: i, x
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_ASSOCIATE)
+            call all_names(nodes(n)%a, set)
+        case (N_SELECT_TYPE, N_SELECT_RANK)
+            call all_names(nodes(n)%a, set)
+            call all_names(cfield(n), set)
+        case (N_BLOCK)
+            do i = 1, nkids(n)
+                x = kid(n, i)
+                if (nodes(x)%kind == N_DECL) call all_names(x, set)
+            end do
+        end select
+        do i = 1, nkids(n)
+            call hidden(kid(n, i), set)
+        end do
+    end subroutine hidden
+
+    !> The state at an exit of the unit (RETURN, its end), for
+    !> -Wintent-out-unset.
+    subroutine exit_here(st)
+        type(flow_t), intent(in) :: st
+        if (quiet) return
+        call join_into(at_exits, st)
+    end subroutine exit_here
+
+    !> a joined with b, into a.
+    subroutine join_into(a, b)
+        type(flow_t), intent(inout) :: a
+        type(flow_t), intent(in) :: b
+        if (.not. b%live) return
+        if (.not. allocated(a%s)) then
+            a = b
+            return
+        end if
+        if (.not. a%live) then
+            a%s = b%s
+            a%live = .true.
+            return
+        end if
+        a%s = ior(a%s, b%s)
+    end subroutine join_into
+
+    !> A state no path reaches.
+    function dead() result(st)
+        type(flow_t) :: st
+        allocate (st%s(nv))
+        st%s = 0
+        st%live = .false.
+    end function dead
+
+    !> Statement n, from state st.
+    recursive subroutine statement(n, st)
+        integer, intent(in) :: n
+        type(flow_t), intent(inout) :: st
+        integer :: i, x, v
+        type(flow_t) :: before, after
+        logical :: has_else
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_DECL, N_IMPLICIT_NONE, N_USE, N_ACCESS, N_TYPEDEF, N_INTERFACE, N_DATA, N_NAMELIST, N_EQUIV, &
+              N_COMMON, N_CONTINUE, N_ENUM_TYPE, N_ATTR, N_CONTAINS)
+        case (N_ASSIGN)
+            if (stmt_function(n, unit_node)) return
+            call uses(nodes(n)%b, st)
+            call define(nodes(n)%a, st)
+        case (N_PTR_ASSIGN, N_NULLIFY)
+        case (N_CALL_STMT)
+            ! (A type-bound procedure's binding names none of the file's
+            ! procedures: its arguments may be set.)
+            if (nodes(n)%a > 0) then
+                call call_args(n, '', st)
+                call uses(nodes(n)%a, st)
+            else
+                call call_args(n, nodes(n)%name, st)
+            end if
+        case (N_PRINT)
+            call uses(nodes(n)%a, st)
+            ! (An internal WRITE sets its unit.)
+            if (nodes(n)%b > 0) then
+                if (is_designator(nodes(n)%b) .and. nodes(n)%name /= 'read') then
+                    call define(nodes(n)%b, st)
+                else
+                    call uses(nodes(n)%b, st)
+                end if
+            end if
+            call uses(dfield(n), st)
+            do i = 1, nkids(n)
+                call uses(kid(n, i), st)
+            end do
+            call define(cfield(n), st)
+            call define(nodes(n)%op, st)
+        case (N_READ)
+            call uses(nodes(n)%a, st)
+            call uses(nodes(n)%b, st)
+            call uses(dfield(n), st)
+            do i = 1, nkids(n)
+                call define(kid(n, i), st)
+            end do
+            call define(cfield(n), st)
+            call define(int(nodes(n)%ival), st)
+            call define(nodes(n)%op, st)
+        case (N_IOCTL, N_ALLOCATE, N_DEALLOCATE, N_SYNC, N_LOCK, N_EVENT)
+            do i = 1, nkids(n)
+                x = kid(n, i)
+                if (nodes(x)%kind == N_KWARG) then
+                    if (sets_specifier(nodes(n), nodes(x)%name)) then
+                        call define(nodes(x)%a, st)
+                    else
+                        call uses(nodes(x)%a, st)
+                    end if
+                else if (nodes(n)%kind == N_ALLOCATE .or. nodes(n)%kind == N_DEALLOCATE) then
+                    call subscripts(x, st)
+                else
+                    call uses(x, st)
+                end if
+            end do
+            if (nodes(n)%kind /= N_IOCTL) call uses(nodes(n)%a, st)
+        case (N_IF)
+            before = st
+            after = dead()
+            has_else = .false.
+            do i = 1, nkids(n)
+                x = kid(n, i)
+                if (nodes(x)%a == 0) has_else = .true.
+                call uses(nodes(x)%a, before)
+                st = before
+                call body(x, st)
+                call join_into(after, st)
+            end do
+            if (.not. has_else) call join_into(after, before)
+            st = after
+        case (N_SELECT, N_SELECT_TYPE, N_SELECT_RANK)
+            call uses(nodes(n)%a, st)
+            before = st
+            after = dead()
+            has_else = .false.
+            do i = 1, nkids(n)
+                x = kid(n, i)
+                if (nodes(x)%kind == N_CASE) then
+                    if (nodes(x)%ival == 1) has_else = .true.
+                    if (i == 1 .and. nodes(n)%kind == N_SELECT) has_else = has_else .or. all_integers(n)
+                    if (nodes(n)%kind == N_SELECT) call uses(nodes(x)%a, before)
+                else if (nodes(x)%kind == N_TYPE_GUARD) then
+                    if (nodes(x)%op == 3) has_else = .true.
+                end if
+                st = before
+                call body(x, st)
+                call join_into(after, st)
+            end do
+            if (.not. has_else) call join_into(after, before)
+            st = after
+        case (N_DO, N_DO_WHILE, N_DO_FOREVER, N_DO_CONCURRENT, N_FORALL)
+            call loop(n, st)
+        case (N_WHERE)
+            do i = 1, nkids(n)
+                x = kid(n, i)
+                call uses(nodes(x)%a, st)
+                call body(x, st)
+            end do
+        case (N_BLOCK, N_ASSOCIATE)
+            if (nodes(n)%kind == N_ASSOCIATE) then
+                if (nodes(n)%a > 0) then
+                    do i = 1, nkids(nodes(n)%a)
+                        x = kid(nodes(n)%a, i)
+                        if (nodes(x)%kind == N_KWARG) call uses(nodes(x)%a, st)
+                    end do
+                end if
+            end if
+            call push_target(nodes(n)%name, .false.)
+            call body(n, st)
+            call join_into(st, targets(ntargets)%exits)
+            ntargets = ntargets - 1
+        case (N_EXIT, N_CYCLE)
+            x = find_target(nodes(n)%name)
+            if (x > 0) then
+                if (nodes(n)%kind == N_EXIT) then
+                    call join_into(targets(x)%exits, st)
+                else
+                    call join_into(targets(x)%cycles, st)
+                end if
+            end if
+            st = dead()
+        case (N_RETURN)
+            call exit_here(st)
+            st = dead()
+        case (N_STOP)
+            call uses(nodes(n)%a, st)
+            st = dead()
+        case default
+            ! (A statement the analysis does not know: what it names is set.)
+            do v = 1, nv
+                if (mentions(n, vars(v)%name)) st%s(v) = 2
+            end do
+        end select
+    end subroutine statement
+
+    !> Whether the cases of SELECT CASE n, of INTEGER literals and ranges,
+    !> cover every INTEGER, as (:-1), (0), (1:) do: one is always taken.
+    logical function all_integers(n) result(yes)
+        integer, intent(in) :: n
+        integer(i8) :: lo(64), hi(64), v, w, reach
+        integer :: i, j, k, m, x, c
+        logical :: ok, low, moved
+        yes = .false.
+        m = 0
+        low = .false.
+        do i = 1, nkids(n)
+            c = kid(n, i)
+            if (nodes(c)%kind /= N_CASE .or. nodes(c)%a <= 0) return
+            do j = 1, nkids(nodes(c)%a)
+                x = kid(nodes(c)%a, j)
+                if (m == size(lo)) return
+                m = m + 1
+                if (nodes(x)%kind == N_RANGE) then
+                    lo(m) = -huge(v)
+                    hi(m) = huge(v)
+                    if (nodes(x)%a > 0) then
+                        call int_value(nodes(x)%a, lo(m), ok)
+                        if (.not. ok) return
+                    end if
+                    if (nodes(x)%b > 0) then
+                        call int_value(nodes(x)%b, hi(m), ok)
+                        if (.not. ok) return
+                    end if
+                else
+                    call int_value(x, v, ok)
+                    if (.not. ok) return
+                    lo(m) = v
+                    hi(m) = v
+                end if
+                if (lo(m) == -huge(v)) low = .true.
+            end do
+        end do
+        if (.not. low) return
+        ! From the lowest, extended by each range that starts at or before
+        ! one past its end, until none does.
+        reach = -huge(v)
+        do i = 1, m
+            if (lo(i) == -huge(v)) reach = max(reach, hi(i))
+        end do
+        do
+            if (reach == huge(v)) exit
+            moved = .false.
+            do k = 1, m
+                w = reach + 1
+                if (lo(k) <= w .and. hi(k) > reach) then
+                    reach = hi(k)
+                    moved = .true.
+                end if
+            end do
+            if (.not. moved) return
+        end do
+        yes = .true.
+    end function all_integers
+
+    !> The statements that are the kids of n, from state st.
+    recursive subroutine body(n, st)
+        integer, intent(in) :: n
+        type(flow_t), intent(inout) :: st
+        integer :: i
+        do i = 1, nkids(n)
+            call statement(kid(n, i), st)
+        end do
+    end subroutine body
+
+    subroutine push_target(name, is_loop)
+        character(*), intent(in) :: name
+        logical, intent(in) :: is_loop
+        type(target_t), allocatable :: tmp(:)
+        if (ntargets == size(targets)) then
+            allocate (tmp(2*ntargets))
+            tmp(1:ntargets) = targets(1:ntargets)
+            call move_alloc(tmp, targets)
+        end if
+        ntargets = ntargets + 1
+        targets(ntargets)%name = name
+        targets(ntargets)%loop = is_loop
+        targets(ntargets)%exits = dead()
+        targets(ntargets)%cycles = dead()
+    end subroutine push_target
+
+    !> The construct an EXIT (or CYCLE) named name leaves: the innermost loop
+    !> without a name.
+    integer function find_target(name) result(t)
+        character(*), intent(in) :: name
+        do t = ntargets, 1, -1
+            if (len(name) > 0) then
+                if (targets(t)%name == name) return
+            else if (targets(t)%loop) then
+                return
+            end if
+        end do
+        t = 0
+    end function find_target
+
+    !> A loop n (DO, DO WHILE, DO, DO CONCURRENT, FORALL) from state st: its
+    !> body passed through until the state at its start no longer changes,
+    !> then once more to report.
+    recursive subroutine loop(n, st)
+        integer, intent(in) :: n
+        type(flow_t), intent(inout) :: st
+        type(flow_t) :: entry, start, s, back, after
+        integer :: i, x, pass
+        logical :: once, saved_quiet
+        ! The header: DO's limits; FORALL's and DO CONCURRENT's index ranges
+        ! and mask.
+        select case (nodes(n)%kind)
+        case (N_DO)
+            call uses(nodes(n)%b, st)
+            call uses(cfield(n), st)
+            call uses(dfield(n), st)
+        case (N_DO_CONCURRENT, N_FORALL)
+            if (nodes(n)%a > 0) then
+                do i = 1, nkids(nodes(n)%a)
+                    x = kid(nodes(n)%a, i)
+                    call uses(nodes(x)%a, st)
+                    call uses(nodes(x)%b, st)
+                    call uses(cfield(x), st)
+                end do
+            end if
+        end select
+        entry = st
+        once = nodes(n)%kind == N_DO_FOREVER .or. runs_once(n)
+        start = entry
+        saved_quiet = quiet
+        do pass = 1, 20
+            quiet = .true.
+            s = start
+            call one_pass(s, back, after)
+            call join_into(back, entry)
+            if (all(back%s == start%s) .and. (back%live .eqv. start%live)) exit
+            start = back
+        end do
+        quiet = saved_quiet
+        s = start
+        call one_pass(s, back, after)
+        st = after
+    contains
+        !> One pass of the body from s: back = the state at its end (and at
+        !> its CYCLEs), after = the state after the loop.
+        recursive subroutine one_pass(s, back, after)
+            type(flow_t), intent(inout) :: s
+            type(flow_t), intent(out) :: back, after
+            type(flow_t) :: top
+            integer :: dv
+            top = s
+            if (nodes(n)%kind == N_DO_WHILE) call uses(nodes(n)%a, s)
+            if (nodes(n)%kind == N_DO .or. nodes(n)%kind == N_DO_CONCURRENT .or. nodes(n)%kind == N_FORALL) then
+                ! (The DO variable, or the indexes, set.)
+                if (nodes(n)%kind == N_DO) then
+                    dv = find_var(plain_name(nodes(n)%a))
+                    if (dv > 0) s%s(dv) = 2
+                else if (nodes(n)%a > 0) then
+                    do i = 1, nkids(nodes(n)%a)
+                        dv = find_var(nodes(kid(nodes(n)%a, i))%name)
+                        if (dv > 0) s%s(dv) = 2
+                    end do
+                end if
+                if (nodes(n)%b > 0 .and. nodes(n)%kind /= N_DO) call uses(nodes(n)%b, s)
+            end if
+            call push_target(nodes(n)%name, .true.)
+            call body(n, s)
+            back = s
+            call join_into(back, targets(ntargets)%cycles)
+            ! After the loop: from its exits; at the end of its iterations
+            ! (not for DO with no end); with no iteration, unless it runs
+            ! once at least.
+            after = targets(ntargets)%exits
+            if (nodes(n)%kind /= N_DO_FOREVER) call join_into(after, back)
+            if (nodes(n)%kind == N_DO_WHILE) call join_into(after, top)
+            if (.not. once .and. nodes(n)%kind /= N_DO_WHILE) call join_into(after, entry)
+            ntargets = ntargets - 1
+            ! (The DO variable is set after the loop, even with no iteration.)
+            if (nodes(n)%kind == N_DO) then
+                dv = find_var(plain_name(nodes(n)%a))
+                if (dv > 0 .and. after%live) after%s(dv) = 2
+            end if
+        end subroutine one_pass
+    end subroutine loop
+
+    !> Whether DO loop n has constant limits giving an iteration at least.
+    logical function runs_once(n)
+        integer, intent(in) :: n
+        integer(i8) :: lo, hi, step
+        logical :: ok
+        runs_once = .false.
+        if (nodes(n)%kind /= N_DO) return
+        call int_value(nodes(n)%b, lo, ok)
+        if (.not. ok) return
+        call int_value(cfield(n), hi, ok)
+        if (.not. ok) return
+        step = 1
+        if (dfield(n) > 0) then
+            call int_value(dfield(n), step, ok)
+            if (.not. ok .or. step == 0) return
+        end if
+        runs_once = (step > 0 .and. lo <= hi) .or. (step < 0 .and. lo >= hi)
+    end function runs_once
+
+    !> The value of e if it is an INTEGER literal, or minus one.
+    recursive subroutine int_value(e, val, ok)
+        integer, intent(in) :: e
+        integer(i8), intent(out) :: val
+        logical, intent(out) :: ok
+        integer :: ios, x
+        ok = .false.
+        val = 0
+        x = e
+        if (x <= 0) return
+        if (nodes(x)%kind == N_UNARY .and. nodes(x)%op == OP_NEG) then
+            call int_value(nodes(x)%a, val, ok)
+            val = -val
+            return
+        end if
+        if (nodes(x)%kind /= N_INT) return
+        if (index(nodes(x)%name, '_') > 0) return
+        read (nodes(x)%name, *, iostat=ios) val
+        ok = ios == 0
+    end subroutine int_value
+
+    !> Whether keyword argument name of statement s (OPEN, INQUIRE, ALLOCATE,
+    !> ...) is set by it.
+    logical function sets_specifier(s, name) result(yes)
+        type(node_t), intent(in) :: s
+        character(*), intent(in) :: name
+        select case (name)
+        case ('iostat', 'iomsg', 'newunit', 'stat', 'errmsg', 'acquired_lock')
+            yes = .true.
+        case ('unit', 'file', 'id')
+            yes = .false.
+        case default
+            yes = s%kind == N_IOCTL .and. s%name == 'inquire'
+        end select
+    end function sets_specifier
+
+    !> Whether e is a variable (or part of one) that a statement may set.
+    logical function is_designator(e)
+        integer, intent(in) :: e
+        is_designator = .false.
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_NAME, N_SUBSTR, N_COMPONENT)
+            is_designator = .true.
+        case (N_CALL)
+            is_designator = find_var(nodes(e)%name) > 0 .or. (.not. is_intrinsic(nodes(e)%name) .and. &
+                                                             proc_named(nodes(e)%name) == 0)
+        end select
+    end function is_designator
+
+    !> e, a variable or part of one, set (its subscripts used).
+    recursive subroutine define(e, st)
+        integer, intent(in) :: e
+        type(flow_t), intent(inout) :: st
+        integer :: v, i
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_NAME)
+            v = find_var(nodes(e)%name)
+            if (v > 0) st%s(v) = 2
+        case (N_CALL)
+            call subscripts(e, st)
+            v = find_var(nodes(e)%name)
+            if (v > 0) st%s(v) = 2
+        case (N_SUBSTR)
+            call uses(nodes(e)%b, st)
+            call define(nodes(e)%a, st)
+        case (N_COMPONENT)
+            do i = 1, nkids(e)
+                call uses(kid(e, i), st)
+            end do
+            call define(nodes(e)%a, st)
+        case (N_IMPLIED_DO)
+            call uses(nodes(e)%b, st)
+            call uses(cfield(e), st)
+            call uses(dfield(e), st)
+            call define(nodes(e)%a, st)
+            do i = 1, nkids(e)
+                call define(kid(e, i), st)
+            end do
+        case (N_COINDEX)
+            call define(nodes(e)%a, st)
+        case default
+            call uses(e, st)
+        end select
+    end subroutine define
+
+    !> The subscripts of designator e used (not its variable).
+    recursive subroutine subscripts(e, st)
+        integer, intent(in) :: e
+        type(flow_t), intent(inout) :: st
+        integer :: i
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_CALL, N_COMPONENT)
+            do i = 1, nkids(e)
+                call uses(kid(e, i), st)
+            end do
+            if (nodes(e)%kind == N_COMPONENT) call subscripts(nodes(e)%a, st)
+        case (N_SUBSTR)
+            call uses(nodes(e)%b, st)
+            call subscripts(nodes(e)%a, st)
+        case (N_KWARG)
+            call subscripts(nodes(e)%a, st)
+        end select
+    end subroutine subscripts
+
+    !> Variable v referred to at node n in state st: reported, once, where a
+    !> path reaches with it unset.
+    subroutine check(v, n, st)
+        integer, intent(in) :: v, n
+        type(flow_t), intent(in) :: st
+        if (quiet .or. .not. st%live .or. vars(v)%reported) return
+        if (iand(st%s(v), 1) == 0) return
+        if (.not. warning_on(W_MAYBE_UNINITIALIZED)) return
+        ! (An array, or a CHARACTER variable, may be set in parts: reported
+        ! only where no path has set any.)
+        if ((vars(v)%array .or. vars(v)%char) .and. iand(st%s(v), 2) /= 0) return
+        vars(v)%reported = .true.
+        if (iand(st%s(v), 2) /= 0) then
+            call warning(W_MAYBE_UNINITIALIZED, nodes(n)%line, nodes(n)%col, '"'//vars(v)%name// &
+                         '" may be used uninitialized')
+        else
+            call warning(W_MAYBE_UNINITIALIZED, nodes(n)%line, nodes(n)%col, '"'//vars(v)%name// &
+                         '" is used uninitialized')
+        end if
+    end subroutine check
+
+    !> The values expression e uses, in state st (a reference to a function
+    !> may set its arguments).
+    recursive subroutine uses(e, st)
+        integer, intent(in) :: e
+        type(flow_t), intent(inout) :: st
+        integer :: v, i, x
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_INT, N_REAL, N_LOGIC, N_STR, N_BOZ)
+        case (N_NAME)
+            v = find_var(nodes(e)%name)
+            if (v > 0) call check(v, e, st)
+        case (N_CALL)
+            v = find_var(nodes(e)%name)
+            if (v > 0) then
+                ! An array element, or a substring (x(1:3)); else a
+                ! reference to the function whose result it is.
+                if (vars(v)%array .or. (vars(v)%char .and. nkids(e) == 1 .and. &
+                                        nodes(kid(e, 1))%kind == N_RANGE)) then
+                    call check(v, e, st)
+                    call subscripts(e, st)
+                    return
+                end if
+            end if
+            if (index(INQUIRY, ' '//nodes(e)%name//' ') > 0 .and. is_intrinsic(nodes(e)%name)) then
+                do i = 1, nkids(e)
+                    x = kid(e, i)
+                    if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+                    if (is_designator(x)) then
+                        call subscripts(x, st)
+                    else
+                        call uses(x, st)
+                    end if
+                end do
+            else if (is_intrinsic(nodes(e)%name)) then
+                do i = 1, nkids(e)
+                    x = kid(e, i)
+                    ! (MOLD, of TRANSFER or NULL, is not referenced.)
+                    if (is_mold(e, i)) then
+                        if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+                        if (is_designator(x)) then
+                            call subscripts(x, st)
+                            cycle
+                        end if
+                    end if
+                    call uses(x, st)
+                end do
+            else
+                call call_args(e, nodes(e)%name, st)
+            end if
+        case (N_KWARG)
+            call uses(nodes(e)%a, st)
+        case (N_IMPLIED_DO)
+            call uses(nodes(e)%b, st)
+            call uses(cfield(e), st)
+            call uses(dfield(e), st)
+            v = find_var(plain_name(nodes(e)%a))
+            if (v > 0) st%s(v) = 2
+            do i = 1, nkids(e)
+                call uses(kid(e, i), st)
+            end do
+        case (N_ARRAY_CONS)
+            do i = 1, nkids(e)
+                call uses(kid(e, i), st)
+            end do
+        case (N_COMPONENT)
+            ! x%c(...): the arguments of a type-bound procedure, which may
+            ! set those that are variables, or a component's subscripts.
+            call uses(nodes(e)%a, st)
+            call call_args(e, '', st)
+        case default
+            call uses(nodes(e)%a, st)
+            call uses(nodes(e)%b, st)
+            call uses(cfield(e), st)
+            call uses(dfield(e), st)
+            do i = 1, nkids(e)
+                call uses(kid(e, i), st)
+            end do
+        end select
+    end subroutine uses
+
+    !> Whether argument i of intrinsic reference e is its MOLD.
+    logical function is_mold(e, i)
+        integer, intent(in) :: e, i
+        integer :: x
+        x = kid(e, i)
+        if (nodes(x)%kind == N_KWARG) then
+            is_mold = nodes(x)%name == 'mold'
+        else
+            is_mold = (nodes(e)%name == 'transfer' .and. i == 2) .or. nodes(e)%name == 'null'
+        end if
+    end function is_mold
+
+    !> The actual arguments (kids of n) of a reference to procedure name: a
+    !> variable given to a dummy of the program's procedure declared
+    !> INTENT(IN) or VALUE is used; to another dummy of it, or to a procedure
+    !> the file does not have, set; other expressions are used.
+    recursive subroutine call_args(n, name, st)
+        integer, intent(in) :: n
+        character(*), intent(in) :: name
+        type(flow_t), intent(inout) :: st
+        integer :: f, i, x, intent
+        character(:), allocatable :: dname
+        f = 0
+        if (len(name) > 0) f = proc_named(name)
+        do i = 1, nkids(n)
+            x = kid(n, i)
+            dname = ''
+            if (nodes(x)%kind == N_KWARG) then
+                dname = nodes(x)%name
+                x = nodes(x)%a
+            else if (f > 0) then
+                if (nodes(f)%a > 0) then
+                    if (i <= nkids(nodes(f)%a)) dname = nodes(kid(nodes(f)%a, i))%name
+                end if
+            end if
+            if (.not. is_designator(x)) then
+                call uses(x, st)
+                cycle
+            end if
+            intent = 0
+            if (f > 0 .and. len(dname) > 0) intent = dummy_intent(f, dname)
+            if (intent == DECL_INTENT_IN .or. intent == DECL_VALUE) then
+                call uses(x, st)
+            else
+                call define(x, st)
+            end if
+        end do
+    end subroutine call_args
+
+    !> DECL_INTENT_IN (or DECL_VALUE) if dummy name of procedure f is
+    !> declared so; else 0.
+    integer function dummy_intent(f, name) result(intent)
+        integer, intent(in) :: f
+        character(*), intent(in) :: name
+        integer :: i, j, s, bits
+        intent = 0
+        do i = 1, nkids(f)
+            s = kid(f, i)
+            if (nodes(s)%kind /= N_DECL) cycle
+            do j = 1, nkids(s)
+                if (nodes(kid(s, j))%name /= name) cycle
+                bits = int(nodes(s)%ival)
+                if (iand(bits, DECL_INTENT_IN) /= 0) intent = DECL_INTENT_IN
+                if (iand(bits, DECL_VALUE) /= 0 .and. iand(bits, DECL_INTENT_OUT + DECL_INTENT_INOUT) == 0) &
+                    intent = DECL_VALUE
+                ! (A pointer or allocatable INTENT(IN) dummy's target may be
+                ! set; it is a use all the same.)
+                return
+            end do
+        end do
+    end function dummy_intent
+
+
+    ! ---------------------------------------------------- typed warnings
+
+    !> The warnings that need types, under unit n, with the scopes
+    !> enclosing it.
+    recursive subroutine typed(n)
+        integer, intent(in) :: n
+        integer :: i, j, s
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_FILE)
+            do i = 1, nkids(n)
+                call typed(kid(n, i))
+            end do
+        case (N_MODULE, N_FUNCTION, N_PROGRAM)
+            if (nscopes == size(scopes)) return
+            nscopes = nscopes + 1
+            scopes(nscopes) = n
+            do i = 1, nkids(n)
+                s = kid(n, i)
+                select case (nodes(s)%kind)
+                case (N_FUNCTION)
+                    call typed(s)
+                case (N_CONTAINS)
+                    do j = 1, nkids(s)
+                        call typed(kid(s, j))
+                    end do
+                case default
+                    call typed_node(s)
+                end select
+            end do
+            nscopes = nscopes - 1
+        end select
+    end subroutine typed
+
+    !> The statements and expressions under n.
+    recursive subroutine typed_node(n)
+        integer, intent(in) :: n
+        integer :: i
+        if (n <= 0 .or. n > size(nodes)) return
+        if (seen(n)) return
+        seen(n) = .true.
+        select case (nodes(n)%kind)
+        case (N_FUNCTION, N_CONTAINS, N_INTERFACE, N_TYPEDEF)
+            return
+        case (N_DECL)
+            call initializers(n)
+        case (N_ASSIGN)
+            call converted(nodes(n)%b, ann(nodes(n)%a), target_len(nodes(n)%a), .false.)
+        case (N_PRINT)
+            if (warning_on(W_FORMAT_REVERSION) .or. warning_on(W_FORMAT_UNUSED)) call format_items(n)
+        case (N_BINARY)
+            call binary(n)
+        end select
+        call typed_node(nodes(n)%a)
+        call typed_node(nodes(n)%b)
+        call typed_node(cfield(n))
+        call typed_node(dfield(n))
+        do i = 1, nkids(n)
+            call typed_node(kid(n, i))
+        end do
+    end subroutine typed_node
+
+    !> The initializers of declaration d, converted to its type.
+    subroutine initializers(d)
+        integer, intent(in) :: d
+        integer :: j, e
+        type(tinfo_t) :: t
+        integer :: tl
+        if (iand(nodes(d)%ival, int(DECL_POINTER, i8)) /= 0) return
+        do j = 1, nkids(d)
+            e = kid(d, j)
+            if (nodes(e)%kind /= N_ENTITY .or. nodes(e)%a == 0 .or. nodes(e)%ival == 1) cycle
+            t = name_tinfo(scopes(nscopes), nodes(e)%name)
+            if (t%ty == TT_NONE) t = decl_tinfo(d)
+            tl = -1
+            if (nodes(d)%op == BASE_CHARACTER) tl = length_of(d)
+            call converted(nodes(e)%a, t, tl, .true.)
+        end do
+    end subroutine initializers
+
+    !> The type declaration d gives, where its kind is a literal (or none).
+    function decl_tinfo(d) result(t)
+        integer, intent(in) :: d
+        type(tinfo_t) :: t
+        integer :: k
+        t = tinfo_t()
+        k = 4
+        if (nodes(d)%a /= 0) k = const_int(nodes(d)%a)
+        select case (nodes(d)%op)
+        case (BASE_REAL); t%ty = TT_REAL
+        case (BASE_DOUBLE); t%ty = TT_REAL; k = 8
+        case (BASE_COMPLEX); t%ty = TT_COMPLEX
+        case (BASE_DCOMPLEX); t%ty = TT_COMPLEX; k = 8
+        case (BASE_CHARACTER); t%ty = TT_CHAR; k = 1
+        case default; return
+        end select
+        if (k <= 0) t%ty = TT_NONE
+        t%kind = k
+    end function decl_tinfo
+
+    !> Value e converted to type t (of a variable of CHARACTER length tl, or
+    !> -1 for unknown), as assignment or an initializer converts it.
+    subroutine converted(e, t, tl, init)
+        integer, intent(in) :: e, tl
+        type(tinfo_t), intent(in) :: t
+        logical, intent(in) :: init
+        integer :: vl
+        if (e <= 0) return
+        if (t%ty == TT_REAL .or. t%ty == TT_COMPLEX) then
+            call int_quotient(e, t)
+            call widened(e, t)
+        else if (t%ty == TT_CHAR .and. tl >= 0) then
+            vl = const_len(e)
+            if (vl > tl) then
+                if (init) then
+                    call warning(W_CHARACTER_TRUNCATION, nodes(e)%line, nodes(e)%col, &
+                                 'CHARACTER expression is being truncated ('//int_str(int(vl, i8))//'/'// &
+                                 int_str(int(tl, i8))//')')
+                else
+                    call warning(W_CHARACTER_TRUNCATION, nodes(e)%line, nodes(e)%col, &
+                                 'CHARACTER expression will be truncated in assignment ('//int_str(int(vl, i8))// &
+                                 '/'//int_str(int(tl, i8))//')')
+                end if
+            end if
+        end if
+    end subroutine converted
+
+    !> An arithmetic operation of REAL or COMPLEX type: its INTEGER operand
+    !> converted, and its default REAL operand widened; and an INTEGER
+    !> division of constants with a remainder.
+    subroutine binary(n)
+        integer, intent(in) :: n
+        type(tinfo_t) :: t
+        integer(i8) :: p, q
+        logical :: okp, okq
+        select case (nodes(n)%op)
+        case (OP_ADD, OP_SUB, OP_MUL, OP_DIV)
+        case default
+            return
+        end select
+        t = ann(n)
+        if (t%ty == TT_INT .and. nodes(n)%op == OP_DIV) then
+            call int_value(nodes(n)%a, p, okp)
+            call int_value(nodes(n)%b, q, okq)
+            if (okp .and. okq) then
+                if (q /= 0) then
+                    if (mod(p, q) /= 0) call warning(W_INTEGER_DIVISION, nodes(n)%line, nodes(n)%col, &
+                                                     'INTEGER division truncated to constant '//int_str(p/q))
+                end if
+            end if
+            return
+        end if
+        if (t%ty /= TT_REAL .and. t%ty /= TT_COMPLEX) return
+        call operand(nodes(n)%a)
+        call operand(nodes(n)%b)
+    contains
+        subroutine operand(o)
+            integer, intent(in) :: o
+            if (o <= 0) return
+            if (ann(o)%ty == TT_INT) then
+                call int_quotient(o, t)
+            else
+                call widened(o, t)
+            end if
+        end subroutine operand
+    end subroutine binary
+
+    !> e, of INTEGER type, converted to t: an INTEGER division in it whose
+    !> quotient is converted (through +, - and *, not in a function's
+    !> arguments) truncates first.
+    recursive subroutine int_quotient(e, t)
+        integer, intent(in) :: e
+        type(tinfo_t), intent(in) :: t
+        integer :: x, i
+        x = unparen(e)
+        if (x <= 0) return
+        if (nodes(x)%kind == N_ARRAY_CONS .and. nodes(x)%op == 0) then
+            do i = 1, nkids(x)
+                call int_quotient(kid(x, i), t)
+            end do
+            return
+        end if
+        if (ann(x)%ty /= TT_INT) return
+        select case (nodes(x)%kind)
+        case (N_BINARY)
+            select case (nodes(x)%op)
+            case (OP_DIV)
+                call warning(W_INTEGER_DIVISION, nodes(x)%line, nodes(x)%col, 'INTEGER division: the quotient is '// &
+                             'truncated before its conversion to '//tname(t))
+            case (OP_ADD, OP_SUB, OP_MUL)
+                call int_quotient(nodes(x)%a, t)
+                call int_quotient(nodes(x)%b, t)
+            end select
+        case (N_UNARY)
+            if (nodes(x)%op == OP_NEG .or. nodes(x)%op == OP_PLUS) call int_quotient(nodes(x)%a, t)
+        end select
+    end subroutine int_quotient
+
+    !> e, a default REAL (or COMPLEX) constant of literals, converted to the
+    !> higher kind of t: reported where its value is not the constant's.
+    recursive subroutine widened(e, t)
+        integer, intent(in) :: e
+        type(tinfo_t), intent(in) :: t
+        integer :: x, i
+        real(sp) :: v4
+        real(qp) :: vq
+        logical :: ok
+        character(:), allocatable :: msg, txt
+        x = e
+        if (x <= 0) return
+        if (nodes(x)%kind == N_ARRAY_CONS .and. nodes(x)%op == 0) then
+            do i = 1, nkids(x)
+                call widened(kid(x, i), t)
+            end do
+            return
+        end if
+        if (t%kind <= 4) return
+        if (ann(x)%ty /= TT_REAL .and. ann(x)%ty /= TT_COMPLEX) return
+        if (ann(x)%kind /= 4) return
+        if (nodes(x)%kind == N_CPLX) then
+            call widened(nodes(x)%a, t)
+            call widened(nodes(x)%b, t)
+            return
+        end if
+        if (.not. has_real(x)) return
+        call evaluate(x, v4, vq, ok)
+        if (.not. ok) return
+        if (real(v4, qp) == vq) return
+        txt = literal_text(x)
+        if (len(txt) > 0) then
+            msg = 'default REAL constant '//txt//' is '//g15(real(v4, dp))//' as '//tname(t)// &
+                  ': write it with the kind'
+            if (t%kind == 8) msg = msg//', as '//double_text(txt)
+        else
+            msg = 'default REAL constant expression is '//g15(real(v4, dp))//' as '//tname(t)//', not '// &
+                  g15(real(vq, dp))//': write its constants with the kind'
+        end if
+        call warning(W_PRECISION_LOSS, nodes(x)%line, nodes(x)%col, msg)
+    end subroutine widened
+
+    !> Whether e has a REAL literal in it.
+    recursive logical function has_real(e) result(yes)
+        integer, intent(in) :: e
+        yes = .false.
+        if (e <= 0) return
+        if (nodes(e)%kind == N_REAL) then
+            yes = .true.
+            return
+        end if
+        yes = has_real(nodes(e)%a) .or. has_real(nodes(e)%b)
+    end function has_real
+
+    !> The text of e if it is a REAL literal (or one negated), else ''.
+    function literal_text(e) result(s)
+        integer, intent(in) :: e
+        character(:), allocatable :: s
+        s = ''
+        if (nodes(e)%kind == N_REAL) then
+            s = nodes(e)%name
+        else if (nodes(e)%kind == N_UNARY .and. nodes(e)%op == OP_NEG) then
+            if (nodes(nodes(e)%a)%kind == N_REAL) s = '-'//nodes(nodes(e)%a)%name
+        end if
+    end function literal_text
+
+    !> REAL literal s written as a double precision one (0.1 as 0.1d0).
+    function double_text(s) result(d)
+        character(*), intent(in) :: s
+        character(:), allocatable :: d
+        integer :: k
+        k = scan(s, 'eE')
+        if (k > 0) then
+            d = s(1:k - 1)//'d'//s(k + 1:)
+        else
+            d = s//'d0'
+        end if
+    end function double_text
+
+    !> The value of e, a constant of default REAL and INTEGER literals by +,
+    !> -, * and /: in REAL(4) arithmetic (v4) and in REAL(16) (vq). ok is
+    !> false for any other expression (as one with a kind).
+    recursive subroutine evaluate(e, v4, vq, ok)
+        integer, intent(in) :: e
+        real(sp), intent(out) :: v4
+        real(qp), intent(out) :: vq
+        logical, intent(out) :: ok
+        real(sp) :: a4, b4
+        real(qp) :: aq, bq
+        integer(i8) :: iv
+        integer :: ios
+        ok = .false.
+        v4 = 0
+        vq = 0
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_REAL)
+            if (scan(nodes(e)%name, '_dDqQ') > 0) return
+            read (nodes(e)%name, *, iostat=ios) v4
+            if (ios /= 0) return
+            read (nodes(e)%name, *, iostat=ios) vq
+            ok = ios == 0
+        case (N_INT)
+            call int_value(e, iv, ok)
+            v4 = real(iv, sp)
+            vq = real(iv, qp)
+        case (N_UNARY)
+            if (nodes(e)%op /= OP_NEG .and. nodes(e)%op /= OP_PLUS) return
+            call evaluate(nodes(e)%a, v4, vq, ok)
+            if (nodes(e)%op == OP_NEG) then
+                v4 = -v4
+                vq = -vq
+            end if
+        case (N_BINARY)
+            call evaluate(nodes(e)%a, a4, aq, ok)
+            if (.not. ok) return
+            call evaluate(nodes(e)%b, b4, bq, ok)
+            if (.not. ok) return
+            select case (nodes(e)%op)
+            case (OP_ADD); v4 = a4 + b4; vq = aq + bq
+            case (OP_SUB); v4 = a4 - b4; vq = aq - bq
+            case (OP_MUL); v4 = a4*b4; vq = aq*bq
+            case (OP_DIV)
+                if (b4 == 0) then
+                    ok = .false.
+                    return
+                end if
+                v4 = a4/b4
+                vq = aq/bq
+            case default
+                ok = .false.
+            end select
+        end select
+    end subroutine evaluate
+
+    function g15(x) result(s)
+        real(dp), intent(in) :: x
+        character(:), allocatable :: s
+        character(40) :: buf
+        integer :: k, e
+        write (buf, '(g0.15)') x
+        s = trim(adjustl(buf))
+        ! (Without the zeros that end the digits: 0.333333333333333, 0.5.)
+        e = scan(s, 'eE')
+        if (e == 0) e = len(s) + 1
+        if (index(s(1:e - 1), '.') == 0) return
+        k = e - 1
+        do while (k > 1 .and. s(k:k) == '0')
+            k = k - 1
+        end do
+        if (s(k:k) == '.') k = k + 1
+        s = s(1:k)//s(e:)
+    end function g15
+
+    !> The type t as Fortran names it: REAL(8), COMPLEX(4).
+    function tname(t) result(s)
+        type(tinfo_t), intent(in) :: t
+        character(:), allocatable :: s
+        if (t%ty == TT_COMPLEX) then
+            s = 'COMPLEX('//int_str(int(t%kind, i8))//')'
+        else
+            s = 'REAL('//int_str(int(t%kind, i8))//')'
+        end if
+    end function tname
+
+    !> The declaration of name in the scopes enclosing the statement (the
+    !> innermost first), or 0.
+    integer function find_decl(name) result(d)
+        character(*), intent(in) :: name
+        integer :: k, i, j, s
+        do k = nscopes, 1, -1
+            do i = 1, nkids(scopes(k))
+                s = kid(scopes(k), i)
+                if (nodes(s)%kind /= N_DECL) cycle
+                do j = 1, nkids(s)
+                    if (nodes(kid(s, j))%name == name) then
+                        d = s
+                        return
+                    end if
+                end do
+            end do
+        end do
+        d = 0
+    end function find_decl
+
+    !> The CHARACTER length declaration d gives, if constant; else -1.
+    integer function length_of(d) result(l)
+        integer, intent(in) :: d
+        l = -1
+        if (d <= 0) return
+        if (nodes(d)%op /= BASE_CHARACTER) return
+        if (iand(nodes(d)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, i8)) /= 0) return
+        if (cfield(d) == 0) then
+            l = 1
+        else
+            l = const_int(cfield(d))
+        end if
+    end function length_of
+
+    !> The value of e if it is an INTEGER literal or a named constant whose
+    !> value is one; else -1.
+    recursive integer function const_int(e) result(v)
+        integer, intent(in) :: e
+        integer(i8) :: iv
+        logical :: ok
+        integer :: d, j, x
+        v = -1
+        if (e <= 0) return
+        x = e
+        if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+        if (x <= 0) return
+        if (nodes(x)%kind == N_INT) then
+            call int_value(x, iv, ok)
+            if (ok .and. iv >= 0 .and. iv < huge(v)) v = int(iv)
+        else if (nodes(x)%kind == N_NAME) then
+            d = find_decl(nodes(x)%name)
+            if (d == 0) return
+            if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) return
+            do j = 1, nkids(d)
+                if (nodes(kid(d, j))%name /= nodes(x)%name) cycle
+                if (nodes(kid(d, j))%a == 0) return
+                if (nodes(nodes(kid(d, j))%a)%kind == N_INT) v = const_int(nodes(kid(d, j))%a)
+            end do
+        end if
+    end function const_int
+
+    !> The CHARACTER length of the variable target x of an assignment (a
+    !> whole variable, or an element of an array), if constant; else -1.
+    integer function target_len(x) result(l)
+        integer, intent(in) :: x
+        integer :: d
+        l = -1
+        if (x <= 0) return
+        if (ann(x)%ty /= TT_CHAR) return
+        select case (nodes(x)%kind)
+        case (N_NAME)
+            l = length_of(find_decl(nodes(x)%name))
+        case (N_CALL)
+            ! (An element of an array; not a substring.)
+            d = find_decl(nodes(x)%name)
+            if (d == 0) return
+            if (.not. is_array_decl(d, nodes(x)%name)) return
+            l = length_of(d)
+        end select
+    end function target_len
+
+    !> Whether declaration d declares name an array.
+    logical function is_array_decl(d, name)
+        integer, intent(in) :: d
+        character(*), intent(in) :: name
+        integer :: j
+        is_array_decl = nodes(d)%b /= 0
+        do j = 1, nkids(d)
+            if (nodes(kid(d, j))%name == name .and. nodes(kid(d, j))%b /= 0) is_array_decl = .true.
+        end do
+    end function is_array_decl
+
+    !> The length of CHARACTER expression e, if constant: a literal, a
+    !> variable or constant of constant length, their concatenations; else
+    !> -1.
+    recursive integer function const_len(e) result(l)
+        integer, intent(in) :: e
+        integer :: x, a, b
+        l = -1
+        x = unparen(e)
+        if (x <= 0) return
+        if (ann(x)%ty /= TT_CHAR) return
+        select case (nodes(x)%kind)
+        case (N_STR)
+            l = len(nodes(x)%name)
+        case (N_NAME)
+            l = length_of(find_decl(nodes(x)%name))
+        case (N_BINARY)
+            if (nodes(x)%op /= OP_CONCAT) return
+            a = const_len(nodes(x)%a)
+            b = const_len(nodes(x)%b)
+            if (a >= 0 .and. b >= 0) l = a + b
+        end select
+    end function const_len
+
+    !> A PRINT or WRITE n with a constant format, and items whose number is
+    !> known: more items than the data edit descriptors of the format (which
+    !> starts new records, format reversion), where all are scalars and the
+    !> last record is left part filled (not '(a)' for several lines); or fewer,
+    !> ending at a data edit descriptor (or group) of the format's top level
+    !> that leaves a later one unreached.
+    subroutine format_items(n)
+        integer, intent(in) :: n
+        character(:), allocatable :: msg
+        integer :: at, i, j, depth, last
+        integer(i8) :: total, nd, c, got
+        logical :: scalars
+        if (nodes(n)%a <= 0) return
+        if (nodes(nodes(n)%a)%kind /= N_STR) return
+        if (nodes(n)%name == 'unformatted') return
+        call parse_format(nodes(nodes(n)%a)%name, current_fmt, msg, at)
+        if (len(msg) > 0 .or. .not. current_fmt%has_data) return
+        total = 0
+        scalars = .true.
+        do i = 1, nkids(n)
+            c = item_count(kid(n, i), scalars)
+            if (c < 0) return
+            total = total + c
+        end do
+        if (total == 0) return
+        nd = data_count(1, current_fmt%ne)
+        if (nd >= 0 .and. total > nd) then
+            if (scalars .and. mod(total, max(nd, 1_i8)) /= 0) call warning(W_FORMAT_REVERSION, nodes(nodes(n)%a)%line, nodes(nodes(n)%a)%col, &
+                                      'more output items ('//int_str(total)//') than data edit descriptors ('// &
+                                      int_str(nd)//') in the format: format reversion writes the rest on new records')
+            return
+        end if
+        ! The top-level descriptors and groups, until the items run out.
+        got = 0
+        j = 1
+        do while (j <= current_fmt%ne)
+            last = j
+            if (current_fmt%e(j)%kind == ED_GSTART) then
+                depth = 0
+                do last = j, current_fmt%ne
+                    if (current_fmt%e(last)%kind == ED_GSTART) depth = depth + 1
+                    if (current_fmt%e(last)%kind == ED_GEND) depth = depth - 1
+                    if (depth == 0) exit
+                end do
+            end if
+            c = data_count(j, last)
+            if (got >= total .and. c /= 0) then
+                call warning(W_FORMAT_UNUSED, nodes(nodes(n)%a)%line, nodes(nodes(n)%a)%col, &
+                             int_str(total)//' output items, but the format has more data edit descriptors: the '// &
+                             'rest of the format is not used')
+                return
+            end if
+            if (c < 0) return
+            got = got + c
+            if (got > total) return
+            j = last + 1
+        end do
+    end subroutine format_items
+
+    !> The output items item stands for, if known (a scalar, an array of
+    !> constant shape, an implied DO with constant limits), COMPLEX ones
+    !> counting twice; else -1. scalars is set false for an array or
+    !> implied DO.
+    recursive integer(i8) function item_count(item, scalars) result(c)
+        integer, intent(in) :: item
+        logical, intent(inout) :: scalars
+        integer(i8) :: lo, hi, st, trips, each
+        logical :: ok
+        integer :: i
+        c = -1
+        if (item <= 0) return
+        if (nodes(item)%kind == N_IMPLIED_DO) then
+            scalars = .false.
+            call int_value(nodes(item)%b, lo, ok)
+            if (.not. ok) return
+            call int_value(cfield(item), hi, ok)
+            if (.not. ok) return
+            st = 1
+            if (dfield(item) > 0) then
+                call int_value(dfield(item), st, ok)
+                if (.not. ok .or. st == 0) return
+            end if
+            trips = max(0_i8, (hi - lo + st)/st)
+            c = 0
+            do i = 1, nkids(item)
+                each = item_count(kid(item, i), scalars)
+                if (each < 0) then
+                    c = -1
+                    return
+                end if
+                c = c + trips*each
+            end do
+            return
+        end if
+        select case (ann(item)%ty)
+        case (TT_NONE, TT_DERIVED)
+            return
+        end select
+        each = 1
+        if (ann(item)%ty == TT_COMPLEX) each = 2
+        if (ann(item)%rank == 0) then
+            c = each
+            return
+        end if
+        scalars = .false.
+        trips = array_size(item)
+        if (trips >= 0) c = each*trips
+    end function item_count
+
+    !> The size of array x if it is a whole array of constant shape; else -1.
+    integer(i8) function array_size(x) result(s)
+        integer, intent(in) :: x
+        integer :: d, j, sh, b, lo, hi
+        s = -1
+        if (nodes(x)%kind /= N_NAME) return
+        d = find_decl(nodes(x)%name)
+        if (d == 0) return
+        sh = nodes(d)%b
+        do j = 1, nkids(d)
+            if (nodes(kid(d, j))%name == nodes(x)%name .and. nodes(kid(d, j))%b /= 0) sh = nodes(kid(d, j))%b
+        end do
+        if (sh == 0) return
+        if (nodes(sh)%ival == 1) return
+        s = 1
+        do j = 1, nkids(sh)
+            b = kid(sh, j)
+            if (nodes(b)%kind == N_RANGE) then
+                if (nodes(b)%ival == 1 .or. nodes(b)%a == 0 .or. nodes(b)%b == 0) then
+                    s = -1
+                    return
+                end if
+                lo = const_int_signed(nodes(b)%a)
+                hi = const_int_signed(nodes(b)%b)
+                if (lo == -huge(lo) .or. hi == -huge(hi)) then
+                    s = -1
+                    return
+                end if
+            else
+                lo = 1
+                hi = const_int(b)
+                if (hi < 0) then
+                    s = -1
+                    return
+                end if
+            end if
+            s = s*max(0, hi - lo + 1)
+        end do
+    contains
+        integer function const_int_signed(e) result(v)
+            integer, intent(in) :: e
+            integer(i8) :: iv
+            logical :: ok
+            call int_value(e, iv, ok)
+            v = -huge(v)
+            if (ok) then
+                v = int(iv)
+            else if (const_int(e) >= 0) then
+                v = const_int(e)
+            end if
+        end function const_int_signed
+    end function array_size
+
+    !> The data edit descriptors of format items a to b of the last format
+    !> parsed, counting repeats (groups too); -1 for an unlimited group.
+    recursive integer(i8) function data_count(a, b) result(c)
+        integer, intent(in) :: a, b
+        integer :: j, last, depth
+        integer(i8) :: inner
+        type(format_t), pointer :: f
+        c = 0
+        f => current_fmt
+        j = a
+        do while (j <= b)
+            select case (f%e(j)%kind)
+            case (ED_DATA)
+                c = c + f%e(j)%n
+                j = j + 1
+            case (ED_GSTART)
+                depth = 0
+                do last = j, b
+                    if (f%e(last)%kind == ED_GSTART) depth = depth + 1
+                    if (f%e(last)%kind == ED_GEND) depth = depth - 1
+                    if (depth == 0) exit
+                end do
+                inner = data_count(j + 1, last - 1)
+                if (inner < 0) then
+                    c = -1
+                    return
+                end if
+                if (inner > 0 .and. f%e(j)%n >= huge(1)/2) then
+                    c = -1
+                    return
+                end if
+                c = c + f%e(j)%n*inner
+                j = last + 1
+            case default
+                j = j + 1
+            end select
+        end do
+    end function data_count
+
+    !> Field c of node n where it is a node (for an N_FUNCTION it is the
+    !> prefix's base type, for an N_TYPEDEF and an N_USE a flag): else 0.
+    integer function cfield(n)
+        integer, intent(in) :: n
+        cfield = nodes(n)%c
+        select case (nodes(n)%kind)
+        case (N_FUNCTION, N_TYPEDEF, N_USE)
+            cfield = 0
+        end select
+    end function cfield
+
+    !> Field d of node n where it is a node (for an N_TYPEDEF a flag): else 0.
+    integer function dfield(n)
+        integer, intent(in) :: n
+        dfield = nodes(n)%d
+        if (nodes(n)%kind == N_TYPEDEF) dfield = 0
+    end function dfield
+
+end module sf_warnings

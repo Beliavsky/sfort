@@ -557,37 +557,19 @@ absent:
 
 Proposed 2026-12-21.
 
-## Warnings: a -W framework, and the warnings to add first
+## Warnings: more -W options
 
-sfort has no warnings: a program is accepted, rejected, or stopped at run
-time. Modeled on rfort's (see its `docs/usage.md`, about 100 warnings) and
-gfortran's: `-W<name>`, `-Wno-<name>`, `-Werror=<name>`, `-Wall`, `-Wextra`,
-gfortran's names where gfortran has the warning, each message at the
-source position as errors are. The entries above for `-Wunreachable`,
-`-Wunused`, `-Wdead-store` and `-Wunguarded-optional` use it.
-
-High priority: mistakes the run-time checks miss, or find only on the
-paths a run takes.
-
-- `-Wimplicit-save`: an initializer in a procedure's declaration gives the
-  variable SAVE (`integer :: count = 0` is not reset on each call); common
-  in LLM-written code.
-- `-Winteger-division`: an INTEGER quotient made REAL (`x = n/m` with REAL
-  x, `1/n*x`), and constant divisions with a remainder.
-- `-Wprecision-loss`: a default REAL literal or computation widened to a
-  higher kind (`real(dp) :: x = 0.1`).
-- `-Wcharacter-truncation`: a value of known length assigned or given as
-  initializer to a shorter CHARACTER variable.
-- `-Wshort-circuit` (`allocated(x) .and. size(x) > 0`) and `-Wmerge-guard`
-  (`merge(a(i), 0, i > 0)`, `merge(1/n, 0, n /= 0)`): with the
-  `.and.`/MERGE cases of `-Wunguarded-optional`.
-- `-Wformat-reversion` and `-Wformat-unused`: more output items than a
-  format's data edit descriptors (new records), or descriptors no item
-  reaches.
-- `-Wmaybe-uninitialized` (a local read on a path that does not assign it)
-  and `-Wintent-out-unset` (an INTENT(OUT) dummy some path does not
-  assign): sfort stops on such a read only on a path a run takes; the same
-  liveness as `-Wdead-store`.
+The framework (`-W<name>`, `-Wno-<name>`, `-Wall`, `-Wextra`, `-Werror`,
+`-Werror=<name>`; `sf_base`, `sf_warnings`) and the high-priority warnings
+are done (2026-12-23): `-Wimplicit-save`, `-Winteger-division`,
+`-Wprecision-loss`, `-Wcharacter-truncation`, `-Wshort-circuit`,
+`-Wmerge-guard`, `-Wformat-reversion`, `-Wformat-unused`,
+`-Wmaybe-uninitialized`, `-Wintent-out-unset` (see feature-status.md). The
+entries above for `-Wunreachable`, `-Wunused`, `-Wdead-store` and
+`-Wunguarded-optional` would use it. Still to do for those done: the flow
+analysis skips units with GO TO, and treats derived-type variables and the
+arguments of procedures outside the file as set; `-Wcharacter-truncation`
+and `-Wformat-*` know only constant lengths and sizes.
 
 Medium priority: cheap, since the backend has the analysis already; the
 warning reports what it would change.

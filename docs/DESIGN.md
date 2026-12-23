@@ -667,6 +667,31 @@ local date with daylight saving, sleeping and C's abort, comes from
 assignment `s = ctime(t)`; array arguments (ETIME's, LTIME's) are set
 element by element from the parts S_GNU_CLOCK computed (`gnu_parts`).
 
+## Warnings
+
+Warnings (`-W<name>`, all off by default) come after a successful compile,
+before the program runs: the driver parses the source again and types the
+tree with the backend's typing pass (`sf_typing`), as `--emit-fortran` does,
+since compiling rewrites the tree it compiles; `sf_warnings` then walks that
+tree. The second parse leaves out the `-std=` checks, which the first made.
+`warning` (in `sf_base`) keeps each warning once (code compiled twice, or a
+node visited twice, reports one) and `flush_warnings` writes them sorted by
+position; with `-Werror` it then stops. An error at compile time writes the
+warnings found so far first.
+
+The checks that need only the tree (`implicit-save`, `short-circuit`,
+`merge-guard`) look at its declarations and expressions. The flow analysis
+(`maybe-uninitialized`, `intent-out-unset`) follows each unit's statements
+with, for each variable it tracks, two bits: some path reaches here with the
+variable unset, some with it set; a point no path reaches has neither. The
+branches of IF and SELECT join (with the state before, where no branch need
+be taken); a loop's body is passed through until the state at its start no
+longer changes, then once more to report; EXIT and CYCLE add their states
+to their construct's. A unit with GO TO, an arithmetic IF or branch
+specifiers (END=, ERR=) is left out, as are variables others may set (see
+`find_vars`). The checks that need types (`integer-division`,
+`precision-loss`, `character-truncation`, `format-*`) take them from `ann`.
+
 ## FORTRAN 77 forms
 
 Fixed source form is turned into free form by `sf_fixed` before the lexer,

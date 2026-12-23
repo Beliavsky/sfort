@@ -25,7 +25,7 @@ module sf_format
               nml_find_group, nml_designator, nml_value_ahead, fmt_begin, fmt_int, fmt_real, fmt_real16, fmt_logical, fmt_string, fmt_end, &
               fmt_error, fmt_record, fmt_lens, fmt_nrec, fmt_push, fmt_pop, &
               in_begin, in_end, in_eof, fmt_in_begin, fmt_in_end, fmt_in_field, ld_begin, ld_next, &
-              LD_VALUE, LD_NULL, LD_STOP, LD_EOF
+              LD_VALUE, LD_NULL, LD_STOP, LD_EOF, ED_DATA, ED_GSTART, ED_GEND
 
     integer, parameter :: ED_DATA = 1, ED_STR = 2, ED_X = 3, ED_TL = 4, ED_TR = 5, ED_T = 6, &
                           ED_SLASH = 7, ED_COLON = 8, ED_SCALE = 9, ED_SIGN = 10, ED_ROUND = 11, &

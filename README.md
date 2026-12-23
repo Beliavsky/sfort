@@ -50,6 +50,7 @@ sfort -cpp -DDEBUG program.f90       # preprocess (#if, #define, ...); .F90 file
 sfort old.f                          # fixed source form, by the suffix (or -ffixed-form)
 sfort -std=f2008 --check prog.f90    # check against a standard (f90 ... f2023)
 sfort --check program.f90            # compile only, reporting errors
+sfort -Wall --check program.f90      # also warn about likely mistakes (see Warnings)
 sfort --dump program.f90             # also write the bytecode to standard error
 sfort --no-native program.f90        # interpret modules marked !$sfort native
 sfort --verbose program.f90          # report how native modules are built or loaded
@@ -64,6 +65,22 @@ sfort program.f90 -- a b c           # pass arguments a, b, c to the program
 
 Exit status: 0 on success or the program's STOP code, 1 for a source error and
 2 for a runtime error. Errors are reported as `file:line:col: error: message`.
+
+Warnings, all off by default, report likely mistakes that the run-time
+checks miss or find only on the paths a run takes, as
+`file:line:col: warning: message [-Wname]` in the order of the source.
+`-Wall` (or `-Wextra`) turns on all, `-W<name>` one, `-Wno-<name>` turns one
+off; `-Werror` makes those on errors (`-Werror=<name>` one), so that the
+program does not run. The warnings: `implicit-save` (a variable of a
+procedure initialized in its declaration, which gives it SAVE),
+`integer-division` (`x = n/m` with REAL x, and `1/2`), `precision-loss`
+(`real(dp) :: x = 0.1`), `character-truncation`, `short-circuit`
+(`allocated(x) .and. size(x) > 0`: Fortran may evaluate both operands),
+`merge-guard` (`merge(1/n, 0, n /= 0)`: MERGE evaluates all its arguments),
+`format-reversion` and `format-unused` (output items and data edit
+descriptors that do not match), `maybe-uninitialized` (a variable read where
+some path has not set it) and `intent-out-unset` (an INTENT(OUT) dummy or
+function result some path leaves unset). `sfort --help` describes each.
 
 With `--dep`, sfort reads the files of the modules a program uses, and of
 the modules those use, before it, in an order that works. It scans the

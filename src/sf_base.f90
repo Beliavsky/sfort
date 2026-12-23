@@ -12,6 +12,9 @@ module sf_base
     public :: i4, i8, sp, dp, qp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
               EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place
     public :: real_kind_for, int_kind_for, logical_kind_for
+    public :: warning, warning_option, any_warnings, flush_warnings, warning_on, W_IMPLICIT_SAVE, W_INTEGER_DIVISION, &
+              W_PRECISION_LOSS, W_CHARACTER_TRUNCATION, W_SHORT_CIRCUIT, W_MERGE_GUARD, W_FORMAT_REVERSION, &
+              W_FORMAT_UNUSED, W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, NWARN, WARNING_NAMES
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     !> REAL(16), quadruple precision: the host compiler's, so its arithmetic,
@@ -47,6 +50,32 @@ module sf_base
             integer(c_int), value :: status
         end subroutine c_exit
     end interface
+
+    !> The warnings, each named by its option -W<name>: off by default; -Wall
+    !> (and -Wextra) turns all on.
+    integer, parameter :: W_IMPLICIT_SAVE = 1, W_INTEGER_DIVISION = 2, W_PRECISION_LOSS = 3, &
+                          W_CHARACTER_TRUNCATION = 4, W_SHORT_CIRCUIT = 5, W_MERGE_GUARD = 6, &
+                          W_FORMAT_REVERSION = 7, W_FORMAT_UNUSED = 8, W_MAYBE_UNINITIALIZED = 9, &
+                          W_INTENT_OUT_UNSET = 10, NWARN = 10
+    character(*), parameter :: WARNING_NAMES(NWARN) = [character(22) :: 'implicit-save', 'integer-division', &
+        'precision-loss', 'character-truncation', 'short-circuit', 'merge-guard', 'format-reversion', &
+        'format-unused', 'maybe-uninitialized', 'intent-out-unset']
+    !> Whether each warning is on, and whether it is an error (-Werror=<name>,
+    !> or -Werror for all).
+    logical :: warning_on(NWARN) = .false., warning_is_error(NWARN) = .false.
+    logical :: werror_all = .false.
+    !> The warnings reported, as "w:line:col", so that code compiled twice
+    !> (two passes, specializations) reports each once.
+    character(:), allocatable :: warned
+    !> The warnings not yet written (flush_warnings writes them in the order
+    !> of the source).
+    type :: pending_t
+        integer :: line = 0, col = 0
+        logical :: error = .false.
+        character(:), allocatable :: msg
+    end type pending_t
+    type(pending_t), allocatable :: pending(:)
+    integer :: npending = 0
 
     !> The lines of the source that came from files in fixed form, whose
     !> program units have implicit typing by default (old code relies on it).
@@ -192,6 +221,8 @@ contains
     subroutine quit(code)
         integer, intent(in) :: code
         procedure(hook_proc), pointer :: h
+        ! (Warnings of a compilation that ends otherwise, as the REPL's.)
+        call flush_warnings(.true.)
         if (associated(exit_hook) .and. .not. failing) then
             h => exit_hook
             exit_hook => null()
@@ -202,7 +233,6 @@ contains
         call c_exit(int(code, c_int))
     end subroutine quit
 
-    !> Report "file:line:col: error: message" on standard error and exit.
     !> A warning at line, col of the source (as die writes an error).
     subroutine warn(line, col, msg)
         integer, intent(in) :: line, col
@@ -214,6 +244,134 @@ contains
         write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
             int_str(int(col, i8))//': warning: '//msg
     end subroutine warn
+
+    !> Warning w at line, col, if it is on: "file:line:col: warning: message
+    !> [-Wname]", as gfortran writes one; an error with -Werror.
+    subroutine warning(w, line, col, msg)
+        integer, intent(in) :: w, line, col
+        character(*), intent(in) :: msg
+        character(:), allocatable :: key
+        if (.not. warning_on(w)) return
+        key = ' '//int_str(int(w, i8))//':'//int_str(int(line, i8))//':'//int_str(int(col, i8))//' '
+        if (.not. allocated(warned)) warned = ' '
+        if (index(warned, key) > 0) return
+        warned = warned//key(2:)
+        if (.not. allocated(pending)) allocate (pending(16))
+        if (npending == size(pending)) pending = [pending, pending]
+        npending = npending + 1
+        pending(npending)%line = line
+        pending(npending)%col = col
+        pending(npending)%error = warning_is_error(w) .or. werror_all
+        if (pending(npending)%error) then
+            pending(npending)%msg = msg//' [-Werror='//trim(WARNING_NAMES(w))//']'
+        else
+            pending(npending)%msg = msg//' [-W'//trim(WARNING_NAMES(w))//']'
+        end if
+    end subroutine warning
+
+    !> Write the warnings found so far, in the order of the source; exit if
+    !> one is an error (-Werror), unless only_write (before an error).
+    subroutine flush_warnings(only_write)
+        logical, intent(in), optional :: only_write
+        type(pending_t) :: tmp
+        integer :: i, j
+        logical :: err
+        character(:), allocatable :: where
+        integer :: at
+        if (npending == 0) return
+        do i = 2, npending
+            tmp = pending(i)
+            j = i - 1
+            do while (j >= 1)
+                if (pending(j)%line < tmp%line .or. (pending(j)%line == tmp%line .and. pending(j)%col <= tmp%col)) &
+                    exit
+                pending(j + 1) = pending(j)
+                j = j - 1
+            end do
+            pending(j + 1) = tmp
+        end do
+        err = .false.
+        flush (output_unit)
+        do i = 1, npending
+            if (pending(i)%error) then
+                err = .true.
+                call place(pending(i)%line, where, at)
+                write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
+                    int_str(int(pending(i)%col, i8))//': error: '//pending(i)%msg
+            else
+                call warn(pending(i)%line, pending(i)%col, pending(i)%msg)
+            end if
+        end do
+        npending = 0
+        if (present(only_write)) then
+            if (only_write) return
+        end if
+        if (err) then
+            failing = .true.
+            call quit(EXIT_SOURCE_ERROR)
+        end if
+    end subroutine flush_warnings
+
+    !> Whether any warning is on.
+    logical function any_warnings()
+        any_warnings = any(warning_on)
+    end function any_warnings
+
+    !> A -W option: -Wall, -Wextra, -Werror, -W<name>, -Wno-<name>,
+    !> -Werror=<name> (which also turns it on), -Wno-error=<name>. False for
+    !> an unknown name.
+    logical function warning_option(opt) result(ok)
+        character(*), intent(in) :: opt
+        character(:), allocatable :: name
+        logical :: on, err, noerr
+        integer :: w
+        ok = .true.
+        select case (opt)
+        case ('-Wall', '-Wextra')
+            warning_on = .true.
+            return
+        case ('-Werror')
+            werror_all = .true.
+            return
+        end select
+        ok = .false.
+        if (len(opt) < 3) return
+        if (opt(1:2) /= '-W') return
+        name = opt(3:)
+        on = .true.
+        err = .false.
+        noerr = .false.
+        if (len(name) > 9) then
+            if (name(1:9) == 'no-error=') then
+                noerr = .true.
+                name = name(10:)
+            end if
+        end if
+        if (.not. noerr .and. len(name) > 6) then
+            if (name(1:6) == 'error=') then
+                err = .true.
+                name = name(7:)
+            end if
+        end if
+        if (.not. noerr .and. .not. err .and. len(name) > 3) then
+            if (name(1:3) == 'no-') then
+                on = .false.
+                name = name(4:)
+            end if
+        end if
+        do w = 1, NWARN
+            if (name /= trim(WARNING_NAMES(w))) cycle
+            ok = .true.
+            if (noerr) then
+                warning_is_error(w) = .false.
+            else if (err) then
+                warning_on(w) = .true.
+                warning_is_error(w) = .true.
+            else
+                warning_on(w) = on
+            end if
+        end do
+    end function warning_option
 
     !> The file holding line of the source, and the line in that file.
     subroutine place(line, where, at)
@@ -260,6 +418,7 @@ contains
             end do
         end if
         failing = .true.
+        call flush_warnings(.true.)
         flush (output_unit)
         write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
             int_str(int(col, i8))//': error: '//msg

@@ -22,6 +22,7 @@ module sf_driver
     use sf_repl, only: repl_main
     use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file
     use sf_fixed, only: fixed_to_free
+    use sf_warnings, only: tree_warnings
     use sf_modfile, only: mod_stub, mstring_t => string_t
     use sf_fpm, only: toml_entry_t, toml_read, toml_get, toml_count, toml_keys, toml_has_table, ARRAY_SEP
     implicit none
@@ -401,6 +402,17 @@ contains
                         cycle
                     end if
                 end if
+                if (len(arg) > 2) then
+                    if (arg(1:2) == '-W') then
+                        if (.not. warning_option(arg)) then
+                            write (error_unit, '(a)') 'sfort: unknown warning in '//arg//'; see --help for the '// &
+                                'warnings'
+                            call quit(EXIT_SOURCE_ERROR)
+                        end if
+                        deallocate (arg)
+                        cycle
+                    end if
+                end if
                 if (arg(1:1) == '-') then
                     write (error_unit, '(a)') 'sfort: unknown option "'//arg//'"; see --help'
                     call quit(EXIT_SOURCE_ERROR)
@@ -444,6 +456,7 @@ contains
         end if
         call register_native(src)
         call compile_program(parse_source(src))
+        call warnings_of(src)
         call report_long_line()
         if (dump) call dump_bytecode()
         if (native_probe) call build_libraries()
@@ -451,6 +464,25 @@ contains
         call vm_run(1, .false.)
         call quit(0)
     end subroutine run_command_line
+
+    !> The warnings asked for (-W) of the program in src, compiled: of its
+    !> tree parsed again and typed, as the backend does, since compiling
+    !> rewrites the tree it compiles. (The second parse leaves out -std=
+    !> checks, which the first reported.)
+    subroutine warnings_of(src)
+        character(*), intent(in) :: src
+        integer :: root, saved_std
+        if (.not. any_warnings()) return
+        saved_std = std_level
+        std_level = 0
+        root = parse_source(src)
+        std_level = saved_std
+        typing_implicit = implicit_typing
+        typing_undefined = allow_undefined
+        call type_file(root)
+        call tree_warnings(root)
+        call flush_warnings()
+    end subroutine warnings_of
 
     !> The Fortran backend. The program is first compiled to bytecode, which
     !> reports any error as running it would; the tree the backend uses is a
@@ -474,6 +506,8 @@ contains
             end do
         end if
         call type_file(root)
+        if (any_warnings()) call tree_warnings(root)
+        call flush_warnings()
         if (want_types) call dump_types(error_unit)
         call emit_fortran(root, src, srcname, text, summary)
         if (native_verbose) write (error_unit, '(a)', advance='no') summary
@@ -946,6 +980,25 @@ contains
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
         write (output_unit, '(a)') '  -fwrapv            INTEGER overflow wraps around, as with gfortran -fwrapv (by default'
         write (output_unit, '(a)') '                     it is an error)'
+        write (output_unit, '(a)') '  -Wall, -Wextra     turn on all the warnings below (all are off by default)'
+        write (output_unit, '(a)') '  -W<name>           turn on a warning; -Wno-<name> turns it off; -Werror=<name> makes it'
+        write (output_unit, '(a)') '                     an error, -Werror all that are on. The warnings:'
+        write (output_unit, '(a)') '    implicit-save         a variable of a procedure initialized in its declaration, which'
+        write (output_unit, '(a)') '                          gives it SAVE: it is not set again on each call'
+        write (output_unit, '(a)') '    integer-division      an INTEGER quotient converted to REAL (x = n/m), or a'
+        write (output_unit, '(a)') '                          constant one truncated (1/2)'
+        write (output_unit, '(a)') '    precision-loss        a default REAL constant that is not exact, such as 0.1,'
+        write (output_unit, '(a)') '                          converted to a higher kind'
+        write (output_unit, '(a)') '    character-truncation  a CHARACTER value of known length truncated by an'
+        write (output_unit, '(a)') '                          assignment or initializer'
+        write (output_unit, '(a)') '    short-circuit         x tested in the first operand of .and. or .or. and used in'
+        write (output_unit, '(a)') '                          the second (allocated(x) .and. size(x) > 0): both may run'
+        write (output_unit, '(a)') '    merge-guard           a MERGE source that uses what its mask tests: both run'
+        write (output_unit, '(a)') '    format-reversion      more scalar output items than data edit descriptors in the'
+        write (output_unit, '(a)') '                          format, the last record part filled'
+        write (output_unit, '(a)') '    format-unused         data edit descriptors of a format that no output item reaches'
+        write (output_unit, '(a)') '    maybe-uninitialized   a variable read where some path has not set it'
+        write (output_unit, '(a)') '    intent-out-unset      an INTENT(OUT) dummy or function result some path leaves unset'
         write (output_unit, '(a)') '  --complex-as-real  pass a COMPLEX array to a REAL dummy array as twice as many REALs'
         write (output_unit, '(a)') '                     (real and imaginary parts), and a REAL one to a COMPLEX dummy'
         write (output_unit, '(a)') '                     as half as many COMPLEX values, as old programs do'
