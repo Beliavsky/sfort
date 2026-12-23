@@ -14,7 +14,7 @@ module sf_base
     public :: real_kind_for, int_kind_for, logical_kind_for
     public :: warning, warning_option, any_warnings, flush_warnings, warning_on, W_IMPLICIT_SAVE, W_INTEGER_DIVISION, &
               W_PRECISION_LOSS, W_CHARACTER_TRUNCATION, W_SHORT_CIRCUIT, W_MERGE_GUARD, W_FORMAT_REVERSION, &
-              W_FORMAT_UNUSED, W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, NWARN, WARNING_NAMES
+              W_FORMAT_UNUSED, W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_UNNAMED_OPTIONAL, NWARN, WARNING_NAMES
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     !> REAL(16), quadruple precision: the host compiler's, so its arithmetic,
@@ -52,14 +52,15 @@ module sf_base
     end interface
 
     !> The warnings, each named by its option -W<name>: off by default; -Wall
-    !> (and -Wextra) turns all on.
+    !> turns on those of likely mistakes, -Wextra all (unnamed-optional, of
+    !> style, too).
     integer, parameter :: W_IMPLICIT_SAVE = 1, W_INTEGER_DIVISION = 2, W_PRECISION_LOSS = 3, &
                           W_CHARACTER_TRUNCATION = 4, W_SHORT_CIRCUIT = 5, W_MERGE_GUARD = 6, &
                           W_FORMAT_REVERSION = 7, W_FORMAT_UNUSED = 8, W_MAYBE_UNINITIALIZED = 9, &
-                          W_INTENT_OUT_UNSET = 10, NWARN = 10
+                          W_INTENT_OUT_UNSET = 10, W_UNNAMED_OPTIONAL = 11, NWARN = 11
     character(*), parameter :: WARNING_NAMES(NWARN) = [character(22) :: 'implicit-save', 'integer-division', &
         'precision-loss', 'character-truncation', 'short-circuit', 'merge-guard', 'format-reversion', &
-        'format-unused', 'maybe-uninitialized', 'intent-out-unset']
+        'format-unused', 'maybe-uninitialized', 'intent-out-unset', 'unnamed-optional']
     !> Whether each warning is on, and whether it is an error (-Werror=<name>,
     !> or -Werror for all).
     logical :: warning_on(NWARN) = .false., warning_is_error(NWARN) = .false.
@@ -327,7 +328,11 @@ contains
         integer :: w
         ok = .true.
         select case (opt)
-        case ('-Wall', '-Wextra')
+        case ('-Wall')
+            warning_on = .true.
+            warning_on(W_UNNAMED_OPTIONAL) = .false.
+            return
+        case ('-Wextra')
             warning_on = .true.
             return
         case ('-Werror')

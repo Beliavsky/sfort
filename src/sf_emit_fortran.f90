@@ -9594,6 +9594,18 @@ contains
                         vals(q) = nodes(vals(q))%a
                     end if
                 end do
+                ! (Arguments given by position to OPTIONAL dummies, and those
+                ! after, with their keywords.)
+                block
+                    type(why_t), allocatable :: okw(:)
+                    integer :: oat
+                    call optional_keywords(st, okw, oat)
+                    if (oat > 0) then
+                        do q = 1, nkids(st)
+                            if (len(kws(q)%s) == 0) kws(q)%s = okw(q)%s
+                        end do
+                    end if
+                end block
                 if (ann(st)%helper) then
                     call emit_call('sfort_tokenize', kws, vals, lb)
                 else if (any_zarg(vals)) then
@@ -10879,6 +10891,27 @@ contains
         end do
     end function list_text
 
+    !> The actual arguments of function reference e: those given by position
+    !> to an OPTIONAL dummy of a procedure with an explicit interface, and
+    !> all after, with their keywords (optional_keywords).
+    recursive function call_args_text(e) result(s)
+        integer, value :: e
+        character(:), allocatable :: s
+        type(why_t), allocatable :: kws(:)
+        integer :: j, at
+        call optional_keywords(e, kws, at)
+        if (at == 0) then
+            s = list_text(e)
+            return
+        end if
+        s = ''
+        do j = 1, nkids(e)
+            if (j > 1) s = s//', '
+            if (len(kws(j)%s) > 0) s = s//kws(j)%s//'='
+            s = s//expr_text(kid(e, j))
+        end do
+    end function call_args_text
+
     !> Whether format node f is NML=group.
     logical function nml_format(f)
         integer, value :: f
@@ -11274,7 +11307,7 @@ contains
                 else if (nodes(e)%d /= 0) then
                     nm = nm//'('//params_text(nodes(e)%d)//')'
                 end if
-                args = list_text(e)
+                args = call_args_text(e)
                 s = nm//'('//args//')'
                 ! (DBLE(x) is REAL(x, KIND(0D0)); DCMPLX(x, y), CMPLX of that
                 ! kind.)

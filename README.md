@@ -69,7 +69,7 @@ Exit status: 0 on success or the program's STOP code, 1 for a source error and
 Warnings, all off by default, report likely mistakes that the run-time
 checks miss or find only on the paths a run takes, as
 `file:line:col: warning: message [-Wname]` in the order of the source.
-`-Wall` (or `-Wextra`) turns on all, `-W<name>` one, `-Wno-<name>` turns one
+`-Wall` turns on all but `unnamed-optional`, `-Wextra` all, `-W<name>` one, `-Wno-<name>` turns one
 off; `-Werror` makes those on errors (`-Werror=<name>` one), so that the
 program does not run. The warnings: `implicit-save` (a variable of a
 procedure initialized in its declaration, which gives it SAVE),
@@ -80,7 +80,10 @@ procedure initialized in its declaration, which gives it SAVE),
 `format-reversion` and `format-unused` (output items and data edit
 descriptors that do not match), `maybe-uninitialized` (a variable read where
 some path has not set it) and `intent-out-unset` (an INTENT(OUT) dummy or
-function result some path leaves unset). `sfort --help` describes each.
+function result some path leaves unset); and, of style, `unnamed-optional`
+(an argument of an OPTIONAL dummy of a procedure with an explicit
+interface given by position, not with its keyword). `sfort --help`
+describes each.
 
 With `--dep`, sfort reads the files of the modules a program uses, and of
 the modules those use, before it, in an order that works. It scans the

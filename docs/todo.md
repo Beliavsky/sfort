@@ -564,7 +564,8 @@ The framework (`-W<name>`, `-Wno-<name>`, `-Wall`, `-Wextra`, `-Werror`,
 are done (2026-12-23): `-Wimplicit-save`, `-Winteger-division`,
 `-Wprecision-loss`, `-Wcharacter-truncation`, `-Wshort-circuit`,
 `-Wmerge-guard`, `-Wformat-reversion`, `-Wformat-unused`,
-`-Wmaybe-uninitialized`, `-Wintent-out-unset` (see feature-status.md). The
+`-Wmaybe-uninitialized`, `-Wintent-out-unset`, and `-Wunnamed-optional`
+(see "Optional arguments by keyword" below; feature-status.md). The
 entries above for `-Wunreachable`, `-Wunused`, `-Wdead-store` and
 `-Wunguarded-optional` would use it. Still to do for those done: the flow
 analysis skips units with GO TO, and treats derived-type variables and the
@@ -600,28 +601,26 @@ Proposed 2026-12-21.
 
 ## Optional arguments by keyword
 
-An option (`--named-optional`) that makes an actual argument for an
-OPTIONAL dummy given by position an error, and the backend writing every
-such argument with its keyword. Positional optional arguments hide which
-are present (`call s(a, b, c)`), and adding a dummy to `s` silently shifts
-their meaning; keywords document the call and do not depend on the order.
+Positional optional arguments hide which are present (`call s(a, b, c)`),
+and adding a dummy to `s` silently shifts their meaning; keywords document
+the call and do not depend on the order.
 
-- Only where the interface is explicit (module and internal procedures,
-  interface blocks, procedure pointers and dummy procedures with an
-  interface): an external procedure without one has no dummy names.
-- A generic call: the names of the specific it resolves to (specifics may
-  name their dummies differently); a type-bound call: not the passed
-  object.
-- In the backend, once one argument has a keyword all later ones need one,
-  so a required dummy after an optional one is named too. Some
-  `EMIT-CONTAINS` lines will change.
-- sfix: a rewrite adding the keywords to the user's source, so the option
+Done (2026-12-23), for procedures with an explicit interface (module and
+internal procedures, interface bodies, the specific a generic call
+resolves to): `-Wunnamed-optional` (in `-Wextra`, not `-Wall`; with
+`-Werror=unnamed-optional`, an error) reports an argument given to an
+OPTIONAL dummy by position, and the backend writes it and every later
+argument (a required dummy after an optional one too) with its keyword.
+
+Still to do:
+- Type-bound calls (not the passed object), procedure pointers and dummy
+  procedures with an interface.
+- sfix: a rewrite adding the keywords to the user's source, so the warning
   finds the calls and sfix fixes them.
-
-To settle: intrinsics. `real(x, dp)`, `int(n, 8)`, `sum(a, 1)` and
-`index(s, t, .true.)` give optional arguments by position, the first two
-everywhere. Proposed: the option leaves intrinsics out by default
-(`--named-optional=all` includes them); the backend names those whose
-meaning is not clear from the position (DIM, MASK, BACK, ...) but not KIND.
+- Intrinsics. `real(x, dp)`, `int(n, 8)`, `sum(a, 1)` and
+  `index(s, t, .true.)` give optional arguments by position, the first two
+  everywhere. Proposed: an option (`-Wunnamed-optional=all`) includes
+  them; the backend names those whose meaning is not clear from the
+  position (DIM, MASK, BACK, ...) but not KIND.
 
 Proposed 2026-12-22.

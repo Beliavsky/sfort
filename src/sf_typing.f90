@@ -22,7 +22,7 @@ module sf_typing
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, typing_undefined, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
-    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc
+    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc, optional_keywords
     !> What the calls of the file pass for dummy procedures of its external
     !> procedures, one entry per call and position: the procedure called
     !> (pe_p, a node) and the dummy's position (pe_j); what is passed
@@ -70,6 +70,11 @@ module sf_typing
         !> An N_CALL: what it references (CALLEE_NONE ...), for the backend's
         !> test of whether a variable is ever defined.
         integer :: callee = CALLEE_NONE
+        !> An N_CALL or N_CALL_STMT of a procedure with an explicit interface
+        !> (a module or internal procedure, an interface body; the specific
+        !> of a generic): its N_FUNCTION node, whose dummies name the
+        !> arguments; else 0.
+        integer :: proc = 0
     end type tinfo_t
 
     !> An instance of a parameterized derived type (its TYPE definition node,
@@ -1138,6 +1143,66 @@ contains
         if (id == 0) return
         t = syms(id)%t
     end function name_tinfo
+
+    !> p if it is a procedure's node with its dummies (an N_FUNCTION with an
+    !> argument list; not a separate module procedure, MODULE PROCEDURE p,
+    !> whose dummies are its interface body's), else 0.
+    integer function interface_node(p) result(f)
+        integer, value :: p
+        f = 0
+        if (p <= 0 .or. p > size(nodes)) return
+        if (nodes(p)%kind /= N_FUNCTION) return
+        if (iand(nodes(p)%ival, int(FN_MODPROC, i8)) /= 0) return
+        f = p
+    end function interface_node
+
+    !> For each actual argument of call e (an N_CALL or N_CALL_STMT whose
+    !> procedure has an explicit interface, ann(e)%proc): the keyword of the
+    !> dummy it is given to by position, from the first OPTIONAL one on
+    !> (after a keyword all arguments need one); '' for one with a keyword
+    !> already, one before, and all where the procedure is not known.
+    !> optional_at is the first argument given to an OPTIONAL dummy by
+    !> position, or 0.
+    subroutine optional_keywords(e, kws, optional_at)
+        integer, value :: e
+        type(why_t), allocatable, intent(out) :: kws(:)
+        integer, intent(out) :: optional_at
+        integer :: f, j, nd
+        character(:), allocatable :: dn
+        allocate (kws(nkids(e)))
+        do j = 1, nkids(e)
+            kws(j)%s = ''
+        end do
+        optional_at = 0
+        if (e <= 0 .or. e > size(ann)) return
+        f = ann(e)%proc
+        if (f <= 0) return
+        nd = 0
+        if (nodes(f)%a > 0) nd = nkids(nodes(f)%a)
+        do j = 1, nkids(e)
+            if (nodes(kid(e, j))%kind == N_KWARG) exit
+            if (j > nd) return
+            dn = nodes(kid(nodes(f)%a, j))%name
+            if (dn == '*' .or. len(dn) == 0) return
+            if (optional_at == 0 .and. dummy_optional(f, dn)) optional_at = j
+            if (optional_at > 0) kws(j)%s = dn
+        end do
+    contains
+        logical function dummy_optional(f, dn) result(yes)
+            integer, value :: f
+            character(*), intent(in) :: dn
+            integer :: q, d, x
+            yes = .false.
+            do q = 1, nkids(f)
+                d = kid(f, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                if (iand(nodes(d)%ival, int(DECL_OPTIONAL, i8)) == 0) cycle
+                do x = 1, nkids(d)
+                    if (nodes(kid(d, x))%name == dn) yes = .true.
+                end do
+            end do
+        end function dummy_optional
+    end subroutine optional_keywords
 
     !> The INTENT declared for dummy dn of procedure f: 1 IN (or VALUE),
     !> 2 OUT, 3 INOUT, 0 none.
@@ -3205,6 +3270,7 @@ contains
             ! A generic subroutine: the specific its arguments select.
             if (k > 0) then
                 if (syms(k)%what == W_GENERIC) call call_specific(st, k)
+                if (syms(k)%what == W_SUB .and. syms(k)%scope /= 1) ann(st)%proc = interface_node(syms(k)%pnode)
             end if
         case (N_SELECT)
             t = type_expr(nodes(st)%a)
@@ -4141,6 +4207,7 @@ contains
                 if (syms(id)%elemental .and. t%rank == 0) t%rank = r
                 if (t%ty == TT_NONE) call fail(e, 'the type of function "'//nodes(e)%name//'" is not known')
                 t%callee = merge(CALLEE_STMT_FN, CALLEE_PROC, syms(id)%stmt_fn)
+                if (syms(id)%scope /= 1 .and. .not. syms(id)%stmt_fn) t%proc = interface_node(syms(id)%pnode)
                 return
             case (W_GENERIC)
                 do j = 1, nkids(e)
@@ -4225,6 +4292,7 @@ contains
         if (syms(p)%elemental .and. t%rank == 0) t%rank = r
         if (t%ty == TT_NONE) call fail(e, 'the type of function "'//syms(p)%name//'" is not known')
         t%specific = syms(p)%name
+        t%proc = interface_node(syms(p)%pnode)
         spec_src = e
     end function generic_call
 
@@ -4241,7 +4309,10 @@ contains
             if (nodes(kid(st, j))%kind == N_KWARG) kw(j) = nodes(kid(st, j))%name
         end do
         p = pick_specific(g, at, kw)
-        if (p > 0) ann(st)%specific = syms(p)%name
+        if (p > 0) then
+            ann(st)%specific = syms(p)%name
+            ann(st)%proc = interface_node(syms(p)%pnode)
+        end if
     end subroutine call_specific
 
     !> An operator applied to a structure, or a defined operator: the result

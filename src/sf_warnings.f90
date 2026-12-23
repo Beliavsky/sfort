@@ -15,10 +15,12 @@
 module sf_warnings
     use sf_base, only: warning, warning_on, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
                        W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
-                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, i8, sp, dp, qp, int_str
+                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, i8, sp, dp, qp, &
+                       int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
-    use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE
+    use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE, &
+                         optional_keywords, why_t
     use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
     implicit none
     private
@@ -92,7 +94,7 @@ contains
         call units(root)
         if (warning_on(W_INTEGER_DIVISION) .or. warning_on(W_PRECISION_LOSS) .or. &
             warning_on(W_CHARACTER_TRUNCATION) .or. warning_on(W_FORMAT_REVERSION) .or. &
-            warning_on(W_FORMAT_UNUSED)) then
+            warning_on(W_FORMAT_UNUSED) .or. warning_on(W_UNNAMED_OPTIONAL)) then
             seen = .false.
             nscopes = 0
             call typed(root)
@@ -1589,6 +1591,8 @@ contains
             if (warning_on(W_FORMAT_REVERSION) .or. warning_on(W_FORMAT_UNUSED)) call format_items(n)
         case (N_BINARY)
             call binary(n)
+        case (N_CALL, N_CALL_STMT)
+            if (warning_on(W_UNNAMED_OPTIONAL)) call unnamed_optional(n)
         end select
         call typed_node(nodes(n)%a)
         call typed_node(nodes(n)%b)
@@ -1598,6 +1602,22 @@ contains
             call typed_node(kid(n, i))
         end do
     end subroutine typed_node
+
+    !> `-Wunnamed-optional`: call n gives an argument by position to an
+    !> OPTIONAL dummy of a procedure with an explicit interface. Which
+    !> optional arguments a call has is clear only with their keywords, and
+    !> a dummy added to the procedure shifts the meaning of those given by
+    !> position.
+    subroutine unnamed_optional(n)
+        integer, intent(in) :: n
+        type(why_t), allocatable :: kws(:)
+        integer :: at
+        call optional_keywords(n, kws, at)
+        if (at == 0) return
+        call warning(W_UNNAMED_OPTIONAL, nodes(kid(n, at))%line, nodes(kid(n, at))%col, &
+                     'argument of OPTIONAL dummy "'//kws(at)%s//'" of "'//nodes(ann(n)%proc)%name// &
+                     '" given by position: name it, as '//kws(at)%s//'=')
+    end subroutine unnamed_optional
 
     !> The initializers of declaration d, converted to its type.
     subroutine initializers(d)
