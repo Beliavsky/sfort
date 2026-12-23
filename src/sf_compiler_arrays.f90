@@ -1617,10 +1617,12 @@ contains
             if (.not. (syms(id)%own_handles .and. syms(id)%ptr_dt > 0 .and. syms(id)%rank > 0 .and. &
                        syms(id)%is_alloc)) id = 0
         end function owned_handles
-        !> ALLOCATE (x, SOURCE=src) or MOLD= of an ALLOCATABLE array of
-        !> derived type x without bounds (F2008): x with src's bounds,
-        !> x(lbound(src, 1):ubound(src, 1), ...), when src is a variable (so
-        !> asking its bounds evaluates nothing); else 0.
+
+        !> ALLOCATE (x, SOURCE=src) or MOLD= without bounds (F2008), of an
+        !> ALLOCATABLE array of derived type or a POINTER array of intrinsic
+        !> type x: x with src's bounds, x(lbound(src, 1):ubound(src, 1), ...),
+        !> when asking them evaluates nothing with an effect (src a variable,
+        !> a section of one, or for a POINTER an array constructor); else 0.
         recursive integer function bounds_from_source(x, src) result(r)
             integer, value :: x, src
             integer :: xid, d, rg, q, dn
@@ -1629,8 +1631,23 @@ contains
             if (src == 0) return
             xid = lookup(nodes(x)%name)
             if (xid == 0) return
-            if (syms(xid)%ty /= TY_DT .or. syms(xid)%rank == 0 .or. .not. syms(xid)%is_alloc) return
-            if (nodes(src)%kind /= N_NAME .and. nodes(src)%kind /= N_COMPONENT) return
+            if (syms(xid)%rank == 0) return
+            if (syms(xid)%ty == TY_DT .and. .not. syms(xid)%is_alloc) return
+            if (syms(xid)%ty /= TY_DT .and. .not. syms(xid)%is_pointer) return
+            ! (A source evaluated more than once must have no side effects: a
+            ! variable, a section of one, or an array constructor.)
+            select case (nodes(src)%kind)
+            case (N_NAME, N_COMPONENT)
+            case (N_ARRAY_CONS)
+                if (syms(xid)%ty == TY_DT) return
+            case (N_CALL)
+                if (syms(xid)%ty == TY_DT) return
+                q = lookup(nodes(src)%name)
+                if (q == 0) return
+                if (syms(q)%rank == 0 .or. syms(q)%proc /= 0) return
+            case default
+                return
+            end select
             if (rank_of(src) /= syms(xid)%rank) &
                 call error('SOURCE= or MOLD= for the array "'//syms(xid)%name//'" must have its rank, '// &
                            'when no bounds are given')
