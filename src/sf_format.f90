@@ -1601,6 +1601,8 @@ contains
         if (at == 0) return
         select case (f%e(at)%letter)
         case ('F', 'E', 'D', 'G')
+        case ('B', 'O', 'Z')
+            ! (The bits of the value, F2008 10.7.2.4.)
         case default
             if (.not. type_error(f%e(at), 'REAL('//int_text(k)//')')) return
         end select
@@ -1628,6 +1630,8 @@ contains
         if (at == 0) return
         select case (f%e(at)%letter)
         case ('F', 'E', 'D', 'G')
+        case ('B', 'O', 'Z')
+            ! (The bits of the value, F2008 10.7.2.4.)
         case default
             if (.not. type_error(f%e(at), 'REAL(16)')) return
         end select
@@ -1697,6 +1701,22 @@ contains
         if (at == 0) return
         select case (f%e(at)%letter)
         case ('L', 'G')
+        case ('B', 'O', 'Z')
+            ! An extension, as in gfortran: the bits of the value, 1 for
+            ! .TRUE. and 0 for .FALSE. Not with -std=.
+            if (std_level /= 0) then
+                fmt_error = 'the format gives '//f%e(at)%text//' for output item '//int_text(item)// &
+                            ', which is LOGICAL: B, O and Z editing of LOGICAL is not standard Fortran, '// &
+                            'not allowed with '//option_name()
+                return
+            end if
+            write (buf, host_format(f%e(at)), iostat=ios) merge(1, 0, v)
+            if (ios /= 0) then
+                fmt_error = 'cannot write output item '//int_text(item)//' with '//f%e(at)%text
+                return
+            end if
+            call put_field(f%e(at), buf)
+            return
         case default
             if (.not. type_error(f%e(at), 'LOGICAL')) return
         end select

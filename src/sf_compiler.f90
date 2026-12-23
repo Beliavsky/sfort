@@ -1216,7 +1216,7 @@ module sf_compiler
             character(*), intent(in) :: what
         end function proc_value
 
-        module subroutine declare_procvar(s)
+        module recursive subroutine declare_procvar(s)
             integer, value :: s
         end subroutine declare_procvar
 
@@ -1632,7 +1632,7 @@ module sf_compiler
             integer, intent(out) :: base, k
         end subroutine implicit_decl
 
-        module subroutine declare(s)
+        module recursive subroutine declare(s)
             integer, value :: s
         end subroutine declare
 

@@ -1073,7 +1073,7 @@ contains
     recursive integer function parse_function() result(f)
         integer :: flags, base, kexpr, args, d, r, stop_at, line, col, ka, la, lf, d0, r0
         character(:), allocatable :: fname, what
-        logical :: is_sub, impure
+        logical :: is_sub, impure, close_type
         d0 = nfmt_defs
         r0 = nfmt_refs
         line = cur_line()
@@ -1083,7 +1083,13 @@ contains
         kexpr = 0
         is_sub = .false.
         impure = .false.
+        close_type = .false.
         do
+            if (close_type .and. is_op(0, ')')) then
+                ! (The ) of TYPE(intrinsic-type-spec), after the type.)
+                p = p + 1
+                close_type = .false.
+            end if
             if (tk(0) /= T_NAME) call error_here('expected FUNCTION or SUBROUTINE'//found())
             select case (tx(0))
             case ('pure')
@@ -1148,6 +1154,16 @@ contains
                 ! The type is held in a node: name = derived type, a = kind,
                 ! b = CHARACTER length, ival = length flags.
                 if (base /= 0) call error_here('the function type is given twice')
+                if (tx(0) == 'type' .and. is_op(1, '(') .and. tk(2) == T_NAME) then
+                    if (any(tx(2) == [character(15) :: 'integer', 'real', 'logical', 'character', 'complex', &
+                                      'double', 'doubleprecision', 'doublecomplex'])) then
+                        ! TYPE(intrinsic-type-spec) (F2008): TYPE(INTEGER) is INTEGER.
+                        call std_require(2008, 'TYPE(intrinsic-type-spec)', cur_line(), cur_col())
+                        p = p + 2
+                        close_type = .true.
+                        cycle
+                    end if
+                end if
                 kexpr = new_node(N_NAME, cur_line(), cur_col())
                 if (tx(0) == 'type') then
                     base = BASE_DERIVED
@@ -1168,6 +1184,7 @@ contains
             case ('class')
                 call error_here('CLASS functions are not supported yet')
             case ('function')
+                if (close_type) call error_here('expected ")" after the type of TYPE(...)')
                 p = p + 1
                 exit
             case default
@@ -1385,10 +1402,20 @@ contains
         integer, value :: line, col
         integer :: base, kexpr, j, depth, la, lf, r
         character(:), allocatable :: w, first, last
+        logical :: wrapped
         s = new_node(N_IMPLICIT_NONE, line, col)
         nodes(s)%ival = IMPLICIT_MAP
         do
             w = expect_name('a type, as in IMPLICIT REAL (A-H)')
+            ! TYPE(intrinsic-type-spec) (F2008): TYPE(INTEGER) is INTEGER.
+            wrapped = .false.
+            if (w == 'type' .and. is_op(0, '(') .and. tk(1) == T_NAME) wrapped = any(tx(1) == [character(15) :: &
+                'integer', 'real', 'logical', 'complex', 'character', 'double', 'doubleprecision', 'doublecomplex'])
+            if (wrapped) then
+                call std_require(2008, 'TYPE(intrinsic-type-spec)', cur_line(), cur_col())
+                p = p + 1
+                w = expect_name('an intrinsic type')
+            end if
             select case (w)
             case ('integer'); base = BASE_INTEGER
             case ('real'); base = BASE_REAL
@@ -1411,7 +1438,23 @@ contains
                                 'DOUBLE PRECISION, COMPLEX, DOUBLE COMPLEX, LOGICAL or CHARACTER')
             end select
             kexpr = 0
-            if (is_op(0, '*')) then
+            if (wrapped) then
+                ! (Within TYPE( ), a "(" is the kind.)
+                if (is_op(0, '*') .or. is_op(0, '(')) then
+                    if (base == BASE_CHARACTER) then
+                        call parse_char_selector(kexpr, la, lf)
+                        kexpr = 0
+                    else if (is_op(0, '*')) then
+                        kexpr = star_kind(base)
+                    else if (base /= BASE_DOUBLE .and. base /= BASE_DCOMPLEX) then
+                        p = p + 1
+                        if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                        kexpr = parse_expr()
+                        call expect_op(')')
+                    end if
+                end if
+                call expect_op(')')
+            else if (is_op(0, '*')) then
                 if (base == BASE_CHARACTER) then
                     call parse_char_selector(kexpr, la, lf)
                     kexpr = 0
@@ -3718,7 +3761,24 @@ contains
             p = p + 1
             call expect_op('(')
             tname = ''
-            if (.not. is_op(0, ')')) tname = expect_name('an interface name')
+            if (is_word(0, 'type') .and. is_op(1, '(') .and. tk(2) == T_NAME) then
+                if (any(tx(2) == [character(15) :: 'integer', 'real', 'logical', 'complex', 'double', &
+                                  'doubleprecision', 'doublecomplex'])) then
+                    ! PROCEDURE(TYPE(intrinsic-type-spec)) (F2008): as the type.
+                    call std_require(2008, 'TYPE(intrinsic-type-spec)', cur_line(), cur_col())
+                    p = p + 2
+                    tname = proc_type_name()
+                    call expect_op(')')
+                end if
+            end if
+            if (len(tname) == 0 .and. .not. is_op(0, ')')) then
+                if (any(tx(0) == [character(15) :: 'integer', 'real', 'logical', 'complex', 'double', &
+                                  'doubleprecision', 'doublecomplex'])) then
+                    tname = proc_type_name()
+                else
+                    tname = expect_name('an interface name')
+                end if
+            end if
             call expect_op(')')
             p = p - 1
         end if
@@ -4004,6 +4064,35 @@ contains
             p = p + 1
         end do
         call expect_eos()
+    contains
+        !> An intrinsic type as the interface of PROCEDURE( ) (at its name):
+        !> the name (DOUBLE PRECISION as doubleprecision), its kind in kind_expr.
+        function proc_type_name() result(nm)
+            character(:), allocatable :: nm
+            integer :: b
+            nm = tx(0)
+            p = p + 1
+            if (nm == 'double') then
+                if (is_word(0, 'precision')) then
+                    nm = 'doubleprecision'
+                else if (is_word(0, 'complex')) then
+                    nm = 'doublecomplex'
+                else
+                    call error_here('expected PRECISION or COMPLEX after DOUBLE')
+                end if
+                p = p + 1
+            end if
+            if (nm == 'doubleprecision' .or. nm == 'doublecomplex') return
+            if (is_op(0, '*')) then
+                b = merge(BASE_COMPLEX, BASE_INTEGER, nm == 'complex')
+                kind_expr = star_kind(b)
+            else if (is_op(0, '(')) then
+                p = p + 1
+                if (is_word(0, 'kind') .and. is_op(1, '=')) p = p + 2
+                kind_expr = parse_expr()
+                call expect_op(')')
+            end if
+        end function proc_type_name
     end function parse_declaration
 
     !> The type parameter values of TYPE(t(...)), after t: an N_ARGLIST of

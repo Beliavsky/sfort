@@ -3469,6 +3469,7 @@ contains
         case ('hypot', 'dim', 'dprod'); names = 'x y'
         case ('set_exponent', 'scale'); names = 'x i'
         case ('nearest'); names = 'x s'
+        case ('bessel_jn', 'bessel_yn'); names = 'n x'
         case ('cmplx'); names = 'x y'
         case ('aimag', 'conjg'); names = 'z'
         case ('abs', 'int', 'nint', 'real', 'aint', 'anint', 'ceiling', 'floor', 'dble', 'sngl'); names = 'a'

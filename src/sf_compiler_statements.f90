@@ -77,7 +77,7 @@ contains
     !> derived type its leaves), its attributes, and its initial value; also
     !> named constants and enumeration types. (A procedure's dummies and
     !> result were declared with its signature.)
-    module subroutine declare(s)
+    module recursive subroutine declare(s)
         integer, value :: s
         logical :: keep
         integer :: base, k, ty, i, e, id, slot, shape, pc, enum_ty

@@ -1140,6 +1140,59 @@ contains
         end function is_complex_part
     end subroutine complex_part
 
+    !> MAXLOC, MINLOC or FINDLOC reference n whose BACK argument is not a
+    !> constant: MERGE(f(..., BACK=.TRUE.), f(..., BACK=.FALSE.), back), as
+    !> the location functions take a constant BACK.
+    subroutine back_variable(n)
+        integer, value :: n
+        integer :: j, ib, b, c1, c2
+        if (all(nodes(n)%name /= [character(7) :: 'maxloc', 'minloc', 'findloc'])) return
+        if (lookup(nodes(n)%name) /= 0) return
+        ib = 0
+        do j = 1, nkids(n)
+            if (nodes(kid(n, j))%kind == N_KWARG) then
+                if (nodes(kid(n, j))%name == 'back') ib = j
+            else if (j == merge(6, 5, nodes(n)%name == 'findloc')) then
+                ib = j
+            end if
+        end do
+        if (ib == 0) return
+        b = kid(n, ib)
+        if (nodes(b)%kind == N_KWARG) b = nodes(b)%a
+        if (nodes(b)%kind == N_LOGIC) return
+        if (is_const_scalar(b)) return
+        c1 = copy_with(.true.)
+        c2 = copy_with(.false.)
+        do while (nkids(n) > 0)
+            call drop_kid(n, nkids(n))
+        end do
+        call set_name(n, 'merge')
+        call add_kid(n, c1)
+        call add_kid(n, c2)
+        call add_kid(n, b)
+    contains
+        !> The reference with BACK= the constant v.
+        integer function copy_with(v) result(c)
+            logical, intent(in) :: v
+            integer :: k, kw, lit
+            c = new_node(N_CALL, nodes(n)%line, nodes(n)%col)
+            call set_name(c, nodes(n)%name)
+            do k = 1, nkids(n)
+                if (k /= ib) then
+                    call add_kid(c, kid(n, k))
+                    cycle
+                end if
+                lit = new_node(N_LOGIC, nodes(n)%line, nodes(n)%col)
+                nodes(lit)%ival = merge(1, 0, v)
+                nodes(lit)%name = ''
+                kw = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
+                call set_name(kw, 'back')
+                nodes(kw)%a = lit
+                call add_kid(c, kw)
+            end do
+        end function copy_with
+    end subroutine back_variable
+
     !> Rewrite component references in the tree of statement s into references
     !> to leaf variables; references to whole structures are left as they are.
     module recursive subroutine canon_tree(n)
@@ -1176,6 +1229,7 @@ contains
             if ((nodes(n)%name == 'bessel_jn' .or. nodes(n)%name == 'bessel_yn') .and. lookup(nodes(n)%name) == 0) &
                 nodes(n)%name = '$'//nodes(n)%name//'3'
         end if
+        if (nodes(n)%kind == N_CALL) call back_variable(n)
         ! Multiple subscripts (F2023): as ordinary ones.
         if (nodes(n)%kind == N_CALL) call expand_multi(n)
         ! A structure constructor of a parameterized type: of its instance.

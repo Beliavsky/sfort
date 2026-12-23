@@ -1171,6 +1171,10 @@ contains
             if (id == 0) call error('"'//nodes(o)%name//'" is not declared')
             if (syms(id)%is_param) call error('cannot give PARAMETER "'//syms(id)%name//'" a value with DATA')
             if (syms(id)%proc > 0 .or. syms(id)%is_type) call error('"'//syms(id)%name//'" is not a variable')
+            if (syms(id)%is_pointer) then
+                call data_pointer(o, id)
+                return
+            end if
             if (syms(id)%ty == TY_DT) call error('DATA for variables of derived type is not supported yet')
             if (syms(id)%is_alloc) call error('an ALLOCATABLE array cannot be given values with DATA')
             if (syms(id)%seq_blk > 0) call error('DATA for "'//syms(id)%name//'", in a COMMON block that '// &
@@ -1262,6 +1266,34 @@ contains
                 end do
             end block
         end subroutine data_object
+
+        !> Pointer id as DATA object o (F2008 5.4.7): its value is NULL() or a
+        !> target, which it is associated with as by the initialization => t
+        !> in its declaration.
+        subroutine data_pointer(o, id)
+            integer, value :: o, id
+            integer :: v, e, decl
+            if (nodes(o)%kind /= N_NAME) call error('a pointer in DATA must be a whole variable, "'// &
+                                                    syms(id)%name//'"')
+            call std_require(2008, 'a pointer in DATA', nodes(o)%line, nodes(o)%col)
+            if (iv > nv) call error_at(o, 'DATA has fewer values than variables')
+            v = vnode(iv)
+            left = left - 1
+            if (left == 0) then
+                iv = iv + 1
+                if (iv <= nv) left = int(vrep(iv))
+            end if
+            if (nodes(v)%kind == N_CALL .and. nodes(v)%name == 'null' .and. nkids(v) == 0) return
+            if (all(nodes(v)%kind /= [N_NAME, N_COMPONENT, N_CALL])) call error_at(v, 'the value of pointer "'//syms(id)%name// &
+                                                       '" in DATA must be NULL() or a target')
+            e = new_node(N_ENTITY, nodes(o)%line, nodes(o)%col)
+            nodes(e)%name = syms(id)%name
+            nodes(e)%ival = 1
+            nodes(e)%a = v
+            decl = new_node(N_DECL, nodes(o)%line, nodes(o)%col)
+            call add_kid(decl, e)
+            call note_ptr_inits(decl, in_module .and. cur_proc == 0)
+        end subroutine data_pointer
 
         subroutine ensure_init(arr, n, ty)
             integer, value :: arr, ty

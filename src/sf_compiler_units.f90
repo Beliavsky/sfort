@@ -3507,14 +3507,36 @@ contains
     end function proc_value
 
     !> PROCEDURE(iface), POINTER :: names [=> null()]: procedure pointers.
-    module subroutine declare_procvar(s)
+    module recursive subroutine declare_procvar(s)
         integer, value :: s
-        integer :: i, e, ipid, attrs, slot, id, k, pc
+        integer :: i, e, ipid, attrs, slot, id, k, pc, d, base
         attrs = int(nodes(s)%ival)
         do i = 1, nkids(s)
             e = kid(s, i)
             call locate(e)
             if (is_dummy_or_result(nodes(e)%name)) cycle
+            if (iand(attrs, DECL_POINTER) == 0) then
+                ! PROCEDURE(type) :: f, an intrinsic type: an external
+                ! function of that type, as type, EXTERNAL :: f.
+                select case (nodes(s)%name)
+                case ('integer'); base = BASE_INTEGER
+                case ('real'); base = BASE_REAL
+                case ('logical'); base = BASE_LOGICAL
+                case ('complex'); base = BASE_COMPLEX
+                case ('doubleprecision'); base = BASE_DOUBLE
+                case ('doublecomplex'); base = BASE_DCOMPLEX
+                case default; base = 0
+                end select
+                if (base /= 0) then
+                    d = new_node(N_DECL, nodes(s)%line, nodes(s)%col)
+                    nodes(d)%op = base
+                    nodes(d)%a = nodes(s)%a
+                    nodes(d)%ival = ior(attrs, DECL_EXTERNAL)
+                    call add_kid(d, e)
+                    call declare(d)
+                    cycle
+                end if
+            end if
             if (iand(attrs, DECL_POINTER) == 0) &
                 call error('PROCEDURE(...) declares procedure pointers and dummy procedures here; "'// &
                            nodes(e)%name//'" needs the POINTER attribute')
