@@ -36,7 +36,10 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       a backslash in a path runs only on Windows. GFORTRAN_ARGS
                       holds options gfortran needs too (-D, -I, ...). PREBUILD
                       lists sources compiled by "gfortran -c" before sfort
-                      runs (modules it reads from .mod files). A LIBRARY file
+                      runs (modules it reads from .mod files). A RUN file
+                      names the executable that ARGS build (sfort --compile
+                      ... -o NAME): its output is compared instead of
+                      sfort's (as with C sources, file.c). A LIBRARY file
                       (lines "MODULE FILE") also tests the Fortran backend
                       writing each such FILE alone as module MODULE
                       (--emit-fortran --keep-unused --module-name), then the
@@ -391,6 +394,15 @@ def multi_test(args, sfort, workdir, d):
         made = [f for f in os.listdir(d) if f not in before]
     if sargs is not None:
         s_rc, s_out, s_err = run([sfort] + sargs, d)
+        # RUN: the executable ARGS build with --compile, run in its place.
+        run_file = os.path.join(d, "RUN")
+        if os.path.exists(run_file):
+            built = os.path.join(d, open(run_file, encoding="utf-8").read().strip())
+            if s_rc != 0:
+                remove_files(d, made)
+                return "sfort --compile failed (exit {}):\n".format(s_rc) + s_err.decode(errors="replace")[-2000:]
+            s_rc, s_out, s_err = run([built], wdir)
+            remove_files(d, made + [os.path.basename(built)])
     else:
         s_rc, s_out, s_err = run([sfort] + files, d)
         # The same files given as a list (@ORDER) must behave the same.

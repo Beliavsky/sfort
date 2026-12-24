@@ -43,6 +43,11 @@ module sf_driver
     !> their dummies) once the translation puts the units in one file.
     logical :: std_legacy = .false.
     character(:), allocatable :: out_path, fc_name
+    !> `--compile`: the C sources given (file.c), compiled with cc_name (--cc,
+    !> or SFORT_CC; gcc by default) and linked with the program, which calls
+    !> them through BIND(C) interfaces.
+    character(:), allocatable :: cc_name
+    type(string_t), allocatable :: c_files(:)
     !> `--library-module NAME=FILE`, by option: NAME, and FILE.
     type(string_t), allocatable :: lib_names(:), lib_files(:)
 
@@ -337,7 +342,7 @@ contains
                 keep_generated = .true.
             case ('--dump-types')
                 want_types = .true.
-            case ('-o', '--fc', '--module-name', '--library-module')
+            case ('-o', '--fc', '--cc', '--module-name', '--library-module')
                 if (i == n) then
                     write (error_unit, '(a)') 'sfort: '//arg//' needs a value'
                     call quit(EXIT_SOURCE_ERROR)
@@ -360,6 +365,8 @@ contains
                         if (.not. allocated(lib_names)) allocate (lib_names(0), lib_files(0))
                         lib_names = [lib_names, string_t(lower(v(1:index(v, '=') - 1)))]
                         lib_files = [lib_files, string_t(v(index(v, '=') + 1:))]
+                    else if (arg == '--cc') then
+                        cc_name = v
                     else
                         fc_name = v
                     end if
@@ -425,12 +432,27 @@ contains
                     ! (An object or library file, for the module files'
                     ! procedures.)
                     call add_link_opt('"'//arg//'"')
+                else if (c_source(arg)) then
+                    if (.not. allocated(c_files)) allocate (c_files(0))
+                    c_files = [c_files, string_t(arg)]
                 else
                     paths = [paths, string_t(arg)]
                 end if
             end select
             deallocate (arg)
         end do
+        if (allocated(c_files)) then
+            ! (sfort calls no C functions: C sources only for the executable.)
+            if (.not. compile_exe) then
+                write (error_unit, '(a)') 'sfort: the C source '//c_files(1)%s//' is used only with --compile; '// &
+                    'sfort cannot call C functions when it runs a program itself'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            if (size(paths) == 0) then
+                write (error_unit, '(a)') 'sfort: --compile needs a Fortran source besides the C sources'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+        end if
         if (want_fpm) call fpm_setup(paths)
         if (size(paths) == 0) then
             ! No source file: the interactive REPL.
@@ -531,7 +553,7 @@ contains
     !> writes the source beside the executable instead, as name.sfort.f90.
     subroutine build_executable(srcname, text)
         character(*), intent(in) :: srcname, text
-        character(:), allocatable :: exe, dir, gen, log, cmd, flags
+        character(:), allocatable :: exe, dir, gen, log, cmd, flags, cobjs
         integer :: es, cs, k
         if (allocated(out_path)) then
             exe = out_path
@@ -573,8 +595,9 @@ contains
             end do
         end if
         if (.not. allocated(link_opts)) link_opts = ''
+        cobjs = c_objects(dir)
         cmd = cmd//fc_name//' '//flags//' -ffree-line-length-none -fcoarray=single -o program.exe program.f90 '// &
-              absolute_links(link_opts)//' '// &
+              cobjs//absolute_links(link_opts)//' '// &
               '> build.log 2>&1'
         if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
         if (windows()) cmd = '"'//cmd//'"'
@@ -604,6 +627,37 @@ contains
         end if
         call execute_command_line(cmd, exitstat=es, cmdstat=cs)
     end subroutine build_executable
+
+    !> The C sources given, compiled with the C compiler (--cc, or SFORT_CC;
+    !> gcc by default; its flags from SFORT_CC_FLAGS, -O2 by default) into
+    !> object files in the build directory dir: their names, for the link.
+    function c_objects(dir) result(objs)
+        character(*), intent(in) :: dir
+        character(:), allocatable :: objs, cflags, cmd, obj
+        integer :: k, es, cs
+        objs = ''
+        if (.not. allocated(c_files)) return
+        if (.not. allocated(cc_name)) call get_env('SFORT_CC', 'gcc', cc_name)
+        call get_env('SFORT_CC_FLAGS', '-O2', cflags)
+        do k = 1, size(c_files)
+            obj = 'c'//int_str(int(k, i8))//'.o'
+            if (windows()) then
+                cmd = 'cd /d "'//dir//'" && '
+            else
+                cmd = 'cd "'//dir//'" && '
+            end if
+            cmd = cmd//cc_name//' '//cflags//' -c "'//absolute_dir(c_files(k)%s)//'" -o '//obj//' > cbuild.log 2>&1'
+            if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
+            if (windows()) cmd = '"'//cmd//'"'
+            call execute_command_line(cmd, exitstat=es, cmdstat=cs)
+            if (cs /= 0 .or. es /= 0) then
+                write (error_unit, '(a)') 'sfort: '//cc_name//' could not compile '//c_files(k)%s//'; its messages follow'
+                call show_file(dir//sep()//'cbuild.log')
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            objs = objs//obj//' '
+        end do
+    end function c_objects
 
     subroutine write_text(path, text)
         character(*), intent(in) :: path, text
@@ -780,6 +834,14 @@ contains
         open (newunit=k, file=tmp, status='old', iostat=es)
         if (es == 0) close (k, status='delete')
     end function current_dir
+
+    !> A C source file (file.c), which --compile compiles and links.
+    logical function c_source(arg)
+        character(*), intent(in) :: arg
+        c_source = .false.
+        if (len(arg) < 3) return
+        c_source = arg(len(arg) - 1:) == '.c'
+    end function c_source
 
     logical function link_file(arg)
         character(*), intent(in) :: arg
@@ -1035,6 +1097,9 @@ contains
         write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
         write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
         write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2 -ffp-contract=off)'
+        write (output_unit, '(a)') '  file.c             with --compile, a C source compiled and linked with the program, which'
+        write (output_unit, '(a)') '                     calls it through BIND(C) interfaces (--cc compiler or SFORT_CC, gcc by'
+        write (output_unit, '(a)') '                     default; flags from SFORT_CC_FLAGS, default -O2)'
         write (output_unit, '(a)') '  --keep-generated   with --compile, keep the generated source as name.sfort.f90'
         write (output_unit, '(a)') '  --keep-unused      with --emit-fortran or --compile, keep procedures and modules that'
         write (output_unit, '(a)') '                     nothing refers to (by default they are left out)'

@@ -1201,7 +1201,7 @@ contains
     module recursive function gen_user_call(n, pid) result(v)
         integer, value :: n, pid
         type(val_t) :: v
-        integer :: nd, i, k, pc, t, mark, id6, jf6, jg, jp, jq
+        integer :: nd, i, k, pc, t, mark, id6, jf6, jg, jp, jq, cons
         logical :: want_ptr
         type(val_t) :: v6
         type(subs_t) :: ss_unused
@@ -1337,7 +1337,13 @@ contains
                                     procs(pid)%dty(i))
                 else if (procs(pid)%dshape(i) /= 0) then
                     ! Sequence association: any array, or an array element to start from.
-                    if (rank_of(k) == 0) then
+                    if (rank_of(k) == 0 .and. procs(pid)%dty(i) == TY_STR .and. .not. array_element(k)) then
+                        ! A CHARACTER scalar for a CHARACTER array (F2018
+                        ! 15.5.2.4, 15.5.2.11): an array of one element.
+                        cons = new_node(N_ARRAY_CONS, nodes(k)%line, nodes(k)%col)
+                        call add_kid(cons, k)
+                        vals(i) = gen_array(cons, TY_NONE)
+                    else if (rank_of(k) == 0) then
                         how(i) = -4
                         vals(i) = val_t(element_start(k, idx_of(i)), 0)
                         vals(i)%ty = syms(lookup(nodes(k)%name))%ty
@@ -1594,6 +1600,18 @@ contains
         idx = gen_index(k, id)
         arr = syms(id)%arr
     end function element_start
+
+    !> Whether actual argument k is an element of an array, which an array
+    !> dummy takes as the start of its storage.
+    logical function array_element(k) result(yes)
+        integer, value :: k
+        integer :: eid
+        yes = .false.
+        if (nodes(k)%kind /= N_CALL) return
+        eid = lookup(nodes(k)%name)
+        if (eid == 0) return
+        yes = syms(eid)%rank > 0 .and. syms(eid)%proc <= 0 .and. nodes(k)%ival /= -1
+    end function array_element
 
     !> Whether actual argument k is a variable that a call may define.
     module logical function definable_actual(k) result(yes)

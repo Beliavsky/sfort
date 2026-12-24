@@ -355,6 +355,14 @@ standard Fortran for each.
   (default `-O2 -ffp-contract=off`). The build directory is under the native
   modules' cache.
 - `--keep-generated` also keeps the generated source, as `prog.sfort.f90`.
+- C sources (`file.c`) given with the Fortran ones are compiled and linked
+  with the program, which calls their functions through BIND(C)
+  interfaces: `sfort --compile main.f90 util.c -o prog`. The C compiler is
+  gcc, or the one given by `--cc name` or `SFORT_CC`; `SFORT_CC_FLAGS`
+  gives its options (default `-O2`). Object files and libraries (`file.o`,
+  `lib.a`, `-Ldir`, `-lname`) are linked as given. The executable is named
+  after the first Fortran file. Without `--compile`, a C source is an
+  error: sfort cannot call C functions when it runs a program itself.
 - Procedures and modules that nothing in the program refers to are left out
   of the generated Fortran, and so are the named constants, variables and
   derived types of a kept module that nothing kept names (not those in
@@ -798,8 +806,10 @@ Limits:
 - ISO_C_BINDING: the kinds of the C types (`real(c_double)`,
   `integer(c_int)`, ... with gfortran's values on the system), the special
   characters (`c_null_char`, ...) and `c_sizeof`, `logical(c_bool)`; `bind(c)` and
-  `bind(c, name=...)` on types, variables and procedures. Not yet C
-  pointers (`c_ptr`, `c_loc`, `c_f_pointer`, ...) or calling C functions.
+  `bind(c, name=...)` on types, variables and procedures. C functions can
+  be called only from an executable built with `--compile`, which compiles
+  C sources given with the program; sfort cannot call them when it runs a
+  program itself.
 - LOGICAL of kinds 1, 2, 4 and 8, with literals such as `.true._1`; an
   operation on two kinds gives the larger, as in gfortran.
 - Standard conformance: `-std=f90`, `f95`, `f2003`, `f2008`, `f2018`,

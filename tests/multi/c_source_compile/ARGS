@@ -1,0 +1,1 @@
+--compile -o c_source_compile.exe main.f90 arrays.c strings.c

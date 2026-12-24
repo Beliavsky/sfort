@@ -1,0 +1,2 @@
+EXIT: 1
+STDERR: sfort: the C source arrays.c is used only with --compile; sfort cannot call C functions when it runs a program itself
