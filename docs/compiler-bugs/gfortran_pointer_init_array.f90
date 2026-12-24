@@ -1,6 +1,7 @@
 ! gfortran 17 and 16.2: an array pointer initialized with an array target
-! (F2008 pointer initialization, "real, pointer :: pt(:) => table") gives a
-! program that crashes (SIGSEGV) when the pointer is used. A scalar pointer
+! (F2008 pointer initialization, "real, pointer :: pt(:) => table") is wrong
+! when the pointer is used: gfortran 17.0.0 20261220 prints an empty line, as
+! if pt had size zero; 20261129 and 16.2 crash (SIGSEGV). A scalar pointer
 ! initialized with a scalar target works. Expected: 1.0 2.0 3.0 4.0
 program gfortran_pointer_init_array
 implicit none

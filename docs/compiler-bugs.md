@@ -3,7 +3,14 @@
 Testing sfort against gfortran (and checking with ifx and rfortran where
 gfortran lacks a feature) turns up bugs in those compilers. Each is listed
 here with a minimal reproducer in [compiler-bugs/](compiler-bugs/), what the
-standard requires, what each compiler does, and what sfort does.
+standard requires, what each compiler does, and what sfort does. Where a bug
+has been reported to the compiler's developers, the report is linked.
+
+[Accuracy of the math functions](#accuracy-of-the-math-functions) is
+different: the standard leaves the accuracy of an intrinsic function such as
+GAMMA or TANPI to the processor, so a result that is not correctly rounded
+is a matter of quality, not a bug, and it often depends on the system's C
+library rather than on the compiler.
 
 sfort matches gfortran's output byte for byte as a rule, including
 processor-dependent choices and harmless quirks. Where gfortran is wrong,
@@ -11,7 +18,7 @@ sfort gives the standard's answer, and the test keeps its expected output in
 a `.out` file (with `! BACKEND-SKIP:` when `sfort --compile`, which uses
 gfortran, would get it wrong too).
 
-Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortran
+Versions: gfortran 17.0.0 20261220 (experimental) and 16.2.0, ifx 2025.0, rfortran
 (current build). Checked on Windows.
 
 ## gfortran 17
@@ -32,8 +39,7 @@ Versions: gfortran 17.0.0 20261129 (experimental) and 16.2.0, ifx 2025.0, rfortr
 | With -fcoarray=single, EVENT_QUERY gives a garbage count after EVENT POST | [gfortran_event_count.f90](compiler-bugs/gfortran_event_count.f90) | `1` | a garbage value such as `32759` | `1` | `1` |
 | With -fcoarray=single, LOCK of a lock the image already holds is not the error STAT_LOCKED | [gfortran_lock_twice.f90](compiler-bugs/gfortran_lock_twice.f90) | `T` | `F` | `T` | `T` |
 | With -fcoarray=single, CRITICAL (STAT=st) leaves st undefined (with no error it must be 0) | [gfortran_critical_stat.f90](compiler-bugs/gfortran_critical_stat.f90) | `0` | `-1` (unchanged) | | `0` |
-| An array pointer initialized with an array target (F2008: `real, pointer :: pt(:) => table`) gives a program that crashes when the pointer is used (gfortran 16.2 too); a scalar pointer so initialized works | [gfortran_pointer_init_array.f90](compiler-bugs/gfortran_pointer_init_array.f90) | `1.0 2.0 3.0 4.0` | SIGSEGV | `1.0 2.0 3.0 4.0` | `1.0 2.0 3.0 4.0` |
-| Accuracy: TANPI(0.25d0) at run time is 0.99999999999999989 (exactly 1 in mathematics), ASINPI(0.5d0) is not correctly rounded; constant arguments, folded with MPFR, are exact | [gfortran_tanpi_runtime.f90](compiler-bugs/gfortran_tanpi_runtime.f90) | `1.0`, `0.16666666666666666` | `0.99999999999999989`, `0.16666666666666669` | | `1.0`, `0.16666666666666666` (computed in extended precision, quadruple near ties; see [src/sf_pi_math.F90](../src/sf_pi_math.F90)) |
+| An array pointer initialized with an array target (F2008: `real, pointer :: pt(:) => table`) gives a program that prints nothing for the pointer, as if it were of size zero (the 20261129 build and 16.2 crash); a scalar pointer so initialized works | [gfortran_pointer_init_array.f90](compiler-bugs/gfortran_pointer_init_array.f90) | `1.0 2.0 3.0 4.0` | an empty line | `1.0 2.0 3.0 4.0` | `1.0 2.0 3.0 4.0` |
 | Assigning a scalar of another length to an allocated deferred-length CHARACTER array (`p = ' '` after `allocate (character(len=10) :: p(2))`) keeps the old length; the array must be reallocated with the length of the scalar (F2018 10.2.1.3). gfortran 16.2 too. M_strings' `paragraph` relies on it (see [code-bugs.md](code-bugs.md)) | [gfortran_deferred_length_scalar_assign.f90](compiler-bugs/gfortran_deferred_length_scalar_assign.f90) | `1` | `10` | `1` | `1` |
 | ASSOCIATE with a function result that is an array of a type with a CLASS(*) component, then SELECT TYPE on `items(1)%key`, crashes the compiler (16.2 too) | [gfortran_associate_class_star_component.f90](compiler-bugs/gfortran_associate_class_star_component.f90) | `42` | internal compiler error | `42` | `42` |
 | The ALLOCATABLE CLASS result of a function passed to a procedure, `call show(make(3))`, is not finalized (F2018 7.5.6.3: after the statement). 16.2 too. Test: class_alloc_result_final | [gfortran_final_result_actual.f90](compiler-bugs/gfortran_final_result_actual.f90) | `show 3`, `final 3`, `end` | `show 3`, `end` | as expected | as expected |
@@ -65,15 +71,20 @@ gfortran 16.2.0 (MinGW-W64 build by Brecht Sanders), the version CI used.
 | A function with a side effect giving a FORALL limit is called once per statement of the FORALL and once more, not once (F2018 10.2.4.2.2: the limits are evaluated before the first statement). Also on CI's gfortran 16, on Windows and Linux. Test: forall_limits_once (its output in the `.out` file) | [gfortran_ifx_forall_limit_function.f90](compiler-bugs/gfortran_ifx_forall_limit_function.f90) | `3 4 3 4 1` | `6 8 9 12 3` | `3 4 3 4 1` | `3 4 3 4 1` |
 | A typed array constructor whose CHARACTER length is a variable, `[character(len=n) :: 'a', 'bcdef']`, is rejected: "Error: size of variable 'A.0' is too large" (also on CI's Linux gfortran 16) | [constructor_char_len_runtime.f90](../tests/programs/constructor_char_len_runtime.f90) (its output in the `.out` file) | `[a  bcd]` | compile error | `[a  bcd]` | `[a  bcd]` |
 
-## The C library on Linux
+## Accuracy of the math functions
 
-Not compiler bugs: the accuracy of glibc's functions, which gfortran on Linux
-calls for intrinsics it does not compute itself. Seen on CI (Ubuntu,
-gfortran 16).
+Not bugs. The standard defines the value of an intrinsic function such as
+GAMMA or TANPI as "a processor-dependent approximation" to the mathematical
+function, so a result that is an ulp or two off conforms. gfortran calls the
+system's C library for most of these functions where it has them, and its
+own library (libgfortran) otherwise, so the results depend on the system as
+much as on gfortran. sfort gives the correctly rounded values below on every
+system; the tests that depend on them keep their output in `.out` files.
 
-| Bug | Reproducer | Expected | gfortran on Linux | gfortran on Windows | sfort |
+| Function | Reproducer | Correctly rounded | Where it is less accurate | Where it is correctly rounded | sfort |
 |---|---|---|---|---|---|
-| Accuracy: REAL(4) GAMMA (glibc's `tgammaf`) is up to two ulps off: `gamma(2.5)` is 1.32934058, not the correctly rounded 1.32934034, and `gamma(4.0)` is not exactly 6. Tests: gamma_real4, backend_f77_dummies (their output in `.out` files) | [glibc_gamma_real4.f90](compiler-bugs/glibc_gamma_real4.f90) | `1.32934034 1.00000000` | `1.32934058 1.00000012` | `1.32934034 1.00000000` | `1.32934034 1.00000000` |
+| REAL(4) GAMMA, from glibc's `tgammaf`: up to two ulps off, `gamma(2.5)` 1.32934058, and `gamma(4.0)` not exactly 6. Tests: gamma_real4, backend_f77_dummies | [glibc_gamma_real4.f90](compiler-bugs/glibc_gamma_real4.f90) | `1.32934034 1.00000000` | Linux (glibc; CI's Ubuntu, gfortran 16): `1.32934058 1.00000012` | Windows (MinGW-w64) | correctly rounded |
+| TANPI and ASINPI of REAL(8) at run time: on a system whose C library lacks the C23 functions `tanpi`, `asinpi`, ..., libgfortran computes them itself, and `tanpi(0.25d0)` is 0.99999999999999989 (exactly 1 in mathematics) and `asinpi(0.5d0)` 0.16666666666666669. Constant arguments, which gfortran folds with MPFR, are correctly rounded everywhere. Test: trig_degrees_pi | [gfortran_tanpi_runtime.f90](compiler-bugs/gfortran_tanpi_runtime.f90) | `1.0`, `0.16666666666666666` | Windows (MinGW-w64, gfortran 17): `0.99999999999999989`, `0.16666666666666669` | FreeBSD, whose C library gfortran uses (reported by a gfortran developer); not checked on Linux, where glibc has had these functions since 2.41 | correctly rounded (in extended precision, quadruple near ties; [src/sf_pi_math.F90](../src/sf_pi_math.F90)) |
 
 ## Older gfortran versions (fixed in 17)
 

@@ -2,12 +2,12 @@
 
 A working list, not yet filed: drafts for https://gcc.gnu.org/bugzilla/
 (product gcc), one per bug in the gfortran 17 table of
-[compiler-bugs.md](compiler-bugs.md). Each was rerun on 2026-12-24 and still
-fails. Before filing one, search Bugzilla for duplicates. Once it is filed,
+[compiler-bugs.md](compiler-bugs.md). Each was rerun with gfortran 17.0.0
+20261220 on 2026-12-24 and still fails. Before filing one, search Bugzilla for duplicates. Once it is filed,
 its PR number goes in its row of compiler-bugs.md and its draft is removed
 from here.
 
-Version for every report: GNU Fortran (GCC) 17.0.0 20261129 (experimental), x86_64-w64-mingw32 (Windows 11).
+Version for every report: GNU Fortran (GCC) 17.0.0 20261220 (experimental), x86_64-w64-mingw32 (Windows 11).
 
 ## 1. OUT_OF_RANGE of a REAL(4) variable for INTEGER(8) is always .true. at run time
 
@@ -513,7 +513,7 @@ print *, st
 end program gfortran_critical_stat
 ```
 
-## 15. Array pointer initialized with an array target, real, pointer :: pt(:) => table, segfaults when used
+## 15. Array pointer initialized with an array target, real, pointer :: pt(:) => table, has size zero when used
 
 - Component: fortran
 - Version: 17.0 (trunk)
@@ -522,7 +522,7 @@ Description:
 
 ```
 $ gfortran gfortran_pointer_init_array.f90 && ./a.out
-Program received signal SIGSEGV
+(an empty line)
 ```
 
 Expected:
@@ -531,14 +531,15 @@ Expected:
 1.0 2.0 3.0 4.0
 ```
 
-A scalar pointer so initialized works. Also in 16.2.
+A scalar pointer so initialized works. The 20261129 build and 16.2 crash (SIGSEGV) instead. Possibly the same bug as #11, a pointer component initialized the same way.
 
 Reproducer ([gfortran_pointer_init_array.f90](compiler-bugs/gfortran_pointer_init_array.f90)):
 
 ```fortran
 ! gfortran 17 and 16.2: an array pointer initialized with an array target
-! (F2008 pointer initialization, "real, pointer :: pt(:) => table") gives a
-! program that crashes (SIGSEGV) when the pointer is used. A scalar pointer
+! (F2008 pointer initialization, "real, pointer :: pt(:) => table") is wrong
+! when the pointer is used: gfortran 17.0.0 20261220 prints an empty line, as
+! if pt had size zero; 20261129 and 16.2 crash (SIGSEGV). A scalar pointer
 ! initialized with a scalar target works. Expected: 1.0 2.0 3.0 4.0
 program gfortran_pointer_init_array
 implicit none
