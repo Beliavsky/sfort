@@ -3,5 +3,6 @@
 *.mod
 *.exe
 temp.txt
+temp_temp.txt
 temp.bat
 __pycache__/

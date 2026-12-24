@@ -76,13 +76,19 @@ def git(*args):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+# What goes into the executables: a change elsewhere (docs, tests, tools)
+# does not make a build "+dirty".
+SOURCES = ["src", "app", "sfix", "fpm.toml"]
+
+
 def commit():
-    """The short hash, with "+dirty" when tracked files other than this
-    module differ from it; "unknown" outside a git checkout."""
+    """The short hash, with "+dirty" when a tracked file of the sources
+    (SOURCES) other than this module differs from it; "unknown" outside a git
+    checkout."""
     h = git("rev-parse", "--short", "HEAD")
     if not h:
         return "unknown"
-    status = git("status", "--porcelain", "--untracked-files=no") or ""
+    status = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES) or ""
     changed = [l[3:] for l in status.splitlines() if l[3:].strip() != REL]
     return h + ("+dirty" if changed else "")
 
