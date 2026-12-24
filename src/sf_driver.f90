@@ -23,12 +23,13 @@ module sf_driver
     use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file, cpp_set_mode, &
                           cpp_set_form
     use sf_fixed, only: fixed_to_free
+    use sf_build_info, only: sfort_version_text
     use sf_warnings, only: tree_warnings
     use sf_modfile, only: mod_stub, mstring_t => string_t
     use sf_fpm, only: toml_entry_t, toml_read, toml_get, toml_count, toml_keys, toml_has_table, ARRAY_SEP
     implicit none
     private
-    public :: run_command_line, SFORT_VERSION
+    public :: run_command_line
 
     !> `--no-native`: modules marked !$sfort native are interpreted.
     logical :: no_native = .false.
@@ -181,7 +182,7 @@ contains
                 call usage()
                 call quit(0)
             case ('--version')
-                write (output_unit, '(a)') 'sfort '//SFORT_VERSION
+                write (output_unit, '(a)') sfort_version_text()
                 call quit(0)
             case ('--check')
                 check_only = .true.

@@ -54,6 +54,8 @@ docs/feature-status.md  Every test it names must exist (tools/feature_status.py
                       --check), unless -k is given.
 tools/stale_refs.py   No assignment to an element of a growing table whose
                       value may grow the table (--check), unless -k is given.
+tools/stamp_build.py  src/sf_build_info.f90 is as committed, with fpm.toml's
+                      version and no stamp (--check), unless -k is given.
 
 Tests run in parallel (-j, by default one per processor), each with a work
 directory of its own for what gfortran makes; a command counts as hung after
@@ -677,10 +679,17 @@ def main():
             failed += 1
             print("FAIL tools/stale_refs.py")
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
+        # The build-info module as committed: fpm.toml's version, no stamp.
+        rc, out, _ = run([sys.executable, os.path.join(ROOT, "tools", "stamp_build.py"), "--check"], ROOT)
+        total += 1
+        if rc != 0:
+            failed += 1
+            print("FAIL tools/stamp_build.py")
+            print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs, "
           "{} sfix tests{})".format(
         total - failed, failed, counts["programs"], counts["errors"], counts["repl"], counts["multi"], counts["sfix"],
-        "" if args.k else ", the feature checklist and tools/stale_refs.py"))
+        "" if args.k else ", the feature checklist, tools/stale_refs.py and tools/stamp_build.py"))
     print_times(start, args.jobs)
     sys.exit(1 if failed else 0)
 

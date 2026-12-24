@@ -144,6 +144,22 @@ tested (sfort's run-time checks find some); confirm with
 `gfortran -fcheck=all` before changing sfort, and record it in
 `docs/code-bugs.md`.
 
+## Versions and releases
+
+The version is in `fpm.toml`; `src/sf_build_info.f90` is generated from it
+by `tools/stamp_build.py` (`--reset` writes it as committed, `--check`, run
+by the test suite, verifies that). A stamped build adds the git commit and
+date to `sfort --version` and COMPILER_VERSION(): run
+`python tools/stamp_build.py` before `fpm build` and
+`python tools/stamp_build.py --reset` after it.
+
+To release: change the version in `fpm.toml`, run
+`python tools/stamp_build.py --reset`, commit both, then tag and push the tag
+(`git tag v0.2.0`, `git push origin v0.2.0`). `.github/workflows/release.yml`
+builds sfort and sfix on Windows, Linux and macOS (without the GCC runtime
+libraries), runs the test suite on them, and publishes them as a GitHub
+release; run by hand, it only builds and tests them.
+
 ## Commits
 
 The user makes the commits: give the `git add` and `git commit` commands

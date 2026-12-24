@@ -2,6 +2,7 @@
 !> Part of the compiler (see sf_compiler.f90): intrinsics.
 submodule (sf_compiler) sf_compiler_intrinsics
     use, intrinsic :: iso_fortran_env, only: host_compiler_version => compiler_version
+    use sf_build_info, only: sfort_version_text
     implicit none
 
 contains
@@ -1316,8 +1317,8 @@ contains
             ! sfort), or the options sfort was given.
             if (nkids(n) /= 0) call error(name(2:)//' takes no arguments')
             if (name == '$compiler_version') then
-                v = val_t(new_slot(BANK_CHAR, '', .true., sval='sfort '//SFORT_VERSION//' (built with '// &
-                                   host_compiler_version()//')'), TY_STR)
+                v = val_t(new_slot(BANK_CHAR, '', .true., sval=sfort_version_text('built with '// &
+                                   host_compiler_version())), TY_STR)
             else
                 v = val_t(new_slot(BANK_CHAR, '', .true., sval=sfort_options()), TY_STR)
             end if

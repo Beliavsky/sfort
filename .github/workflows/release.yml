@@ -1,0 +1,135 @@
+name: Release
+
+# Pushing a tag v* (as v0.2.0) builds sfort and sfix on Windows, Linux and
+# macOS, runs the test suite on the executables built, and publishes them as a
+# GitHub release. Run by hand (workflow_dispatch), it builds and tests them and
+# keeps them as artifacts of the run, without a release.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GCC_VERSION: '16'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # (ubuntu-22.04: its glibc, the oldest of the supported runners, so
+          # that the executable runs on older distributions too.)
+          - os: ubuntu-22.04
+            asset: sfort-linux-x86_64
+            link: -static-libgfortran -static-libgcc -static-libquadmath
+          - os: windows-2022
+            asset: sfort-windows-x86_64
+            link: -static
+          # (Apple Silicon; macOS cannot link the system libraries statically.)
+          - os: macos-15
+            asset: sfort-macos-arm64
+            link: -static-libgfortran -static-libgcc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: ${{ env.GCC_VERSION }}
+      - uses: fortran-lang/setup-fpm@v10
+        with:
+          fpm-version: v0.13.0
+      # (As in ci.yml: the macOS fpm binary expects Homebrew GCC 12's runtime
+      # libraries.)
+      - name: Point fpm at the GCC runtime libraries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          src=""
+          for d in "$(brew --prefix gcc@$GCC_VERSION 2>/dev/null)/lib/gcc/$GCC_VERSION" \
+                   "$(brew --prefix gcc 2>/dev/null)/lib/gcc/current" \
+                   "$(brew --prefix gcc 2>/dev/null)/lib/gcc/$GCC_VERSION"; do
+            if [ -f "$d/libgfortran.5.dylib" ]; then src="$d"; break; fi
+          done
+          test -n "$src"
+          dst=/opt/homebrew/opt/gcc@12/lib/gcc/12
+          mkdir -p "$dst"
+          ln -sf "$src"/*.dylib "$dst"/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Version
+        run: |
+          # (The version in fpm.toml must be the tag's.)
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' fpm.toml)
+          echo "fpm.toml version $v"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$v" ]; then
+            echo "the tag ${GITHUB_REF_NAME} is not v$v, the version in fpm.toml"; exit 1
+          fi
+          python tools/stamp_build.py
+      - name: Build
+        run: |
+          gfortran --version
+          # (-ffp-contract=off, as in ci.yml: sfort's results equal gfortran's.)
+          fpm install --profile release --flag -ffp-contract=off --link-flag "${{ matrix.link }}" \
+              --prefix dist --bindir bin
+          ls -l dist/bin
+          dist/bin/sfort --version
+      - name: Check that no GCC runtime library is needed
+        run: |
+          for exe in dist/bin/*; do
+            case "$RUNNER_OS" in
+              Linux) deps=$(ldd "$exe") ;;
+              macOS) deps=$(otool -L "$exe") ;;
+              Windows) deps=$(objdump -p "$exe" | grep 'DLL Name') ;;
+            esac
+            echo "$exe:"; echo "$deps"
+            if echo "$deps" | grep -Ei 'gfortran|quadmath|libgcc|winpthread|/opt/homebrew|/usr/local/Cellar'; then
+              echo "$exe needs a GCC runtime library"; exit 1
+            fi
+          done
+      - name: Test against gfortran
+        run: python tests/run_tests.py --sfort "dist/bin/sfort$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+      - name: Package
+        run: |
+          mkdir -p "pkg/${{ matrix.asset }}"
+          cp dist/bin/* README.md LICENSE "pkg/${{ matrix.asset }}/"
+          cd pkg
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "${{ matrix.asset }}.zip" "${{ matrix.asset }}"
+          else
+            tar czf "${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: pkg/${{ matrix.asset }}.*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l assets
+          gh release create "${GITHUB_REF_NAME}" assets/* --repo "${GITHUB_REPOSITORY}" \
+              --title "sfort ${GITHUB_REF_NAME#v}" --generate-notes

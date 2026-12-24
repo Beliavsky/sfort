@@ -21,6 +21,23 @@ is missing, and [docs/feature-status.md](docs/feature-status.md) is a
 checklist of Fortran's features, from FORTRAN 77 to Fortran 2023, marked
 supported, partly supported or not supported.
 
+## Download
+
+Executables for Windows (x86-64), Linux (x86-64) and macOS (Apple Silicon)
+are attached to each [release](https://github.com/Beliavsky/sfort/releases):
+unpack the archive and run `sfort` (and `sfix`) from it. They need no Fortran
+compiler, except to compile a program to an executable (`--compile`, which
+uses gfortran). `sfort --version` gives the version and the commit it was
+built from.
+
+They are not signed. Windows SmartScreen may warn when one is first run
+("More info", then "Run anyway"); on macOS, remove the quarantine that the
+download gave it, with `xattr -d com.apple.quarantine sfort sfix`.
+
+An executable takes the kinds and floating-point behaviour of gfortran on the
+system it was built on (as `selected_real_kind` and the intrinsic functions'
+last bits), so it gives the results gfortran gives on that system.
+
 ## Build and run
 
 Requirements: GNU Fortran and fpm. Python 3 runs the tests.
