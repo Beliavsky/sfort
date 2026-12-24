@@ -73,7 +73,7 @@ gfortran 16).
 
 | Bug | Reproducer | Expected | gfortran on Linux | gfortran on Windows | sfort |
 |---|---|---|---|---|---|
-| Accuracy: REAL(4) GAMMA (glibc's `tgammaf`) is up to two ulps off: `gamma(2.5)` is 1.32934058, not the correctly rounded 1.32934034, and `gamma(4.0)` is not exactly 6. Tests: intrinsics_math2008, backend_f77_dummies (their output in `.out` files) | [glibc_gamma_real4.f90](compiler-bugs/glibc_gamma_real4.f90) | `1.32934034 1.00000000` | `1.32934058 1.00000012` | `1.32934034 1.00000000` | `1.32934034 1.00000000` |
+| Accuracy: REAL(4) GAMMA (glibc's `tgammaf`) is up to two ulps off: `gamma(2.5)` is 1.32934058, not the correctly rounded 1.32934034, and `gamma(4.0)` is not exactly 6. Tests: gamma_real4, backend_f77_dummies (their output in `.out` files) | [glibc_gamma_real4.f90](compiler-bugs/glibc_gamma_real4.f90) | `1.32934034 1.00000000` | `1.32934058 1.00000012` | `1.32934034 1.00000000` | `1.32934034 1.00000000` |
 
 ## Older gfortran versions (fixed in 17)
 

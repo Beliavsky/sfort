@@ -40,7 +40,7 @@ jobs:
           # (Apple Silicon; macOS cannot link the system libraries statically.)
           - os: macos-15
             asset: sfort-macos-arm64
-            link: -static-libgfortran -static-libgcc
+            link: -static-libgfortran -static-libgcc -static-libquadmath
     steps:
       - uses: actions/checkout@v4
       - uses: fortran-lang/setup-fortran@v1
@@ -85,6 +85,8 @@ jobs:
               --prefix dist --bindir bin
           ls -l dist/bin
           dist/bin/sfort --version
+          # (The source as committed again, which the test suite checks.)
+          python tools/stamp_build.py --reset
       - name: Check that no GCC runtime library is needed
         run: |
           for exe in dist/bin/*; do

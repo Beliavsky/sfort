@@ -295,7 +295,7 @@ revisions; **N/A** is compiler behavior rather than language.
 | `ABS`, `MOD`, `MODULO`, `MIN`, `MAX`, `INT`, `NINT`, `REAL`, `DBLE`, `FLOOR`, `CEILING` | Mixed | ✅ |  | integer_ops, real_ops |
 | `AINT`, `ANINT`, and `INT` with a KIND argument | Mixed | ✅ |  | feature_aint_int_kind |
 | `SIGN`, `DIM`, `DPROD` | F77 or earlier | ✅ |  | real_ops, feature_sign_dim_dprod, intrinsics_model, dprod_kind |
-| `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ✅ |  | intrinsics_math2008 |
+| `ERF`, `ERFC`, `GAMMA`, `LOG_GAMMA`, `HYPOT` | F2008 | ✅ | REAL(4) GAMMA correctly rounded (glibc's is up to two ulps off) | intrinsics_math2008, gamma_real4 |
 | Bessel functions `BESSEL_J0`, `BESSEL_J1`, `BESSEL_JN`, `BESSEL_Y0`, `BESSEL_Y1`, `BESSEL_YN` | F2008 | ✅ | The three-argument forms too (also as the value of a named constant array): gfortran's library values, and for constant arguments its compile-time recurrence. Of REAL(16) X, the library's values (with constant arguments, gfortran folds them, which can differ in the last digits; X = 0 is folded as gfortran folds it) | bessel3_real16, bessel3_parameter, intrinsics_math2008, bessel_three_args, bessel_three_args_constant, bessel_three_args_array |
 | `ERFC_SCALED` | F2008 | ✅ |  | intrinsics_math2008 |
 | Specific names (`IABS`, `FLOAT`, `DSQRT`, `AMOD`, `ISIGN`, `MAX0`, ...) | F77 or earlier | ✅ | Each accepts only its own argument type, as the standard says | intrinsics_specific, feature_specific_names, specific_name_type |
