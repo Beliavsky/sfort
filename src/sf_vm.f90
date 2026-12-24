@@ -39,7 +39,7 @@ module sf_vm
     !> being an error.
     logical :: wrap_ints = .false.
     integer, parameter :: i16 = selected_int_kind(30)
-    public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show
+    public :: repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, repl_show, repl_value_text
 
     type :: arr_t
         integer :: bank = 0, kind = 0, rank = 0
@@ -8882,92 +8882,125 @@ contains
                 if (index(nm, shown(j)%s//'%') == 1) yes = .true.
             end do
         end function any_named
-
-        function itoa(v) result(s)
-            integer(i8), intent(in) :: v
-            character(:), allocatable :: s
-            character(24) :: buf
-            write (buf, '(i0)') v
-            s = trim(buf)
-        end function itoa
-
-        !> For repl_show: the value in slot sl of bank bk (kind kd) as text, or
-        !> "<undefined>".
-        function scalar_text(bk, sl, kd) result(s)
-            integer, intent(in) :: bk, sl, kd
-            character(:), allocatable :: s
-            character(64) :: buf
-            select case (bk)
-            case (BANK_INT)
-                if (.not. idf(sl)) then
-                    s = '<undefined>'
-                else
-                    s = itoa(ib(sl))
-                end if
-            case (BANK_REAL)
-                if (.not. rdf(sl)) then
-                    s = '<undefined>'
-                else
-                    if (kd == 4) then
-                        write (buf, '(g0)') real(rb(sl), kind(1.0))
-                    else
-                        write (buf, '(g0)') rb(sl)
-                    end if
-                    s = trim(buf)
-                end if
-            case (BANK_COMPLEX)
-                if (.not. zdf(sl)) then
-                    s = '<undefined>'
-                else if (kd == 4) then
-                    write (buf, '("(",g0,",",g0,")")') real(zb(sl)%re, kind(1.0)), real(zb(sl)%im, kind(1.0))
-                    s = trim(buf)
-                else
-                    write (buf, '("(",g0,",",g0,")")') zb(sl)%re, zb(sl)%im
-                    s = trim(buf)
-                end if
-            case (BANK_CHAR)
-                if (.not. cdf(sl)) then
-                    s = '<undefined>'
-                else
-                    s = '"'//cb(sl)%s//'"'
-                end if
-            case default
-                if (.not. ldf(sl)) then
-                    s = '<undefined>'
-                else
-                    s = merge('T', 'F', lb(sl))
-                end if
-            end select
-        end function scalar_text
-
-        function element_text(a, e) result(s)
-            integer, intent(in) :: a
-            integer(i8), intent(in) :: e
-            character(:), allocatable :: s
-            character(64) :: buf
-            if (arrs(a)%ndef < arrs(a)%n) then
-                if (.not. arrs(a)%def(e)) then
-                    s = '<undefined>'
-                    return
-                end if
-            end if
-            select case (arrs(a)%bank)
-            case (BANK_INT); s = itoa(arrs(a)%iv(e))
-            case (BANK_REAL)
-                if (arrs(a)%kind == 4) then
-                    write (buf, '(g0)') real(arrs(a)%rv(e), kind(1.0))
-                else
-                    write (buf, '(g0)') arrs(a)%rv(e)
-                end if
-                s = trim(buf)
-            case (BANK_COMPLEX)
-                write (buf, '("(",g0,",",g0,")")') arrs(a)%zv(e)%re, arrs(a)%zv(e)%im
-                s = trim(buf)
-            case (BANK_CHAR); s = '"'//arrs(a)%sv(e)%s//'"'
-            case default; s = merge('T', 'F', arrs(a)%lv(e))
-            end select
-        end function element_text
     end subroutine repl_show
+
+    !> A whole number as text (for repl_show).
+    function itoa(v) result(s)
+        integer(i8), intent(in) :: v
+        character(:), allocatable :: s
+        character(24) :: buf
+        write (buf, '(i0)') v
+        s = trim(buf)
+    end function itoa
+
+    !> For repl_show: the value in slot sl of bank bk (kind kd) as text, or
+    !> "<undefined>".
+    function scalar_text(bk, sl, kd) result(s)
+        integer, intent(in) :: bk, sl, kd
+        character(:), allocatable :: s
+        character(64) :: buf
+        select case (bk)
+        case (BANK_INT)
+            if (.not. idf(sl)) then
+                s = '<undefined>'
+            else
+                s = itoa(ib(sl))
+            end if
+        case (BANK_REAL)
+            if (.not. rdf(sl)) then
+                s = '<undefined>'
+            else
+                if (kd == 4) then
+                    write (buf, '(g0)') real(rb(sl), kind(1.0))
+                else
+                    write (buf, '(g0)') rb(sl)
+                end if
+                s = trim(buf)
+            end if
+        case (BANK_COMPLEX)
+            if (.not. zdf(sl)) then
+                s = '<undefined>'
+            else if (kd == 4) then
+                write (buf, '("(",g0,",",g0,")")') real(zb(sl)%re, kind(1.0)), real(zb(sl)%im, kind(1.0))
+                s = trim(buf)
+            else
+                write (buf, '("(",g0,",",g0,")")') zb(sl)%re, zb(sl)%im
+                s = trim(buf)
+            end if
+        case (BANK_CHAR)
+            if (.not. cdf(sl)) then
+                s = '<undefined>'
+            else
+                s = '"'//cb(sl)%s//'"'
+            end if
+        case default
+            if (.not. ldf(sl)) then
+                s = '<undefined>'
+            else
+                s = merge('T', 'F', lb(sl))
+            end if
+        end select
+    end function scalar_text
+
+    function element_text(a, e) result(s)
+        integer, intent(in) :: a
+        integer(i8), intent(in) :: e
+        character(:), allocatable :: s
+        character(64) :: buf
+        if (arrs(a)%ndef < arrs(a)%n) then
+            if (.not. arrs(a)%def(e)) then
+                s = '<undefined>'
+                return
+            end if
+        end if
+        select case (arrs(a)%bank)
+        case (BANK_INT); s = itoa(arrs(a)%iv(e))
+        case (BANK_REAL)
+            if (arrs(a)%kind == 4) then
+                write (buf, '(g0)') real(arrs(a)%rv(e), kind(1.0))
+            else
+                write (buf, '(g0)') arrs(a)%rv(e)
+            end if
+            s = trim(buf)
+        case (BANK_COMPLEX)
+            write (buf, '("(",g0,",",g0,")")') arrs(a)%zv(e)%re, arrs(a)%zv(e)%im
+            s = trim(buf)
+        case (BANK_CHAR); s = '"'//arrs(a)%sv(e)%s//'"'
+        case default; s = merge('T', 'F', arrs(a)%lv(e))
+        end select
+    end function element_text
+
+    !> For the REPL's .module: " = value" of a scalar (slot id of bank,
+    !> kind), or "(shape) = values" of an array (array id; its first ten
+    !> elements), as .vars shows them.
+    function repl_value_text(isarr, bank, id, kind) result(s)
+        logical, intent(in) :: isarr
+        integer, intent(in) :: bank, id, kind
+        character(:), allocatable :: s
+        integer(i8) :: i
+        if (.not. isarr) then
+            s = ' = '//scalar_text(bank, id, kind)
+            return
+        end if
+        if (.not. arrs(id)%alloc) then
+            s = ': not allocated'
+            return
+        end if
+        s = '('
+        do i = 1, arrs(id)%rank
+            if (i > 1) s = s//', '
+            if (arrs(id)%lo(i) == 1) then
+                s = s//itoa(arrs(id)%ext(i))
+            else
+                s = s//itoa(arrs(id)%lo(i))//':'//itoa(arrs(id)%lo(i) + arrs(id)%ext(i) - 1)
+            end if
+        end do
+        s = s//') ='
+        do i = 1, min(arrs(id)%n, 10_i8)
+            s = s//' '//element_text(id, i)
+        end do
+        if (arrs(id)%n > 10) s = s//' ...'
+    end function repl_value_text
 
     !> A format used with a comma missing between two items, (F5.1 F5.1):
     !> gfortran's run-time error, though it compiles the format.

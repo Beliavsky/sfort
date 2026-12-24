@@ -1,0 +1,2 @@
+repl: no module "nosuch" in the session (.load its file, or enter it)
+usage: .module name

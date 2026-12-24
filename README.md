@@ -224,6 +224,7 @@ error; the multiple subscript `a(@v)` of Fortran 2023 is unaffected.
 | `.time statement` | Run one statement, or show an expression, and show its times |
 | `.compile on` / `off` / `.compile` | Build the program in the background, for `.run` and `.time` / stop / show how the build went |
 | `.vars [names]`, `.shapes`, `.sizes` | Show variables, array shapes and sizes |
+| `.module name` or `?name` | Show what `use name` makes accessible: derived types and their components, named constants and variables with their values, generic interfaces and procedures with their arguments |
 | `.save [file]` / `.load file` | Save the program (never replacing a file) / load one |
 | `.clear` | Empty the buffer and forget the values |
 | `.quit` / `.quit!` | Save to an unused `main*.f90` and leave / leave |

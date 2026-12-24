@@ -185,6 +185,11 @@ contains
         t = trim(adjustl(line))
         yes = .false.
         if (len(t) == 0) return
+        ! (?name: .module name. No statement begins with "?".)
+        if (t(1:1) == '?') then
+            yes = .true.
+            return
+        end if
         if (t(1:1) /= '.') return
         if (len(t) == 1) then
             yes = .true.
@@ -1981,7 +1986,11 @@ contains
         integer :: p
         more = .true.
         p = index(line, ' ')
-        if (p == 0) then
+        arg = trim(adjustl(line))
+        if (index(arg, '?') == 1) then
+            cmd = '.module'
+            arg = trim(adjustl(arg(2:)))
+        else if (p == 0) then
             cmd = lower(line)
             arg = ''
         else
@@ -2019,6 +2028,8 @@ contains
             call compile_command(arg)
         case ('.vars', '.info')
             call show('vars', arg)
+        case ('.module')
+            call show_module(arg)
         case ('.shapes')
             call show('shapes', arg)
         case ('.sizes')
@@ -2050,6 +2061,8 @@ contains
         write (output_unit, '(a)') '  .compile [on|off|wait]  build the program in the background, for .run and .time,'
         write (output_unit, '(a)') '                  and its procedures as native code, for every line'
         write (output_unit, '(a)') '  .vars [names]   show variables (.shapes, .sizes for arrays)'
+        write (output_unit, '(a)') '  .module name    (or ?name) show what USE name makes accessible: types, constants,'
+        write (output_unit, '(a)') '                  variables (with their values), interfaces and procedures'
         write (output_unit, '(a)') '  .save [file]    save the program (default: an unused main*.f90)'
         write (output_unit, '(a)') '  .load file      load a program or a list of lines'
         write (output_unit, '(a)') '  .clear          empty the buffer and forget the values'
@@ -2645,6 +2658,23 @@ contains
         call run_child(mode, huge(1)/2, .false., rc, lower(names))
         call report_errors(0, 0)
     end subroutine show
+
+    !> .module m: what USE m makes accessible, with the values of its named
+    !> constants and variables (their initial values when the buffer has not
+    !> run since it was edited).
+    subroutine show_module(name)
+        character(*), intent(in) :: name
+        integer :: rc, skip
+        character(:), allocatable :: text
+        if (len_trim(name) == 0 .or. index(trim(name), ' ') > 0) then
+            write (error_unit, '(a)') 'usage: .module name'
+            return
+        end if
+        text = program_text(huge(1), '', skip, native_ready())
+        call write_file(src_file, text)
+        call run_child('module', huge(1)/2, needs_run .or. .not. have_state, rc, lower(trim(name)))
+        call report_errors(0, 0)
+    end subroutine show_module
 
     ! ---------------------------------------------------------------- files
     subroutine session_files()

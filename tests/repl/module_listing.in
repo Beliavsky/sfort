@@ -1,0 +1,50 @@
+module shapes
+  implicit none
+  private
+  public :: point, origin, rate, counter, scale, area, move, label, norms
+  type :: point
+    real :: x = 0, y = 0
+    integer, private :: tag = 0
+  end type point
+  real, parameter :: rate = 0.05
+  integer, parameter :: norms(3) = [1, 2, 4]
+  integer :: counter = 7
+  integer :: hidden = 1
+  type(point) :: origin
+  interface scale
+    module procedure scale_real, scale_int
+  end interface scale
+contains
+  real function area(w, h)
+    real, intent(in) :: w, h
+    area = w*h
+  end function area
+  subroutine move(p, dx, dy)
+    type(point), intent(inout) :: p
+    real, intent(in) :: dx
+    real, intent(in), optional :: dy
+    p%x = p%x + dx
+    if (present(dy)) p%y = p%y + dy
+  end subroutine move
+  function label(p) result(s)
+    type(point), intent(in) :: p
+    character(len=20) :: s
+    write (s, '(2f6.2)') p%x, p%y
+  end function label
+  real function scale_real(x)
+    real, intent(in) :: x
+    scale_real = 2*x
+  end function scale_real
+  integer function scale_int(n)
+    integer, intent(in) :: n
+    scale_int = 2*n
+  end function scale_int
+end module shapes
+.module shapes
+use shapes
+counter = counter + 5
+.module shapes
+.module nosuch
+.module
+?shapes
+? shapes

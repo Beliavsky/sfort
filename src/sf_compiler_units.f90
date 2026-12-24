@@ -171,6 +171,248 @@ contains
         end function scope_label
     end subroutine repl_storage
 
+    !> The REPL's .module m: what USE m makes accessible (its PUBLIC
+    !> entities), a line for each: derived types with their components,
+    !> named constants, variables, generic interfaces with their specific
+    !> procedures, and procedures with their dummy arguments. For a line that
+    !> shows a value (a named constant or variable), its storage: an array
+    !> (isarr, ids the array) or a slot (bank, ids the slot, kind); bank 0
+    !> for a line without one. found: whether the program has module mname.
+    module subroutine repl_module_listing(mname, found, lines, isarr, banks, ids, kinds)
+        character(*), intent(in) :: mname
+        logical, intent(out) :: found
+        type(string_t), allocatable, intent(out) :: lines(:)
+        logical, allocatable, intent(out) :: isarr(:)
+        integer, allocatable, intent(out) :: banks(:), ids(:), kinds(:)
+        integer :: m, sc, i, pass, n
+        character(:), allocatable :: nm
+        allocate (lines(0), isarr(0), banks(0), ids(0), kinds(0))
+        found = .false.
+        sc = 0
+        do m = 1, nmods
+            if (mods(m)%name == lower(mname)) sc = mods(m)%scope
+        end do
+        if (sc == 0) return
+        found = .true.
+        ! (By kind of entity, each in the order declared.)
+        do pass = 1, 5
+            n = size(lines)
+            do i = 1, nsyms
+                if (syms(i)%scope /= sc .or. syms(i)%is_private .or. syms(i)%intrinsic_name) cycle
+                nm = syms(i)%name
+                if (index(nm, '$') > 0 .or. index(nm, '%') > 0) cycle
+                select case (pass)
+                case (1)
+                    if (syms(i)%is_type) call add_type(i)
+                case (2)
+                    if (syms(i)%is_param .and. .not. syms(i)%is_type) call add_value(i, ', parameter', '')
+                case (3)
+                    if (.not. (syms(i)%is_param .or. syms(i)%is_type .or. syms(i)%gen > 0 .or. &
+                               proc_of(i) > 0 .or. syms(i)%proc > 0)) call add_value(i, '', '')
+                case (4)
+                    if (syms(i)%gen > 0 .and. .not. syms(i)%is_type) call add_generic(i)
+                case (5)
+                    if (syms(i)%gen == 0 .and. .not. syms(i)%is_type .and. proc_of(i) > 0) call add_proc(proc_of(i))
+                end select
+            end do
+            if (size(lines) > n .and. pass < 5) call add('', .false., 0, 0, 0)
+        end do
+        ! (No blank line at the end.)
+        do while (size(lines) > 0)
+            if (len(lines(size(lines))%s) > 0) exit
+            lines = lines(1:size(lines) - 1)
+            isarr = isarr(1:size(isarr) - 1)
+            banks = banks(1:size(banks) - 1)
+            ids = ids(1:size(ids) - 1)
+            kinds = kinds(1:size(kinds) - 1)
+        end do
+    contains
+        subroutine add(text, arr, bank, id, kind)
+            character(*), intent(in) :: text
+            logical, intent(in) :: arr
+            integer, intent(in) :: bank, id, kind
+            lines = [lines, string_t(text)]
+            isarr = [isarr, arr]
+            banks = [banks, bank]
+            ids = [ids, id]
+            kinds = [kinds, kind]
+        end subroutine add
+
+        !> The module procedure named by symbol s (0 for none).
+        integer function proc_of(s) result(p)
+            integer, value :: s
+            integer :: q
+            p = 0
+            do q = 1, nprocs
+                if (procs(q)%scope == sc .and. procs(q)%name == syms(s)%name) then
+                    p = q
+                    return
+                end if
+            end do
+        end function proc_of
+
+        !> A type as declared: real(8), type(point), with its rank (for an
+        !> array with storage, the shape goes with its value instead).
+        function type_text(ty, dt, rank) result(s)
+            integer, value :: ty, dt, rank
+            character(:), allocatable :: s
+            if (ty == TY_DT .and. dt > 0) then
+                s = 'type('//dtypes(dt)%name//')'
+            else
+                s = lower(type_name(ty))
+            end if
+            if (rank > 0) s = s//', dimension('//repeat(':,', rank - 1)//':)'
+        end function type_text
+
+        !> A named constant or variable (attr: ", parameter" or none), indented
+        !> by indent; a structure, with the values of its leaves.
+        recursive subroutine add_value(s, attr, indent)
+            integer, value :: s
+            character(*), intent(in) :: attr, indent
+            character(:), allocatable :: text
+            logical :: stored
+            integer :: l
+            ! (An array with storage: its shape goes with its value.)
+            stored = syms(s)%arr > 0 .and. (syms(s)%rank > 0 .or. syms(s)%slot == 0) .and. &
+                     syms(s)%ty /= TY_DT .and. syms(s)%ty /= TY_NONE .and. .not. syms(s)%is_pointer
+            text = indent//type_text(syms(s)%ty, syms(s)%dt, merge(0, syms(s)%rank, stored))//attr
+            if (syms(s)%is_alloc) text = text//', allocatable'
+            if (syms(s)%is_pointer) text = text//', pointer'
+            if (syms(s)%is_protected .or. syms(s)%protected_decl) text = text//', protected'
+            text = text//' :: '//syms(s)%name
+            if (syms(s)%ty == TY_DT .and. .not. syms(s)%is_pointer .and. syms(s)%rank == 0 .and. len(indent) == 0) then
+                ! (A structure's storage is its leaves (x%a%b, not x%a): their values.)
+                call add(text, .false., 0, 0, 0)
+                do l = 1, nsyms
+                    if (syms(l)%scope /= sc .or. syms(l)%ty == TY_DT) cycle
+                    if (index(syms(l)%name, syms(s)%name//'%') /= 1 .or. index(syms(l)%name, '$') > 0) cycle
+                    if (private_path(syms(s)%dt, syms(l)%name(len(syms(s)%name) + 2:))) cycle
+                    call add_value(l, '', '    ')
+                end do
+            else if (syms(s)%ty == TY_DT .or. syms(s)%ty == TY_NONE .or. syms(s)%is_pointer) then
+                call add(text, .false., 0, 0, 0)
+            else if (stored) then
+                call add(text, .true., prog%arrays(syms(s)%arr)%bank, syms(s)%arr, prog%arrays(syms(s)%arr)%kind)
+            else if (syms(s)%slot > 0) then
+                call add(text, .false., bank_of(syms(s)%ty), syms(s)%slot, kind_of(syms(s)%ty))
+            else
+                call add(text, .false., 0, 0, 0)
+            end if
+        end subroutine add_value
+
+        !> Whether component path (a%b of a structure of type dt) goes
+        !> through a PRIVATE component, not accessible outside the module.
+        logical function private_path(dt0, path) result(yes)
+            integer, value :: dt0
+            character(*), intent(in) :: path
+            integer :: dt, c, k, b
+            character(:), allocatable :: part
+            yes = .false.
+            dt = dt0
+            b = 1
+            do while (dt > 0 .and. b <= len(path))
+                k = index(path(b:), '%')
+                if (k == 0) then
+                    part = path(b:)
+                    b = len(path) + 1
+                else
+                    part = path(b:b + k - 2)
+                    b = b + k
+                end if
+                do c = 1, dtypes(dt)%ncomp
+                    if (dtypes(dt)%comps(c)%name /= part) cycle
+                    if (dtypes(dt)%comps(c)%private) then
+                        yes = .true.
+                        return
+                    end if
+                    exit
+                end do
+                if (c > dtypes(dt)%ncomp) return
+                dt = dtypes(dt)%comps(c)%dt
+            end do
+        end function private_path
+
+        subroutine add_type(s)
+            integer, value :: s
+            integer :: dt, c
+            character(:), allocatable :: text
+            dt = syms(s)%dt
+            text = 'type :: '//syms(s)%name
+            if (dt > 0) then
+                do c = 1, dtypes(dt)%ncomp
+                    if (dtypes(dt)%comps(c)%private) cycle
+                    call add(text, .false., 0, 0, 0)
+                    text = '    '//type_text(dtypes(dt)%comps(c)%ty, dtypes(dt)%comps(c)%dt, dtypes(dt)%comps(c)%rank)
+                    if (dtypes(dt)%comps(c)%alloc) text = text//', allocatable'
+                    if (dtypes(dt)%comps(c)%ptr_dt > 0) text = text//', pointer'
+                    text = text//' :: '//dtypes(dt)%comps(c)%name
+                end do
+            end if
+            call add(text, .false., 0, 0, 0)
+            call add('end type '//syms(s)%name, .false., 0, 0, 0)
+        end subroutine add_type
+
+        subroutine add_generic(s)
+            integer, value :: s
+            integer :: g, k
+            character(:), allocatable :: text
+            g = syms(s)%gen
+            text = 'interface '//syms(s)%name//':'
+            ! (The specific procedures, resolved or by name.)
+            if (allocated(generics(g)%pids)) then
+                do k = 1, size(generics(g)%pids)
+                    if (generics(g)%pids(k) > 0) text = text//' '//procs(generics(g)%pids(k))%name
+                end do
+            end if
+            if (allocated(generics(g)%names)) then
+                do k = 1, size(generics(g)%names)
+                    if (index(text//' ', ' '//generics(g)%names(k)%s//' ') == 0) &
+                        text = text//' '//generics(g)%names(k)%s
+                end do
+            end if
+            call add(text, .false., 0, 0, 0)
+        end subroutine add_generic
+
+        subroutine add_proc(p)
+            integer, value :: p
+            integer :: j, f, ty
+            character(:), allocatable :: text, args
+            args = ''
+            do j = 1, procs(p)%ono
+                if (j > 1) args = args//', '
+                args = args//procs(p)%oname(j)%s
+            end do
+            if (procs(p)%is_sub) then
+                text = 'subroutine '//procs(p)%name//'('//args//')'
+            else
+                text = 'function '//procs(p)%name//'('//args//') result('// &
+                       type_text(procs(p)%rty, procs(p)%rdt, procs(p)%rrank)//')'
+            end if
+            if (procs(p)%elemental) text = 'elemental '//text
+            call add(text, .false., 0, 0, 0)
+            do j = 1, procs(p)%ono
+                f = procs(p)%ofirst(j)
+                if (procs(p)%odt(j) > 0) then
+                    ty = TY_DT
+                else if (f > 0 .and. f <= procs(p)%nd) then
+                    ty = procs(p)%dty(f)
+                else
+                    ty = TY_NONE
+                end if
+                text = '    '//procs(p)%oname(j)%s//': '//type_text(ty, procs(p)%odt(j), procs(p)%orank(j))
+                select case (procs(p)%ointent(j))
+                case (INTENT_IN); text = text//', intent(in)'
+                case (INTENT_OUT); text = text//', intent(out)'
+                case (INTENT_INOUT); text = text//', intent(inout)'
+                end select
+                if (f > 0 .and. f <= procs(p)%nd) then
+                    if (procs(p)%dopt(f)) text = text//', optional'
+                end if
+                call add(text, .false., 0, 0, 0)
+            end do
+        end subroutine add_proc
+    end subroutine repl_module_listing
+
     module integer function push_scope(parent) result(sc)
         integer, value :: parent
         type(scope_t), allocatable :: tmp(:)

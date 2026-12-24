@@ -5,7 +5,7 @@ module sf_driver
     use sf_base
     use sf_parser, only: parse_source
     use sf_std, only: std_set, std_level, std_name
-    use sf_compiler, only: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, add_native_module, &
+    use sf_compiler, only: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, repl_module_listing, add_native_module, &
         probe_name, probe_decl, &
                            native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag, &
@@ -16,7 +16,7 @@ module sf_driver
                                intent_level, proc_iface_level, inone_external, &
                                elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
-                     repl_show
+                     repl_show, repl_value_text
     use sf_bytecode, only: string_t, prog
     use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
@@ -1221,7 +1221,7 @@ contains
         read (a(4), *, iostat=ios) skip
         mode = trim(a(5))
         step_time_file = ''
-        if (mode /= 'vars' .and. mode /= 'shapes' .and. mode /= 'sizes' .and. size(a) >= 6) &
+        if (mode /= 'vars' .and. mode /= 'shapes' .and. mode /= 'sizes' .and. mode /= 'module' .and. size(a) >= 6) &
             step_time_file = trim(a(6))
         call system_clock(clock_start, clock_rate)
         call set_source_name('repl')
@@ -1255,6 +1255,10 @@ contains
         end if
         ! Showing values: nothing runs.
         call vm_run(1, .false.)
+        if (mode == 'module') then
+            call show_module(trim(a(6)))
+            call quit(0)
+        end if
         allocate (names(n - k + 1 - 5))
         do i = 1, size(names)
             names(i)%s = trim(a(5 + i))
@@ -1265,6 +1269,30 @@ contains
         call repl_show(names, what)
         call quit(0)
     end subroutine repl_step
+
+    !> The REPL's .module m: what USE m makes accessible, with the current
+    !> values of its named constants and variables.
+    subroutine show_module(mname)
+        character(*), intent(in) :: mname
+        type(string_t), allocatable :: lines(:)
+        logical, allocatable :: isarr(:)
+        integer, allocatable :: banks(:), ids(:), kinds(:)
+        logical :: found
+        integer :: i
+        call repl_module_listing(mname, found, lines, isarr, banks, ids, kinds)
+        if (.not. found) then
+            write (error_unit, '(a)') 'repl: no module "'//mname//'" in the session (.load its file, or enter it)'
+            return
+        end if
+        if (size(lines) == 0) write (output_unit, '(a)') 'module '//mname//' makes nothing accessible'
+        do i = 1, size(lines)
+            if (banks(i) /= 0) then
+                write (output_unit, '(a)') lines(i)%s//repl_value_text(isarr(i), banks(i), ids(i), kinds(i))
+            else
+                write (output_unit, '(a)') lines(i)%s
+            end if
+        end do
+    end subroutine show_module
 
     !> At the end of a step (normal, or STOP): the times, then the state.
     subroutine save_step()

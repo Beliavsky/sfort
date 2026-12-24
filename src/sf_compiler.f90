@@ -39,7 +39,7 @@ module sf_compiler
     use sf_source_info
     implicit none
     private
-    public :: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, add_native_module, native_probe, &
+    public :: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, repl_module_listing, add_native_module, native_probe, &
               native_external, name_t, probe_name, probe_decl
 
     !> The REPL's LET and CONST (its step mode "type"): the associate name
@@ -1050,6 +1050,14 @@ module sf_compiler
             logical, allocatable, intent(out) :: isarr(:)
             integer, allocatable, intent(out) :: banks(:), ids(:), kinds(:)
         end subroutine repl_storage
+
+        module subroutine repl_module_listing(mname, found, lines, isarr, banks, ids, kinds)
+            character(*), intent(in) :: mname
+            logical, intent(out) :: found
+            type(string_t), allocatable, intent(out) :: lines(:)
+            logical, allocatable, intent(out) :: isarr(:)
+            integer, allocatable, intent(out) :: banks(:), ids(:), kinds(:)
+        end subroutine repl_module_listing
 
         module integer function push_scope(parent) result(sc)
             integer, value :: parent

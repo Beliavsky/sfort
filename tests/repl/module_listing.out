@@ -1,0 +1,96 @@
+type :: point
+    real(4) :: x
+    real(4) :: y
+end type point
+
+real(4), parameter :: rate = 0.500000007E-01
+integer(4), parameter :: norms(3) = 1 2 4
+
+integer(4) :: counter = 7
+type(point) :: origin
+    real(4) :: origin%x = 0.00000000
+    real(4) :: origin%y = 0.00000000
+
+interface scale: scale_real scale_int
+
+function area(w, h) result(real(4))
+    w: real(4), intent(in)
+    h: real(4), intent(in)
+subroutine move(p, dx, dy)
+    p: type(point), intent(inout)
+    dx: real(4), intent(in)
+    dy: real(4), intent(in), optional
+function label(p) result(character)
+    p: type(point), intent(in)
+type :: point
+    real(4) :: x
+    real(4) :: y
+end type point
+
+real(4), parameter :: rate = 0.500000007E-01
+integer(4), parameter :: norms(3) = 1 2 4
+
+integer(4) :: counter = 12
+type(point) :: origin
+    real(4) :: origin%x = 0.00000000
+    real(4) :: origin%y = 0.00000000
+
+interface scale: scale_real scale_int
+
+function area(w, h) result(real(4))
+    w: real(4), intent(in)
+    h: real(4), intent(in)
+subroutine move(p, dx, dy)
+    p: type(point), intent(inout)
+    dx: real(4), intent(in)
+    dy: real(4), intent(in), optional
+function label(p) result(character)
+    p: type(point), intent(in)
+type :: point
+    real(4) :: x
+    real(4) :: y
+end type point
+
+real(4), parameter :: rate = 0.500000007E-01
+integer(4), parameter :: norms(3) = 1 2 4
+
+integer(4) :: counter = 12
+type(point) :: origin
+    real(4) :: origin%x = 0.00000000
+    real(4) :: origin%y = 0.00000000
+
+interface scale: scale_real scale_int
+
+function area(w, h) result(real(4))
+    w: real(4), intent(in)
+    h: real(4), intent(in)
+subroutine move(p, dx, dy)
+    p: type(point), intent(inout)
+    dx: real(4), intent(in)
+    dy: real(4), intent(in), optional
+function label(p) result(character)
+    p: type(point), intent(in)
+type :: point
+    real(4) :: x
+    real(4) :: y
+end type point
+
+real(4), parameter :: rate = 0.500000007E-01
+integer(4), parameter :: norms(3) = 1 2 4
+
+integer(4) :: counter = 12
+type(point) :: origin
+    real(4) :: origin%x = 0.00000000
+    real(4) :: origin%y = 0.00000000
+
+interface scale: scale_real scale_int
+
+function area(w, h) result(real(4))
+    w: real(4), intent(in)
+    h: real(4), intent(in)
+subroutine move(p, dx, dy)
+    p: type(point), intent(inout)
+    dx: real(4), intent(in)
+    dy: real(4), intent(in), optional
+function label(p) result(character)
+    p: type(point), intent(in)
