@@ -474,8 +474,8 @@ Proposed 2026-12-21.
 ## -Wunused: warn about entities declared and never used
 
 Done (2026-12-24 and 25): `-Wunused` (local variables), `-Wunused-parameter`
-(named constants), `-Wunused-but-set-variable`, `-Wunused-dummy-argument`
-and `-Wunused-private`; the backend leaves out unused local variables and
+(named constants), `-Wunused-but-set-variable`, `-Wunused-dummy-argument`,
+`-Wunused-private`, `-Wunused-label` and `-Wunused-only`; the backend leaves out unused local variables and
 named constants, and variables named only by DATA. Left:
 
 - a variable named only in a NAMELIST group nothing uses (gfortran reports
@@ -559,12 +559,12 @@ warning reports what it would change.
 - `-Wmissing-intent`, `-Wcould-be-intent-in`, `-Wcould-be-intent-out`
   (INTENT inference);
 - `-Wcould-be-parameter` (`--named-constants`);
-- `-Wuse-without-only`, `-Wunused-only` (the ONLY lists the backend writes);
+- `-Wuse-without-only` (the ONLY lists the backend writes; `-Wunused-only`
+  is done);
 - `-Wintrinsic-shadow`, `-Wkeyword-name` (names hiding intrinsics, which
   `--rename-intrinsic-names` reports);
 - `-Wduplicate-constant` (`--share-constants`);
 - `-Wname-case` (with the name-case entry above);
-- `-Wunused-label` (labels the backend leaves out);
 - `-Wcould-be-allocatable`, `-Wcould-be-associate` (with the
   POINTER-to-ALLOCATABLE and pointer-abbreviation entries above);
 - `-Wloop-runs-once`, `-Winfinite-loop`;

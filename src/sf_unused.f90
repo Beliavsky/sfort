@@ -5,14 +5,16 @@
 !> (sf_emit_fortran); variables only set, never used
 !> (-Wunused-but-set-variable); dummy arguments never used
 !> (-Wunused-dummy-argument); PRIVATE module entities the module never uses
-!> (-Wunused-private); and variables named only by DATA (the backend).
+!> (-Wunused-private); variables named only by DATA (the backend); labels
+!> nothing branches to (-Wunused-label); and names of ONLY lists nothing
+!> refers to (-Wunused-only).
 module sf_unused
     use sf_base, only: i8
     use sf_ast
     implicit none
     private
     public :: unused_locals, set_only_locals, block_scopes, unused_dummies, fixed_interfaces, &
-              unused_private, data_only_locals
+              unused_private, data_only_locals, unused_labels, unused_only
     !> The state of a scan of a scope (scan_scope): the candidates and their
     !> declarations; the names referring to anything (names, nnames); with
     !> track, the last reference only setting each candidate and how.
@@ -27,7 +29,7 @@ module sf_unused
     !> objects of DATA statements go to dnames instead of names.
     character(:), allocatable :: owner, dnames
     integer :: ndnames = 0
-    logical :: skip_access = .false., split_data = .false.
+    logical :: skip_access = .false., split_data = .false., skip_use = .false.
 contains
     !> The local variables and named constants of scope u (a main program, a
     !> procedure, internal ones too, or a BLOCK construct) that no name in u
@@ -146,6 +148,7 @@ contains
         if (visited(n)) return
         visited(n) = .true.
         if (skip_access .and. nodes(n)%kind == N_ACCESS) return
+        if (skip_use .and. nodes(n)%kind == N_USE) return
         if (split_data .and. nodes(n)%kind == N_DATA) then
             do j = 1, nkids(n)
                 x = kid(n, j)
@@ -571,6 +574,164 @@ contains
             cwhat = [character(17) :: cwhat, w]
         end subroutine put
     end subroutine unused_private
+
+    !> The labeled statements of program unit u (its BLOCK constructs too,
+    !> not its internal procedures, whose labels are their own) that no
+    !> statement of u refers to: no GO TO, computed GO TO, arithmetic IF,
+    !> ERR=, END= or EOR=, nor a DO loop it ends (do_ends); as gfortran's
+    !> -Wunused-label. (An assigned GO TO is a SELECT CASE of GO TOs; FORMAT
+    !> statements are the parser's, see unused_formats.)
+    subroutine unused_labels(u, stmts)
+        integer, value :: u
+        integer, allocatable, intent(out) :: stmts(:)
+        integer, allocatable :: defs(:)
+        logical, allocatable :: used(:)
+        integer :: k
+        allocate (stmts(0), defs(0), used(99999))
+        used = .false.
+        if (u <= 0) return
+        do k = 1, nkids(u)
+            call scan(kid(u, k))
+        end do
+        do k = 1, ndo_ends
+            if (do_ends(k) < 1 .or. do_ends(k) > size(nodes)) cycle
+            if (nodes(do_ends(k))%label > 0 .and. nodes(do_ends(k))%label <= 99999) &
+                used(nodes(do_ends(k))%label) = used(nodes(do_ends(k))%label) .or. any(defs == do_ends(k))
+        end do
+        do k = 1, size(defs)
+            if (.not. used(nodes(defs(k))%label)) stmts = [stmts, defs(k)]
+        end do
+    contains
+        recursive subroutine scan(n)
+            integer, value :: n
+            integer :: j, b, ios
+            integer(i8) :: l
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_FUNCTION, N_CONTAINS, N_INTERFACE, N_TYPEDEF, N_ENUM_TYPE, N_USE)
+                return
+            case (N_GOTO)
+                if (nodes(n)%op /= 1) call use(nodes(n)%ival)
+                do j = 1, nkids(n)
+                    call use(nodes(kid(n, j))%ival)
+                end do
+                if (nodes(n)%label > 0) defs = [defs, n]
+                return
+            case (N_ARITH_IF)
+                do j = 1, nkids(n)
+                    call use(nodes(kid(n, j))%ival)
+                end do
+                if (nodes(n)%label > 0) defs = [defs, n]
+                return
+            case (N_KWARG)
+                select case (nodes(n)%name)
+                case ('err', 'end', 'eor')
+                    b = nodes(n)%a
+                    if (b > 0 .and. b <= size(nodes)) then
+                        if (nodes(b)%kind == N_INT) then
+                            read (nodes(b)%name, *, iostat=ios) l
+                            if (ios == 0) call use(l)
+                            call use(nodes(b)%ival)
+                        end if
+                    end if
+                end select
+            end select
+            if (nodes(n)%label > 0 .and. nodes(n)%label <= 99999) defs = [defs, n]
+            b = nodes(n)%branches
+            if (nodes(n)%kind /= N_ACCESS .and. b > 0 .and. b <= size(nodes)) then
+                if (nodes(b)%kind == N_ARGLIST) then
+                    do j = 1, nkids(b)
+                        call use(nodes(kid(b, j))%ival)
+                    end do
+                end if
+            end if
+            do j = 1, nkids(n)
+                call scan(kid(n, j))
+            end do
+        end subroutine scan
+
+        subroutine use(l)
+            integer(i8), intent(in) :: l
+            if (l >= 1 .and. l <= 99999) used(l) = .true.
+        end subroutine use
+    end subroutine unused_labels
+
+    !> The names of the ONLY lists of the USE statements of unit u (a main
+    !> program, procedure or module) that nothing in u, its internal or
+    !> module procedures included, refers to: ents are their N_NAME nodes
+    !> (the local name of a rename), uses their USE statements. Not defined
+    !> operators and assignment; in a module, not the names it makes PUBLIC
+    !> (its default, or a PUBLIC statement), which it passes on to its users.
+    !> By name, as unused_locals.
+    subroutine unused_only(u, ents, uses)
+        integer, value :: u
+        integer, allocatable, intent(out) :: ents(:), uses(:)
+        integer, allocatable :: cuse(:)
+        character(:), allocatable :: priv, pub
+        logical :: default_private
+        integer :: k, j, x, e
+        allocate (ents(0), uses(0), cuse(0))
+        cand = [integer ::]
+        if (u <= 0) return
+        select case (nodes(u)%kind)
+        case (N_PROGRAM, N_FUNCTION, N_MODULE)
+        case default
+            return
+        end select
+        default_private = .false.
+        priv = '|'
+        pub = '|'
+        if (nodes(u)%kind == N_MODULE) then
+            do k = 1, nkids(u)
+                x = kid(u, k)
+                if (nodes(x)%kind /= N_ACCESS) cycle
+                if (nkids(x) == 0 .and. nodes(x)%ival == 1) default_private = .true.
+                do j = 1, nkids(x)
+                    if (nodes(x)%ival == 1) then
+                        priv = priv//nodes(kid(x, j))%name//'|'
+                    else
+                        pub = pub//nodes(kid(x, j))%name//'|'
+                    end if
+                end do
+            end do
+        end if
+        do k = 1, nkids(u)
+            x = kid(u, k)
+            if (nodes(x)%kind /= N_USE) cycle
+            if (nodes(x)%ival /= 1) cycle
+            do j = 1, nkids(x)
+                e = kid(x, j)
+                if (index(nodes(e)%name, '(') > 0) cycle
+                if (nodes(u)%kind == N_MODULE) then
+                    if (index(pub, '|'//nodes(e)%name//'|') > 0) cycle
+                    if (.not. default_private .and. index(priv, '|'//nodes(e)%name//'|') == 0) cycle
+                end if
+                cand = [cand, e]
+                cuse = [cuse, x]
+            end do
+        end do
+        if (size(cand) == 0) return
+        if (allocated(is_cand)) deallocate (is_cand, visited)
+        allocate (is_cand(size(nodes)), visited(size(nodes)))
+        is_cand = .false.
+        is_cand(cand) = .true.
+        visited = .false.
+        if (allocated(names)) deallocate (names)
+        allocate (character(4096) :: names)
+        names(1:1) = '|'
+        nnames = 1
+        owner = ''
+        skip_use = .true.
+        skip_access = .true.
+        call walk(u)
+        skip_use = .false.
+        skip_access = .false.
+        do k = 1, size(cand)
+            if (named(nodes(cand(k))%name)) cycle
+            ents = [ents, cand(k)]
+            uses = [uses, cuse(k)]
+        end do
+    end subroutine unused_only
 
     subroutine add(nm)
         character(*), intent(in) :: nm

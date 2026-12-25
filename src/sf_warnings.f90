@@ -20,12 +20,13 @@ module sf_warnings
     use sf_base, only: warning, warning_on, place, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
                        W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
                        W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
-                       W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, &
+                       W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
+                       W_UNUSED_ONLY, &
                        i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
     use sf_unused, only: unused_locals, set_only_locals, block_scopes, unused_dummies, fixed_interfaces, &
-                         unused_private
+                         unused_private, unused_labels, unused_only
     use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE, &
                          optional_keywords, why_t
     use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
@@ -103,6 +104,7 @@ contains
         if (warning_on(W_UNUSED_DUMMY)) fixed_names = fixed_interfaces()
         if (warning_on(W_SHORT_CIRCUIT) .or. warning_on(W_MERGE_GUARD)) call guards(root)
         call units(root)
+        if (warning_on(W_UNUSED_LABEL)) call unused_format_labels()
         if (warning_on(W_INTEGER_DIVISION) .or. warning_on(W_PRECISION_LOSS) .or. &
             warning_on(W_CHARACTER_TRUNCATION) .or. warning_on(W_FORMAT_REVERSION) .or. &
             warning_on(W_FORMAT_UNUSED) .or. warning_on(W_UNNAMED_OPTIONAL)) then
@@ -149,11 +151,14 @@ contains
         select case (nodes(n)%kind)
         case (N_FILE, N_MODULE, N_CONTAINS)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_PRIVATE)) call unused_module(n)
+            if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_ONLY)) call unused_imports(n)
             do i = 1, nkids(n)
                 call units(kid(n, i))
             end do
         case (N_FUNCTION, N_PROGRAM)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNUSED_DUMMY)) call unused_args(n)
+            if (warning_on(W_UNUSED_LABEL)) call unused_unit_labels(n)
+            if (warning_on(W_UNUSED_ONLY)) call unused_imports(n)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_IMPLICIT_SAVE)) call implicit_save(n)
             if (warning_on(W_MAYBE_UNINITIALIZED) .or. warning_on(W_INTENT_OUT_UNSET)) call flow_unit(n)
             if (warning_on(W_UNUSED) .or. warning_on(W_UNUSED_PARAMETER) .or. warning_on(W_UNUSED_BUT_SET)) &
@@ -163,6 +168,43 @@ contains
             end do
         end select
     end subroutine units
+
+    !> `-Wunused-label`: the labeled statements of unit u nothing branches to
+    !> (as gfortran's).
+    subroutine unused_unit_labels(u)
+        integer, intent(in) :: u
+        integer, allocatable :: stmts(:)
+        integer :: k
+        call unused_labels(u, stmts)
+        do k = 1, size(stmts)
+            call warning(W_UNUSED_LABEL, nodes(stmts(k))%line, nodes(stmts(k))%col, 'label '// &
+                         int_str(int(nodes(stmts(k))%label, i8))//' defined but not used')
+        end do
+    end subroutine unused_unit_labels
+
+    !> `-Wunused-label`: the FORMAT statements nothing refers to (which the
+    !> parser found, having no nodes).
+    subroutine unused_format_labels()
+        integer :: k
+        do k = 1, nunused_formats
+            call warning(W_UNUSED_LABEL, unused_formats(2, k), unused_formats(3, k), 'label '// &
+                         int_str(int(unused_formats(1, k), i8))//' defined but not used')
+        end do
+    end subroutine unused_format_labels
+
+    !> `-Wunused-only`: the names of the ONLY lists of unit u that nothing in
+    !> it refers to (gfortran reports those of variables and named constants,
+    !> under -Wunused-variable and -Wunused-parameter).
+    subroutine unused_imports(u)
+        integer, intent(in) :: u
+        integer, allocatable :: ents(:), uses(:)
+        integer :: k
+        call unused_only(u, ents, uses)
+        do k = 1, size(ents)
+            call warning(W_UNUSED_ONLY, nodes(ents(k))%line, nodes(ents(k))%col, 'unused name "'// &
+                         nodes(ents(k))%name//'" from module "'//nodes(uses(k))%name//'"')
+        end do
+    end subroutine unused_imports
 
     !> `-Wunused` and `-Wunused-parameter`: the local variables and named
     !> constants of unit u, and of its BLOCK constructs, that nothing refers

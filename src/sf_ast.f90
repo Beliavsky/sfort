@@ -7,6 +7,7 @@ module sf_ast
     public :: node_t, nodes, new_node, add_kid, nkids, kid
     public :: set_a, set_b, set_c, set_d, set_modes, set_name, set_kid, drop_kid
     public :: zarg_t, zargs, nzargs, add_zarg, find_zarg
+    public :: do_ends, ndo_ends, unused_formats, nunused_formats, note_do_end, note_unused_format
 
     !> Expression node kinds
     integer, parameter, public :: N_INT = 1, N_REAL = 2, N_LOGIC = 3, N_STR = 4, N_NAME = 5, &
@@ -279,7 +280,43 @@ module sf_ast
     type(zarg_t), allocatable :: zargs(:)
     integer :: nzargs = 0
 
+    !> For -Wunused-label, from the parser: the statements that end a
+    !> labeled DO loop (DO 10 I = ...), whose labels the loops use, which
+    !> the tree does not keep; and the FORMAT statements (which have no node)
+    !> that nothing in their unit refers to: label, line and column of each.
+    integer, allocatable :: do_ends(:), unused_formats(:, :)
+    integer :: ndo_ends = 0, nunused_formats = 0
+
 contains
+    !> Statement n ends a labeled DO loop (see do_ends).
+    subroutine note_do_end(n)
+        integer, value :: n
+        integer, allocatable :: t(:)
+        if (.not. allocated(do_ends)) allocate (do_ends(16))
+        if (ndo_ends == size(do_ends)) then
+            allocate (t(2*ndo_ends))
+            t(1:ndo_ends) = do_ends
+            call move_alloc(t, do_ends)
+        end if
+        ndo_ends = ndo_ends + 1
+        do_ends(ndo_ends) = n
+    end subroutine note_do_end
+
+    !> The FORMAT statement with label lbl at line and col is never referred
+    !> to (see unused_formats).
+    subroutine note_unused_format(lbl, line, col)
+        integer, value :: lbl, line, col
+        integer, allocatable :: t(:, :)
+        if (.not. allocated(unused_formats)) allocate (unused_formats(3, 16))
+        if (nunused_formats == size(unused_formats, 2)) then
+            allocate (t(3, 2*nunused_formats))
+            t(:, 1:nunused_formats) = unused_formats
+            call move_alloc(t, unused_formats)
+        end if
+        nunused_formats = nunused_formats + 1
+        unused_formats(:, nunused_formats) = [lbl, line, col]
+    end subroutine note_unused_format
+
 
     subroutine add_zarg(line, col, name, dir, back)
         integer, intent(in) :: line, col, dir

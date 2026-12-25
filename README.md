@@ -102,7 +102,8 @@ nothing refers to; also `-Wunused-variable`, gfortran's name) and
 `unused-but-set-variable` (a local variable only assigned, allocated or
 read, its value never used), `unused-dummy-argument` and `unused-private`
 (a PRIVATE module entity the module never uses: dead code, or a missing
-PUBLIC); and, of style, `unnamed-optional`
+PUBLIC), `unused-label` (a statement label nothing branches to) and
+`unused-only` (a name of an ONLY list nothing refers to); and, of style, `unnamed-optional`
 (an argument of an OPTIONAL dummy of a procedure with an explicit
 interface given by position, not with its keyword) and
 `attribute-statement` (`optional :: c` after `integer :: c`, where

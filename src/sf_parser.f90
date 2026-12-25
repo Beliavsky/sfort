@@ -1929,6 +1929,7 @@ contains
             if (b /= S_NONE) then
                 if (b == S_END_DO .and. lbl == target) then
                     call add_stmt(s, 0, lbl)
+                    call note_do_end(kid(s, nkids(s)))
                     if (is_word(0, 'enddo')) then
                         p = p + 1
                     else
@@ -1948,6 +1949,7 @@ contains
             end if
             st = parse_statement()
             call add_stmt(s, st, lbl)
+            if (lbl == target) call note_do_end(st)
             if (lbl == target .or. shared_end == target) then
                 shared_end = target
                 return
@@ -2039,6 +2041,14 @@ contains
                     call die(fmt_defs(i)%line, fmt_defs(i)%col, 'the label '//int_text(fmt_defs(i)%label)// &
                              ' is on another FORMAT statement too', EXIT_SOURCE_ERROR)
             end do
+        end do
+        ! (For -Wunused-label: the FORMAT statements nothing refers to.)
+        do i = d0 + 1, nfmt_defs
+            found = .false.
+            do j = r0 + 1, nfmt_refs
+                if (fmt_refs(j)%label == fmt_defs(i)%label) found = .true.
+            end do
+            if (.not. found) call note_unused_format(fmt_defs(i)%label, fmt_defs(i)%line, fmt_defs(i)%col)
         end do
         do i = r0 + 1, nfmt_refs
             found = .false.
