@@ -150,9 +150,6 @@ contains
         case (N_FILE, N_MODULE, N_CONTAINS)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_PRIVATE)) call unused_module(n)
             do i = 1, nkids(n)
-                ! (In a module, a kid of N_MODULE's kind is a DATA statement,
-                ! N_DATA having the same number: no unit.)
-                if (nodes(n)%kind == N_MODULE .and. nodes(kid(n, i))%kind == N_MODULE) cycle
                 call units(kid(n, i))
             end do
         case (N_FUNCTION, N_PROGRAM)

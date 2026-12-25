@@ -146,8 +146,6 @@ contains
         if (visited(n)) return
         visited(n) = .true.
         if (skip_access .and. nodes(n)%kind == N_ACCESS) return
-        ! (A DATA statement, whose kind is N_MODULE's, as N_DATA_SET's is
-        ! N_FUNCTION's: in a program unit, always DATA.)
         if (split_data .and. nodes(n)%kind == N_DATA) then
             do j = 1, nkids(n)
                 x = kid(n, j)

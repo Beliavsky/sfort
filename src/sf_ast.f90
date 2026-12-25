@@ -28,7 +28,7 @@ module sf_ast
                                   N_NAMELIST = 69, N_SYNC = 70, N_LOCK = 71, N_EVENT = 72, &
                                   N_EQUIV = 73, N_COMMON = 74
     !> Program units
-    integer, parameter, public :: N_FILE = 50, N_MODULE = 51, N_FUNCTION = 52, N_ARGLIST = 53
+    integer, parameter, public :: N_FILE = 75, N_MODULE = 76, N_FUNCTION = 77, N_ARGLIST = 78
     !> Operators (node%op for N_UNARY and N_BINARY)
     integer, parameter, public :: OP_ADD = 1, OP_SUB = 2, OP_MUL = 3, OP_DIV = 4, OP_POW = 5, &
                                   OP_EQ = 6, OP_NE = 7, OP_LT = 8, OP_LE = 9, OP_GT = 10, OP_GE = 11, &

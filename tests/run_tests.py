@@ -61,6 +61,8 @@ tools/stale_refs.py   No assignment to an element of a growing table whose
                       value may grow the table (--check), unless -k is given.
 tools/stamp_build.py  src/sf_build_info.f90 is as committed, with fpm.toml's
                       version and no stamp (--check), unless -k is given.
+src/sf_ast.f90        Each node kind (N_...) has a number of its own, unless -k
+                      is given.
 
 Tests run in parallel (-j, by default one per processor), each with a work
 directory of its own for what gfortran makes; a command counts as hung after
@@ -369,6 +371,16 @@ def error_test(args, sfort, workdir, path):
         return "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
             m_exit.group(1), m_err.group(1), rc, first)
     return None
+
+
+def node_kinds_shared():
+    """The node kinds of src/sf_ast.f90 (N_NAME = 5, ...) that share a
+    number, as "50: N_ATTR N_FILE; ...", or "" if none do."""
+    text = open(os.path.join(ROOT, "src", "sf_ast.f90"), encoding="utf-8").read()
+    kinds = {}
+    for m in re.finditer(r"\b(N_[A-Z0-9_]+)\s*=\s*(\d+)", text):
+        kinds.setdefault(int(m.group(2)), set()).add(m.group(1))
+    return "; ".join("{}: {}".format(v, " ".join(sorted(n))) for v, n in sorted(kinds.items()) if len(n) > 1)
 
 
 def multi_test(args, sfort, workdir, d):
@@ -711,10 +723,17 @@ def main():
             failed += 1
             print("FAIL tools/stamp_build.py")
             print("  " + normalize(out).decode(errors="replace").strip().replace("\n", "\n  "))
+        # Node kinds with distinct numbers: code that tests one kind must not
+        # also match another.
+        total += 1
+        shared = node_kinds_shared()
+        if shared:
+            failed += 1
+            print("FAIL src/sf_ast.f90: node kinds with the same number: " + shared)
     print("{} passed, {} failed ({} program tests, {} error tests, {} REPL sessions, {} multi-file programs, "
           "{} sfix tests{})".format(
         total - failed, failed, counts["programs"], counts["errors"], counts["repl"], counts["multi"], counts["sfix"],
-        "" if args.k else ", the feature checklist, tools/stale_refs.py and tools/stamp_build.py"))
+        "" if args.k else ", the feature checklist, tools/stale_refs.py, tools/stamp_build.py and the node kinds"))
     print_times(start, args.jobs)
     sys.exit(1 if failed else 0)
 
