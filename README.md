@@ -97,8 +97,10 @@ procedure initialized in its declaration, which gives it SAVE),
 `format-reversion` and `format-unused` (output items and data edit
 descriptors that do not match), `maybe-uninitialized` (a variable read where
 some path has not set it), `intent-out-unset` (an INTENT(OUT) dummy or
-function result some path leaves unset) and `unused` (a local variable
-nothing refers to; also `-Wunused-variable`, gfortran's name); and, of style, `unnamed-optional`
+function result some path leaves unset), `unused` (a local variable
+nothing refers to; also `-Wunused-variable`, gfortran's name) and
+`unused-but-set-variable` (a local variable only assigned, allocated or
+read, its value never used); and, of style, `unnamed-optional`
 (an argument of an OPTIONAL dummy of a procedure with an explicit
 interface given by position, not with its keyword) and
 `attribute-statement` (`optional :: c` after `integer :: c`, where

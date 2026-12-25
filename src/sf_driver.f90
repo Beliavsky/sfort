@@ -1098,6 +1098,8 @@ contains
         write (output_unit, '(a)') '                          the backend leaves such variables out'
         write (output_unit, '(a)') '    unused-parameter      a local named constant nothing refers to (in -Wextra, not'
         write (output_unit, '(a)') '                          -Wall); the backend leaves such constants out'
+        write (output_unit, '(a)') '    unused-but-set-variable  a local variable only assigned, allocated or read'
+        write (output_unit, '(a)') '                          (READ), its value never used'
         write (output_unit, '(a)') '    unnamed-optional      an argument of an OPTIONAL dummy of a procedure of the program'
         write (output_unit, '(a)') '                          given by position, not with its keyword'
         write (output_unit, '(a)') '    attribute-statement   an attribute given by a statement of its own (OPTIONAL :: x)'

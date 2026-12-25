@@ -3,7 +3,8 @@
 ! tests/errors/warn_unused*.f90), those of BLOCK constructs too, and a
 ! constant used only in the declaration of one left out; but not dummies,
 ! function results, kinds used only in literals (1.5_wp), nor variables
-! referred to only by an internal procedure, DATA, COMMON or NAMELIST.
+! referred to only by an internal procedure, DATA, COMMON, NAMELIST or
+! IOMSG=.
 module stats
     implicit none
 contains
@@ -45,8 +46,13 @@ program unused_locals
     use stats
     implicit none
     real :: never_read_array(100)
-    integer :: i
+    integer :: i, ios, num
+    character(60) :: msg_only
+    character(1) :: text
     call report(5)
+    text = 'x'
+    read (text, *, iostat=ios, iomsg=msg_only) num
+    print *, ios /= 0
     print *, mean([(real(i), i = 1, 4)], 0)
 end program unused_locals
 ! EMIT-LACKS: spare_count
@@ -63,3 +69,4 @@ end program unused_locals
 ! EMIT-CONTAINS: in_common
 ! EMIT-CONTAINS: in_list
 ! EMIT-CONTAINS: wp = kind(1d0)
+! EMIT-CONTAINS: character(len=60) :: msg_only

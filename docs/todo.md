@@ -476,9 +476,9 @@ Proposed 2026-12-21.
 An opt-in warning, with gfortran's messages where it has one (`-Wall`).
 Done (2026-12-24): `-Wunused` for local variables never referenced and
 `-Wunused-parameter` for named constants, of units and BLOCK constructs,
-which the backend also leaves out. Still to do:
+which the backend also leaves out; and (2026-12-25)
+`-Wunused-but-set-variable` for variables only set. Still to do:
 
-- local variables set but never read (`Variable 'x' set but never used`);
 - dummy arguments never referenced (`Unused dummy argument`);
 - PRIVATE entities of a module that nothing in the module uses: variables
   and named constants (gfortran reports only the variables), procedures,
