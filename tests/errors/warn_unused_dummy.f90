@@ -1,13 +1,20 @@
 ! -Wunused-dummy-argument (in -Wall, as in gfortran): dummy arguments the
 ! procedure never uses. Not those of a procedure bound to a type, passed as
 ! an actual argument or the target of a procedure pointer (others fix its
-! interface), nor one used only in another's declaration.
+! interface), of a separate module procedure (its interface body does), nor
+! an INTENT(OUT) dummy that is ALLOCATABLE or of derived type (deallocated
+! or initialized on entry), nor one used only in another's declaration.
 module shapes
     implicit none
     type :: t
     contains
         procedure :: m
     end type t
+    interface
+        module subroutine separate(z)
+            integer, intent(in) :: z
+        end subroutine separate
+    end interface
     abstract interface
         real function fn(x, y)
             real, intent(in) :: x, y
@@ -45,6 +52,13 @@ contains
     subroutine run()
         call apply(passed)
     end subroutine run
+    module procedure separate
+        print *, 'separate'
+    end procedure separate
+    subroutine reset(v, w)
+        integer, allocatable, intent(out) :: v(:)
+        type(t), intent(out) :: w
+    end subroutine reset
 end module shapes
 
 program warn_unused_dummy
@@ -54,6 +68,6 @@ program warn_unused_dummy
 end program warn_unused_dummy
 ! SFORT-OPTIONS: -Wunused-dummy-argument
 ! EXPECT-EXIT: 0
-! EXPECT-STDERR: warn_unused_dummy.f90:29:23: warning: unused dummy argument "b" [-Wunused-dummy-argument]
+! EXPECT-STDERR: warn_unused_dummy.f90:36:23: warning: unused dummy argument "b" [-Wunused-dummy-argument]
 ! (Then:)
-! warn_unused_dummy.f90:29:32: warning: unused dummy argument "f" [-Wunused-dummy-argument]
+! warn_unused_dummy.f90:36:32: warning: unused dummy argument "f" [-Wunused-dummy-argument]

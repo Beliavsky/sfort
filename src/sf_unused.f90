@@ -335,10 +335,12 @@ contains
     !> The dummy arguments of procedure u that nothing in it refers to
     !> (their declarations, and an interface body for a dummy procedure,
     !> are no references), as gfortran's -Wunused-dummy-argument: at, their
-    !> places in the argument list. Not those of a procedure named in fixed (one bound
-    !> to a type, passed as an actual argument or the target of a procedure
-    !> pointer, whose interface others fix), of a separate module procedure,
-    !> nor an alternate return (*).
+    !> places in the argument list. Not those of a procedure named in fixed
+    !> (one bound to a type, passed as an actual argument or the target of a
+    !> procedure pointer, whose interface others fix), of a separate module
+    !> procedure (whose interface body fixes it), an alternate return (*),
+    !> nor an INTENT(OUT) dummy that is ALLOCATABLE, polymorphic or of
+    !> derived type.
     subroutine unused_dummies(u, fixed, at)
         integer, value :: u
         character(*), intent(in) :: fixed
@@ -348,7 +350,7 @@ contains
         if (u <= 0) return
         if (nodes(u)%kind /= N_FUNCTION .or. .not. allocated(nodes(u)%name)) return
         if (index(nodes(u)%name, ' ') > 0) return
-        if (iand(nodes(u)%ival, int(FN_MODULE + FN_MODPROC, i8)) /= 0) return
+        if (iand(nodes(u)%ival, int(FN_MODULE + FN_MODPROC + FN_SEPARATE + FN_FROMSUB, i8)) /= 0) return
         if (index(fixed, '|'//nodes(u)%name//'|') > 0) return
         args = nodes(u)%a
         if (args <= 0) return
@@ -369,6 +371,17 @@ contains
             st = kid(u, k)
             select case (nodes(st)%kind)
             case (N_DECL)
+                ! (An INTENT(OUT) dummy that is ALLOCATABLE, polymorphic or
+                ! of derived type does something on entry: it is
+                ! deallocated, or default-initialized.)
+                if (iand(nodes(st)%ival, int(DECL_INTENT_OUT, i8)) /= 0 .and. &
+                    (iand(nodes(st)%ival, int(DECL_ALLOCATABLE + DECL_CLASS, i8)) /= 0 .or. &
+                     nodes(st)%op == BASE_DERIVED)) then
+                    do j = 1, nkids(st)
+                        call drop(nodes(kid(st, j))%name)
+                    end do
+                    cycle
+                end if
                 do j = 1, nkids(st)
                     call mark(kid(st, j))
                 end do
@@ -389,6 +402,14 @@ contains
             at = [at, cand(k)]
         end do
     contains
+        subroutine drop(nm)
+            character(*), intent(in) :: nm
+            integer :: q
+            do q = 1, size(cand)
+                if (nodes(cand(q))%name == nm) is_cand(cand(q)) = .false.
+            end do
+        end subroutine drop
+
         subroutine mark(x)
             integer, value :: x
             integer :: q

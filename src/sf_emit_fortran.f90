@@ -10920,6 +10920,11 @@ contains
             if (seen(n)) return
             seen(n) = .true.
             if (allocated(nodes(n)%name)) call add_ref(nodes(n)%name)
+            ! (The kind of a literal, dp of 1.5_dp: in its text.)
+            if (nodes(n)%kind == N_INT .or. nodes(n)%kind == N_REAL) then
+                q = index(nodes(n)%name, '_', back=.true.)
+                if (q > 0) call add_ref(nodes(n)%name(q + 1:))
+            end if
             ! A reference to a generic: the specific it resolves to, or all.
             if (n <= size(ann)) then
                 if (allocated(ann(n)%specific) .and. .not. copied_now) then
@@ -10947,6 +10952,11 @@ contains
             call walk(nodes(n)%d)
             ! (In N_TYPEDEF and N_FUNCTION, c is a flag or a base type.)
             if (nodes(n)%kind /= N_FUNCTION .and. nodes(n)%kind /= N_TYPEDEF) call walk(nodes(n)%c)
+            ! (READ and WRITE: DECIMAL= and the other mode specifiers, SIZE=
+            ! and IOMSG= variables.)
+            call walk(nodes(n)%modes)
+            if (nodes(n)%kind == N_READ) call walk(int(nodes(n)%ival))
+            if (nodes(n)%kind == N_READ .or. nodes(n)%kind == N_PRINT) call walk(nodes(n)%op)
             do q = 1, nkids(n)
                 call walk(kid(n, q))
             end do

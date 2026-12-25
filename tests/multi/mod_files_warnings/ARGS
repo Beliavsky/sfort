@@ -1,0 +1,1 @@
+-Werror=unused-dummy-argument -Werror=unused-private -I . main.f90 geometry_lib.o

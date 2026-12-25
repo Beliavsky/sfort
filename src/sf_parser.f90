@@ -929,7 +929,7 @@ contains
                          nodes(m)%name//'"', EXIT_SOURCE_ERROR)
             end if
             if (iand(nodes(f)%ival, int(FN_MODPROC, i8)) /= 0) call take_interface(f, ib)
-            nodes(f)%ival = iand(nodes(f)%ival, int(not(FN_MODULE + FN_MODPROC), i8))
+            nodes(f)%ival = ior(iand(nodes(f)%ival, int(not(FN_MODULE + FN_MODPROC), i8)), int(FN_SEPARATE, i8))
             call remove_body(blk, ib, m)
         end do
     end subroutine complete_separate

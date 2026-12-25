@@ -17,7 +17,7 @@
 !> (-Wcharacter-truncation) and formats whose data edit descriptors do not
 !> match the output items (-Wformat-reversion, -Wformat-unused).
 module sf_warnings
-    use sf_base, only: warning, warning_on, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
+    use sf_base, only: warning, warning_on, place, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
                        W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
                        W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
                        W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, &
@@ -144,6 +144,8 @@ contains
         integer, intent(in) :: n
         integer :: i
         if (n <= 0) return
+        ! (Not a module read from its .mod file: interfaces, no bodies.)
+        if (nodes(n)%kind /= N_FILE .and. from_mod_file(n)) return
         select case (nodes(n)%kind)
         case (N_FILE, N_MODULE, N_CONTAINS)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_PRIVATE)) call unused_module(n)
@@ -198,6 +200,19 @@ contains
             end do
         end do
     end subroutine unused_unit
+
+    !> Whether node n comes from a module's .mod file, which sfort reads
+    !> for a module without source: interfaces only.
+    logical function from_mod_file(n) result(yes)
+        integer, intent(in) :: n
+        character(:), allocatable :: where
+        integer :: at
+        yes = .false.
+        if (nodes(n)%line <= 0) return
+        call place(nodes(n)%line, where, at)
+        if (len(where) < 4) return
+        yes = where(len(where) - 3:) == '.mod'
+    end function from_mod_file
 
     !> `-Wunused-dummy-argument`: the dummy arguments of procedure f nothing
     !> in it refers to.

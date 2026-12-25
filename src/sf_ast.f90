@@ -70,6 +70,9 @@ module sf_ast
     !> BIND(C) (and BIND(C, NAME=...)) on a procedure; on a derived type, its
     !> N_TYPEDEF has d = 1.
     integer, parameter, public :: FN_BIND = 256
+    !> A separate module procedure once merge_submodules has given it its
+    !> interface body's interface (and cleared FN_MODULE and FN_MODPROC).
+    integer, parameter, public :: FN_SEPARATE = 512
     !> N_IMPLICIT_NONE ival bits: IMPLICIT NONE (TYPE), IMPLICIT NONE (EXTERNAL).
     integer, parameter, public :: IMPLICIT_NONE_TYPE = 1, IMPLICIT_NONE_EXTERNAL = 2
     !> IMPLICIT type (letters), ... (F77): an N_IMPLICIT_NONE with ival =
