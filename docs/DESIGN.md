@@ -2409,8 +2409,10 @@ unit from the source text as written, between the lines its node records
   internal procedures, and their BLOCK constructs) that nothing in the
   scope names are left out the same way (`prune_locals`,
   with `unused_locals` of `sf_unused`, which `-Wunused` uses too), again
-  after each removal; not one of derived type when the program has a
-  FINAL procedure, whose finalization would go with it.
+  after each removal; and variables named only by DATA, with the DATA
+  sets that name nothing else (`data_only_locals`); not one of derived
+  type when the program has a FINAL procedure, whose finalization would go
+  with it.
 
 - With `--interfaces` (`use_interfaces`) the same plan gives a module of
   interface bodies instead, `<file>_interfaces`: the procedures are

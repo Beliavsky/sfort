@@ -100,7 +100,9 @@ some path has not set it), `intent-out-unset` (an INTENT(OUT) dummy or
 function result some path leaves unset), `unused` (a local variable
 nothing refers to; also `-Wunused-variable`, gfortran's name) and
 `unused-but-set-variable` (a local variable only assigned, allocated or
-read, its value never used); and, of style, `unnamed-optional`
+read, its value never used), `unused-dummy-argument` and `unused-private`
+(a PRIVATE module entity the module never uses: dead code, or a missing
+PUBLIC); and, of style, `unnamed-optional`
 (an argument of an OPTIONAL dummy of a procedure with an explicit
 interface given by position, not with its keyword) and
 `attribute-statement` (`optional :: c` after `integer :: c`, where
@@ -392,7 +394,8 @@ standard Fortran for each.
   program never uses cannot keep it from compiling; and the local variables
   and named constants of the main program, procedures and BLOCK constructs
   that nothing refers to (those `-Wunused` and `-Wunused-parameter`
-  report). A comment after the
+  report), and variables named only by DATA, with their DATA sets. A
+  comment after the
   header says how many were left out; `--verbose` names them. A procedure counts as used when its name appears in code that
   is kept, including type-bound procedures, USE lists and actual arguments,
   or when a reference to a generic interface (a function, a CALL, an

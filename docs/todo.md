@@ -473,36 +473,17 @@ Proposed 2026-12-21.
 
 ## -Wunused: warn about entities declared and never used
 
-An opt-in warning, with gfortran's messages where it has one (`-Wall`).
-Done (2026-12-24): `-Wunused` for local variables never referenced and
-`-Wunused-parameter` for named constants, of units and BLOCK constructs,
-which the backend also leaves out; and (2026-12-25)
-`-Wunused-but-set-variable` for variables only set. Still to do:
+Done (2026-12-24 and 25): `-Wunused` (local variables), `-Wunused-parameter`
+(named constants), `-Wunused-but-set-variable`, `-Wunused-dummy-argument`
+and `-Wunused-private`; the backend leaves out unused local variables and
+named constants, and variables named only by DATA. Left:
 
-- dummy arguments never referenced (`Unused dummy argument`);
-- PRIVATE entities of a module that nothing in the module uses: variables
-  and named constants (gfortran reports only the variables), procedures,
-  types, interfaces and namelists. Without a public reference they cannot
-  be reached from outside, so they are dead code or a missing PUBLIC.
-
-Not COMMON objects or EQUIVALENCE and NAMELIST members. A dummy of a
-procedure passed as an argument or bound to a type has an interface fixed
-by others, so unused dummies are reported only with `-Wunused-dummy`
-(gfortran: with `-Wextra`).
-
-Proposed 2026-12-21.
-
-## Backend: leave out unused local variables
-
-Done (2026-12-24): the local variables `-Wunused` reports are left out
-(`prune_locals`; `--keep-unused` keeps them, `--verbose` lists them).
-Named constants too, and BLOCK constructs' declarations. Still to do: a
-variable named only by DATA, with
-its DATA statement; a separate `--keep-unused-variables`, if keeping
-unused procedures but not variables proves useful; and running it after
-the removal of `if (.false.)` code, which can leave more unused.
-
-Proposed 2026-12-21.
+- a variable named only in a NAMELIST group nothing uses (gfortran reports
+  it as unused; sfort reports the group under `-Wunused-private`);
+- removing variables only set (the backend would have to remove their
+  assignments too, whose right-hand sides may have side effects);
+- running the removal after that of `if (.false.)` code, once there is
+  one, which can leave more unused.
 
 ## -Wdead-store: warn about values assigned and never read
 

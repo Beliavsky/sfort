@@ -16,7 +16,7 @@ module sf_emit_fortran
     use sf_ast
     use sf_typing
     use sf_source_info, only: ENV_NAMES
-    use sf_unused, only: unused_locals, block_scopes
+    use sf_unused, only: unused_locals, block_scopes, data_only_locals
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
@@ -10348,7 +10348,8 @@ contains
     !> (unused_locals), left out of the translated units kept: the main
     !> program, procedures and their internal procedures, and their BLOCK
     !> constructs. Again after each removal, for a constant used only in the
-    !> declaration of one left out (n of real :: a(n)). Not one
+    !> declaration of one left out (n of real :: a(n)); and variables named
+    !> only by DATA, with the DATA sets that name nothing else. Not one
     !> of derived type where the program has a FINAL procedure (leaving it
     !> out would leave out its finalization), nor a coarray.
     subroutine prune_locals(root)
@@ -10397,6 +10398,7 @@ contains
                         removed = removed + 1
                     end do
                 end do
+                removed = removed + data_only(u)
                 if (removed == 0) exit
             end do
             do k = 1, nkids(u)
@@ -10417,6 +10419,85 @@ contains
                 end if
             end do
         end subroutine remove
+
+        !> The variables of u named only by DATA, taken out with the DATA
+        !> sets all of whose objects are such variables; how many.
+        integer function data_only(u) result(removed)
+            integer, value :: u
+            integer, allocatable :: ents(:), decls(:)
+            character(:), allocatable :: only, rest, roots
+            integer :: k, j, st, ds
+            removed = 0
+            call data_only_locals(u, ents, decls)
+            if (size(ents) == 0) return
+            only = '|'
+            do k = 1, size(ents)
+                only = only//nodes(ents(k))%name//'|'
+            end do
+            ! (The sets naming only such variables go; the names of the
+            ! others' objects, rest, stay.)
+            rest = '|'
+            do k = nkids(u), 1, -1
+                st = kid(u, k)
+                if (nodes(st)%kind /= N_DATA) cycle
+                do j = nkids(st), 1, -1
+                    ds = kid(st, j)
+                    roots = '|'
+                    if (nodes(ds)%a > 0) call data_roots(nodes(ds)%a, roots)
+                    if (all_in(roots, only)) then
+                        call drop_kid(st, j)
+                    else
+                        rest = rest//roots(2:)
+                    end if
+                end do
+                if (nkids(st) == 0) call drop_kid(u, k)
+            end do
+            do k = 1, size(ents)
+                if (index(rest, '|'//nodes(ents(k))%name//'|') > 0) cycle
+                call note_omitted(nodes(ents(k))%name)
+                call remove(decls(k), ents(k))
+                if (nkids(decls(k)) == 0) call remove(u, decls(k))
+                removed = removed + 1
+            end do
+        end function data_only
+
+        !> The names of the variables of DATA objects under x, added to roots
+        !> ("|a|b|").
+        recursive subroutine data_roots(x, roots)
+            integer, value :: x
+            character(:), allocatable, intent(inout) :: roots
+            integer :: q
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_ARGLIST)
+                do q = 1, nkids(x)
+                    call data_roots(kid(x, q), roots)
+                end do
+            case (N_NAME, N_CALL)
+                roots = roots//nodes(x)%name//'|'
+            case (N_IMPLIED_DO)
+                do q = 1, nkids(x)
+                    call data_roots(kid(x, q), roots)
+                end do
+            case (N_COMPONENT, N_SUBSTR)
+                call data_roots(nodes(x)%a, roots)
+            case default
+                roots = roots//'$|'
+            end select
+        end subroutine data_roots
+
+        !> Whether every name of list ("|a|b|") is in set, and there is one.
+        logical function all_in(list, set) result(yes)
+            character(*), intent(in) :: list, set
+            integer :: p, q
+            yes = len(list) > 1
+            p = 2
+            do while (p <= len(list))
+                q = index(list(p:), '|') + p - 1
+                if (index(set, '|'//list(p:q - 1)//'|') == 0) yes = .false.
+                p = q + 1
+            end do
+        end function all_in
     end subroutine prune_locals
 
     !> The units to leave out (pruned): external procedures, modules and

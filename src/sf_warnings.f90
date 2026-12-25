@@ -8,7 +8,9 @@
 !> (-Wmaybe-uninitialized) and INTENT(OUT) dummies and function results some
 !> path leaves unset (-Wintent-out-unset); local variables and named
 !> constants nothing refers to (-Wunused, -Wunused-parameter), and
-!> variables only set (-Wunused-but-set-variable); and with the types the backend's
+!> variables only set (-Wunused-but-set-variable), dummy arguments never
+!> used (-Wunused-dummy-argument) and PRIVATE module entities the module
+!> never uses (-Wunused-private); and with the types the backend's
 !> typing pass gives the tree, INTEGER quotients converted to REAL
 !> (-Winteger-division), inexact default REAL constants converted to a
 !> higher kind (-Wprecision-loss), CHARACTER values truncated
@@ -17,11 +19,13 @@
 module sf_warnings
     use sf_base, only: warning, warning_on, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
                        W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
-                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, &
+                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
+                       W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, &
                        i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
-    use sf_unused, only: unused_locals, set_only_locals, block_scopes
+    use sf_unused, only: unused_locals, set_only_locals, block_scopes, unused_dummies, fixed_interfaces, &
+                         unused_private
     use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE, &
                          optional_keywords, why_t
     use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
@@ -81,6 +85,9 @@ module sf_warnings
     integer :: scopes(32), nscopes = 0
     !> The format format_items looks at.
     type(format_t), target :: current_fmt
+    !> The procedures whose interfaces others fix (fixed_interfaces), for
+    !> -Wunused-dummy-argument.
+    character(:), allocatable :: fixed_names
 
 contains
 
@@ -93,6 +100,7 @@ contains
         allocate (procs(16))
         call find_procs(root)
         seen = .false.
+        if (warning_on(W_UNUSED_DUMMY)) fixed_names = fixed_interfaces()
         if (warning_on(W_SHORT_CIRCUIT) .or. warning_on(W_MERGE_GUARD)) call guards(root)
         call units(root)
         if (warning_on(W_INTEGER_DIVISION) .or. warning_on(W_PRECISION_LOSS) .or. &
@@ -138,10 +146,15 @@ contains
         if (n <= 0) return
         select case (nodes(n)%kind)
         case (N_FILE, N_MODULE, N_CONTAINS)
+            if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_PRIVATE)) call unused_module(n)
             do i = 1, nkids(n)
+                ! (In a module, a kid of N_MODULE's kind is a DATA statement,
+                ! N_DATA having the same number: no unit.)
+                if (nodes(n)%kind == N_MODULE .and. nodes(kid(n, i))%kind == N_MODULE) cycle
                 call units(kid(n, i))
             end do
         case (N_FUNCTION, N_PROGRAM)
+            if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNUSED_DUMMY)) call unused_args(n)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_IMPLICIT_SAVE)) call implicit_save(n)
             if (warning_on(W_MAYBE_UNINITIALIZED) .or. warning_on(W_INTENT_OUT_UNSET)) call flow_unit(n)
             if (warning_on(W_UNUSED) .or. warning_on(W_UNUSED_PARAMETER) .or. warning_on(W_UNUSED_BUT_SET)) &
@@ -185,6 +198,34 @@ contains
             end do
         end do
     end subroutine unused_unit
+
+    !> `-Wunused-dummy-argument`: the dummy arguments of procedure f nothing
+    !> in it refers to.
+    subroutine unused_args(f)
+        integer, intent(in) :: f
+        integer, allocatable :: at(:)
+        integer :: k
+        call unused_dummies(f, fixed_names, at)
+        do k = 1, size(at)
+            call warning(W_UNUSED_DUMMY, nodes(at(k))%line, nodes(at(k))%col, &
+                         'unused dummy argument "'//nodes(at(k))%name//'"')
+        end do
+    end subroutine unused_args
+
+    !> `-Wunused-private`: the PRIVATE entities of module m that nothing in
+    !> it refers to; without a reference from outside they are dead code,
+    !> or lack a PUBLIC.
+    subroutine unused_module(m)
+        integer, intent(in) :: m
+        integer, allocatable :: ents(:)
+        character(17), allocatable :: what(:)
+        integer :: k
+        call unused_private(m, ents, what)
+        do k = 1, size(ents)
+            call warning(W_UNUSED_PRIVATE, nodes(ents(k))%line, nodes(ents(k))%col, &
+                         'unused PRIVATE '//trim(what(k))//' "'//nodes(ents(k))%name//'"')
+        end do
+    end subroutine unused_module
 
     ! ---------------------------------------------------------------- SAVE
 

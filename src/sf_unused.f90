@@ -2,14 +2,17 @@
 !> Local variables and named constants that nothing refers to, from the
 !> syntax tree: for the -Wunused and -Wunused-parameter warnings
 !> (sf_warnings) and for the Fortran backend, which leaves them out
-!> (sf_emit_fortran); and variables only set, never used
-!> (-Wunused-but-set).
+!> (sf_emit_fortran); variables only set, never used
+!> (-Wunused-but-set-variable); dummy arguments never used
+!> (-Wunused-dummy-argument); PRIVATE module entities the module never uses
+!> (-Wunused-private); and variables named only by DATA (the backend).
 module sf_unused
     use sf_base, only: i8
     use sf_ast
     implicit none
     private
-    public :: unused_locals, set_only_locals, block_scopes
+    public :: unused_locals, set_only_locals, block_scopes, unused_dummies, fixed_interfaces, &
+              unused_private, data_only_locals
     !> The state of a scan of a scope (scan_scope): the candidates and their
     !> declarations; the names referring to anything (names, nnames); with
     !> track, the last reference only setting each candidate and how.
@@ -18,6 +21,13 @@ module sf_unused
     character(:), allocatable :: names
     integer :: nnames = 0
     logical :: track = .false.
+    !> `owner`: the name of the module procedure being walked, which is no
+    !> reference to it there (its result, a recursive call); skip_access:
+    !> PUBLIC and PRIVATE statements are no references; split_data: the
+    !> objects of DATA statements go to dnames instead of names.
+    character(:), allocatable :: owner, dnames
+    integer :: ndnames = 0
+    logical :: skip_access = .false., split_data = .false.
 contains
     !> The local variables and named constants of scope u (a main program, a
     !> procedure, internal ones too, or a BLOCK construct) that no name in u
@@ -131,10 +141,27 @@ contains
     !> (set_target), not names.
     recursive subroutine walk(n)
         integer, value :: n
-        integer :: j, x
+        integer :: j, k, x
         if (n <= 0 .or. n > size(nodes)) return
         if (visited(n)) return
         visited(n) = .true.
+        if (skip_access .and. nodes(n)%kind == N_ACCESS) return
+        ! (A DATA statement, whose kind is N_MODULE's, as N_DATA_SET's is
+        ! N_FUNCTION's: in a program unit, always DATA.)
+        if (split_data .and. nodes(n)%kind == N_DATA) then
+            do j = 1, nkids(n)
+                x = kid(n, j)
+                visited(x) = .true.
+                if (nodes(x)%a > 0) then
+                    visited(nodes(x)%a) = .true.
+                    do k = 1, nkids(nodes(x)%a)
+                        call data_object(kid(nodes(x)%a, k))
+                    end do
+                end if
+                call walk(nodes(x)%b)
+            end do
+            return
+        end if
         if (track) then
             select case (nodes(n)%kind)
             case (N_ASSIGN)
@@ -250,9 +277,288 @@ contains
         end select
     end subroutine set_target
 
+    !> An object of a DATA statement: its variable's name to dnames; its
+    !> subscripts, and an implied DO's variable and bounds, are uses.
+    recursive subroutine data_object(x)
+        integer, value :: x
+        integer :: j
+        if (x <= 0) return
+        visited(x) = .true.
+        select case (nodes(x)%kind)
+        case (N_NAME, N_CALL)
+            dnames = dnames//nodes(x)%name//'|'
+            do j = 1, nkids(x)
+                call walk(kid(x, j))
+            end do
+        case (N_IMPLIED_DO)
+            call walk(nodes(x)%a)
+            call walk(nodes(x)%b)
+            call walk(nodes(x)%c)
+            call walk(nodes(x)%d)
+            do j = 1, nkids(x)
+                call data_object(kid(x, j))
+            end do
+        case (N_COMPONENT)
+            call data_object(nodes(x)%a)
+            do j = 1, nkids(x)
+                call walk(kid(x, j))
+            end do
+        case (N_SUBSTR)
+            call data_object(nodes(x)%a)
+            call walk(nodes(x)%b)
+        case default
+            visited(x) = .false.
+            call walk(x)
+        end select
+    end subroutine data_object
+
+    !> The local variables of unit u (as for unused_locals) named only by
+    !> its DATA statements, and the declarations, for the backend: such a
+    !> variable, with its DATA set, does nothing.
+    subroutine data_only_locals(u, ents, decls)
+        integer, value :: u
+        integer, allocatable, intent(out) :: ents(:), decls(:)
+        integer :: k
+        allocate (ents(0), decls(0))
+        dnames = '|'
+        split_data = .true.
+        call scan_scope(u, .false., DECL_PARAMETER)
+        split_data = .false.
+        do k = 1, size(cand)
+            if (named(nodes(cand(k))%name)) cycle
+            if (index(dnames, '|'//nodes(cand(k))%name//'|') == 0) cycle
+            ents = [ents, cand(k)]
+            decls = [decls, cdecl(k)]
+        end do
+    end subroutine data_only_locals
+
+    !> The dummy arguments of procedure u that nothing in it refers to
+    !> (their declarations, and an interface body for a dummy procedure,
+    !> are no references), as gfortran's -Wunused-dummy-argument: at, their
+    !> places in the argument list. Not those of a procedure named in fixed (one bound
+    !> to a type, passed as an actual argument or the target of a procedure
+    !> pointer, whose interface others fix), of a separate module procedure,
+    !> nor an alternate return (*).
+    subroutine unused_dummies(u, fixed, at)
+        integer, value :: u
+        character(*), intent(in) :: fixed
+        integer, allocatable, intent(out) :: at(:)
+        integer :: k, j, st, args
+        allocate (at(0))
+        if (u <= 0) return
+        if (nodes(u)%kind /= N_FUNCTION .or. .not. allocated(nodes(u)%name)) return
+        if (index(nodes(u)%name, ' ') > 0) return
+        if (iand(nodes(u)%ival, int(FN_MODULE + FN_MODPROC, i8)) /= 0) return
+        if (index(fixed, '|'//nodes(u)%name//'|') > 0) return
+        args = nodes(u)%a
+        if (args <= 0) return
+        if (nkids(args) == 0) return
+        cand = [integer ::]
+        do k = 1, nkids(args)
+            if (nodes(kid(args, k))%name == '*') cycle
+            cand = [cand, kid(args, k)]
+        end do
+        if (size(cand) == 0) return
+        if (allocated(is_cand)) deallocate (is_cand, visited)
+        allocate (is_cand(size(nodes)), visited(size(nodes)))
+        is_cand = .false.
+        visited = .false.
+        is_cand(cand) = .true.
+        ! (Their declarations, and interface bodies of dummy procedures.)
+        do k = 1, nkids(u)
+            st = kid(u, k)
+            select case (nodes(st)%kind)
+            case (N_DECL)
+                do j = 1, nkids(st)
+                    call mark(kid(st, j))
+                end do
+            case (N_INTERFACE)
+                if (len(nodes(st)%name) > 0) cycle
+                do j = 1, nkids(st)
+                    call mark(kid(st, j))
+                end do
+            end select
+        end do
+        if (allocated(names)) deallocate (names)
+        allocate (character(4096) :: names)
+        names(1:1) = '|'
+        nnames = 1
+        call walk(u)
+        do k = 1, size(cand)
+            if (named(nodes(cand(k))%name)) cycle
+            at = [at, cand(k)]
+        end do
+    contains
+        subroutine mark(x)
+            integer, value :: x
+            integer :: q
+            do q = 1, size(cand)
+                if (nodes(cand(q))%name == nodes(x)%name) is_cand(x) = .true.
+            end do
+        end subroutine mark
+    end subroutine unused_dummies
+
+    !> The names of the procedures of the program whose interfaces others fix, as
+    !> "|a|b|": bound to a type, passed as an actual argument, the target of
+    !> a procedure pointer (assigned, or as its initializer).
+    function fixed_interfaces() result(fixed)
+        character(:), allocatable :: fixed
+        integer :: n, j, x
+        fixed = '|'
+        do n = 1, size(nodes)
+            select case (nodes(n)%kind)
+            case (N_BINDING)
+                if (nodes(n)%a > 0) then
+                    call put(nodes(n)%a)
+                else if (allocated(nodes(n)%name)) then
+                    fixed = fixed//nodes(n)%name//'|'
+                end if
+                do j = 1, nkids(n)
+                    call put(kid(n, j))
+                end do
+            case (N_PTR_ASSIGN)
+                call put(nodes(n)%b)
+            case (N_CALL, N_CALL_STMT)
+                do j = 1, nkids(n)
+                    x = kid(n, j)
+                    if (nodes(x)%kind == N_KWARG) x = nodes(x)%a
+                    call put(x)
+                end do
+            case (N_DECL)
+                if (nodes(n)%op /= BASE_PROCEDURE) cycle
+                do j = 1, nkids(n)
+                    call put(nodes(kid(n, j))%a)
+                end do
+            end select
+        end do
+    contains
+        subroutine put(x)
+            integer, value :: x
+            if (x <= 0 .or. x > size(nodes)) return
+            if (nodes(x)%kind /= N_NAME) return
+            if (.not. allocated(nodes(x)%name)) return
+            fixed = fixed//nodes(x)%name//'|'
+        end subroutine put
+    end function fixed_interfaces
+
+    !> The PRIVATE entities of module m that nothing in m refers to (a
+    !> PRIVATE or PUBLIC statement is no reference, nor a procedure's own
+    !> name inside it): ents are their nodes (N_ENTITY of a variable or
+    !> named constant, N_FUNCTION, N_TYPEDEF, N_INTERFACE of a generic name,
+    !> N_ARGLIST of a namelist group), what says which ('variable',
+    !> 'named constant', 'procedure', 'type', 'generic interface',
+    !> 'namelist'). PRIVATE by an attribute, a PRIVATE statement naming it,
+    !> or a PRIVATE statement for the module's default; not separate module
+    !> procedures, operators and assignments.
+    subroutine unused_private(m, ents, what)
+        integer, value :: m
+        integer, allocatable, intent(out) :: ents(:)
+        character(17), allocatable, intent(out) :: what(:)
+        character(17), allocatable :: cwhat(:)
+        character(:), allocatable :: priv, pub
+        logical :: default_private
+        integer :: k, j, x, e
+        allocate (ents(0), what(0), cwhat(0))
+        cand = [integer ::]
+        if (m <= 0) return
+        if (nodes(m)%kind /= N_MODULE) return
+        default_private = .false.
+        priv = '|'
+        pub = '|'
+        do k = 1, nkids(m)
+            x = kid(m, k)
+            if (nodes(x)%kind /= N_ACCESS) cycle
+            if (nkids(x) == 0) then
+                if (nodes(x)%ival == 1) default_private = .true.
+            end if
+            do j = 1, nkids(x)
+                if (nodes(x)%ival == 1) then
+                    priv = priv//nodes(kid(x, j))%name//'|'
+                else
+                    pub = pub//nodes(kid(x, j))%name//'|'
+                end if
+            end do
+        end do
+        do k = 1, nkids(m)
+            x = kid(m, k)
+            select case (nodes(x)%kind)
+            case (N_DECL)
+                if (nodes(x)%op == BASE_PROCEDURE) cycle
+                if (iand(nodes(x)%ival, int(DECL_BIND, i8)) /= 0) cycle
+                do j = 1, nkids(x)
+                    e = kid(x, j)
+                    if (iand(nodes(x)%ival, int(DECL_PUBLIC, i8)) /= 0) cycle
+                    if (iand(nodes(x)%ival, int(DECL_PRIVATE, i8)) == 0 .and. .not. is_priv(nodes(e)%name)) cycle
+                    if (iand(nodes(x)%ival, int(DECL_PARAMETER, i8)) /= 0) then
+                        call put(e, 'named constant')
+                    else
+                        call put(e, 'variable')
+                    end if
+                end do
+            case (N_FUNCTION)
+                if (iand(nodes(x)%ival, int(FN_MODULE + FN_MODPROC, i8)) /= 0) cycle
+                if (is_priv(nodes(x)%name)) call put(x, 'procedure')
+            case (N_TYPEDEF)
+                if (nodes(x)%ival == 2) cycle
+                if (nodes(x)%ival == 1 .or. is_priv(nodes(x)%name)) call put(x, 'type')
+            case (N_INTERFACE)
+                if (len(nodes(x)%name) == 0 .or. index(nodes(x)%name, '(') > 0) cycle
+                if (is_priv(nodes(x)%name)) call put(x, 'generic interface')
+            case (N_NAMELIST)
+                do j = 1, nkids(x)
+                    if (is_priv(nodes(kid(x, j))%name)) call put(kid(x, j), 'namelist')
+                end do
+            end select
+        end do
+        if (size(cand) == 0) return
+        if (allocated(is_cand)) deallocate (is_cand, visited)
+        allocate (is_cand(size(nodes)), visited(size(nodes)))
+        is_cand = .false.
+        is_cand(cand) = .true.
+        visited = .false.
+        if (allocated(names)) deallocate (names)
+        allocate (character(4096) :: names)
+        names(1:1) = '|'
+        nnames = 1
+        skip_access = .true.
+        visited(m) = .true.
+        do k = 1, nkids(m)
+            x = kid(m, k)
+            owner = ''
+            if (nodes(x)%kind == N_FUNCTION) owner = nodes(x)%name
+            call walk(x)
+        end do
+        owner = ''
+        skip_access = .false.
+        do k = 1, size(cand)
+            if (named(nodes(cand(k))%name)) cycle
+            ents = [ents, cand(k)]
+            what = [what, cwhat(k)]
+        end do
+    contains
+        logical function is_priv(nm)
+            character(*), intent(in) :: nm
+            if (index(pub, '|'//nm//'|') > 0) then
+                is_priv = .false.
+            else
+                is_priv = default_private .or. index(priv, '|'//nm//'|') > 0
+            end if
+        end function is_priv
+
+        subroutine put(x, w)
+            integer, value :: x
+            character(*), intent(in) :: w
+            cand = [cand, x]
+            cwhat = [character(17) :: cwhat, w]
+        end subroutine put
+    end subroutine unused_private
+
     subroutine add(nm)
         character(*), intent(in) :: nm
         character(:), allocatable :: tmp
+        if (allocated(owner)) then
+            if (len(owner) > 0 .and. nm == owner) return
+        end if
         do while (nnames + len(nm) + 1 > len(names))
             allocate (character(2*len(names)) :: tmp)
             tmp(1:nnames) = names(1:nnames)
