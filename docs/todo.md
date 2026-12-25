@@ -473,7 +473,9 @@ Proposed 2026-12-21.
 
 ## -Wunused: warn about entities declared and never used
 
-An opt-in warning, with gfortran's messages where it has one (`-Wall`):
+An opt-in warning, with gfortran's messages where it has one (`-Wall`).
+Done (2026-12-24): `-Wunused` for local variables never referenced, which
+the backend also leaves out. Still to do:
 
 - local variables never referenced (`Unused variable 'x'`), and those set
   but never read (`Variable 'x' set but never used`);

@@ -96,8 +96,9 @@ procedure initialized in its declaration, which gives it SAVE),
 `merge-guard` (`merge(1/n, 0, n /= 0)`: MERGE evaluates all its arguments),
 `format-reversion` and `format-unused` (output items and data edit
 descriptors that do not match), `maybe-uninitialized` (a variable read where
-some path has not set it) and `intent-out-unset` (an INTENT(OUT) dummy or
-function result some path leaves unset); and, of style, `unnamed-optional`
+some path has not set it), `intent-out-unset` (an INTENT(OUT) dummy or
+function result some path leaves unset) and `unused` (a local variable
+nothing refers to; also `-Wunused-variable`, gfortran's name); and, of style, `unnamed-optional`
 (an argument of an OPTIONAL dummy of a procedure with an explicit
 interface given by position, not with its keyword) and
 `attribute-statement` (`optional :: c` after `integer :: c`, where
@@ -384,7 +385,9 @@ standard Fortran for each.
   of the generated Fortran, and so are the named constants, variables and
   derived types of a kept module that nothing kept names (not those in
   COMMON, EQUIVALENCE, NAMELIST or DATA, or BIND(C)), so that code the
-  program never uses cannot keep it from compiling. A comment after the
+  program never uses cannot keep it from compiling; and the local variables
+  of the main program and procedures that nothing refers to (those
+  `-Wunused` reports). A comment after the
   header says how many were left out; `--verbose` names them. A procedure counts as used when its name appears in code that
   is kept, including type-bound procedures, USE lists and actual arguments,
   or when a reference to a generic interface (a function, a CALL, an

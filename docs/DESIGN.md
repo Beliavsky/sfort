@@ -2404,7 +2404,12 @@ unit from the source text as written, between the lines its node records
   the tree (`drop_kid`), with a declaration left empty, and out of the
   module's PUBLIC and PRIVATE lists (`pruned_ents`, by module). One comment
   after the header counts them all (`omit_count`, `with_omitted`); the
-  report (`--verbose`) names each.
+  report (`--verbose`) names each. Then the local variables of the kept
+  translated units (main program, procedures, internal procedures) that
+  nothing in the unit names are left out the same way (`prune_locals`,
+  with `unused_locals` of `sf_unused`, which `-Wunused` uses too), again
+  after each removal; not one of derived type when the program has a
+  FINAL procedure, whose finalization would go with it.
 
 - With `--interfaces` (`use_interfaces`) the same plan gives a module of
   interface bodies instead, `<file>_interfaces`: the procedures are

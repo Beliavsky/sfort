@@ -16,6 +16,7 @@ module sf_emit_fortran
     use sf_ast
     use sf_typing
     use sf_source_info, only: ENV_NAMES
+    use sf_unused, only: unused_locals
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
@@ -531,6 +532,7 @@ contains
         cmt_last = 0
         trail_line = 0
         call prune_units(root)
+        if (.not. keep_unused) call prune_locals(root)
         call plan_commons(root)
         call emit_common_modules()
         call plan_proc_module(root, srcname)
@@ -10341,6 +10343,75 @@ contains
             end if
         end do
     end function is_pruned_name
+
+    !> The local variables nothing refers to (unused_locals), left out of the
+    !> translated units kept: the main program, procedures and their
+    !> internal procedures. Again after each removal, for a variable used
+    !> only in the declaration of one left out (n of real :: a(n)). Not one
+    !> of derived type where the program has a FINAL procedure (leaving it
+    !> out would leave out its finalization), nor a coarray.
+    subroutine prune_locals(root)
+        integer, value :: root
+        integer :: i, j, u
+        logical :: finals
+        finals = .false.
+        do i = 1, size(nodes)
+            if (nodes(i)%kind == N_BINDING) then
+                if (iand(nodes(i)%ival, 8_i8) /= 0) finals = .true.
+            end if
+        end do
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            select case (nodes(u)%kind)
+            case (N_PROGRAM, N_FUNCTION)
+                call unit(u)
+            case (N_MODULE)
+                if (.not. unit_ok(u) .or. pruned(u)) cycle
+                do j = 1, nkids(u)
+                    if (nodes(kid(u, j))%kind == N_FUNCTION) call unit(kid(u, j))
+                end do
+            end select
+        end do
+    contains
+        recursive subroutine unit(u)
+            integer, value :: u
+            integer, allocatable :: ents(:), decls(:)
+            integer :: k, j, removed
+            if (pruned(u) .or. .not. unit_ok(u)) return
+            if (index(nodes(u)%name, ' ') > 0) return
+            do
+                call unused_locals(u, ents, decls)
+                removed = 0
+                do k = 1, size(ents)
+                    if (nodes(ents(k))%c /= 0) cycle
+                    if (finals .and. (nodes(decls(k))%op == BASE_DERIVED .or. &
+                                      iand(nodes(decls(k))%ival, int(DECL_CLASS, i8)) /= 0)) cycle
+                    call note_omitted(nodes(ents(k))%name)
+                    call remove(decls(k), ents(k))
+                    if (nkids(decls(k)) == 0) call remove(u, decls(k))
+                    removed = removed + 1
+                end do
+                if (removed == 0) exit
+            end do
+            do k = 1, nkids(u)
+                if (nodes(kid(u, k))%kind /= N_CONTAINS) cycle
+                do j = 1, nkids(kid(u, k))
+                    if (nodes(kid(kid(u, k), j))%kind == N_FUNCTION) call unit(kid(kid(u, k), j))
+                end do
+            end do
+        end subroutine unit
+
+        subroutine remove(parent, x)
+            integer, value :: parent, x
+            integer :: z
+            do z = 1, nkids(parent)
+                if (kid(parent, z) == x) then
+                    call drop_kid(parent, z)
+                    return
+                end if
+            end do
+        end subroutine remove
+    end subroutine prune_locals
 
     !> The units to leave out (pruned): external procedures, modules and
     !> module procedures that nothing kept refers to by name, starting from

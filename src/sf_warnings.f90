@@ -6,7 +6,8 @@
 !> (-Wshort-circuit, -Wmerge-guard); and from a flow analysis of each
 !> program unit, variables read where some path has not set them
 !> (-Wmaybe-uninitialized) and INTENT(OUT) dummies and function results some
-!> path leaves unset (-Wintent-out-unset); and with the types the backend's
+!> path leaves unset (-Wintent-out-unset); local variables nothing refers
+!> to (-Wunused); and with the types the backend's
 !> typing pass gives the tree, INTEGER quotients converted to REAL
 !> (-Winteger-division), inexact default REAL constants converted to a
 !> higher kind (-Wprecision-loss), CHARACTER values truncated
@@ -15,10 +16,11 @@
 module sf_warnings
     use sf_base, only: warning, warning_on, W_IMPLICIT_SAVE, W_SHORT_CIRCUIT, W_MERGE_GUARD, &
                        W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
-                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, i8, sp, dp, qp, &
-                       int_str
+                       W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
+                       i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
+    use sf_unused, only: unused_locals
     use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE, &
                          optional_keywords, why_t
     use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
@@ -141,11 +143,24 @@ contains
         case (N_FUNCTION, N_PROGRAM)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_IMPLICIT_SAVE)) call implicit_save(n)
             if (warning_on(W_MAYBE_UNINITIALIZED) .or. warning_on(W_INTENT_OUT_UNSET)) call flow_unit(n)
+            if (warning_on(W_UNUSED)) call unused_unit(n)
             do i = 1, nkids(n)
                 if (nodes(kid(n, i))%kind == N_CONTAINS) call units(kid(n, i))
             end do
         end select
     end subroutine units
+
+    !> `-Wunused`: the local variables of unit u that nothing refers to.
+    subroutine unused_unit(u)
+        integer, intent(in) :: u
+        integer, allocatable :: ents(:), decls(:)
+        integer :: k
+        call unused_locals(u, ents, decls)
+        do k = 1, size(ents)
+            call warning(W_UNUSED, nodes(ents(k))%line, nodes(ents(k))%col, 'unused variable "'// &
+                         nodes(ents(k))%name//'"')
+        end do
+    end subroutine unused_unit
 
     ! ---------------------------------------------------------------- SAVE
 
