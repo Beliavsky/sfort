@@ -477,8 +477,8 @@ An opt-in warning, with gfortran's messages where it has one (`-Wall`).
 Done (2026-12-24): `-Wunused` for local variables never referenced, which
 the backend also leaves out. Still to do:
 
-- local variables never referenced (`Unused variable 'x'`), and those set
-  but never read (`Variable 'x' set but never used`);
+- local variables set but never read (`Variable 'x' set but never used`);
+- local variables of BLOCK constructs (only the unit's own are checked);
 - dummy arguments never referenced (`Unused dummy argument`);
 - named constants never referenced (`Unused parameter`);
 - PRIVATE entities of a module that nothing in the module uses: variables
@@ -495,15 +495,13 @@ Proposed 2026-12-21.
 
 ## Backend: leave out unused local variables
 
-The backend leaves out procedures and modules nothing refers to, and
-PRIVATE module entities nothing in the module uses, but keeps every local
-declaration. By default it would also leave out local variables and named
-constants of a procedure that nothing references (common in FORTRAN 77
-code: Burkardt's, NSWC's), with `--keep-unused-variables` to keep them and
-`--verbose` listing them. Not dummies, COMMON or module variables, or
-anything EQUIVALENCE, NAMELIST or DATA refers to (a DATA statement for an
-unused variable goes too); after the removal of `if (.false.)` code, which
-can leave more unused.
+Done (2026-12-24): the local variables `-Wunused` reports are left out
+(`prune_locals`; `--keep-unused` keeps them, `--verbose` lists them).
+Still to do: named constants of a procedure nothing references (common in
+FORTRAN 77 code: Burkardt's, NSWC's); a variable named only by DATA, with
+its DATA statement; a separate `--keep-unused-variables`, if keeping
+unused procedures but not variables proves useful; and running it after
+the removal of `if (.false.)` code, which can leave more unused.
 
 Proposed 2026-12-21.
 
