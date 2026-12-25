@@ -4,6 +4,7 @@
 !> the constructs the current milestone executes.
 module sf_lexer
     use sf_base, only: lower, die, EXIT_SOURCE_ERROR
+    use sf_std, only: std_extension
     implicit none
     private
     public :: token_list_t, tokenize, T_EOF, T_EOS, T_NAME, T_INT, T_REAL, T_STR, T_OP, T_LOGIC, T_BOZ, T_CKIND
@@ -124,6 +125,46 @@ contains
         end if
     end subroutine dot_word
 
+    !> The defined operators of the program, operator(.name.) anywhere in
+    !> src (interfaces, GENERIC bindings, renames in USE): their names, for
+    !> telling a.name.b from a component selector a.name.
+    subroutine find_defined_operators(src, ops)
+        character(*), intent(in) :: src
+        character(63), allocatable, intent(out) :: ops(:)
+        character(:), allocatable :: low
+        integer :: p, k, j, from
+        allocate (ops(0))
+        low = lower(src)
+        from = 1
+        do
+            p = index(low(from:), 'operator')
+            if (p == 0) exit
+            k = from + p - 1 + 8
+            from = k
+            do while (k <= len(low))
+                if (low(k:k) /= ' ' .and. low(k:k) /= TAB) exit
+                k = k + 1
+            end do
+            if (k > len(low)) exit
+            if (low(k:k) /= '(') cycle
+            k = k + 1
+            do while (k <= len(low))
+                if (low(k:k) /= ' ' .and. low(k:k) /= TAB) exit
+                k = k + 1
+            end do
+            if (k >= len(low)) exit
+            if (low(k:k) /= '.') cycle
+            j = k + 1
+            do while (j <= len(low))
+                if (.not. is_letter(low(j:j))) exit
+                j = j + 1
+            end do
+            if (j > len(low) .or. j == k + 1) cycle
+            if (low(j:j) /= '.') cycle
+            if (.not. any(ops == low(k + 1:j - 1))) ops = [character(63) :: ops, low(k + 1:j - 1)]
+        end do
+    end subroutine find_defined_operators
+
     !> True when only blanks or a comment follow position i on its line.
     logical function rest_blank(src, i)
         character(*), intent(in) :: src
@@ -184,8 +225,10 @@ contains
         character :: c, q
         character(:), allocatable :: word, buf
         logical :: is_real
+        character(63), allocatable :: defined_ops(:)
 
         n = len(src)
+        call find_defined_operators(src, defined_ops)
         i = 1
         line = 1
         line_start = 1
@@ -347,6 +390,11 @@ contains
                     end if
                 end if
                 call push(tl, T_STR, buf, line, col)
+            else if (c == '.' .and. component_dot()) then
+                ! (An extension, as in Intel Fortran: p.x for p%x.)
+                call std_extension('A period as a component selector (p.x for p%x)', line, col)
+                call push(tl, T_OP, '%', line, col)
+                i = i + 1
             else if (c == '.') then
                 call dot_word(src, i, word, next)
                 if (next == 0 .and. i < n) then
@@ -405,6 +453,30 @@ contains
         call push(tl, T_EOS, '', line, i - line_start + 1)
         call push(tl, T_EOF, '', line, i - line_start + 1)
     contains
+        !> Whether the "." at src(i) selects a component (p.x, a(i).x, the
+        !> extension of Intel Fortran and DEC): after a name or ")", before
+        !> a name, and not an intrinsic operator or logical constant (.eq.,
+        !> .and., .true., ...) nor a defined operator of the program.
+        logical function component_dot() result(yes)
+            character(:), allocatable :: w
+            integer :: nx, prev
+            yes = .false.
+            if (i >= n .or. tl%n == 0) return
+            if (.not. is_letter(src(i + 1:i + 1))) return
+            prev = tl%n
+            if (tl%kind(prev) /= T_NAME .and. .not. (tl%kind(prev) == T_OP .and. tl%str(prev) == ')')) return
+            ! (No blank before it: "x .op. y".)
+            if (i > 1) then
+                if (src(i - 1:i - 1) == ' ' .or. src(i - 1:i - 1) == TAB) return
+            end if
+            call dot_word(src, i, w, nx)
+            if (nx == 0) then
+                yes = .true.
+            else
+                yes = .not. is_dot_word(w) .and. .not. any(defined_ops == w)
+            end if
+        end function component_dot
+
         !> A BOZ literal constant, such as z'ff', b"101" or o'17': the token is the
         !> letter followed by the digits, as in "zff".
         subroutine boz_constant()
