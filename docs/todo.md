@@ -474,13 +474,12 @@ Proposed 2026-12-21.
 ## -Wunused: warn about entities declared and never used
 
 An opt-in warning, with gfortran's messages where it has one (`-Wall`).
-Done (2026-12-24): `-Wunused` for local variables never referenced, which
-the backend also leaves out. Still to do:
+Done (2026-12-24): `-Wunused` for local variables never referenced and
+`-Wunused-parameter` for named constants, of units and BLOCK constructs,
+which the backend also leaves out. Still to do:
 
 - local variables set but never read (`Variable 'x' set but never used`);
-- local variables of BLOCK constructs (only the unit's own are checked);
 - dummy arguments never referenced (`Unused dummy argument`);
-- named constants never referenced (`Unused parameter`);
 - PRIVATE entities of a module that nothing in the module uses: variables
   and named constants (gfortran reports only the variables), procedures,
   types, interfaces and namelists. Without a public reference they cannot
@@ -497,8 +496,8 @@ Proposed 2026-12-21.
 
 Done (2026-12-24): the local variables `-Wunused` reports are left out
 (`prune_locals`; `--keep-unused` keeps them, `--verbose` lists them).
-Still to do: named constants of a procedure nothing references (common in
-FORTRAN 77 code: Burkardt's, NSWC's); a variable named only by DATA, with
+Named constants too, and BLOCK constructs' declarations. Still to do: a
+variable named only by DATA, with
 its DATA statement; a separate `--keep-unused-variables`, if keeping
 unused procedures but not variables proves useful; and running it after
 the removal of `if (.false.)` code, which can leave more unused.

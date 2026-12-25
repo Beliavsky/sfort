@@ -16,7 +16,7 @@ module sf_emit_fortran
     use sf_ast
     use sf_typing
     use sf_source_info, only: ENV_NAMES
-    use sf_unused, only: unused_locals
+    use sf_unused, only: unused_locals, block_scopes
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
@@ -10344,10 +10344,11 @@ contains
         end do
     end function is_pruned_name
 
-    !> The local variables nothing refers to (unused_locals), left out of the
-    !> translated units kept: the main program, procedures and their
-    !> internal procedures. Again after each removal, for a variable used
-    !> only in the declaration of one left out (n of real :: a(n)). Not one
+    !> The local variables and named constants nothing refers to
+    !> (unused_locals), left out of the translated units kept: the main
+    !> program, procedures and their internal procedures, and their BLOCK
+    !> constructs. Again after each removal, for a constant used only in the
+    !> declaration of one left out (n of real :: a(n)). Not one
     !> of derived type where the program has a FINAL procedure (leaving it
     !> out would leave out its finalization), nor a coarray.
     subroutine prune_locals(root)
@@ -10375,21 +10376,26 @@ contains
     contains
         recursive subroutine unit(u)
             integer, value :: u
-            integer, allocatable :: ents(:), decls(:)
-            integer :: k, j, removed
+            integer, allocatable :: ents(:), decls(:), blocks(:)
+            logical, allocatable :: constant(:)
+            integer :: k, j, b, removed
             if (pruned(u) .or. .not. unit_ok(u)) return
             if (index(nodes(u)%name, ' ') > 0) return
             do
-                call unused_locals(u, ents, decls)
+                call block_scopes(u, blocks)
+                blocks = [u, blocks]
                 removed = 0
-                do k = 1, size(ents)
-                    if (nodes(ents(k))%c /= 0) cycle
-                    if (finals .and. (nodes(decls(k))%op == BASE_DERIVED .or. &
-                                      iand(nodes(decls(k))%ival, int(DECL_CLASS, i8)) /= 0)) cycle
-                    call note_omitted(nodes(ents(k))%name)
-                    call remove(decls(k), ents(k))
-                    if (nkids(decls(k)) == 0) call remove(u, decls(k))
-                    removed = removed + 1
+                do b = 1, size(blocks)
+                    call unused_locals(blocks(b), ents, decls, constant)
+                    do k = 1, size(ents)
+                        if (nodes(ents(k))%c /= 0) cycle
+                        if (finals .and. (nodes(decls(k))%op == BASE_DERIVED .or. &
+                                          iand(nodes(decls(k))%ival, int(DECL_CLASS, i8)) /= 0)) cycle
+                        call note_omitted(nodes(ents(k))%name)
+                        call remove(decls(k), ents(k))
+                        if (nkids(decls(k)) == 0) call remove(blocks(b), decls(k))
+                        removed = removed + 1
+                    end do
                 end do
                 if (removed == 0) exit
             end do

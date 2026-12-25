@@ -1,7 +1,9 @@
-! Local variables nothing refers to: the backend leaves them out (and
-! -Wunused reports them, tests/errors/warn_unused.f90), but not dummies,
-! function results, named constants, nor variables referred to only by an
-! internal procedure, DATA, COMMON or NAMELIST.
+! Local variables and named constants nothing refers to: the backend leaves
+! them out (-Wunused and -Wunused-parameter report them,
+! tests/errors/warn_unused*.f90), those of BLOCK constructs too, and a
+! constant used only in the declaration of one left out; but not dummies,
+! function results, kinds used only in literals (1.5_wp), nor variables
+! referred to only by an internal procedure, DATA, COMMON or NAMELIST.
 module stats
     implicit none
 contains
@@ -17,7 +19,8 @@ end module stats
 subroutine report(k)
     implicit none
     integer, intent(in) :: k
-    real :: scratch_buf(k)
+    integer, parameter :: wp = kind(1d0), only_bound = 8
+    real :: scratch_buf(k), bounded_spare(only_bound)
     integer :: by_data, in_common, in_list, by_host
     character(len=k) :: label
     data by_data /7/
@@ -26,6 +29,12 @@ subroutine report(k)
     by_host = 3
     label = 'ab'
     call show()
+    block
+        integer :: block_spare, block_used
+        integer, parameter :: block_const = 2
+        block_used = 1
+        print *, block_used + 2.5_wp
+    end block
 contains
     subroutine show()
         print *, k, by_data, by_host, label
@@ -41,10 +50,16 @@ program unused_locals
     print *, mean([(real(i), i = 1, 4)], 0)
 end program unused_locals
 ! EMIT-LACKS: spare_count
+! EMIT-LACKS: unused_limit
 ! EMIT-LACKS: scratch_buf
+! EMIT-LACKS: bounded_spare
+! EMIT-LACKS: only_bound
 ! EMIT-LACKS: never_read_array
+! EMIT-LACKS: block_spare
+! EMIT-LACKS: block_const
 ! EMIT-CONTAINS: unused_dummy
-! EMIT-CONTAINS: unused_limit
+! EMIT-CONTAINS: block_used
 ! EMIT-CONTAINS: by_data
 ! EMIT-CONTAINS: in_common
 ! EMIT-CONTAINS: in_list
+! EMIT-CONTAINS: wp = kind(1d0)

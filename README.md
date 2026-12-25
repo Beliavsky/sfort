@@ -102,7 +102,9 @@ nothing refers to; also `-Wunused-variable`, gfortran's name); and, of style, `u
 (an argument of an OPTIONAL dummy of a procedure with an explicit
 interface given by position, not with its keyword) and
 `attribute-statement` (`optional :: c` after `integer :: c`, where
-`integer, optional :: c` would do; the backend writes the latter). `sfort --help`
+`integer, optional :: c` would do; the backend writes the latter), and
+`unused-parameter` (a local named constant nothing refers to, as in
+gfortran). `sfort --help`
 describes each.
 
 With `--dep`, sfort reads the files of the modules a program uses, and of
@@ -386,8 +388,9 @@ standard Fortran for each.
   derived types of a kept module that nothing kept names (not those in
   COMMON, EQUIVALENCE, NAMELIST or DATA, or BIND(C)), so that code the
   program never uses cannot keep it from compiling; and the local variables
-  of the main program and procedures that nothing refers to (those
-  `-Wunused` reports). A comment after the
+  and named constants of the main program, procedures and BLOCK constructs
+  that nothing refers to (those `-Wunused` and `-Wunused-parameter`
+  report). A comment after the
   header says how many were left out; `--verbose` names them. A procedure counts as used when its name appears in code that
   is kept, including type-bound procedures, USE lists and actual arguments,
   or when a reference to a generic interface (a function, a CALL, an

@@ -1096,6 +1096,8 @@ contains
         write (output_unit, '(a)') '    intent-out-unset      an INTENT(OUT) dummy or function result some path leaves unset'
         write (output_unit, '(a)') '    unused                a local variable nothing refers to (also -Wunused-variable);'
         write (output_unit, '(a)') '                          the backend leaves such variables out'
+        write (output_unit, '(a)') '    unused-parameter      a local named constant nothing refers to (in -Wextra, not'
+        write (output_unit, '(a)') '                          -Wall); the backend leaves such constants out'
         write (output_unit, '(a)') '    unnamed-optional      an argument of an OPTIONAL dummy of a procedure of the program'
         write (output_unit, '(a)') '                          given by position, not with its keyword'
         write (output_unit, '(a)') '    attribute-statement   an attribute given by a statement of its own (OPTIONAL :: x)'
