@@ -1,0 +1,1 @@
+--compile -o c_interfaces_use.exe lib_c.f90 main.f90 lib.c

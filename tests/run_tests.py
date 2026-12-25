@@ -39,7 +39,9 @@ tests/multi/NAME/     Programs of several files: ORDER lists them in compilation
                       runs (modules it reads from .mod files). A RUN file
                       names the executable that ARGS build (sfort --compile
                       ... -o NAME): its output is compared instead of
-                      sfort's (as with C sources, file.c). A LIBRARY file
+                      sfort's (as with C sources, file.c). An OUTPUT file
+                      names a file that sfort's standard output (with
+                      ARGS) must equal, as for --c-interfaces. A LIBRARY file
                       (lines "MODULE FILE") also tests the Fortran backend
                       writing each such FILE alone as module MODULE
                       (--emit-fortran --keep-unused --module-name), then the
@@ -394,6 +396,17 @@ def multi_test(args, sfort, workdir, d):
         made = [f for f in os.listdir(d) if f not in before]
     if sargs is not None:
         s_rc, s_out, s_err = run([sfort] + sargs, d)
+        # OUTPUT: the file sfort's standard output must equal.
+        output_file = os.path.join(d, "OUTPUT")
+        if os.path.exists(output_file):
+            want_path = os.path.join(d, open(output_file, encoding="utf-8").read().strip())
+            want = open(want_path, "rb").read()
+            remove_files(d, made)
+            if s_rc != 0 or normalize(s_out) != normalize(want):
+                return "exit status {}, and the output differs from {}:\n".format(
+                    s_rc, os.path.basename(want_path)) + first_difference(normalize(s_out), normalize(want)) + \
+                    s_err.decode(errors="replace")
+            return None
         # RUN: the executable ARGS build with --compile, run in its place.
         run_file = os.path.join(d, "RUN")
         if os.path.exists(run_file):

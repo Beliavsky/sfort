@@ -364,6 +364,22 @@ standard Fortran for each.
   `lib.a`, `-Ldir`, `-lname`) are linked as given. The executable is named
   after the first Fortran file. Without `--compile`, a C source is an
   error: sfort cannot call C functions when it runs a program itself.
+- `sfort --c-interfaces util.c -o util_c.f90` writes those interfaces: a
+  module (`util_c`, or `--module-name`) of BIND(C) interfaces to the
+  functions of a C source or header file, BIND(C) derived types for its
+  structures and enumerators for its enumerations. The file is
+  preprocessed with the C compiler, and only its own declarations are
+  read, not those of the headers it includes. `const T *` arguments become
+  `intent(in)` arrays, `const char *` a C string (`character(kind=c_char)
+  :: s(*)`, passed with `//c_null_char`), `void *`, pointers to structures
+  the file does not define and pointer results `type(c_ptr)`, function
+  pointers `type(c_funptr)`. C does not say whether a non-const pointer is
+  an array or one value the function sets: such an argument becomes an
+  array, with a comment beginning "check" that says what to change if it
+  is one value. Variadic functions, unions and bit-fields have no
+  interoperable Fortran form: they are left out, listed in a comment with
+  the reason. Then `sfort --compile util_c.f90 main.f90 util.c` builds the
+  program.
 - Procedures and modules that nothing in the program refers to are left out
   of the generated Fortran, and so are the named constants, variables and
   derived types of a kept module that nothing kept names (not those in

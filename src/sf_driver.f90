@@ -24,6 +24,7 @@ module sf_driver
                           cpp_set_form
     use sf_fixed, only: fixed_to_free
     use sf_build_info, only: sfort_version_text
+    use sf_cinterfaces, only: c_interfaces
     use sf_warnings, only: tree_warnings
     use sf_modfile, only: mod_stub, mstring_t => string_t
     use sf_fpm, only: toml_entry_t, toml_read, toml_get, toml_count, toml_keys, toml_has_table, ARRAY_SEP
@@ -48,6 +49,9 @@ module sf_driver
     !> them through BIND(C) interfaces.
     character(:), allocatable :: cc_name
     type(string_t), allocatable :: c_files(:)
+    !> `--c-interfaces file.c`: write a module of interfaces to its C
+    !> functions (see sf_cinterfaces) instead of running a program.
+    logical :: c_ifaces = .false.
     !> `--library-module NAME=FILE`, by option: NAME, and FILE.
     type(string_t), allocatable :: lib_names(:), lib_files(:)
 
@@ -338,6 +342,8 @@ contains
                 emit_only = .true.
             case ('--compile')
                 compile_exe = .true.
+            case ('--c-interfaces')
+                c_ifaces = .true.
             case ('--keep-generated')
                 keep_generated = .true.
             case ('--dump-types')
@@ -441,7 +447,29 @@ contains
             end select
             deallocate (arg)
         end do
+        if (c_ifaces) then
+            if (.not. allocated(c_files)) then
+                write (error_unit, '(a)') 'sfort: --c-interfaces needs a C source or header file (file.c, file.h)'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            if (size(c_files) > 1 .or. size(paths) > 0) then
+                write (error_unit, '(a)') 'sfort: --c-interfaces takes one C file'
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            if (.not. allocated(cc_name)) call get_env('SFORT_CC', 'gcc', cc_name)
+            if (.not. allocated(out_path)) out_path = ''
+            if (.not. allocated(module_name_opt)) module_name_opt = ''
+            call c_interfaces(c_files(1)%s, module_name_opt, out_path, cc_name)
+            call quit(0)
+        end if
         if (allocated(c_files)) then
+            ! (A header: only for --c-interfaces.)
+            do j = 1, size(c_files)
+                if (c_files(j)%s(len(c_files(j)%s) - 1:) == '.h') then
+                    write (error_unit, '(a)') 'sfort: the C header '//c_files(j)%s//' is used only with --c-interfaces'
+                    call quit(EXIT_SOURCE_ERROR)
+                end if
+            end do
             ! (sfort calls no C functions: C sources only for the executable.)
             if (.not. compile_exe) then
                 write (error_unit, '(a)') 'sfort: the C source '//c_files(1)%s//' is used only with --compile; '// &
@@ -835,12 +863,13 @@ contains
         if (es == 0) close (k, status='delete')
     end function current_dir
 
-    !> A C source file (file.c), which --compile compiles and links.
+    !> A C source file (file.c), which --compile compiles and links, or a
+    !> header (file.h), for --c-interfaces.
     logical function c_source(arg)
         character(*), intent(in) :: arg
         c_source = .false.
         if (len(arg) < 3) return
-        c_source = arg(len(arg) - 1:) == '.c'
+        c_source = arg(len(arg) - 1:) == '.c' .or. arg(len(arg) - 1:) == '.h'
     end function c_source
 
     logical function link_file(arg)
@@ -1100,6 +1129,9 @@ contains
         write (output_unit, '(a)') '  file.c             with --compile, a C source compiled and linked with the program, which'
         write (output_unit, '(a)') '                     calls it through BIND(C) interfaces (--cc compiler or SFORT_CC, gcc by'
         write (output_unit, '(a)') '                     default; flags from SFORT_CC_FLAGS, default -O2)'
+        write (output_unit, '(a)') '  --c-interfaces file.c  write a module of BIND(C) interfaces to the functions of a C source'
+        write (output_unit, '(a)') '                     or header (file.h), with types for its structures (-o file, or standard'
+        write (output_unit, '(a)') '                     output; --module-name, or file_c); lines marked "check" need a look'
         write (output_unit, '(a)') '  --keep-generated   with --compile, keep the generated source as name.sfort.f90'
         write (output_unit, '(a)') '  --keep-unused      with --emit-fortran or --compile, keep procedures and modules that'
         write (output_unit, '(a)') '                     nothing refers to (by default they are left out)'
