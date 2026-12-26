@@ -282,7 +282,7 @@ contains
         !> and target elements saved, then assigned).
         recursive subroutine forall_assignment(st)
             integer, value :: st
-            integer :: lhs, base, tid, tv, tx, pc, push
+            integer :: lhs, base, tid, tv, tx, pc, push, wmark
             type(loop_t) :: lp
             type(val_t) :: v, x
             lhs = nodes(st)%a
@@ -314,7 +314,10 @@ contains
             call locate(st)
             pc = emit(OP_ACON_END, tv, 0, 0, 0, 0, at_line, at_col)
             pc = emit(OP_ACON_END, tx, 0, 0, 0, 0, at_line, at_col)
-            ! Pass two assigns them.
+            ! Pass two assigns them. (A window, on a component of an object
+            ! in a heap, is bound again: pass one's statement unbound it.)
+            wmark = nbound
+            if (syms(tid)%win_h /= 0) call bind_window(tid)
             v = temp(syms(tid)%ty)
             x = temp(TY_I8)
             call loop_open(tv, 0, lp)
@@ -323,6 +326,7 @@ contains
             call check_not_intent_in(tid)
             pc = emit(OP_ASTORE, 0, syms(tid)%arr, x%slot, v%slot, 0, at_line, at_col)
             call loop_close(lp)
+            if (nbound > wmark) call unbind_windows(wmark)
         end subroutine forall_assignment
     end subroutine gen_forall
 
@@ -645,11 +649,28 @@ contains
 
     !> Whether reference name nm is variable name or one of its components: the
     !> leaf a%b of a derived-type variable a (see DESIGN.md, Derived types),
-    !> to which a reference a(i)%b is rewritten.
+    !> to which a reference a(i)%b is rewritten. A window ($win4(s), a view
+    !> of storage s made for each reference to a component of an object in a
+    !> heap or an array of structures) is taken as the storage it views, so
+    !> that two references to one component are the same variable.
     logical function names_part_of(nm, name) result(yes)
         character(*), intent(in) :: nm, name
-        yes = nm == name
-        if (.not. yes .and. len(nm) > len(name)) yes = nm(:len(name) + 1) == name//'%'
+        character(:), allocatable :: a, b
+        a = viewed(nm)
+        b = viewed(name)
+        yes = a == b
+        if (.not. yes .and. len(a) > len(b)) yes = a(:len(b) + 1) == b//'%'
+    contains
+        function viewed(s) result(v)
+            character(*), intent(in) :: s
+            character(:), allocatable :: v
+            integer :: p
+            v = s
+            if (len(s) < 6) return
+            if (s(1:4) /= '$win' .or. s(len(s):len(s)) /= ')') return
+            p = index(s, '(')
+            if (p > 0) v = s(p + 1:len(s) - 1)
+        end function viewed
     end function names_part_of
 
     !> A counted DO loop s: the DO variable, its start, end and step evaluated
