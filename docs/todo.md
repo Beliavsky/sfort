@@ -316,6 +316,118 @@ stopping with the message (error tests), `EMIT-CONTAINS` for the checks.
 
 Proposed 2026-12-21.
 
+## Backend: explicit-shape dummies instead of assumed-shape
+
+An option (`--explicit-shape`) writing each assumed-shape dummy `a(:,:)`
+as explicit-shape, `a(n1_a, n2_a)`, its extents new INTENT(IN) INTEGER
+dummies after the others (so positional and keyword calls still line up),
+and each call of the program passing `size(x,1), size(x,2)`. The reverse
+of the wrappers above. Assumed shape is generally better Fortran, but
+explicit shape is easier for everything outside it: a BIND(C) procedure
+then takes a pointer and extents rather than a C descriptor
+(`CFI_cdesc_t`); f2py, Fortran 77 callers and wrapper generators handle
+`n, a` best; and C code translated from it (see "scalar Fortran" below)
+maps the dummy to a pointer one to one.
+
+- A declared lower bound stays: `a(0:)` becomes `a(0:n1_a-1)`; in the body
+  `size(a)`, `shape(a)` and `ubound(a)` become the extents.
+- A non-contiguous actual (a section with a stride) is copied in and out
+  by the compiler for the explicit-shape call: correct, slower. sfort sees
+  which actuals are sections, so `--verbose` lists where a copy appears.
+- Not rewritten: procedures whose interface others fix (passed as an
+  argument, the target of a procedure pointer, type-bound, separate module
+  procedures: the `fixed_interfaces` of sf_unused), ALLOCATABLE and
+  POINTER dummies (deferred shape) and assumed-rank ones.
+- An OPTIONAL array absent: its extents passed as 0 (an absent
+  explicit-shape dummy is fine while not referenced).
+- Generics: the specifics stay distinguishable (type and rank unchanged).
+- A library (no main program; `--library-module`), whose callers the
+  backend cannot change: the explicit-shape procedure as a worker, and
+  under the original name an assumed-shape wrapper passing the extents
+  from SIZE, as in the item above (whose checks it can share).
+
+Tests: the backend suite with the option (outputs unchanged), and
+`EMIT-CONTAINS` lines for the extents passed and declared.
+
+Proposed 2026-12-26.
+
+## Backend: scalar Fortran, a step towards C
+
+An option (`--emit-fortran=scalar`, say) lowering the program to a subset
+of modern Fortran with no array operations, assumed-shape dummies or
+internal procedures, but with simple modules (variables, named constants,
+procedures; PUBLIC and PRIVATE), simple derived types (below), free form,
+END DO, DO WHILE and IMPLICIT NONE, and perhaps ALLOCATE of arrays of
+intrinsic type (C has malloc). No feature obsolescent or deleted in
+Fortran 2018: no COMMON, fixed form, ENTRY, statement functions, computed
+GO TO or assumed-length CHARACTER functions. Such code is close to C, and
+a C emitter of our own would map nearly every construct one to one: a
+module variable a global (`mod_x`, declared `extern` in the module's
+header, or `static` where PRIVATE), a module procedure a function with the
+module's prefix, USE an `#include` of the header, a named constant a
+`static const`.
+
+Simple derived types are those whose components are scalars of intrinsic
+type, arrays of constant shape, and simple types: in effect the types that
+may be BIND(C), Fortran 2003's interoperable subset, whose C struct the
+standard defines, with CHARACTER(n) components too (`char[n]`, blank
+padded, no NUL). COMPLEX becomes C99 `_Complex` (or a struct of two),
+LOGICAL an integer of its size; an array component `a(3,4)` becomes
+`a[4][3]` (or flat, with an index macro); default initialization a
+designated initializer or an init function. Assignment is struct
+assignment (with no allocatable or pointer components, no deep copy), a
+structure constructor a compound literal, a dummy a pointer to the struct,
+an array of them an array of structs, and the output of a whole object
+its components. The lowering can write BIND(C) on them (CHARACTER(n)
+components as arrays of CHARACTER(1), the same layout), so that gfortran
+checks each is interoperable; and later a gfortran main program calling
+procedures of the C emitter through BIND(C) tests the struct layouts.
+Not EXTENDS (later, perhaps, the parent as the first member), type-bound
+procedures, finalizers, allocatable or pointer components, parameterized
+or polymorphic types.
+(f2c, which takes only Fortran 77, is not an option with modules; modules
+are also easier to translate than COMMON, whose blocks each unit may lay
+out differently.)
+
+The value is mostly in the lowering passes, which gfortran can check as it
+checks the backend now (the output compiled and run, compared byte for
+byte, over the backend suite); a C backend written directly would lack
+that oracle while each pass is built. Roughly from easiest to hardest:
+
+1. array expressions and array intrinsics (SUM, MATMUL, MINLOC, ...) as
+   loops, with a temporary where the sides may overlap (see "array
+   operations written as loops" above);
+2. assumed-shape dummies as explicit-shape with extent arguments
+   (`--explicit-shape`, above), and sections passed as arguments (copy in
+   and out, or a stride argument);
+3. generics resolved to specifics (the backend knows them), and defined
+   operators and assignment to calls of their procedures, so that modules
+   hold only variables, named constants, simple types and procedures;
+4. internal procedures lifted out to their host's module, the host
+   variables they use passed as arguments; OPTIONAL as a present flag per
+   argument;
+5. derived types other than simple ones (above) flattened into their
+   leaves where their components allow (as sfort stores them, `x%comp`),
+   arrays of them too;
+6. ALLOCATABLE arrays: kept as the ALLOCATE extension, or refused.
+
+Refused, as the backend refuses units it cannot translate: polymorphism,
+most POINTER use, deferred-length CHARACTER, parameterized derived types,
+coarrays.
+
+Caveats: the C emitter and a small run-time library (formatted I/O,
+COMPLEX, CHARACTER assignment and comparison with blank padding) are ours
+to write. Modern code leans on allocatables and derived types, so the
+measure is how much published code lowers completely.
+
+First experiment, a few days: only items 1 and 2, refusing anything else
+outside the subset. Measure the fraction of the backend suite that
+lowers, and whether the output still matches gfortran. Go on to the C emitter,
+with simple derived types as structs, only if that looks promising.
+
+Proposed 2026-12-25; modules instead of COMMON, and simple derived types
+as C structs, 2026-12-26.
+
 ## Backend: OPEN(NEWUNIT=) for free-unit searches
 
 Older code finds a free unit with a procedure that tries units in a loop,
@@ -546,7 +658,8 @@ are done (2026-12-23): `-Wimplicit-save`, `-Winteger-division`,
 `-Wmerge-guard`, `-Wformat-reversion`, `-Wformat-unused`,
 `-Wmaybe-uninitialized`, `-Wintent-out-unset`, and of style
 `-Wunnamed-optional` (see "Optional arguments by keyword" below) and
-`-Wattribute-statement` (feature-status.md). The
+`-Wattribute-statement` (feature-status.md); then (2026-12-25)
+`-Wmissing-intent`, `-Wcould-be-intent-in` and `-Wcould-be-intent-out`. The
 entries above for `-Wunreachable`, `-Wunused`, `-Wdead-store` and
 `-Wunguarded-optional` would use it. Still to do for those done: the flow
 analysis skips units with GO TO, and treats derived-type variables and the
@@ -556,8 +669,6 @@ and `-Wformat-*` know only constant lengths and sizes.
 Medium priority: cheap, since the backend has the analysis already; the
 warning reports what it would change.
 
-- `-Wmissing-intent`, `-Wcould-be-intent-in`, `-Wcould-be-intent-out`
-  (INTENT inference);
 - `-Wcould-be-parameter` (`--named-constants`);
 - `-Wuse-without-only` (the ONLY lists the backend writes; `-Wunused-only`
   is done);

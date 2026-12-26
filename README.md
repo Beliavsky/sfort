@@ -103,9 +103,12 @@ nothing refers to; also `-Wunused-variable`, gfortran's name) and
 read, its value never used), `unused-dummy-argument` and `unused-private`
 (a PRIVATE module entity the module never uses: dead code, or a missing
 PUBLIC), `unused-label` (a statement label nothing branches to) and
-`unused-only` (a name of an ONLY list nothing refers to); and, of style, `unnamed-optional`
-(an argument of an OPTIONAL dummy of a procedure with an explicit
-interface given by position, not with its keyword) and
+`unused-only` (a name of an ONLY list nothing refers to),
+`could-be-intent-in` and `could-be-intent-out` (an INTENT(INOUT) dummy
+nothing changes, or whose value on entry is never used); and, of style,
+`missing-intent` (a dummy with no INTENT, and the one it can have),
+`unnamed-optional` (an argument of an OPTIONAL dummy of a procedure with
+an explicit interface given by position, not with its keyword) and
 `attribute-statement` (`optional :: c` after `integer :: c`, where
 `integer, optional :: c` would do; the backend writes the latter), and
 `unused-parameter` (a local named constant nothing refers to, as in

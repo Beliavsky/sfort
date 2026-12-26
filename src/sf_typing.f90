@@ -1405,16 +1405,22 @@ contains
         end do
     end function call_mismatch
 
-    !> Whether dummy argument dn of procedure f (not given an INTENT) can be
-    !> declared INTENT(IN): a data object (not a procedure, POINTER,
-    !> TARGET, VALUE or in a NAMELIST) that nothing in f's body may change
-    !> (may_change).
-    logical function dummy_in(f, dn) result(yes)
+    !> Whether dummy argument dn of procedure f (not given an INTENT, or with
+    !> inout, given INTENT(INOUT)) can be declared INTENT(IN): a data object
+    !> (not a procedure, POINTER, TARGET, VALUE or in a NAMELIST) that
+    !> nothing in f's body may change (may_change).
+    logical function dummy_in(f, dn, inout) result(yes)
         integer, value :: f
         character(*), intent(in) :: dn
+        logical, intent(in), optional :: inout
         integer :: q, e, d, id
-        integer(i8), parameter :: bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + &
-                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)
+        integer(i8) :: bad
+        bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + DECL_INTENT_IN + DECL_INTENT_OUT, i8)
+        if (.not. present(inout)) then
+            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+        else if (.not. inout) then
+            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+        end if
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
         if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
@@ -1447,15 +1453,21 @@ contains
     !> neither mentions it nor may leave the procedure or jump (no RETURN,
     !> GO TO or arithmetic IF in it); not used in the specification part
     !> (a bound, a statement function), and f without internal procedures,
-    !> which may use it.
-    logical function dummy_out(f, dn) result(yes)
+    !> which may use it. With inout, dn may be declared INTENT(INOUT).
+    logical function dummy_out(f, dn, inout) result(yes)
         integer, value :: f
         character(*), intent(in) :: dn
+        logical, intent(in), optional :: inout
         integer :: q, e, d, id, st
-        integer(i8), parameter :: bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + &
-                                            DECL_ALLOCATABLE + DECL_OPTIONAL + DECL_INTENT_IN + &
-                                            DECL_INTENT_OUT + DECL_INTENT_INOUT + DECL_CLASS, i8)
+        integer(i8) :: bad
         logical :: started
+        bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + DECL_ALLOCATABLE + DECL_OPTIONAL + &
+                  DECL_INTENT_IN + DECL_INTENT_OUT + DECL_CLASS, i8)
+        if (.not. present(inout)) then
+            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+        else if (.not. inout) then
+            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+        end if
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
         if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return

@@ -21,14 +21,14 @@ module sf_warnings
                        W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_INTEGER_DIVISION, W_PRECISION_LOSS, &
                        W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
                        W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
-                       W_UNUSED_ONLY, &
+                       W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
                        i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
     use sf_unused, only: unused_locals, set_only_locals, block_scopes, unused_dummies, fixed_interfaces, &
                          unused_private, unused_labels, unused_only
     use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE, &
-                         optional_keywords, why_t
+                         optional_keywords, why_t, dummy_in, dummy_out, dummy_inout, dummy_procedure
     use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
     implicit none
     private
@@ -101,7 +101,8 @@ contains
         allocate (procs(16))
         call find_procs(root)
         seen = .false.
-        if (warning_on(W_UNUSED_DUMMY)) fixed_names = fixed_interfaces()
+        if (warning_on(W_UNUSED_DUMMY) .or. warning_on(W_COULD_BE_INTENT_IN) .or. warning_on(W_COULD_BE_INTENT_OUT)) &
+            fixed_names = fixed_interfaces()
         if (warning_on(W_SHORT_CIRCUIT) .or. warning_on(W_MERGE_GUARD)) call guards(root)
         call units(root)
         if (warning_on(W_UNUSED_LABEL)) call unused_format_labels()
@@ -158,6 +159,8 @@ contains
         case (N_FUNCTION, N_PROGRAM)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNUSED_DUMMY)) call unused_args(n)
             if (warning_on(W_UNUSED_LABEL)) call unused_unit_labels(n)
+            if (nodes(n)%kind == N_FUNCTION .and. (warning_on(W_MISSING_INTENT) .or. &
+                warning_on(W_COULD_BE_INTENT_IN) .or. warning_on(W_COULD_BE_INTENT_OUT))) call intents(n)
             if (warning_on(W_UNUSED_ONLY)) call unused_imports(n)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_IMPLICIT_SAVE)) call implicit_save(n)
             if (warning_on(W_MAYBE_UNINITIALIZED) .or. warning_on(W_INTENT_OUT_UNSET)) call flow_unit(n)
@@ -168,6 +171,78 @@ contains
             end do
         end select
     end subroutine units
+
+    !> The INTENTs of the dummy arguments of procedure f: `-Wmissing-intent`,
+    !> a data object (not a procedure, POINTER or VALUE) with none, and the
+    !> INTENT it can have where the body shows it (IN: nothing changes it;
+    !> OUT: a whole new value first; INOUT: every call changes it);
+    !> `-Wcould-be-intent-in` and `-Wcould-be-intent-out`, an INTENT(INOUT)
+    !> one that nothing changes, or whose value on entry is never used. Not
+    !> those of a procedure whose interface others fix (fixed_names), nor of
+    !> a separate module procedure (its interface body's).
+    subroutine intents(f)
+        integer, intent(in) :: f
+        integer :: k, args, a, st, e, q, at
+        integer(i8) :: b
+        character(:), allocatable :: nm
+        logical :: fixed
+        args = nodes(f)%a
+        if (args <= 0) return
+        if (index(nodes(f)%name, ' ') > 0) return
+        fixed = iand(nodes(f)%ival, int(FN_MODULE + FN_MODPROC + FN_SEPARATE + FN_FROMSUB, i8)) /= 0
+        if (allocated(fixed_names)) fixed = fixed .or. index(fixed_names, '|'//nodes(f)%name//'|') > 0
+        do k = 1, nkids(args)
+            a = kid(args, k)
+            nm = nodes(a)%name
+            if (nm == '*') cycle
+            if (dummy_procedure(f, nm)) cycle
+            ! (Its declaration's attributes; none if implicitly typed.)
+            b = 0
+            at = a
+            do q = 1, nkids(f)
+                st = kid(f, q)
+                ! (A dummy procedure's interface body.)
+                if (nodes(st)%kind == N_INTERFACE) then
+                    do e = 1, nkids(st)
+                        if (nodes(kid(st, e))%kind == N_FUNCTION .and. nodes(kid(st, e))%name == nm) &
+                            b = ior(b, int(DECL_EXTERNAL, i8))
+                    end do
+                end if
+                if (nodes(st)%kind /= N_DECL) cycle
+                do e = 1, nkids(st)
+                    if (nodes(kid(st, e))%name /= nm) cycle
+                    b = ior(b, nodes(st)%ival)
+                    if (nodes(st)%op == BASE_PROCEDURE) b = ior(b, int(DECL_EXTERNAL, i8))
+                    at = kid(st, e)
+                end do
+            end do
+            if (iand(b, int(DECL_EXTERNAL + DECL_VALUE, i8)) /= 0) cycle
+            if (iand(b, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) == 0) then
+                if (iand(b, int(DECL_POINTER, i8)) /= 0) cycle
+                if (dummy_in(f, nm)) then
+                    call warning(W_MISSING_INTENT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
+                                 '" has no INTENT; nothing changes it, so it can be INTENT(IN)')
+                else if (dummy_out(f, nm)) then
+                    call warning(W_MISSING_INTENT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
+                                 '" has no INTENT; its value on entry is never used, so it can be INTENT(OUT)')
+                else if (dummy_inout(f, nm)) then
+                    call warning(W_MISSING_INTENT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
+                                 '" has no INTENT; it is changed, so it can be INTENT(INOUT)')
+                else
+                    call warning(W_MISSING_INTENT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
+                                 '" has no INTENT')
+                end if
+            else if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0 .and. .not. fixed) then
+                if (dummy_in(f, nm, inout=.true.)) then
+                    call warning(W_COULD_BE_INTENT_IN, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
+                                 '" is INTENT(INOUT) but nothing changes it; it can be INTENT(IN)')
+                else if (dummy_out(f, nm, inout=.true.)) then
+                    call warning(W_COULD_BE_INTENT_OUT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
+                                 '" is INTENT(INOUT) but its value on entry is never used; it can be INTENT(OUT)')
+                end if
+            end if
+        end do
+    end subroutine intents
 
     !> `-Wunused-label`: the labeled statements of unit u nothing branches to
     !> (as gfortran's).
