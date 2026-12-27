@@ -13,7 +13,8 @@ module sf_base
               W_PRECISION_LOSS, W_CHARACTER_TRUNCATION, W_SHORT_CIRCUIT, W_MERGE_GUARD, W_FORMAT_REVERSION, &
               W_FORMAT_UNUSED, W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_UNNAMED_OPTIONAL, W_ATTRIBUTE_STATEMENT, &
               W_UNUSED, W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
-              W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, NWARN, WARNING_NAMES
+              W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
+              W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, NWARN, WARNING_NAMES
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     !> REAL(16), quadruple precision: the host compiler's, so its arithmetic,
@@ -60,12 +61,14 @@ module sf_base
                           W_INTENT_OUT_UNSET = 10, W_UNNAMED_OPTIONAL = 11, W_ATTRIBUTE_STATEMENT = 12, &
                           W_UNUSED = 13, W_UNUSED_PARAMETER = 14, W_UNUSED_BUT_SET = 15, &
                           W_UNUSED_DUMMY = 16, W_UNUSED_PRIVATE = 17, W_UNUSED_LABEL = 18, W_UNUSED_ONLY = 19, &
-                          W_MISSING_INTENT = 20, W_COULD_BE_INTENT_IN = 21, W_COULD_BE_INTENT_OUT = 22, NWARN = 22
+                          W_MISSING_INTENT = 20, W_COULD_BE_INTENT_IN = 21, W_COULD_BE_INTENT_OUT = 22, &
+                          W_CONVERSION = 23, W_IMPLICIT_OPEN = 24, W_UNREACHABLE = 25, W_ZEROTRIP = 26, NWARN = 26
     character(*), parameter :: WARNING_NAMES(NWARN) = [character(23) :: 'implicit-save', 'integer-division', &
         'precision-loss', 'character-truncation', 'short-circuit', 'merge-guard', 'format-reversion', &
         'format-unused', 'maybe-uninitialized', 'intent-out-unset', 'unnamed-optional', 'attribute-statement', &
         'unused', 'unused-parameter', 'unused-but-set-variable', 'unused-dummy-argument', 'unused-private', &
-        'unused-label', 'unused-only', 'missing-intent', 'could-be-intent-in', 'could-be-intent-out']
+        'unused-label', 'unused-only', 'missing-intent', 'could-be-intent-in', 'could-be-intent-out', &
+        'conversion', 'implicit-open', 'unreachable', 'zerotrip']
     !> Whether each warning is on, and whether it is an error (-Werror=<name>,
     !> or -Werror for all).
     logical :: warning_on(NWARN) = .false., warning_is_error(NWARN) = .false.

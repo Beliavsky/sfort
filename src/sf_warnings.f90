@@ -22,6 +22,7 @@ module sf_warnings
                        W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
                        W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
                        W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
+                       W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, &
                        i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
@@ -89,6 +90,12 @@ module sf_warnings
     !> The procedures whose interfaces others fix (fixed_interfaces), for
     !> -Wunused-dummy-argument.
     character(:), allocatable :: fixed_names
+    !> For -Wimplicit-open: the constant units of READ and WRITE statements
+    !> (unit, line, column), those of OPEN statements, and whether an OPEN
+    !> has a unit that is not constant (which may be any).
+    integer, allocatable :: io_units(:, :), open_units(:)
+    integer :: nio_units = 0
+    logical :: open_unknown = .false.
 
 contains
 
@@ -108,10 +115,15 @@ contains
         if (warning_on(W_UNUSED_LABEL)) call unused_format_labels()
         if (warning_on(W_INTEGER_DIVISION) .or. warning_on(W_PRECISION_LOSS) .or. &
             warning_on(W_CHARACTER_TRUNCATION) .or. warning_on(W_FORMAT_REVERSION) .or. &
-            warning_on(W_FORMAT_UNUSED) .or. warning_on(W_UNNAMED_OPTIONAL)) then
+            warning_on(W_FORMAT_UNUSED) .or. warning_on(W_UNNAMED_OPTIONAL) .or. warning_on(W_CONVERSION) .or. &
+            warning_on(W_IMPLICIT_OPEN)) then
             seen = .false.
             nscopes = 0
+            nio_units = 0
+            open_units = [integer ::]
+            open_unknown = .false.
             call typed(root)
+            if (warning_on(W_IMPLICIT_OPEN)) call implicit_opens()
         end if
         deallocate (seen, procs)
     end subroutine tree_warnings
@@ -159,6 +171,7 @@ contains
         case (N_FUNCTION, N_PROGRAM)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNUSED_DUMMY)) call unused_args(n)
             if (warning_on(W_UNUSED_LABEL)) call unused_unit_labels(n)
+            if (warning_on(W_UNREACHABLE) .or. warning_on(W_ZEROTRIP)) call unreachable(n, n)
             if (nodes(n)%kind == N_FUNCTION .and. (warning_on(W_MISSING_INTENT) .or. &
                 warning_on(W_COULD_BE_INTENT_IN) .or. warning_on(W_COULD_BE_INTENT_OUT))) call intents(n)
             if (warning_on(W_UNUSED_ONLY)) call unused_imports(n)
@@ -1796,8 +1809,19 @@ contains
             call initializers(n)
         case (N_ASSIGN)
             call converted(nodes(n)%b, ann(nodes(n)%a), target_len(nodes(n)%a), .false.)
+        case (N_DO)
+            if (warning_on(W_CONVERSION) .and. nodes(n)%a > 0) then
+                call narrowed(nodes(n)%b, ann(nodes(n)%a), .false.)
+                call narrowed(cfield(n), ann(nodes(n)%a), .false.)
+                call narrowed(dfield(n), ann(nodes(n)%a), .false.)
+            end if
         case (N_PRINT)
             if (warning_on(W_FORMAT_REVERSION) .or. warning_on(W_FORMAT_UNUSED)) call format_items(n)
+            if (warning_on(W_IMPLICIT_OPEN)) call io_unit(n)
+        case (N_READ)
+            if (warning_on(W_IMPLICIT_OPEN)) call io_unit(n)
+        case (N_IOCTL)
+            if (warning_on(W_IMPLICIT_OPEN) .and. nodes(n)%name == 'open') call open_unit(n)
         case (N_BINARY)
             call binary(n)
         case (N_CALL, N_CALL_STMT)
@@ -1874,6 +1898,7 @@ contains
         logical, intent(in) :: init
         integer :: vl
         if (e <= 0) return
+        if (warning_on(W_CONVERSION)) call narrowed(e, t, init)
         if (t%ty == TT_REAL .or. t%ty == TT_COMPLEX) then
             call int_quotient(e, t)
             call widened(e, t)
@@ -1893,9 +1918,310 @@ contains
         end if
     end subroutine converted
 
+    !> `-Wconversion`: value e converted to type t, as assignment, an
+    !> initializer (init) or DO limits convert it, where that may change it
+    !> (as gfortran's -Wconversion): REAL or COMPLEX to INTEGER, COMPLEX to
+    !> REAL, to a lower kind of the same type, and INTEGER to REAL or
+    !> COMPLEX of a lower kind. A constant (of literals and named constants)
+    !> only where its value changes, whatever the types; an initializer
+    !> that is not such a constant (a constant expression with functions in
+    !> it) not at all, as gfortran, which evaluates it.
+    subroutine narrowed(e, t, init)
+        integer, intent(in) :: e
+        type(tinfo_t), intent(in) :: t
+        logical, intent(in) :: init
+        type(tinfo_t) :: s
+        real(qp) :: v
+        logical :: ok, is_int, narrow
+        if (e <= 0 .or. e > size(ann)) return
+        s = ann(e)
+        if (s%kind <= 0 .or. t%kind <= 0) return
+        if (s%ty == t%ty .and. s%kind == t%kind) return
+        if (s%ty /= TT_INT .and. s%ty /= TT_REAL .and. s%ty /= TT_COMPLEX) return
+        select case (t%ty)
+        case (TT_INT)
+            narrow = s%ty == TT_REAL .or. s%ty == TT_COMPLEX .or. s%kind > t%kind
+        case (TT_REAL)
+            narrow = s%ty == TT_COMPLEX .or. s%kind > t%kind
+        case (TT_COMPLEX)
+            narrow = s%kind > t%kind
+        case default
+            return
+        end select
+        ok = .false.
+        if (s%ty /= TT_COMPLEX) call const_value(e, 0, v, is_int, ok)
+        if (ok) then
+            if (s%ty == TT_REAL) v = in_kind(v, s%kind)
+            if (fits(v, t)) return
+            call warning(W_CONVERSION, nodes(e)%line, nodes(e)%col, 'change of value in conversion from '// &
+                         type_text(s)//' to '//type_text(t))
+        else if (narrow .and. .not. init) then
+            call warning(W_CONVERSION, nodes(e)%line, nodes(e)%col, 'possible change of value in conversion '// &
+                         'from '//type_text(s)//' to '//type_text(t))
+        end if
+    contains
+        !> v as a REAL of kind k holds it.
+        real(qp) function in_kind(v, k) result(r)
+            real(qp), intent(in) :: v
+            integer, intent(in) :: k
+            r = v
+            if (k == 4) r = real(real(v, sp), qp)
+            if (k == 8) r = real(real(v, dp), qp)
+        end function in_kind
+
+        !> Whether type t holds the value v exactly.
+        logical function fits(v, t)
+            real(qp), intent(in) :: v
+            type(tinfo_t), intent(in) :: t
+            fits = .false.
+            select case (t%ty)
+            case (TT_INT)
+                if (v /= aint(v)) return
+                select case (t%kind)
+                case (1); fits = v >= -128 .and. v <= 127
+                case (2); fits = v >= -32768 .and. v <= 32767
+                case (4); fits = v >= -real(huge(1), qp) - 1 .and. v <= real(huge(1), qp)
+                case default; fits = v >= -real(huge(1_i8), qp) - 1 .and. v <= real(huge(1_i8), qp)
+                end select
+            case (TT_REAL, TT_COMPLEX)
+                select case (t%kind)
+                case (4); fits = abs(v) <= real(huge(1.0_sp), qp) .and. in_kind(v, 4) == v
+                case (8); fits = abs(v) <= real(huge(1.0_dp), qp) .and. in_kind(v, 8) == v
+                case default; fits = .true.
+                end select
+            end select
+        end function fits
+    end subroutine narrowed
+
+    !> The value of e, a constant of INTEGER and REAL literals (of any kind)
+    !> and named constants whose values are such, by +, - , * and /, in
+    !> REAL(16) arithmetic (INTEGER division truncating); is_int whether it
+    !> is INTEGER. ok is false for anything else. depth limits the named
+    !> constants followed.
+    recursive subroutine const_value(e, depth, v, is_int, ok)
+        integer, intent(in) :: e, depth
+        real(qp), intent(out) :: v
+        logical, intent(out) :: is_int, ok
+        real(qp) :: a, b
+        logical :: ia, ib
+        character(:), allocatable :: txt
+        integer :: x, d, j, ios, k
+        v = 0
+        is_int = .false.
+        ok = .false.
+        x = unparen(e)
+        if (x <= 0 .or. depth > 20) return
+        select case (nodes(x)%kind)
+        case (N_INT, N_REAL)
+            txt = nodes(x)%name
+            k = index(txt, '_')
+            if (k > 0) txt = txt(1:k - 1)
+            do k = 1, len(txt)
+                if (scan(txt(k:k), 'dDqQ') > 0) txt(k:k) = 'e'
+            end do
+            read (txt, *, iostat=ios) v
+            ok = ios == 0
+            is_int = nodes(x)%kind == N_INT
+        case (N_UNARY)
+            if (nodes(x)%op /= OP_NEG .and. nodes(x)%op /= OP_PLUS) return
+            call const_value(nodes(x)%a, depth, v, is_int, ok)
+            if (nodes(x)%op == OP_NEG) v = -v
+        case (N_BINARY)
+            call const_value(nodes(x)%a, depth, a, ia, ok)
+            if (.not. ok) return
+            call const_value(nodes(x)%b, depth, b, ib, ok)
+            if (.not. ok) return
+            is_int = ia .and. ib
+            select case (nodes(x)%op)
+            case (OP_ADD); v = a + b
+            case (OP_SUB); v = a - b
+            case (OP_MUL); v = a*b
+            case (OP_DIV)
+                if (b == 0) then
+                    ok = .false.
+                    return
+                end if
+                v = a/b
+                if (is_int) v = aint(v)
+            case default
+                ok = .false.
+            end select
+        case (N_NAME)
+            d = find_decl(nodes(x)%name)
+            if (d == 0) return
+            if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) return
+            do j = 1, nkids(d)
+                if (nodes(kid(d, j))%name /= nodes(x)%name) cycle
+                call const_value(nodes(kid(d, j))%a, depth + 1, v, is_int, ok)
+                ! (Its value is of its declared type.)
+                if (ok .and. (nodes(d)%op == BASE_INTEGER .neqv. is_int)) ok = .false.
+                return
+            end do
+        end select
+    end subroutine const_value
+
+    !> The type t as Fortran names it: INTEGER(4), REAL(8), COMPLEX(4).
+    function type_text(t) result(s)
+        type(tinfo_t), intent(in) :: t
+        character(:), allocatable :: s
+        select case (t%ty)
+        case (TT_INT); s = 'INTEGER('//int_str(int(t%kind, i8))//')'
+        case (TT_COMPLEX); s = 'COMPLEX('//int_str(int(t%kind, i8))//')'
+        case default; s = 'REAL('//int_str(int(t%kind, i8))//')'
+        end select
+    end function type_text
+
+    !> `-Wimplicit-open`: the unit of READ or WRITE n, where it is a
+    !> constant other than the preconnected 0, 5 and 6, kept to compare with
+    !> the units of the OPEN statements (implicit_opens).
+    subroutine io_unit(n)
+        integer, intent(in) :: n
+        integer :: u
+        integer, allocatable :: t(:, :)
+        if (nodes(n)%b <= 0) return
+        u = const_int(nodes(n)%b)
+        if (u < 0 .or. u == 0 .or. u == 5 .or. u == 6) return
+        if (.not. allocated(io_units)) allocate (io_units(3, 16))
+        if (nio_units == size(io_units, 2)) then
+            allocate (t(3, 2*nio_units))
+            t(:, 1:nio_units) = io_units(:, 1:nio_units)
+            call move_alloc(t, io_units)
+        end if
+        nio_units = nio_units + 1
+        io_units(:, nio_units) = [u, nodes(n)%line, nodes(n)%col]
+    end subroutine io_unit
+
+    !> The unit of OPEN statement n, if constant; otherwise (but NEWUNIT=)
+    !> any unit may be open.
+    subroutine open_unit(n)
+        integer, intent(in) :: n
+        integer :: j, x, u
+        do j = 1, nkids(n)
+            x = kid(n, j)
+            if (nodes(x)%kind /= N_KWARG) cycle
+            if (nodes(x)%name /= 'unit') cycle
+            u = const_int(nodes(x)%a)
+            if (u >= 0) then
+                open_units = [open_units, u]
+            else
+                open_unknown = .true.
+            end if
+        end do
+    end subroutine open_unit
+
+    !> `-Wimplicit-open`: each constant unit that READ or WRITE uses (its
+    !> first use) and no OPEN of the program names, which a processor
+    !> connects to a file of its own naming (gfortran's and ifx's fort.N):
+    !> usually a mistyped unit, or a missing OPEN. Nothing where an OPEN has
+    !> a unit that is not constant.
+    subroutine implicit_opens()
+        integer :: k, j
+        logical :: first
+        if (open_unknown) return
+        do k = 1, nio_units
+            if (any(open_units == io_units(1, k))) cycle
+            first = .true.
+            do j = 1, k - 1
+                if (io_units(1, j) == io_units(1, k)) first = .false.
+            end do
+            if (.not. first) cycle
+            call warning(W_IMPLICIT_OPEN, io_units(2, k), io_units(3, k), 'unit '// &
+                         int_str(int(io_units(1, k), i8))//' is used but no OPEN statement opens it: it is '// &
+                         'connected to a file the compiler names (fort.'//int_str(int(io_units(1, k), i8))//' with gfortran)')
+        end do
+    end subroutine implicit_opens
+
+    !> `-Wunreachable`: in each statement list under n, of unit u (not its
+    !> internal procedures), the first statement after one that always
+    !> leaves the list (RETURN, STOP, ERROR STOP, GO TO, an arithmetic IF,
+    !> EXIT, CYCLE) that has no label, which nothing can then reach.
+    !> `-Wzerotrip`: a DO loop whose constant limits give no iteration, as
+    !> gfortran's.
+    recursive subroutine unreachable(n, u)
+        integer, intent(in) :: n, u
+        integer :: j, x
+        integer(i8) :: lo, hi, step
+        logical :: ok, okh, oks
+        character(:), allocatable :: gone
+        if (n <= 0 .or. n > size(nodes)) return
+        select case (nodes(n)%kind)
+        case (N_FUNCTION)
+            if (n /= u) return
+        case (N_CONTAINS, N_INTERFACE, N_TYPEDEF)
+            return
+        case (N_DO)
+            if (warning_on(W_ZEROTRIP)) then
+                call int_value(nodes(n)%b, lo, ok)
+                call int_value(cfield(n), hi, okh)
+                step = 1
+                oks = .true.
+                if (dfield(n) > 0) call int_value(dfield(n), step, oks)
+                if (ok .and. okh .and. oks .and. step /= 0) then
+                    if ((step > 0 .and. lo > hi) .or. (step < 0 .and. lo < hi)) &
+                        call warning(W_ZEROTRIP, nodes(n)%line, nodes(n)%col, 'DO loop will be executed zero times')
+                end if
+            end if
+        end select
+        gone = ''
+        do j = 1, nkids(n)
+            x = kid(n, j)
+            if (len(gone) > 0 .and. warning_on(W_UNREACHABLE)) then
+                if (executable(x) .and. nodes(x)%label == 0) then
+                    call warning(W_UNREACHABLE, nodes(x)%line, nodes(x)%col, 'this statement cannot be reached: '// &
+                                 'it follows '//gone//' and has no label')
+                    gone = ''
+                end if
+            end if
+            call unreachable(x, u)
+            if (leaves(x)) gone = leave_name(x)
+        end do
+    contains
+        logical function leaves(x)
+            integer, intent(in) :: x
+            select case (nodes(x)%kind)
+            case (N_RETURN, N_EXIT, N_CYCLE, N_ARITH_IF)
+                leaves = .true.
+            case (N_STOP)
+                leaves = nodes(x)%ival /= 2
+            case (N_GOTO)
+                leaves = nodes(x)%op /= 1
+            case default
+                leaves = .false.
+            end select
+        end function leaves
+
+        function leave_name(x) result(s)
+            integer, intent(in) :: x
+            character(:), allocatable :: s
+            select case (nodes(x)%kind)
+            case (N_RETURN); s = 'a RETURN'
+            case (N_EXIT); s = 'an EXIT'
+            case (N_CYCLE); s = 'a CYCLE'
+            case (N_ARITH_IF); s = 'an arithmetic IF'
+            case (N_GOTO); s = 'a GO TO'
+            case default
+                s = 'a STOP'
+                if (nodes(x)%ival == 1) s = 'an ERROR STOP'
+            end select
+        end function leave_name
+
+        logical function executable(x)
+            integer, intent(in) :: x
+            select case (nodes(x)%kind)
+            case (N_DECL, N_USE, N_IMPLICIT_NONE, N_ACCESS, N_DATA, N_NAMELIST, N_COMMON, N_EQUIV, N_ATTR, &
+                  N_INTERFACE, N_TYPEDEF, N_ENUM_TYPE, N_CONTAINS, N_FUNCTION)
+                executable = .false.
+            case default
+                executable = .true.
+            end select
+        end function executable
+    end subroutine unreachable
+
     !> An arithmetic operation of REAL or COMPLEX type: its INTEGER operand
-    !> converted, and its default REAL operand widened; and an INTEGER
-    !> division of constants with a remainder.
+    !> converted, and its default REAL operand widened (and, for
+    !> -Wconversion, an operand whose conversion may change it, as an
+    !> INTEGER(8) one in a default REAL sum); and an INTEGER division of
+    !> constants with a remainder.
     subroutine binary(n)
         integer, intent(in) :: n
         type(tinfo_t) :: t
@@ -1925,6 +2251,7 @@ contains
         subroutine operand(o)
             integer, intent(in) :: o
             if (o <= 0) return
+            if (warning_on(W_CONVERSION)) call narrowed(o, t, .false.)
             if (ann(o)%ty == TT_INT) then
                 call int_quotient(o, t)
             else

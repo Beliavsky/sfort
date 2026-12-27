@@ -105,7 +105,11 @@ read, its value never used), `unused-dummy-argument` and `unused-private`
 PUBLIC), `unused-label` (a statement label nothing branches to) and
 `unused-only` (a name of an ONLY list nothing refers to),
 `could-be-intent-in` and `could-be-intent-out` (an INTENT(INOUT) dummy
-nothing changes, or whose value on entry is never used); and, of style,
+nothing changes, or whose value on entry is never used), `conversion` (an
+assignment that may change a value, as gfortran's), `implicit-open` (READ
+or WRITE on a unit no OPEN opens, which uses a file `fort.N`),
+`unreachable` (a statement after RETURN, STOP, GO TO, EXIT or CYCLE) and
+`zerotrip` (a DO loop with no iterations); and, of style,
 `missing-intent` (a dummy with no INTENT, and the one it can have),
 `unnamed-optional` (an argument of an OPTIONAL dummy of a procedure with
 an explicit interface given by position, not with its keyword) and

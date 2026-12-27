@@ -566,16 +566,16 @@ Proposed 2026-12-21.
 
 ## -Wunreachable: warn about code that cannot run
 
-An opt-in warning (not by default) for dead code that usually means a
-mistake, which neither gfortran nor ifx reports:
+Done (2026-12-26): `-Wunreachable` (the first statement without a label
+after a RETURN, STOP, GO TO, EXIT or CYCLE) and, under gfortran's name,
+`-Wzerotrip` (a DO loop whose constant limits give no iteration). Left:
 
-- statements after an unconditional RETURN, STOP, ERROR STOP, GO TO, EXIT
-  or CYCLE that no label reaches (the backend's GO TO restructuring already
-  finds statements no branch reaches);
+- statements after an IF or SELECT CASE every branch of which leaves;
 - an ELSE IF or CASE arm that an earlier arm already covers, as a second
-  `else if (x > 0)` after `if (x > 0)`, or overlapping CASE ranges of
-  constants;
-- a DO loop whose constant bounds give no iterations.
+  `else if (x > 0)` after `if (x > 0)`.
+
+`-Wconversion` does not yet check the values of DATA statements, which
+gfortran's does (`data x /0.45d-4/` for a default REAL `x`).
 
 Not `if (.false.)` and conditions on named constants: those are written on
 purpose (debug output switched off, configuration flags). The backend's
@@ -659,7 +659,8 @@ are done (2026-12-23): `-Wimplicit-save`, `-Winteger-division`,
 `-Wmaybe-uninitialized`, `-Wintent-out-unset`, and of style
 `-Wunnamed-optional` (see "Optional arguments by keyword" below) and
 `-Wattribute-statement` (feature-status.md); then (2026-12-25)
-`-Wmissing-intent`, `-Wcould-be-intent-in` and `-Wcould-be-intent-out`. The
+`-Wmissing-intent`, `-Wcould-be-intent-in`, `-Wcould-be-intent-out`,
+`-Wconversion` and `-Wimplicit-open`. The
 entries above for `-Wunreachable`, `-Wunused`, `-Wdead-store` and
 `-Wunguarded-optional` would use it. Still to do for those done: the flow
 analysis skips units with GO TO, and treats derived-type variables and the
@@ -679,9 +680,6 @@ warning reports what it would change.
 - `-Wcould-be-allocatable`, `-Wcould-be-associate` (with the
   POINTER-to-ALLOCATABLE and pointer-abbreviation entries above);
 - `-Wloop-runs-once`, `-Winfinite-loop`;
-- `-Wconversion` (narrowing conversions in assignments);
-- `-Wimplicit-open` (READ or WRITE on a unit never opened, which uses a
-  file `fort.N`).
 
 Left out: layout and style warnings (tabs, trailing blanks, semicolons,
 quotes, keyword case, line length, indentation, `::`, bare END, `.lt.`,
