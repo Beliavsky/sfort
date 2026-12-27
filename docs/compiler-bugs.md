@@ -27,7 +27,10 @@ assignment (it stops: "Array ... is not allocated") nor accepts implicit
 interfaces, which the standard requires; "with `--realloc-lhs-arrays`" or
 "with `--implicit-interface`" marks a case that needs the option for that
 reason only. The bugs it has that were not yet reported are written up for
-its developers in [lfortran_bugs_20261227.md](lfortran_bugs_20261227.md).
+its developers in [lfortran_bugs_20261227.md](lfortran_bugs_20261227.md),
+and those found by running the test suite's programs through it and by
+compiling sfort with it in
+[lfortran_bugs_20261227_suite.md](lfortran_bugs_20261227_suite.md).
 
 ## gfortran 17
 
