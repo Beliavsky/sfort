@@ -26,7 +26,8 @@ LFortran by default neither reallocates an allocatable variable on
 assignment (it stops: "Array ... is not allocated") nor accepts implicit
 interfaces, which the standard requires; "with `--realloc-lhs-arrays`" or
 "with `--implicit-interface`" marks a case that needs the option for that
-reason only.
+reason only. The bugs it has that were not yet reported are written up for
+its developers in [lfortran_bugs_20261227.md](lfortran_bugs_20261227.md).
 
 ## gfortran 17
 
