@@ -823,8 +823,11 @@ test31) give the same call logs under sfort as under gfortran, once three
 bugs in what they run are worked around (in [code-bugs.md](code-bugs.md)),
 and once two false errors in sfort were fixed (an alias check that did not
 follow USE, and assumed-size dummies ending inside their last column).
-Its random tests cannot be repeated: sfort's RANDOM_NUMBER gives another
-stream.
+Its random tests and witness search draw other numbers under sfort, which
+uses gfortran's own RANDOM_NUMBER: gfortran calls the function in
+`irad = 2**pick(1, 4)` three times (a gfortran bug, in
+[compiler-bugs.md](compiler-bugs.md)). With the call taken out of the
+exponent, the random checks give gfortran's call logs.
 
 [`tools/bug_checks_warnings.py`](../tools/bug_checks_warnings.py) counts the
 warnings (`-Wextra`) in the procedure each patch changes, on 2026-12-28:

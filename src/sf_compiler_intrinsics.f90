@@ -1794,6 +1794,18 @@ contains
                 call error('the arguments of '//upper(name)//' must have the same type')
             t = common_type(x%ty, y%ty)
             if (is_real(t) .and. x%ty /= y%ty) call error('the arguments of '//upper(name)//' must have the same kind')
+            if (x%ty /= y%ty) then
+                ! INTEGER arguments of different kinds: an error for SIGN, as
+                ! in gfortran; for MOD, MODULO and DIM, gfortran's extension,
+                ! both converted to the larger kind (mod(n8, 2)), not allowed
+                ! with -std= and reported by -Wconversion, since a narrow
+                ! argument may be one that overflows.
+                if (name == 'sign') call error('the arguments of SIGN must have the same kind')
+                call std_extension(upper(name)//' with arguments of different kinds ('//type_name(x%ty)//' and '// &
+                                   type_name(y%ty)//')', at_line, at_col)
+                call warning(W_CONVERSION, at_line, at_col, 'the arguments of '//upper(name)//' have different kinds, '// &
+                             type_name(x%ty)//' and '//type_name(y%ty)//': both are converted to '//type_name(t))
+            end if
             x = convert(x, t)
             y = convert(y, t)
             v = temp(t)
