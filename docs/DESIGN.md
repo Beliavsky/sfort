@@ -117,7 +117,15 @@ This replaces ffort's design, where every value was a derived-type record with
 allocatable components, which made each evaluation allocate and copy.
 
 Each slot also has a "defined" flag. Reading an undefined slot is an error,
-which is how use of uninitialized variables is caught.
+which is how use of uninitialized variables is caught. An assignment that
+only copies a variable, or a section of an array, of the same type (`y = x`,
+`b = a`, `alu(1:lda,1:n) = a(1:lda,1:n)`) is not such a read: it copies each
+value with its flag (`OP_MOVX`; for arrays `OP_SEC_GETX` and `OP_SEC_SET` with
+k = 1, see `copy_source`), so that the error comes only where an undefined
+value is used, as valgrind reports a copy of uninitialized memory only where
+it matters. The standard forbids the copy (F2018 19.6.6), but gfortran and
+ifx don't check it, and programs copy partly filled arrays whose elements
+not set are never used.
 
 Arrays are separate from the banks; see below.
 

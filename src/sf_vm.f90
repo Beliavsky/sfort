@@ -2669,8 +2669,9 @@ contains
         case (OP_SEC_SET)
             ! The current section = array a, or the scalar in slot b (a = 0);
             ! c = 1: CHARACTER values take the length of the elements they replace
-            ! (a deferred-length array)
-            call sec_set(a, b, c == 1)
+            ! (a deferred-length array); k = 1: each element of a takes its defined
+            ! flag with it (a copy, which may be partly undefined)
+            call sec_set(a, b, c == 1, k == 1)
         case (OP_SEC_GETX)
             ! As OP_SEC_GET, keeping which elements are defined (for arguments);
             ! k = 1 (for a TARGET dummy): d shares the section's storage instead
@@ -4903,10 +4904,13 @@ contains
     end subroutine sec_get
 
     !> Store array src (or, when src == 0, the scalar in slot s) into the section.
-    subroutine sec_set(src, s, fit_len)
+    !> With keep_def, an element of src that is undefined makes the element it
+    !> replaces undefined, instead of being an error: an assignment that only
+    !> copies a variable, of which the elements not set are never used.
+    subroutine sec_set(src, s, fit_len, keep_def)
         integer, intent(in) :: src, s
         ! (Values fitted to the length of the elements they replace.)
-        logical, intent(in) :: fit_len
+        logical, intent(in) :: fit_len, keep_def
         integer(i8) :: pos(MAX_RANK), t, n, off, ext(MAX_RANK), iv
         real(dp) :: rv
         complex(dp) :: zv
@@ -4921,7 +4925,7 @@ contains
             r = arrs(src)%rank
             if (any(ext(1:r) /= arrs(src)%ext(1:r))) &
                 call fail('array shapes do not conform: '//section_shape_str(ext, r)//' and '//shape_str(src))
-            call require_defined(src)
+            if (.not. keep_def) call require_defined(src)
         else
             select case (arrs(dst)%bank)
             case (BANK_INT); iv = geti(s)
@@ -4955,7 +4959,15 @@ contains
                 if (src /= 0) lv = arrs(src)%lv(t)
                 arrs(dst)%lv(off) = lv
             end select
-            if (arrs(dst)%tracked) call mark_defined(dst, off)
+            if (keep_def) then
+                if (.not. element_defined(src, t)) then
+                    call mark_undefined(dst, off)
+                else if (arrs(dst)%tracked) then
+                    call mark_defined(dst, off)
+                end if
+            else if (arrs(dst)%tracked) then
+                call mark_defined(dst, off)
+            end if
             call sec_advance(pos)
         end do
     end subroutine sec_set

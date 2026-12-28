@@ -628,7 +628,7 @@ contains
     !> when one applies. The value is converted to the variable's type.
     module recursive subroutine gen_assign(s)
         integer, value :: s
-        integer :: id, pc, t, dt, pc0
+        integer :: id, pc, t, dt, pc0, src
         type(val_t) :: v
         type(sref_t) :: tr
         logical :: user
@@ -734,6 +734,19 @@ contains
         call check_not_intent_in(id)
         if (syms(id)%active_do) call error('cannot assign to DO variable "'//syms(id)%name//'" inside its loop')
         if (syms(id)%rank > 0) then
+            if (syms(id)%arr > 0 .and. rank_of(nodes(s)%b) == syms(id)%rank) then
+                ! (A copy of an array, or a section, keeps its defined flags.)
+                src = copy_source(nodes(s)%b, id)
+                if (src /= 0 .and. src /= syms(id)%arr) then
+                    call locate(s)
+                    ! (An ALLOCATABLE variable takes the value's shape, and a
+                    ! whole array's lower bounds.)
+                    if (syms(id)%is_alloc) pc = emit(OP_REALLOC_LIKE, syms(id)%arr, src, 0, 0, &
+                                                     merge(1, 0, nodes(nodes(s)%b)%kind == N_NAME), at_line, at_col)
+                    call store_copy(id, src)
+                    return
+                end if
+            end if
             call assign_whole_array(syms(id)%arr, syms(id)%ty, syms(id)%rank, syms(id)%is_alloc, nodes(s)%b, &
                                     syms(id)%name)
             return
@@ -743,6 +756,18 @@ contains
         v = gen_expr(nodes(s)%b)
         call locate(s)
         call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
+        if (nodes(nodes(s)%b)%kind == N_NAME .and. v%ty == syms(id)%ty .and. &
+            bank_of(syms(id)%ty) /= BANK_CHAR .and. v%slot /= syms(id)%slot .and. .not. own_result(id)) then
+            src = lookup(nodes(nodes(s)%b)%name)
+            if (src > 0) then
+                if (syms(src)%rank == 0 .and. syms(src)%proc == 0 .and. syms(src)%slot == v%slot) then
+                    ! y = x copies the value and whether it is defined: an
+                    ! undefined x is an error where y is used (see copy_source).
+                    pc = emit(OP_MOVX, syms(id)%slot, v%slot, bank_of(syms(id)%ty), 0, 0, at_line, at_col)
+                    return
+                end if
+            end if
+        end if
         v = convert(v, syms(id)%ty)
         ! The operation computing the value can store it in the variable itself.
         if (retarget(pc0, v%slot, syms(id)%slot, bank_of(syms(id)%ty))) return

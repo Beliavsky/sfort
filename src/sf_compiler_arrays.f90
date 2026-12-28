@@ -842,6 +842,14 @@ contains
         call locate(t)
         if (rr /= rt) call error('cannot assign an array of rank '//int_str(int(rr, i8))// &
                                  ' to a section of rank '//int_str(int(rt, i8)))
+        c = copy_source(rhs, id)
+        if (c /= 0 .and. c /= syms(id)%arr) then
+            ss = eval_subscripts(t, id)
+            call emit_section(syms(id)%arr, ss)
+            ! (k = 1: the elements copied take their defined flags with them.)
+            pc = emit(OP_SEC_SET, 0, c, 0, merge(1, 0, fitted_elements(id)), 1, at_line, at_col)
+            return
+        end if
         v = gen_array(rhs, TY_NONE)
         call locate(t)
         call check_assignable(v%ty, syms(id)%ty, syms(id)%name)
@@ -857,6 +865,72 @@ contains
         ! (c = 1: elements of a deferred-length array take its length.)
         pc = emit(OP_SEC_SET, 0, v%slot, 0, merge(1, 0, fitted_elements(id)), 0, at_line, at_col)
     end subroutine store_section
+
+    !> For an assignment to variable dest whose expression only names an
+    !> array, or a section of one, of dest's type: the array holding its
+    !> value with the defined flag of each element (the array itself, or a
+    !> copy of the section), else 0. Such an assignment copies elements that
+    !> are not defined without an error, which comes when one is used, as
+    !> valgrind reports a copy of uninitialized memory only where it matters.
+    !> The standard forbids the reference (F2018 19.6.6), but gfortran and ifx
+    !> do not check it, and programs copy partly filled arrays whose elements
+    !> not set are never used (Burkardt's linpack_bench: ALU(1:lda,1:n) =
+    !> A(1:lda,1:n), row lda never set). Not for the result of the function
+    !> being compiled, which is used as soon as it returns (the error stays
+    !> where the value not defined is read), nor for a deferred-length
+    !> CHARACTER array.
+    module recursive integer function copy_source(rhs, dest) result(src)
+        integer, value :: rhs, dest
+        integer :: id, pc, ty
+        type(subs_t) :: ss
+        src = 0
+        if (own_result(dest)) return
+        ty = syms(dest)%ty
+        ! (Not a deferred-length CHARACTER variable, which takes the value's
+        ! length when it is assigned whole.)
+        if (ty == TY_STR .and. syms(dest)%arr > 0) then
+            if (prog%arrays(syms(dest)%arr)%clen < 0 .or. syms(dest)%own_lengths) return
+        end if
+        if (nodes(rhs)%kind /= N_NAME .and. nodes(rhs)%kind /= N_CALL) return
+        if (nodes(rhs)%kind == N_CALL .and. nodes(rhs)%ival /= 0) return
+        id = lookup(nodes(rhs)%name)
+        if (id <= 0) return
+        if (syms(id)%proc > 0 .or. syms(id)%rank == 0 .or. syms(id)%arr <= 0) return
+        if (syms(id)%ty /= ty .or. syms(id)%is_param) return
+        if (rank_of(rhs) /= syms(id)%rank .and. nodes(rhs)%kind == N_NAME) return
+        if (nodes(rhs)%kind == N_NAME) then
+            src = syms(id)%arr
+            return
+        end if
+        if (rank_of(rhs) == 0) return
+        ss = eval_subscripts(rhs, id)
+        src = new_temp_array(rank_of(rhs), ty)
+        call emit_section(syms(id)%arr, ss)
+        pc = emit(OP_SEC_GETX, src, 0, 0, 0, 0, at_line, at_col)
+    end function copy_source
+
+    !> Whether variable id is the result of the function being compiled.
+    module logical function own_result(id) result(yes)
+        integer, value :: id
+        yes = .false.
+        if (cur_proc <= 0) return
+        if (.not. allocated(procs(cur_proc)%rname)) return
+        yes = procs(cur_proc)%rname /= '' .and. syms(id)%name == procs(cur_proc)%rname
+    end function own_result
+
+    !> Whole array variable id = array src, each element
+    !> with its defined flag (see copy_source).
+    module subroutine store_copy(id, src)
+        integer, value :: id, src
+        integer :: dm, pc
+        type(subs_t) :: ss
+        ss%nd = syms(id)%rank
+        do dm = 1, ss%nd
+            ss%kind(dm) = 2
+        end do
+        call emit_section(syms(id)%arr, ss)
+        pc = emit(OP_SEC_SET, 0, src, 0, merge(1, 0, fitted_elements(id)), 1, at_line, at_col)
+    end subroutine store_copy
 
     ! ------------------------------------------------------------ arrays: subscripts
     !> The subscripts of array reference n of variable id evaluated: each a

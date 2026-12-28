@@ -3292,6 +3292,18 @@ module sf_compiler
             integer, value :: t, id, rhs
         end subroutine store_section
 
+        module recursive integer function copy_source(rhs, dest) result(src)
+            integer, value :: rhs, dest
+        end function copy_source
+
+        module logical function own_result(id) result(yes)
+            integer, value :: id
+        end function own_result
+
+        module subroutine store_copy(id, src)
+            integer, value :: id, src
+        end subroutine store_copy
+
         module recursive function eval_subscripts(n, id) result(ss)
             integer, value :: n, id
             type(subs_t) :: ss
