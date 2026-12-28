@@ -217,12 +217,30 @@ contains
         end select
     end function logical_kind_for
 
-    function int_str(i) result(s)
+    !> The decimal text of i, as I0 writes it. Computed here rather than by an
+    !> internal WRITE, which on Windows costs some microseconds in the run-time
+    !> library whatever it writes; list-directed and I output use this.
+    pure function int_str(i) result(s)
         integer(i8), intent(in) :: i
         character(:), allocatable :: s
-        character(24) :: buf
-        write (buf, '(i0)') i
-        s = trim(buf)
+        character(20) :: buf
+        integer(i8) :: v
+        integer :: k
+        ! (Digits of the value made negative, so that -huge(i)-1 has them too.)
+        v = -abs(i)
+        if (i == -huge(i) - 1) v = i
+        k = len(buf) + 1
+        do
+            k = k - 1
+            buf(k:k) = achar(iachar('0') - int(mod(v, 10_i8)))
+            v = v / 10
+            if (v == 0) exit
+        end do
+        if (i < 0) then
+            s = '-'//buf(k:)
+        else
+            s = buf(k:)
+        end if
     end function int_str
 
     !> Leave the process with an exit status, flushing Fortran output first.

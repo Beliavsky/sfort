@@ -8,23 +8,23 @@ license. It is the run-time library of ffc.
 
 ## Useful: REAL values to text and back
 
-sfort gets the digits of a REAL from internal WRITEs to gfortran's run-time
-library. On Windows each of those costs about 20 µs, whatever it writes.
-Times on this machine, 200,000 internal list-directed WRITEs
-(`write (buf, *) x`):
+sfort gets the digits of a REAL from an internal WRITE to gfortran's
+run-time library: one per value, in list-directed output and in F, E, ES,
+EN and G editing. Since 2026-12-28 that is the only call: sfort lays out the
+rest itself, and writes INTEGERs (list-directed, and I editing) without the
+library. Times on this machine, best of five runs of 200,000 internal
+WRITEs (`write (buf, *) x`, `write (buf, '(es14.6)') x`):
 
-| | REAL(8) | INTEGER |
-|---|---|---|
-| sfort | 10.5–12.7 s | 3.9–4.4 s |
-| gfortran -O2 | 5.5 s | 4.7 s |
+| | list-directed REAL(8) | list-directed INTEGER | `es14.6` |
+|---|---|---|---|
+| sfort, before 2026-12-28 | 2.56 s | 1.88 s | 2.51 s |
+| sfort, since | 2.19 s | 1.79 s | 2.54 s |
+| gfortran -O2 | 1.39 s | 1.30 s | |
 
-A REAL costs sfort about 35 µs more than an INTEGER, because it calls the
-library more than once per value. List-directed output (`sf_listfmt.f90`)
-makes one call per value. E, F, G, ES and EN editing makes about four: it
-writes a format string, writes the value with ES, reads the exponent back,
-and writes the exponent. Writing to a file costs about as much again in
-both sfort and gfortran: 200,000 list-directed WRITEs to a file took
-gfortran 7.5 s.
+gfortran's program is little more than the library call, so each call costs
+about 7 µs: the call that remains is more than half of sfort's time for
+such output (a loop without the WRITE takes sfort about 0.9 s). (Measured 2026-12-27 while the machine was
+short of memory, every call cost about 20 µs; those times were wrong.)
 
 fortrt's `fortrt_number` (`write_number`, `write_fixed`,
 `write_scientific`, `read_number`) does these conversions as plain function
@@ -47,15 +47,15 @@ would keep sfort free of fpm dependencies: its release builds on three
 platforms need nothing outside the repository.
 
 The trial proposed:
-1. Use fortrt for list-directed and E/F/G/ES/EN output of REAL(4) and
-   REAL(8) in the default rounding mode, and for list-directed and
+1. Use fortrt for the digits in list-directed and E/F/G/ES/EN output of
+   REAL(4) and REAL(8) in the default rounding mode, and for list-directed and
    formatted input of them, keeping the current code for the other modes
    and REAL(16).
 2. Check that the output matches gfortran: the test suite, plus a
    comparison over a few million random bit patterns, with zeros,
    subnormals and ties.
-3. Time the programs above before and after. The guess was that formatted
-   output of REALs gets two to five times faster on Windows.
+3. Time the programs above before and after. At most the remaining
+   library call per REAL, more than half of the time, would be saved.
 
 ## Not useful, as of version 0.1.0
 

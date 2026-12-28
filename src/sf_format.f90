@@ -1576,6 +1576,15 @@ contains
         case default
             if (.not. type_error(f%e(at), 'INTEGER('//int_text(k)//')')) return
         end select
+        if (f%e(at)%letter == 'I') then
+            if (f%e(at)%w == 0 .and. v == 0 .and. index(f%e(at)%text, '.0') == len(f%e(at)%text) - 1) then
+                ! (I0.0 of zero: one blank, as gfortran writes it.)
+                call put(' ')
+            else
+                call put_field(f%e(at), int_edit(v, f%e(at)%text))
+            end if
+            return
+        end if
         if (k == 1) then
             write (buf, host_format(f%e(at)), iostat=ios) int(v, int8)
         else if (k == 2) then
@@ -1591,6 +1600,65 @@ contains
         end if
         call put_field(f%e(at), buf)
     end subroutine fmt_int
+
+    !> INTEGER v edited by text, Iw, Iw.m or I0 (F2018 13.7.2.2), as the
+    !> run-time library writes it but without it (an internal WRITE costs some
+    !> microseconds on Windows): at least m digits, a plus sign in SP mode,
+    !> right-justified in w, w asterisks if it does not fit, and blanks for
+    !> zero with m = 0.
+    function int_edit(v, text) result(buf)
+        integer(i8), intent(in) :: v
+        character(*), intent(in) :: text
+        character(:), allocatable :: buf
+        character(:), allocatable :: digits, sgn
+        integer :: w, m, dot
+        dot = index(text, '.')
+        m = 1
+        if (dot > 0) then
+            w = digits_value(text(2:dot - 1))
+            m = digits_value(text(dot + 1:))
+        else
+            w = digits_value(text(2:))
+        end if
+        if (v == 0 .and. m == 0) then
+            digits = ''
+        else
+            digits = int_str(v)
+            if (v < 0) digits = digits(2:)
+            if (m > len(digits)) digits = repeat('0', m - len(digits))//digits
+        end if
+        sgn = ''
+        if (v < 0) then
+            sgn = '-'
+        else if (len(digits) > 0 .and. allocated(sign_mode)) then
+            if (upper_text(sign_mode) == 'SP') sgn = '+'
+        end if
+        buf = sgn//digits
+        if (w > 0) then
+            if (len(buf) > w) then
+                buf = repeat('*', w)
+            else
+                buf = repeat(' ', w - len(buf))//buf
+            end if
+        end if
+    contains
+        pure integer function digits_value(s) result(n)
+            character(*), intent(in) :: s
+            integer :: j
+            n = 0
+            do j = 1, len(s)
+                n = 10*n + (iachar(s(j:j)) - iachar('0'))
+            end do
+        end function digits_value
+        function upper_text(s) result(u)
+            character(*), intent(in) :: s
+            character(len(s)) :: u
+            integer :: j
+            do j = 1, len(s)
+                u(j:j) = upper_char(s(j:j))
+            end do
+        end function upper_text
+    end function int_edit
 
     subroutine fmt_real(v, k)
         real(dp), intent(in) :: v

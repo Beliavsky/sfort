@@ -1628,7 +1628,9 @@ For REAL values, the value is first rounded to d significant digits (9 or 17):
   trailing blanks.
 
 The digits come from one correctly rounded internal `ES` write of the host
-compiler, which is then laid out in fixed or exponent form.
+compiler, which is then laid out in fixed or exponent form. INTEGERs, list-directed
+and with I editing, are written without the host's run-time library
+(`int_str`, `int_edit`): each call of it costs some microseconds.
 
 ## Derived types
 
