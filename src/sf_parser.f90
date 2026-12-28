@@ -3,7 +3,7 @@
 !> Note: helpers that create nodes may reallocate the node array, so results are
 !> always stored in a local before being written into another node.
 module sf_parser
-    use sf_base, only: die, EXIT_SOURCE_ERROR, i8, warning, warning_on, W_ATTRIBUTE_STATEMENT
+    use sf_base, only: die, EXIT_SOURCE_ERROR, i8, warning, warning_on, W_ATTRIBUTE_STATEMENT, local_line
     use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
     use sf_std, only: std_level, std_require, std_extension, std_deleted, std_obsolescent
     use sf_lexer
@@ -3666,7 +3666,7 @@ contains
             if (nodes(dd)%op == BASE_IMPLICIT) return
             kw = upper_kw(nodes(st)%name)
             call warning(W_ATTRIBUTE_STATEMENT, nodes(e)%line, nodes(e)%col, kw//' statement for "'// &
-                         nodes(e)%name//'", declared at line '//int_text(nodes(dd)%line)// &
+                         nodes(e)%name//'", declared at line '//int_text(local_line(nodes(dd)%line))// &
                          ': give the attribute in its type declaration')
         end subroutine attribute_statement
 

@@ -7,14 +7,15 @@ module sf_base
     private
     public :: add_fixed_range, fixed_line
     public :: i4, i8, sp, dp, qp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
-              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place
+              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place, local_line
     public :: real_kind_for, int_kind_for, logical_kind_for
     public :: warning, warning_option, any_warnings, flush_warnings, warning_on, W_IMPLICIT_SAVE, W_INTEGER_DIVISION, &
               W_PRECISION_LOSS, W_CHARACTER_TRUNCATION, W_SHORT_CIRCUIT, W_MERGE_GUARD, W_FORMAT_REVERSION, &
               W_FORMAT_UNUSED, W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_UNNAMED_OPTIONAL, W_ATTRIBUTE_STATEMENT, &
               W_UNUSED, W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
               W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
-              W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, NWARN, WARNING_NAMES
+              W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, W_UNGUARDED_OPTIONAL, W_SHADOW, NWARN, &
+              WARNING_NAMES
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
     !> REAL(16), quadruple precision: the host compiler's, so its arithmetic,
@@ -62,13 +63,14 @@ module sf_base
                           W_UNUSED = 13, W_UNUSED_PARAMETER = 14, W_UNUSED_BUT_SET = 15, &
                           W_UNUSED_DUMMY = 16, W_UNUSED_PRIVATE = 17, W_UNUSED_LABEL = 18, W_UNUSED_ONLY = 19, &
                           W_MISSING_INTENT = 20, W_COULD_BE_INTENT_IN = 21, W_COULD_BE_INTENT_OUT = 22, &
-                          W_CONVERSION = 23, W_IMPLICIT_OPEN = 24, W_UNREACHABLE = 25, W_ZEROTRIP = 26, NWARN = 26
+                          W_CONVERSION = 23, W_IMPLICIT_OPEN = 24, W_UNREACHABLE = 25, W_ZEROTRIP = 26, &
+                          W_UNGUARDED_OPTIONAL = 27, W_SHADOW = 28, NWARN = 28
     character(*), parameter :: WARNING_NAMES(NWARN) = [character(23) :: 'implicit-save', 'integer-division', &
         'precision-loss', 'character-truncation', 'short-circuit', 'merge-guard', 'format-reversion', &
         'format-unused', 'maybe-uninitialized', 'intent-out-unset', 'unnamed-optional', 'attribute-statement', &
         'unused', 'unused-parameter', 'unused-but-set-variable', 'unused-dummy-argument', 'unused-private', &
         'unused-label', 'unused-only', 'missing-intent', 'could-be-intent-in', 'could-be-intent-out', &
-        'conversion', 'implicit-open', 'unreachable', 'zerotrip']
+        'conversion', 'implicit-open', 'unreachable', 'zerotrip', 'unguarded-optional', 'shadow']
     !> Whether each warning is on, and whether it is an error (-Werror=<name>,
     !> or -Werror for all).
     logical :: warning_on(NWARN) = .false., warning_is_error(NWARN) = .false.
@@ -360,6 +362,7 @@ contains
             warning_on(W_ATTRIBUTE_STATEMENT) = .false.
             warning_on(W_UNUSED_PARAMETER) = .false.
             warning_on(W_MISSING_INTENT) = .false.
+            warning_on(W_UNGUARDED_OPTIONAL) = .false.
             return
         case ('-Wextra')
             warning_on = .true.
@@ -431,6 +434,14 @@ contains
             end do
         end if
     end subroutine place
+
+    !> The number, in its own file, of line of the joined source: what a
+    !> message quoting a line ("declared at line 12") should give.
+    integer function local_line(line) result(at)
+        integer, intent(in) :: line
+        character(:), allocatable :: where
+        call place(line, where, at)
+    end function local_line
 
     subroutine die(line, col, msg, code)
         integer, intent(in) :: line, col, code

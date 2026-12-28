@@ -10,7 +10,7 @@
 !> for later backends, to lowering passes), so that another backend can
 !> replace this one.
 module sf_emit_fortran
-    use sf_base, only: i8, int_str, lower
+    use sf_base, only: i8, int_str, lower, local_line
     use sf_std, only: STANDARD_FUNCTIONS
     use sf_gnu, only: gnu_function
     use sf_ast
@@ -3106,20 +3106,20 @@ contains
             case (N_CONTAINS)
                 b = 'internal procedures'
             case (N_IOCTL, N_PRINT, N_READ)
-                b = 'I/O (line '//int_str(int(nodes(n)%line, i8))//')'
+                b = 'I/O (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
             case (N_STOP)
-                b = 'STOP (line '//int_str(int(nodes(n)%line, i8))//')'
+                b = 'STOP (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
             case (N_ASSIGN, N_DO)
-                b = 'it defines a COMMON or module variable (line '//int_str(int(nodes(n)%line, i8))//')'
+                b = 'it defines a COMMON or module variable (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
             case (N_CALL_STMT)
                 b = 'it calls '//nodes(n)%name//', or passes it a COMMON or module variable (line '// &
-                    int_str(int(nodes(n)%line, i8))//')'
+                    int_str(int(local_line(nodes(n)%line), i8))//')'
             case (N_CALL)
-                b = 'it calls '//nodes(n)%name//' (line '//int_str(int(nodes(n)%line, i8))//')'
+                b = 'it calls '//nodes(n)%name//' (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
             case (N_PTR_ASSIGN, N_ALLOCATE, N_DEALLOCATE, N_NULLIFY)
-                b = 'pointers or allocation (line '//int_str(int(nodes(n)%line, i8))//')'
+                b = 'pointers or allocation (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
             case default
-                b = 'line '//int_str(int(nodes(n)%line, i8))
+                b = 'line '//int_str(int(local_line(nodes(n)%line), i8))
             end select
         end function stmt_blame
 
@@ -3199,7 +3199,7 @@ contains
                 if (nodes(c)%kind == N_STOP .and. inner) then
                     if (nodes(c)%ival /= 0) cycle
                     nodes(c)%ival = 1
-                    report = report//'error stop '//un//': line '//int_str(int(nodes(c)%line, i8))
+                    report = report//'error stop '//un//': line '//int_str(int(local_line(nodes(c)%line), i8))
                     if (nodes(c)%a == 0 .and. nodes(c)%b == 0) then
                         msg = ''
                         q = j - 1
@@ -3351,7 +3351,7 @@ contains
                     if (outer_variable(u, nm) .or. index(commons, '|'//nm//'|') > 0) then
                         why(u)%s = 'it uses '//merge('the COMMON variable  ', 'the variable         ', &
                                    index(commons, '|'//nm//'|') > 0)
-                        why(u)%s = trim(why(u)%s)//' '//nm//' (line '//int_str(int(nodes(n)%line, i8))//')'
+                        why(u)%s = trim(why(u)%s)//' '//nm//' (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
                         if (index(commons, '|'//nm//'|') == 0) why(u)%s = why(u)%s//', of a module or host'
                         return
                     end if
@@ -3360,7 +3360,7 @@ contains
                     if (callee_of(n) == CALLEE_PROC) then
                         p = file_procedure(u, nm)
                         if (p == 0) then
-                            why(u)%s = 'it calls '//nm//' (line '//int_str(int(nodes(n)%line, i8))//')'
+                            why(u)%s = 'it calls '//nm//' (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
                             return
                         end if
                         call note(u, p)
@@ -3372,7 +3372,7 @@ contains
                 if (p > 0) then
                     call note(u, p)
                 else if (nm /= 'mvbits' .or. dummy_procedure(u, nm)) then
-                    why(u)%s = 'it calls '//nm//' (line '//int_str(int(nodes(n)%line, i8))//')'
+                    why(u)%s = 'it calls '//nm//' (line '//int_str(int(local_line(nodes(n)%line), i8))//')'
                     return
                 end if
             end select
@@ -3520,12 +3520,12 @@ contains
                 if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) /= 0) cycle
                 ! (A dummy in a kind, length or bound.)
                 if (names_dummy(nodes(d)%a, args) .or. names_dummy(nodes(d)%b, args) .or. names_dummy(nodes(d)%c, args)) then
-                    w = 'a dummy in a specification expression (line '//int_str(int(nodes(d)%line, i8))//')'
+                    w = 'a dummy in a specification expression (line '//int_str(int(local_line(nodes(d)%line), i8))//')'
                     return
                 end if
                 do e = 1, nkids(d)
                     if (names_dummy(nodes(kid(d, e))%b, args)) then
-                        w = 'a dummy in a specification expression (line '//int_str(int(nodes(d)%line, i8))//')'
+                        w = 'a dummy in a specification expression (line '//int_str(int(local_line(nodes(d)%line), i8))//')'
                         return
                     end if
                 end do
@@ -3625,7 +3625,7 @@ contains
         function at_line(n) result(t)
             integer, value :: n
             character(:), allocatable :: t
-            t = '(line '//int_str(int(nodes(n)%line, i8))//')'
+            t = '(line '//int_str(int(local_line(nodes(n)%line), i8))//')'
         end function at_line
 
         subroutine rule_out(p, w)
@@ -5183,7 +5183,7 @@ contains
         character(:), allocatable :: why
         w = unit_why_node(u)
         why = unit_why(u)
-        if (w /= 0) why = why//' (line '//int_str(int(nodes(w)%line, i8))//')'
+        if (w /= 0) why = why//' (line '//int_str(int(local_line(nodes(w)%line), i8))//')'
         if (present(reason) .and. unit_ok(u)) why = reason
         if (len(why) == 0) why = 'with its module'
         call comments_before(nodes(u)%line)

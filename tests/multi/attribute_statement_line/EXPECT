@@ -1,0 +1,2 @@
+EXIT: 0
+STDERR: main.f90:6:15: warning: DIMENSION statement for "c", declared at line 5: give the attribute in its type declaration [-Wattribute-statement]

@@ -2586,6 +2586,9 @@ contains
                 ib(d) = y
             else
                 ib(d) = ib(d) + y*arrs(a)%mult(c)
+                ! (Past the elements of an assumed-size dummy whose last
+                ! column is partial.)
+                if (ib(d) >= arrs(a)%n) call past_last(a, c, x)
             end if
             idf(d) = .true.
 
@@ -2657,6 +2660,7 @@ contains
             if (x < arrs(sec_arr)%lo(a) .or. x >= arrs(sec_arr)%lo(a) + arrs(sec_arr)%ext(a)) &
                 call out_of_bounds(sec_arr, a, x)
             sec_kind(a) = 1; sec_first(a) = x; sec_step(a) = 0; sec_cnt(a) = 1
+            call sec_partial(a)
         case (OP_SEC_RANGE)
             ! a = dimension, b/c/d = lower, upper, stride slots (0 = default)
             call sec_range(a, b, c, d)
@@ -4070,9 +4074,12 @@ contains
             ext(dm) = max(pend_hi(dm) - pend_lo(dm) + 1, 0_i8)
         end do
         if (k == 1) then
+            ! (A partial last column: the elements of an assumed-size array
+            ! are those of the actual from the one passed on (F2018
+            ! 15.5.2.11), not whole columns.)
             n = product(ext(1:r - 1))
             ext(r) = 0
-            if (n > 0) ext(r) = avail/n
+            if (n > 0) ext(r) = (avail + n - 1)/n
         end if
         if (k == 2 .and. arrs(d)%strided) then
             ! (A pointer, with its bounds: over its target's elements, which
@@ -4086,6 +4093,7 @@ contains
         end do
         if (n > avail .and. k == 2) call fail('the bounds of pointer "'//aname(d)//'" give '//int_str(n)// &
                                               ' elements, more than the '//int_str(avail)//' of its target')
+        if (k == 1) n = min(n, avail)
         if (n > avail) call fail('dummy array "'//aname(d)//'" has '//int_str(n)//' elements, more than the '// &
                                  int_str(avail)//' of its actual argument')
         arrs(d)%lo(1:r) = pend_lo(1:r)
@@ -4722,6 +4730,7 @@ contains
             if (last < alo .or. last > ahi) call out_of_bounds(sec_arr, dm, last)
         end if
         sec_kind(dm) = 2; sec_first(dm) = lo; sec_step(dm) = st; sec_cnt(dm) = cnt
+        call sec_partial(dm)
     end subroutine sec_range
 
     subroutine sec_vector(dm, v)
@@ -4735,7 +4744,41 @@ contains
                 call out_of_bounds(sec_arr, dm, x)
         end do
         sec_kind(dm) = 3; sec_vec(dm) = v; sec_cnt(dm) = arrs(v)%n
+        call sec_partial(dm)
     end subroutine sec_vector
+
+    !> Once dimension dm, the last, of the current section is set: for an
+    !> assumed-size dummy whose last column is partial (fewer elements than
+    !> its extents give), whether the section's last element is one of them.
+    subroutine sec_partial(dm)
+        integer, intent(in) :: dm
+        integer :: k
+        integer(i8) :: off, x
+        if (dm /= arrs(sec_arr)%rank) return
+        if (arrs(sec_arr)%n >= arrs(sec_arr)%ext(dm)*arrs(sec_arr)%mult(dm)) return
+        if (sec_size() == 0) return
+        off = 0
+        do k = 1, dm
+            select case (sec_kind(k))
+            case (1); x = sec_first(k)
+            case (2); x = max(sec_first(k), sec_first(k) + (sec_cnt(k) - 1)*sec_step(k))
+            case default; x = maxval(arrs(sec_vec(k))%iv(1:arrs(sec_vec(k))%n))
+            end select
+            off = off + (x - arrs(sec_arr)%lo(k))*arrs(sec_arr)%mult(k)
+        end do
+        if (off >= arrs(sec_arr)%n) call past_last(sec_arr, dm, &
+                                                     arrs(sec_arr)%lo(dm) + arrs(sec_arr)%ext(dm) - 1)
+    end subroutine sec_partial
+
+    !> An element past the last of assumed-size dummy id, whose last column
+    !> (index x of dimension dm) has fewer elements than its other extents
+    !> give: the actual argument ends there.
+    subroutine past_last(id, dm, x)
+        integer, intent(in) :: id, dm
+        integer(i8), intent(in) :: x
+        call fail('an element of column '//int_str(x)//' of dimension '//int_str(int(dm, i8))//' of array "'// &
+                  aname(id)//'" is past the last of the '//int_str(arrs(id)%n)//' elements of its actual argument')
+    end subroutine past_last
 
     !> Extents of the section's non-scalar dimensions.
     function sec_shape() result(ext)

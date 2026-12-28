@@ -2203,7 +2203,11 @@ contains
             do j = 1, nkids(fn)
                 if (nodes(kid(fn, j))%kind == N_CONTAINS) return
             end do
-            f = top_unit(nodes(n)%name, merge(1, 2, nodes(n)%kind == N_CALL_STMT))
+            ! (A module procedure fn accesses by USE, before an external
+            ! procedure of the same name, which it hides: a wrapper of the
+            ! external name calling the module's.)
+            f = used_procedure(nodes(n)%name)
+            if (f == 0) f = top_unit(nodes(n)%name, merge(1, 2, nodes(n)%kind == N_CALL_STMT))
             ! (With unseen_keep, a procedure that is not one of the program's,
             ! such as a dummy procedure, which a call through it names
             ! $$ifc..., leaves its arguments: what it does is not seen.)
@@ -2233,6 +2237,41 @@ contains
             keeps = .not. changes_dummy(f, dummy)
             depth = depth - 1
         end function callee_keeps
+
+        !> The procedure of a module of the file that the USE statements of fn
+        !> make accessible as nm, or 0.
+        integer function used_procedure(nm) result(f)
+            character(*), intent(in) :: nm
+            integer :: j, u, e, m, q
+            character(:), allocatable :: want
+            f = 0
+            do j = 1, nkids(fn)
+                u = kid(fn, j)
+                if (nodes(u)%kind /= N_USE) cycle
+                if (nodes(u)%op == 1) cycle
+                want = ''
+                if (nodes(u)%ival == 1) then
+                    do e = 1, nkids(u)
+                        if (nodes(kid(u, e))%name /= nm) cycle
+                        want = nm
+                        if (nodes(kid(u, e))%a > 0) want = nodes(nodes(kid(u, e))%a)%name
+                    end do
+                else
+                    want = nm
+                end if
+                if (len(want) == 0) cycle
+                do q = 1, nkids(root_node)
+                    m = kid(root_node, q)
+                    if (nodes(m)%kind /= N_MODULE .or. nodes(m)%name /= nodes(u)%name) cycle
+                    do e = 1, nkids(m)
+                        if (nodes(kid(m, e))%kind == N_FUNCTION .and. nodes(kid(m, e))%name == want) then
+                            f = kid(m, e)
+                            return
+                        end if
+                    end do
+                end do
+            end do
+        end function used_procedure
 
         !> Whether the program has an external procedure named nm.
         logical function external_named(nm) result(has)

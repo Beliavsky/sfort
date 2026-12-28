@@ -616,25 +616,19 @@ Proposed 2026-12-21.
 
 ## -Wunguarded-optional: OPTIONAL dummies used without present()
 
-sfort stops at run time when an absent OPTIONAL dummy is referenced
-(`OPTIONAL argument "b" is not present`), but only on a run that omits it;
-`--check` and `gfortran -Wall -Wextra` say nothing. A static check would
-report each reference to an OPTIONAL dummy not in a branch where
-`present()` is known true (flow analysis, as for `-Wdead-store`; the
-backend's OPTIONAL specialization tracks present() guards already).
+Done (2026-12-28), in -Wextra (not -Wall): a reference to an OPTIONAL
+dummy where no enclosing test has found it present (feature-status.md,
+Warnings). The two forms wrong whenever the dummy is absent were already
+reported by -Wshort-circuit (`present(b) .and. b > 0`) and -Wmerge-guard
+(`merge(b, 0, present(b))`). On M_strings and M_io (as copied into
+M_matrix's dependencies) it reported seven references: six real (an
+absent argument passed to `merge_str`, whose first dummy is not OPTIONAL;
+`iostat = 0` with no test; `len(outstr)`; SELECT TYPE of an absent
+dummy) and one through a variable (`fmt_local /= ''` implying
+`present(format)`).
 
-Needing no guard: `present(b)`; passing b to an OPTIONAL dummy of another
-procedure; the F2023 conditional expression `(present(b) ? b : 0)`.
-
-Reported even without the option, since each is wrong whenever b is
-absent:
-
-- `if (present(b) .and. b > 0)`: Fortran does not promise to skip the
-  second operand, so b may be referenced while absent (nested IFs or a
-  conditional expression instead);
-- `merge(b, 0, present(b))`: every argument of MERGE is evaluated.
-
-Proposed 2026-12-21.
+Still to do: follow a test through a LOGICAL variable assigned once
+(`have_b = present(b)`), which would allow it in -Wall.
 
 ## Warnings: more -W options
 

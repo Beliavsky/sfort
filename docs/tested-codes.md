@@ -813,6 +813,42 @@ its programs, one problem in it stops them all:
   `get_command_argument(0)`, which under sfort is sfort itself, so the
   child waits in the REPL.
 
+## fortran-bug-checks
+
+[fortran-bug-checks](https://github.com/danielpuri1901/fortran-bug-checks)
+(commit c4b9598) plants 390 bugs in a modern rewrite of ten SLATEC
+routines and records which give a wrong output. Its deterministic checks
+(the 17 boundary cases and the SLATEC quick checks test10, test12 and
+test31) give the same call logs under sfort as under gfortran, once three
+bugs in what they run are worked around (in [code-bugs.md](code-bugs.md)),
+and once two false errors in sfort were fixed (an alias check that did not
+follow USE, and assumed-size dummies ending inside their last column).
+Its random tests cannot be repeated: sfort's RANDOM_NUMBER gives another
+stream.
+
+[`tools/bug_checks_warnings.py`](../tools/bug_checks_warnings.py) counts the
+warnings (`-Wextra`) in the procedure each patch changes, on 2026-12-28:
+
+| Warning | Wrong output (185) | No difference (141) |
+|---|---:|---:|
+| conversion | 40 | 46 |
+| shadow | 29 | 0 |
+| maybe-uninitialized | 18 | 0 |
+| implicit-save | 13 | 6 |
+| integer-division | 4 | 4 |
+| unused-but-set-variable | 4 | 0 |
+| precision-loss | 3 | 1 |
+| any | 84 | 54 |
+
+gfortran `-Wall -Wextra -Wconversion` adds a warning anywhere for 56 of the
+185. `-Wshadow` was added for the 29 "local copy" bugs (a procedure
+declares its own `radix`, hiding the module's); no warning can catch the
+78 changed limits (`<` for `<=`) or the 24 swapped module variables.
+`-Wconversion` fires as often on harmless changes as on harmful ones.
+At run time (bugs 1 to 114, the jobs above), sfort stops 11 of the 30 with
+a wrong output with an INTEGER(2) overflow, which gfortran wraps silently;
+7 of them escape the SLATEC quick checks.
+
 ## Adding a code
 
 Any collection of programs can be compared this way. Write a manifest per

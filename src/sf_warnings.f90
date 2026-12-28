@@ -22,7 +22,7 @@ module sf_warnings
                        W_CHARACTER_TRUNCATION, W_FORMAT_REVERSION, W_FORMAT_UNUSED, W_UNNAMED_OPTIONAL, W_UNUSED, &
                        W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
                        W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
-                       W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, &
+                       W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, W_UNGUARDED_OPTIONAL, W_SHADOW, &
                        i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
@@ -82,6 +82,10 @@ module sf_warnings
     integer, allocatable :: procs(:)
     integer :: nprocs = 0
     logical, allocatable :: seen(:)
+    !> `-Wunguarded-optional`: the unit being checked, its OPTIONAL dummies and
+    !> those already reported (" a b ").
+    integer :: opt_unit = 0
+    character(:), allocatable :: opt_names, opt_warned
     !> The units enclosing the statement the typed warnings look at
     !> (module, procedure, internal procedure), for declarations.
     integer :: scopes(32), nscopes = 0
@@ -165,6 +169,7 @@ contains
         case (N_FILE, N_MODULE, N_CONTAINS)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_PRIVATE)) call unused_module(n)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_ONLY)) call unused_imports(n)
+            if (nodes(n)%kind == N_MODULE .and. warning_on(W_SHADOW)) call shadowed_module(n)
             do i = 1, nkids(n)
                 call units(kid(n, i))
             end do
@@ -172,6 +177,7 @@ contains
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNUSED_DUMMY)) call unused_args(n)
             if (warning_on(W_UNUSED_LABEL)) call unused_unit_labels(n)
             if (warning_on(W_UNREACHABLE) .or. warning_on(W_ZEROTRIP)) call unreachable(n, n)
+            if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNGUARDED_OPTIONAL)) call unguarded_optional(n)
             if (nodes(n)%kind == N_FUNCTION .and. (warning_on(W_MISSING_INTENT) .or. &
                 warning_on(W_COULD_BE_INTENT_IN) .or. warning_on(W_COULD_BE_INTENT_OUT))) call intents(n)
             if (warning_on(W_UNUSED_ONLY)) call unused_imports(n)
@@ -2782,6 +2788,381 @@ contains
             cfield = 0
         end select
     end function cfield
+
+    ! ------------------------------------------------- shadowed module data
+
+    !> -Wshadow for module m: a local variable or named constant of one of
+    !> its procedures (or of their internal procedures) with the name of a
+    !> variable or named constant of the module. The local declaration makes
+    !> a new entity that hides the module's (F2018 19.5.1.4), so the
+    !> procedure neither sees nor sets the module's: a copy left behind when
+    !> COMMON became module variables, or a name chosen twice. Not a dummy
+    !> argument or result, and not an internal procedure's local that hides
+    !> one of its host procedure's, which is how it keeps a loop index of its
+    !> own.
+    subroutine shadowed_module(m)
+        integer, intent(in) :: m
+        integer :: i, u
+        character(:), allocatable :: names
+        names = ' '
+        do i = 1, nkids(m)
+            u = kid(m, i)
+            if (nodes(u)%kind == N_DECL) call data_names(u, names)
+        end do
+        if (len_trim(names) == 0) return
+        do i = 1, nkids(m)
+            u = kid(m, i)
+            if (nodes(u)%kind == N_FUNCTION) call shadowed_in(u, names, m)
+        end do
+    end subroutine shadowed_module
+
+    !> Appends to names (" a b ") the data objects that declaration st
+    !> declares: not procedures.
+    subroutine data_names(st, names)
+        integer, intent(in) :: st
+        character(:), allocatable, intent(inout) :: names
+        integer :: e
+        if (nodes(st)%op == BASE_PROCEDURE) return
+        if (iand(nodes(st)%ival, int(DECL_EXTERNAL, i8)) /= 0) return
+        do e = 1, nkids(st)
+            names = names//nodes(kid(st, e))%name//' '
+        end do
+    end subroutine data_names
+
+    !> The locals of procedure f that hide a data object of module m named
+    !> in names, then those of its internal procedures, for which its own
+    !> locals and dummies hide the module's.
+    recursive subroutine shadowed_in(f, names, m)
+        integer, intent(in) :: f, m
+        character(*), intent(in) :: names
+        character(:), allocatable :: mine, inner, nm, res, what, effect
+        integer :: i, j, st, e, args
+        args = nodes(f)%a
+        res = nodes(f)%name
+        if (nodes(f)%b > 0) res = nodes(nodes(f)%b)%name
+        mine = ' '
+        if (args > 0) then
+            do j = 1, nkids(args)
+                mine = mine//nodes(kid(args, j))%name//' '
+            end do
+        end if
+        do i = 1, nkids(f)
+            st = kid(f, i)
+            if (nodes(st)%kind == N_CONTAINS) exit
+            if (nodes(st)%kind /= N_DECL) cycle
+            if (nodes(st)%op == BASE_PROCEDURE .or. iand(nodes(st)%ival, int(DECL_EXTERNAL, i8)) /= 0) cycle
+            do e = 1, nkids(st)
+                nm = nodes(kid(st, e))%name
+                if (index(mine, ' '//nm//' ') > 0 .or. nm == res .or. nm == nodes(f)%name) cycle
+                if (index(names, ' '//nm//' ') > 0) then
+                    if (module_constant(m, nm)) then
+                        what = 'named constant'
+                        effect = 'the procedure does not see its value'
+                    else
+                        what = 'variable'
+                        effect = 'the procedure neither sees nor sets the module''s'
+                    end if
+                    call warning(W_SHADOW, nodes(kid(st, e))%line, nodes(kid(st, e))%col, '"'//nm//'" declared in "'// &
+                                 nodes(f)%name//'" hides the '//what//' of that name of module "'//nodes(m)%name// &
+                                 '": '//effect)
+                end if
+                mine = mine//nm//' '
+            end do
+        end do
+        ! (Its internal procedures: the module's names it does not hide.)
+        inner = ' '
+        nm = adjustl(names)
+        do while (len_trim(nm) > 0)
+            j = index(nm, ' ')
+            if (index(mine, ' '//nm(1:j - 1)//' ') == 0) inner = inner//nm(1:j - 1)//' '
+            nm = adjustl(nm(j:))
+        end do
+        if (len_trim(inner) == 0) return
+        do i = 1, nkids(f)
+            st = kid(f, i)
+            if (nodes(st)%kind /= N_CONTAINS) cycle
+            do j = 1, nkids(st)
+                if (nodes(kid(st, j))%kind == N_FUNCTION) call shadowed_in(kid(st, j), inner, m)
+            end do
+        end do
+    end subroutine shadowed_in
+
+    !> Whether module m declares name as a named constant.
+    logical function module_constant(m, name) result(yes)
+        integer, intent(in) :: m
+        character(*), intent(in) :: name
+        integer :: i, e, st
+        yes = .false.
+        do i = 1, nkids(m)
+            st = kid(m, i)
+            if (nodes(st)%kind /= N_DECL) cycle
+            if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+            do e = 1, nkids(st)
+                if (nodes(kid(st, e))%name == name) yes = .true.
+            end do
+        end do
+    end function module_constant
+
+    ! ------------------------------------------- unguarded OPTIONAL dummies
+
+    !> -Wunguarded-optional for procedure f: each reference to one of its
+    !> OPTIONAL dummy arguments where no enclosing test has found it present:
+    !> the condition of an IF (or ELSE IF) or of a conditional expression, the
+    !> first operand of .AND. or .OR., the mask of MERGE (the last three
+    !> also reported by -Wshort-circuit and -Wmerge-guard), or an earlier IF of
+    !> the same block that leaves it when the dummy is absent
+    !> (`if (.not. present(b)) return`). A reference to an absent dummy is not
+    !> allowed (F2018 15.5.2.12); sfort stops there at run time, but only on a
+    !> run that omits it. Not references in PRESENT, nor the dummy passed to
+    !> an OPTIONAL dummy of a procedure of the file, as a keyword or later
+    !> argument of an intrinsic, or to a procedure of no known interface.
+    !> Each dummy is reported once. A test through a variable
+    !> (`have_b = present(b)`) is not followed, hence not in -Wall.
+    subroutine unguarded_optional(f)
+        integer, intent(in) :: f
+        integer :: k, args
+        character(:), allocatable :: nm
+        args = nodes(f)%a
+        if (args <= 0) return
+        opt_names = ' '
+        do k = 1, nkids(args)
+            nm = nodes(kid(args, k))%name
+            if (nm == '*') cycle
+            if (iand(decl_bits(f, nm), int(DECL_OPTIONAL, i8)) /= 0) opt_names = opt_names//nm//' '
+        end do
+        if (len_trim(opt_names) == 0) return
+        opt_unit = f
+        opt_warned = ' '
+        call opt_block(f, ' ')
+    end subroutine unguarded_optional
+
+    !> The DECL_ bits of the declarations of name in unit f.
+    integer(i8) function decl_bits(f, name) result(b)
+        integer, intent(in) :: f
+        character(*), intent(in) :: name
+        integer :: q, st, e
+        b = 0
+        do q = 1, nkids(f)
+            st = kid(f, q)
+            if (nodes(st)%kind == N_CONTAINS) exit
+            if (nodes(st)%kind /= N_DECL) cycle
+            do e = 1, nkids(st)
+                if (nodes(kid(st, e))%name == name) b = ior(b, nodes(st)%ival)
+            end do
+        end do
+    end function decl_bits
+
+    !> The statements of n in order, those found present by known (" b c "),
+    !> to which an IF that leaves the block when one is absent adds it.
+    recursive subroutine opt_block(n, known)
+        integer, intent(in) :: n
+        character(*), intent(in) :: known
+        character(:), allocatable :: now
+        integer :: i, s, arm, last
+        now = known
+        do i = 1, nkids(n)
+            s = kid(n, i)
+            if (nodes(s)%kind == N_CONTAINS) exit
+            call opt_walk(s, now)
+            if (nodes(s)%kind /= N_IF .or. nkids(s) /= 1) cycle
+            arm = kid(s, 1)
+            if (nodes(arm)%a <= 0 .or. nkids(arm) == 0) cycle
+            last = kid(arm, nkids(arm))
+            select case (nodes(last)%kind)
+            case (N_RETURN, N_STOP, N_EXIT, N_CYCLE, N_GOTO)
+                now = now//present_tested(nodes(arm)%a, .false.)
+            end select
+        end do
+    end subroutine opt_block
+
+    !> The dummies test t finds present when it is true (when_true) or false,
+    !> as " b c ".
+    function present_tested(t, when_true) result(s)
+        integer, intent(in) :: t
+        logical, intent(in) :: when_true
+        character(:), allocatable :: s, names, v
+        integer :: p
+        names = ' '
+        call tested(t, when_true, names)
+        s = ' '
+        do
+            names = adjustl(names)
+            if (len_trim(names) == 0) exit
+            p = index(names, ' ')
+            v = names(1:p - 1)
+            names = names(p:)
+            if (len(v) > 8) then
+                if (v(len(v) - 7:) == ':present') s = s//v(1:len(v) - 8)//' '
+            end if
+        end do
+    end function present_tested
+
+    !> The references under n, those found present by known.
+    recursive subroutine opt_walk(n, known)
+        integer, intent(in) :: n
+        character(*), intent(in) :: known
+        character(:), allocatable :: now
+        integer :: i, arm, c
+        if (n <= 0 .or. n > size(nodes)) return
+        select case (nodes(n)%kind)
+        case (N_DECL, N_INTERFACE, N_FUNCTION, N_CONTAINS, N_USE, N_IMPLICIT_NONE, N_TYPEDEF, N_DATA, N_NAMELIST, &
+              N_EQUIV, N_COMMON, N_ACCESS, N_ENUM_TYPE, N_ATTR)
+        case (N_NAME)
+            call opt_ref(nodes(n)%name, n, known)
+        case (N_IF)
+            now = known
+            do i = 1, nkids(n)
+                arm = kid(n, i)
+                c = nodes(arm)%a
+                if (c > 0) then
+                    call opt_walk(c, now)
+                    call opt_block(arm, now//present_tested(c, .true.))
+                    now = now//present_tested(c, .false.)
+                else
+                    call opt_block(arm, now)
+                end if
+            end do
+        case (N_COND)
+            now = known
+            do i = 1, nkids(n), 2
+                if (i == nkids(n)) then
+                    call opt_walk(kid(n, i), now)
+                    exit
+                end if
+                c = kid(n, i)
+                call opt_walk(c, now)
+                call opt_walk(kid(n, i + 1), now//present_tested(c, .true.))
+                now = now//present_tested(c, .false.)
+            end do
+        case (N_BINARY)
+            call opt_walk(nodes(n)%a, known)
+            if (nodes(n)%op == OP_AND) then
+                call opt_walk(nodes(n)%b, known//present_tested(nodes(n)%a, .true.))
+            else if (nodes(n)%op == OP_OR) then
+                call opt_walk(nodes(n)%b, known//present_tested(nodes(n)%a, .false.))
+            else
+                call opt_walk(nodes(n)%b, known)
+            end if
+        case (N_CALL, N_CALL_STMT)
+            call opt_call(n, known)
+        case default
+            call opt_walk(nodes(n)%a, known)
+            call opt_walk(nodes(n)%b, known)
+            call opt_walk(cfield(n), known)
+            call opt_walk(dfield(n), known)
+            call opt_block(n, known)
+        end select
+    end subroutine opt_walk
+
+    !> A function reference, array element or section, or CALL n: its
+    !> arguments, of which an OPTIONAL dummy given whole may be passed on
+    !> absent to an OPTIONAL dummy.
+    recursive subroutine opt_call(n, known)
+        integer, intent(in) :: n
+        character(*), intent(in) :: known
+        character(:), allocatable :: name, kw
+        integer :: i, x, f, ts, fs, mk
+        logical :: intrinsic, array
+        name = nodes(n)%name
+        if (nodes(n)%kind == N_CALL .and. name == 'present') return
+        if (nodes(n)%kind == N_CALL_STMT) call opt_walk(nodes(n)%a, known)
+        ! (A dummy procedure called, or an element of an OPTIONAL array.)
+        call opt_ref(name, n, known)
+        if (nodes(n)%kind == N_CALL .and. name == 'merge' .and. nkids(n) == 3) then
+            ts = kid(n, 1)
+            fs = kid(n, 2)
+            mk = kid(n, 3)
+            do i = 1, 3
+                x = kid(n, i)
+                if (nodes(x)%kind /= N_KWARG) cycle
+                select case (nodes(x)%name)
+                case ('tsource'); ts = nodes(x)%a
+                case ('fsource'); fs = nodes(x)%a
+                case ('mask'); mk = nodes(x)%a
+                end select
+            end do
+            ts = unkw(ts)
+            fs = unkw(fs)
+            mk = unkw(mk)
+            call opt_walk(mk, known)
+            call opt_walk(ts, known//present_tested(mk, .true.))
+            call opt_walk(fs, known//present_tested(mk, .false.))
+            return
+        end if
+        f = proc_named(name)
+        intrinsic = is_intrinsic(name)
+        ! (An array of the unit, whose subscripts are references.)
+        array = declared(opt_unit, name) .or. index(opt_names, ' '//name//' ') > 0
+        do i = 1, nkids(n)
+            x = kid(n, i)
+            kw = ''
+            if (nodes(x)%kind == N_KWARG) then
+                kw = nodes(x)%name
+                x = nodes(x)%a
+            end if
+            if (x <= 0) cycle
+            if (nodes(x)%kind == N_NAME .and. .not. array) then
+                if (index(opt_names, ' '//nodes(x)%name//' ') > 0) then
+                    if (passed_on(f, intrinsic, i, kw)) cycle
+                end if
+            end if
+            call opt_walk(x, known)
+        end do
+    contains
+        integer function unkw(y) result(z)
+            integer, intent(in) :: y
+            z = y
+            if (z > 0) then
+                if (nodes(z)%kind == N_KWARG) z = nodes(z)%a
+            end if
+        end function unkw
+    end subroutine opt_call
+
+    !> Whether a dummy given whole as argument i (keyword kw, or '') of
+    !> procedure f (0 or -1 if none or not one of the file's) may be absent:
+    !> the procedure's dummy there is OPTIONAL, an intrinsic's argument other
+    !> than its first, or the interface is not known.
+    logical function passed_on(f, intrinsic, i, kw) result(yes)
+        integer, intent(in) :: f, i
+        logical, intent(in) :: intrinsic
+        character(*), intent(in) :: kw
+        integer :: args, k
+        character(:), allocatable :: dn
+        yes = .true.
+        if (f > 0) then
+            args = nodes(f)%a
+            if (args <= 0) return
+            dn = ''
+            if (len(kw) > 0) then
+                dn = kw
+            else if (i <= nkids(args)) then
+                dn = nodes(kid(args, i))%name
+            end if
+            if (len(dn) == 0) return
+            do k = 1, nkids(args)
+                if (nodes(kid(args, k))%name == dn) then
+                    yes = iand(decl_bits(f, dn), int(DECL_OPTIONAL, i8)) /= 0
+                    return
+                end if
+            end do
+        else if (intrinsic) then
+            yes = len(kw) > 0 .or. i > 1
+        end if
+    end function passed_on
+
+    !> A reference to name at node at: reported if it is an OPTIONAL dummy
+    !> not found present (known) and not reported yet.
+    subroutine opt_ref(name, at, known)
+        character(*), intent(in) :: name, known
+        integer, intent(in) :: at
+        if (index(opt_names, ' '//name//' ') == 0) return
+        if (index(known, ' '//name//' ') > 0) return
+        if (index(opt_warned, ' '//name//' ') > 0) return
+        opt_warned = opt_warned//name//' '
+        call warning(W_UNGUARDED_OPTIONAL, nodes(at)%line, nodes(at)%col, 'OPTIONAL dummy argument "'//name// &
+                     '" is used where no test has found it present: if it is absent, the reference is an error; '// &
+                     'test present('//name//') first')
+    end subroutine opt_ref
 
     !> Field d of node n where it is a node (for an N_TYPEDEF a flag): else 0.
     integer function dfield(n)

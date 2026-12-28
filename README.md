@@ -109,7 +109,11 @@ nothing changes, or whose value on entry is never used), `conversion` (an
 assignment that may change a value, as gfortran's), `implicit-open` (READ
 or WRITE on a unit no OPEN opens, which uses a file `fort.N`),
 `unreachable` (a statement after RETURN, STOP, GO TO, EXIT or CYCLE) and
-`zerotrip` (a DO loop with no iterations); and, of style,
+`zerotrip` (a DO loop with no iterations), `shadow` (a local variable of a
+module procedure with the name of a variable of its module, which it
+hides); in -Wextra, not -Wall,
+`unguarded-optional` (an OPTIONAL dummy used where no IF has tested
+PRESENT, which is an error whenever it is absent); and, of style,
 `missing-intent` (a dummy with no INTENT, and the one it can have),
 `unnamed-optional` (an argument of an OPTIONAL dummy of a procedure with
 an explicit interface given by position, not with its keyword) and

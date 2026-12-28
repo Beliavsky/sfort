@@ -10,7 +10,7 @@
 !> main program, each external procedure, each module procedure and each
 !> module's specification part. An internal procedure belongs to its host.
 module sf_typing
-    use sf_base, only: i8, int_str, fixed_line, real_kind_for, int_kind_for, logical_kind_for
+    use sf_base, only: i8, int_str, fixed_line, real_kind_for, int_kind_for, logical_kind_for, local_line
     use sf_ast
     use sf_gnu, only: gnu_standard_form, gnu_bitwise, gnu_function
     use sf_std, only: std_level, intrinsic_year, STANDARD_FUNCTIONS
@@ -1069,7 +1069,7 @@ contains
             if (allocated(ext_why(p)%s)) cycle
             why = call_mismatch(e, p, pcall_scope(i), bad)
             if (len(why) == 0) cycle
-            ext_why(p)%s = why//' (line '//int_str(int(nodes(e)%line, i8))//')'
+            ext_why(p)%s = why//' (line '//int_str(int(local_line(nodes(e)%line), i8))//')'
             ! (A procedure passed for a variable that is the caller's own
             ! EXTERNAL dummy of unknown kind: gfortran then takes that dummy
             ! for a subroutine, and rejects a function passed to the caller.)
@@ -1082,7 +1082,7 @@ contains
             if (x <= 0 .or. x > size(ext_why)) cycle
             if (allocated(ext_why(x)%s)) cycle
             ext_why(x)%s = 'passes its dummy procedure '//nodes(bad)%name//' on for a variable (line '// &
-                           int_str(int(nodes(e)%line, i8))//')'
+                           int_str(int(local_line(nodes(e)%line), i8))//')'
         end do
     end subroutine check_file_calls
 
