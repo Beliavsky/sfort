@@ -9,9 +9,9 @@ each category becomes a directory OUT/CATEGORY that is a complete fpm
 package, with each code's library (module NAME_mod) and the libraries its
 test uses in src/, its test program in test/, and the tests' data files in
 the package's directory. A code whose test burkardt_modules.py did not
-keep, or whose library states no license or has another author's
-copyright notice, is left out and listed in OUT/report.txt with the
-reason.
+keep is left out and listed in OUT/report.txt with the reason. A library
+that states no license or has another author's copyright notice is kept,
+with a note in the package's README and fpm.toml (and no LICENSE file).
 
 Usage:
   python tools/burkardt_modules.py --out MODS
@@ -170,6 +170,7 @@ def make_package(cat, codes, args, rep, report):
     os.makedirs(os.path.join(pdir, "src"))
     os.makedirs(os.path.join(pdir, "test"))
     kept, files, lic = [], [], set()
+    notes = {}  # library: its license note
     for code, desc in codes:
         t = rep.get(code + "_test")
         if t is None:
@@ -185,16 +186,15 @@ def make_package(cat, codes, args, rep, report):
         tdir = os.path.dirname(tfile)
         text = open(tfile, encoding="utf-8").read()
         used = used_files(args.modules, text)
-        why = ""
         for f in used:
             n = os.path.basename(os.path.dirname(f))
             note = rep.get(n, "")
-            if "copyright notice" in note or "no license" in note:
-                why = "left out: " + n + " " + note.split("; ", 1)[1]
-                break
-        if why:
-            report.append((cat, code, why))
-            continue
+            if "copyright notice" in note:
+                notes[n] = "some of its routines are copyrighted by Shanjie Zhang and Jianming Jin " \
+                           "(*Computation of Special Functions*, 1996), who permit incorporating them " \
+                           "into a user program provided the copyright is acknowledged"
+            elif "no license" in note:
+                notes[n] = "its source states no license; ask its author before using it beyond study"
         for f in used:
             if f not in files:
                 files.append(f)
@@ -221,10 +221,15 @@ def make_package(cat, codes, args, rep, report):
         fortran = ("\n[fortran]\n# (Some dummy procedures are EXTERNAL, as in the original codes.)\n"
                    "implicit-external = true\n")
     lic.discard("")
+    license = "MIT" if lic <= {"MIT"} else " AND ".join(sorted(lic))
+    if notes:
+        license += " AND LicenseRef-see-README"
     with open(os.path.join(pdir, "fpm.toml"), "w", newline="\n") as f:
-        f.write(FPM_TOML.format(name=pkg, license="MIT" if lic <= {"MIT"} else " AND ".join(sorted(lic)),
+        if notes:
+            f.write("# Some libraries' licenses need care: see README.md.\n")
+        f.write(FPM_TOML.format(name=pkg, license=license,
                                 desc="John Burkardt's Fortran 90 codes: " + cat, fortran=fortran))
-    if lic <= {"MIT"}:
+    if lic <= {"MIT"} and not notes:
         with open(os.path.join(pdir, "LICENSE"), "w", newline="\n") as f:
             f.write(MIT)
     with open(os.path.join(pdir, "README.md"), "w", newline="\n") as f:
@@ -247,7 +252,10 @@ def make_package(cat, codes, args, rep, report):
                         - {c[0] for c in kept} - {"sfort_kinds"})
         if others:
             f.write("\nLibraries the tests use, also modules here: " + ", ".join(others) + ".\n")
-        f.write("\nLicense: " + (", ".join(sorted(lic)) or "MIT") + ", as the sources state.\n")
+        f.write("\nLicense: " + (", ".join(sorted(lic)) or "MIT") + ", as the sources state" +
+                (", but for these:\n\n" if notes else ".\n"))
+        for n in sorted(notes):
+            f.write("- **" + n + "**: " + notes[n] + ".\n")
     return pdir
 
 

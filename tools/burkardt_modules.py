@@ -17,7 +17,11 @@ burkardt_packages.py:
                                sgmga_test/sgmga_size_test.f90, stays there)
   OUT/sfort_kinds/             the module of the kind dp that the others use
   OUT/report.txt               what became of each code, and why
-  OUT/README.md
+  OUT/README.md                what the directory holds, and the libraries
+                               whose license needs care: those that state no
+                               license, or have routines under another
+                               author's copyright (kept, with a note in the
+                               README and their fpm.toml)
 
 A code with a corrected copy (the repository of corrections) is converted
 from that. Each library is converted once, in the context of its own test
@@ -500,7 +504,7 @@ def fixed_check(srcs, corpus, work, rund):
 
 LIB_TOML = """name = "{name}"
 version = "0.1.0"
-license = "{license}"
+{license_note}license = "{license}"
 author = "John Burkardt"
 maintainer = ""
 description = "{name}: John Burkardt's Fortran 90 code as module {name}_mod"
@@ -647,10 +651,98 @@ def write_library(out, name, lib, report_note):
     fortran = ""
     if EXTERNAL.search(lib["text"]):
         fortran = "\n[fortran]\n# (Some dummy procedures are EXTERNAL, as in the original code.)\nimplicit-external = true\n"
-    lic = licenses([lib["source"]])
+    lic = " AND ".join(sorted(licenses([lib["source"]])))
+    note = license_note(lib["source"])
+    # (Kept with a note: a source that states no license, or that has
+    # routines under another author's copyright, such as Zhang and Jin's.)
+    comment = ""
+    if note == "states no license":
+        comment = "# The source states no license: ask its author before using it beyond study.\n"
+        lic = "unstated"
+    elif note:
+        comment = ("# Some routines are copyrighted by Shanjie Zhang and Jianming Jin, who permit\n"
+                   "# their use in a program that acknowledges the copyright (see their comments);\n"
+                   "# the license below covers the rest.\n")
+        lic = (lic or "unstated") + " AND LicenseRef-other-copyright"
     open(os.path.join(d, "fpm.toml"), "w", newline="\n").write(
-        LIB_TOML.format(name=name, license=" AND ".join(sorted(lic)) or "see the source",
+        LIB_TOML.format(name=name, license=lic or "unstated", license_note=comment,
                         fortran=fortran, deps=deps))
+
+
+README = """# Burkardt-Fortran-Modules
+
+John Burkardt's Fortran 90 codes
+([his site](https://people.sc.fsu.edu/~jburkardt/f_src/f_src.html),
+[collected](https://github.com/Beliavsky/Burkardt-Fortran-90-codes)) with
+every procedure in a module. This is not an official distribution of his
+codes.
+
+- `NAME/NAME.f90` is library NAME as module `NAME_mod`, and `NAME/fpm.toml`
+  makes the directory an fpm package that depends on the libraries it uses.
+- `NAME_test/NAME_test.f90` is its test program, which USEs the modules,
+  with the test's data files and the original program's output
+  `NAME_test.txt`.
+- `sfort_kinds/` holds the kind `dp` the modules use.
+- `report.txt` says what became of each code, and why.
+
+The modules were written by the Fortran backend of
+[sfort](https://github.com/Beliavsky/sfort) (`--emit-fortran --keep-unused
+--module-name`; tests with `--library-module`), from the
+[corrected copies](https://github.com/Beliavsky/Burkardt-Fortran-90-codes-changes)
+where they exist ({nfixed} codes). Each test was kept only if, built with
+gfortran from these files, it prints what the original program prints (but
+for dates and times; with the random seed and the clocks fixed where its
+runs differ) and passes gfortran's run-time checks (`-fcheck=all`).
+
+Having the procedures in modules gives every call an explicit interface, so
+compilers check the arguments, and gives each library its own namespace:
+helpers that many of his libraries copy (`timestamp`, `r8vec_print`,
+`get_unit`, ...) are public only in their home library (the library of that
+name, or r8lib, i4lib, ...), so a program can use several modules at once.
+
+{nt} test programs and {nl} libraries are here.
+
+## Using a module with fpm
+
+In your fpm.toml, with this repository at `../Burkardt-Fortran-Modules`:
+
+```toml
+[dependencies]
+r8lib = {{ path = "../Burkardt-Fortran-Modules/r8lib" }}
+```
+
+and in your code `use r8lib_mod`.
+
+## Licenses
+
+Each library's fpm.toml gives the license its source states: most are MIT,
+some GNU LGPL or GPL. These need care:
+
+{notes}
+"""
+
+
+def write_readme(out, report):
+    """OUT/README.md: what the directory holds, how it was made, and the
+    libraries whose license needs care (from report)."""
+    lines = []
+    for n in sorted(report):
+        v = report[n]
+        if n.endswith("_test") or not v.startswith("kept"):
+            continue
+        if "states no license" in v:
+            lines.append("- **{}**: its source states no license. It is here for study; ask its "
+                         "author before using it beyond that.".format(n))
+        elif "copyright notice" in v:
+            lines.append("- **{}**: some of its routines are copyrighted by Shanjie Zhang and "
+                         "Jianming Jin (*Computation of Special Functions*, 1996), who permit "
+                         "incorporating them into a user program provided the copyright is "
+                         "acknowledged, as each routine's comments say.".format(n))
+    nt = sum(1 for k, v in report.items() if k.endswith("_test") and v.startswith("kept"))
+    nl = sum(1 for k, v in report.items() if not k.endswith("_test") and v.startswith("kept"))
+    nfixed = sum(1 for k, v in report.items() if not k.endswith("_test") and "corrected copy" in v)
+    with open(os.path.join(out, "README.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(README.format(nt=nt, nl=nl, nfixed=nfixed, notes="\n".join(lines) or "(none)"))
 
 
 def main():
@@ -762,6 +854,7 @@ def main():
     with open(os.path.join(args.out, "report.txt"), "w", newline="\n") as f:
         for n in sorted(report):
             f.write("{}\t{}\n".format(n, report[n]))
+    write_readme(args.out, report)
     nt = sum(1 for k, v in report.items() if k.endswith("_test") and v.startswith("kept"))
     nl = sum(1 for k, v in report.items() if not k.endswith("_test") and v.startswith("kept"))
     print("{} of {} tests kept, {} libraries ({:.0f} s); report: {}".format(

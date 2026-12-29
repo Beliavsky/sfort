@@ -511,6 +511,10 @@ or r8lib, i4lib, ...) and where something imports it; a test imports a copy
 identical to the home's from the home. Copies that differ from the home's
 (most `timestamp`s write the day as `i2`, the timestamp library's as `i2.2`)
 stay public where tests import them. Step 4: `c:\fortran\Burkardt-Fortran-Modules`.
+Codes that state no license (hyper_2f1) or have routines copyrighted by
+Zhang and Jin (special_functions and 10 more) are kept, with a note in the
+README the tool writes and in their fpm.toml (decided 2026-12-29; so does
+burkardt_packages.py).
 
 ## A branch allowing other languages
 
