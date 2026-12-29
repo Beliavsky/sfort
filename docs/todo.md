@@ -30,9 +30,6 @@ code-bugs.md (polyominoes' unset `mq` made 0 empties `q`, and gfortran
 `-fcheck=all` stops there too), and test_zero and qr_solve differ in
 rounding (problem 18 is `(x-1)**7` written term by term near 1).
 
-Found on the way: list-directed output of a COMPLEX infinity is
-`(-Infinity,-Infinity)` in sfort, `(-Inf,-Inf)` in gfortran.
-
 ## Backend: OPTIONAL arguments the whole program decides
 
 For a complete program, the backend could specialize OPTIONAL dummies by

@@ -262,7 +262,7 @@ revisions; **N/A** is compiler behavior rather than language.
 
 | Feature | Introduced | Status | Notes | Tests |
 |---|---|---|---|---|
-| List-directed output | F77 or earlier | ✅ | Exactly as gfortran lays it out | list_directed |
+| List-directed output | F77 or earlier | ✅ | Exactly as gfortran lays it out (an infinite part of a COMPLEX value is `Inf`, a REAL infinity `Infinity`) | list_directed, list_complex_infinity |
 | Formatted output: A, I, F, L, X, `/`, `:`, I0, F0.d | Mixed | ✅ | Items of a format are separated by commas (none needed after kP or a string, or around `/` and `:`); a format without one, `(F5.1 F5.1)`, is compiled, and stops the program when used, as in gfortran ("Missing comma between descriptors") | formatted_output, format_missing_comma |
 | E, ES, EN, D and G edit descriptors, including Ew.dEe, G0 and G0.d | Mixed | ✅ |  | formatted_output, feature_format_e |
 | B, O, Z edit descriptors | F90 | ✅ | For REAL and COMPLEX output items, the bits of the value (F2008). For a CHARACTER output item, as a gfortran extension, the code of its first character, and for a LOGICAL one 1 or 0; errors with `-std=` | formatted_output, format_bz_character, std_z_character, boz_real_output, boz_logical_output, std_z_logical |

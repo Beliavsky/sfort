@@ -16,7 +16,7 @@ contains
         logical :: m
         character :: d
         complex :: z
-        print *, j, y, m, iachar(d), real(z), aimag(z)
+        print *, j, y, m, iachar(d), z
     end subroutine s
 end program finit_values
 ! SFORT-OPTIONS: -finit-integer=-7 -finit-real=-inf -finit-logical=true -finit-character=66

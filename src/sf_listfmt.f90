@@ -8,7 +8,8 @@
 !>   12 (REAL(4)) or 20 (REAL(8)) columns plus 4 or 5 trailing blanks. Otherwise
 !>   1P E form with a 2-digit (REAL(4)) or 3-digit (REAL(8)) exponent in 16 or
 !>   25 columns. Zero prints as "0." followed by digits-1 zeros. Infinity and
-!>   NaN are right-justified in 16 or 25 columns without trailing blanks.
+!>   NaN are right-justified in 16 or 25 columns without trailing blanks
+!>   (in a COMPLEX value an infinity is "Inf").
 !>   LOGICAL: "T" or "F".
 !> The caller adds the one-blank separator before each item.
 module sf_listfmt
@@ -65,9 +66,19 @@ contains
         complex(dp), intent(in) :: v
         integer, intent(in) :: kind
         character(:), allocatable :: s
-        s = '('//trim(adjustl(ld_real(real(v, dp), kind, .true.)))//merge(';', ',', ld_comma)// &
-            trim(adjustl(ld_real(aimag(v), kind, .true.)))//')'
+        s = '('//part(real(v, dp))//merge(';', ',', ld_comma)//part(aimag(v))//')'
         s = repeat(' ', max(0, merge(53, 35, kind == 8) - len(s)))//s
+    contains
+        !> A part without blanks; an infinity as "Inf" (with its sign), as
+        !> gfortran writes it in a COMPLEX value.
+        function part(x) result(p)
+            real(dp), intent(in) :: x
+            character(:), allocatable :: p
+            integer :: k
+            p = trim(adjustl(ld_real(x, kind, .true.)))
+            k = index(p, 'Infinity')
+            if (k > 0) p = p(1:k - 1)//'Inf'
+        end function part
     end function ld_complex
 
     !> With the statement's modes: a decimal comma, a plus sign.
