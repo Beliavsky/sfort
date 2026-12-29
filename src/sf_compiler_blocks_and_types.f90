@@ -628,7 +628,7 @@ contains
     !> when one applies. The value is converted to the variable's type.
     module recursive subroutine gen_assign(s)
         integer, value :: s
-        integer :: id, pc, t, dt, pc0, src
+        integer :: id, pc, t, dt, pc0, src, skip
         type(val_t) :: v
         type(sref_t) :: tr
         logical :: user
@@ -768,9 +768,25 @@ contains
                 end if
             end if
         end if
+        ! y = x converted, or of CHARACTER: an undefined x makes y undefined,
+        ! skipping the conversion (see copy_source).
+        skip = 0
+        if (nodes(nodes(s)%b)%kind == N_NAME .and. .not. own_result(id) .and. &
+            .not. syms(id)%cdeferred .and. (v%slot /= syms(id)%slot .or. bank_of(v%ty) /= bank_of(syms(id)%ty))) then
+            src = lookup(nodes(nodes(s)%b)%name)
+            if (src > 0) then
+                if (syms(src)%rank == 0 .and. syms(src)%proc == 0 .and. syms(src)%slot == v%slot .and. &
+                    .not. syms(src)%is_param) &
+                    skip = emit(OP_SKIP_UNDEF, syms(id)%slot, v%slot, bank_of(v%ty), 0, bank_of(syms(id)%ty), &
+                                at_line, at_col)
+            end if
+        end if
         v = convert(v, syms(id)%ty)
         ! The operation computing the value can store it in the variable itself.
-        if (retarget(pc0, v%slot, syms(id)%slot, bank_of(syms(id)%ty))) return
+        if (retarget(pc0, v%slot, syms(id)%slot, bank_of(syms(id)%ty))) then
+            if (skip > 0) call patch_target(skip, prog%nc + 1)
+            return
+        end if
         select case (bank_of(syms(id)%ty))
         case (BANK_INT); pc = emit(OP_MOVI, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         case (BANK_REAL); pc = emit(OP_MOVR, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
@@ -784,6 +800,7 @@ contains
             end if
         case default; pc = emit(OP_MOVL, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         end select
+        if (skip > 0) call patch_target(skip, prog%nc + 1)
     contains
         !> f(...) = x, for a function f with a POINTER array result (F2008:
         !> the reference is a variable): x goes to the result's target,

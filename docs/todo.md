@@ -9,9 +9,14 @@ names a variable, or a section of an array, of the variable's type copies
 each value with whether it is defined (DESIGN.md, Storage), so
 `linpack_bench`, `hankel_cholesky` and `hypergeometric` run as with
 gfortran; `codepack_test` now stops at a real bug of its own
-(code-bugs.md). Not covered: CHARACTER scalars and deferred-length CHARACTER
-arrays, copies with a conversion of type or kind, and components of derived types (structure assignment
-already copies the defined flags of ALLOCATABLE components).
+(code-bugs.md). CHARACTER scalars and copies with a conversion of type or
+kind followed (2026-12-29), though none of the 33 Burkardt programs stopped
+by an undefined value then (results_manifests_20261219_2215.jsonl) is helped:
+they stop at bugs of their own, or at copies of single elements (`ufull(i,j)
+= u(k)`, `r = r_stack(istack)`), whose values are printed later anyway. Not
+covered: deferred-length CHARACTER (scalars and arrays), elements, and
+components of derived types (structure assignment already copies the
+defined flags of ALLOCATABLE components).
 
 ## Backend: OPTIONAL arguments the whole program decides
 

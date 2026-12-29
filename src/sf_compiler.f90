@@ -3300,6 +3300,10 @@ module sf_compiler
             integer, value :: id
         end function own_result
 
+        module integer function convert_keeping(av, from, want) result(t)
+            integer, value :: av, from, want
+        end function convert_keeping
+
         module subroutine store_copy(id, src)
             integer, value :: id, src
         end subroutine store_copy

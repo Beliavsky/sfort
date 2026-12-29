@@ -348,6 +348,7 @@ contains
         real(dp) :: u, w
         integer :: op, d, a, b, c, k
         integer, allocatable :: code(:, :)
+        logical :: ok
 
         constant_mode = const_eval
         if (allocated(ib)) deallocate (ib, idf)
@@ -425,6 +426,29 @@ contains
                 if (.not. getl(a)) pc = b - 1
             case (OP_JMPT)
                 if (getl(a)) pc = b - 1
+            case (OP_SKIP_UNDEF)
+                ! a = slot, b = its bank, c = target: if a is not defined, slot
+                ! d (when d > 0) of bank k becomes not defined and execution
+                ! goes to c
+                select case (b)
+                case (BANK_INT); ok = idf(a)
+                case (BANK_REAL); ok = rdf(a)
+                case (BANK_COMPLEX); ok = zdf(a)
+                case (BANK_CHAR); ok = cdf(a)
+                case default; ok = ldf(a)
+                end select
+                if (.not. ok) then
+                    if (d > 0) then
+                        select case (k)
+                        case (BANK_INT); idf(d) = .false.
+                        case (BANK_REAL); rdf(d) = .false.
+                        case (BANK_COMPLEX); zdf(d) = .false.
+                        case (BANK_CHAR); cdf(d) = .false.
+                        case default; ldf(d) = .false.
+                        end select
+                    end if
+                    pc = c - 1
+                end if
             case (OP_MOVI)
                 ib(d) = geti(a); idf(d) = .true.
             case (OP_MOVR)
@@ -2621,9 +2645,10 @@ contains
             ! d = ALLOCATED(a), a an array
             call setl(d, arrs(a)%alloc)
         case (OP_SHAPE_LIKE)
-            ! d = temporary, a = array whose shape it takes (lower bounds 1)
+            ! d = temporary, a = array whose shape it takes (lower bounds 1);
+            ! k = 1: d keeps which elements are defined
             if (.not. arrs(a)%alloc) call not_allocated(a)
-            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, .false.)
+            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, k == 1)
         case (OP_REALLOC_LIKE)
             ! d = allocatable variable, a = value; k = 1 to take the value's lower bounds
             if (.not. arrs(a)%alloc) call not_allocated(a)

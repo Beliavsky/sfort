@@ -152,6 +152,10 @@ module sf_bytecode
         ! REAL parts and results REAL(16). OP_ZCVT_Z: c = 0, d = COMPLEX(16)
         ! of COMPLEX(4) or (8) a; c = 4 or 8, d = COMPLEX(c) of COMPLEX(16) a.
         OP_CQUAD = 299, &
+        ! If slot a (of bank b) is not defined: slot d of bank k (when d > 0)
+        ! becomes not defined, and execution goes to c (an assignment that
+        ! only copies a variable, converted, copying its being undefined)
+        OP_SKIP_UNDEF = 300, &
         ! TOKENIZE (F2023): rank-1 array d becomes the tokens (c = 1), the
         ! separators (2), or the first (3) or last (4) positions of the
         ! tokens of the string in slot a, delimited by characters of slot b
@@ -558,7 +562,7 @@ contains
             prog%b(pc) = target
         case (OP_DO_NEXT, OP_ALOOP_NEXT)
             prog%d(pc) = target
-        case (OP_ALOOP_INIT)
+        case (OP_ALOOP_INIT, OP_SKIP_UNDEF)
             prog%c(pc) = target
         end select
     end subroutine patch_target

@@ -123,7 +123,11 @@ only copies a variable, or a section of an array, of the same type (`y = x`,
 value with its flag (`OP_MOVX`; for arrays `OP_SEC_GETX` and `OP_SEC_SET` with
 k = 1, see `copy_source`), so that the error comes only where an undefined
 value is used, as valgrind reports a copy of uninitialized memory only where
-it matters. The standard forbids the copy (F2018 19.6.6), but gfortran and
+it matters. A copy converted to another type or kind (`d = r`, `da = ra`),
+or of a CHARACTER scalar (fitted to another length), goes through
+`OP_SKIP_UNDEF`: an undefined source makes the destination undefined and
+skips the conversion; arrays are converted element by element with
+`OP_ALOADX` and `OP_ASTOREX` into a tracked temporary (`convert_keeping`). The standard forbids the copy (F2018 19.6.6), but gfortran and
 ifx don't check it, and programs copy partly filled arrays whose elements
 not set are never used.
 

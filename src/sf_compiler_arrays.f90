@@ -896,18 +896,48 @@ contains
         id = lookup(nodes(rhs)%name)
         if (id <= 0) return
         if (syms(id)%proc > 0 .or. syms(id)%rank == 0 .or. syms(id)%arr <= 0) return
-        if (syms(id)%ty /= ty .or. syms(id)%is_param) return
+        if (syms(id)%is_param) return
+        ! (Of another type: numeric to numeric or LOGICAL to LOGICAL,
+        ! converted keeping the defined flags.)
+        if (syms(id)%ty /= ty) then
+            if (.not. ((is_numeric(syms(id)%ty) .and. is_numeric(ty)) .or. &
+                       (is_logical(syms(id)%ty) .and. is_logical(ty)))) return
+        end if
         if (rank_of(rhs) /= syms(id)%rank .and. nodes(rhs)%kind == N_NAME) return
         if (nodes(rhs)%kind == N_NAME) then
             src = syms(id)%arr
-            return
+        else
+            if (rank_of(rhs) == 0) return
+            ss = eval_subscripts(rhs, id)
+            src = new_temp_array(rank_of(rhs), syms(id)%ty)
+            call emit_section(syms(id)%arr, ss)
+            pc = emit(OP_SEC_GETX, src, 0, 0, 0, 0, at_line, at_col)
         end if
-        if (rank_of(rhs) == 0) return
-        ss = eval_subscripts(rhs, id)
-        src = new_temp_array(rank_of(rhs), ty)
-        call emit_section(syms(id)%arr, ss)
-        pc = emit(OP_SEC_GETX, src, 0, 0, 0, 0, at_line, at_col)
+        if (syms(id)%ty /= ty) src = convert_keeping(src, syms(id)%ty, ty)
     end function copy_source
+
+    !> Array av of type from converted to type want, each element with its
+    !> defined flag: an element not defined is not converted, and stays not
+    !> defined (see copy_source).
+    module integer function convert_keeping(av, from, want) result(t)
+        integer, value :: av, from, want
+        integer :: pc, skip
+        type(val_t) :: x, y
+        type(loop_t) :: lp
+        t = new_temp_array(prog%arrays(av)%rank, want)
+        pc = emit(OP_SHAPE_LIKE, t, av, 0, 0, 1, at_line, at_col)
+        call loop_open(av, 0, lp)
+        x = temp(from)
+        pc = emit(OP_ALOADX, x%slot, av, cur_idx, 0, 0, at_line, at_col)
+        skip = emit(OP_SKIP_UNDEF, 0, x%slot, bank_of(from), 0, 0, at_line, at_col)
+        y = convert(x, want)
+        ! (Not defined: y marked so, and stored as such.)
+        prog%d(skip) = y%slot
+        prog%k(skip) = bank_of(want)
+        pc = emit(OP_ASTOREX, 0, t, cur_idx, y%slot, 0, at_line, at_col)
+        call patch_target(skip, pc)
+        call loop_close(lp)
+    end function convert_keeping
 
     !> Whether variable id is the result of the function being compiled.
     module logical function own_result(id) result(yes)
