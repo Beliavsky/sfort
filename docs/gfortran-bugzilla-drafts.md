@@ -3,7 +3,7 @@
 A working list, not yet filed: drafts for https://gcc.gnu.org/bugzilla/
 (product gcc), one per bug in the gfortran 17 table of
 [compiler-bugs.md](compiler-bugs.md). Each was rerun with gfortran 17.0.0
-20261220 on 2026-12-24 and still fails. Before filing one, search Bugzilla for duplicates. Once it is filed,
+20261220 on 2026-12-24 (no. 24 found on 2026-12-28) and still fails. Before filing one, search Bugzilla for duplicates. Once it is filed,
 its PR number goes in its row of compiler-bugs.md and its draft is removed
 from here.
 
@@ -892,4 +892,66 @@ print *, findloc(rp, 7, dim=2)
 print *, findloc(rp, 7.0, dim=2)
 print *, findloc(rp, 7)
 end program gfortran_findloc_constant_mixed
+```
+
+## 24. [wrong-code] 2**f(): the function in the exponent of an integer power is called three times
+
+- Component: fortran
+- Version: 17.0 (trunk)
+- Keywords: wrong-code
+
+Description:
+
+```
+$ gfortran gfortran_power_call_repeated.f90 && ./a.out
+          16           3
+```
+
+Expected:
+
+```
+           4           1
+```
+
+An integer power whose base is a constant power of two and whose exponent
+is a function reference calls the function several times: three times for
+`2**f()` and `2_8**f()`, four for `4**f()` and `(-2)**f()`. A function with
+a side effect then gives a wrong value: here `f` returns 2 on its first
+call, so `2**f()` is 4, but gfortran computes `1 << f()` from the third
+call. The same with -O0, -O1 and -O2; also in 16.2.0. ifx 2025 and LFortran
+0.71 give `4 1`.
+
+The exponent is not saved before it is used in the expansion into a shift.
+`-fdump-tree-original`:
+
+```
+k = f () <= 31 ? f () >= 0 ? 1 << f () : 0 : 0;
+```
+
+The program is standard-conforming: `f` changes `calls`, which the
+statement `k = 2**f()` does not reference. A processor may leave out a
+function reference whose value it does not need (F2018 10.1.7), but not
+evaluate it more than once. Found in a random test whose
+`irad = 2**pick(1, 4)` draws three random numbers instead of one.
+
+Reproducer ([gfortran_power_call_repeated.f90](compiler-bugs/gfortran_power_call_repeated.f90)):
+
+```fortran
+! gfortran 17 and 16.2: an integer power 2**f(), with a function reference
+! as the exponent, calls f three times (4**f() and (-2)**f(), four
+! times), so a function with a side effect gives a wrong value: here f
+! returns 2 on its first call, and 2**f() should be 4. A function reference
+! is evaluated once (F2018 10.1.7 allows leaving it out where its value is
+! not needed, not evaluating it again). Expected: 4 1.
+program gfortran_power_call_repeated
+implicit none
+integer :: calls = 0, k
+k = 2**f()
+print *, k, calls
+contains
+integer function f()
+calls = calls + 1
+f = calls + 1
+end function f
+end program gfortran_power_call_repeated
 ```
