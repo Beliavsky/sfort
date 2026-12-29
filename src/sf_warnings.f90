@@ -74,6 +74,11 @@ module sf_warnings
     !> Whether a pass of a loop body reports (the last, once the states at
     !> its start are known).
     logical :: quiet = .false.
+    !> The labels branched to (GO TO, arithmetic IF, ERR=, END=, EOR=), and
+    !> for each the states of those branches, joined.
+    integer, allocatable :: lab_num(:)
+    type(flow_t), allocatable :: lab_st(:)
+    integer :: nlab = 0
     !> The unit analyzed, and the states at its exits for -Wintent-out-unset.
     integer :: unit_node = 0
     type(flow_t) :: at_exits
@@ -787,37 +792,48 @@ contains
 
     !> -Wmaybe-uninitialized and -Wintent-out-unset for unit u, a procedure
     !> or the main program: the states of its variables along its statements.
-    !> Not a unit with GO TO, an arithmetic IF or a branch specifier (END=,
-    !> ERR=), whose paths the structure does not show. The variables are the
-    !> unit's own (not its BLOCKs'), of intrinsic type, with no initial value
-    !> and none of the attributes that let others set them (SAVE, POINTER,
-    !> TARGET, ALLOCATABLE, VOLATILE), in no COMMON, EQUIVALENCE, NAMELIST or
-    !> DATA, and not referred to by an internal procedure or as the selector
-    !> of an ASSOCIATE; and its non-OPTIONAL INTENT(OUT) dummies and function
-    !> result, of intrinsic type.
+    !> A branch to a label (GO TO, computed GO TO, an arithmetic IF, END=,
+    !> ERR=, EOR=) carries its state to the labeled statement; with such
+    !> branches, the unit is passed through until the states at its labels no
+    !> longer change (a branch back is a loop), then once more to report.
+    !> The variables are the unit's own (not its BLOCKs'), of intrinsic type,
+    !> with no initial value and none of the attributes that let others set
+    !> them (SAVE, POINTER, TARGET, ALLOCATABLE, VOLATILE), in no COMMON,
+    !> EQUIVALENCE, NAMELIST or DATA, and not referred to by an internal
+    !> procedure or as the selector of an ASSOCIATE; and its non-OPTIONAL
+    !> INTENT(OUT) dummies and function result, of intrinsic type.
     subroutine flow_unit(u)
         integer, intent(in) :: u
         type(flow_t) :: st
-        integer :: i, v
-        logical :: any_set
-        if (branches(u)) return
+        integer :: v, pass, before
+        logical :: any_set, same
+        type(flow_t), allocatable :: seen(:)
         unit_node = u
         call find_vars(u)
         if (nv == 0) return
-        allocate (st%s(nv))
-        st%s = 1
-        st%live = .true.
         at_exits%live = .false.
         allocate (at_exits%s(nv))
         at_exits%s = 0
-        ntargets = 0
         if (.not. allocated(targets)) allocate (targets(16))
+        nlab = 0
+        if (.not. allocated(lab_num)) allocate (lab_num(16), lab_st(16))
+        if (branches(u)) then
+            do pass = 1, 50
+                quiet = .true.
+                before = nlab
+                seen = lab_st(1:nlab)
+                call walk_unit()
+                same = nlab == before
+                if (same) then
+                    do v = 1, nlab
+                        if (.not. same_state(seen(v), lab_st(v))) same = .false.
+                    end do
+                end if
+                if (same) exit
+            end do
+        end if
         quiet = .false.
-        do i = 1, nkids(u)
-            if (nodes(kid(u, i))%kind == N_CONTAINS) exit
-            call statement(kid(u, i), st)
-        end do
-        call exit_here(st)
+        call walk_unit()
         if (warning_on(W_INTENT_OUT_UNSET) .and. at_exits%live) then
             do v = 1, nv
                 if (.not. (vars(v)%out .or. vars(v)%result)) cycle
@@ -842,7 +858,68 @@ contains
             end do
         end if
         deallocate (at_exits%s)
+    contains
+        !> One pass through the statements of u, from its start.
+        recursive subroutine walk_unit()
+            integer :: i
+            if (allocated(st%s)) deallocate (st%s)
+            allocate (st%s(nv))
+            st%s = 1
+            st%live = .true.
+            ntargets = 0
+            do i = 1, nkids(u)
+                if (nodes(kid(u, i))%kind == N_CONTAINS) exit
+                call statement(kid(u, i), st)
+            end do
+            call exit_here(st)
+        end subroutine walk_unit
     end subroutine flow_unit
+
+    !> Whether two states are the same.
+    logical function same_state(a, b) result(yes)
+        type(flow_t), intent(in) :: a, b
+        yes = a%live .eqv. b%live
+        if (.not. yes .or. .not. a%live) return
+        yes = all(a%s == b%s)
+    end function same_state
+
+    !> A branch to label num from state st: joined into the label's state.
+    subroutine to_label(num, st)
+        integer, intent(in) :: num
+        type(flow_t), intent(in) :: st
+        integer :: i
+        integer, allocatable :: tn(:)
+        type(flow_t), allocatable :: ts(:)
+        do i = 1, nlab
+            if (lab_num(i) == num) then
+                call join_into(lab_st(i), st)
+                return
+            end if
+        end do
+        if (nlab == size(lab_num)) then
+            allocate (tn(2*nlab), ts(2*nlab))
+            tn(1:nlab) = lab_num(1:nlab)
+            ts(1:nlab) = lab_st(1:nlab)
+            call move_alloc(tn, lab_num)
+            call move_alloc(ts, lab_st)
+        end if
+        nlab = nlab + 1
+        lab_num(nlab) = num
+        lab_st(nlab) = dead()
+        call join_into(lab_st(nlab), st)
+    end subroutine to_label
+
+    !> The END=, ERR= and EOR= branches of READ or WRITE n, from the state
+    !> before it (the items read are not set on them).
+    subroutine io_branches(n, st)
+        integer, intent(in) :: n
+        type(flow_t), intent(in) :: st
+        integer :: i
+        if (nodes(n)%branches <= 0) return
+        do i = 1, nkids(nodes(n)%branches)
+            call to_label(int(nodes(kid(nodes(n)%branches, i))%ival), st)
+        end do
+    end subroutine io_branches
 
     !> Whether unit u branches by label: GO TO, an arithmetic IF, END=, ERR=
     !> or EOR= (not in its internal procedures).
@@ -1143,7 +1220,15 @@ contains
         integer :: i, x, v
         type(flow_t) :: before, after
         logical :: has_else
+        integer :: lbl, err_label
         if (n <= 0) return
+        err_label = 0
+        ! (A labeled statement: also reached by the branches to it.)
+        if (nodes(n)%label /= 0) then
+            do i = 1, nlab
+                if (lab_num(i) == nodes(n)%label) call join_into(st, lab_st(i))
+            end do
+        end if
         select case (nodes(n)%kind)
         case (N_DECL, N_IMPLICIT_NONE, N_USE, N_ACCESS, N_TYPEDEF, N_INTERFACE, N_DATA, N_NAMELIST, N_EQUIV, &
               N_COMMON, N_CONTINUE, N_ENUM_TYPE, N_ATTR, N_CONTAINS)
@@ -1177,21 +1262,32 @@ contains
             end do
             call define(cfield(n), st)
             call define(nodes(n)%op, st)
+            call io_branches(n, st)
         case (N_READ)
             call uses(nodes(n)%a, st)
             call uses(nodes(n)%b, st)
             call uses(dfield(n), st)
+            ! (IOSTAT= and IOMSG= are set also on the END=, ERR= and EOR=
+            ! branches; the items read are not.)
+            call define(cfield(n), st)
+            call define(nodes(n)%op, st)
+            call io_branches(n, st)
             do i = 1, nkids(n)
                 call define(kid(n, i), st)
             end do
-            call define(cfield(n), st)
             call define(int(nodes(n)%ival), st)
-            call define(nodes(n)%op, st)
         case (N_IOCTL, N_ALLOCATE, N_DEALLOCATE, N_SYNC, N_LOCK, N_EVENT)
             do i = 1, nkids(n)
                 x = kid(n, i)
                 if (nodes(x)%kind == N_KWARG) then
-                    if (sets_specifier(nodes(n), nodes(x)%name)) then
+                    if (nodes(x)%name == 'err' .and. nodes(x)%a > 0) then
+                        ! (ERR=, a label, taken once IOSTAT= and the other
+                        ! specifiers are set: below.)
+                        if (nodes(nodes(x)%a)%kind == N_INT) then
+                            read (nodes(nodes(x)%a)%name, *, iostat=lbl) v
+                            if (lbl == 0) err_label = v
+                        end if
+                    else if (sets_specifier(nodes(n), nodes(x)%name)) then
                         call define(nodes(x)%a, st)
                     else
                         call uses(nodes(x)%a, st)
@@ -1203,6 +1299,7 @@ contains
                 end if
             end do
             if (nodes(n)%kind /= N_IOCTL) call uses(nodes(n)%a, st)
+            if (err_label /= 0) call to_label(err_label, st)
         case (N_IF)
             before = st
             after = dead()
@@ -1267,6 +1364,23 @@ contains
                     call join_into(targets(x)%cycles, st)
                 end if
             end if
+            st = dead()
+        case (N_GOTO)
+            if (nodes(n)%op == 1) then
+                ! (Computed GO TO: to one of its labels, or on.)
+                call uses(nodes(n)%a, st)
+                do i = 1, nkids(n)
+                    call to_label(int(nodes(kid(n, i))%ival), st)
+                end do
+            else
+                call to_label(int(nodes(n)%ival), st)
+                st = dead()
+            end if
+        case (N_ARITH_IF)
+            call uses(nodes(n)%a, st)
+            do i = 1, nkids(n)
+                call to_label(int(nodes(kid(n, i))%ival), st)
+            end do
             st = dead()
         case (N_RETURN)
             call exit_here(st)

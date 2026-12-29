@@ -695,9 +695,13 @@ variable unset, some with it set; a point no path reaches has neither. The
 branches of IF and SELECT join (with the state before, where no branch need
 be taken); a loop's body is passed through until the state at its start no
 longer changes, then once more to report; EXIT and CYCLE add their states
-to their construct's. A unit with GO TO, an arithmetic IF or branch
-specifiers (END=, ERR=) is left out, as are variables others may set (see
-`find_vars`). The checks that need types (`integer-division`,
+to their construct's. A branch to a label (GO TO, computed GO TO, an
+arithmetic IF, END=, ERR=, EOR=) joins its state into the label's, and the
+labeled statement starts from its state joined with those; a unit with such
+branches is passed through until the states at its labels no longer change
+(a branch back is a loop), then once more to report. An I/O statement's
+branches leave after its IOSTAT= and IOMSG= are set, before its items are.
+Variables others may set are left out (see `find_vars`). The checks that need types (`integer-division`,
 `precision-loss`, `character-truncation`, `format-*`) take them from `ann`.
 
 ## FORTRAN 77 forms
