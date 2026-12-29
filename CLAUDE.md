@@ -154,11 +154,13 @@ date to `sfort --version` and COMPILER_VERSION(): run
 `python tools/stamp_build.py --reset` after it.
 
 To release: change the version in `fpm.toml`, run
-`python tools/stamp_build.py --reset`, commit both, then tag and push the tag
-(`git tag v0.2.0`, `git push origin v0.2.0`). `.github/workflows/release.yml`
+`python tools/stamp_build.py --reset`, write the release notes in
+`docs/release-notes/vX.Y.Z.md` (what changed for users since the last tag,
+from `git log`), commit them, then tag and push the tag
+(`git tag v0.2.1`, `git push origin v0.2.1`). `.github/workflows/release.yml`
 builds sfort and sfix on Windows, Linux and macOS (without the GCC runtime
 libraries), runs the test suite on them, and publishes them as a GitHub
-release; run by hand, it only builds and tests them.
+release with those notes; run by hand, it only builds and tests them.
 
 ## Commits
 

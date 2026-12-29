@@ -8,7 +8,7 @@ module sf_build_info
     private
     public :: SFORT_VERSION, SFORT_COMMIT, SFORT_BUILT, sfort_version_text
 
-    character(*), parameter :: SFORT_VERSION = '0.2.0' !! from fpm.toml
+    character(*), parameter :: SFORT_VERSION = '0.2.1' !! from fpm.toml
     character(*), parameter :: SFORT_COMMIT = 'unknown' !! git's short hash; "+dirty" with uncommitted changes
     character(*), parameter :: SFORT_BUILT = 'unknown' !! the date of the build, yyyy-mm-dd
 

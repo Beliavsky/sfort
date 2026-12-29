@@ -2,7 +2,8 @@ name: Release
 
 # Pushing a tag v* (as v0.2.0) builds sfort and sfix on Windows, Linux and
 # macOS, runs the test suite on the executables built, and publishes them as a
-# GitHub release. Run by hand (workflow_dispatch), it builds and tests them and
+# GitHub release, with docs/release-notes/<tag>.md as its notes (GitHub's
+# generated notes when there is none). Run by hand (workflow_dispatch), it builds and tests them and
 # keeps them as artifacts of the run, without a release.
 
 on:
@@ -124,6 +125,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # (For docs/release-notes/<tag>.md, the release's notes when there is one.)
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/release-notes
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -133,5 +138,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l assets
+          notes="docs/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then how=(--notes-file "$notes"); else how=(--generate-notes); fi
           gh release create "${GITHUB_REF_NAME}" assets/* --repo "${GITHUB_REPOSITORY}" \
-              --title "sfort ${GITHUB_REF_NAME#v}" --generate-notes
+              --title "sfort ${GITHUB_REF_NAME#v}" "${how[@]}"
