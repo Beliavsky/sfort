@@ -26,7 +26,7 @@ cannot build, or whose output varies from run to run, are not counted.
 | [minpack](https://github.com/fortran-lang/minpack) | 11 | 11 (100%) | | 2026-12-13 |
 | [Containers and generic programming](https://beliavsky.github.io/Fortran-code-on-GitHub/#containers-and-generic-programming) (63 projects) | 105 | 19 (18.1%): see [the list of problems](#containers-and-generic-programming) | | 2026-12-11 |
 | [urbanjost's packages](https://github.com/urbanjost) (16 of them) | 296 | 115 (38.9%): see [the list of problems](#urbanjosts-packages) | | 2026-12-12 |
-| [John Burkardt's Fortran 90 codes](https://github.com/Beliavsky/Burkardt-Fortran-90-codes) | 855 (747 comparable) | 587 (78.6%): see [the list of problems](#john-burkardts-fortran-90-codes) | | 2026-12-19 |
+| [John Burkardt's Fortran 90 codes](https://github.com/Beliavsky/Burkardt-Fortran-90-codes) | 855 (747 comparable) | 587 (78.6%): see [the list of problems](#john-burkardts-fortran-90-codes) | 638 of 758 (84.2%) with `-finit-local-zero -fno-automatic`, 2026-12-29 | 2026-12-19 |
 | [ofort's benchmarks](https://github.com/Beliavsky/ofort/tree/main/benchmarks) | 12 | timed, not compared | | see the [README](../README.md#speed) |
 
 ## Numerical Recipes
@@ -113,6 +113,19 @@ timings, and sfort's run-time checks stop most of those. The others:
 - gfortran cannot build 79 (most need modules from outside the collection),
   8 give different output in different gfortran runs, 14 take gfortran more
   than the time limit, 7 crash under gfortran.
+
+On 2026-12-29, with `-finit-local-zero -fno-automatic` given to both
+sfort and gfortran (locals start as zero and keep their values between
+calls, as old compilers did), 638 of 758 comparable programs pass (84.2%;
+results_manifests_finit). None that passed before fails. 25 that stopped
+at variables used before they are set now match gfortran; 19 that timed out
+before pass, from sfort's changes since 2026-12-19, not the options. Past
+the unset variables sfort finds bugs further on: test_nint and test_con
+pass dummy arrays longer than their actual arguments, and polyominoes'
+unset `mq`, made 0, empties `q`, whose index gfortran `-fcheck=all` also
+reports (code-bugs.md). kmeans, walker_sample and pyramid_felippa_rule still
+stop, since memory from ALLOCATE is not given a value; qr_solve and
+test_zero differ in rounding.
 
 ## amiller-statistics
 

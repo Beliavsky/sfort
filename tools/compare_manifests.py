@@ -633,10 +633,16 @@ def manifest_digest(manifest, sources, args):
 
 def originals(text, copies, sources):
     """text (messages) with the paths of the copies of the sources replaced
-    by the sources' own."""
-    for c, o in zip(copies, sources):
+    by the sources' own. The copy of sources[i] is in work/src/i
+    (stage_sources); the copies may also hold added files (the fixed
+    clock's module, first, and the fixed seed's), so they are matched by
+    that directory, not by position."""
+    for c in copies:
+        i = os.path.basename(os.path.dirname(c))
+        if not i.isdigit() or int(i) >= len(sources):
+            continue
         for q in {c, c.replace("\\", "/")}:
-            text = text.replace(q, o)
+            text = text.replace(q, sources[int(i)])
     return text
 
 
