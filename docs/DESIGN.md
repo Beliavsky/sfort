@@ -701,6 +701,17 @@ labeled statement starts from its state joined with those; a unit with such
 branches is passed through until the states at its labels no longer change
 (a branch back is a loop), then once more to report. An I/O statement's
 branches leave after its IOSTAT= and IOMSG= are set, before its items are.
+A state also holds the conditions of IFs known true or false on every path
+reaching it (facts; `n > 0` is the opposite of `n <= 0`, `.not. c` of `c`,
+and `n == 1` true makes the unit's other `n == constant` false), and, for
+each variable that may be unset, the facts true on every path where it is.
+A branch on the opposite of one of those has the variable set, so
+`if (n > 0) x = 1 ... if (n > 0) y = x` is not reported. A condition is
+followed only if it names the unit's own variables and dummies (not in
+COMMON, EQUIVALENCE, or POINTER or TARGET) and calls no procedure but
+intrinsic functions; its facts are dropped where a statement may change a
+name in it (assigns it, reads it, passes it to a procedure), and on entry
+to a loop that may change one.
 Variables others may set are left out (see `find_vars`). The checks that need types (`integer-division`,
 `precision-loss`, `character-truncation`, `format-*`) take them from `ann`.
 

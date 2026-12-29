@@ -53,11 +53,26 @@ module sf_warnings
 
     !> The state of the variables at a point of the unit: for each, bit 1 if
     !> some path reaches it with the variable unset, bit 2 if some path with
-    !> it set. live is false where no path reaches.
+    !> it set. live is false where no path reaches. f lists the conditions
+    !> known on every path reaching it (facts: +k for fact k true, -k false);
+    !> g(:, v), for a variable with bit 1, facts true on every path that
+    !> reaches it with v unset (besides those of f; 0 for none), so that a
+    !> branch on the opposite of one has v set (as in IF (N > 0) X = 1 ...
+    !> IF (N > 0) Y = X).
     type :: flow_t
-        integer, allocatable :: s(:)
+        integer, allocatable :: s(:), g(:, :), f(:)
         logical :: live = .true.
     end type flow_t
+    integer, parameter :: MAXG = 8
+
+    !> A condition the flow analysis follows: its text, made canonical (see
+    !> fact_text), and the names it refers to.
+    type :: fact_t
+        character(:), allocatable :: text, names
+        !> For name == constant (an INTEGER, CHARACTER or LOGICAL literal):
+        !> the name and the constant's text; else ''.
+        character(:), allocatable :: eq_name, eq_value
+    end type fact_t
 
     !> A construct that EXIT (and CYCLE, for loops) may leave: the states of
     !> those statements, joined.
@@ -74,6 +89,30 @@ module sf_warnings
     !> Whether a pass of a loop body reports (the last, once the states at
     !> its start are known).
     logical :: quiet = .false.
+    !> The conditions of the unit analyzed; the names a condition may refer
+    !> to (those nothing but the unit's own statements change: its dummies
+    !> and local variables, not in COMMON, EQUIVALENCE or the like); whether
+    !> an undeclared name is a local variable (an external procedure or main
+    !> program without USE); its arrays.
+    type(fact_t), allocatable :: facts(:)
+    integer :: nfacts = 0
+    !> fact_of of each node of the unit once found (fact + 1 + nodes' size
+    !> where it is found, so that 0 means not yet), and those nodes.
+    integer, allocatable :: fact_cache(:), cached(:)
+    integer :: ncached = 0
+    !> The names each statement or condition may change (see effects and
+    !> side_effects), found once per node: change_slot(n) indexes changes.
+    type :: names_t
+        character(:), allocatable :: s
+        integer :: node = 0
+    end type names_t
+    integer, allocatable :: change_slot(:)
+    type(names_t), allocatable :: changes(:)
+    integer :: nchanges = 0
+    character(:), allocatable :: fact_locals, fact_arrays
+    logical :: implicit_locals = .false.
+    !> How many CONTAINS the units being walked are inside.
+    integer :: hosted = 0
     !> The labels branched to (GO TO, arithmetic IF, ERR=, END=, EOR=), and
     !> for each the states of those branches, joined.
     integer, allocatable :: lab_num(:)
@@ -175,9 +214,11 @@ contains
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_PRIVATE)) call unused_module(n)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_UNUSED_ONLY)) call unused_imports(n)
             if (nodes(n)%kind == N_MODULE .and. warning_on(W_SHADOW)) call shadowed_module(n)
+            if (nodes(n)%kind == N_CONTAINS) hosted = hosted + 1
             do i = 1, nkids(n)
                 call units(kid(n, i))
             end do
+            if (nodes(n)%kind == N_CONTAINS) hosted = hosted - 1
         case (N_FUNCTION, N_PROGRAM)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_UNUSED_DUMMY)) call unused_args(n)
             if (warning_on(W_UNUSED_LABEL)) call unused_unit_labels(n)
@@ -759,7 +800,9 @@ contains
     !> the program of that name).
     logical function is_intrinsic(name)
         character(*), intent(in) :: name
-        is_intrinsic = index(STANDARD_FUNCTIONS, ' '//name//' ') > 0 .and. proc_named(name) == 0
+        is_intrinsic = .false.
+        if (index(STANDARD_FUNCTIONS, ' '//name//' ') == 0) return
+        is_intrinsic = proc_named(name) == 0
     end function is_intrinsic
 
     !> The procedure of the file named name, or 0 (also where there are
@@ -811,9 +854,8 @@ contains
         unit_node = u
         call find_vars(u)
         if (nv == 0) return
-        at_exits%live = .false.
-        allocate (at_exits%s(nv))
-        at_exits%s = 0
+        at_exits = dead()
+        call find_fact_names(u)
         if (.not. allocated(targets)) allocate (targets(16))
         nlab = 0
         if (.not. allocated(lab_num)) allocate (lab_num(16), lab_st(16))
@@ -857,13 +899,12 @@ contains
                 end if
             end do
         end if
-        deallocate (at_exits%s)
+        deallocate (at_exits%s, at_exits%g, at_exits%f)
     contains
         !> One pass through the statements of u, from its start.
         recursive subroutine walk_unit()
             integer :: i
-            if (allocated(st%s)) deallocate (st%s)
-            allocate (st%s(nv))
+            st = dead()
             st%s = 1
             st%live = .true.
             ntargets = 0
@@ -880,7 +921,8 @@ contains
         type(flow_t), intent(in) :: a, b
         yes = a%live .eqv. b%live
         if (.not. yes .or. .not. a%live) return
-        yes = all(a%s == b%s)
+        yes = all(a%s == b%s) .and. all(a%g == b%g) .and. size(a%f) == size(b%f)
+        if (yes) yes = all(a%f == b%f)
     end function same_state
 
     !> A branch to label num from state st: joined into the label's state.
@@ -1192,24 +1234,91 @@ contains
     subroutine join_into(a, b)
         type(flow_t), intent(inout) :: a
         type(flow_t), intent(in) :: b
+        integer :: v, i, m
+        integer, allocatable :: both(:)
+        integer :: g(MAXG), n, k
+        logical :: ua, ub
         if (.not. b%live) return
         if (.not. allocated(a%s)) then
             a = b
             return
         end if
         if (.not. a%live) then
-            a%s = b%s
-            a%live = .true.
+            a = b
             return
         end if
+        allocate (both(size(a%f)))
+        m = 0
+        do i = 1, size(a%f)
+            if (any(b%f == a%f(i))) then
+                m = m + 1
+                both(m) = a%f(i)
+            end if
+        end do
+        ! (The facts true where v is unset: those of the side that has v
+        ! unset, its guards and facts; where both have, those common to
+        ! both. Kept: those not in the facts of the join.)
+        do v = 1, nv
+            ua = iand(a%s(v), 1) /= 0
+            ub = iand(b%s(v), 1) /= 0
+            if (ua .and. ub) then
+                g = 0
+                n = 0
+                do i = 1, MAXG + size(a%f)
+                    if (i <= MAXG) then
+                        k = a%g(i, v)
+                    else
+                        k = a%f(i - MAXG)
+                    end if
+                    if (k == 0 .or. n == MAXG) cycle
+                    if (.not. (any(b%g(:, v) == k) .or. any(b%f == k))) cycle
+                    if (any(both(1:m) == k) .or. any(g(1:n) == k)) cycle
+                    n = n + 1
+                    g(n) = k
+                end do
+                a%g(:, v) = g
+            else if (ua) then
+                call guards_of((a%g(:, v)), a%f, a%g(:, v))
+            else if (ub) then
+                call guards_of(b%g(:, v), b%f, a%g(:, v))
+            else
+                a%g(:, v) = 0
+            end if
+        end do
+        a%f = both(1:m)
         a%s = ior(a%s, b%s)
+    contains
+        !> The guards gs and the facts fs of one side, those not in both,
+        !> into r (the latest where there are too many).
+        subroutine guards_of(gs, fs, r)
+            integer, intent(in) :: gs(:), fs(:)
+            integer, intent(out) :: r(:)
+            integer :: x, c, q
+            integer :: w(MAXG)
+            w = gs
+            r = 0
+            c = 0
+            do x = 1, MAXG
+                if (w(x) == 0 .or. any(both(1:m) == w(x))) cycle
+                c = c + 1
+                r(c) = w(x)
+            end do
+            do x = size(fs), 1, -1
+                q = fs(x)
+                if (c == MAXG) exit
+                if (any(both(1:m) == q) .or. any(r(1:c) == q)) cycle
+                c = c + 1
+                r(c) = q
+            end do
+        end subroutine guards_of
     end subroutine join_into
 
     !> A state no path reaches.
     function dead() result(st)
         type(flow_t) :: st
-        allocate (st%s(nv))
+        allocate (st%s(nv), st%g(MAXG, nv), st%f(0))
         st%s = 0
+        st%g = 0
         st%live = .false.
     end function dead
 
@@ -1308,14 +1417,18 @@ contains
                 x = kid(n, i)
                 if (nodes(x)%a == 0) has_else = .true.
                 call uses(nodes(x)%a, before)
+                call side_effects(nodes(x)%a, before)
                 st = before
+                if (nodes(x)%a > 0) call assume(nodes(x)%a, .true., st)
                 call body(x, st)
                 call join_into(after, st)
+                if (nodes(x)%a > 0) call assume(nodes(x)%a, .false., before)
             end do
             if (.not. has_else) call join_into(after, before)
             st = after
         case (N_SELECT, N_SELECT_TYPE, N_SELECT_RANK)
             call uses(nodes(n)%a, st)
+            call side_effects(nodes(n)%a, st)
             before = st
             after = dead()
             has_else = .false.
@@ -1369,6 +1482,7 @@ contains
             if (nodes(n)%op == 1) then
                 ! (Computed GO TO: to one of its labels, or on.)
                 call uses(nodes(n)%a, st)
+                call side_effects(nodes(n)%a, st)
                 do i = 1, nkids(n)
                     call to_label(int(nodes(kid(n, i))%ival), st)
                 end do
@@ -1378,6 +1492,7 @@ contains
             end if
         case (N_ARITH_IF)
             call uses(nodes(n)%a, st)
+            call side_effects(nodes(n)%a, st)
             do i = 1, nkids(n)
                 call to_label(int(nodes(kid(n, i))%ival), st)
             end do
@@ -1394,6 +1509,7 @@ contains
                 if (mentions(n, vars(v)%name)) st%s(v) = 2
             end do
         end select
+        call effects(n, st)
     end subroutine statement
 
     !> Whether the cases of SELECT CASE n, of INTEGER literals and ranges,
@@ -1511,6 +1627,9 @@ contains
             call uses(nodes(n)%b, st)
             call uses(cfield(n), st)
             call uses(dfield(n), st)
+            call side_effects(nodes(n)%b, st)
+            call side_effects(cfield(n), st)
+            call side_effects(dfield(n), st)
         case (N_DO_CONCURRENT, N_FORALL)
             if (nodes(n)%a > 0) then
                 do i = 1, nkids(nodes(n)%a)
@@ -1521,6 +1640,12 @@ contains
                 end do
             end if
         end select
+        ! (The facts of what the loop changes are not known in it, so that
+        ! those left hold on every pass.)
+        if (nfacts > 0 .and. has_facts(st)) then
+            i = changes_of(n)
+            call forget(changes(i)%s, st)
+        end if
         entry = st
         once = nodes(n)%kind == N_DO_FOREVER .or. runs_once(n)
         start = entry
@@ -1529,8 +1654,10 @@ contains
             quiet = .true.
             s = start
             call one_pass(s, back, after)
-            call join_into(back, entry)
-            if (all(back%s == start%s) .and. (back%live .eqv. start%live)) exit
+            ! (Joined into the state at the start, which only grows: the
+            ! passes end.)
+            call join_into(back, start)
+            if (same_state(back, start)) exit
             start = back
         end do
         quiet = saved_quiet
@@ -1546,16 +1673,21 @@ contains
             type(flow_t) :: top
             integer :: dv
             top = s
-            if (nodes(n)%kind == N_DO_WHILE) call uses(nodes(n)%a, s)
+            if (nodes(n)%kind == N_DO_WHILE) then
+                call uses(nodes(n)%a, s)
+                call side_effects(nodes(n)%a, s)
+            end if
             if (nodes(n)%kind == N_DO .or. nodes(n)%kind == N_DO_CONCURRENT .or. nodes(n)%kind == N_FORALL) then
                 ! (The DO variable, or the indexes, set.)
                 if (nodes(n)%kind == N_DO) then
                     dv = find_var(plain_name(nodes(n)%a))
                     if (dv > 0) s%s(dv) = 2
+                    call forget(' '//plain_name(nodes(n)%a)//' ', s)
                 else if (nodes(n)%a > 0) then
                     do i = 1, nkids(nodes(n)%a)
                         dv = find_var(nodes(kid(nodes(n)%a, i))%name)
                         if (dv > 0) s%s(dv) = 2
+                        call forget(' '//nodes(kid(nodes(n)%a, i))%name//' ', s)
                     end do
                 end if
                 if (nodes(n)%b > 0 .and. nodes(n)%kind /= N_DO) call uses(nodes(n)%b, s)
@@ -1576,9 +1708,627 @@ contains
             if (nodes(n)%kind == N_DO) then
                 dv = find_var(plain_name(nodes(n)%a))
                 if (dv > 0 .and. after%live) after%s(dv) = 2
+                call forget(' '//plain_name(nodes(n)%a)//' ', after)
             end if
         end subroutine one_pass
     end subroutine loop
+
+    ! ------------------------------------------------ conditions followed
+
+    !> The names conditions may refer to in unit u (see fact_locals), and
+    !> its arrays; no conditions yet.
+    subroutine find_fact_names(u)
+        integer, intent(in) :: u
+        character(:), allocatable :: excluded
+        integer :: i, j, s, e, bits
+        nfacts = 0
+        if (.not. allocated(facts)) allocate (facts(32), cached(64))
+        if (allocated(fact_cache)) then
+            fact_cache(cached(1:ncached)) = 0
+            if (size(fact_cache) < size(nodes)) deallocate (fact_cache)
+        end if
+        if (.not. allocated(fact_cache)) then
+            allocate (fact_cache(size(nodes)))
+            fact_cache = 0
+        end if
+        ncached = 0
+        if (allocated(change_slot)) then
+            do i = 1, nchanges
+                change_slot(changes(i)%node) = 0
+            end do
+            if (size(change_slot) < size(nodes)) deallocate (change_slot, changes)
+        end if
+        if (.not. allocated(change_slot)) then
+            allocate (change_slot(size(nodes)), changes(64))
+            change_slot = 0
+        end if
+        nchanges = 0
+        excluded = ' '
+        implicit_locals = hosted == 0
+        do i = 1, nkids(u)
+            s = kid(u, i)
+            select case (nodes(s)%kind)
+            case (N_COMMON, N_EQUIV, N_NAMELIST, N_CONTAINS)
+                call all_names(s, excluded)
+            case (N_USE)
+                implicit_locals = .false.
+            case (N_ASSIGN)
+                if (stmt_function(s, u)) call all_names(s, excluded)
+            case default
+                call hidden(s, excluded)
+            end select
+        end do
+        fact_locals = ' '
+        fact_arrays = ' '
+        if (nodes(u)%kind == N_FUNCTION .and. nodes(u)%a > 0) then
+            do i = 1, nkids(nodes(u)%a)
+                fact_locals = fact_locals//nodes(kid(nodes(u)%a, i))%name//' '
+            end do
+        end if
+        do i = 1, nkids(u)
+            s = kid(u, i)
+            if (nodes(s)%kind /= N_DECL) cycle
+            bits = int(nodes(s)%ival)
+            do j = 1, nkids(s)
+                e = kid(s, j)
+                if (nodes(e)%kind /= N_ENTITY) cycle
+                if (iand(bits, DECL_POINTER + DECL_TARGET + DECL_VOLATILE + DECL_EXTERNAL) /= 0 .or. &
+                    index(excluded, ' '//nodes(e)%name//' ') > 0) then
+                    ! (Not a name conditions may refer to, even a dummy.)
+                    call drop_word(fact_locals, nodes(e)%name)
+                    excluded = excluded//nodes(e)%name//' '
+                    cycle
+                end if
+                if (index(fact_locals, ' '//nodes(e)%name//' ') == 0) &
+                    fact_locals = fact_locals//nodes(e)%name//' '
+                if (nodes(s)%b /= 0 .or. nodes(e)%b /= 0) fact_arrays = fact_arrays//nodes(e)%name//' '
+            end do
+        end do
+        if (implicit_locals) fact_arrays = fact_arrays//'|'//excluded
+        ! (The conditions of the unit's IFs, known before the walk, for
+        ! the constants a name == constant rules out.)
+        do i = 1, nkids(u)
+            if (nodes(kid(u, i))%kind == N_CONTAINS) exit
+            call conditions(kid(u, i))
+        end do
+    contains
+        recursive subroutine conditions(n)
+            integer, intent(in) :: n
+            integer :: m, k
+            if (n <= 0) return
+            select case (nodes(n)%kind)
+            case (N_IF)
+                do m = 1, nkids(n)
+                    if (nodes(kid(n, m))%a > 0) k = cached_fact(nodes(kid(n, m))%a)
+                    call conditions(kid(n, m))
+                end do
+            case (N_ARM, N_CASE, N_TYPE_GUARD, N_SELECT, N_SELECT_TYPE, N_SELECT_RANK, N_DO, N_DO_WHILE, &
+                  N_DO_FOREVER, N_DO_CONCURRENT, N_FORALL, N_WHERE, N_BLOCK, N_ASSOCIATE)
+                do m = 1, nkids(n)
+                    call conditions(kid(n, m))
+                end do
+            end select
+        end subroutine conditions
+        subroutine drop_word(set, w)
+            character(:), allocatable, intent(inout) :: set
+            character(*), intent(in) :: w
+            integer :: k
+            k = index(set, ' '//w//' ')
+            if (k > 0) set = set(1:k)//set(k+len(w)+2:)
+        end subroutine drop_word
+    end subroutine find_fact_names
+
+    !> Whether a condition may refer to name.
+    logical function fact_name(name) result(yes)
+        character(*), intent(in) :: name
+        integer :: bar
+        yes = index(fact_locals, ' '//name//' ') > 0
+        if (yes .or. .not. implicit_locals) return
+        ! (An undeclared name of an external procedure: a local variable,
+        ! unless excluded, after the bar of fact_arrays.)
+        bar = index(fact_arrays, '|')
+        yes = index(fact_arrays(bar:), ' '//name//' ') == 0
+    end function fact_name
+
+    !> Whether N_CALL e names an array of the unit (not a function).
+    logical function array_ref(e)
+        integer, intent(in) :: e
+        integer :: bar
+        bar = index(fact_arrays, '|')
+        if (bar == 0) bar = len(fact_arrays) + 1
+        array_ref = index(fact_arrays(1:bar-1), ' '//nodes(e)%name//' ') > 0
+    end function array_ref
+
+    !> fact_of(x), found once per node.
+    integer function cached_fact(x) result(k)
+        integer, intent(in) :: x
+        integer, allocatable :: tmp(:)
+        integer :: big
+        big = size(fact_cache) + 1
+        if (x > size(fact_cache)) then
+            k = fact_of(x)
+            return
+        end if
+        if (fact_cache(x) /= 0) then
+            k = fact_cache(x) - big
+            return
+        end if
+        k = fact_of(x)
+        fact_cache(x) = k + big
+        if (ncached == size(cached)) then
+            allocate (tmp(2*ncached))
+            tmp(1:ncached) = cached(1:ncached)
+            call move_alloc(tmp, cached)
+        end if
+        ncached = ncached + 1
+        cached(ncached) = x
+    end function cached_fact
+
+    !> Whether st has a fact or a guard that a change could drop.
+    logical function has_facts(st)
+        type(flow_t), intent(in) :: st
+        has_facts = .false.
+        if (.not. allocated(st%f)) return
+        has_facts = size(st%f) > 0
+        if (.not. has_facts) has_facts = any(st%g /= 0)
+    end function has_facts
+
+    !> Condition e as a fact: +k, -k (its opposite), or 0 where it cannot
+    !> be followed (it calls a procedure, or refers to a name others may
+    !> change). GT, GE and NE are the opposites of LE, LT and EQ, and .NOT.
+    !> of its operand.
+    recursive integer function fact_of(e) result(k)
+        integer, intent(in) :: e
+        character(:), allocatable :: text, names
+        integer :: x, op
+        logical :: ok
+        k = 0
+        x = unparen(e)
+        if (x <= 0) return
+        if (nodes(x)%kind == N_UNARY .and. nodes(x)%op == OP_NOT) then
+            k = -fact_of(nodes(x)%a)
+            return
+        end if
+        names = ' '
+        ok = .true.
+        if (nodes(x)%kind == N_BINARY) then
+            op = nodes(x)%op
+            select case (op)
+            case (OP_GT, OP_GE, OP_NE)
+                if (op == OP_GT) op = OP_LE
+                if (op == OP_GE) op = OP_LT
+                if (op == OP_NE) op = OP_EQ
+                text = 'b'//itoa(op)//'('//fact_text(nodes(x)%a, names, ok)//','// &
+                       fact_text(nodes(x)%b, names, ok)//')'
+                if (ok) k = -fact_id(text, names, x)
+                return
+            case (OP_EQ)
+                text = 'b'//itoa(op)//'('//fact_text(nodes(x)%a, names, ok)//','// &
+                       fact_text(nodes(x)%b, names, ok)//')'
+                if (ok) k = fact_id(text, names, x)
+                return
+            end select
+        end if
+        text = fact_text(x, names, ok)
+        if (ok) k = fact_id(text, names)
+    end function fact_of
+
+    !> Expression e as text, for comparing conditions; its names added to
+    !> names; ok false where it cannot be followed.
+    recursive function fact_text(e, names, ok) result(s)
+        integer, intent(in) :: e
+        character(:), allocatable, intent(inout) :: names
+        logical, intent(inout) :: ok
+        character(:), allocatable :: s
+        integer :: x, i
+        s = '?'
+        x = unparen(e)
+        if (x <= 0 .or. .not. ok) then
+            ok = .false.
+            return
+        end if
+        select case (nodes(x)%kind)
+        case (N_INT, N_REAL)
+            s = upper(nodes(x)%name)
+        case (N_LOGIC)
+            s = '.'//itoa(int(nodes(x)%ival))//'.'
+        case (N_STR)
+            s = '"'//nodes(x)%name//'"'
+        case (N_NAME)
+            if (.not. fact_name(nodes(x)%name)) then
+                ok = .false.
+                return
+            end if
+            s = nodes(x)%name
+            if (index(names, ' '//s//' ') == 0) names = names//s//' '
+        case (N_UNARY)
+            s = 'u'//itoa(nodes(x)%op)//'('//fact_text(nodes(x)%a, names, ok)//')'
+        case (N_BINARY)
+            s = 'b'//itoa(nodes(x)%op)//'('//fact_text(nodes(x)%a, names, ok)//','// &
+                fact_text(nodes(x)%b, names, ok)//')'
+        case (N_CALL)
+            if (array_ref(x)) then
+                if (.not. fact_name(nodes(x)%name)) then
+                    ok = .false.
+                    return
+                end if
+                if (index(names, ' '//nodes(x)%name//' ') == 0) names = names//nodes(x)%name//' '
+            else if (.not. is_intrinsic(nodes(x)%name) .or. len(nodes(x)%name) == 0) then
+                ok = .false.
+                return
+            end if
+            s = nodes(x)%name//'('
+            do i = 1, nkids(x)
+                if (nodes(kid(x, i))%kind == N_KWARG) then
+                    s = s//nodes(kid(x, i))%name//'='//fact_text(nodes(kid(x, i))%a, names, ok)//','
+                else
+                    s = s//fact_text(kid(x, i), names, ok)//','
+                end if
+            end do
+            s = s//')'
+        case default
+            ok = .false.
+        end select
+    end function fact_text
+
+    function itoa(i) result(s)
+        integer, intent(in) :: i
+        character(:), allocatable :: s
+        character(12) :: b
+        write (b, '(i0)') i
+        s = trim(b)
+    end function itoa
+
+    !> The number of the condition with this text (added if new).
+    integer function fact_id(text, names, x) result(k)
+        character(*), intent(in) :: text, names
+        integer, intent(in), optional :: x
+        type(fact_t), allocatable :: tmp(:)
+        integer :: a, b
+        do k = 1, nfacts
+            if (facts(k)%text == text) return
+        end do
+        if (nfacts == size(facts)) then
+            allocate (tmp(2*nfacts))
+            tmp(1:nfacts) = facts(1:nfacts)
+            call move_alloc(tmp, facts)
+        end if
+        nfacts = nfacts + 1
+        facts(nfacts)%text = text
+        facts(nfacts)%names = names
+        facts(nfacts)%eq_name = ''
+        facts(nfacts)%eq_value = ''
+        k = nfacts
+        ! (name == constant, or constant == name, for an EQ or NE x.)
+        if (.not. present(x)) return
+        a = unparen(nodes(x)%a)
+        b = unparen(nodes(x)%b)
+        if (nodes(a)%kind /= N_NAME) then
+            a = unparen(nodes(x)%b)
+            b = unparen(nodes(x)%a)
+        end if
+        if (nodes(a)%kind /= N_NAME) return
+        select case (nodes(b)%kind)
+        case (N_INT)
+            if (verify(nodes(b)%name, '0123456789') /= 0) return
+            facts(k)%eq_value = 'i'//nodes(b)%name
+        case (N_STR)
+            if (nodes(b)%b /= 0) return
+            facts(k)%eq_value = 's'//trim(nodes(b)%name)
+        case (N_LOGIC)
+            facts(k)%eq_value = 'l'//itoa(int(nodes(b)%ival))
+        case default
+            return
+        end select
+        facts(k)%eq_name = nodes(a)%name
+    end function fact_id
+
+    !> State st on the paths where condition e has value truth: the fact
+    !> added (an .AND. true, or an .OR. false, gives both operands); a path
+    !> that contradicts a fact is dead; a variable whose guard is the
+    !> opposite is set.
+    recursive subroutine assume(e, truth, st)
+        integer, intent(in) :: e
+        logical, intent(in) :: truth
+        type(flow_t), intent(inout) :: st
+        integer :: x, k, j
+        if (.not. st%live) return
+        x = unparen(e)
+        if (x <= 0) return
+        if (nodes(x)%kind == N_BINARY) then
+            if ((nodes(x)%op == OP_AND .and. truth) .or. (nodes(x)%op == OP_OR .and. .not. truth)) then
+                call assume(nodes(x)%a, truth, st)
+                call assume(nodes(x)%b, truth, st)
+            end if
+        end if
+        if (nodes(x)%kind == N_UNARY .and. nodes(x)%op == OP_NOT) then
+            call assume(nodes(x)%a, .not. truth, st)
+            return
+        end if
+        k = cached_fact(x)
+        if (k == 0) return
+        if (.not. truth) k = -k
+        call add_fact(k, st)
+        ! (name == c true: name == d false for each other constant d.)
+        if (k > 0 .and. st%live) then
+            if (len(facts(k)%eq_name) > 0) then
+                do j = 1, nfacts
+                    if (j == k .or. .not. st%live) cycle
+                    if (facts(j)%eq_name /= facts(k)%eq_name) cycle
+                    if (facts(j)%eq_value == facts(k)%eq_value) cycle
+                    if (facts(j)%eq_value(1:1) /= facts(k)%eq_value(1:1)) cycle
+                    call add_fact(-j, st)
+                end do
+            end if
+        end if
+    end subroutine assume
+
+    !> Fact k added to state st: a contradiction makes it dead; a variable
+    !> whose guard is the opposite is set.
+    subroutine add_fact(k, st)
+        integer, intent(in) :: k
+        type(flow_t), intent(inout) :: st
+        integer, allocatable :: f(:)
+        integer :: v
+        if (any(st%f == -k)) then
+            st = dead()
+            return
+        end if
+        if (.not. any(st%f == k)) then
+            if (size(st%f) >= 16) then
+                f = [st%f(2:), k]
+            else
+                f = [st%f, k]
+            end if
+            call move_alloc(f, st%f)
+        end if
+        do v = 1, nv
+            if (iand(st%s(v), 1) /= 0) then
+                if (any(st%g(:, v) == -k)) then
+                    st%s(v) = 2
+                    st%g(:, v) = 0
+                end if
+            end if
+        end do
+    end subroutine add_fact
+
+    !> The facts and guards of st that refer to a name of changed (a list
+    !> ' a b '), dropped: their conditions may now have other values.
+    subroutine forget(changed, st)
+        character(*), intent(in) :: changed
+        type(flow_t), intent(inout) :: st
+        integer :: i, m, v
+        if (len_trim(changed) == 0 .or. .not. allocated(st%f)) return
+        m = 0
+        do i = 1, size(st%f)
+            if (.not. touched(abs(st%f(i)))) then
+                m = m + 1
+                st%f(m) = st%f(i)
+            end if
+        end do
+        st%f = st%f(1:m)
+        do v = 1, nv
+            do i = 1, MAXG
+                if (st%g(i, v) /= 0) then
+                    if (touched(abs(st%g(i, v)))) st%g(i, v) = 0
+                end if
+            end do
+        end do
+    contains
+        !> Whether a name of fact k (' a b ', each between blanks) is in
+        !> changed.
+        logical function touched(k)
+            integer, intent(in) :: k
+            integer :: a, b
+            touched = .false.
+            a = 2
+            do while (a < len(facts(k)%names))
+                b = index(facts(k)%names(a:), ' ') + a - 1
+                if (b <= a) exit
+                if (index(changed, facts(k)%names(a-1:b)) > 0) then
+                    touched = .true.
+                    return
+                end if
+                a = b + 1
+            end do
+        end function touched
+    end subroutine forget
+
+    !> The facts of st that expression e may make false: those referring to
+    !> the arguments of a procedure it calls.
+    subroutine side_effects(e, st)
+        integer, intent(in) :: e
+        type(flow_t), intent(inout) :: st
+        character(:), allocatable :: changed
+        integer :: k
+        if (e <= 0 .or. nfacts == 0) return
+        if (.not. has_facts(st)) return
+        k = known_changes(e)
+        if (k > 0) then
+            call forget(changes(k)%s, st)
+            return
+        end if
+        changed = ' '
+        call call_names(e, changed)
+        call keep_changes(e, changed)
+        call forget(changed, st)
+    end subroutine side_effects
+
+    !> The slot of the names node n may change, if found already, or 0.
+    integer function known_changes(n) result(k)
+        integer, intent(in) :: n
+        k = 0
+        if (n <= size(change_slot)) k = change_slot(n)
+    end function known_changes
+
+    !> Keeps changed as the names node n may change.
+    subroutine keep_changes(n, changed)
+        integer, intent(in) :: n
+        character(*), intent(in) :: changed
+        type(names_t), allocatable :: tmp(:)
+        integer :: i
+        if (n > size(change_slot)) return
+        if (nchanges == size(changes)) then
+            allocate (tmp(2*nchanges))
+            do i = 1, nchanges
+                call move_alloc(changes(i)%s, tmp(i)%s)
+                tmp(i)%node = changes(i)%node
+            end do
+            call move_alloc(tmp, changes)
+        end if
+        nchanges = nchanges + 1
+        changes(nchanges)%s = changed
+        changes(nchanges)%node = n
+        change_slot(n) = nchanges
+    end subroutine keep_changes
+
+    !> The names in the arguments of the procedures expression e calls (not
+    !> intrinsic functions, nor arrays), added to changed.
+    recursive subroutine call_names(e, changed)
+        integer, intent(in) :: e
+        character(:), allocatable, intent(inout) :: changed
+        integer :: i
+        if (e <= 0) return
+        if (nodes(e)%kind == N_CALL) then
+            if (.not. array_ref(e) .and. .not. is_intrinsic(nodes(e)%name)) then
+                do i = 1, nkids(e)
+                    call all_names(kid(e, i), changed)
+                end do
+            end if
+        end if
+        call call_names(nodes(e)%a, changed)
+        call call_names(nodes(e)%b, changed)
+        call call_names(cfield(e), changed)
+        call call_names(dfield(e), changed)
+        do i = 1, nkids(e)
+            call call_names(kid(e, i), changed)
+        end do
+    end subroutine call_names
+
+    !> The facts of st that statement n may make false: those referring to a
+    !> name it may change. (Constructs: their statements, and their
+    !> conditions, where they are walked.)
+    subroutine effects(n, st)
+        integer, intent(in) :: n
+        type(flow_t), intent(inout) :: st
+        integer :: k
+        if (nfacts == 0 .or. .not. st%live) return
+        if (.not. has_facts(st)) return
+        select case (nodes(n)%kind)
+        case (N_DECL, N_IMPLICIT_NONE, N_USE, N_ACCESS, N_TYPEDEF, N_INTERFACE, N_DATA, N_NAMELIST, N_EQUIV, &
+              N_COMMON, N_CONTINUE, N_ENUM_TYPE, N_ATTR, N_CONTAINS, N_IF, N_SELECT, N_SELECT_TYPE, &
+              N_SELECT_RANK, N_DO, N_DO_WHILE, N_DO_FOREVER, N_DO_CONCURRENT, N_FORALL, N_WHERE, N_BLOCK, &
+              N_ASSOCIATE, N_EXIT, N_CYCLE, N_RETURN, N_STOP, N_GOTO, N_ARITH_IF)
+            return
+        end select
+        ! (changes_of may add to changes: its slot first.)
+        k = changes_of(n)
+        call forget(changes(k)%s, st)
+    end subroutine effects
+
+    !> The slot in changes of the names statement n (with the statements
+    !> of a construct) may change, found once.
+    integer function changes_of(n) result(k)
+        integer, intent(in) :: n
+        character(:), allocatable :: changed
+        k = known_changes(n)
+        if (k > 0) return
+        changed = ' '
+        call stmt_changes(n, changed)
+        call keep_changes(n, changed)
+        k = known_changes(n)
+        if (k == 0) then
+            ! (A node made after the table: not kept.)
+            call keep_extra(changed)
+            k = nchanges
+        end if
+    contains
+        subroutine keep_extra(c)
+            character(*), intent(in) :: c
+            type(names_t), allocatable :: tmp(:)
+            integer :: i
+            if (nchanges == size(changes)) then
+                allocate (tmp(2*nchanges))
+                do i = 1, nchanges
+                    call move_alloc(changes(i)%s, tmp(i)%s)
+                    tmp(i)%node = changes(i)%node
+                end do
+                call move_alloc(tmp, changes)
+            end if
+            nchanges = nchanges + 1
+            changes(nchanges)%s = c
+            changes(nchanges)%node = 0
+        end subroutine keep_extra
+    end function changes_of
+
+    !> The names statement n may change, added to changed: the variable it
+    !> assigns, what it reads, the arguments of the procedures it calls,
+    !> every name of a statement the analysis does not know; for a
+    !> construct, those of its conditions and statements, and DO variables.
+    recursive subroutine stmt_changes(n, changed)
+        integer, intent(in) :: n
+        character(:), allocatable, intent(inout) :: changed
+        integer :: i, x
+        if (n <= 0) return
+        select case (nodes(n)%kind)
+        case (N_DECL, N_IMPLICIT_NONE, N_USE, N_ACCESS, N_TYPEDEF, N_INTERFACE, N_DATA, N_NAMELIST, N_EQUIV, &
+              N_COMMON, N_CONTINUE, N_ENUM_TYPE, N_ATTR, N_CONTAINS, N_EXIT, N_CYCLE, N_RETURN, N_STOP)
+        case (N_GOTO, N_ARITH_IF)
+            call call_names(nodes(n)%a, changed)
+        case (N_IF, N_SELECT, N_SELECT_TYPE, N_SELECT_RANK, N_DO, N_DO_WHILE, N_DO_FOREVER, N_DO_CONCURRENT, &
+              N_FORALL, N_WHERE, N_BLOCK, N_ASSOCIATE, N_ARM, N_CASE, N_TYPE_GUARD)
+            select case (nodes(n)%kind)
+            case (N_DO)
+                changed = changed//plain_name(nodes(n)%a)//' '
+            case (N_DO_CONCURRENT, N_FORALL, N_SELECT_TYPE, N_SELECT_RANK, N_ASSOCIATE)
+                call all_names(nodes(n)%a, changed)
+            end select
+            call call_names(nodes(n)%a, changed)
+            call call_names(nodes(n)%b, changed)
+            call call_names(cfield(n), changed)
+            call call_names(dfield(n), changed)
+            do i = 1, nkids(n)
+                call stmt_changes(kid(n, i), changed)
+            end do
+        case (N_ASSIGN)
+            x = nodes(n)%a
+            do while (x > 0)
+                select case (nodes(x)%kind)
+                case (N_NAME)
+                    changed = changed//nodes(x)%name//' '
+                    exit
+                case (N_CALL)
+                    changed = changed//nodes(x)%name//' '
+                    exit
+                case (N_SUBSTR, N_COMPONENT, N_COINDEX, N_UNARY)
+                    x = nodes(x)%a
+                case default
+                    call all_names(nodes(n)%a, changed)
+                    exit
+                end select
+            end do
+            call call_names(nodes(n)%a, changed)
+            call call_names(nodes(n)%b, changed)
+        case (N_PRINT)
+            if (nodes(n)%b > 0) then
+                if (is_designator(nodes(n)%b)) call all_names(nodes(n)%b, changed)
+            end if
+            call all_names(cfield(n), changed)
+            call all_names(nodes(n)%op, changed)
+            call call_names(n, changed)
+        case (N_READ)
+            do i = 1, nkids(n)
+                call all_names(kid(n, i), changed)
+            end do
+            call all_names(cfield(n), changed)
+            call all_names(int(nodes(n)%ival), changed)
+            call all_names(nodes(n)%op, changed)
+            call call_names(n, changed)
+        case default
+            ! (CALL, OPEN and the other statements: every name they refer to.)
+            call all_names(n, changed)
+        end select
+    end subroutine stmt_changes
 
     !> Whether DO loop n has constant limits giving an iteration at least.
     logical function runs_once(n)
