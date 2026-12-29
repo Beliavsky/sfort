@@ -17,7 +17,8 @@ module sf_driver
                                elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show, repl_value_text
-    use sf_bytecode, only: string_t, prog
+    use sf_bytecode, only: string_t, prog, finit_int, finit_real, finit_log, finit_char, finit_ival, finit_rval, &
+                           finit_lval, finit_cval, no_automatic
     use sf_format, only: strip_output, discard_output
     use sf_repl, only: repl_main
     use sf_preproc, only: cpp_reset, cpp_define, cpp_undef, cpp_line, cpp_begin_file, cpp_end_file, cpp_set_mode, &
@@ -86,6 +87,9 @@ module sf_driver
     end type ext_mod_t
     type(ext_mod_t), allocatable :: ext_mods(:)
     character(:), allocatable :: link_opts
+    !> The -finit-... and -fno-automatic options given, for the compiler that
+    !> --compile runs and the sfort runs of --fpm.
+    character(:), allocatable :: init_flags
     logical :: fixed_now = .false.
 
     !> `--dep`: the files of the modules the program uses are found (in the
@@ -236,6 +240,15 @@ contains
                 implicit_typing = .true.
             case ('-fwrapv')
                 wrap_ints = .true.
+            case ('-finit-local-zero')
+                finit_int = .true.; finit_ival = 0
+                finit_real = .true.; finit_rval = 0
+                finit_log = .true.; finit_lval = .false.
+                finit_char = .true.; finit_cval = 0
+                call add_init_flag(arg)
+            case ('-fno-automatic')
+                no_automatic = .true.
+                call add_init_flag(arg)
             case ('--complex-as-real')
                 complex_as_real = .true.
             case ('--allow-undefined')
@@ -417,6 +430,15 @@ contains
                         cycle
                     end if
                 end if
+                if (index(arg, '-finit-') == 1 .and. index(arg, '=') > 0) then
+                    if (.not. finit_option(arg)) then
+                        write (error_unit, '(a)') 'sfort: bad value in '//arg//'; see --help'
+                        call quit(EXIT_SOURCE_ERROR)
+                    end if
+                    call add_init_flag(arg)
+                    deallocate (arg)
+                    cycle
+                end if
                 if (len(arg) > 2) then
                     if (arg(1:2) == '-W') then
                         if (.not. warning_option(arg)) then
@@ -594,6 +616,7 @@ contains
         if (.not. allocated(fc_name)) call get_env('SFORT_FC', 'gfortran', fc_name)
         call get_env('SFORT_FC_FLAGS', '-O2 -ffp-contract=off', flags)
         if (std_legacy .and. index(fc_name, 'gfortran') > 0) flags = flags//' -std=legacy'
+        if (allocated(init_flags)) flags = flags//init_flags
         dir = cache_dir()//sep()//'build_'//hash_hex(text//fc_name//flags)
         call make_dir(dir)
         if (keep_generated) then
@@ -884,6 +907,62 @@ contains
         end select
     end function link_file
 
+    !> Option opt (-finit-... or -fno-automatic) in init_flags.
+    subroutine add_init_flag(opt)
+        character(*), intent(in) :: opt
+        if (.not. allocated(init_flags)) init_flags = ''
+        init_flags = init_flags//' '//opt
+    end subroutine add_init_flag
+
+    !> -finit-integer=n, -finit-real=zero|inf|-inf|nan|snan,
+    !> -finit-logical=true|false or -finit-character=n, as in gfortran: the
+    !> value local variables of that type start with. False if opt is none of
+    !> these or its value is bad.
+    logical function finit_option(opt) result(ok)
+        use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, ieee_signaling_nan, &
+                                                 ieee_positive_inf, ieee_negative_inf
+        character(*), intent(in) :: opt
+        character(:), allocatable :: key, v
+        integer :: ios
+        integer(i8) :: n
+        ok = .false.
+        key = opt(1:index(opt, '='))
+        v = opt(index(opt, '=') + 1:)
+        if (len(v) == 0) return
+        select case (key)
+        case ('-finit-integer=')
+            read (v, *, iostat=ios) n
+            if (ios /= 0 .or. verify(v, '+-0123456789') /= 0) return
+            finit_int = .true.
+            finit_ival = n
+        case ('-finit-real=')
+            select case (v)
+            case ('zero'); finit_rval = 0
+            case ('inf'); finit_rval = ieee_value(finit_rval, ieee_positive_inf)
+            case ('-inf'); finit_rval = ieee_value(finit_rval, ieee_negative_inf)
+            case ('nan'); finit_rval = ieee_value(finit_rval, ieee_quiet_nan)
+            case ('snan'); finit_rval = ieee_value(finit_rval, ieee_signaling_nan)
+            case default; return
+            end select
+            finit_real = .true.
+        case ('-finit-logical=')
+            select case (v)
+            case ('true'); finit_lval = .true.
+            case ('false'); finit_lval = .false.
+            case default; return
+            end select
+            finit_log = .true.
+        case ('-finit-character=')
+            read (v, *, iostat=ios) n
+            if (ios /= 0 .or. verify(v, '0123456789') /= 0 .or. n > 255) return
+            finit_char = .true.
+            finit_cval = int(n)
+        case default
+            return
+        end select
+        ok = .true.
+    end function finit_option
+
     subroutine add_link_opt(s)
         character(*), intent(in) :: s
         if (.not. allocated(link_opts)) link_opts = ''
@@ -1073,6 +1152,12 @@ contains
         write (output_unit, '(a)') '  --implicit-typing  allow implicit typing (by default every scope is IMPLICIT NONE)'
         write (output_unit, '(a)') '  -fwrapv            INTEGER overflow wraps around, as with gfortran -fwrapv (by default'
         write (output_unit, '(a)') '                     it is an error)'
+        write (output_unit, '(a)') '  -finit-local-zero  local variables start as zero (.FALSE., NUL characters) instead of'
+        write (output_unit, '(a)') '                     undefined, as with gfortran; -finit-integer=n, -finit-real=zero|inf|'
+        write (output_unit, '(a)') '                     -inf|nan|snan, -finit-logical=true|false, -finit-character=n set'
+        write (output_unit, '(a)') '                     one type. Dummies, components and ALLOCATE are still checked'
+        write (output_unit, '(a)') '  -fno-automatic     local variables keep their values between calls, as if SAVE'
+        write (output_unit, '(a)') '                     (not in RECURSIVE or PURE procedures), as with gfortran'
         write (output_unit, '(a)') '  -Wall              turn on the warnings below but unnamed-optional and'
         write (output_unit, '(a)') '                     attribute-statement, of style (all are off by default);'
         write (output_unit, '(a)') '                     -Wextra turns on all'
@@ -1787,6 +1872,7 @@ contains
             if (wrap_ints) cmd = cmd//' -fwrapv'
             if (complex_as_real) cmd = cmd//' --complex-as-real'
             if (allow_undefined) cmd = cmd//' --allow-undefined'
+            if (allocated(init_flags)) cmd = cmd//init_flags
             if (windows()) cmd = '"'//cmd//'"'
             flush (output_unit)
             call execute_command_line(cmd, exitstat=es, cmdstat=cs)

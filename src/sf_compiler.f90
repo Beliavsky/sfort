@@ -205,6 +205,9 @@ module sf_compiler
         !> A name of another object's storage, made by EQUIVALENCE; an object
         !> of a COMMON block.
         logical :: in_equiv = .false., in_common = .false.
+        !> A local of a procedure typed implicitly (made by its first use), which
+        !> -finit-... sets on entry (implicit_entry_init).
+        logical :: implicit_local = .false.
         !> An object of a sequenced COMMON block (seqblks): the block, and the
         !> offset of its first storage unit in it.
         integer :: seq_blk = 0
@@ -1547,6 +1550,10 @@ module sf_compiler
             integer, value :: ty, slot
             logical, intent(in) :: is_param
         end function add_symbol
+
+        module subroutine implicit_finit(id)
+            integer, value :: id
+        end subroutine implicit_finit
 
         module function implicit_hint() result(s)
             character(:), allocatable :: s

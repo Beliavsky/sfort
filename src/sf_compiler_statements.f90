@@ -199,6 +199,9 @@ contains
             ! (only in an impure procedure).
             static_decl = cur_proc == 0 .or. is_param .or. iand(int(nodes(s)%ival), DECL_SAVE) /= 0 .or. &
                           nodes(e)%a /= 0
+            ! (-fno-automatic: every local of a procedure neither RECURSIVE
+            ! nor PURE, as if SAVE, where its size is constant.)
+            if (no_automatic .and. .not. static_decl) static_decl = saved_by_option()
             ! A SAVE variable of a recursive procedure is shared by its
             ! activations: its frame keeps it.
             keep = .false.
@@ -255,14 +258,23 @@ contains
                 if (.not. static_decl) then
                     if (decl_len_node /= 0) then
                         call init_length(slot, decl_len_node)
+                        if (finit_char .and. .not. decl_in_module) &
+                            pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, 1, 0, at_line, at_col)
                     else
-                        pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, 0, 0, at_line, at_col)
+                        pc = emit(OP_UNDEF, 0, slot, BANK_CHAR, merge(1, 0, .not. decl_in_module), 0, at_line, at_col)
                     end if
+                else if (.not. decl_in_module .and. .not. is_param) then
+                    call finit_static(BANK_CHAR, slot)
                 end if
             else
                 slot = new_slot(bank_of(ty), name, .false.)
-                ! Locals of a function are undefined on every entry.
-                if (.not. static_decl) pc = emit(OP_UNDEF, 0, slot, bank_of(ty), 0, 0, at_line, at_col)
+                ! Locals of a function are undefined on every entry (or take
+                ! their -finit-... value: c = 1).
+                if (.not. static_decl) then
+                    pc = emit(OP_UNDEF, 0, slot, bank_of(ty), merge(1, 0, .not. decl_in_module), 0, at_line, at_col)
+                else if (.not. decl_in_module .and. .not. is_param) then
+                    call finit_static(bank_of(ty), slot)
+                end if
             end if
             id = add_symbol(name, ty, slot, is_param)
             syms(id)%cdeferred = ty == TY_STR .and. len_is_colon
@@ -273,6 +285,34 @@ contains
         call mark_targets()
         call mark_contiguous()
     contains
+        !> Whether -fno-automatic makes entity e of declaration s static: a
+        !> local of a procedure neither RECURSIVE nor PURE, of constant size
+        !> (CHARACTER length and array bounds).
+        logical function saved_by_option() result(yes)
+            integer :: sh, dm, sp
+            yes = .false.
+            if (cur_proc <= 0 .or. is_param) return
+            if (procs(cur_proc)%recursive .or. in_pure()) return
+            if (decl_len_node /= 0) return
+            sh = nodes(e)%b
+            if (sh == 0) sh = nodes(s)%b
+            if (sh /= 0 .and. .not. is_alloc) then
+                do dm = 1, nkids(sh)
+                    sp = kid(sh, dm)
+                    if (nodes(sp)%kind == N_RANGE) then
+                        if (nodes(sp)%b == 0 .or. nodes(sp)%ival /= 0) return
+                        if (.not. is_const_scalar(nodes(sp)%b)) return
+                        if (nodes(sp)%a /= 0) then
+                            if (.not. is_const_scalar(nodes(sp)%a)) return
+                        end if
+                    else if (.not. is_const_scalar(sp)) then
+                        return
+                    end if
+                end do
+            end if
+            yes = .true.
+        end function saved_by_option
+
         subroutine mark_contiguous()
             integer :: q, qid
             if (iand(int(nodes(s)%ival), DECL_CONTIGUOUS) == 0) return
@@ -413,6 +453,7 @@ contains
             cur_scope = unit_scope
             id = add_symbol(nodes(t)%name, ty, new_slot(bank_of(ty), nodes(t)%name, .false.), .false.)
             cur_scope = saved
+            call implicit_finit(id)
         end subroutine local
     end subroutine shadow_externals
 
@@ -1471,6 +1512,10 @@ contains
             ! A local array of a function: allocated on entry, so its bounds
             ! may depend on the arguments.
             call allocate_automatic(arr, shape, name)
+            ! (-finit-...: filled on entry.)
+            if (nodes(e)%a == 0 .and. .not. is_param .and. .not. decl_in_module .and. &
+                (finit_int .or. finit_real .or. finit_log .or. finit_char)) &
+                pc = emit(OP_AUNDEF, 0, arr, 0, 1, 0, at_line, at_col)
         else
             do dm = 1, r
                 spec = kid(shape, dm)
@@ -1485,6 +1530,8 @@ contains
                 prog%arrays(arr)%ext(dm) = max(hi - lo + 1, 0_i8)
             end do
             prog%arrays(arr)%is_static = .true.
+            ! (-finit-...: filled at the start of the run.)
+            prog%arrays(arr)%finit = nodes(e)%a == 0 .and. .not. is_param .and. .not. decl_in_module
         end if
         call locate(e)
         if (nodes(e)%a /= 0) call init_array(arr, ty, r, nodes(e)%a, name, nimplied > 0)

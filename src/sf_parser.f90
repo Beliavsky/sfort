@@ -3351,6 +3351,7 @@ contains
             end do
         end do
         if (save_all) then
+            if (nodes(unit)%kind == N_FUNCTION) nodes(unit)%ival = ior(nodes(unit)%ival, int(FN_SAVE_ALL, i8))
             do i = 1, no
                 s = out(i)
                 if (nodes(s)%kind /= N_DECL) cycle

@@ -131,6 +131,22 @@ skips the conversion; arrays are converted element by element with
 ifx don't check it, and programs copy partly filled arrays whose elements
 not set are never used.
 
+A local of a procedure becomes undefined on each entry by `OP_UNDEF` (an
+automatic array starts undefined when allocated). gfortran's
+`-finit-local-zero` and `-finit-integer=`, `-finit-real=`, `-finit-logical=`,
+`-finit-character=` (settings `finit_*` in `sf_bytecode`) give locals a value
+instead: `OP_UNDEF` with c = 1 and `OP_AUNDEF` with c = 1 (emitted for
+automatic arrays when an option is given) set the value where the bank has
+one; static locals (of the main program, SAVE) get it in the program's
+initial values (`finit_static`), and static arrays at the start of the run
+(`array_meta_t%finit`). Implicitly typed locals are made by their first use,
+in the middle of the body, so a jump at the end of the declarations goes to
+code after the body that sets them and jumps back (`implicit_entry_init`);
+not under `-fno-automatic` or a SAVE naming nothing (`FN_SAVE_ALL`), where
+they keep their values. `-fno-automatic` (`no_automatic`) makes `declare`
+treat the locals of a procedure that is neither RECURSIVE nor PURE as SAVE
+(static), when their size is constant.
+
 Arrays are separate from the banks; see below.
 
 COMPLEX values have a bank of their own (`zb`, complex(8) storage, with

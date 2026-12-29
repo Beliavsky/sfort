@@ -460,7 +460,19 @@ contains
         cur_scope = unit_scope
         id = add_symbol(name, ty, new_slot(bank_of(ty), name, .false.), .false.)
         cur_scope = saved
+        call implicit_finit(id)
     end function variable
+
+    !> Implicitly typed variable id under -finit-...: it starts with the
+    !> value (enough for the main program, and for a procedure with
+    !> -fno-automatic or a SAVE naming nothing), and a local of a procedure
+    !> is also set on each entry (implicit_entry_init).
+    module subroutine implicit_finit(id)
+        integer, value :: id
+        if (in_module_scope(unit_scope)) return
+        call finit_static(bank_of(syms(id)%ty), syms(id)%slot)
+        if (cur_proc > 0) syms(id)%implicit_local = .true.
+    end subroutine implicit_finit
 
     !> When name is a PRIVATE entity of some module, say so.
     module function private_hint(name) result(s)

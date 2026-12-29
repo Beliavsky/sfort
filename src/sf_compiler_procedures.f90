@@ -13,7 +13,7 @@ contains
     !> return, with the result and the frame of a recursive procedure.
     module recursive subroutine compile_function(pid)
         integer, value :: pid
-        integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat
+        integer :: f, i, j, k, s, sc, id, pc, ty, jf, nat, entry_jmp
         logical :: in_spec
         logical, allocatable :: late_rebound(:)
         f = procs(pid)%node
@@ -33,6 +33,7 @@ contains
         procs(pid)%body_scope = sc
         nfinloc = 0
         nheap_locals = 0
+        entry_jmp = 0
         call locate(f)
         if (procs(pid)%recursive) call open_frame(pid)
         do i = 1, procs(pid)%nd
@@ -429,6 +430,12 @@ contains
                     call allocate_result(pid)
                     call apply_commons()
                     call shadow_externals(f)
+                    ! (-finit-...: the implicitly typed locals are set on
+                    ! entry, by code after the body.)
+                    if ((finit_int .or. finit_real .or. finit_log .or. finit_char) .and. &
+                        .not. scopes(sc)%implicit_none .and. iand(int(nodes(f)%ival), FN_SAVE_ALL) == 0 .and. &
+                        .not. no_automatic) &
+                        entry_jmp = emit(OP_JMP, 0, 0, 0, 0, 0, at_line, at_col)
                     call late_rebounds()
                     call flush_ptr_inits()
                     call check_forward_types()
@@ -451,6 +458,7 @@ contains
         end if
         call locate(f)
         call emit_return()
+        if (entry_jmp > 0) call implicit_entry_init()
         if (procs(pid)%recursive) call close_frame(pid)
         call resolve_labels()
         if (nat == 0) call compile_internals(f)
@@ -458,6 +466,21 @@ contains
         cur_scope = procs(pid)%scope
         unit_scope = cur_scope
     contains
+        !> The implicitly typed locals given their -finit-... values, reached
+        !> from the jump at the end of the declarations (entry_jmp), to which
+        !> it returns.
+        subroutine implicit_entry_init()
+            integer :: q
+            call patch_target(entry_jmp, prog%nc + 1)
+            do q = 1, nsyms
+                if (syms(q)%scope /= sc .or. .not. syms(q)%implicit_local) cycle
+                if (syms(q)%rank /= 0 .or. syms(q)%slot <= 0 .or. syms(q)%in_common .or. syms(q)%in_equiv) cycle
+                if (syms(q)%seq_blk > 0 .or. syms(q)%is_param .or. syms(q)%is_pointer .or. syms(q)%proc /= 0) cycle
+                pc = emit(OP_UNDEF, 0, syms(q)%slot, bank_of(syms(q)%ty), 1, 0, at_line, at_col)
+            end do
+            pc = emit(OP_JMP, 0, entry_jmp + 1, 0, 0, 0, at_line, at_col)
+        end subroutine implicit_entry_init
+
         !> INTENT(OUT) ALLOCATABLE scalar dummy i of derived type (a handle):
         !> its object, if it has one, is finalized and freed, so the dummy
         !> starts unallocated (F2018 9.7.3.2).

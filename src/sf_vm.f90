@@ -837,14 +837,19 @@ contains
                 ! ALLOCATED of a deferred-length CHARACTER scalar: whether it has a value
                 lb(d) = cdf(a); ldf(d) = .true.
             case (OP_UNDEF)
-                ! a = slot, b = bank: the slot becomes undefined (a local on entry)
-                select case (b)
-                case (BANK_INT); idf(a) = .false.
-                case (BANK_REAL); rdf(a) = .false.
-                case (BANK_COMPLEX); zdf(a) = .false.
-                case (BANK_CHAR); cdf(a) = .false.
-                case default; ldf(a) = .false.
-                end select
+                ! a = slot, b = bank: the slot becomes undefined (a local on entry);
+                ! c = 1: a local, which -finit-... may give a value instead
+                if (c == 1 .and. finit_bank(b)) then
+                    call finit_scalar(a, b)
+                else
+                    select case (b)
+                    case (BANK_INT); idf(a) = .false.
+                    case (BANK_REAL); rdf(a) = .false.
+                    case (BANK_COMPLEX); zdf(a) = .false.
+                    case (BANK_CHAR); cdf(a) = .false.
+                    case default; ldf(a) = .false.
+                    end select
+                end if
             case (OP_CALLP)
                 ! Call through a procedure value: slot a holds the procedure's number in
                 ! table b (prog%ptabs); c = message string when it is null
@@ -2795,9 +2800,14 @@ contains
             ! array SHIFT and BOUNDARY from OP_SHIFT_OPTS
             call shift_op(op, d, a, b, c, k)
         case (OP_AUNDEF)
-            ! a = INTENT(OUT) dummy array: every element becomes undefined
+            ! a = INTENT(OUT) dummy array: every element becomes undefined; c = 1:
+            ! a local array, which -finit-... may fill instead
             if (.not. arrs(a)%alloc) call not_allocated(a)
-            call all_undefined(a)
+            if (c == 1 .and. finit_bank(arrs(a)%bank)) then
+                call finit_fill(a)
+            else
+                call all_undefined(a)
+            end if
         case (OP_UNBIND)
             ! After a call: actual a takes back what dummy d (bound by OP_BIND)
             ! defined
@@ -2906,6 +2916,9 @@ contains
                 case (BANK_COMPLEX); arrs(id)%zv(1:arrs(id)%n) = 0
                 case (BANK_LOGICAL); arrs(id)%lv(1:arrs(id)%n) = .false.
                 end select
+            end if
+            if (prog%arrays(id)%finit) then
+                if (finit_bank(arrs(id)%bank)) call finit_fill(id)
             end if
             select case (arrs(id)%bank)
             case (BANK_INT)
@@ -4147,6 +4160,40 @@ contains
         arrs(d)%n = 0
         arrs(d)%ndef = 0
     end subroutine unbind
+
+    !> Slot a of bank given its -finit-... value (see sf_bytecode).
+    subroutine finit_scalar(a, bank)
+        integer, intent(in) :: a, bank
+        select case (bank)
+        case (BANK_INT); ib(a) = finit_ival; idf(a) = .true.
+        case (BANK_REAL); rb(a) = finit_rval; rdf(a) = .true.
+        case (BANK_COMPLEX); zb(a) = cmplx(finit_rval, finit_rval, dp); zdf(a) = .true.
+        case (BANK_CHAR)
+            if (.not. allocated(cb(a)%s)) cb(a)%s = ''
+            cb(a)%s = repeat(achar(finit_cval), len(cb(a)%s))
+            cdf(a) = .true.
+        case default; lb(a) = finit_lval; ldf(a) = .true.
+        end select
+    end subroutine finit_scalar
+
+    !> Every element of array a given its bank's -finit-... value.
+    subroutine finit_fill(a)
+        integer, intent(in) :: a
+        integer(i8) :: i
+        if (arrs(a)%n == 0) return
+        select case (arrs(a)%bank)
+        case (BANK_INT); arrs(a)%iv(1:arrs(a)%n) = finit_ival
+        case (BANK_REAL); arrs(a)%rv(1:arrs(a)%n) = finit_rval
+        case (BANK_COMPLEX); arrs(a)%zv(1:arrs(a)%n) = cmplx(finit_rval, finit_rval, dp)
+        case (BANK_CHAR)
+            do i = 1, arrs(a)%n
+                if (.not. allocated(arrs(a)%sv(i)%s)) arrs(a)%sv(i)%s = repeat(' ', max(arrs(a)%clen, 0))
+                arrs(a)%sv(i)%s = repeat(achar(finit_cval), len(arrs(a)%sv(i)%s))
+            end do
+        case default; arrs(a)%lv(1:arrs(a)%n) = finit_lval
+        end select
+        call mark_all_defined(a)
+    end subroutine finit_fill
 
     subroutine all_undefined(a)
         integer, intent(in) :: a

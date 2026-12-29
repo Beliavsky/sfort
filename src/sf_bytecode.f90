@@ -27,6 +27,20 @@ module sf_bytecode
     !> The name of the slots of constants (constant_int, constant_real),
     !> which const_slot recognizes.
     character(*), parameter, public :: CONST_SLOT_NAME = '$const'
+
+    !> -finit-integer=, -finit-real=, -finit-logical=, -finit-character=
+    !> (and -finit-local-zero, all four): the value local variables start
+    !> with, for each bank given one, instead of being undefined. COMPLEX
+    !> takes the REAL value for both its parts.
+    logical, public :: finit_int = .false., finit_real = .false., finit_log = .false., finit_char = .false.
+    integer(i8), public :: finit_ival = 0
+    real(dp), public :: finit_rval = 0
+    logical, public :: finit_lval = .false.
+    integer, public :: finit_cval = 0
+    !> `-fno-automatic`: the locals of procedures neither RECURSIVE nor PURE
+    !> keep their values between calls, as if SAVE.
+    logical, public :: no_automatic = .false.
+    public :: finit_bank, finit_static
     integer(i8), parameter, public :: ANY_SHIFT = 4294967296_i8
     !> Rows of CLASS(*) values from VIEW_ROW up are views: ANY_SHIFT + the
     !> view's handle (<= 0).
@@ -349,6 +363,8 @@ module sf_bytecode
         !> which several descriptors share.
         logical :: untracked = .false.
         logical :: has_init = .false.
+        !> A static local array that -finit-... sets at the start of the run.
+        logical :: finit = .false.
         !> A POINTER: its storage belongs to its target (or to an ALLOCATE).
         logical :: is_pointer = .false.
         !> An ALLOCATABLE scalar, kept as an array of one element.
@@ -797,5 +813,33 @@ contains
         tmp(1:size(a)) = a
         call move_alloc(tmp, a)
     end subroutine grow_logical
+
+    !> Whether -finit-... gives a value to variables of bank.
+    logical function finit_bank(bank) result(yes)
+        integer, intent(in) :: bank
+        select case (bank)
+        case (BANK_INT); yes = finit_int
+        case (BANK_REAL, BANK_COMPLEX); yes = finit_real
+        case (BANK_LOGICAL); yes = finit_log
+        case (BANK_CHAR); yes = finit_char
+        case default; yes = .false.
+        end select
+    end function finit_bank
+
+    !> Static scalar slot of bank given its -finit-... value at the start of
+    !> the run (a local of the main program, or SAVE).
+    subroutine finit_static(bank, slot)
+        integer, intent(in) :: bank, slot
+        if (.not. finit_bank(bank)) return
+        select case (bank)
+        case (BANK_INT); prog%iinit(slot) = finit_ival; prog%idef(slot) = .true.
+        case (BANK_REAL); prog%rinit(slot) = finit_rval; prog%rdef(slot) = .true.
+        case (BANK_COMPLEX); prog%zinit(slot) = cmplx(finit_rval, finit_rval, dp); prog%zdef(slot) = .true.
+        case (BANK_LOGICAL); prog%linit(slot) = finit_lval; prog%ldef(slot) = .true.
+        case (BANK_CHAR)
+            prog%cinit(slot)%s = repeat(achar(finit_cval), len(prog%cinit(slot)%s))
+            prog%cdef(slot) = .true.
+        end select
+    end subroutine finit_static
 
 end module sf_bytecode
