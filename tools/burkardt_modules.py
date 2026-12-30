@@ -294,6 +294,12 @@ def check_test(code, corpus, libs, work):
     if rc != 0:
         return "the original does not build"
     o1, o2, n1 = run([old_exe], rund), run([old_exe], rund), run([new_exe], rund)
+    # (Once more where a run differs: Windows sometimes fails to start a
+    # new executable, status 127 and no output, as an antivirus scans it.)
+    if o1[0] is not None and o2[0] is not None and (o1[0], masked(o1[1])) != (o2[0], masked(o2[1])):
+        o1, o2 = run([old_exe], rund), run([old_exe], rund)
+    if o1[0] is not None and (n1[0], masked(n1[1])) != (o1[0], masked(o1[1])):
+        n1 = run([new_exe], rund)
     if o1[0] is None or o2[0] is None:
         return "the original runs for more than {} s (--timeout)".format(TIMEOUT)
     if (o1[0], masked(o1[1])) != (o2[0], masked(o2[1])):
@@ -309,6 +315,8 @@ def check_test(code, corpus, libs, work):
     if rc != 0:
         return "gfortran with run-time checks: " + first_line(err, "Error")
     c = run([chk_exe], rund)
+    if c[0] is not None and c[0] != o1[0]:
+        c = run([chk_exe], rund)
     note = ""
     if c[0] is None and o1[0] is not None:
         # (Too slow with the checks, as sandia_cvt_test: kept, and said so.)

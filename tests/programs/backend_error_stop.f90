@@ -4,8 +4,9 @@
 ! SAFE_SQRT may be PURE, a line of the message to a line of code; STOP 1
 ! too (gfortran's status for ERROR STOP with a message), blank lines at the
 ! ends of the message left out (RULE_CHECK); CHECK keeps its PRINT (it
-! writes a variable) and its code; the main program's STOP stays. (No STOP
-! is reached here.)
+! writes a variable) and its code; the main program's STOP stays, as does
+! a STOP of no message or code in a procedure (FINISH), which ends the
+! program normally. (FINISH's STOP ends this run.)
 real function safe_sqrt(x)
   implicit none
   real, intent(in) :: x
@@ -37,12 +38,20 @@ subroutine rule_check(rule)
   end if
 end subroutine rule_check
 
+subroutine finish(n)
+  implicit none
+  integer, intent(in) :: n
+  print *, 'done', n
+  stop
+end subroutine finish
+
 program backend_error_stop
   implicit none
   real, external :: safe_sqrt
   print *, safe_sqrt(4.0)
   call check(1)
   call rule_check(3)
+  call finish(4)
   stop
 end program backend_error_stop
 ! EMIT-CONTAINS: pure function safe_sqrt(x) result(safe_sqrt_res)
@@ -56,3 +65,4 @@ end program backend_error_stop
 ! EMIT-LACKS: pure subroutine check
 ! EMIT-LACKS: write (*, '(a)') ''
 ! EMIT-LACKS: error stop 1
+! EMIT-CONTAINS: print *, 'done', n

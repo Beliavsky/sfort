@@ -7,7 +7,7 @@ module sf_base
     private
     public :: add_fixed_range, fixed_line
     public :: i4, i8, sp, dp, qp, lower, int_str, object_of, handle_owner, die, warn, quit, source_name, set_source_name, add_source_file, &
-              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place, local_line
+              EXIT_SOURCE_ERROR, EXIT_RUNTIME_ERROR, exit_hook, failing, hook_proc, place, local_line, partial_probe
     public :: real_kind_for, int_kind_for, logical_kind_for
     public :: warning, warning_option, any_warnings, flush_warnings, warning_on, W_IMPLICIT_SAVE, W_INTEGER_DIVISION, &
               W_PRECISION_LOSS, W_CHARACTER_TRUNCATION, W_SHORT_CIRCUIT, W_MERGE_GUARD, W_FORMAT_REVERSION, &
@@ -44,6 +44,9 @@ module sf_base
     end interface
     procedure(hook_proc), pointer :: exit_hook => null()
     logical :: failing = .false.
+    !> `--partial-probe=FILE` (a run of sfort by `--partial`): the file die
+    !> writes the line of a source error to (the line of the joined source).
+    character(:), allocatable :: partial_probe
 
     interface
         subroutine c_exit(status) bind(c, name='exit')
@@ -469,6 +472,15 @@ contains
         flush (output_unit)
         write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
             int_str(int(col, i8))//': error: '//msg
+        if (allocated(partial_probe)) then
+            block
+                integer :: u
+                open (newunit=u, file=partial_probe, status='replace', action='write')
+                write (u, '(i0)') line
+                write (u, '(a)') where//':'//int_str(int(at, i8))//': '//msg
+                close (u)
+            end block
+        end if
         call quit(code)
     end subroutine die
 

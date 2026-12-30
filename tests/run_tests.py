@@ -21,6 +21,9 @@ tests/errors/*.f90    Programs sfort must reject or stop with an error. Each fil
                       EXPECT-STDERR is compared with the first line sfort writes
                       to standard error. sfort runs with the test's directory as
                       its working directory, so messages name the bare file.
+                      EMIT-CONTAINS and EMIT-LACKS lines are checked as for
+                      program tests (with --partial, say, which writes Fortran
+                      for what sfort can translate of a program it rejects).
 tests/sfix/*.f90, *.f Tests of sfix, which rewrites source: the options come from
                       a "! SFIX-OPTIONS: ..." comment (or "C SFIX-OPTIONS:" in
                       fixed form), and sfix's output must be name.expected byte
@@ -370,7 +373,7 @@ def error_test(args, sfort, workdir, path):
     if rc != int(m_exit.group(1)) or first != m_err.group(1):
         return "expected exit {} and\n  {}\ngot exit {} and\n  {}\n".format(
             m_exit.group(1), m_err.group(1), rc, first)
-    return None
+    return emit_check(sfort, path)
 
 
 def node_kinds_shared():

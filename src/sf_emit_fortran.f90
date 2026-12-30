@@ -19,7 +19,8 @@ module sf_emit_fortran
     use sf_unused, only: unused_locals, block_scopes, data_only_locals
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, keep_if_chains
+    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, keep_if_chains, &
+              partial_head, partial_tail
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
@@ -130,6 +131,9 @@ module sf_emit_fortran
     !> `--keep-if-chains`: IF constructs that test one variable against
     !> constants as written, not as SELECT CASE (select_chain).
     logical :: keep_if_chains = .false.
+    !> `--partial`: the units sfort rejects, as written: modules (head),
+    !> written before the rest, and others (tail), after it (with_partial).
+    character(:), allocatable :: partial_head, partial_tail
     !> `--keep-common`: COMMON blocks as written, not as modules.
     logical :: keep_common = .false.
     !> `--keep-external`: external procedures as written, not as the
@@ -634,6 +638,7 @@ contains
         text = written(1:nwritten)//out
         if (absi_at >= 0 .and. size(aifaces) > 0) text = text(1:absi_at)//abstract_block()//text(absi_at + 1:)
         text = with_access(with_constants(with_module_constants(with_kinds(with_omitted(text)))))
+        if (allocated(partial_head)) text = with_partial(text)
         summary = report
     contains
         !> Modules that come after the main program in the file: moved before
@@ -2287,6 +2292,23 @@ contains
         end function own_ok
     end function with_module_constants
 
+    !> Text t with the units --partial copies: partial_head after its header
+    !> comments, partial_tail at its end.
+    function with_partial(t) result(r)
+        character(*), intent(in) :: t
+        character(:), allocatable :: r
+        integer :: p, q
+        p = 1
+        do while (p <= len(t))
+            if (t(p:p) /= '!') exit
+            q = index(t(p:), achar(10))
+            if (q == 0) exit
+            p = p + q
+        end do
+        r = t(1:p - 1)//partial_head//t(p:)
+        if (allocated(partial_tail)) r = r//partial_tail
+    end function with_partial
+
     !> Text t with the module sfort_kinds after its header comments, where
     !> what it has uses dp (kinds_used).
     function with_kinds(t) result(r)
@@ -3399,7 +3421,9 @@ contains
 
     !> `--error-stop`: each STOP of a procedure (not of the main program)
     !> made ERROR STOP, which ends the program as an error and may be in a
-    !> pure procedure (F2018). One without a code, or with code 1 (the
+    !> pure procedure (F2018); only one that says an error, by a message
+    !> folded into it or a code other than 0 (a STOP of neither ends the
+    !> program normally, status 0). One without a code, or with code 1 (the
     !> status gfortran's ERROR STOP with a message gives), takes as its code
     !> the constant text that PRINT or WRITE to the standard output (list-
     !> directed or "(a)", unlabelled) just before it write, lines joined by
@@ -3436,8 +3460,7 @@ contains
                 c = kid(n, j)
                 if (nodes(c)%kind == N_STOP .and. inner) then
                     if (nodes(c)%ival /= 0) cycle
-                    nodes(c)%ival = 1
-                    report = report//'error stop '//un//': line '//int_str(int(local_line(nodes(c)%line), i8))
+                    msg = ''
                     if (code_ok(nodes(c)%a) .and. nodes(c)%b == 0) then
                         ! (Its lines, newest first, achar(10) between; blank
                         ! lines at either end left out.)
@@ -3458,13 +3481,18 @@ contains
                             msg = msg(index(msg, achar(10)) + 1:)
                         end do
                         if (blank(msg)) msg = ''
-                        if (len(msg) > 0) then
-                            stop_msg(c)%s = msg
-                            do q = q + 1, j - 1
-                                dropped(kid(n, q)) = .true.
-                            end do
-                            report = report//', its message folded'
-                        end if
+                    end if
+                    ! (An error: a message, or a code but 0; a STOP of none
+                    ! ends the program normally, status 0, and stays.)
+                    if (len(msg) == 0 .and. .not. error_code(nodes(c)%a)) cycle
+                    nodes(c)%ival = 1
+                    report = report//'error stop '//un//': line '//int_str(int(local_line(nodes(c)%line), i8))
+                    if (len(msg) > 0) then
+                        stop_msg(c)%s = msg
+                        do q = q + 1, j - 1
+                            dropped(kid(n, q)) = .true.
+                        end do
+                        report = report//', its message folded'
                     end if
                     report = report//achar(10)
                     cycle
@@ -3482,11 +3510,23 @@ contains
             if (e == 0) return
             code_ok = nodes(e)%kind == N_INT .and. nodes(e)%name == '1'
         end function code_ok
-        !> Whether expression x (const_output's) is the empty string.
+        !> Whether expression x (const_output's) is a string of blanks.
         logical function blank(x)
             character(*), intent(in) :: x
-            blank = x == "''" .or. x == '""' .or. len(x) == 0
+            blank = len(x) == 0
+            if (blank) return
+            if (len(x) < 2) return
+            blank = (x(1:1) == "'" .or. x(1:1) == '"') .and. x(len(x):len(x)) == x(1:1) .and. &
+                    len_trim(x(2:len(x) - 1)) == 0
         end function blank
+        !> Whether STOP code e says an error: one but 0 (a CHARACTER code,
+        !> or a nonzero or non-literal INTEGER).
+        logical function error_code(e)
+            integer, value :: e
+            error_code = .false.
+            if (e == 0) return
+            error_code = .not. (nodes(e)%kind == N_INT .and. verify(nodes(e)%name, '0') == 0)
+        end function error_code
         !> The text p writes, as an expression, if it is a PRINT or WRITE of
         !> constant text alone to the standard output; else ''.
         function const_output(p) result(t)

@@ -2117,13 +2117,28 @@ unit from the source text as written, between the lines its node records
     syntax tree keeps the statement functions, so `plan_pure` and
     `plan_simple` judge the unit as before.
   - `plan_error_stop` (`--error-stop`, before `plan_pure`) makes the
-    STOP statements of procedures ERROR STOP in the syntax tree (`ival`),
+    STOP statements of procedures that say an error (a message folded
+    into it, or a code other than 0; a bare STOP ends the program
+    normally, status 0, and stays) ERROR STOP in the syntax tree (`ival`),
     keeps the constant message before one without a code, or with code 1
     (gfortran's status for ERROR STOP with a message; ifx gives 128), in
     `stop_msg`, its lines apart and blank lines at either end left out,
     and marks its output statements `dropped`, which `emit_stmt` and
     `plan_pure` skip; the STOP is written with a line of code for each
     line of the message.
+  - `--partial` (`partial_units` in the driver) lets the backend write
+    a file sfort rejects in part. sfort cannot carry on after a source
+    error (`die` stops), so the driver runs itself again with
+    `--partial-probe=FILE` (compile, then stop; `die` writes the error's
+    line to FILE) and `--partial-skip=a-b,...`, the lines of the program
+    units found so far blanked (`skipped_source`, line numbers kept),
+    until the rest compiles; each time the unit holding the error
+    (`unit_ranges`, by first and END statements) is added, and an error
+    outside one is reported as it is. The units left out are copied as
+    written (`partial_head`, modules, before the rest; `partial_tail`,
+    after it, `with_partial`), with `allow_undefined` (calls of them) and
+    `keep_external` (a copied unit may call the others as external
+    procedures).
   - `select_chain` (as an IF construct is written; `--keep-if-chains`
     turns it off) writes as SELECT CASE an IF construct of three or more
     tests of one scalar INTEGER or CHARACTER variable against literals:

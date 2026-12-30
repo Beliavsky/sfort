@@ -13,7 +13,7 @@ module sf_driver
     use sf_typing, only: type_file, typing_implicit, typing_undefined, dp_kinds
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
                                keep_if_chains, &
-                               keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
+                               keep_external, partial_head, partial_tail, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
                                elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
@@ -41,6 +41,11 @@ module sf_driver
     !> or standard output); --compile builds an executable from it with fc
     !> (--fc, or SFORT_FC; gfortran by default).
     logical :: emit_only = .false., compile_exe = .false., keep_generated = .false., want_types = .false.
+    !> `--partial`: units sfort rejects copied as written into the Fortran
+    !> written for the rest (partial_units); partial_skip, the lines of the
+    !> units left out (`--partial-skip`, in a run by --partial).
+    logical :: partial = .false.
+    character(:), allocatable :: partial_skip
     !> -std=legacy was given: --compile passes it on to gfortran, which then
     !> accepts what old code does across units (arguments that do not match
     !> their dummies) once the translation puts the units in one file.
@@ -260,6 +265,8 @@ contains
                 keep_goto = .true.
             case ('--keep-if-chains')
                 keep_if_chains = .true.
+            case ('--partial')
+                partial = .true.
             case ('--keep-common')
                 keep_common = .true.
             case ('--keep-external')
@@ -403,6 +410,23 @@ contains
                                 'f2008, f2018, f2023, f2028 or legacy'
                             call quit(EXIT_SOURCE_ERROR)
                         end if
+                        deallocate (arg)
+                        cycle
+                    end if
+                end if
+                if (len(arg) > 16) then
+                    if (arg(1:16) == '--partial-probe=') then
+                        partial_probe = arg(17:)
+                        if (len(partial_probe) > 1) then
+                            if (partial_probe(1:1) == '"') partial_probe = partial_probe(2:len(partial_probe) - 1)
+                        end if
+                        deallocate (arg)
+                        cycle
+                    end if
+                end if
+                if (len(arg) > 15) then
+                    if (arg(1:15) == '--partial-skip=') then
+                        partial_skip = arg(16:)
                         deallocate (arg)
                         cycle
                     end if
@@ -564,14 +588,29 @@ contains
     !> The Fortran backend. The program is first compiled to bytecode, which
     !> reports any error as running it would; the tree the backend uses is a
     !> second parse, since compiling rewrites the tree it compiles.
-    subroutine backend(srcname, src)
-        character(*), intent(in) :: srcname, src
+    subroutine backend(srcname, src0)
+        character(*), intent(in) :: srcname, src0
         integer :: root, k
-        character(:), allocatable :: text, summary
+        character(:), allocatable :: text, summary, src, head, tail
+        src = src0
+        if (allocated(partial_skip)) src = skipped_source(src, partial_skip)
+        if (partial .and. .not. allocated(partial_probe)) then
+            call partial_units(src, head, tail)
+            if (len(head) + len(tail) > 0) then
+                partial_head = head
+                partial_tail = tail
+            end if
+        end if
+        if (allocated(partial_skip) .or. allocated(partial_head)) then
+            ! (Calls of the units left out, external procedures.)
+            allow_undefined = .true.
+            keep_external = .true.
+        end if
         call register_native(src)
         ! (With --emit-fortran, procedures with no main program: a library,
         ! written as the module of its procedures; with --keep-unused, all.)
         call compile_program(parse_source(src, emit_only .and. .not. compile_exe))
+        if (allocated(partial_probe)) call quit(0)
         call report_long_line()
         root = parse_source(src, emit_only .and. .not. compile_exe)
         typing_implicit = implicit_typing
@@ -1288,6 +1327,9 @@ contains
         write (output_unit, '(a)') '  --error-stop       with --emit-fortran or --compile, write a STOP outside the main'
         write (output_unit, '(a)') '                     program as ERROR STOP, the constant message printed just before'
         write (output_unit, '(a)') '                     it as its code where it has none or 1 (--verbose lists them)'
+        write (output_unit, '(a)') '  --partial          with --emit-fortran or --compile, where sfort rejects some program'
+        write (output_unit, '(a)') '                     units, write Fortran for the rest and copy those as written (each'
+        write (output_unit, '(a)') '                     reported, with the error; the procedures are kept external)'
         write (output_unit, '(a)') '  --keep-statement-functions  with --emit-fortran or --compile, keep statement'
         write (output_unit, '(a)') '                     functions rather than make them internal functions'
         write (output_unit, '(a)') '  --simple=comment   with --emit-fortran or --compile, mark "! could be simple" the'
@@ -2640,5 +2682,348 @@ contains
             if (raw(j:j) /= achar(10)) src = src//achar(10)
         end if
     end subroutine read_source
+
+    !> `--partial`: the program units of src that sfort rejects, found by
+    !> running sfort on src again (`--partial-probe`, which compiles and
+    !> stops), each time without the units found so far, until the rest
+    !> compiles or an error is outside any unit (then reported, as without
+    !> --partial). Each rejected unit is blanked in src (its lines kept, so
+    !> that line numbers hold) and its text, as written, returned in head
+    !> (modules, which the units using them must follow) or tail.
+    subroutine partial_units(src, head, tail)
+        character(:), allocatable, intent(inout) :: src
+        character(:), allocatable, intent(out) :: head, tail
+        type(string_t), allocatable :: ln(:)
+        integer, allocatable :: ustart(:), uend(:)
+        logical, allocatable :: skip(:)
+        character(:), allocatable :: self, dir, probe, log, cmd, list, msg, first
+        integer :: k, j, st, line, u, ios, q, n
+        head = ''
+        tail = ''
+        call split_lines(src, ln)
+        call unit_ranges(ln, ustart, uend)
+        allocate (skip(size(ustart)))
+        skip = .false.
+        allocate (character(4096) :: self)
+        call get_command(self)
+        self = trim(self)
+        dir = cache_dir()
+        call make_dir(dir)
+        dir = dir//sep()//'partial_'//hash_hex(src)
+        call make_dir(dir)
+        probe = dir//sep()//'probe.txt'
+        log = dir//sep()//'probe.log'
+        do k = 1, size(ustart) + 1
+            list = ''
+            do j = 1, size(ustart)
+                if (.not. skip(j)) cycle
+                if (len(list) > 0) list = list//','
+                list = list//int_str(int(ustart(j), i8))//'-'//int_str(int(uend(j), i8))
+            end do
+            open (newunit=u, file=probe, status='replace', action='write')
+            close (u, status='delete')
+            cmd = self//' --partial-probe='//quoted(probe)
+            if (len(list) > 0) cmd = cmd//' --partial-skip='//list
+            call execute_command_line(cmd//' < '//null_device()//' > '//quoted(log)//' 2>&1', exitstat=st)
+            if (st == 0) exit
+            ! (The line of the error, and the message.)
+            line = 0
+            msg = ''
+            open (newunit=u, file=probe, status='old', action='read', iostat=ios)
+            if (ios == 0) then
+                read (u, *, iostat=ios) line
+                if (ios == 0) then
+                    allocate (character(2048) :: first)
+                    read (u, '(a)', iostat=ios) first
+                    if (ios == 0) msg = trim(first)
+                    deallocate (first)
+                end if
+                close (u)
+            end if
+            j = 0
+            do q = 1, size(ustart)
+                if (line >= ustart(q) .and. line <= uend(q) .and. .not. skip(q)) j = q
+            end do
+            if (j == 0) then
+                ! (Not in a unit that can go: the error as it is.)
+                call show_file(log)
+                call quit(EXIT_SOURCE_ERROR)
+            end if
+            skip(j) = .true.
+            write (error_unit, '(a)') 'sfort: --partial: '//unit_title(ln(ustart(j))%s)// &
+                ' copied as written, for '//msg
+        end do
+        n = count(skip)
+        if (n == 0) return
+        do j = 1, size(ustart)
+            if (.not. skip(j)) cycle
+            cmd = lower(trim(adjustl(ln(ustart(j))%s)))
+            first = '! sfort --partial: copied as written (sfort rejects it).'//achar(10)
+            do q = ustart(j), uend(j)
+                first = first//ln(q)%s//achar(10)
+                ln(q)%s = ''
+            end do
+            if (starts_unit(cmd, 'module') .or. starts_unit(cmd, 'submodule')) then
+                head = head//first//achar(10)
+            else
+                tail = tail//achar(10)//first
+            end if
+        end do
+        src = ''
+        do q = 1, size(ln)
+            src = src//ln(q)%s//achar(10)
+        end do
+    contains
+        !> Whether x starts with word w, then a blank.
+        logical function starts_unit(x, w)
+            character(*), intent(in) :: x, w
+            starts_unit = .false.
+            if (len(x) <= len(w)) return
+            starts_unit = x(1:len(w)) == w .and. x(len(w) + 1:len(w) + 1) == ' '
+        end function starts_unit
+        !> The first line of a unit, as "subroutine name" and the like.
+        function unit_title(x) result(t)
+            character(*), intent(in) :: x
+            character(:), allocatable :: t
+            t = trim(adjustl(x))
+            if (index(t, '(') > 0) t = t(1:index(t, '(') - 1)
+            t = trim(t)
+        end function unit_title
+        !> Text x quoted for the command line.
+        function quoted(x) result(t)
+            character(*), intent(in) :: x
+            character(:), allocatable :: t
+            t = '"'//x//'"'
+        end function quoted
+        !> The null device.
+        function null_device() result(t)
+            character(:), allocatable :: t
+            if (sep() == achar(92)) then
+                t = 'nul'
+            else
+                t = '/dev/null'
+            end if
+        end function null_device
+    end subroutine partial_units
+
+    !> The lines of text t.
+    subroutine split_lines(t, ln)
+        character(*), intent(in) :: t
+        type(string_t), allocatable, intent(out) :: ln(:)
+        integer :: p, q, n
+        n = 0
+        do p = 1, len(t)
+            if (t(p:p) == achar(10)) n = n + 1
+        end do
+        if (len(t) > 0) then
+            if (t(len(t):len(t)) /= achar(10)) n = n + 1
+        end if
+        allocate (ln(n))
+        p = 1
+        n = 0
+        do while (p <= len(t))
+            q = index(t(p:), achar(10))
+            if (q == 0) q = len(t) - p + 2
+            n = n + 1
+            ln(n)%s = t(p:p + q - 2)
+            if (len(ln(n)%s) > 0) then
+                if (ln(n)%s(len(ln(n)%s):len(ln(n)%s)) == achar(13)) ln(n)%s = ln(n)%s(1:len(ln(n)%s) - 1)
+            end if
+            p = p + q
+        end do
+    end subroutine split_lines
+
+    !> The first and last lines of the program units of free-form source
+    !> lines ln (programs, modules, submodules, external procedures, block
+    !> data), by their first and END statements: a unit's statements up to
+    !> the END that closes it, interface bodies and internal procedures
+    !> within it counted in turn.
+    subroutine unit_ranges(ln, us, ue)
+        type(string_t), intent(in) :: ln(:)
+        integer, allocatable, intent(out) :: us(:), ue(:)
+        integer :: i, depth, at
+        logical :: cont
+        character(:), allocatable :: x
+        allocate (us(0), ue(0))
+        depth = 0
+        at = 0
+        cont = .false.
+        do i = 1, size(ln)
+            x = lower(trim(adjustl(ln(i)%s)))
+            if (len(x) == 0) cycle
+            if (x(1:1) == '!' .or. x(1:1) == '#') cycle
+            if (cont) then
+                cont = ends_amp(x)
+                cycle
+            end if
+            cont = ends_amp(x)
+            ! (A statement label.)
+            if (verify(x(1:1), '0123456789') == 0) then
+                x = adjustl(x(verify(x, '0123456789'):))
+                x = trim(x)
+                if (len(x) == 0) cycle
+            end if
+            if (is_unit_end(x)) then
+                depth = depth - 1
+                if (depth == 0 .and. at > 0) then
+                    us = [us, at]
+                    ue = [ue, i]
+                    at = 0
+                end if
+                if (depth < 0) depth = 0
+            else if (is_unit_start(x)) then
+                if (depth == 0) at = i
+                depth = depth + 1
+            end if
+        end do
+    contains
+        !> Whether statement x ends with "&" (before a comment).
+        logical function ends_amp(x)
+            character(*), intent(in) :: x
+            character(:), allocatable :: y
+            integer :: b
+            y = x
+            b = index(y, '!')
+            if (b > 0) y = y(1:b - 1)
+            y = trim(y)
+            ends_amp = .false.
+            if (len(y) > 0) ends_amp = y(len(y):len(y)) == '&'
+        end function ends_amp
+        !> Whether x is END, or END PROGRAM, END SUBROUTINE and the like.
+        logical function is_unit_end(x)
+            character(*), intent(in) :: x
+            character(:), allocatable :: y
+            integer :: b
+            is_unit_end = .false.
+            if (len(x) < 3) return
+            if (x(1:3) /= 'end') return
+            y = x(4:)
+            b = index(y, '!')
+            if (b > 0) y = y(1:b - 1)
+            y = trim(adjustl(y))
+            if (len(y) == 0) then
+                is_unit_end = .true.
+                return
+            end if
+            is_unit_end = word_first(y, 'program') .or. word_first(y, 'module') .or. &
+                          word_first(y, 'submodule') .or. word_first(y, 'function') .or. &
+                          word_first(y, 'subroutine') .or. word_first(y, 'procedure') .or. &
+                          word_first(y, 'blockdata') .or. (word_first(y, 'block') .and. index(y, 'data') > 0)
+        end function is_unit_end
+        !> Whether x starts a program unit, an interface body or an internal
+        !> or module procedure.
+        logical function is_unit_start(x)
+            character(*), intent(in) :: x
+            character(:), allocatable :: y
+            integer :: b
+            logical :: again
+            character(16), parameter :: prefixes(15) = [character(16) :: 'pure', 'impure', 'elemental', &
+                'recursive', 'non_recursive', 'module', 'integer', 'real', 'complex', 'logical', 'character', &
+                'doubleprecision', 'double precision', 'double complex', 'type']
+            is_unit_start = .false.
+            y = x
+            if (word_first(y, 'program') .or. word_first(y, 'submodule') .or. word_first(y, 'blockdata')) then
+                is_unit_start = .true.
+                return
+            end if
+            if (word_first(y, 'block')) then
+                is_unit_start = index(y, 'data') > 0
+                return
+            end if
+            if (word_first(y, 'module')) then
+                y = adjustl(y(7:))
+                if (word_first(y, 'procedure')) return
+                if (.not. (word_first(y, 'function') .or. word_first(y, 'subroutine') .or. &
+                           word_first(y, 'pure') .or. word_first(y, 'elemental') .or. &
+                           word_first(y, 'recursive') .or. word_first(y, 'impure'))) then
+                    is_unit_start = .true.
+                    return
+                end if
+            end if
+            ! (Prefixes, a type, then FUNCTION or SUBROUTINE.)
+            again = .true.
+            do while (again)
+                again = .false.
+                do b = 1, size(prefixes)
+                    if (word_first(y, trim(prefixes(b)))) then
+                        y = adjustl(y(len_trim(prefixes(b)) + 1:))
+                        ! (A kind or length, (...) or *n.)
+                        if (len(y) > 0) then
+                            if (y(1:1) == '(') y = adjustl(y(close_paren(y) + 1:))
+                        end if
+                        if (len(y) > 0) then
+                            if (y(1:1) == '*') then
+                                y = adjustl(y(2:))
+                                if (len(y) > 0) then
+                                    if (y(1:1) == '(') then
+                                        y = adjustl(y(close_paren(y) + 1:))
+                                    else
+                                        y = adjustl(y(max(verify(y, '0123456789'), 1):))
+                                    end if
+                                end if
+                            end if
+                        end if
+                        again = .true.
+                        exit
+                    end if
+                end do
+            end do
+            is_unit_start = word_first(y, 'function') .or. word_first(y, 'subroutine')
+        end function is_unit_start
+        !> Whether y starts with word w and then not a name character.
+        logical function word_first(y, w)
+            character(*), intent(in) :: y, w
+            character :: c
+            word_first = .false.
+            if (len(y) < len(w)) return
+            if (y(1:len(w)) /= w) return
+            if (len(y) == len(w)) then
+                word_first = .true.
+                return
+            end if
+            c = y(len(w) + 1:len(w) + 1)
+            word_first = .not. (c >= 'a' .and. c <= 'z' .or. c >= '0' .and. c <= '9' .or. c == '_')
+        end function word_first
+        !> The position of the parenthesis closing the one y starts with.
+        integer function close_paren(y) result(e)
+            character(*), intent(in) :: y
+            integer :: lvl
+            lvl = 0
+            do e = 1, len(y)
+                if (y(e:e) == '(') lvl = lvl + 1
+                if (y(e:e) == ')') lvl = lvl - 1
+                if (lvl == 0) return
+            end do
+            e = len(y)
+        end function close_paren
+    end subroutine unit_ranges
+
+    !> Source src with the lines of ranges list ("a-b,c-d", `--partial-skip`)
+    !> blank.
+    function skipped_source(src, list) result(r)
+        character(*), intent(in) :: src, list
+        character(:), allocatable :: r, rest, one
+        type(string_t), allocatable :: ln(:)
+        integer :: c, a, b, q, ios
+        call split_lines(src, ln)
+        rest = list//','
+        do while (len(rest) > 0)
+            c = index(rest, ',')
+            one = rest(1:c - 1)
+            rest = rest(c + 1:)
+            if (index(one, '-') == 0) cycle
+            read (one(1:index(one, '-') - 1), *, iostat=ios) a
+            if (ios /= 0) cycle
+            read (one(index(one, '-') + 1:), *, iostat=ios) b
+            if (ios /= 0) cycle
+            do q = max(a, 1), min(b, size(ln))
+                ln(q)%s = ''
+            end do
+        end do
+        r = ''
+        do q = 1, size(ln)
+            r = r//ln(q)%s//achar(10)
+        end do
+    end function skipped_source
 
 end module sf_driver
