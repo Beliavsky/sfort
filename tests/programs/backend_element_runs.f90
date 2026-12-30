@@ -1,9 +1,9 @@
 ! Assignments to consecutive elements of an array written as one
 ! assignment to the section: equal values as a(1:3) = 0, others as an
-! array constructor, converted to the array's type and kind. Not where a
-! value refers to the array (S), a comment is among them (FL), fewer than
-! 3 (but 2 that continue a run the line's width ended, X), or a later one
-! has a label something branches to (W).
+! array constructor, converted to the array's type and kind; runs of 2
+! too, where they fit on a line (X, after a run the line's width ended).
+! Not across a value that refers to the array (S), a comment (FL), or a
+! later statement with a label something branches to (W).
 program backend_element_runs
   implicit none
   integer :: imach(10), k
@@ -75,6 +75,8 @@ end subroutine conv
 ! EMIT-CONTAINS: imach(7:10) = [k, k + 1, k + 2, k + 3]
 ! EMIT-CONTAINS: r(1:4) = [1.0_dp, real(n, kind=dp), eps, real(2.5, kind=dp)]
 ! EMIT-CONTAINS: s(2) = s(1)
-! EMIT-CONTAINS: fl(1) = .true.
-! EMIT-CONTAINS: w(1) = 1
+! EMIT-CONTAINS: fl(1:2) = [.true., .false.]
+! EMIT-CONTAINS: fl(3) = .true.
+! EMIT-CONTAINS: w(1:2) = [1.0, 2.0]
+! EMIT-LACKS: w(1:3)
 ! EMIT-CONTAINS: x(4:5) = [6.999994560568667_dp, 8.000000000000000_dp]

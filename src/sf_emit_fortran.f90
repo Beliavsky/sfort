@@ -20,7 +20,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, keep_if_chains, &
-              keep_sections, &
+              keep_sections, keep_allocates, keep_blank_writes, &
               partial_head, partial_tail
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
@@ -135,6 +135,12 @@ module sf_emit_fortran
     !> `--keep-sections`: a section of a whole array, x(1:n) of x(n), as
     !> written, not as the array (whole_section).
     logical :: keep_sections = .false.
+    !> `--keep-allocates`: successive ALLOCATE (DEALLOCATE) statements as
+    !> written, not as one (stmt_run).
+    logical :: keep_allocates = .false.
+    !> `--keep-blank-writes`: WRITEs of an empty line before or after a
+    !> formatted WRITE as written, not as / in its format (stmt_run).
+    logical :: keep_blank_writes = .false.
     !> Writing the string of a substring, c(1:n)(2:3): its section stays.
     logical :: in_substr = .false.
     !> `--partial`: the units sfort rejects, as written: modules (head),
@@ -271,9 +277,6 @@ module sf_emit_fortran
     !> written as one array assignment (element_run;
     !> `--keep-element-assignments` turns it off).
     logical :: join_elements = .true.
-    !> The statement after a run of element assignments that element_run
-    !> ended for the line's width, which may start a run of 2; or 0.
-    integer :: run_next = 0
     !> Whether modules are written PRIVATE by default, with PUBLIC for what
     !> other units need (put_access, with_access; `--no-private` turns it
     !> off).
@@ -6198,6 +6201,7 @@ contains
             end if
             if (started .and. j <= last) then
                 e = element_run(u, j, last)
+                if (e == 0) e = stmt_run(u, j, last)
                 if (e > 0) then
                     j = e
                     cycle
@@ -9301,8 +9305,8 @@ contains
     !> rank-1 array with consecutive constant subscripts, written as one
     !> assignment to the section: a(1:3) = 0 where the values are the same,
     !> else a(1:3) = [x, y, z], converted to the array's type and kind. At
-    !> least 3 (2 where they continue a run ended by the line's width,
-    !> run_next), and only where that is the same: no value refers to the
+    !> least 2, where the assignment fits on a line, and only where that is
+    !> the same: no value refers to the
     !> array or calls a procedure that is not intrinsic (plain_expr), no
     !> statement but the first has a label something branches to, and no
     !> comment is among them; not CHARACTER or derived type, nor an array in
@@ -9315,8 +9319,7 @@ contains
         type(tinfo_t) :: ti
         e = 0
         if (.not. join_elements) return
-        least = merge(2, 3, kid(p, k) == run_next)
-        run_next = 0
+        least = 2
         width = JOIN_WIDTH - 4*min(depth, 10)
         if (.not. elem_target(kid(p, k), arr, lo, ty, kd)) return
         if (len(comment_on(nodes(kid(p, k))%line)) > 0) return
@@ -9360,10 +9363,7 @@ contains
             else
                 text = arr//'('//int_str(int(lo, i8))//':'//int_str(int(lo + n - 1, i8))//') = ['//vals//']'
             end if
-            if (len(label_of(kid(p, k))) + len(text) > width) then
-                if (e > 0) run_next = st
-                exit
-            end if
+            if (len(label_of(kid(p, k))) + len(text) > width) exit
             if (n >= least) then
                 best = text
                 e = j
@@ -9506,6 +9506,382 @@ contains
         end function mentions_name
     end function element_run
 
+    !> The objects and options of ALLOCATE st, a lower bound 1 left out
+    !> (allocate (x(n)) for allocate (x(1:n))).
+    function alloc_list(st) result(s)
+        integer, value :: st
+        character(:), allocatable :: s
+        integer :: j
+        s = ''
+        do j = 1, nkids(st)
+            if (j > 1) s = s//', '
+            s = s//alloc_item(kid(st, j))
+        end do
+    end function alloc_list
+
+    !> Object x of an ALLOCATE as written, x(1:n, 1:m) as x(n, m).
+    function alloc_item(x) result(s)
+        integer, value :: x
+        character(:), allocatable :: s
+        integer :: j, rg
+        logical :: plain
+        plain = nodes(x)%kind == N_CALL .and. nkids(x) > 0
+        if (plain) then
+            do j = 1, nkids(x)
+                rg = kid(x, j)
+                if (nodes(rg)%kind /= N_RANGE) cycle
+                if (nodes(rg)%a == 0 .or. nodes(rg)%b == 0 .or. nodes(rg)%c /= 0 .or. nodes(rg)%ival == 1) then
+                    plain = .false.
+                else if (nodes(nodes(rg)%a)%kind /= N_INT) then
+                    plain = .false.
+                else if (nodes(nodes(rg)%a)%name /= '1') then
+                    plain = .false.
+                end if
+            end do
+        end if
+        if (.not. plain) then
+            s = expr_text(x)
+            return
+        end if
+        s = renamed(nodes(x)%name)//'('
+        do j = 1, nkids(x)
+            rg = kid(x, j)
+            if (j > 1) s = s//', '
+            if (nodes(rg)%kind == N_RANGE) then
+                s = s//expr_text(nodes(rg)%b)
+            else
+                s = s//expr_text(rg)
+            end if
+        end do
+        s = s//')'
+    end function alloc_item
+
+    !> Statements k, k+1, ... (to at most) of p written as one statement:
+    !> ALLOCATE statements as one ALLOCATE (DEALLOCATE as one DEALLOCATE),
+    !> none with a type, STAT=, ERRMSG=, SOURCE= or MOLD=, and no object's
+    !> bounds mentioning another of them (which one ALLOCATE does not
+    !> allow); or WRITEs of an empty line ('' in format (a)) around a WRITE
+    !> to the same unit with a constant format, as that WRITE with a / for
+    !> each at the start or end of its format, where the format cannot
+    !> revert (no parenthesized group; scalar items, no more than its data
+    !> edit descriptors, and as many where a / goes at the end, so that the
+    !> format reaches it). Not across a label something branches to or a
+    !> comment, and on one line. The index of the last statement written,
+    !> or 0 (none).
+    recursive integer function stmt_run(p, k, to) result(e)
+        integer, value :: p, k, to
+        integer :: j, st, kd, width, f, nb, na, w, ndata
+        character(:), allocatable :: items, text, best, fmt, saved
+        e = 0
+        st = kid(p, k)
+        kd = nodes(st)%kind
+        width = JOIN_WIDTH - 4*min(depth, 10)
+        if (labelled(st)) return
+        if (len(comment_on(nodes(st)%line)) > 0) return
+        if (st <= size(shared)) then
+            if (shared(st)) return
+        end if
+        if ((kd == N_ALLOCATE .or. kd == N_DEALLOCATE) .and. .not. keep_allocates) then
+            if (.not. plain_alloc(st)) return
+            items = ''
+            best = ''
+            do j = k, to
+                st = kid(p, j)
+                if (j > k) then
+                    if (.not. joins(j)) exit
+                    if (nodes(st)%kind /= kd) exit
+                    if (.not. plain_alloc(st)) exit
+                    if (depends(k, j)) exit
+                    items = items//', '
+                end if
+                if (kd == N_ALLOCATE) then
+                    items = items//alloc_list(st)
+                    text = 'allocate ('//items//')'
+                else
+                    items = items//list_text(st)
+                    text = 'deallocate ('//items//')'
+                end if
+                if (len(text) > width) exit
+                if (j > k) then
+                    best = text
+                    e = j
+                end if
+            end do
+            if (e == 0) return
+            call comments_before(nodes(kid(p, k))%line)
+            call put(best)
+            cmt_last = max(cmt_last, nodes(kid(p, e))%line)
+        else if (kd == N_PRINT .and. .not. keep_blank_writes) then
+            ! (Empty lines before it, the WRITE w, empty lines after it.)
+            nb = 0
+            w = 0
+            do j = k, to
+                st = kid(p, j)
+                if (j > k .and. .not. joins(j)) return
+                if (nodes(st)%kind /= N_PRINT) return
+                if (.not. same_unit(kid(p, k), st)) return
+                if (.not. blank_write(st)) then
+                    w = j
+                    exit
+                end if
+                nb = nb + 1
+            end do
+            if (w == 0) return
+            ndata = reversion_free(kid(p, w))
+            if (ndata < 0) return
+            na = 0
+            if (ndata == nkids(kid(p, w))) then
+                do j = w + 1, to
+                    st = kid(p, j)
+                    if (.not. joins(j)) exit
+                    if (nodes(st)%kind /= N_PRINT) exit
+                    if (.not. same_unit(kid(p, w), st)) exit
+                    if (.not. blank_write(st)) exit
+                    na = na + 1
+                end do
+            end if
+            if (nb + na == 0) return
+            st = kid(p, w)
+            f = nodes(st)%a
+            saved = nodes(f)%name
+            fmt = trim(adjustl(saved))
+            if (nb > 0) fmt = '('//repeat('/', nb)//','//fmt(2:)
+            if (na > 0) fmt = fmt(1:len(fmt) - 1)//','//repeat('/', na)//')'
+            ! (An empty format: (/) and the like, not (/,).)
+            fmt = replace_all(replace_all(fmt, '(,', '('), ',)', ')')
+            call set_name(f, fmt)
+            call comments_before(nodes(kid(p, k))%line)
+            call emit_stmt(st)
+            call set_name(f, saved)
+            e = w + na
+            cmt_last = max(cmt_last, nodes(kid(p, e))%line)
+        end if
+    contains
+        !> Whether statement j of p may join those before it: no label
+        !> something branches to, no comment on it or before it.
+        logical function joins(j2) result(ok)
+            integer, value :: j2
+            integer :: s2
+            ok = .false.
+            s2 = kid(p, j2)
+            if (labelled(s2)) return
+            if (len(comment_on(nodes(s2)%line)) > 0) return
+            if (comment_between(nodes(kid(p, j2 - 1))%line, nodes(s2)%line)) return
+            if (s2 <= size(shared)) then
+                if (shared(s2)) return
+            end if
+            ok = .true.
+        end function joins
+
+        !> Whether ALLOCATE or DEALLOCATE x has only objects (no type, no
+        !> STAT= and the like).
+        logical function plain_alloc(x) result(ok)
+            integer, value :: x
+            integer :: q
+            ok = .false.
+            if (nodes(x)%kind == N_ALLOCATE) then
+                if (nodes(x)%op /= 0 .or. len(nodes(x)%name) > 0) return
+            end if
+            do q = 1, nkids(x)
+                if (nodes(kid(x, q))%kind == N_KWARG) return
+            end do
+            ok = nkids(x) > 0
+        end function plain_alloc
+
+        !> Whether an object of statement j of p mentions one of statements
+        !> k ... j-1 (in its bounds), or one of those one of statement j's.
+        logical function depends(k2, j2) result(yes)
+            integer, value :: k2, j2
+            integer :: q, a, b
+            yes = .false.
+            do q = k2, j2 - 1
+                do a = 1, nkids(kid(p, q))
+                    do b = 1, nkids(kid(p, j2))
+                        if (in_bounds(kid(kid(p, j2), b), designator_base(kid(kid(p, q), a))) .or. &
+                            in_bounds(kid(kid(p, q), a), designator_base(kid(kid(p, j2), b)))) then
+                            yes = .true.
+                            return
+                        end if
+                    end do
+                end do
+            end do
+        end function depends
+
+        !> Whether object x of an ALLOCATE has name as its base or mentions
+        !> it.
+        logical function in_bounds(x, name) result(yes)
+            integer, value :: x
+            character(*), intent(in) :: name
+            integer :: q
+            yes = .false.
+            if (len(name) == 0) return
+            if (designator_base(x) == name) then
+                yes = .true.
+                return
+            end if
+            do q = 1, nkids(x)
+                if (mentions(kid(x, q), name)) yes = .true.
+            end do
+            if (nodes(x)%kind == N_COMPONENT) yes = yes .or. mentions(nodes(x)%a, name)
+        end function in_bounds
+
+        !> Whether WRITE x writes an empty line: format (a) and the item ''
+        !> or none; nothing but its unit and format.
+        logical function blank_write(x) result(yes)
+            integer, value :: x
+            yes = .false.
+            if (.not. plain_write(x)) return
+            if (squeezed(nodes(nodes(x)%a)%name) /= '(a)') return
+            if (nkids(x) == 0) then
+                yes = .true.
+            else if (nkids(x) == 1) then
+                if (nodes(kid(x, 1))%kind == N_STR) yes = len(nodes(kid(x, 1))%name) == 0
+            end if
+        end function blank_write
+
+        !> Whether WRITE or PRINT x is formatted with a constant format and
+        !> has nothing but its unit and format.
+        logical function plain_write(x) result(ok)
+            integer, value :: x
+            ok = .false.
+            if (nodes(x)%c /= 0 .or. nodes(x)%d /= 0 .or. nodes(x)%op /= 0) return
+            if (nodes(x)%name == 'unformatted') return
+            if (nodes(x)%a == 0) return
+            if (nodes(nodes(x)%a)%kind /= N_STR) return
+            ok = .true.
+        end function plain_write
+
+        !> Whether statements x and y write to the same unit.
+        logical function same_unit(x, y) result(same)
+            integer, value :: x, y
+            same = .false.
+            if (nodes(x)%b == 0 .and. nodes(y)%b == 0) then
+                same = .true.
+            else if (nodes(x)%b /= 0 .and. nodes(y)%b /= 0) then
+                same = expr_text(nodes(x)%b) == expr_text(nodes(y)%b)
+            end if
+        end function same_unit
+
+        !> Format s in lower case, without blanks outside its strings.
+        function squeezed(s) result(r)
+            character(*), intent(in) :: s
+            character(:), allocatable :: r
+            integer :: q
+            character :: qt
+            r = ''
+            qt = ' '
+            do q = 1, len(s)
+                if (qt /= ' ') then
+                    r = r//s(q:q)
+                    if (s(q:q) == qt) qt = ' '
+                else if (s(q:q) == "'" .or. s(q:q) == '"') then
+                    qt = s(q:q)
+                    r = r//s(q:q)
+                else if (s(q:q) /= ' ') then
+                    r = r//lower(s(q:q))
+                end if
+            end do
+        end function squeezed
+
+        !> The number of data edit descriptors of WRITE x's format, if its
+        !> items cannot make it start again (format reversion, which would
+        !> repeat a / put at its start or end): a constant format with no
+        !> parenthesized group, and scalar items, no more than its data edit
+        !> descriptors; else -1.
+        integer function reversion_free(x) result(ndata)
+            integer, value :: x
+            integer :: q, it
+            character(:), allocatable :: s
+            ndata = -1
+            if (.not. plain_write(x)) return
+            s = squeezed(nodes(nodes(x)%a)%name)
+            if (len(s) < 2) return
+            if (s(1:1) /= '(' .or. s(len(s):len(s)) /= ')') return
+            do q = 1, nkids(x)
+                it = kid(x, q)
+                if (nodes(it)%kind == N_IMPLIED_DO) return
+                if (it > size(ann)) return
+                if (ann(it)%rank /= 0) return
+            end do
+            q = data_descriptors(s(2:len(s) - 1))
+            if (q < nkids(x)) return
+            ndata = q
+        end function reversion_free
+
+        !> The number of data edit descriptors in format items s (without
+        !> its parentheses, squeezed), or -1 if it has a parenthesized group,
+        !> a colon, or an item not understood.
+        integer function data_descriptors(s) result(n)
+            character(*), intent(in) :: s
+            integer :: q, q0, rep
+            character :: qt
+            character(:), allocatable :: tok
+            n = 0
+            q = 1
+            do while (q <= len(s))
+                ! (One item: up to a comma or slash outside a string.)
+                q0 = q
+                qt = ' '
+                do while (q <= len(s))
+                    if (qt /= ' ') then
+                        if (s(q:q) == qt) qt = ' '
+                    else if (s(q:q) == "'" .or. s(q:q) == '"') then
+                        qt = s(q:q)
+                    else if (s(q:q) == ',' .or. s(q:q) == '/') then
+                        exit
+                    else if (s(q:q) == '(' .or. s(q:q) == ')' .or. s(q:q) == ':') then
+                        n = -1
+                        return
+                    end if
+                    q = q + 1
+                end do
+                tok = s(q0:q - 1)
+                q = q + 1
+                if (len(tok) == 0) cycle
+                if (tok(1:1) == "'" .or. tok(1:1) == '"') cycle
+                ! (A repeat count; a scale factor, 1p, before a descriptor.)
+                rep = 0
+                do while (len(tok) > 0)
+                    if (index('0123456789', tok(1:1)) == 0) exit
+                    rep = 10*rep + index('0123456789', tok(1:1)) - 1
+                    tok = tok(2:)
+                end do
+                if (len(tok) > 0) then
+                    if (tok(1:1) == 'p') then
+                        rep = 0
+                        tok = tok(2:)
+                    end if
+                end if
+                if (len(tok) == 0) cycle
+                if (rep == 0) rep = 1
+                select case (tok(1:1))
+                case ('a', 'b', 'd', 'e', 'f', 'g', 'i', 'l', 'o', 'z')
+                    n = n + rep
+                case ('x', 't', 's')
+                case default
+                    n = -1
+                    return
+                end select
+            end do
+        end function data_descriptors
+
+        !> Whether a comment line is between source lines a and b.
+        logical function comment_between(a, b) result(yes)
+            integer, value :: a, b
+            integer :: q
+            character(:), allocatable :: ln
+            yes = .false.
+            do q = a + 1, b - 1
+                ln = trim(adjustl(source_line(q)))
+                if (len(ln) == 0) cycle
+                if (ln(1:1) == '!') then
+                    yes = .true.
+                    return
+                end if
+            end do
+        end function comment_between
+    end function stmt_run
+
     !> The statements from from to to of p, written in order, restructured
     !> where a pattern of GO TOs allows (try_goto_patterns).
     recursive subroutine emit_range(p, from, to)
@@ -9516,6 +9892,7 @@ contains
             e = 0
             if (.not. keep_goto) e = try_goto_patterns(p, j, to)
             if (e == 0) e = element_run(p, j, to)
+            if (e == 0) e = stmt_run(p, j, to)
             if (e > 0) then
                 j = e + 1
             else
@@ -10385,7 +10762,7 @@ contains
             else if (len(nodes(st)%name) > 0) then
                 s = nodes(st)%name//' :: '
             end if
-            call put(lb//'allocate ('//s//list_text(st)//')')
+            call put(lb//'allocate ('//s//alloc_list(st)//')')
         case (N_DEALLOCATE)
             call put(lb//'deallocate ('//list_text(st)//')')
         case (N_GOTO)

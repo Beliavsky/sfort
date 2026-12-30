@@ -41,8 +41,11 @@ A procedure that many libraries copy (timestamp, r8vec_print, get_unit)
 is PUBLIC only in its home, the library of its name or else a base library
 (r8lib, i4lib, ...): elsewhere it is PRIVATE, but where something written
 imports it from there. A test importing a copy whose text is the home's
-imports it from the home instead, so the copy can be PRIVATE too. (After
-the checks: neither changes what a program does.)
+imports it from the home instead, so the copy can be PRIVATE too; a
+PRIVATE copy nothing in its library calls is left out. (After the checks:
+none of this changes what a program does.) The tests, but that of
+the library timestamp, do not call TIMESTAMP: their date and time lines are left out, and left out of the
+original's output when the two are compared.
 
 Usage:
   python tools/burkardt_modules.py --out DIR [--code NAME ...] [--limit N] [-j N]
@@ -119,7 +122,85 @@ def first_line(err, want=None):
 
 
 def masked(out):
-    return TIMESTAMP.sub("<time>", out.decode(errors="replace").replace("\r\n", "\n"))
+    """Output out as text without its date and time lines (the original's
+    TIMESTAMP calls; the tests written have none)."""
+    lines = out.decode(errors="replace").replace("\r\n", "\n").split("\n")
+    return "\n".join(ln for ln in lines if not TIMESTAMP.match(ln))
+
+
+CALL_TIMESTAMP = re.compile(r"^[ \t]*call\s+timestamp\s*(?:\(\s*\))?[ \t]*\n", re.I | re.M)
+NAME_LIST = re.compile(r"^([ \t]*)(public\s*::|external\s*::|use\s+\w+\s*,\s*only\s*:)\s*"
+                       r"((?:[^\n&]*&[ \t]*\n[ \t]*&?)*[^\n]*)\n", re.I | re.M)
+
+
+def proc_block(name):
+    """A pattern for the text of procedure name, with a blank line before."""
+    return re.compile(r"(?:^[ \t]*\n)?^[ \t]*(?:[\w(),=* \t]+\s)?(subroutine|function)\s+" + name +
+                      r"\b.*?^\s*end\s+(?:subroutine|function)\s+" + name + r"\s*\n", re.I | re.M | re.S)
+
+
+def without_names(text, names):
+    """Text with names left out of its PUBLIC, EXTERNAL and USE ONLY lists,
+    a list left empty without its line."""
+    def fix(m):
+        items = [x.strip() for x in re.sub(r"&[ \t]*\n[ \t]*&?", " ", m.group(3)).split(",")]
+        kept = [x for x in items if x and x.split("=>")[0].strip().lower() not in names]
+        if kept == [x for x in items if x]:
+            return m.group(0)
+        if not kept:
+            return ""
+        line, out = m.group(1) + m.group(2) + " ", []
+        for x in kept:
+            if len(line) + len(x) > 100:
+                out.append(line.rstrip() + " &")
+                line = m.group(1) + "    "
+            line += x + ", "
+        out.append(line[:-2])
+        return "\n".join(out) + "\n"
+    return NAME_LIST.sub(fix, text)
+
+
+def without_timestamp(text):
+    """A test program's text without TIMESTAMP: its calls, the name in
+    USE and PUBLIC lists, its own copy, and a module left with nothing in
+    it (with the USE of it). Burkardt's tests print the date and time when
+    they start and end, which says nothing about the code tested."""
+    text = CALL_TIMESTAMP.sub("", text)
+    text = proc_block("timestamp").sub("", text)
+    text = without_names(text, {"timestamp"})
+    # (A module of the test's procedures that had only TIMESTAMP.)
+    for m in list(re.finditer(r"^module\s+(\w+)\s*\n(.*?)^end module \1[ \t]*\n", text, re.M | re.S)):
+        body = [ln.strip().lower() for ln in m.group(2).splitlines()]
+        if all(not ln or ln.startswith("!") or ln in ("contains", "private") or ln.startswith("implicit none")
+               for ln in body):
+            name = m.group(1)
+            if re.search(r"^\s*use\s+" + name + r"\b\s*,\s*only\s*:\s*\S", text, re.I | re.M):
+                continue
+            text = text.replace(m.group(0), "")
+            text = re.sub(r"^\s*use\s+" + name + r"\b[^\n]*\n", "", text, flags=re.I | re.M)
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
+def unused_copies(text, names):
+    """Of names, procedures of library text, those nothing else in it
+    refers to (a reference from another of them left out counts not), and
+    text without them."""
+    dropped = set()
+    changed = True
+    while changed:
+        changed = False
+        for x in sorted(names - dropped):
+            pat = proc_block(x)
+            m = pat.search(text)
+            if not m:
+                continue
+            rest = text[:m.start()] + text[m.end():]
+            code = "\n".join(ln.split("!")[0] for ln in rest.splitlines())
+            if not re.search(r"\b" + x + r"\b", code, re.I):
+                text = rest
+                dropped.add(x)
+                changed = True
+    return text, dropped
 
 
 def license_note(path):
@@ -252,6 +333,9 @@ def check_test(code, corpus, libs, work):
     helpers = {}
     try:
         text = split_helpers(corpus.local_paths(open(test_out, encoding="utf-8").read()), helpers)
+        if "timestamp" not in names:
+            # (Not the test of TIMESTAMP itself.)
+            text = without_timestamp(text)
         for n in names:
             for h, body in libs[n]["helpers"].items():
                 if h in helpers and helpers[h] != body:
@@ -571,7 +655,9 @@ def private_copies(libs, texts, tests=()):
     (BASE_LIBS) that has it, and wherever something in texts (every module
     and test written) imports it. A test (in tests, {text}) importing it from
     another library whose copy is the home's text imports it from the home
-    instead. Returns {library: names made private}."""
+    instead. A copy made private that nothing in its library calls is left
+    out (unused_copies; its names in libs[n]["dropped"]). Returns {library:
+    names made private}."""
     public = {}
     for n, lib in libs.items():
         names = set()
@@ -647,6 +733,8 @@ def private_copies(libs, texts, tests=()):
             out.append(line[:-2])
             return "\n".join(out) + "\n"
         libs[n]["text"] = PUBLIC.sub(keep, libs[n]["text"])
+        # (Copies nothing in the library calls: left out.)
+        libs[n]["text"], libs[n]["dropped"] = unused_copies(libs[n]["text"], names)
     return hidden
 
 
@@ -1315,7 +1403,10 @@ Having the procedures in modules gives every call an explicit interface, so
 compilers check the arguments, and gives each library its own namespace:
 helpers that many of his libraries copy (`timestamp`, `r8vec_print`,
 `get_unit`, ...) are public only in their home library (the library of that
-name, or r8lib, i4lib, ...), so a program can use several modules at once.
+name, or r8lib, i4lib, ...), so a program can use several modules at once;
+elsewhere a copy is private, or left out where the library does not call
+it. The test programs do not print the date and time when they start and
+end, as the originals do (that is the only difference in their output).
 The backend also writes a local array or scalar that is given a value and
 never changed as a named constant, writes SAVE on locals that keep a value
 between calls rather than leaving it implied by their initializer, and
@@ -1509,7 +1600,11 @@ def main():
         note = license_note(lib["source"])
         report[n] = "kept" + (" (corrected copy)" if lib["fixed"] else "") + ("; " + note if note else "")
         if n in hidden:
-            report[n] += "; {} procedures copied from other libraries private".format(len(hidden[n]))
+            gone = len(lib.get("dropped", ()))
+            if gone:
+                report[n] += "; {} procedures copied from other libraries left out, as unused".format(gone)
+            if len(hidden[n]) > gone:
+                report[n] += "; {} procedures copied from other libraries private".format(len(hidden[n]) - gone)
     for h, body in helpers.items():
         d = os.path.join(args.out, h)
         os.makedirs(d, exist_ok=True)
