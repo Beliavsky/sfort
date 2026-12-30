@@ -4,6 +4,7 @@ C     --intents=sure: no INTENT for a dummy changed only sometimes.
       REAL V(3)
       INTEGER IERR
       IERR = 0
+      V(1) = -1.0
       CALL FILL(V, 3)
       CALL SETERR(-1.0, IERR)
       CALL BUMP(0)
@@ -14,7 +15,7 @@ C     --intents=sure: no INTENT for a dummy changed only sometimes.
       END
       SUBROUTINE FILL(V, N)
       REAL V(N)
-      DO 10 I = 1, N
+      DO 10 I = 2, N
          V(I) = I
    10 CONTINUE
       END

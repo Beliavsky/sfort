@@ -1,6 +1,6 @@
 ! SFORT-OPTIONS: -ffixed-form
-C     A dummy changed only sometimes (FILL's V, in a loop that may not
-C     run; SETERR's IERR, set only on an error) is declared INTENT(INOUT)
+C     A dummy changed only sometimes (FILL's V, in a loop that leaves
+C     V(1); SETERR's IERR, set only on an error) is declared INTENT(INOUT)
 C     when no call of the file passes it a value that cannot be changed;
 C     BUMP's N gets none, as a call passes it a constant, and so does
 C     STEP's K, passed the variable of a DO loop running there. FILL is
@@ -9,6 +9,7 @@ C     then PURE.
       REAL V(3)
       INTEGER IERR
       IERR = 0
+      V(1) = -1.0
       CALL FILL(V, 3)
       CALL SETERR(-1.0, IERR)
       CALL BUMP(0)
@@ -19,7 +20,7 @@ C     then PURE.
       END
       SUBROUTINE FILL(V, N)
       REAL V(N)
-      DO 10 I = 1, N
+      DO 10 I = 2, N
          V(I) = I
    10 CONTINUE
       END

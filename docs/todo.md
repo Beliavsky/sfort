@@ -716,3 +716,22 @@ Still to do:
   position (DIM, MASK, BACK, ...) but not KIND.
 
 Proposed 2026-12-22.
+
+## and, or, not as .and., .or., .not.
+
+An extension, as the period component selector: in free form, the name
+`and` or `or` between two operands (after a name, a literal or `)`, before
+a name, a literal, `(` or a unary operator) is the operator, since two
+operands side by side are never valid Fortran; so variables, arrays and
+procedures named `and` or `or` keep their meaning (`and = 1`, `or(3)`,
+`x = and + 1`). `not` before a name or literal is `.not.`; `not(...)` is
+the program's own `not` if it declares one, else `.not.` of a LOGICAL
+argument and gfortran's bitwise NOT of an INTEGER one (sf_gnu.f90), which
+leaves every valid program as it is. Same precedence as the dotted forms
+(`not a == b` is `.not. (a == b)`). Not in fixed form, where blanks do
+not count. An error with `-std=`; the backend writes `.and.`, `.or.`,
+`.not.`. Mostly in the lexer (as `component_dot`), with the typing
+choosing for `not(...)`. Tests: names `and`, `or`, `not` as variables,
+arrays and functions; GNU `NOT(i)`; `a and not b`.
+
+Proposed 2026-12-30.

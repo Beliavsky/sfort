@@ -12,7 +12,7 @@ module sf_driver
                          build_libraries
     use sf_typing, only: type_file, typing_implicit, typing_undefined, dp_kinds
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
-                               keep_if_chains, &
+                               keep_if_chains, keep_sections, &
                                keep_external, partial_head, partial_tail, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
                                elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
@@ -265,6 +265,8 @@ contains
                 keep_goto = .true.
             case ('--keep-if-chains')
                 keep_if_chains = .true.
+            case ('--keep-sections')
+                keep_sections = .true.
             case ('--partial')
                 partial = .true.
             case ('--keep-common')
@@ -1298,6 +1300,8 @@ contains
         write (output_unit, '(a)') '  --keep-if-chains   with --emit-fortran or --compile, keep IF constructs that test one'
         write (output_unit, '(a)') '                     variable against constants as written (by default those with three'
         write (output_unit, '(a)') '                     or more tests become SELECT CASE constructs)'
+        write (output_unit, '(a)') '  --keep-sections    with --emit-fortran or --compile, keep a section that is all of an'
+        write (output_unit, '(a)') '                     array, x(1:n) of x(n), as written (by default it becomes x)'
         write (output_unit, '(a)') '  --keep-common      with --emit-fortran or --compile, keep COMMON blocks as written (by'
         write (output_unit, '(a)') '                     default a block laid out alike in every unit becomes a module)'
         write (output_unit, '(a)') '  --keep-external    with --emit-fortran or --compile, keep external procedures as written'

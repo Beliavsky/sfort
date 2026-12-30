@@ -20,6 +20,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, keep_if_chains, &
+              keep_sections, &
               partial_head, partial_tail
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
@@ -131,6 +132,11 @@ module sf_emit_fortran
     !> `--keep-if-chains`: IF constructs that test one variable against
     !> constants as written, not as SELECT CASE (select_chain).
     logical :: keep_if_chains = .false.
+    !> `--keep-sections`: a section of a whole array, x(1:n) of x(n), as
+    !> written, not as the array (whole_section).
+    logical :: keep_sections = .false.
+    !> Writing the string of a substring, c(1:n)(2:3): its section stays.
+    logical :: in_substr = .false.
     !> `--partial`: the units sfort rejects, as written: modules (head),
     !> written before the rest, and others (tail), after it (with_partial).
     character(:), allocatable :: partial_head, partial_tail
@@ -609,7 +615,8 @@ contains
                 m = m//'    end interface'//achar(10)//'end module '//pmod//achar(10)
                 text = written(1:nwritten)//out
                 text = text(1:iface_at)//m//text(iface_at + 1:)
-                text = with_access(with_constants(with_module_constants(with_kinds(with_omitted(text)))))
+                text = with_copy_note(with_access(with_constants(with_module_constants(with_kinds( &
+                    with_omitted(text))))))
             end block
             report = report//'module     '//pmod//': interfaces of the external procedures'//achar(10)
             summary = report
@@ -639,6 +646,7 @@ contains
         if (absi_at >= 0 .and. size(aifaces) > 0) text = text(1:absi_at)//abstract_block()//text(absi_at + 1:)
         text = with_access(with_constants(with_module_constants(with_kinds(with_omitted(text)))))
         if (allocated(partial_head)) text = with_partial(text)
+        text = with_copy_note(text)
         summary = report
     contains
         !> Modules that come after the main program in the file: moved before
@@ -2291,6 +2299,19 @@ contains
             end do
         end function own_ok
     end function with_module_constants
+
+    !> Text t without the header line about units marked "copied" if none
+    !> is (no unit copied as written, by the backend or by --partial).
+    function with_copy_note(t) result(r)
+        character(*), intent(in) :: t
+        character(:), allocatable :: r
+        character(*), parameter :: hdr = '! Units marked "copied" are the source text as written.'//achar(10)
+        integer :: p
+        r = t
+        if (index(t, '! sfort: copied') > 0 .or. index(t, '! sfort --partial: copied') > 0) return
+        p = index(t, hdr)
+        if (p > 0) r = t(1:p - 1)//t(p + len(hdr):)
+    end function with_copy_note
 
     !> Text t with the units --partial copies: partial_head after its header
     !> comments, partial_tail at its end.
@@ -12259,6 +12280,111 @@ contains
         s = expr_text_of(e)
     end function expr_text
 
+    !> Whether reference e, a section of an array of the unit being written,
+    !> is all of it, so may be written as the array: each subscript a
+    !> triplet from the declared lower bound, 1, to the declared upper bound
+    !> (as written, or left out), stride 1, of an explicit-shape array that
+    !> is neither ALLOCATABLE nor POINTER (assigning to the whole of one may
+    !> reallocate it, or bounds other than 1 would change), with no variable
+    !> in its bounds that the unit may define (an explicit-shape array's
+    !> extent is fixed on entry). Not the string of a substring.
+    logical function whole_section(e) result(yes)
+        integer, value :: e
+        integer :: q, st, k, sh, j, sp, rg, lo, hi
+        yes = .false.
+        if (keep_sections .or. in_substr .or. cur_u == 0 .or. nkids(e) == 0) return
+        if (e > size(ann)) return
+        if (ann(e)%callee /= CALLEE_NONE) return
+        do j = 1, nkids(e)
+            rg = kid(e, j)
+            if (nodes(rg)%kind /= N_RANGE) return
+            if (nodes(rg)%ival == 1) return
+            if (nodes(rg)%c /= 0) then
+                if (.not. is_one(nodes(rg)%c)) return
+            end if
+        end do
+        sh = 0
+        do q = 1, nkids(cur_u)
+            st = kid(cur_u, q)
+            if (nodes(st)%kind /= N_DECL) cycle
+            do k = 1, nkids(st)
+                if (nodes(kid(st, k))%name /= nodes(e)%name) cycle
+                if (iand(nodes(st)%ival, int(DECL_ALLOCATABLE + DECL_POINTER, i8)) /= 0) return
+                sh = nodes(kid(st, k))%b
+                if (sh == 0) sh = nodes(st)%b
+                exit
+            end do
+            if (sh /= 0) exit
+        end do
+        if (sh == 0) return
+        if (nkids(sh) /= nkids(e)) return
+        do j = 1, nkids(sh)
+            sp = kid(sh, j)
+            lo = 0
+            hi = sp
+            if (nodes(sp)%kind == N_RANGE) then
+                if (nodes(sp)%ival == 1 .or. nodes(sp)%b == 0) return
+                lo = nodes(sp)%a
+                hi = nodes(sp)%b
+            end if
+            if (lo /= 0) then
+                if (.not. is_one(lo)) return
+            end if
+            if (.not. fixed_bound(hi)) return
+            rg = kid(e, j)
+            if (nodes(rg)%a /= 0) then
+                if (.not. is_one(nodes(rg)%a)) return
+            end if
+            if (nodes(rg)%b /= 0) then
+                if (expr_text(nodes(rg)%b) /= expr_text(hi)) return
+            end if
+        end do
+        yes = .true.
+    contains
+        logical function is_one(x)
+            integer, value :: x
+            is_one = nodes(x)%kind == N_INT .and. nodes(x)%name == '1'
+        end function is_one
+
+        !> Whether bound x is literals, and dummy arguments the unit does
+        !> not define or its own named constants, joined by operators (not
+        !> a variable of a COMMON block or a module, which a procedure it
+        !> calls may change).
+        recursive logical function fixed_bound(x) result(ok)
+            integer, value :: x
+            ok = .false.
+            select case (nodes(x)%kind)
+            case (N_INT)
+                ok = .true.
+            case (N_NAME)
+                if (local_constant(nodes(x)%name)) then
+                    ok = .true.
+                else if (dummy_of(nodes(x)%name)) then
+                    ok = .not. stmts_define(cur_u, nodes(x)%name)
+                end if
+            case (N_BINARY)
+                ok = fixed_bound(nodes(x)%a)
+                if (ok) ok = fixed_bound(nodes(x)%b)
+            case (N_UNARY)
+                ok = fixed_bound(nodes(x)%a)
+            end select
+        end function fixed_bound
+
+        logical function local_constant(nm) result(c)
+            character(*), intent(in) :: nm
+            integer :: q2, k2, d
+            c = .false.
+            do q2 = 1, nkids(cur_u)
+                d = kid(cur_u, q2)
+                if (nodes(d)%kind /= N_DECL) cycle
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                do k2 = 1, nkids(d)
+                    if (nodes(kid(d, k2))%name == nm) c = .true.
+                end do
+            end do
+        end function local_constant
+    end function whole_section
+
     !> expr_text of e, with in_operand and in_chain as they are.
     recursive function expr_text_of(e) result(s)
         integer, value :: e
@@ -12379,6 +12505,11 @@ contains
             in_operand = save_op
             in_chain = save_ch
         case (N_CALL)
+            ! (x(1:n) of an array x(n): x.)
+            if (whole_section(e)) then
+                s = renamed(nodes(e)%name)
+                return
+            end if
             ! (PROCEDURE_NAME or SOURCE_FILE with a CONTEXT known at run time:
             ! a choice between two literals.)
             if (e <= size(ann)) then
@@ -12475,7 +12606,10 @@ contains
             if (nodes(e)%d /= 0) s = s//', '//expr_text(nodes(e)%d)
             s = s//')'
         case (N_SUBSTR)
-            s = expr_text(nodes(e)%a)//'('//expr_text(nodes(e)%b)//')'
+            in_substr = .true.
+            s = expr_text(nodes(e)%a)
+            in_substr = .false.
+            s = s//'('//expr_text(nodes(e)%b)//')'
         case (N_COND)
             if (e <= size(hoist_no)) then
                 if (hoist_no(e) > 0) then

@@ -1448,12 +1448,12 @@ contains
     !> declared INTENT(OUT): its value on entry is never used, as the
     !> procedure always gives it a whole new value first. A data object of
     !> intrinsic type (not ALLOCATABLE, POINTER, TARGET, OPTIONAL or VALUE,
-    !> where INTENT(OUT) would do more), assigned whole (x = e, e not using
-    !> it) by a statement of the body itself, every statement before which
-    !> neither mentions it nor may leave the procedure or jump (no RETURN,
-    !> GO TO or arithmetic IF in it); not used in the specification part
-    !> (a bound, a statement function), and f without internal procedures,
-    !> which may use it. With inout, dn may be declared INTENT(INOUT).
+    !> where INTENT(OUT) would do more), given a value whole (covers) by a
+    !> statement of the body itself, every statement before which neither
+    !> mentions it nor may leave the procedure or jump (no RETURN, GO TO or
+    !> arithmetic IF in it); not used in the specification part (a bound, a
+    !> statement function), and f without internal procedures, which may
+    !> use it. With inout, dn may be declared INTENT(INOUT).
     logical function dummy_out(f, dn, inout) result(yes)
         integer, value :: f
         character(*), intent(in) :: dn
@@ -1518,19 +1518,320 @@ contains
                     end if
                 end if
                 started = .true.
-                if (nodes(st)%kind == N_ASSIGN) then
-                    if (nodes(st)%a > 0) then
-                        if (nodes(nodes(st)%a)%kind == N_NAME .and. nodes(nodes(st)%a)%name == dn) then
-                            yes = .not. mentions_name(nodes(st)%b, dn)
-                            return
-                        end if
-                    end if
+                if (covers(f, st, dn, 0)) then
+                    yes = .true.
+                    return
                 end if
                 if (mentions_name(st, dn)) return
                 if (may_leave(st)) return
             end select
         end do
     end function dummy_out
+
+    !> The shape of dn as declared in procedure f (an N_SHAPE), if dn is an
+    !> explicit-shape array whose lower bounds are 1 and whose upper bounds
+    !> are fixed on entry (fixed_bound); else 0.
+    integer function full_shape(f, dn) result(sh)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, d, e, j, sp
+        sh = 0
+        do q = 1, nkids(f)
+            d = kid(f, q)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do e = 1, nkids(d)
+                if (nodes(kid(d, e))%name /= dn) cycle
+                sh = nodes(kid(d, e))%b
+                if (sh == 0) sh = nodes(d)%b
+                if (sh == 0) return
+                do j = 1, nkids(sh)
+                    sp = kid(sh, j)
+                    if (nodes(sp)%kind == N_RANGE) then
+                        if (nodes(sp)%ival == 1 .or. nodes(sp)%b == 0) then
+                            sh = 0
+                            return
+                        end if
+                        if (nodes(sp)%a /= 0) then
+                            if (.not. is_int_one(nodes(sp)%a)) then
+                                sh = 0
+                                return
+                            end if
+                        end if
+                        sp = nodes(sp)%b
+                    end if
+                    if (.not. fixed_bound(f, sp)) then
+                        sh = 0
+                        return
+                    end if
+                end do
+                return
+            end do
+        end do
+    end function full_shape
+
+    !> The upper bound of dimension j of shape sh (full_shape).
+    integer function upper_of(sh, j) result(hi)
+        integer, value :: sh, j
+        hi = kid(sh, j)
+        if (nodes(hi)%kind == N_RANGE) hi = nodes(hi)%b
+    end function upper_of
+
+    logical function is_int_one(x)
+        integer, value :: x
+        is_int_one = .false.
+        if (x <= 0) return
+        is_int_one = nodes(x)%kind == N_INT .and. nodes(x)%name == '1'
+    end function is_int_one
+
+    !> Whether bound x of an array of procedure f keeps its value through
+    !> the procedure: literals, f's own named constants, and dummies f
+    !> does not change (may_change), joined by operators (not a variable of
+    !> a COMMON block or a module, which a procedure f calls may change).
+    recursive logical function fixed_bound(f, x) result(ok)
+        integer, value :: f, x
+        integer :: q, d, e, args
+        ok = .false.
+        if (x <= 0) return
+        select case (nodes(x)%kind)
+        case (N_INT)
+            ok = .true.
+        case (N_NAME)
+            do q = 1, nkids(f)
+                d = kid(f, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name == nodes(x)%name) ok = .true.
+                end do
+            end do
+            if (ok) return
+            args = nodes(f)%a
+            if (args <= 0) return
+            do q = 1, nkids(args)
+                if (nodes(kid(args, q))%kind /= N_NAME) cycle
+                if (nodes(kid(args, q))%name == nodes(x)%name) ok = .not. may_change(f, nodes(x)%name)
+            end do
+        case (N_BINARY)
+            ok = fixed_bound(f, nodes(x)%a)
+            if (ok) ok = fixed_bound(f, nodes(x)%b)
+        case (N_UNARY)
+            ok = fixed_bound(f, nodes(x)%a)
+        end select
+    end function fixed_bound
+
+    !> Whether expressions a and b are the same as written: literals, names
+    !> and operators.
+    recursive logical function same_expr(a, b) result(same)
+        integer, value :: a, b
+        same = .false.
+        if (a <= 0 .or. b <= 0) return
+        if (nodes(a)%kind /= nodes(b)%kind) return
+        select case (nodes(a)%kind)
+        case (N_INT, N_NAME)
+            same = nodes(a)%name == nodes(b)%name
+        case (N_BINARY)
+            same = nodes(a)%op == nodes(b)%op
+            if (same) same = same_expr(nodes(a)%a, nodes(b)%a)
+            if (same) same = same_expr(nodes(a)%b, nodes(b)%b)
+        case (N_UNARY)
+            same = nodes(a)%op == nodes(b)%op .and. nodes(a)%ival == nodes(b)%ival
+            if (same) same = same_expr(nodes(a)%a, nodes(b)%a)
+        end select
+    end function same_expr
+
+    !> Whether statement st of procedure f gives all of dummy dn a value,
+    !> on every path through it that goes on to the next statement, without
+    !> using its value first: dn = e or a section of all of it (e not
+    !> mentioning dn); a DO loop over all of an extent of dn whose body
+    !> gives each element a value (covers_loop); an IF construct with ELSE
+    !> each of whose blocks does (covers_block), the conditions not
+    !> mentioning dn. dn's shape is fixed on entry (full_shape) where an
+    !> element or section counts. one: a name known to be 1 there (an arm
+    !> of IF (n == 1)), so that x(1) is all of x(n); 0 if none.
+    recursive logical function covers(f, st, dn, one) result(yes)
+        integer, value :: f, st, one
+        character(*), intent(in) :: dn
+        integer :: x, sh, j, rg, arm, c, nm
+        yes = .false.
+        if (st <= 0) return
+        select case (nodes(st)%kind)
+        case (N_ASSIGN)
+            x = nodes(st)%a
+            if (x <= 0) return
+            if (mentions_name(nodes(st)%b, dn)) return
+            if (nodes(x)%kind == N_NAME) then
+                yes = nodes(x)%name == dn
+                return
+            end if
+            if (nodes(x)%kind /= N_CALL .or. nodes(x)%name /= dn) return
+            sh = full_shape(f, dn)
+            if (sh == 0) return
+            if (nkids(sh) /= nkids(x)) return
+            do j = 1, nkids(x)
+                rg = kid(x, j)
+                if (nodes(rg)%kind == N_RANGE) then
+                    ! (A triplet over all of the extent: 1:hi, :, 1:.)
+                    if (nodes(rg)%ival == 1) return
+                    if (nodes(rg)%a /= 0) then
+                        if (.not. is_int_one(nodes(rg)%a)) return
+                    end if
+                    if (nodes(rg)%b /= 0) then
+                        if (.not. same_expr(nodes(rg)%b, upper_of(sh, j))) return
+                    end if
+                    if (nodes(rg)%c /= 0) then
+                        if (.not. is_int_one(nodes(rg)%c)) return
+                    end if
+                else
+                    ! (x(1) where the extent is a name known to be 1.)
+                    if (one == 0 .or. .not. is_int_one(rg)) return
+                    nm = upper_of(sh, j)
+                    if (nodes(nm)%kind /= N_NAME) return
+                    if (nodes(nm)%name /= nodes(one)%name) return
+                end if
+            end do
+            yes = .true.
+        case (N_DO)
+            sh = full_shape(f, dn)
+            if (sh == 0) return
+            yes = covers_loop(f, st, dn, sh, [integer ::])
+        case (N_IF)
+            if (nodes(st)%ival == 1) return
+            if (nodes(kid(st, nkids(st)))%a /= 0) return
+            do j = 1, nkids(st)
+                arm = kid(st, j)
+                c = nodes(arm)%a
+                if (c /= 0) then
+                    if (mentions_name(c, dn)) return
+                end if
+                if (.not. covers_block(f, arm, dn, equals_one(c))) return
+            end do
+            yes = .true.
+        end select
+    end function covers
+
+    !> The N_NAME n of a condition n == 1 (or 1 == n), else 0.
+    integer function equals_one(c) result(nm)
+        integer, value :: c
+        nm = 0
+        if (c <= 0) return
+        if (nodes(c)%kind /= N_BINARY .or. nodes(c)%op /= OP_EQ) return
+        if (nodes(nodes(c)%a)%kind == N_NAME .and. is_int_one(nodes(c)%b)) then
+            nm = nodes(c)%a
+        else if (nodes(nodes(c)%b)%kind == N_NAME .and. is_int_one(nodes(c)%a)) then
+            nm = nodes(c)%b
+        end if
+    end function equals_one
+
+    !> Whether the statements of block b give all of dn a value before
+    !> anything uses it (covers), or stop the program first (STOP, ERROR
+    !> STOP), none before leaving or jumping.
+    recursive logical function covers_block(f, b, dn, one) result(yes)
+        integer, value :: f, b, one
+        character(*), intent(in) :: dn
+        integer :: j, st
+        yes = .false.
+        do j = 1, nkids(b)
+            st = kid(b, j)
+            if (covers(f, st, dn, one)) then
+                yes = .true.
+                return
+            end if
+            if (nodes(st)%kind == N_STOP .and. nodes(st)%ival /= 2) then
+                if (mentions_name(st, dn)) return
+                yes = .true.
+                return
+            end if
+            if (mentions_name(st, dn)) return
+            if (may_leave(st)) return
+            if (has_exit(st)) return
+        end do
+    end function covers_block
+
+    !> Whether DO loop st, inside the loops outer, gives every element of
+    !> dn (of shape sh) a value: each of the loops runs from 1, step 1; the
+    !> body, which mentions dn nowhere else, is either an assignment
+    !> dn(i, j, ...) = e, e not mentioning dn, whose subscripts are the
+    !> variables of the loops, each once, each loop running to the upper
+    !> bound of its dimension as declared; or a loop doing the same; with
+    !> nothing before it that may leave the loop (RETURN, GO TO, EXIT,
+    !> CYCLE).
+    recursive logical function covers_loop(f, st, dn, sh, outer) result(yes)
+        integer, value :: f, st, sh
+        character(*), intent(in) :: dn
+        !> The DO loops it is in, outermost first.
+        integer, intent(in) :: outer(:)
+        integer :: j, k, q, x, body, hit, v, m
+        integer, allocatable :: loops(:)
+        yes = .false.
+        if (nodes(st)%kind /= N_DO) return
+        v = nodes(st)%a
+        if (v <= 0) return
+        if (nodes(v)%kind /= N_NAME) return
+        if (.not. is_int_one(nodes(st)%b)) return
+        if (nodes(st)%d /= 0) then
+            if (.not. is_int_one(nodes(st)%d)) return
+        end if
+        loops = [outer, st]
+        hit = 0
+        do j = 1, nkids(st)
+            body = kid(st, j)
+            if (.not. mentions_name(body, dn)) then
+                if (hit == 0) then
+                    if (may_leave(body) .or. has_exit(body)) return
+                end if
+                cycle
+            end if
+            if (hit /= 0) return
+            hit = body
+            if (nodes(body)%kind == N_DO) then
+                if (.not. covers_loop(f, body, dn, sh, loops)) return
+            else if (nodes(body)%kind == N_ASSIGN) then
+                x = nodes(body)%a
+                if (nodes(x)%kind /= N_CALL .or. nodes(x)%name /= dn) return
+                if (mentions_name(nodes(body)%b, dn)) return
+                if (nkids(x) /= nkids(sh) .or. nkids(x) /= size(loops)) return
+                do k = 1, nkids(x)
+                    if (nodes(kid(x, k))%kind /= N_NAME) return
+                    m = 0
+                    do q = 1, size(loops)
+                        if (nodes(nodes(loops(q))%a)%name == nodes(kid(x, k))%name) then
+                            if (m /= 0) return
+                            m = loops(q)
+                        end if
+                    end do
+                    if (m == 0) return
+                    if (.not. same_expr(nodes(m)%c, upper_of(sh, k))) return
+                    ! (Each loop's variable in one subscript only.)
+                    do q = 1, k - 1
+                        if (nodes(kid(x, q))%name == nodes(kid(x, k))%name) return
+                    end do
+                end do
+            else
+                return
+            end if
+        end do
+        yes = hit /= 0
+    end function covers_loop
+
+    !> Whether statement n has an EXIT or CYCLE (which may skip the rest of
+    !> a loop).
+    recursive logical function has_exit(n) result(yes)
+        integer, value :: n
+        integer :: j
+        yes = .false.
+        if (n <= 0 .or. n > size(nodes)) return
+        select case (nodes(n)%kind)
+        case (N_EXIT, N_CYCLE)
+            yes = .true.
+            return
+        end select
+        do j = 1, nkids(n)
+            if (has_exit(kid(n, j))) then
+                yes = .true.
+                return
+            end if
+        end do
+    end function has_exit
 
     !> Whether statement n may return, or jump (GO TO, arithmetic IF).
     recursive logical function may_leave(n) result(yes)

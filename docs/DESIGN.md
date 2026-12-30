@@ -2544,9 +2544,20 @@ unit from the source text as written, between the lines its node records
   counts as a change. Not procedure, POINTER, TARGET or VALUE dummies,
   nor those in a NAMELIST. A dummy of intrinsic type (not ALLOCATABLE,
   POINTER, TARGET, OPTIONAL or VALUE, for which INTENT(OUT) does more) is
-  declared INTENT(OUT) when a statement of the body itself assigns it
-  whole from an expression not using it, and no statement before that
-  mentions it or contains a RETURN, GO TO or arithmetic IF; nothing in the
+  declared INTENT(OUT) when a statement of the body itself gives it a
+  value whole without using it (`covers`), and no statement before that
+  mentions it or contains a RETURN, GO TO or arithmetic IF. Such a
+  statement assigns it, or a section of all of it; or is a DO loop over
+  one of its extents (from 1 to the upper bound as declared, step 1)
+  whose body, mentioning it nowhere else, assigns an element subscripted
+  by the variables of the enclosing loops, one to a dimension, or is such
+  a loop (`covers_loop`); or is an IF construct with ELSE each of whose
+  blocks does so before anything else uses it, or stops, where in a block
+  for `n == 1` the element x(1) is all of x(n) (`covers_block`). An
+  element or section counts only for an explicit-shape array whose lower
+  bounds are 1 and upper bounds are literals, the procedure's constants
+  or dummies it does not change (`full_shape`), so that the extents are
+  those of entry. Nothing in the
   specification part may use it (a bound, a statement function), and the
   procedure has no internal procedures (`dummy_out`). Another that every
   call changes is declared INTENT(INOUT): a statement of the body itself
