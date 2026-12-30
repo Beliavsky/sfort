@@ -161,7 +161,8 @@ Reading sfort's code changed three points of the plan above.
   others. It only prints: decisions belong to the typing pass, so another
   emitter can replace it.
 - The driver: `--emit-fortran`, `--compile` (gfortran, or `--fc`/`SFORT_FC`;
-  flags from `SFORT_FC_FLAGS`), `--keep-generated`, `--dump-types`. The
+  flags from `SFORT_FC_FLAGS`, defaults and fixed flags by the compiler's
+  family, `fc_family`: gfortran, intel, flang, other), `--keep-generated`, `--dump-types`. The
   program is first compiled to bytecode as usual, so errors are sfort's; the
   backend's tree is a second parse, made after that compilation, since
   compiling rewrites the tree it compiles.

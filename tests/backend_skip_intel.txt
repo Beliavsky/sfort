@@ -1,0 +1,12 @@
+# Tests that run_tests.py --backend fortran --fc ifx (or ifort) skips: where
+# ifx 2025 builds or runs the original itself differently, not a difference
+# made by the translation. "name.f90: reason" lines.
+alloc_component_from_unallocated.f90: ifx's original stops with an access violation (a structure constructor given an unallocated ALLOCATABLE, docs/compiler-bugs.md)
+alloc_constructor_unallocated_args.f90: ifx's original stops with an access violation (a structure constructor given an unallocated ALLOCATABLE, docs/compiler-bugs.md)
+move_alloc_class_star.f90: ifx's original and translation both crash (MOVE_ALLOC of CLASS(*))
+allocate_mold_derived.f90: ifx does not default-initialize an array allocated with MOLD= an array
+finit_local_zero.f90: ifx's /Qinit:zero leaves CHARACTER variables undefined, where gfortran's -finit-local-zero zeroes them
+fixed_form.f90: ifx does not pad a short fixed-form line to column 72 in a continued character constant (processor dependent; gfortran pads, as the translation does)
+fixed_form_digit_groups.f90: ifx does not pad a short fixed-form line to column 72 in a continued character constant (processor dependent; gfortran pads, as the translation does)
+gnu_abort.f90: ABORT is a gfortran extension; ifx has it only in its module IFPORT
+file_io.f90: ifx's message for a missing file names the directory the program runs in, which differs between the two runs

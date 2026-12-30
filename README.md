@@ -372,8 +372,16 @@ standard Fortran for each.
 
 - The compiler is gfortran, or the one given by `--fc name` or the
   `SFORT_FC` environment variable; `SFORT_FC_FLAGS` gives its options
-  (default `-O2 -ffp-contract=off`). The build directory is under the native
-  modules' cache.
+  (default `-O2 -ffp-contract=off`; for ifx and ifort `/O2 /fp:precise` on
+  Windows, `-O2 -fp-model=precise` elsewhere). sfort adds what the program
+  needs by compiler: for gfortran lines of any length and
+  `-fcoarray=single`, for ifx and ifort `/Qcoarray:single`
+  (`-coarray=single`), whose coarray programs need Intel MPI's run-time
+  library; `-finit-local-zero` and `-fno-automatic` become ifx's
+  `/Qinit:zero /Qinit:arrays` and `/Qsave`. ifx is checked by
+  `run_tests.py --backend fortran --fc ifx`; flang and others get no
+  options of sfort's own. The build directory is under the native modules'
+  cache.
 - `--keep-generated` also keeps the generated source, as `prog.sfort.f90`.
 - C sources (`file.c`) given with the Fortran ones are compiled and linked
   with the program, which calls their functions through BIND(C)

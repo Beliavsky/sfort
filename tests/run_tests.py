@@ -73,6 +73,12 @@ directory of its own for what gfortran makes; a command counts as hung after
 directory, so the tests that open, inquire about or run files (OPEN, INQUIRE,
 EXECUTE_COMMAND_LINE) run one at a time, in one lane beside the others.
 
+--backend fortran --fc COMPILER builds with another compiler (sfort --compile
+--fc): each program test's translation must then print what the original
+built with that compiler prints. A test the compiler cannot build is
+skipped, as is one listed in tests/backend_skip_FAMILY.txt (intel for ifx
+and ifort, flang): a bug of that compiler.
+
 Usage: python tests/run_tests.py [--sfort PATH] [--gfortran PATH] [-k TEXT] [-j N] [-v]
 """
 import argparse
@@ -225,6 +231,72 @@ def gfortran_options(path):
             o.startswith("-ffixed-line-length-") or o.startswith("-finit-")] + extra
 
 
+def fc_family(fc):
+    """The kind of Fortran compiler fc names, as sfort's driver tells it:
+    gfortran, intel (ifx, ifort), flang or other."""
+    b = os.path.basename(fc).lower()
+    if b.endswith(".exe"):
+        b = b[:-4]
+    if "gfortran" in b:
+        return "gfortran"
+    if b.startswith(("ifx", "ifort")):
+        return "intel"
+    if b.startswith("flang"):
+        return "flang"
+    return "other"
+
+
+def fc_options(family, path):
+    """The options compiler family needs to build program test path as
+    gfortran does with gfortran_options (and coarrays on one image,
+    unoptimized), or None if one has no equivalent known here."""
+    win = sys.platform == "win32"
+    if family == "gfortran":
+        return ["-fcoarray=single"] + gfortran_options(path)
+    if family == "intel":
+        out = ["/Od", "/Qcoarray:single"] if win else ["-O0", "-coarray=single"]
+    else:
+        out = ["-O0"]
+    for o in gfortran_options(path):
+        if o[:2] in ("-D", "-U", "-I"):
+            out.append(o)
+        elif o in ("-fwrapv", "-std=legacy", "-fallow-argument-mismatch", "-w"):
+            pass  # (no effect on the tests' results, or wrapping already)
+        elif family == "intel" and o in ("-cpp", "-ffixed-form", "-ffree-form", "-fno-automatic",
+                                         "-finit-local-zero"):
+            out += {"-cpp": ["/fpp" if win else "-fpp"],
+                    "-ffixed-form": ["/fixed" if win else "-fixed"],
+                    "-ffree-form": ["/free" if win else "-free"],
+                    "-fno-automatic": ["/Qsave" if win else "-save"],
+                    "-finit-local-zero": ["/Qinit:zero", "/Qinit:arrays"] if win else ["-init=zero,arrays"]}[o]
+        elif family == "intel" and o == "-ffixed-line-length-132":
+            out.append("/extend-source:132" if win else "-extend-source=132")
+        elif family == "flang" and o in ("-cpp", "-ffixed-form", "-ffree-form", "-fno-automatic"):
+            out.append(o)
+        else:
+            return None
+    return out
+
+
+# The start of backend_test's result for a test the --fc compiler cannot
+# build: skipped, not failed.
+SKIP_MARK = "\0skip: "
+
+
+def fc_skips(family):
+    """{test: reason} from tests/backend_skip_FAMILY.txt ("name.f90: reason"
+    lines, # comments): tests the compiler builds wrongly, for --fc."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend_skip_" + family + ".txt")
+    skips = {}
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and ":" in line:
+                name, why = line.split(":", 1)
+                skips[name.strip()] = why.strip()
+    return skips
+
+
 FILE_USE = re.compile(r"^[^!\n]*\b(open|inquire|execute_command_line)\s*\(", re.I | re.M)
 
 
@@ -250,7 +322,16 @@ def test_dir(workdir, name):
 
 def reference_output(args, path, name, wdir, stdin_data):
     """The expected exit status and output of program test path: name.out,
-    or the gfortran-built program's. None, message if gfortran fails."""
+    or the gfortran-built program's (with --fc, the program built with that
+    compiler). None, message if the compiler fails."""
+    if args.fc:
+        opts = fc_options(fc_family(args.fc), path)
+        exe = os.path.join(wdir, name[:-4] + ".exe")
+        rc, out, err = run([args.fc] + opts + ["-o", exe, path], wdir)
+        if rc != 0:
+            return None, args.fc + " failed to compile it:\n" + (out + err).decode(errors="replace")[-2000:]
+        f_rc, f_out, _ = run([exe], wdir, stdin_data)
+        return (f_rc, f_out), None
     if os.path.exists(path[:-4] + ".out"):
         # Output recorded from a gfortran without the bug that older
         # versions have here (the test's first comment says which).
@@ -324,10 +405,16 @@ def backend_test(args, sfort, workdir, path):
     stdin_data = read_stdin(path)
     ref, why = reference_output(args, path, name, wdir, stdin_data)
     if ref is None:
+        # (With --fc: a compiler that cannot build the original is skipped.)
+        if args.fc:
+            lines = [ln.strip() for ln in why.splitlines()[1:] if ln.strip()]
+            first = next((ln for ln in lines if "error" in ln.lower()), lines[0] if lines else "")
+            return SKIP_MARK + why.splitlines()[0] + " " + first, []
         return why, []
     g_rc, g_out = ref
     bexe = os.path.join(wdir, name[:-4] + "_sfort.exe")
     rc, out, err = run([sfort] + sfort_options(path) + args.backend_flags.split() +
+                       (["--fc", args.fc] if args.fc else []) +
                        ["--compile", "--verbose", name, "-o", bexe],
                        os.path.dirname(path))
     report = [line for line in normalize(err).decode(errors="replace").splitlines()
@@ -342,7 +429,7 @@ def backend_test(args, sfort, workdir, path):
         except OSError:
             pass  # (still locked, by a virus scanner say: the directory goes at the end)
     if s_rc != g_rc or normalize(s_out) != normalize(g_out):
-        detail = "exit status: compiled {} gfortran {}\n".format(s_rc, g_rc)
+        detail = "exit status: compiled {} {} {}\n".format(s_rc, args.fc or "gfortran", g_rc)
         if normalize(s_out) != normalize(g_out):
             detail += first_difference(normalize(s_out), normalize(g_out))
         return detail, report
@@ -622,6 +709,8 @@ def main():
     parser.add_argument("-v", action="store_true", help="list passing tests too")
     parser.add_argument("--backend", choices=["fortran"],
                         help="build the program tests with this backend (sfort --compile) instead")
+    parser.add_argument("--fc", help="with --backend, build with this compiler (sfort --compile --fc) and "
+                        "compare with the original built with it, not gfortran")
     parser.add_argument("--backend-flags", default="",
                         help='more sfort options for --backend, as one string (say "--specifics")')
     args = parser.parse_args()
@@ -638,16 +727,21 @@ def main():
         # skipped, and listed.
         skipped = []
         todo = []
+        family = fc_family(args.fc) if args.fc else "gfortran"
+        fskips = fc_skips(family) if args.fc else {}
         for t in tests:
             m = re.search(r"^! BACKEND-SKIP: (.*?)\s*$", open(t.path, encoding="utf-8").read(), re.M)
-            if m:
-                skipped.append((t.name, m.group(1)))
+            why = m.group(1) if m else fskips.get(t.name)
+            if why is None and args.fc and fc_options(family, t.path) is None:
+                why = "an option of the test that " + args.fc + " has no equivalent of here"
+            if why is not None:
+                skipped.append((t.name, why))
                 PROGRESS.step(t.name)
             else:
                 todo.append(t)
         # (Built as the original is, without optimization: results of the
         # math library can differ in the last bit between -O0 and -O2.)
-        os.environ["SFORT_FC_FLAGS"] = "-O0"
+        os.environ["SFORT_FC_FLAGS"] = {"intel": "/Od" if sys.platform == "win32" else "-O0"}.get(family, "-O0")
         with tempfile.TemporaryDirectory() as workdir:
             results = run_all(args, todo, lambda t: backend_test(args, sfort, workdir, t.path))
         PROGRESS.finish()
@@ -655,7 +749,9 @@ def main():
         reasons = {}
         failures = []
         for t, (failure, report) in zip(todo, results):
-            if failure is not None:
+            if failure is not None and failure.startswith(SKIP_MARK):
+                skipped.append((t.name, failure[len(SKIP_MARK):]))
+            elif failure is not None:
                 failures.append((t.name, failure))
             elif args.v:
                 print("PASS", t.name)
@@ -676,9 +772,9 @@ def main():
             print("  {:4d}  {}".format(k, why))
         for name, why in skipped:
             print("SKIP {}: {}".format(name, why))
-        n = len(todo)
-        print("{} passed, {} failed ({} program tests with the {} backend{})".format(
-            n - len(failures), len(failures), n, args.backend,
+        n = len(todo) - sum(1 for _, (f, _) in zip(todo, results) if f is not None and f.startswith(SKIP_MARK))
+        print("{} passed, {} failed ({} program tests with the {} backend{}{})".format(
+            n - len(failures), len(failures), n, args.backend, " and " + args.fc if args.fc else "",
             ", {} skipped".format(len(skipped)) if skipped else ""))
         print_times(start, args.jobs)
         sys.exit(1 if failures else 0)

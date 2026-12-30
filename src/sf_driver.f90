@@ -39,7 +39,8 @@ module sf_driver
 
     !> The Fortran backend: --emit-fortran writes the generated source (to -o
     !> or standard output); --compile builds an executable from it with fc
-    !> (--fc, or SFORT_FC; gfortran by default).
+    !> (--fc, or SFORT_FC; gfortran by default; the flags by its family,
+    !> fc_family).
     logical :: emit_only = .false., compile_exe = .false., keep_generated = .false., want_types = .false.
     !> `--partial`: units sfort rejects copied as written into the Fortran
     !> written for the rest (partial_units); partial_skip, the lines of the
@@ -651,7 +652,7 @@ contains
     !> writes the source beside the executable instead, as name.sfort.f90.
     subroutine build_executable(srcname, text)
         character(*), intent(in) :: srcname, text
-        character(:), allocatable :: exe, dir, gen, log, cmd, flags, cobjs
+        character(:), allocatable :: exe, dir, gen, log, cmd, flags, cobjs, family
         integer :: es, cs, k
         if (allocated(out_path)) then
             exe = out_path
@@ -662,9 +663,10 @@ contains
             if (windows()) exe = exe//'.exe'
         end if
         if (.not. allocated(fc_name)) call get_env('SFORT_FC', 'gfortran', fc_name)
-        call get_env('SFORT_FC_FLAGS', '-O2 -ffp-contract=off', flags)
-        if (std_legacy .and. index(fc_name, 'gfortran') > 0) flags = flags//' -std=legacy'
-        if (allocated(init_flags)) flags = flags//init_flags
+        family = fc_family(fc_name)
+        call get_env('SFORT_FC_FLAGS', fc_default_flags(family), flags)
+        if (std_legacy .and. family == 'gfortran') flags = flags//' -std=legacy'
+        if (allocated(init_flags)) flags = flags//fc_init_flags(family, init_flags)
         dir = cache_dir()//sep()//'build_'//hash_hex(text//fc_name//flags)
         call make_dir(dir)
         if (keep_generated) then
@@ -695,7 +697,7 @@ contains
         end if
         if (.not. allocated(link_opts)) link_opts = ''
         cobjs = c_objects(dir)
-        cmd = cmd//fc_name//' '//flags//' -ffree-line-length-none -fcoarray=single -o program.exe program.f90 '// &
+        cmd = cmd//fc_name//' '//flags//fc_fixed_flags(family)//' -o program.exe program.f90 '// &
               cobjs//absolute_links(link_opts)//' '// &
               '> build.log 2>&1'
         if (native_verbose) write (error_unit, '(a)') 'sfort: '//cmd
@@ -954,6 +956,124 @@ contains
             link_file = .true.
         end select
     end function link_file
+
+    !> The kind of Fortran compiler fc names, by its file name: 'gfortran',
+    !> 'intel' (ifx, ifort), 'flang' (flang, flang-new) or 'other'.
+    function fc_family(fc) result(f)
+        character(*), intent(in) :: fc
+        character(:), allocatable :: f, b
+        integer :: k
+        b = lower(trim(fc))
+        k = max(index(b, '/', back=.true.), index(b, '\', back=.true.))
+        b = b(k + 1:)
+        if (len(b) > 4) then
+            if (b(len(b) - 3:) == '.exe') b = b(1:len(b) - 4)
+        end if
+        if (index(b, 'gfortran') > 0) then
+            f = 'gfortran'
+        else if (starts(b, 'ifx') .or. starts(b, 'ifort')) then
+            f = 'intel'
+        else if (starts(b, 'flang')) then
+            f = 'flang'
+        else
+            f = 'other'
+        end if
+    contains
+        logical function starts(s, p)
+            character(*), intent(in) :: s, p
+            starts = .false.
+            if (len(s) >= len(p)) starts = s(1:len(p)) == p
+        end function starts
+    end function fc_family
+
+    !> The flags --compile builds with when SFORT_FC_FLAGS is not set:
+    !> optimized, without contracting a*b + c into a fused multiply-add,
+    !> which can change results in the last bit (sfort does not contract).
+    function fc_default_flags(family) result(s)
+        character(*), intent(in) :: family
+        character(:), allocatable :: s
+        select case (family)
+        case ('gfortran', 'flang')
+            s = '-O2 -ffp-contract=off'
+        case ('intel')
+            if (windows()) then
+                s = '/O2 /fp:precise'
+            else
+                s = '-O2 -fp-model=precise'
+            end if
+        case default
+            s = '-O2'
+        end select
+    end function fc_default_flags
+
+    !> The flags --compile always gives the compiler: lines of any length
+    !> (gfortran; units copied as written keep theirs), and coarrays on one
+    !> image, as sfort runs them (gfortran, ifx and ifort; ifx's needs Intel
+    !> MPI's run-time library where a program uses coarrays).
+    function fc_fixed_flags(family) result(s)
+        character(*), intent(in) :: family
+        character(:), allocatable :: s
+        select case (family)
+        case ('gfortran')
+            s = ' -ffree-line-length-none -fcoarray=single'
+        case ('intel')
+            if (windows()) then
+                s = ' /Qcoarray:single'
+            else
+                s = ' -coarray=single'
+            end if
+        case default
+            s = ''
+        end select
+    end function fc_fixed_flags
+
+    !> Options flags (gfortran's -finit-... and -fno-automatic) as the
+    !> compiler of family takes them: ifx's and ifort's equivalents of
+    !> -finit-local-zero and -fno-automatic; an option without an equivalent
+    !> is left out, with a warning, since the program may then differ.
+    function fc_init_flags(family, flags) result(s)
+        character(*), intent(in) :: family, flags
+        character(:), allocatable :: s, opt
+        integer :: k, e
+        if (family == 'gfortran') then
+            s = flags
+            return
+        end if
+        s = ''
+        k = 1
+        do while (k <= len(flags))
+            if (flags(k:k) == ' ') then
+                k = k + 1
+                cycle
+            end if
+            e = index(flags(k:), ' ')
+            if (e == 0) then
+                e = len(flags)
+            else
+                e = k + e - 2
+            end if
+            opt = flags(k:e)
+            k = e + 1
+            if (family == 'intel' .and. opt == '-finit-local-zero') then
+                if (windows()) then
+                    s = s//' /Qinit:zero /Qinit:arrays'
+                else
+                    s = s//' -init=zero,arrays'
+                end if
+            else if (family == 'intel' .and. opt == '-fno-automatic') then
+                if (windows()) then
+                    s = s//' /Qsave'
+                else
+                    s = s//' -save'
+                end if
+            else if (family == 'flang' .and. opt == '-fno-automatic') then
+                s = s//' -fno-automatic'
+            else
+                write (error_unit, '(a)') 'sfort: warning: '//opt//' is left out: the compiler has no '// &
+                    'equivalent that sfort knows'
+            end if
+        end do
+    end function fc_init_flags
 
     !> Option opt (-finit-... or -fno-automatic) in init_flags.
     subroutine add_init_flag(opt)
@@ -1286,8 +1406,9 @@ contains
         write (output_unit, '(a)') '                     executable name, or the only one), its modules found as --dep finds them'
         write (output_unit, '(a)') '  --test [name]      run a test of the package (all of them without a name); --example too'
         write (output_unit, '(a)') '  --emit-fortran     write Fortran generated from the program (to -o file, or standard output)'
-        write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran with gfortran'
-        write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC; flags from SFORT_FC_FLAGS, default -O2 -ffp-contract=off)'
+        write (output_unit, '(a)') '  --compile          build an executable (-o file) from the generated Fortran'
+        write (output_unit, '(a)') '                     (--fc compiler or SFORT_FC: gfortran, ifx, ifort, flang or another; flags'
+        write (output_unit, '(a)') '                     from SFORT_FC_FLAGS, default -O2 -ffp-contract=off, for ifx /O2 /fp:precise)'
         write (output_unit, '(a)') '  file.c             with --compile, a C source compiled and linked with the program, which'
         write (output_unit, '(a)') '                     calls it through BIND(C) interfaces (--cc compiler or SFORT_CC, gcc by'
         write (output_unit, '(a)') '                     default; flags from SFORT_CC_FLAGS, default -O2)'
