@@ -2055,6 +2055,17 @@ unit from the source text as written, between the lines its node records
     `share_constants` moves the definition most units have to a module
     `sfort_constants`, which those units USE after their other USEs; not
     in a unit with a USE without ONLY.
+  - `with_module_constants`, before it, does the same within the module
+    of external procedures (`pmod`), always: a named constant that two or
+    more of its procedures define alike (one entity to a line) is declared
+    once in the module's specification part, PRIVATE (a program using two
+    such modules sees no clash), and the procedures' declarations go; they
+    reach it by host association, and one that defines it otherwise keeps
+    its own, which hides it. A value may name intrinsics and constants
+    moved before it, and a procedure's declaration goes only if its own
+    declarations of those went too (`own_ok`); not a name of a procedure
+    of the module or in its specification part, nor in a module with an
+    IMPLICIT statement that types names.
   - `intrinsic_clashes`, once a program or procedure is written, finds
     the names its declarations (at its body's indentation) give that are
     in `STANDARD_FUNCTIONS`, and reports them or, with `rename_intrinsics`,
@@ -2079,7 +2090,8 @@ unit from the source text as written, between the lines its node records
   - `emit_body` leaves out a RETURN that is the last statement of a
     procedure and is not branched to.
   - `element_run` (from `emit_range` and `emit_body`) writes a run of at
-    least 3 assignments to consecutive constant elements of a rank-1
+    least 3 (2 where they continue a run the line's width ended,
+    `run_next`) assignments to consecutive constant elements of a rank-1
     array as one assignment to the section, where the values are
     `plain_expr` (no calls but of intrinsics) and do not name the array,
     no later statement is branched to, no comment is among them, and the
@@ -2106,8 +2118,20 @@ unit from the source text as written, between the lines its node records
     `plan_simple` judge the unit as before.
   - `plan_error_stop` (`--error-stop`, before `plan_pure`) makes the
     STOP statements of procedures ERROR STOP in the syntax tree (`ival`),
-    keeps the constant message before one in `stop_msg` and marks its
-    output statements `dropped`, which `emit_stmt` and `plan_pure` skip.
+    keeps the constant message before one without a code, or with code 1
+    (gfortran's status for ERROR STOP with a message; ifx gives 128), in
+    `stop_msg`, its lines apart and blank lines at either end left out,
+    and marks its output statements `dropped`, which `emit_stmt` and
+    `plan_pure` skip; the STOP is written with a line of code for each
+    line of the message.
+  - `select_chain` (as an IF construct is written; `--keep-if-chains`
+    turns it off) writes as SELECT CASE an IF construct of three or more
+    tests of one scalar INTEGER or CHARACTER variable against literals:
+    each condition `v == c` either way round, an `.OR.` of those, or for
+    INTEGER `lo <= v .and. v <= hi` (or with `>=`) as a range; ELSE as
+    CASE DEFAULT. Not where a value meets two tests (the first wins in an
+    IF; overlapping cases are an error): the conditions have no side
+    effects, so the same arm runs.
   - `plan_simple` (after `plan_pure`) finds the external procedures that
     could be SIMPLE: pure, with no reference to a variable of COMMON or
     from outside (`outer_variable`, which counts USE association by the
@@ -2184,17 +2208,18 @@ unit from the source text as written, between the lines its node records
   value so too, the values put in array element order. Runs of four or more equal values
   become SPREAD, rank 2 and more RESHAPE, and CHARACTER values of different
   lengths a constructor with a type spec of the longest.
-- With `--named-constants` (`named_constants`), local variables of a
-  program or procedure that get a value once and that nothing may define
-  (as above) become named constants too, added to the unit's `dinits`:
+- Local variables of a program or procedure that get a value once and
+  that nothing may define (as above) become named constants too, added to
+  the unit's `dinits`:
   - one whose declaration initializes it (`init_constants`): such a
     variable is SAVE and keeps that value, so PARAMETER means the same; a
     whole variable of intrinsic type declared once, with no attribute a
     named constant cannot have, not in COMMON, EQUIVALENCE, a NAMELIST, a
     DATA or an attribute statement; the declaration is written with
     PARAMETER and its own initializer (an empty `init`);
-  - one given its value by one of the unlabeled assignments that begin the
-    executable part (`lead_constants`), which runs once before anything
+  - with `--named-constants` (`named_constants`), one given its value by
+    one of the unlabeled assignments that begin the executable part
+    (`lead_constants`), which runs once before anything
     else: a whole variable declared once as above (no initializer,
     constant bounds and length) or typed implicitly, not a dummy or the
     function's result, not mentioned by the assignments before it, with a
@@ -2207,14 +2232,34 @@ unit from the source text as written, between the lines its node records
   Neither takes an array an element of which is an actual argument of a
   procedure (`element_passed`): sequence association needs a variable;
   nor a variable in the argument of IS_CONTIGUOUS or LOC, whose results
-  for a constant's section differ from a variable's. A
+  for a constant's section differ from a variable's, or of FINDLOC, which
+  gfortran folds wrongly for a REAL constant and an INTEGER value. A
   procedure whose saved variables all become constants may be PURE
-  (`data_all_constants` lists them). Not the default: gfortran folds
+  (`data_all_constants` lists them). `lead_constants` is not the
+  default, since its expression was evaluated at run time: gfortran folds
   expressions of named constants as it compiles, exactly, where it
   evaluates expressions of variables at run time with the C library (the
   last digit of BESSEL_JN or of 10.0**37 can differ), refuses an INTEGER
   overflow it would otherwise wrap, and folds FINDLOC of a REAL array for
-  an INTEGER value wrongly (see compiler-bugs.md).
+  an INTEGER value wrongly (see compiler-bugs.md). The same folding reaches
+  the expressions that use a variable `init_constants` makes a constant, so
+  without `--named-constants` it takes only one whose uses fold alike
+  (`fold_risky`): no reference that folds (the whole variable, or an
+  element at constant subscripts) in an operand of `**`, a divisor, or an
+  argument of an intrinsic outside a list that folds exactly (math
+  functions do not), where that may be constant (`maybe_const`: it names
+  no variable of the unit, no element at a subscript other than a
+  literal, no function but intrinsics); other arithmetic is rounded alike
+  either way. Not an INTEGER of other than the default kind, nor one
+  initialized with HUGE, TINY or a literal near the range. So a table
+  read at a variable subscript (`a_vec(rule)`) or with variables
+  (`y + r1(9)` in a divisor) becomes a constant.
+- A variable of a procedure that keeps a value between calls because it is
+  given one (an initializer that does not become a named constant, an
+  initialized pointer, DATA written as an initializer) is written with
+  SAVE, which it has anyway (F2018 8.5.16), so that the code says so
+  (`save_inits`; `dinit_t%save`): each in a declaration of its own, so
+  that the attribute reaches no other entity.
 - GO TOs that form loops and branches are written as constructs
   (`try_goto_patterns`, as each statement list is written; `--keep-goto`
   turns it off), each only where no branch from elsewhere enters the

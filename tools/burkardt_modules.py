@@ -76,7 +76,7 @@ OTHER_NOTICE = re.compile(r"\bcopyrighted by\b", re.I)
 EXTERNAL = re.compile(r"^\s*[^!\n]*\bexternal\s*::", re.I | re.M)
 HELPER = re.compile(r"^module (sfort_\w+)\s*$.*?^end module \1\s*$\n?", re.M | re.S)
 USES = re.compile(r"^\s*use\s+(\w+)_mod\b", re.I | re.M)
-SFORT_OPTS = ["--implicit-typing", "--procedure-interfaces=functions", "--newunit", "--emit-fortran"]
+SFORT_OPTS = ["--implicit-typing", "--procedure-interfaces=functions", "--newunit", "--error-stop", "--emit-fortran"]
 # A library alone: calls of subroutines its test supplies (asa113's CRSWAP)
 # stay calls of external procedures.
 LIB_OPTS = ["--allow-undefined"]
@@ -699,6 +699,15 @@ compilers check the arguments, and gives each library its own namespace:
 helpers that many of his libraries copy (`timestamp`, `r8vec_print`,
 `get_unit`, ...) are public only in their home library (the library of that
 name, or r8lib, i4lib, ...), so a program can use several modules at once.
+The backend also writes a local array or scalar that is given a value and
+never changed as a named constant, writes SAVE on locals that keep a value
+between calls rather than leaving it implied by their initializer, and
+declares once, as a private constant of the module, a constant that several
+of its procedures define alike (such as the kind `rk`). A STOP in a
+procedure becomes ERROR STOP with the message printed before it (on the
+standard error, ending the program with status 1 under gfortran), so that
+the procedure may be PURE; an IF chain testing one variable against
+constants becomes SELECT CASE.
 
 {nt} test programs and {nl} libraries are here.
 

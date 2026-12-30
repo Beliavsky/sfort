@@ -40,7 +40,8 @@ contains
     scan_it = len_trim(s) + len_trim_
   end function scan_it
 end program backend_rename_intrinsics
-! EMIT-CONTAINS: real :: sum_, x(3) = [1.0, 2.0, 3.0]
+! EMIT-CONTAINS: real :: sum_
+! EMIT-CONTAINS: real, parameter :: x(3) = [1.0, 2.0, 3.0]
 ! EMIT-CONTAINS: integer :: index_, i, size
 ! EMIT-CONTAINS: total_res = sum_ + max_
 ! EMIT-CONTAINS: integer :: len_trim_

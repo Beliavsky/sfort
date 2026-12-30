@@ -12,6 +12,7 @@ module sf_driver
                          build_libraries
     use sf_typing, only: type_file, typing_implicit, typing_undefined, dp_kinds
     use sf_emit_fortran, only: emit_fortran, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, &
+                               keep_if_chains, &
                                keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
                                elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
@@ -257,6 +258,8 @@ contains
                 keep_unused = .true.
             case ('--keep-goto')
                 keep_goto = .true.
+            case ('--keep-if-chains')
+                keep_if_chains = .true.
             case ('--keep-common')
                 keep_common = .true.
             case ('--keep-external')
@@ -1253,6 +1256,9 @@ contains
         write (output_unit, '(a)') '  --keep-goto        with --emit-fortran or --compile, keep GO TO statements, arithmetic IFs'
         write (output_unit, '(a)') '                     and computed GO TOs as written (by default those that form loops'
         write (output_unit, '(a)') '                     and branches become DO, IF and SELECT CASE constructs)'
+        write (output_unit, '(a)') '  --keep-if-chains   with --emit-fortran or --compile, keep IF constructs that test one'
+        write (output_unit, '(a)') '                     variable against constants as written (by default those with three'
+        write (output_unit, '(a)') '                     or more tests become SELECT CASE constructs)'
         write (output_unit, '(a)') '  --keep-common      with --emit-fortran or --compile, keep COMMON blocks as written (by'
         write (output_unit, '(a)') '                     default a block laid out alike in every unit becomes a module)'
         write (output_unit, '(a)') '  --keep-external    with --emit-fortran or --compile, keep external procedures as written'
@@ -1281,7 +1287,7 @@ contains
         write (output_unit, '(a)') '                     library whose users pass their own functions)'
         write (output_unit, '(a)') '  --error-stop       with --emit-fortran or --compile, write a STOP outside the main'
         write (output_unit, '(a)') '                     program as ERROR STOP, the constant message printed just before'
-        write (output_unit, '(a)') '                     it as its code (--verbose lists them)'
+        write (output_unit, '(a)') '                     it as its code where it has none or 1 (--verbose lists them)'
         write (output_unit, '(a)') '  --keep-statement-functions  with --emit-fortran or --compile, keep statement'
         write (output_unit, '(a)') '                     functions rather than make them internal functions'
         write (output_unit, '(a)') '  --simple=comment   with --emit-fortran or --compile, mark "! could be simple" the'
@@ -1309,7 +1315,8 @@ contains
         write (output_unit, '(a)') '  --named-constants  with --emit-fortran or --compile, write as named constants the'
         write (output_unit, '(a)') '                     local variables given a value once, by an initializer or by'
         write (output_unit, '(a)') '                     an assignment at the start of the executable part, that'
-        write (output_unit, '(a)') '                     nothing changes'
+        write (output_unit, '(a)') '                     nothing changes (without it, only those with an initializer'
+        write (output_unit, '(a)') '                     whose uses gfortran folds alike as it compiles)'
         write (output_unit, '(a)') '  --keep-function-results  with --emit-fortran or --compile, write functions without'
         write (output_unit, '(a)') '                     RESULT as written, not with RESULT(name_res)'
         write (output_unit, '(a)') '  --keep-specific-names  with --emit-fortran or --compile, keep specific names of'

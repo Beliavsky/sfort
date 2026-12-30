@@ -19,7 +19,7 @@ module sf_emit_fortran
     use sf_unused, only: unused_locals, block_scopes, data_only_locals
     implicit none
     private
-    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common
+    public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, keep_if_chains
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
@@ -90,6 +90,9 @@ module sf_emit_fortran
         !> Its declaration, or 0 for a name typed implicitly.
         integer :: decl = 0
         logical :: param = .false.
+        !> A variable of a procedure: written with SAVE, which its value
+        !> gives it anyway (save_inits).
+        logical :: save = .false.
     end type dinit_t
     type(dinit_t), allocatable :: dinits(:)
     integer, allocatable :: dsets(:)
@@ -124,6 +127,9 @@ module sf_emit_fortran
     !> `--keep-goto`: GO TO statements, arithmetic IFs and computed GO TOs as
     !> written, not restructured into DO, IF and SELECT CASE constructs.
     logical :: keep_goto = .false.
+    !> `--keep-if-chains`: IF constructs that test one variable against
+    !> constants as written, not as SELECT CASE (select_chain).
+    logical :: keep_if_chains = .false.
     !> `--keep-common`: COMMON blocks as written, not as modules.
     logical :: keep_common = .false.
     !> `--keep-external`: external procedures as written, not as the
@@ -255,6 +261,9 @@ module sf_emit_fortran
     !> written as one array assignment (element_run;
     !> `--keep-element-assignments` turns it off).
     logical :: join_elements = .true.
+    !> The statement after a run of element assignments that element_run
+    !> ended for the line's width, which may start a run of 2; or 0.
+    integer :: run_next = 0
     !> Whether modules are written PRIVATE by default, with PUBLIC for what
     !> other units need (put_access, with_access; `--no-private` turns it
     !> off).
@@ -273,12 +282,13 @@ module sf_emit_fortran
     !> alike are defined once, in a module sfort_constants they USE
     !> (`--share-constants`, with_constants); they are reported either way.
     logical :: share_constants = .false.
-    !> Local variables given a value once, by an initializer or an assignment
-    !> beginning the executable part, that nothing changes, written as named
-    !> constants (init_constants, lead_constants). Not the default: gfortran
-    !> evaluates expressions of named constants as it compiles, which can
-    !> differ from evaluating them at run time (a last digit of a math
-    !> function, an INTEGER overflow refused).
+    !> Local variables given a value once by an assignment beginning the
+    !> executable part, that nothing changes, written as named constants
+    !> (lead_constants), and those given it by an initializer even where
+    !> folding could change a result (init_constants, fold_risky). Not the
+    !> default: gfortran evaluates expressions of named constants as it
+    !> compiles, which can differ from evaluating them at run time (a last
+    !> digit of a math function, an INTEGER overflow refused).
     logical :: named_constants = .false.
     !> Whether a variable or named constant of a program or procedure that
     !> has the name of an intrinsic function (SUM, INDEX) is renamed, sum_
@@ -595,7 +605,7 @@ contains
                 m = m//'    end interface'//achar(10)//'end module '//pmod//achar(10)
                 text = written(1:nwritten)//out
                 text = text(1:iface_at)//m//text(iface_at + 1:)
-                text = with_access(with_constants(with_kinds(with_omitted(text))))
+                text = with_access(with_constants(with_module_constants(with_kinds(with_omitted(text)))))
             end block
             report = report//'module     '//pmod//': interfaces of the external procedures'//achar(10)
             summary = report
@@ -623,7 +633,7 @@ contains
         end do
         text = written(1:nwritten)//out
         if (absi_at >= 0 .and. size(aifaces) > 0) text = text(1:absi_at)//abstract_block()//text(absi_at + 1:)
-        text = with_access(with_constants(with_kinds(with_omitted(text))))
+        text = with_access(with_constants(with_module_constants(with_kinds(with_omitted(text)))))
         summary = report
     contains
         !> Modules that come after the main program in the file: moved before
@@ -1901,111 +1911,11 @@ contains
             r(nr + 1:nr + len(x)) = x
             nr = nr + len(x)
         end subroutine add_text
-        !> Whether line x ends a program, module or procedure.
-        logical function is_end(x)
-            character(*), intent(in) :: x
-            is_end = x == 'end' .or. index(x, 'end program') == 1 .or. index(x, 'end module') == 1 .or. &
-                     index(x, 'end submodule') == 1 .or. index(x, 'end subroutine') == 1 .or. &
-                     index(x, 'end function') == 1 .or. index(x, 'end block data') == 1
-        end function is_end
-        !> The name of the unit line x starts ('' if none); kind 1 for a
-        !> module, 0 else.
-        function unit_head(x, kd) result(nm)
-            character(*), intent(in) :: x
-            integer, intent(out) :: kd
-            character(:), allocatable :: nm, y
-            integer :: b, e
-            nm = ''
-            kd = 0
-            if (index(x, 'program ') == 1) then
-                nm = trim(x(9:))
-                return
-            end if
-            if (index(x, 'block data') == 1) then
-                nm = 'block data'
-                kd = 1
-                return
-            end if
-            if ((index(x, 'module ') == 1 .and. index(x, 'module procedure') /= 1 .and. &
-                 index(x, 'module function') /= 1 .and. index(x, 'module subroutine') /= 1) .or. &
-                index(x, 'submodule') == 1) then
-                nm = trim(x(index(x, ' ', back=.true.) + 1:))
-                kd = 1
-                return
-            end if
-            y = ' '//x
-            b = index(y, ' function ')
-            e = len(' function ')
-            if (b == 0) then
-                b = index(y, ' subroutine ')
-                e = len(' subroutine ')
-            end if
-            if (b == 0) return
-            ! (Before it only prefixes and a type.)
-            if (index(y(1:b), '=') > 0 .or. index(y(1:b), '::') > 0 .or. index(y(1:b), '''') > 0 .or. &
-                index(y(1:b), '"') > 0) return
-            y = y(b + e:)
-            b = scan(y, '( ')
-            if (b == 0) then
-                nm = trim(y)
-            else
-                nm = y(1:b - 1)
-            end if
-        end function unit_head
         !> Whether word x is in text y.
         logical function has_word(y, x)
             character(*), intent(in) :: y, x
             has_word = names_any(y, '|'//x//'|')
         end function has_word
-        !> Whether the words of x are only intrinsics' and keywords' (ok),
-        !> and whether one is dp (needs).
-        subroutine words_ok(x, ok, needs)
-            character(*), intent(in) :: x
-            logical, intent(inout) :: ok, needs
-            character(*), parameter :: known = '|integer|real|complex|logical|character|double|precision|'// &
-                'parameter|kind|len|dp|huge|tiny|epsilon|int|nint|sqrt|exp|log|log10|atan|atan2|acos|asin|'// &
-                'sin|cos|tan|abs|max|min|mod|reshape|selected_real_kind|selected_int_kind|cmplx|achar|char|'// &
-                'iachar|ichar|ishft|ibset|ibclr|ior|iand|ieor|not|bit_size|digits|radix|range|precision|'// &
-                'maxexponent|minexponent|e|d|'
-            integer :: b, f
-            character(:), allocatable :: wd
-            b = 1
-            do while (b <= len(x))
-                if (x(b:b) == '''' .or. x(b:b) == '"') then
-                    f = index(x(b + 1:), x(b:b))
-                    if (f == 0) then
-                        ok = .false.
-                        return
-                    end if
-                    b = b + f + 1
-                else if (name_start(x(b:b))) then
-                    f = b
-                    do while (f < len(x))
-                        if (.not. name_char(x(f + 1:f + 1))) exit
-                        f = f + 1
-                    end do
-                    wd = x(b:f)
-                    ! (Not an exponent or kind of a literal: 1.5e3_dp.)
-                    if (b > 1) then
-                        if ((x(b - 1:b - 1) >= '0' .and. x(b - 1:b - 1) <= '9') .or. x(b - 1:b - 1) == '.') then
-                            if (index(wd, '_') > 0) wd = wd(index(wd, '_', back=.true.) + 1:)
-                            if (verify(wd(1:1), 'ed') == 0 .and. verify(wd(2:), '0123456789') == 0) wd = 'e'
-                        end if
-                    end if
-                    if (b > 1) then
-                        if (x(b - 1:b - 1) == '_') wd = x(b:f)
-                    end if
-                    if (index(known, '|'//wd//'|') == 0) then
-                        ok = .false.
-                        return
-                    end if
-                    if (wd == 'dp') needs = .true.
-                    b = f + 1
-                else
-                    b = b + 1
-                end if
-            end do
-        end subroutine words_ok
         !> The entities of list x (line i) but the constants shared.
         function kept_entities(x, i) result(z)
             character(*), intent(in) :: x
@@ -2050,6 +1960,332 @@ contains
             end do
         end function kept_entities
     end function with_constants
+
+    !> Whether line x ends a program, module or procedure.
+    logical function is_end(x)
+        character(*), intent(in) :: x
+        is_end = x == 'end' .or. index(x, 'end program') == 1 .or. index(x, 'end module') == 1 .or. &
+                 index(x, 'end submodule') == 1 .or. index(x, 'end subroutine') == 1 .or. &
+                 index(x, 'end function') == 1 .or. index(x, 'end block data') == 1
+    end function is_end
+    !> The name of the unit line x starts ('' if none); kd 1 for a module or
+    !> block data, 0 else.
+    function unit_head(x, kd) result(nm)
+        character(*), intent(in) :: x
+        integer, intent(out) :: kd
+        character(:), allocatable :: nm, y
+        integer :: b, e
+        nm = ''
+        kd = 0
+        if (index(x, 'program ') == 1) then
+            nm = trim(x(9:))
+            return
+        end if
+        if (index(x, 'block data') == 1) then
+            nm = 'block data'
+            kd = 1
+            return
+        end if
+        if ((index(x, 'module ') == 1 .and. index(x, 'module procedure') /= 1 .and. &
+             index(x, 'module function') /= 1 .and. index(x, 'module subroutine') /= 1) .or. &
+            index(x, 'submodule') == 1) then
+            nm = trim(x(index(x, ' ', back=.true.) + 1:))
+            kd = 1
+            return
+        end if
+        y = ' '//x
+        b = index(y, ' function ')
+        e = len(' function ')
+        if (b == 0) then
+            b = index(y, ' subroutine ')
+            e = len(' subroutine ')
+        end if
+        if (b == 0) return
+        ! (Before it only prefixes and a type.)
+        if (index(y(1:b), '=') > 0 .or. index(y(1:b), '::') > 0 .or. index(y(1:b), '''') > 0 .or. &
+            index(y(1:b), '"') > 0) return
+        y = y(b + e:)
+        b = scan(y, '( ')
+        if (b == 0) then
+            nm = trim(y)
+        else
+            nm = y(1:b - 1)
+        end if
+    end function unit_head
+    !> Whether the words of x are only intrinsics' and keywords' (ok), or
+    !> those of also, and whether one is dp (needs).
+    subroutine words_ok(x, ok, needs, also)
+        character(*), intent(in) :: x
+        logical, intent(inout) :: ok, needs
+        !> More names allowed, "|a|b|".
+        character(*), intent(in), optional :: also
+        character(*), parameter :: known = '|integer|real|complex|logical|character|double|precision|'// &
+            'parameter|kind|len|dp|huge|tiny|epsilon|int|nint|sqrt|exp|log|log10|atan|atan2|acos|asin|'// &
+            'sin|cos|tan|abs|max|min|mod|reshape|selected_real_kind|selected_int_kind|cmplx|achar|char|'// &
+            'iachar|ichar|ishft|ibset|ibclr|ior|iand|ieor|not|bit_size|digits|radix|range|precision|'// &
+            'maxexponent|minexponent|e|d|'
+        integer :: b, f
+        character(:), allocatable :: wd
+        b = 1
+        do while (b <= len(x))
+            if (x(b:b) == '''' .or. x(b:b) == '"') then
+                f = index(x(b + 1:), x(b:b))
+                if (f == 0) then
+                    ok = .false.
+                    return
+                end if
+                b = b + f + 1
+            else if (name_start(x(b:b))) then
+                f = b
+                do while (f < len(x))
+                    if (.not. name_char(x(f + 1:f + 1))) exit
+                    f = f + 1
+                end do
+                wd = x(b:f)
+                ! (Not an exponent or kind of a literal: 1.5e3_dp.)
+                if (b > 1) then
+                    if ((x(b - 1:b - 1) >= '0' .and. x(b - 1:b - 1) <= '9') .or. x(b - 1:b - 1) == '.') then
+                        if (index(wd, '_') > 0) wd = wd(index(wd, '_', back=.true.) + 1:)
+                        if (verify(wd(1:1), 'ed') == 0 .and. verify(wd(2:), '0123456789') == 0) wd = 'e'
+                    end if
+                end if
+                if (b > 1) then
+                    if (x(b - 1:b - 1) == '_') wd = x(b:f)
+                end if
+                if (index(known, '|'//wd//'|') == 0) then
+                    ok = .false.
+                    if (present(also)) ok = index(also, '|'//wd//'|') > 0
+                    if (.not. ok) return
+                end if
+                if (wd == 'dp') needs = .true.
+                b = f + 1
+            else
+                b = b + 1
+            end if
+        end do
+    end subroutine words_ok
+
+    !> Text t with the named constants that two or more procedures of the
+    !> module of external procedures (pmod) define alike (the same name,
+    !> type, attributes and value, one to a declaration on its own line)
+    !> declared once in the module's specification part instead, which the
+    !> procedures reach by host association; PRIVATE, so that a program
+    !> using two such modules sees no clash. A procedure that defines one
+    !> otherwise keeps its own, which hides the module's. Only constants
+    !> whose declarations name intrinsics and constants moved before them
+    !> (whose declarations in the same procedure must go too); not a name
+    !> of a procedure of the module or one its specification part has, nor
+    !> in a module with an IMPLICIT statement that types names, where a name
+    !> used undeclared would come to mean the constant.
+    function with_module_constants(t) result(r)
+        character(*), intent(in) :: t
+        character(:), allocatable :: r
+        type(str_t), allocatable :: ln(:), keys(:), names(:)
+        integer, allocatable :: kline(:), kunit(:)
+        logical, allocatable :: drop(:), taken(:)
+        character(:), allocatable :: tl, w, spec, ent, nm, units, hoisted, decls, spec_text
+        integer :: i, j, k, p, q, n, ms, mc, me, depth, cur, nunit, best, cnt, nk, lvl, nb
+        logical :: ok, needs, changed, priv
+        r = t
+        if (len(pmod) == 0) return
+        n = 1
+        do p = 1, len(t)
+            if (t(p:p) == achar(10)) n = n + 1
+        end do
+        allocate (ln(n))
+        p = 1
+        n = 0
+        do while (p <= len(t))
+            q = index(t(p:), achar(10))
+            if (q == 0) q = len(t) - p + 2
+            n = n + 1
+            ln(n)%s = t(p:p + q - 2)
+            p = p + q
+        end do
+        ! The module, its CONTAINS and its end.
+        ms = 0
+        mc = 0
+        me = 0
+        do i = 1, n
+            if (ln(i)%s == 'module '//pmod) ms = i
+            if (ln(i)%s == 'end module '//pmod) me = i
+        end do
+        if (ms == 0 .or. me <= ms) return
+        depth = 0
+        spec_text = ''
+        priv = .false.
+        do i = ms + 1, me - 1
+            tl = trim(adjustl(ln(i)%s))
+            if (len(tl) == 0) cycle
+            if (tl(1:1) == '!') cycle
+            if (depth == 0 .and. tl == 'contains') then
+                mc = i
+                exit
+            end if
+            if (is_end(tl)) then
+                depth = depth - 1
+            else if (len(unit_head(tl, k)) > 0) then
+                depth = depth + 1
+            end if
+            if (depth == 0 .and. tl == 'private') priv = .true.
+            spec_text = spec_text//' '//tl
+        end do
+        if (mc == 0) return
+        ! The procedures' constants, and the names of the procedures.
+        allocate (keys(0), names(0), kline(0), kunit(0))
+        units = '|'
+        depth = 0
+        cur = 0
+        nunit = 0
+        do i = mc + 1, me - 1
+            tl = trim(adjustl(ln(i)%s))
+            if (len(tl) == 0) cycle
+            if (tl(1:1) == '!') cycle
+            if (index(tl, 'implicit ') == 1 .and. index(tl, 'implicit none') /= 1) return
+            if (is_end(tl)) then
+                depth = depth - 1
+                cycle
+            end if
+            nm = unit_head(tl, k)
+            if (len(nm) > 0) then
+                depth = depth + 1
+                units = units//nm//'|'
+                if (depth == 1) then
+                    nunit = nunit + 1
+                    cur = nunit
+                end if
+                cycle
+            end if
+            if (depth /= 1) cycle
+            p = index(tl, ' :: ')
+            if (p == 0 .or. index(tl, '!') > 0 .or. tl(len(tl):len(tl)) == '&') cycle
+            w = trim(ln(i - 1)%s)
+            if (len(w) > 0) then
+                if (w(len(w):len(w)) == '&') cycle
+            end if
+            spec = tl(1:p - 1)
+            if (index(spec, ', parameter') == 0 .or. .not. is_decl_spec(spec)) cycle
+            ent = tl(p + 4:)
+            ! (One entity, with no CHARACTER literal.)
+            lvl = 0
+            ok = .true.
+            do j = 1, len(ent)
+                select case (ent(j:j))
+                case ('(', '[')
+                    lvl = lvl + 1
+                case (')', ']')
+                    lvl = lvl - 1
+                case ('''', '"')
+                    ok = .false.
+                case (',')
+                    if (lvl == 0) ok = .false.
+                end select
+            end do
+            if (.not. ok .or. index(ent, '=') == 0 .or. index(ent, '=>') > 0) cycle
+            nm = decl_names(ent)
+            if (len(nm) < 2) cycle
+            nm = nm(1:len(nm) - 1)
+            keys = [keys, str_t(spec//' :: '//ent)]
+            names = [names, str_t(nm)]
+            kline = [kline, i]
+            kunit = [kunit, cur]
+        end do
+        nk = size(keys)
+        if (nk < 2) return
+        ! Which to move: in turn, so that those a value names come first.
+        allocate (drop(nk), taken(nk))
+        drop = .false.
+        taken = .false.
+        hoisted = '|'
+        decls = ''
+        changed = .true.
+        do while (changed)
+            changed = .false.
+            do i = 1, nk
+                if (taken(i)) cycle
+                nm = names(i)%s
+                ! (The definitions of a name considered once, at its first.)
+                if (any([(names(j)%s == nm, j=1, i - 1)])) cycle
+                if (index(units, '|'//nm//'|') > 0 .or. names_any(spec_text, '|'//nm//'|')) then
+                    taken = taken .or. [(names(j)%s == nm, j=1, nk)]
+                    cycle
+                end if
+                ! The definition most procedures have, of those that may go.
+                best = 0
+                cnt = 0
+                do j = i, nk
+                    if (names(j)%s /= nm) cycle
+                    ok = .true.
+                    needs = .false.
+                    w = keys(j)%s
+                    p = index(w, ' :: ')
+                    call words_ok(w(1:p - 1)//' '//w(p + 4 + len(nm):), ok, needs, hoisted)
+                    if (.not. ok .or. needs) cycle
+                    nb = 0
+                    do k = j, nk
+                        if (names(k)%s == nm .and. keys(k)%s == keys(j)%s) then
+                            if (own_ok(k)) nb = nb + 1
+                        end if
+                    end do
+                    if (nb > cnt) then
+                        best = j
+                        cnt = nb
+                    end if
+                end do
+                ! (Not yet, if it names a constant not moved yet.)
+                if (cnt < 2) cycle
+                taken = taken .or. [(names(j)%s == nm, j=1, nk)]
+                do k = best, nk
+                    if (names(k)%s == nm .and. keys(k)%s == keys(best)%s) then
+                        if (own_ok(k)) drop(k) = .true.
+                    end if
+                end do
+                hoisted = hoisted//nm//'|'
+                w = keys(best)%s
+                p = index(w, ' :: ')
+                if (priv) then
+                    decls = decls//'    '//w//achar(10)
+                else
+                    decls = decls//'    '//w(1:p - 1)//', private'//w(p:)//achar(10)
+                end if
+                report = report//'constant   '//nm//': in module '//pmod//', for '//int_str(int(cnt, i8))// &
+                         ' procedures'//achar(10)
+                changed = .true.
+            end do
+        end do
+        if (len(decls) == 0) return
+        r = ''
+        do i = 1, n
+            if (i == mc) r = r//decls
+            if (any(drop .and. kline == i)) cycle
+            r = r//ln(i)%s
+            if (i < n) r = r//achar(10)
+        end do
+        if (t(len(t):len(t)) == achar(10)) r = r//achar(10)
+    contains
+        !> Whether definition k may go: each moved constant its declaration
+        !> names is one whose definition in the same procedure goes.
+        logical function own_ok(k) result(yes)
+            integer, value :: k
+            integer :: m, b
+            character(:), allocatable :: v, h
+            v = keys(k)%s
+            b = index(v, ' :: ')
+            v = v(1:b - 1)//' '//v(b + 4 + len(names(k)%s):)
+            yes = .true.
+            b = 2
+            do while (b < len(hoisted))
+                m = index(hoisted(b:), '|') + b - 1
+                h = hoisted(b:m - 1)
+                b = m + 1
+                if (.not. names_any(v, '|'//h//'|')) cycle
+                if (.not. any(drop .and. kunit == kunit(k) .and. [(names(m)%s == h, m=1, nk)])) then
+                    yes = .false.
+                    return
+                end if
+            end do
+        end function own_ok
+    end function with_module_constants
 
     !> Text t with the module sfort_kinds after its header comments, where
     !> what it has uses dp (kinds_used).
@@ -3163,10 +3399,12 @@ contains
 
     !> `--error-stop`: each STOP of a procedure (not of the main program)
     !> made ERROR STOP, which ends the program as an error and may be in a
-    !> pure procedure (F2018). One without a code takes as its code the
-    !> constant text that PRINT or WRITE to the standard output (list-
+    !> pure procedure (F2018). One without a code, or with code 1 (the
+    !> status gfortran's ERROR STOP with a message gives), takes as its code
+    !> the constant text that PRINT or WRITE to the standard output (list-
     !> directed or "(a)", unlabelled) just before it write, lines joined by
-    !> NEW_LINE; those statements go (dropped, stop_msg).
+    !> NEW_LINE, blank lines at either end left out; those statements go
+    !> (dropped, stop_msg: the lines, achar(10) between).
     subroutine plan_error_stop(root)
         integer, value :: root
         if (allocated(stop_msg)) deallocate (stop_msg)
@@ -3200,16 +3438,26 @@ contains
                     if (nodes(c)%ival /= 0) cycle
                     nodes(c)%ival = 1
                     report = report//'error stop '//un//': line '//int_str(int(local_line(nodes(c)%line), i8))
-                    if (nodes(c)%a == 0 .and. nodes(c)%b == 0) then
+                    if (code_ok(nodes(c)%a) .and. nodes(c)%b == 0) then
+                        ! (Its lines, newest first, achar(10) between; blank
+                        ! lines at either end left out.)
                         msg = ''
                         q = j - 1
                         do while (q >= 1)
                             one = const_output(kid(n, q))
                             if (len(one) == 0) exit
-                            if (len(msg) > 0) one = one//'//new_line(''a'')//'
-                            msg = one//msg
+                            if (.not. blank(one) .or. len(msg) > 0) then
+                                if (len(msg) > 0) one = one//achar(10)
+                                msg = one//msg
+                            end if
                             q = q - 1
                         end do
+                        do while (len(msg) > 0)
+                            if (index(msg, achar(10)) == 0) exit
+                            if (.not. blank(msg(1:index(msg, achar(10)) - 1))) exit
+                            msg = msg(index(msg, achar(10)) + 1:)
+                        end do
+                        if (blank(msg)) msg = ''
                         if (len(msg) > 0) then
                             stop_msg(c)%s = msg
                             do q = q + 1, j - 1
@@ -3226,6 +3474,19 @@ contains
             call visit(nodes(n)%a, inner, un)
             call visit(nodes(n)%b, inner, un)
         end subroutine visit
+        !> Whether STOP's code e allows a folded message: none, or 1, the
+        !> status gfortran gives ERROR STOP with a message.
+        logical function code_ok(e)
+            integer, value :: e
+            code_ok = e == 0
+            if (e == 0) return
+            code_ok = nodes(e)%kind == N_INT .and. nodes(e)%name == '1'
+        end function code_ok
+        !> Whether expression x (const_output's) is the empty string.
+        logical function blank(x)
+            character(*), intent(in) :: x
+            blank = x == "''" .or. x == '""' .or. len(x) == 0
+        end function blank
         !> The text p writes, as an expression, if it is a PRINT or WRITE of
         !> constant text alone to the standard output; else ''.
         function const_output(p) result(t)
@@ -5815,6 +6076,7 @@ contains
         call find_data_inits(u, .true.)
         call init_constants(u)
         call lead_constants(u)
+        if (nodes(u)%kind == N_FUNCTION) call save_inits(u)
         call find_aliases(u)
         sf_from = len(out)
         call emit_uses(u, use_at)
@@ -6498,6 +6760,8 @@ contains
             p = index(r, ', save')
             if (p > 0) r = r(1:p - 1)//r(p + 6:)
             r = r//', parameter'
+        else if (dinits(q)%save .and. index(r, ', save') == 0) then
+            r = r//', save'
         end if
         r = r//s(index(s, ' :: '):)
         if (len(dinits(q)%init) > 0) r = r//' = '//dinits(q)%init
@@ -6559,8 +6823,9 @@ contains
     !> The local variables of program or procedure u whose declaration gives
     !> them a value that nothing in u (internal procedures included) may
     !> change, added to dinits as named constants with that value (an empty
-    !> init: the declaration's own). Such a variable is SAVE and keeps its
-    !> value, so a named constant means the same: a whole variable of
+    !> init: the declaration's own); without named_constants, only where
+    !> folding cannot change a result (fold_risky). Such a variable is SAVE
+    !> and keeps its value, so a named constant means the same: a whole variable of
     !> intrinsic type declared once, with no attribute but SAVE and
     !> DIMENSION that a named constant could not have, not named in
     !> COMMON, EQUIVALENCE, NAMELIST or an attribute statement.
@@ -6575,7 +6840,6 @@ contains
         character(:), allocatable :: x
         type(dinit_t) :: f
         logical :: ok
-        if (.not. named_constants) return
         do j = 1, nkids(u)
             st = kid(u, j)
             if (nodes(st)%kind /= N_DECL) cycle
@@ -6605,6 +6869,7 @@ contains
                 if (.not. ok) cycle
                 if (stmts_define(u, x)) cycle
                 if (element_passed(u, x)) cycle
+                if (.not. named_constants .and. fold_risky(u, x, e)) cycle
                 f%name = x
                 f%decl = st
                 f%init = ''
@@ -6613,6 +6878,267 @@ contains
             end do
         end do
     end subroutine init_constants
+
+    !> Whether named constant x, which unit u's declaration entity e would
+    !> make of a variable, could change what the program computes: gfortran
+    !> folds an expression of constants as it compiles, which can differ
+    !> from evaluating it at run time. So not where a reference to x that
+    !> folds (the whole variable, or an element at constant subscripts) is
+    !> in an operand of ** (both operands constant), a divisor or an
+    !> argument of an intrinsic other than those that fold exactly (math
+    !> functions: MPFR, not the C library; a division by zero or a NaN
+    !> refused) that may be constant: one that names no variable of u
+    !> (maybe_const). Other arithmetic is rounded alike. Nor an INTEGER of
+    !> other than the default kind, whose arithmetic overflows sooner,
+    !> refused as it folds where it wraps at run time; nor x initialized
+    !> with HUGE or TINY, or with a literal of magnitude above 2**20
+    !> (INTEGER), above 1e30 or below 1e-30 (REAL), near the range.
+    logical function fold_risky(u, x, e) result(yes)
+        integer, value :: u, e
+        character(*), intent(in) :: x
+        character(*), parameter :: exact = '|size|shape|lbound|ubound|len|len_trim|kind|abs|min|max|maxval|'// &
+            'minval|maxloc|minloc|int|nint|floor|ceiling|real|dble|cmplx|aimag|conjg|mod|modulo|sign|dim|'// &
+            'trim|adjustl|adjustr|index|scan|verify|char|ichar|achar|iachar|repeat|lge|lgt|lle|llt|any|all|'// &
+            'count|merge|reshape|transpose|pack|unpack|spread|cshift|eoshift|logical|present|allocated|'// &
+            'associated|huge|tiny|epsilon|digits|precision|range|radix|bit_size|storage_size|iand|ior|ieor|'// &
+            'not|ishft|btest|ibset|ibclr|'
+        integer :: j
+        yes = init_risky(nodes(e)%a)
+        if (yes) return
+        do j = 1, nkids(u)
+            if (nodes(kid(u, j))%kind == N_DECL) cycle
+            if (uses_risky(kid(u, j), .false.)) then
+                yes = .true.
+                return
+            end if
+        end do
+    contains
+        !> Whether initializer n has HUGE, TINY or a literal near the range.
+        recursive logical function init_risky(n) result(bad)
+            integer, value :: n
+            integer :: k, ios
+            character(:), allocatable :: s
+            double precision :: v
+            bad = .false.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_INT, N_REAL)
+                s = nodes(n)%name
+                if (index(s, '_') > 0) s = s(1:index(s, '_') - 1)
+                do k = 1, len(s)
+                    if (s(k:k) == 'd' .or. s(k:k) == 'D' .or. s(k:k) == 'q' .or. s(k:k) == 'Q') s(k:k) = 'e'
+                end do
+                read (s, *, iostat=ios) v
+                if (ios /= 0) return
+                v = abs(v)
+                if (nodes(n)%kind == N_INT) then
+                    bad = v > 2.0d0**20
+                else
+                    bad = v > 1.0d30 .or. (v > 0 .and. v < 1.0d-30)
+                end if
+                return
+            case (N_CALL)
+                if (nodes(n)%name == 'huge' .or. nodes(n)%name == 'tiny') then
+                    bad = .true.
+                    return
+                end if
+            end select
+            bad = init_risky(nodes(n)%a) .or. init_risky(nodes(n)%b)
+            if (bad) return
+            do k = 1, nkids(n)
+                if (init_risky(kid(n, k))) then
+                    bad = .true.
+                    return
+                end if
+            end do
+        end function init_risky
+        !> Whether tree n has a reference to x that folds where risky says
+        !> folding could differ, or of a non-default INTEGER kind.
+        recursive logical function uses_risky(n, risky) result(bad)
+            integer, value :: n
+            logical, intent(in) :: risky
+            integer :: k, op
+            logical :: inner
+            bad = .false.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_NAME, N_CALL)
+                if (nodes(n)%name == x .and. folds(n)) then
+                    if (risky) then
+                        bad = .true.
+                        return
+                    end if
+                    if (n <= size(ann)) then
+                        if (ann(n)%ty == TT_INT .and. ann(n)%kind /= 0 .and. ann(n)%kind /= 4) then
+                            bad = .true.
+                            return
+                        end if
+                    end if
+                end if
+                inner = risky
+                if (nodes(n)%kind == N_CALL .and. n <= size(ann)) then
+                    if (ann(n)%callee == CALLEE_INTRINSIC) then
+                        if (index(exact, '|'//nodes(n)%name//'|') == 0 .and. maybe_const(n)) inner = .true.
+                    end if
+                end if
+                do k = 1, nkids(n)
+                    if (uses_risky(kid(n, k), inner)) then
+                        bad = .true.
+                        return
+                    end if
+                end do
+                return
+            case (N_BINARY)
+                op = nodes(n)%op
+                inner = .false.
+                if (op == OP_POW) inner = maybe_const(nodes(n)%a) .and. maybe_const(nodes(n)%b)
+                bad = uses_risky(nodes(n)%a, risky .or. inner)
+                if (op == OP_DIV) inner = maybe_const(nodes(n)%b)
+                if (.not. bad) bad = uses_risky(nodes(n)%b, risky .or. inner)
+                return
+            case (N_UNARY, N_KWARG)
+                bad = uses_risky(nodes(n)%a, risky)
+                return
+            end select
+            ! (Not a unit a field names, such as a statement's own.)
+            bad = uses_risky(part(nodes(n)%a), .false.) .or. uses_risky(part(nodes(n)%b), .false.) .or. &
+                  uses_risky(part(nodes(n)%c), .false.) .or. uses_risky(part(nodes(n)%d), .false.)
+            if (bad) return
+            if (nodes(n)%kind == N_READ .or. nodes(n)%kind == N_PRINT) then
+                bad = uses_risky(nodes(n)%op, .false.)
+                if (bad) return
+            end if
+            do k = 1, nkids(n)
+                if (uses_risky(kid(n, k), .false.)) then
+                    bad = .true.
+                    return
+                end if
+            end do
+        end function uses_risky
+        !> Whether expression n may be constant, so folded: it names no
+        !> variable of u (a dummy, the result, or one declared without
+        !> PARAMETER or an initializer), no element at a subscript that is not
+        !> a literal, and no function but intrinsics.
+        recursive logical function maybe_const(n) result(c)
+            integer, value :: n
+            integer :: k, v
+            c = .false.
+            if (n <= 0 .or. n > size(nodes)) return
+            select case (nodes(n)%kind)
+            case (N_INT, N_REAL, N_LOGIC, N_STR)
+                c = .true.
+            case (N_CPLX, N_BINARY)
+                c = maybe_const(nodes(n)%a) .and. maybe_const(nodes(n)%b)
+            case (N_UNARY, N_KWARG)
+                c = maybe_const(nodes(n)%a)
+            case (N_NAME)
+                c = .not. is_var(nodes(n)%name)
+            case (N_ARRAY_CONS)
+                if (nodes(n)%op /= 0) return
+                do k = 1, nkids(n)
+                    if (.not. maybe_const(kid(n, k))) return
+                end do
+                c = .true.
+            case (N_CALL)
+                if (n > size(ann)) return
+                if (ann(n)%callee == CALLEE_INTRINSIC) then
+                    do k = 1, nkids(n)
+                        v = kid(n, k)
+                        if (.not. maybe_const(v)) return
+                    end do
+                    c = .true.
+                else if (ann(n)%callee == CALLEE_NONE) then
+                    ! (An array element.)
+                    c = folds(n) .and. .not. is_var(nodes(n)%name)
+                end if
+            end select
+        end function maybe_const
+        !> Whether nm is a variable of u: a dummy, the result, or declared
+        !> without PARAMETER or an initializer.
+        logical function is_var(nm) result(v)
+            character(*), intent(in) :: nm
+            integer :: k, m, st
+            v = .true.
+            if (nodes(u)%a /= 0) then
+                if (any([(nodes(kid(nodes(u)%a, k))%name == nm, k=1, nkids(nodes(u)%a))])) return
+            end if
+            if (nodes(u)%name == nm) return
+            if (nodes(u)%b /= 0) then
+                if (nodes(nodes(u)%b)%name == nm) return
+            end if
+            do k = 1, nkids(u)
+                st = kid(u, k)
+                if (nodes(st)%kind /= N_DECL) cycle
+                do m = 1, nkids(st)
+                    if (nodes(kid(st, m))%name /= nm) cycle
+                    if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) /= 0) then
+                        v = .false.
+                    else
+                        v = nodes(kid(st, m))%a == 0
+                    end if
+                    return
+                end do
+            end do
+            ! (Not declared here: maybe a constant of the host or a module.)
+            v = .false.
+        end function is_var
+        !> Field value m, or 0 for a unit.
+        integer function part(m)
+            integer, value :: m
+            part = m
+            if (m <= 0 .or. m > size(nodes)) return
+            select case (nodes(m)%kind)
+            case (N_FILE, N_MODULE, N_PROGRAM, N_FUNCTION)
+                part = 0
+            end select
+        end function part
+        !> Whether reference n to x folds: the whole of it, or an element at
+        !> constant subscripts.
+        logical function folds(n) result(c)
+            integer, value :: n
+            integer :: k, s
+            c = .true.
+            if (nodes(n)%kind == N_NAME) return
+            do k = 1, nkids(n)
+                s = kid(n, k)
+                if (nodes(s)%kind == N_UNARY) s = nodes(s)%a
+                if (nodes(s)%kind /= N_INT) then
+                    c = .false.
+                    return
+                end if
+            end do
+        end function folds
+    end function fold_risky
+
+    !> The variables of procedure u that keep a value between calls because
+    !> they are given one (an initializer, or DATA written as one), marked to
+    !> be written with SAVE, which they have anyway (F2018 8.5.16), so that
+    !> the code says so: each written in a declaration of its own, as
+    !> dinits are, so the attribute goes to no other entity.
+    subroutine save_inits(u)
+        integer, value :: u
+        integer :: j, k, st, e
+        type(dinit_t) :: f
+        do k = 1, size(dinits)
+            if (.not. dinits(k)%param) dinits(k)%save = .true.
+        end do
+        do j = 1, nkids(u)
+            st = kid(u, j)
+            if (nodes(st)%kind /= N_DECL) cycle
+            if (iand(nodes(st)%ival, int(DECL_PARAMETER + DECL_SAVE, i8)) /= 0) cycle
+            do k = 1, nkids(st)
+                e = kid(st, k)
+                if (nodes(e)%a == 0) cycle
+                if (dinit_of(st, nodes(e)%name) > 0) cycle
+                f%name = nodes(e)%name
+                f%decl = st
+                f%init = ''
+                f%param = .false.
+                f%save = .true.
+                dinits = [dinits, f]
+            end do
+        end do
+    end subroutine save_inits
 
     !> The local variables of program or procedure u given a value by one of
     !> the unlabeled assignments that begin its executable part, a constant
@@ -6841,7 +7367,8 @@ contains
     !> Whether an element of array x is an actual argument of a procedure
     !> reference in the tree at n (other than of an intrinsic): sequence
     !> association, which an element of a named constant cannot give; or x
-    !> is in the argument of IS_CONTIGUOUS or LOC.
+    !> is in the argument of IS_CONTIGUOUS or LOC, or of FINDLOC, which
+    !> gfortran folds wrongly for a constant (compiler-bugs.md).
     recursive logical function element_passed(n, x) result(yes)
         integer, value :: n
         character(*), intent(in) :: x
@@ -6855,7 +7382,8 @@ contains
             ! (IS_CONTIGUOUS and LOC of a section of a constant differ from
             ! those of a variable's.)
             if (ann(n)%callee == CALLEE_INTRINSIC .and. &
-                (nodes(n)%name == 'is_contiguous' .or. nodes(n)%name == 'loc')) then
+                (nodes(n)%name == 'is_contiguous' .or. nodes(n)%name == 'loc' .or. &
+                 nodes(n)%name == 'findloc')) then
                 if (mentions(n, x)) then
                     yes = .true.
                     return
@@ -8712,19 +9240,22 @@ contains
     !> rank-1 array with consecutive constant subscripts, written as one
     !> assignment to the section: a(1:3) = 0 where the values are the same,
     !> else a(1:3) = [x, y, z], converted to the array's type and kind. At
-    !> least 3, and only where that is the same: no value refers to the
+    !> least 3 (2 where they continue a run ended by the line's width,
+    !> run_next), and only where that is the same: no value refers to the
     !> array or calls a procedure that is not intrinsic (plain_expr), no
     !> statement but the first has a label something branches to, and no
     !> comment is among them; not CHARACTER or derived type, nor an array in
     !> EQUIVALENCE. The index of the last statement written, or 0 (none).
     integer function element_run(p, k, to) result(e)
         integer, value :: p, k, to
-        integer :: j, st, t, v, lo, n, ty, kd, prev_line, q, width
+        integer :: j, st, t, v, lo, n, ty, kd, prev_line, q, width, least
         character(:), allocatable :: arr, vals, same, text, best, cv
         logical :: all_same
         type(tinfo_t) :: ti
         e = 0
         if (.not. join_elements) return
+        least = merge(2, 3, kid(p, k) == run_next)
+        run_next = 0
         width = JOIN_WIDTH - 4*min(depth, 10)
         if (.not. elem_target(kid(p, k), arr, lo, ty, kd)) return
         if (len(comment_on(nodes(kid(p, k))%line)) > 0) return
@@ -8768,8 +9299,11 @@ contains
             else
                 text = arr//'('//int_str(int(lo, i8))//':'//int_str(int(lo + n - 1, i8))//') = ['//vals//']'
             end if
-            if (len(label_of(kid(p, k))) + len(text) > width) exit
-            if (n >= 3) then
+            if (len(label_of(kid(p, k))) + len(text) > width) then
+                if (e > 0) run_next = st
+                exit
+            end if
+            if (n >= least) then
                 best = text
                 e = j
             end if
@@ -9634,6 +10168,7 @@ contains
                 call emit_logical_if(st, lb)
                 return
             end if
+            if (select_chain(st, lb, cn)) return
             do j = 1, nkids(st)
                 arm = kid(st, j)
                 if (j == 1) then
@@ -9690,12 +10225,30 @@ contains
                 s = merge('error stop', 'stop      ', nodes(st)%ival == 1)
                 s = trim(s)
             end if
-            if (nodes(st)%a /= 0) s = s//' '//expr_text(nodes(st)%a)
             if (allocated(stop_msg)) then
                 if (st <= size(stop_msg)) then
-                    if (allocated(stop_msg(st)%s)) s = s//' '//stop_msg(st)%s
+                    if (allocated(stop_msg(st)%s)) then
+                        ! (A folded message, in place of the code: a line
+                        ! for each of its lines.)
+                        block
+                            character(:), allocatable :: rest
+                            integer :: q
+                            rest = stop_msg(st)%s
+                            q = index(rest, achar(10))
+                            do while (q > 0)
+                                call put(lb//s//' '//rest(1:q - 1)//'//new_line(''a'')// &')
+                                s = '   '
+                                lb = ''
+                                rest = rest(q + 1:)
+                                q = index(rest, achar(10))
+                            end do
+                            call put(lb//s//' '//rest)
+                        end block
+                        return
+                    end if
                 end if
             end if
+            if (nodes(st)%a /= 0) s = s//' '//expr_text(nodes(st)%a)
             if (nodes(st)%b /= 0) s = s//', quiet='//expr_text(nodes(st)%b)
             call put(lb//s)
         case (N_PRINT)
@@ -10140,6 +10693,200 @@ contains
         integer, value :: b
         call emit_range_in(b, 1, nkids(b))
     end subroutine emit_block
+
+    !> IF construct st written as a SELECT CASE construct, if it is a chain
+    !> that tests one scalar INTEGER or CHARACTER variable against literals:
+    !> each condition v == c (or c == v), an .OR. of such, or for INTEGER a
+    !> range lo <= v .AND. v <= hi; at least three tests, no two that a
+    !> value meets both (the first would win, where overlapping cases are
+    !> an error); ELSE as CASE DEFAULT. Evaluating the conditions in turn,
+    !> which have no side effects, picks the same arm. Whether written.
+    logical function select_chain(st, lb, cn) result(done)
+        integer, value :: st
+        character(*), intent(in) :: lb, cn
+        type(str_t), allocatable :: cases(:), keys(:)
+        integer(i8), allocatable :: los(:), his(:)
+        character(:), allocatable :: v, items
+        integer :: j, arm, ntest, ty, k, m
+        logical :: ok
+        done = .false.
+        if (keep_if_chains .or. nkids(st) < 3) return
+        v = ''
+        ty = TT_NONE
+        ntest = 0
+        allocate (cases(nkids(st)), keys(0), los(0), his(0))
+        do j = 1, nkids(st)
+            arm = kid(st, j)
+            if (nodes(arm)%a == 0) then
+                if (j /= nkids(st)) return
+                cases(j)%s = ''
+                cycle
+            end if
+            items = ''
+            ok = .true.
+            call collect(nodes(arm)%a, ok)
+            if (.not. ok) return
+            cases(j)%s = items
+            ntest = ntest + 1
+        end do
+        if (ntest < 3) return
+        ! (No value in two cases.)
+        do k = 1, size(los)
+            do m = k + 1, size(los)
+                if (los(k) <= his(m) .and. los(m) <= his(k)) return
+            end do
+        end do
+        do k = 1, size(keys)
+            do m = k + 1, size(keys)
+                if (keys(k)%s == keys(m)%s) return
+            end do
+        end do
+        call put(lb//cn//'select case ('//v//')')
+        do j = 1, nkids(st)
+            arm = kid(st, j)
+            if (len(cases(j)%s) == 0) then
+                call put('case default'//end_name(st))
+            else
+                call put('case ('//cases(j)%s//')'//end_name(st))
+            end if
+            call emit_block(arm)
+        end do
+        call put('end select'//end_name(st))
+        done = .true.
+    contains
+        !> The case values condition c gives, added to items (ok false if
+        !> it is not of the form).
+        recursive subroutine collect(c, ok)
+            integer, value :: c
+            logical, intent(inout) :: ok
+            integer :: a, b, x, lo, hi
+            if (.not. ok) return
+            if (nodes(c)%kind /= N_BINARY) then
+                ok = .false.
+                return
+            end if
+            a = nodes(c)%a
+            b = nodes(c)%b
+            select case (nodes(c)%op)
+            case (OP_OR)
+                call collect(a, ok)
+                call collect(b, ok)
+            case (OP_EQ)
+                if (is_sel(a)) then
+                    x = b
+                else if (is_sel(b)) then
+                    x = a
+                else
+                    ok = .false.
+                    return
+                end if
+                call add_value(x, x, ok)
+            case (OP_AND)
+                ! lo <= v .and. v <= hi (either way round, >= too).
+                lo = bound(a, .true.)
+                hi = bound(b, .false.)
+                if (lo == 0 .or. hi == 0) then
+                    lo = bound(b, .true.)
+                    hi = bound(a, .false.)
+                end if
+                if (lo == 0 .or. hi == 0 .or. ty /= TT_INT) then
+                    ok = .false.
+                    return
+                end if
+                call add_value(lo, hi, ok)
+            case default
+                ok = .false.
+            end select
+        end subroutine collect
+        !> The literal that comparison c bounds the selector by, from below
+        !> (low) or above, or 0.
+        integer function bound(c, low) result(lit)
+            integer, value :: c
+            logical, intent(in) :: low
+            lit = 0
+            if (nodes(c)%kind /= N_BINARY) return
+            select case (nodes(c)%op)
+            case (OP_LE)
+                ! (lo <= v, or v <= hi.)
+                if (low .and. is_sel(nodes(c)%b)) lit = nodes(c)%a
+                if (.not. low .and. is_sel(nodes(c)%a)) lit = nodes(c)%b
+            case (OP_GE)
+                if (low .and. is_sel(nodes(c)%a)) lit = nodes(c)%b
+                if (.not. low .and. is_sel(nodes(c)%b)) lit = nodes(c)%a
+            end select
+            if (lit /= 0) then
+                if (.not. int_literal(lit)) lit = 0
+            end if
+        end function bound
+        !> Whether e is the selector: the first such name seen fixes it, a
+        !> scalar INTEGER or CHARACTER variable.
+        logical function is_sel(e) result(yes)
+            integer, value :: e
+            yes = .false.
+            if (nodes(e)%kind /= N_NAME .or. e > size(ann)) return
+            if (len(v) == 0) then
+                if (ann(e)%rank /= 0) return
+                if (ann(e)%ty /= TT_INT .and. ann(e)%ty /= TT_CHAR) return
+                if (ann(e)%callee /= CALLEE_NONE) return
+                v = expr_text(e)
+                ty = ann(e)%ty
+            end if
+            yes = expr_text(e) == v
+        end function is_sel
+        !> Whether e is an INTEGER literal, signed or not.
+        logical function int_literal(e) result(yes)
+            integer, value :: e
+            integer :: q
+            q = e
+            if (nodes(q)%kind == N_UNARY .and. (nodes(q)%op == OP_NEG .or. nodes(q)%op == OP_PLUS)) q = nodes(q)%a
+            yes = nodes(q)%kind == N_INT
+        end function int_literal
+        !> The value of INTEGER literal e (int_literal).
+        integer(i8) function int_value(e) result(val)
+            integer, value :: e
+            integer :: q, ios
+            character(:), allocatable :: s
+            q = e
+            if (nodes(q)%kind == N_UNARY) q = nodes(q)%a
+            s = nodes(q)%name
+            if (index(s, '_') > 0) s = s(1:index(s, '_') - 1)
+            read (s, *, iostat=ios) val
+            if (ios /= 0) val = 0
+            if (nodes(e)%kind == N_UNARY .and. nodes(e)%op == OP_NEG) val = -val
+        end function int_value
+        !> Case value lo (or range lo:hi) added to items, and to the values
+        !> checked for overlap.
+        subroutine add_value(lo, hi, ok)
+            integer, value :: lo, hi
+            logical, intent(inout) :: ok
+            character(:), allocatable :: s
+            if (ty == TT_INT) then
+                if (.not. int_literal(lo) .or. .not. int_literal(hi)) then
+                    ok = .false.
+                    return
+                end if
+                los = [los, int_value(lo)]
+                his = [his, int_value(hi)]
+                if (los(size(los)) > his(size(his))) then
+                    ok = .false.
+                    return
+                end if
+                s = expr_text(lo)
+                if (hi /= lo) s = s//':'//expr_text(hi)
+            else
+                ! (A CHARACTER literal of default kind; compared as == does,
+                ! trailing blanks aside.)
+                if (nodes(lo)%kind /= N_STR .or. nodes(lo)%b /= 0) then
+                    ok = .false.
+                    return
+                end if
+                keys = [keys, str_t(trim(nodes(lo)%name))]
+                s = expr_text(lo)
+            end if
+            if (len(items) > 0) items = items//', '
+            items = items//s
+        end subroutine add_value
+    end function select_chain
 
     function end_name(st) result(s)
         integer, value :: st

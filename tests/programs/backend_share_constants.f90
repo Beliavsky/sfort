@@ -3,7 +3,8 @@
 ! define alike (name, type, attributes and value) are defined once, in a
 ! module sfort_constants, which those units USE. Where a name has several
 ! definitions, the one most units have (PI here); the others stay. Not a
-! constant whose value names something but intrinsics and dp (TWOPI).
+! constant whose value names something but intrinsics and dp (TWOPI). One
+! that only procedures define (K) goes in the module made of them instead.
 subroutine sc_one(x)
   implicit none
   real, intent(in) :: x
@@ -37,9 +38,9 @@ program backend_share_constants
   print *, e
 end program backend_share_constants
 ! EMIT-CONTAINS: module sfort_constants
-! EMIT-CONTAINS: public :: pi, e, k
+! EMIT-CONTAINS: public :: pi, e
 ! EMIT-CONTAINS: real, parameter :: pi = 3.14159265
-! EMIT-CONTAINS: integer, parameter :: k(4) = [1, 4, 13, 40]
-! EMIT-CONTAINS: use sfort_constants, only: pi, e, k
+! EMIT-CONTAINS: integer, parameter, private :: k(4) = [1, 4, 13, 40]
+! EMIT-CONTAINS: use sfort_constants, only: pi, e
 ! EMIT-CONTAINS: real, parameter :: pi = 3.1416
 ! EMIT-CONTAINS: real, parameter :: twopi = 2*pi

@@ -2,7 +2,8 @@
 ! assignment to the section: equal values as a(1:3) = 0, others as an
 ! array constructor, converted to the array's type and kind. Not where a
 ! value refers to the array (S), a comment is among them (FL), fewer than
-! 3, or a later one has a label something branches to (W).
+! 3 (but 2 that continue a run the line's width ended, X), or a later one
+! has a label something branches to (W).
 program backend_element_runs
   implicit none
   integer :: imach(10), k
@@ -36,7 +37,19 @@ program backend_element_runs
   imach(10) = k + 3
   print *, imach, rmach, s, fl
   call conv()
+  call long_values()
 end program backend_element_runs
+
+subroutine long_values()
+  implicit none
+  double precision :: x(5)
+  x(1) = 3.419821460249725d-04
+  x(2) = 9.296593430187960d-03
+  x(3) = 5.406214771755252d-02
+  x(4) = 6.999994560568667d+00
+  x(5) = 8.000000000000000d+00
+  print *, x
+end subroutine long_values
 
 subroutine conv()
   implicit none
@@ -64,3 +77,4 @@ end subroutine conv
 ! EMIT-CONTAINS: s(2) = s(1)
 ! EMIT-CONTAINS: fl(1) = .true.
 ! EMIT-CONTAINS: w(1) = 1
+! EMIT-CONTAINS: x(4:5) = [6.999994560568667_dp, 8.000000000000000_dp]

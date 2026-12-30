@@ -24,5 +24,5 @@ subroutine sub
     n = n + 1
     print *, 'call', n
 end subroutine sub
-! EMIT-CONTAINS: integer :: a(5) = [integer :: 1, 3, 3, -1, -1], b(4) = 7
-! EMIT-CONTAINS: integer :: n = 0
+! EMIT-CONTAINS: integer, parameter :: a(5) = [integer :: 1, 3, 3, -1, -1], b(4) = 7
+! EMIT-CONTAINS: integer, save :: n = 0
