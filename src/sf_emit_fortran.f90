@@ -8147,11 +8147,15 @@ contains
         end subroutine scan
 
         !> The statement lists in the tree of n: each call of a search that
-        !> pairs with an OPEN after it.
+        !> pairs with an OPEN after it. Not in a unit copied as written
+        !> (.not. unit_ok), whose text keeps its calls, so the search stays.
         recursive subroutine walk(n)
             integer, value :: n
             integer :: k
             if (n <= 0 .or. n > size(nodes)) return
+            if ((nodes(n)%kind == N_FUNCTION .or. nodes(n)%kind == N_PROGRAM) .and. n <= size(unit_ok)) then
+                if (.not. unit_ok(n)) return
+            end if
             k = 1
             do while (k <= nkids(n))
                 if (.not. paired(n, k)) then
@@ -8165,7 +8169,9 @@ contains
         !> OPEN given NEWUNIT=.
         logical function paired(n, k) result(done)
             integer, value :: n, k
-            integer :: s, v, j, o, spec
+            integer :: s, v, j, o, spec, u, w, nopen
+            integer, allocatable :: reopen(:)
+            logical :: is_open
             character(:), allocatable :: var
             done = .false.
             s = kid(n, k)
@@ -8188,10 +8194,131 @@ contains
             if (nodes(nodes(spec)%a)%kind /= N_NAME) return
             if (nodes(nodes(spec)%a)%name /= var) return
             if (.not. has_spec(o, 'file') .and. .not. scratch(o)) return
+            ! (Not where the unit's value is used otherwise, as printed in a
+            ! message: NEWUNIT= gives another number.)
+            u = unit_of(s)
+            if (u > 0) then
+                do j = 1, nkids(u)
+                    if (.not. unit_only(kid(u, j), var)) return
+                end do
+            end if
+            ! (The unit opened again after a CLOSE, as Burkardt's codes write
+            ! three files on one unit: each OPEN given NEWUNIT=, since a
+            ! NEWUNIT= number is not valid once closed. Not where an OPEN of
+            ! it is elsewhere, or reopens it without a CLOSE.)
+            reopen = [integer ::]
+            is_open = .true.
+            do j = k + 1, nkids(n)
+                w = kid(n, j)
+                if (w == o) cycle
+                if (nodes(w)%kind == N_IOCTL) then
+                    if (unit_is(w, var)) then
+                        if (nodes(w)%name == 'close') then
+                            is_open = .false.
+                        else if (nodes(w)%name == 'open') then
+                            if (is_open .or. .not. (has_spec(w, 'file') .or. scratch(w))) return
+                            reopen = [reopen, w]
+                            is_open = .true.
+                        end if
+                    end if
+                end if
+            end do
+            if (u > 0) then
+                nopen = 0
+                do j = 1, nkids(u)
+                    nopen = nopen + opens_of(kid(u, j), var)
+                end do
+                if (nopen /= size(reopen) + 1) return
+            end if
+            ! (The specifiers found first: the OPENs may share nodes.)
+            do j = 1, size(reopen)
+                reopen(j) = spec_of(reopen(j), 'unit')
+            end do
+            do j = 1, size(reopen)
+                if (reopen(j) > 0) nodes(reopen(j))%name = 'newunit'
+            end do
             nodes(spec)%name = 'newunit'
             call set_kid_list(n, [(kid(n, j), j = 1, k - 1), (kid(n, j), j = k + 1, nkids(n))])
             done = .true.
         end function paired
+
+        !> Whether the tree of statement t uses variable var only as a unit
+        !> (of OPEN, CLOSE, INQUIRE, READ, WRITE), as the argument of a
+        !> free-unit search, or in declarations.
+        recursive logical function unit_only(t, var) result(ok)
+            integer, value :: t
+            character(*), intent(in) :: var
+            integer :: q, w
+            ok = .true.
+            if (t <= 0 .or. t > size(nodes)) return
+            select case (nodes(t)%kind)
+            case (N_DECL, N_ATTR, N_DATA, N_IMPLICIT_NONE, N_USE, N_COMMON, N_EQUIV, N_INTERFACE)
+                return
+            case (N_CALL_STMT)
+                if (index(finders, '|'//nodes(t)%name//'|') > 0 .and. nkids(t) == 1) return
+            case (N_PRINT, N_READ)
+                w = nodes(t)%b
+                if (w > 0) then
+                    if (nodes(w)%kind /= N_NAME) ok = .not. mentions(w, var)
+                end if
+                ok = ok .and. .not. (mentions(nodes(t)%a, var) .or. mentions(nodes(t)%c, var) .or. &
+                                     mentions(nodes(t)%d, var) .or. mentions(nodes(t)%op, var))
+                if (nodes(t)%kind == N_READ) ok = ok .and. .not. mentions(int(nodes(t)%ival), var)
+                do q = 1, nkids(t)
+                    if (mentions(kid(t, q), var)) ok = .false.
+                end do
+                return
+            case (N_IOCTL)
+                do q = 1, nkids(t)
+                    w = kid(t, q)
+                    if (nodes(w)%kind == N_KWARG) then
+                        if ((nodes(w)%name == 'unit' .or. nodes(w)%name == 'newunit') .and. nodes(w)%a > 0) then
+                            if (nodes(nodes(w)%a)%kind == N_NAME) cycle
+                        end if
+                    end if
+                    if (mentions(w, var)) ok = .false.
+                end do
+                return
+            case (N_NAME)
+                ok = nodes(t)%name /= var
+                return
+            end select
+            ok = unit_only(nodes(t)%a, var) .and. unit_only(nodes(t)%b, var) .and. &
+                 unit_only(nodes(t)%c, var) .and. unit_only(nodes(t)%d, var)
+            do q = 1, nkids(t)
+                if (.not. ok) return
+                ok = unit_only(kid(t, q), var)
+            end do
+        end function unit_only
+
+        !> Whether I/O statement w (OPEN, CLOSE, ...) has UNIT=var.
+        logical function unit_is(w, var) result(yes)
+            integer, value :: w
+            character(*), intent(in) :: var
+            integer :: q
+            yes = .false.
+            q = spec_of(w, 'unit')
+            if (q == 0) return
+            if (nodes(q)%a <= 0) return
+            if (nodes(nodes(q)%a)%kind /= N_NAME) return
+            yes = nodes(nodes(q)%a)%name == var
+        end function unit_is
+
+        !> The number of OPEN statements with UNIT=var in the tree of t.
+        recursive integer function opens_of(t, var) result(c)
+            integer, value :: t
+            character(*), intent(in) :: var
+            integer :: q
+            c = 0
+            if (t <= 0 .or. t > size(nodes)) return
+            if (nodes(t)%kind == N_IOCTL) then
+                if (nodes(t)%name == 'open' .and. unit_is(t, var)) c = 1
+                return
+            end if
+            do q = 1, nkids(t)
+                c = c + opens_of(kid(t, q), var)
+            end do
+        end function opens_of
 
         !> The specifier name of I/O statement n, or 0.
         integer function spec_of(n, name) result(r)
