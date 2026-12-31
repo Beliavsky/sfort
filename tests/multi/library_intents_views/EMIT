@@ -1,0 +1,6 @@
+LIBRARY CONTAINS: integer, intent(inout) :: n
+LIBRARY CONTAINS: character(len=*), intent(in) :: fname
+LIBRARY CONTAINS: real, intent(inout) :: a2(a1)
+LIBRARY LACKS: real, intent(out) :: v(n)
+PROGRAM CONTAINS: sfort_copy1 = three
+PROGRAM CONTAINS: call apply(sfort_copy1, sfort_copy2)

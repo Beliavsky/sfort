@@ -329,7 +329,10 @@ def check_test(code, corpus, libs, work):
     for s in lib_srcs:
         opts += ["--library-module", lib_name(s) + "_mod=" + s]
     test_out = os.path.join(work, os.path.basename(test_src))
-    rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + opts + lib_srcs + [test_src, "-o", test_out])
+    # (--intents=every as for the libraries, so that the test's calls know
+    # their INTENTs: copies of constants passed to INOUT, a callback's.)
+    rc, _, err = run([corpus.args.sfort] + SFORT_OPTS + ["--intents=every"] + opts + lib_srcs +
+                     [test_src, "-o", test_out])
     if rc != 0:
         return "test: sfort: " + first_line(err)
     helpers = {}

@@ -19,7 +19,7 @@ module sf_typing
     implicit none
     private
     public :: type_file, tinfo_t, ann, unit_ok, unit_why, unit_why_node, type_name_of, enum_count, moved, kwname
-    public :: decl_type_text, kind_text, lower_bound_one
+    public :: decl_type_text, kind_text, lower_bound_one, set_library_units, arg_busy
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, typing_undefined, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
@@ -235,6 +235,10 @@ module sf_typing
     integer :: nlabels = 0
     !> The file's root node (its units).
     integer :: file_root = 0
+    !> By node: a unit of a library file (--library-module), which sees the
+    !> program's procedures as the library written alone does, not at all
+    !> (set_library_units).
+    logical, allocatable :: lib_part(:)
     !> dummy_in's results by procedure node and dummy: 1 while being found
     !> (a call cycle: taken as changed), 2 changed, 3 not.
     integer, allocatable :: din_proc(:), din_state(:)
@@ -1093,6 +1097,19 @@ contains
         end if
     end subroutine note_call
 
+    !> Whether argument j of call e (N_CALL, N_CALL_STMT) is a DO variable
+    !> active there, which the procedure called must not change.
+    logical function arg_busy(e, j) result(yes)
+        integer, value :: e, j
+        integer :: i
+        yes = .false.
+        do i = npcall, 1, -1
+            if (pcall_node(i) /= e) cycle
+            yes = index(pcall_busy(i)%s, '|'//int_str(int(j, kind=i8))//'|') > 0
+            return
+        end do
+    end function arg_busy
+
     !> Why the backend cannot put external procedure p in a module ('' if it
     !> can): a call of it that is valid only without an explicit interface.
     function external_why(p) result(why)
@@ -1376,6 +1393,17 @@ contains
             yes = .true.
         end select
     end function copyable_dummy
+
+    !> The units of library files (by node), whose INTENTs must be those of
+    !> the library written alone: a procedure of the program they call is
+    !> unknown to them (callee_keeps). The results found so far are
+    !> dropped.
+    subroutine set_library_units(mask)
+        logical, intent(in) :: mask(:)
+        lib_part = mask
+        if (allocated(din_proc)) deallocate (din_proc, din_state, din_name)
+        allocate (din_proc(0), din_state(0), din_name(0))
+    end subroutine set_library_units
 
     !> Whether actual argument j (by position among the arguments written)
     !> of CALL statement e cannot be changed: a constant, an expression, an
@@ -2096,7 +2124,27 @@ contains
             select case (nodes(n)%kind)
             case (N_ASSIGN, N_PTR_ASSIGN, N_DO)
                 found = base_is(nodes(n)%a)
-            case (N_READ, N_ALLOCATE, N_DEALLOCATE, N_NULLIFY, N_IOCTL)
+            case (N_IOCTL)
+                ! (The specifiers given a value: IOSTAT=, IOMSG= and
+                ! NEWUNIT=; of INQUIRE, all but UNIT=, FILE= and ID=.)
+                do q = 1, nkids(n)
+                    x = kid(n, q)
+                    if (.not. allocated(nodes(x)%name)) then
+                        if (base_is(x)) found = .true.
+                    else if (nodes(n)%name == 'inquire') then
+                        select case (nodes(x)%name)
+                        case ('unit', 'file', 'id')
+                        case default
+                            if (base_is(x)) found = .true.
+                        end select
+                    else
+                        select case (nodes(x)%name)
+                        case ('iostat', 'iomsg', 'newunit')
+                            if (base_is(x)) found = .true.
+                        end select
+                    end if
+                end do
+            case (N_READ, N_ALLOCATE, N_DEALLOCATE, N_NULLIFY)
                 do q = 1, nkids(n)
                     if (base_is(kid(n, q))) found = .true.
                 end do
@@ -2198,6 +2246,14 @@ contains
                 end if
             end do
             if (g == 0) return
+            ! (A library's procedure calling one of the program: unknown,
+            ! as when the library is written alone, so that its INTENTs
+            ! are the same in both.)
+            if (allocated(lib_part)) then
+                if (f <= size(lib_part) .and. g <= size(lib_part)) then
+                    if (lib_part(f) .and. .not. lib_part(g)) return
+                end if
+            end if
             args = nodes(g)%a
             if (args <= 0) return
             v = kid(n, q)

@@ -197,6 +197,9 @@ module sf_emit_fortran
     !> characteristic the procedure passed must match, purity is not, F2018
     !> 15.5.2.9).
     integer :: proc_iface_level = 1
+    !> The file's root (its units), for assumed_iface's search of a
+    !> library procedure that fits an interface.
+    integer :: iface_root = 0
     !> A dummy procedure given an abstract interface: the procedure (node),
     !> the dummy's position, the interface (index of aifaces).
     type :: pdum_t
@@ -510,6 +513,8 @@ contains
         integer :: i, u, j, pm_at, iface_at, p0
         integer, allocatable :: waiting(:)
         src_text = src
+        iface_root = root
+        if (allocated(cb_intents)) deallocate (cb_intents)
         call index_lines()
         out = ''
         written = repeat(' ', 4096)
@@ -953,6 +958,8 @@ contains
                 if (nodes(u)%kind /= N_FUNCTION .and. nodes(u)%kind /= N_PROGRAM) cycle
                 call lib_refs(u, u, u)
             end do
+            ! (By line, for the procedures of a library's modules too.)
+            call set_library_units([(library_lines(u), u=1, size(nodes))])
         end subroutine plan_libraries
 
         !> The library procedures the tree of n (in unit top, and the
@@ -2977,7 +2984,8 @@ contains
         integer, value :: p, j
         character(:), allocatable, intent(out) :: key, text
         character(:), allocatable :: f, nm, w, decls, uses, ty, adecls, bnd
-        integer, allocatable :: calls(:)
+        integer, allocatable :: calls(:), hows(:), rks(:)
+        type(why_t), allocatable :: ws(:), bnds(:)
         integer :: c, n, a, k, how, rk, cl
         integer :: as_fn
         type(tinfo_t) :: t
@@ -3007,6 +3015,7 @@ contains
         decls = ''
         adecls = ''
         uses = ''
+        allocate (hows(n), rks(n), ws(n), bnds(n))
         do a = 1, n
             bnd = ''
             t = arg_type(calls(1), a)
@@ -3055,10 +3064,23 @@ contains
             end do
             if (as_fn == 1) how = 1
             if (proc_iface_level == 3 .and. how == 2) how = 3
-            cl = merge(1, 0, rk > 0)
-            key = key//'|'//w//achar(iachar('0') + cl)//merge('s', ' ', rk > 0)//bnd//achar(iachar('0') + how)
+            hows(a) = how
+            rks(a) = rk
+            ws(a)%s = w
+            bnds(a)%s = bnd
             nm = nm//'_'//w
             if (rk > 0) nm = nm//'v'
+        end do
+        ! (A library's own procedure that fits: its INTENTs, so that its
+        ! users may pass it.)
+        if (proc_iface_level == 3 .and. as_fn /= 1) call fitting_intents()
+        do a = 1, n
+            how = hows(a)
+            rk = rks(a)
+            w = ws(a)%s
+            bnd = bnds(a)%s
+            cl = merge(1, 0, rk > 0)
+            key = key//'|'//w//achar(iachar('0') + cl)//merge('s', ' ', rk > 0)//bnd//achar(iachar('0') + how)
             block
                 character(:), allocatable :: dl
                 dl = '            '//spec_of(w)//', intent('//trim(merge('in   ', 'out  ', how == 1))
@@ -3152,8 +3174,8 @@ contains
 
 
         !> How call n uses its actual argument a, for the INTENT: 1 a
-        !> constant or expression, 2 a local variable not referenced before
-        !> the call, 3 anything else.
+        !> constant, an expression or an active DO variable, 2 a local
+        !> variable not referenced before the call, 3 anything else.
         integer function arg_how(n, a) result(h)
             integer, value :: n, a
             integer :: v, q
@@ -3162,8 +3184,10 @@ contains
             b = designator_base(v)
             h = 1
             if (len(b) == 0) return
-            ! (A named constant, a dummy declared INTENT(IN).)
+            ! (A named constant, a dummy declared INTENT(IN), an active DO
+            ! variable.)
             if (.not. arg_definable(p, v)) return
+            if (arg_busy(n, a)) return
             h = 3
             if (nodes(v)%kind /= N_NAME) return
             do q = 1, nkids(nodes(p)%a)
@@ -3268,6 +3292,88 @@ contains
                 end do
             end select
         end function bound_arg
+
+        !> hows from the subroutines of p's library (other than p) whose
+        !> dummies have the interface's types and ranks (its name, nm): its
+        !> users may pass them to p, so the interface and they must agree.
+        !> By dummy: IN where all say IN, OUT where all say OUT, else INOUT,
+        !> which those saying OUT then take (cb_intents; their callers pass
+        !> variables there). Left as they are where none fits, where one
+        !> gives a dummy no INTENT, where some say IN and others not, or
+        !> where p's calls pass what cannot be changed to one not IN.
+        subroutine fitting_intents()
+            integer :: e, q, b, qa, nf, x
+            integer, allocatable :: fits(:), got(:), uni(:)
+            character(:), allocatable :: qn, rn, ww, its
+            type(tinfo_t) :: qt
+            if (iface_root <= 0) return
+            allocate (fits(0))
+            do e = 1, nkids(iface_root)
+                q = kid(iface_root, e)
+                if (q == p .or. nodes(q)%kind /= N_FUNCTION .or. nodes(q)%op /= 1) cycle
+                if (lib_index(q) /= lib_index(p)) cycle
+                if (lib_index(p) == 0 .and. whole_program) cycle
+                qa = nodes(q)%a
+                if (qa <= 0) cycle
+                if (nkids(qa) /= n) cycle
+                qn = 'sub'
+                do b = 1, n
+                    rn = nodes(kid(qa, b))%name
+                    if (rn == '*') exit
+                    if (dummy_procedure(q, rn)) exit
+                    qt = name_tinfo(q, rn)
+                    ww = type_word(qt)
+                    if (len(ww) == 0) exit
+                    qn = qn//'_'//ww
+                    if (qt%rank > 0) qn = qn//'v'
+                end do
+                if (b <= n .or. qn /= nm) cycle
+                fits = [fits, q]
+            end do
+            nf = size(fits)
+            if (nf == 0) return
+            allocate (got(nf*n), uni(n))
+            do x = 1, nf
+                do b = 1, n
+                    got((x - 1)*n + b) = intent_for(fits(x), nodes(kid(nodes(fits(x))%a, b))%name)
+                    if (got((x - 1)*n + b) == 0) return
+                end do
+            end do
+            do b = 1, n
+                if (all(got(b::n) == 1)) then
+                    uni(b) = 1
+                else if (any(got(b::n) == 1)) then
+                    return
+                else if (all(got(b::n) == 2)) then
+                    uni(b) = 2
+                else
+                    uni(b) = 3
+                end if
+                if (uni(b) /= 1 .and. hows(b) == 1) return
+            end do
+            hows = uni
+            its = ''
+            do b = 1, n
+                its = its//achar(iachar('0') + uni(b))
+            end do
+            if (.not. allocated(cb_intents)) allocate (cb_intents(size(nodes)))
+            do x = 1, nf
+                if (fits(x) > size(cb_intents)) cycle
+                if (any(got((x - 1)*n + 1:x*n) /= uni)) cb_intents(fits(x))%s = its
+            end do
+        end subroutine fitting_intents
+
+        !> The --library-module file (by number) node x is of, by its line;
+        !> 0 for the file being written.
+        integer function lib_index(x) result(k)
+            integer, value :: x
+            integer :: i
+            k = 0
+            if (.not. allocated(lib_modules) .or. x <= 0) return
+            do i = 1, size(lib_modules)
+                if (nodes(x)%line >= lib_modules(i)%first .and. nodes(x)%line <= lib_modules(i)%last) k = i
+            end do
+        end function lib_index
     end subroutine assumed_iface
 
     !> The external procedures declared PURE that are not so in the source
@@ -14936,9 +15042,11 @@ contains
             k = 2
         else if (dummy_inout(u, nm)) then
             k = 3
-        else if ((intent_level == 2 .and. whole_program) .or. intent_level == 3) then
+        else if ((intent_level >= 2 .and. whole_program) .or. (intent_level == 3 .and. nodes(u)%op == 1)) then
             ! (At 2 not in a library: its users' calls, unseen, may pass a
-            ! constant.)
+            ! constant. At 3 a library's subroutines too, whose calls pass
+            ! a copy of a constant (copy_arg), but not its functions: a
+            ! reference in an expression has no place for the copy.)
             if (dummy_maybe_inout(u, nm)) k = 3
         end if
     end function intent_for
@@ -14997,7 +15105,7 @@ contains
         integer :: e, f, q, p, j, i, c
         character(:), allocatable :: key, text, its
         logical :: inside, saved_kinds
-        allocate (cb_intents(size(nodes)))
+        if (.not. allocated(cb_intents)) allocate (cb_intents(size(nodes)))
         if (proc_iface_level /= 3 .or. .not. allocated(lib_modules)) return
         if (size(lib_modules) == 0) return
         do e = 1, npe
