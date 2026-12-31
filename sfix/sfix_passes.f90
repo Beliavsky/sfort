@@ -8,9 +8,10 @@ module sfix_passes
                       N_ASSIGN, N_DECL, N_ACCESS, N_PROGRAM, N_MODULE, N_CALL
     use sf_typing, only: ann, CALLEE_INTRINSIC, TT_NONE, intrinsic_keyword
     use sfix_edits
+    use, intrinsic :: iso_fortran_env, only: output_unit
     implicit none
     private
-    public :: fix_enddo, fix_double_colon, fix_intrinsic_keywords
+    public :: fix_enddo, fix_double_colon, fix_intrinsic_keywords, prune_unreached
 
 contains
 
@@ -588,4 +589,187 @@ contains
         write (b, '(i0)') i
         s = trim(b)
     end function itoa
+    ! ------------------------------------------------------------ PRUNE
+
+    !> External procedures that nothing in the program can call removed
+    !> from the file (lines 1 to last; units of the --context files have
+    !> lines of 0 or less and are never edited, but count in deciding what
+    !> is reached). A procedure is reached when a unit reached mentions its
+    !> name anywhere (a call, a reference, an argument, an EXTERNAL
+    !> statement); the roots are the main program, every module and BLOCK
+    !> DATA. Mentions by name are conservative: a variable of the same name
+    !> keeps a procedure, never the reverse. The comments and blank lines
+    !> between the previous unit and a removed one go with it (for the
+    !> file's first unit, those from the last blank line), as they are
+    !> usually its description. With list, the procedures kept and removed
+    !> are written instead, and nothing is edited. False when the program
+    !> has no main program, without which nothing can be decided.
+    logical function prune_unreached(root, last, list) result(ok)
+        integer, intent(in) :: root, last
+        logical, intent(in) :: list
+        character(len=:), allocatable :: names(:)
+        integer, allocatable :: at(:), work(:)
+        logical, allocatable :: reach(:), seen(:), top(:)
+        integer :: n, i, j, u, nw, ln, nn, unit_now, g, first, prev
+        logical :: have_main
+        n = nkids(root)
+        allocate (reach(n), at(n), work(n))
+        reach = .false.
+        have_main = .false.
+        ln = 1
+        do i = 1, n
+            u = kid(root, i)
+            if (nodes(u)%kind == N_FUNCTION .and. allocated(nodes(u)%name)) ln = max(ln, len(nodes(u)%name))
+            if (nodes(u)%kind == N_PROGRAM) have_main = .true.
+        end do
+        ok = have_main
+        if (.not. ok) return
+        allocate (character(len=ln) :: names(n))
+        nn = 0
+        do i = 1, n
+            u = kid(root, i)
+            if (nodes(u)%kind /= N_FUNCTION) then
+                reach(i) = .true.
+            else if (.not. allocated(nodes(u)%name)) then
+                reach(i) = .true.
+            else if (scan(nodes(u)%name, ' $') > 0) then
+                ! (BLOCK DATA, named "block data n", and generated units.)
+                reach(i) = .true.
+            else
+                nn = nn + 1
+                names(nn) = nodes(u)%name
+                at(nn) = i
+            end if
+        end do
+        call sort_names()
+        nw = 0
+        do i = 1, n
+            if (reach(i)) then
+                nw = nw + 1
+                work(nw) = i
+            end if
+        end do
+        allocate (seen(size(nodes)), top(size(nodes)))
+        seen = .false.
+        ! (The program units, which the walk of one does not go into.)
+        top = .false.
+        top(root) = .true.
+        do i = 1, n
+            top(kid(root, i)) = .true.
+        end do
+        do while (nw > 0)
+            i = work(nw)
+            nw = nw - 1
+            unit_now = kid(root, i)
+            call mentions(unit_now)
+        end do
+        ! (The file's units, in order: what to remove, or the list.)
+        prev = 0
+        do i = 1, n
+            u = kid(root, i)
+            if (nodes(u)%line < 1 .or. nodes(u)%line > last) cycle
+            if (nodes(u)%kind == N_FUNCTION .and. .not. reach(i)) then
+                if (list) then
+                    write (output_unit, '(a)') 'remove '//nodes(u)%name//' '//span(u)
+                else
+                    first = nodes(u)%line
+                    do while (first - 1 > prev)
+                        if (.not. gap_line(line_text(first - 1))) exit
+                        first = first - 1
+                        ! (Before the file's first unit, up to a blank line.)
+                        if (prev == 0 .and. len_trim(line_text(first)) == 0) exit
+                    end do
+                    g = new_group('removed '//nodes(u)%name//', not reached from the main program')
+                    call delete_lines(g, first, nodes(u)%end_line)
+                end if
+            else if (list .and. nodes(u)%kind == N_FUNCTION) then
+                write (output_unit, '(a)') 'keep   '//nodes(u)%name//' '//span(u)
+            end if
+            prev = nodes(u)%end_line
+        end do
+    contains
+        !> Sorts names(1:nn) with at, by insertion.
+        subroutine sort_names()
+            integer :: p, q, ta
+            character(len=ln) :: tn
+            do p = 2, nn
+                tn = names(p)
+                ta = at(p)
+                q = p - 1
+                do while (q >= 1)
+                    if (names(q) <= tn) exit
+                    names(q + 1) = names(q)
+                    at(q + 1) = at(q)
+                    q = q - 1
+                end do
+                names(q + 1) = tn
+                at(q + 1) = ta
+            end do
+        end subroutine sort_names
+
+        !> Notes the names node x and what it holds mention (not going into
+        !> another unit, which a field may refer to).
+        recursive subroutine mentions(x)
+            integer, value :: x
+            integer :: q
+            if (x <= 0 .or. x > size(seen)) return
+            if (seen(x)) return
+            seen(x) = .true.
+            if (top(x) .and. x /= unit_now) return
+            if (allocated(nodes(x)%name)) call note(nodes(x)%name)
+            call mentions(nodes(x)%a)
+            call mentions(nodes(x)%b)
+            call mentions(nodes(x)%c)
+            call mentions(nodes(x)%d)
+            do q = 1, nkids(x)
+                call mentions(kid(x, q))
+            end do
+        end subroutine mentions
+
+        subroutine note(nm)
+            character(*), intent(in) :: nm
+            integer :: lo, hi, mid
+            if (len(nm) == 0 .or. len(nm) > ln .or. nn == 0) return
+            lo = 1
+            hi = nn
+            do while (lo <= hi)
+                mid = (lo + hi) / 2
+                if (names(mid) == nm) then
+                    if (.not. reach(at(mid))) then
+                        reach(at(mid)) = .true.
+                        nw = nw + 1
+                        work(nw) = at(mid)
+                    end if
+                    return
+                else if (names(mid) < nm) then
+                    lo = mid + 1
+                else
+                    hi = mid - 1
+                end if
+            end do
+        end subroutine note
+
+        !> "lines first-last" of unit x.
+        function span(x) result(s)
+            integer, intent(in) :: x
+            character(:), allocatable :: s
+            character(len=30) :: b
+            write (b, '(a, i0, a, i0)') 'lines ', nodes(x)%line, '-', nodes(x)%end_line
+            s = trim(b)
+        end function span
+
+        !> A line between units that goes with the next: blank, or a comment.
+        logical function gap_line(s)
+            character(*), intent(in) :: s
+            character(len(s)) :: a
+            gap_line = .true.
+            if (len_trim(s) == 0) return
+            if (is_fixed) then
+                if (scan(s(1:1), 'cC*!') > 0) return
+            end if
+            a = adjustl(s)
+            gap_line = a(1:1) == '!'
+        end function gap_line
+    end function prune_unreached
+
 end module sfix_passes

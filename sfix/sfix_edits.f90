@@ -8,7 +8,7 @@ module sfix_edits
     implicit none
     private
     public :: load_lines, nlines, line_text, is_fixed, new_group, add_edit, add_line_after, apply_edits, &
-              drop_group, group_dropped, ngroups, group_what, eol, stmt_last_line, note
+              drop_group, group_dropped, ngroups, group_what, eol, stmt_last_line, note, delete_lines
 
     !> A line of the source, as written (without its line ending).
     type :: line_t
@@ -24,6 +24,8 @@ module sfix_edits
     type(line_t), allocatable :: lines(:)
     type(edit_t), allocatable :: edits(:)
     integer :: nedits = 0
+    !> By line: the group that deletes it (delete_lines), or 0.
+    integer, allocatable :: gone(:)
     !> What each group does (for --verbose), and whether it was dropped.
     type(line_t), allocatable :: whats(:)
     logical, allocatable :: dropped(:)
@@ -54,7 +56,8 @@ contains
         if (len(text) > 0) then
             if (text(len(text):len(text)) /= achar(10)) n = n + 1
         end if
-        allocate (lines(n), edits(16), whats(16), dropped(16))
+        allocate (lines(n), edits(16), whats(16), dropped(16), gone(n))
+        gone = 0
         n = 0
         i = 1
         do while (i <= len(text))
@@ -144,6 +147,16 @@ contains
         call push(edit_t(line, col, del, g, ins, .false.))
     end subroutine add_edit
 
+    !> In group g, delete lines first to last (with the lines added after
+    !> them).
+    subroutine delete_lines(g, first, last)
+        integer, intent(in) :: g, first, last
+        integer :: k
+        do k = max(first, 1), min(last, nlines())
+            gone(k) = g
+        end do
+    end subroutine delete_lines
+
     !> In group g, add the line s after line (after those added before).
     subroutine add_line_after(g, line, s)
         integer, intent(in) :: g, line
@@ -222,18 +235,33 @@ contains
     !> not fit are dropped (and the text made again without them).
     function apply_edits() result(text)
         character(:), allocatable :: text
-        integer :: k
+        type(line_t), allocatable :: out(:)
+        integer :: k, m, total
         logical :: again
+        allocate (out(nlines()))
         do
             again = .false.
-            text = ''
             do k = 1, nlines()
-                text = text//edited(k, again)
-                if (k < nlines()) text = text//eol
+                out(k)%s = ''
+                if (gone(k) > 0) then
+                    if (.not. dropped(gone(k))) cycle
+                end if
+                out(k)%s = edited(k, again)//eol
             end do
             if (.not. again) exit
         end do
-        if (nlines() > 0) text = text//eol
+        ! (Joined in a buffer of the whole length, in time proportional to
+        ! it.)
+        total = 0
+        do k = 1, nlines()
+            total = total + len(out(k)%s)
+        end do
+        allocate (character(total) :: text)
+        m = 0
+        do k = 1, nlines()
+            text(m + 1:m + len(out(k)%s)) = out(k)%s
+            m = m + len(out(k)%s)
+        end do
     end function apply_edits
 
     !> Line k with its edits (and the lines added after it), each line

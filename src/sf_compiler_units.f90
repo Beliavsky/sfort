@@ -19,6 +19,8 @@ contains
     module subroutine compile_program(root)
         integer, value :: root
         integer :: i, u, pc, main, start
+        logical :: more
+        logical, allocatable :: reach(:)
         allocate (cstack(64))
         anyfin_slot = 0
         nanyfin = 0
@@ -64,9 +66,12 @@ contains
             u = kid(root, i)
             if (nodes(u)%kind == N_MODULE) call compile_module(u, .true.)
         end do
+        call reachable_units(root, main, reach)
         do i = 1, nkids(root)
             u = kid(root, i)
-            if (nodes(u)%kind == N_FUNCTION) call compile_function(find_proc(u))
+            if (nodes(u)%kind /= N_FUNCTION) cycle
+            if (.not. reach(i)) cycle
+            call compile_function(find_proc(u))
         end do
         call patch_target(start, prog%nc + 1)
         ! (None in a library, which only the Fortran backend compiles: to
@@ -76,6 +81,24 @@ contains
         cur_scope = ext_scope
         unit_scope = ext_scope
         cur_proc = 0
+        ! (A procedure left out that some code calls after all, which the
+        ! search by name should not miss: compiled, so that the call has a
+        ! target; and those it calls in turn.)
+        more = .not. all(reach)
+        do while (more)
+            more = .false.
+            do i = 1, nkids(root)
+                u = kid(root, i)
+                if (reach(i) .or. nodes(u)%kind /= N_FUNCTION) cycle
+                if (procs(find_proc(u))%npending == 0) cycle
+                reach(i) = .true.
+                more = .true.
+                call compile_function(find_proc(u))
+                cur_scope = ext_scope
+                unit_scope = ext_scope
+                cur_proc = 0
+            end do
+        end do
         call gen_any_finalizer()
         call check_recursion()
         call check_finals()
@@ -84,6 +107,133 @@ contains
         call build_ptabs()
         call finish_native()
     end subroutine compile_program
+
+    !> The units of root (by position) to compile: all, unless skip_unreached
+    !> and there is a main program; then the units other than external
+    !> procedures, and the external procedures whose names a unit reached
+    !> mentions, from the main program, the modules, BLOCK DATA (named
+    !> "block data n") and the generated units (with a `$` in the name).
+    subroutine reachable_units(root, main, reach)
+        integer, value :: root, main
+        logical, allocatable, intent(out) :: reach(:)
+        character(len=:), allocatable :: names(:)
+        integer, allocatable :: at(:), work(:)
+        logical, allocatable :: seen(:), top(:)
+        integer :: n, i, j, u, nw, ln, nn, unit_now
+        n = nkids(root)
+        allocate (reach(n))
+        reach = .true.
+        if (.not. skip_unreached .or. main == 0) return
+        reach = .false.
+        ! (The external procedures' names, sorted, for a binary search.)
+        ln = 1
+        do i = 1, n
+            if (nodes(kid(root, i))%kind == N_FUNCTION) ln = max(ln, len(nodes(kid(root, i))%name))
+        end do
+        allocate (character(len=ln) :: names(n))
+        allocate (at(n), work(n))
+        j = 0
+        do i = 1, n
+            u = kid(root, i)
+            if (nodes(u)%kind == N_FUNCTION) then
+                if (scan(nodes(u)%name, ' $') > 0) then
+                    reach(i) = .true.
+                else
+                    j = j + 1
+                    names(j) = nodes(u)%name
+                    at(j) = i
+                end if
+            else
+                reach(i) = .true.
+            end if
+        end do
+        nn = j
+        call sort_names(nn)
+        nw = 0
+        do i = 1, n
+            if (reach(i)) then
+                nw = nw + 1
+                work(nw) = i
+            end if
+        end do
+        allocate (seen(size(nodes)), top(size(nodes)))
+        seen = .false.
+        ! (The program units, which the walk of one does not go into.)
+        top = .false.
+        top(root) = .true.
+        do i = 1, n
+            top(kid(root, i)) = .true.
+        end do
+        do while (nw > 0)
+            i = work(nw)
+            nw = nw - 1
+            unit_now = kid(root, i)
+            call mentions(unit_now)
+        end do
+    contains
+        !> Sorts names(1:m) with at, by insertion (m is small enough: a
+        !> library's procedures).
+        subroutine sort_names(m)
+            integer, value :: m
+            integer :: p, q, ta
+            character(len=ln) :: tn
+            do p = 2, m
+                tn = names(p)
+                ta = at(p)
+                q = p - 1
+                do while (q >= 1)
+                    if (names(q) <= tn) exit
+                    names(q + 1) = names(q)
+                    at(q + 1) = at(q)
+                    q = q - 1
+                end do
+                names(q + 1) = tn
+                at(q + 1) = ta
+            end do
+        end subroutine sort_names
+
+        !> Marks the external procedures node x and what it holds name.
+        recursive subroutine mentions(x)
+            integer, value :: x
+            integer :: q
+            if (x <= 0 .or. x > size(seen)) return
+            if (seen(x)) return
+            seen(x) = .true.
+            ! (Not into another unit, which a field may refer to.)
+            if (top(x) .and. x /= unit_now) return
+            if (allocated(nodes(x)%name)) call note(nodes(x)%name)
+            call mentions(nodes(x)%a)
+            call mentions(nodes(x)%b)
+            call mentions(nodes(x)%c)
+            call mentions(nodes(x)%d)
+            do q = 1, nkids(x)
+                call mentions(kid(x, q))
+            end do
+        end subroutine mentions
+
+        subroutine note(nm)
+            character(*), intent(in) :: nm
+            integer :: lo, hi, mid
+            if (len(nm) == 0 .or. len(nm) > ln .or. nn == 0) return
+            lo = 1
+            hi = nn
+            do while (lo <= hi)
+                mid = (lo + hi) / 2
+                if (names(mid) == nm) then
+                    if (.not. reach(at(mid))) then
+                        reach(at(mid)) = .true.
+                        nw = nw + 1
+                        work(nw) = at(mid)
+                    end if
+                    return
+                else if (names(mid) < nm) then
+                    lo = mid + 1
+                else
+                    hi = mid - 1
+                end if
+            end do
+        end subroutine note
+    end subroutine reachable_units
 
     !> `REPL`: the storage to keep from one step to the next, after compiling: the
     !> variables of the main program, of modules and of procedures (by

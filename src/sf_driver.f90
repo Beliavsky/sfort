@@ -5,7 +5,7 @@ module sf_driver
     use sf_base
     use sf_parser, only: parse_source
     use sf_std, only: std_set, std_level, std_name
-    use sf_compiler, only: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, repl_module_listing, add_native_module, &
+    use sf_compiler, only: compile_program, skip_unreached, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, repl_module_listing, add_native_module, &
         probe_name, probe_decl, &
                            native_probe, native_external, name_t
     use sf_native, only: scan_native, native_verbose, make_dir, cache_dir, get_env, windows, sep, show_file, hash_hex, process_tag, &
@@ -260,6 +260,8 @@ contains
                 complex_as_real = .true.
             case ('--allow-undefined')
                 allow_undefined = .true.
+            case ('--reached-only')
+                skip_unreached = .true.
             case ('--keep-unused')
                 keep_unused = .true.
             case ('--keep-goto')
@@ -567,6 +569,9 @@ contains
             call quit(0)
         end if
         call register_native(src)
+        ! (--reached-only: when running, the procedures nothing reaches
+        ! need no code; --check and --dump see them all.)
+        if (check_only .or. dump .or. native_probe) skip_unreached = .false.
         call compile_program(parse_source(src))
         call warnings_of(src)
         call report_long_line()
@@ -1390,6 +1395,9 @@ contains
         write (output_unit, '(a)') '  --allow-undefined  accept a CALL of a subroutine no source file defines, as an'
         write (output_unit, '(a)') '                     external procedure the program using the code supplies (a'
         write (output_unit, '(a)') '                     library''s callback by name); reaching it is a run-time error'
+        write (output_unit, '(a)') '  --reached-only     compile only the external procedures the program can reach (named'
+        write (output_unit, '(a)') '                     by the main program, a module or a procedure reached): faster'
+        write (output_unit, '(a)') '                     with a large library, but errors in the others are not reported'
         write (output_unit, '(a)') '  -cpp, -nocpp       preprocess (#if, #define, ...) every file, or none (by default'
         write (output_unit, '(a)') '                     .F90, .F and the other suffixes gfortran preprocesses;'
         write (output_unit, '(a)') '                     every file, with Fortran 2028''s preprocessor, with -std=f2028)'

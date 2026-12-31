@@ -39,7 +39,7 @@ module sf_compiler
     use sf_source_info
     implicit none
     private
-    public :: compile_program, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, repl_module_listing, add_native_module, native_probe, &
+    public :: compile_program, skip_unreached, implicit_typing, complex_as_real, allow_undefined, repl_skip_line, repl_storage, repl_module_listing, add_native_module, native_probe, &
               native_external, name_t, probe_name, probe_decl
 
     !> The REPL's LET and CONST (its step mode "type"): the associate name
@@ -72,6 +72,14 @@ module sf_compiler
     !> with variables (of which the library would have its own copy) are
     !> errors rather than run-time ones.
     logical :: native_probe = .false.
+
+    !> `--reached-only`: the external procedures that no unit reached from
+    !> the main program, the modules and BLOCK DATA refers to by name are
+    !> not compiled (reachable_units), as nothing can call them; most of the
+    !> time of compiling a large library of which a program uses a few
+    !> procedures goes to the others. An error in one is then not reported,
+    !> as a compiler would, which is why it is not the default.
+    logical :: skip_unreached = .false.
 
     integer, parameter :: TY_NONE = 0, TY_I4 = 1, TY_I8 = 2, TY_R4 = 3, TY_R8 = 4, TY_L = 5, TY_STR = 6, &
                           TY_DT = 7, TY_C4 = 8, TY_C8 = 9

@@ -75,6 +75,7 @@ sfort --implicit-typing program.f90  # allow implicit typing
 sfort -fwrapv program.f90            # INTEGER overflow wraps around instead of stopping
 sfort --complex-as-real old.f       # pass COMPLEX arrays as REAL ones (and back), as old code does
 sfort --allow-undefined --check lib.f90  # a CALL of a subroutine no file defines is not an error
+sfort --reached-only lib.f main.f    # compile only the procedures the program can reach
 sfort --compile program.f90 -o prog  # build an executable, through Fortran compiled by gfortran
 sfort --emit-fortran program.f90     # write that Fortran to standard output (or -o file)
 sfort program.f90 -- a b c           # pass arguments a, b, c to the program

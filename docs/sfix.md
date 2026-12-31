@@ -22,7 +22,8 @@ is rewritten at a time; the files its INCLUDE lines name are not.
 | `--enddo` | DO loops ended by a labeled statement written with END DO |
 | `--double-colon` | `::` in type declarations without it |
 | `--intrinsic-keywords` | arguments of intrinsics such as DIM and KIND given by position written with their keywords |
-| `--all` | all of them |
+| `--all` | all of them (but `--prune`) |
+| `--prune` | external procedures that nothing reached from the main program names removed |
 
 **`--enddo`.** `DO 10 I = 1, N ... 10 CONTINUE` becomes `DO I = 1, N ...
 END DO`: the label goes from the DO statement (and the comma after it,
@@ -52,6 +53,33 @@ ASSOCIATE). sfort's own sources were rewritten this way, with the other
 sources as context: 961 calls; the 83 in units typing could not follow,
 all of `REAL(X, DP)` and `INT(X, I8)` form, were done by hand.
 
+**`--prune`.** The external procedures nothing in the program can call
+are removed, each with the comments and blank lines between it and the
+unit before it (usually its description; for the file's first unit, those
+from the last blank line, so a comment heading the file stays). Nothing
+else changes. A procedure stays when a unit that stays names it anywhere:
+in a CALL, a function reference, an argument, an EXTERNAL statement or an
+interface body. That rule is conservative: a variable with a procedure's
+name keeps it. The main program, modules and BLOCK DATA always stay, and
+so do module procedures (a later stage may remove unused PRIVATE ones).
+The program's other files are given with `--context FILE` (fixed or free
+form by the extension, in the order of compilation); they count in what is
+reached but are not changed, so to prune several files run sfix on each
+with the others as context. Without a main program in any of the files it
+stops with an error. `--list` writes `keep NAME lines A-B` or
+`remove NAME lines A-B` for each procedure, and changes nothing.
+
+```sh
+sfix --prune --list --context xnswc.f nswc.f       # what would go
+sfix --prune --context xnswc.f nswc.f -o small.f   # NSWC with what xnswc.f uses
+```
+
+NSWC (106,755 lines, 1062 procedures) pruned for its x_quad driver keeps 16
+procedures in 3199 lines, in 1.5 s; pruned for its test program xnswc.f it
+keeps 20,325 lines, and the program built with gfortran passes all 179 of
+its checks. sfort itself compiles only the procedures a program reaches
+with `--reached-only`, by the same rule.
+
 ## How it works
 
 Each transformation walks sfort's syntax tree and proposes edits of the
@@ -61,7 +89,8 @@ one per loop or declaration, applied whole or not at all
 (`sfix/sfix_edits.f90`): a group is dropped where a line it changes would
 pass column 72 in fixed form (what follows column 72, such as sequence
 numbers, keeps its columns: a line is padded or gives up blanks before it)
-or column 132 in free form, or where a fixed-form line has a tab.
+or column 132 in free form, or where a fixed-form line has a tab. A group
+may also delete whole lines (`--prune`).
 `--verbose` lists every group, and why one was not done.
 
 ## Tests
