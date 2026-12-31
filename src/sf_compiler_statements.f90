@@ -16,7 +16,7 @@ contains
         logical :: classof
         if (nodes(d)%op /= BASE_TYPEOF) return
         x = nodes(d)%name
-        classof = iand(nodes(d)%ival, int(DECL_CLASS, i8)) /= 0
+        classof = iand(nodes(d)%ival, int(DECL_CLASS, kind=i8)) /= 0
         id = lookup(x)
         if (id == 0) call error_at(d, '"'//x//'" must be declared before TYPEOF('//x//') or CLASSOF('//x//')')
         if (syms(id)%proc > 0 .or. syms(id)%is_type) &
@@ -33,10 +33,10 @@ contains
         if (ty == TY_STR) then
             nodes(d)%op = BASE_CHARACTER
             if (syms(id)%cdeferred .or. (syms(id)%rank > 0 .and. syms(id)%is_alloc)) then
-                nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_COLON, i8))
+                nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_COLON, kind=i8))
             else if (.not. is_dummy_or_result(x) .and. known_len() >= 0) then
                 k = new_node(N_INT, nodes(d)%line, nodes(d)%col)
-                nodes(k)%name = int_str(int(known_len(), i8))
+                nodes(k)%name = int_str(int(known_len(), kind=i8))
                 nodes(d)%c = k
             else
                 k = new_node(N_CALL, nodes(d)%line, nodes(d)%col)
@@ -58,7 +58,7 @@ contains
             call error_at(d, 'TYPEOF('//x//') is not supported yet for its type')
         end if
         k = new_node(N_INT, nodes(d)%line, nodes(d)%col)
-        nodes(k)%name = int_str(int(kind_of(ty), i8))
+        nodes(k)%name = int_str(int(kind_of(ty), kind=i8))
         nodes(d)%a = k
     contains
         !> A fixed CHARACTER length of x, or -1.
@@ -152,7 +152,7 @@ contains
         call locate(s)
         select case (base)
         case (BASE_CHARACTER)
-            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, kind=i8))//' is not supported (use 1)')
             ty = TY_STR
         case (BASE_INTEGER)
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
@@ -165,7 +165,7 @@ contains
             ty = complex_type(k)
         case default
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
-                call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, 2, '// &
+                call error('LOGICAL kind '//int_str(int(k, kind=i8))//' is not supported; sfort has LOGICAL kinds 1, 2, '// &
                            '4 and 8')
             ty = logical_type(k)
         end select
@@ -495,7 +495,7 @@ contains
                     if (id == 0) call error_at(x, '"'//nodes(x)%name//'" in a COMMON statement is not declared'// &
                                                implicit_hint())
                     count(bi) = count(bi) + 1
-                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(count(bi), i8))
+                    key = nodes(kid(pend_commons(i), g))%name//'#'//int_str(int(count(bi), kind=i8))
                     syms(id)%in_common = .true.
                     if (sequenced(seen(bi)%s) > 0) then
                         call seq_object(x, id, sequenced(seen(bi)%s), next_off(bi))
@@ -979,7 +979,7 @@ contains
                 if (syms(id)%rank == 0 .or. syms(id)%proc /= 0) &
                     call error_at(x, 'an EQUIVALENCE object must be a variable or an array element')
                 if (nkids(x) /= syms(id)%rank) call error_at(x, 'this array element needs '// &
-                                                             int_str(int(syms(id)%rank, i8))//' subscripts')
+                                                             int_str(int(syms(id)%rank, kind=i8))//' subscripts')
                 do k = 1, nkids(x)
                     if (.not. is_const_scalar(kid(x, k))) &
                         call error_at(kid(x, k), 'the subscripts of an EQUIVALENCE object must be constants')
@@ -1163,7 +1163,7 @@ contains
                 kv = int_str(nodes(k)%ival)
             else
                 ! (Another expression: this one only.)
-                kv = '#'//int_str(int(k, i8))
+                kv = '#'//int_str(int(k, kind=i8))
             end if
             select case (base)
             case (BASE_INTEGER); s = 'i'//kv
@@ -1172,7 +1172,7 @@ contains
             case (BASE_COMPLEX); s = 'c'//kv
             case (BASE_DCOMPLEX); s = 'c8'
             case (BASE_LOGICAL); s = 'l'//kv
-            case default; s = int_str(int(base, i8))//':'//int_str(int(k, i8))
+            case default; s = int_str(int(base, kind=i8))//':'//int_str(int(k, kind=i8))
             end select
         end function type_sig
 
@@ -1187,7 +1187,7 @@ contains
             do q = 1, nkids(u)
                 d = kid(u, q)
                 if (nodes(d)%kind /= N_DECL) cycle
-                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, kind=i8)) == 0) cycle
                 do e = 1, nkids(d)
                     if (nodes(kid(d, e))%name /= name) cycle
                     v = nodes(kid(d, e))%a
@@ -1274,7 +1274,7 @@ contains
         ty = syms(id)%ty
         u = storage_units(x, ty)
         if (off < 0) call error_at(x, '"'//syms(id)%name//'" would start before its COMMON block')
-        if (mod(off, int(u, i8)) /= 0) call error_at(x, '"'//syms(id)%name//'" ('//type_name(ty)// &
+        if (mod(off, int(u, kind=i8)) /= 0) call error_at(x, '"'//syms(id)%name//'" ('//type_name(ty)// &
             ') does not start at a multiple of its size in its COMMON block; that is not supported')
         do k = 1, size(seqblks(b)%ty)
             if (seqblks(b)%ty(k) == ty) cycle
@@ -1364,7 +1364,7 @@ contains
             case (-2)
                 msg = what//' kind -2: no REAL kind has the exponent range asked for, as SELECTED_REAL_KIND reports'
             case default
-                msg = what//' kind '//int_str(int(k, i8))//': no REAL kind has the precision and range asked for, '// &
+                msg = what//' kind '//int_str(int(k, kind=i8))//': no REAL kind has the precision and range asked for, '// &
                       'as SELECTED_REAL_KIND reports'
             end select
             msg = trim(msg)//has
@@ -1375,10 +1375,10 @@ contains
             select case (k)
             case (10); msg = what//' kind 10 (extended precision) is not supported'//has
             case (16); msg = what//' kind 16 (quadruple precision) is not supported'//has
-            case default; msg = what//' kind '//int_str(int(k, i8))//' is not supported'//has
+            case default; msg = what//' kind '//int_str(int(k, kind=i8))//' is not supported'//has
             end select
         case default
-            msg = what//' kind '//int_str(int(k, i8))//' is not supported'//has
+            msg = what//' kind '//int_str(int(k, kind=i8))//' is not supported'//has
         end select
     end function kind_message
 
@@ -1470,7 +1470,7 @@ contains
         type(val_t) :: lv
         r = nkids(shape)
         call locate(e)
-        if (r > MAX_RANK) call error('array "'//name//'" has rank '//int_str(int(r, i8))//'; the maximum is 15')
+        if (r > MAX_RANK) call error('array "'//name//'" has rank '//int_str(int(r, kind=i8))//'; the maximum is 15')
         ndeferred = 0
         nimplied = 0
         do dm = 1, r
@@ -1726,16 +1726,16 @@ contains
         type(val_t) :: v
         v%ty = ty
         if (ty == TY_R16) then
-            v = constant_quad(real(value, qp))
+            v = constant_quad(real(value, kind=qp))
         else if (ty == TY_C16) then
             ! (A CHARACTER-bank slot holding the bytes of the COMPLEX(16) value.)
             block
                 character(len=32) :: bytes
-                bytes = transfer(cmplx(value, 0.0_qp, qp), bytes)
+                bytes = transfer(cmplx(value, 0.0_qp, kind=qp), bytes)
                 v%slot = new_slot(BANK_CHAR, '', .true., sval=bytes)
             end block
         else if (is_complex(ty)) then
-            v%slot = new_slot(BANK_COMPLEX, '', .true., zval=cmplx(value, 0.0_dp, dp))
+            v%slot = new_slot(BANK_COMPLEX, '', .true., zval=cmplx(value, 0.0_dp, kind=dp))
         else
             v%slot = new_slot(BANK_REAL, CONST_SLOT_NAME, .true., rval=value)
         end if
@@ -2007,7 +2007,7 @@ contains
         if (ty == TY_STR) prog%arrays(arr)%clen = -1
         prog%arrays(arr)%is_allocatable = .true.
         nhidden = nhidden + 1
-        id = add_symbol('$cond'//int_str(int(nhidden, i8)), ty, 0, .false.)
+        id = add_symbol('$cond'//int_str(int(nhidden, kind=i8)), ty, 0, .false.)
         syms(id)%rank = r
         syms(id)%arr = arr
         syms(id)%is_alloc = .true.
@@ -2356,10 +2356,10 @@ contains
             n = int(const_int(nodes(g)%a))
             call locate(g)
             if (n < 0 .or. n > MAX_RANK) call error_at(nodes(g)%a, 'a RANK value must be from 0 to '// &
-                                                       int_str(int(MAX_RANK, i8)))
-            if (seen(n)) call error_at(g, 'RANK ('//int_str(int(n, i8))//') is given twice')
+                                                       int_str(int(MAX_RANK, kind=i8)))
+            if (seen(n)) call error_at(g, 'RANK ('//int_str(int(n, kind=i8))//') is given twice')
             seen(n) = .true.
-            cv = constant_int(int(n, i8), TY_I4)
+            cv = constant_int(int(n, kind=i8), TY_I4)
             pc = emit(OP_IEQ, c%slot, r%slot, cv%slot, 0, 0, at_line, at_col)
             jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             call rank_block(g, n)
@@ -2540,10 +2540,10 @@ contains
                         if (nodes(g)%op == 1 .and. t /= gt) cycle
                         if (nodes(g)%op == 2 .and. .not. extends_type(t, gt)) cycle
                         if (any(wrapper == t)) then
-                            cv = constant_int(int(any_type_code(dtypes(t)%leaves(1)%ty), i8), TY_I8)
+                            cv = constant_int(int(any_type_code(dtypes(t)%leaves(1)%ty), kind=i8), TY_I8)
                         else
                             if (dtypes(t)%heap == 0) cycle
-                            cv = constant_int(int(ANY_ARR_DT + t, i8), TY_I8)
+                            cv = constant_int(int(ANY_ARR_DT + t, kind=i8), TY_I8)
                         end if
                         pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
                         njump = njump + 1
@@ -2552,7 +2552,7 @@ contains
                     end if
                     if (nodes(g)%op == 1 .and. t /= gt) cycle
                     if (nodes(g)%op == 2 .and. .not. extends_type(t, gt)) cycle
-                    cv = constant_int(int(t, i8), TY_I8)
+                    cv = constant_int(int(t, kind=i8), TY_I8)
                     pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
                     njump = njump + 1
                     jumps(njump) = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -2923,8 +2923,8 @@ contains
             logical :: remap
             if (syms(id)%ty == TY_DT) call error('bounds for a pointer to derived type are not supported yet')
             if (nkids(t) /= syms(id)%rank) call error('pointer "'//syms(id)%name//'" has rank '// &
-                                                    int_str(int(syms(id)%rank, i8))//', but '// &
-                                                    int_str(int(nkids(t), i8))//' bounds are given')
+                                                    int_str(int(syms(id)%rank, kind=i8))//', but '// &
+                                                    int_str(int(nkids(t), kind=i8))//' bounds are given')
             nr = 0
             nlo = 0
             do q = 1, nkids(t)
@@ -2984,7 +2984,7 @@ contains
                 else
                     ! hi = lo + size(p, q) - 1
                     sz = temp(TY_I8)
-                    dq = constant_int(int(q, i8), TY_I4)
+                    dq = constant_int(int(q, kind=i8), TY_I4)
                     pc = emit(OP_SIZE, sz%slot, syms(id)%arr, dq%slot, 0, 0, at_line, at_col)
                     hi = temp(TY_I8)
                     pc = emit(OP_IADD, hi%slot, lo%slot, sz%slot, 0, 8, at_line, at_col)
@@ -3104,7 +3104,7 @@ contains
                 call add_kid(q, name_node_of(row))
                 tv = gen_expr(q)
             else
-                tv = constant_int(int(vdt, i8), TY_I8)
+                tv = constant_int(int(vdt, kind=i8), TY_I8)
             end if
             call any_combine(hid, tv, row)
             call patch_target(jf, prog%nc + 1)

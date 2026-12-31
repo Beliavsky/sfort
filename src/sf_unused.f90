@@ -55,7 +55,7 @@ contains
             if (named(nodes(cand(k))%name)) cycle
             ents = [ents, cand(k)]
             decls = [decls, cdecl(k)]
-            constant = [constant, iand(nodes(cdecl(k))%ival, int(DECL_PARAMETER, i8)) /= 0]
+            constant = [constant, iand(nodes(cdecl(k))%ival, int(DECL_PARAMETER, kind=i8)) /= 0]
         end do
     end subroutine unused_locals
 
@@ -110,7 +110,7 @@ contains
         do k = 1, nkids(u)
             st = kid(u, k)
             if (nodes(st)%kind /= N_DECL) cycle
-            if (iand(nodes(st)%ival, int(SKIP + skip_more, i8)) /= 0) cycle
+            if (iand(nodes(st)%ival, int(SKIP + skip_more, kind=i8)) /= 0) cycle
             if (nodes(st)%op == BASE_PROCEDURE) cycle
             do e = 1, nkids(st)
                 cand = [cand, kid(st, e)]
@@ -351,7 +351,7 @@ contains
         if (u <= 0) return
         if (nodes(u)%kind /= N_FUNCTION .or. .not. allocated(nodes(u)%name)) return
         if (index(nodes(u)%name, ' ') > 0) return
-        if (iand(nodes(u)%ival, int(FN_MODULE + FN_MODPROC + FN_SEPARATE + FN_FROMSUB, i8)) /= 0) return
+        if (iand(nodes(u)%ival, int(FN_MODULE + FN_MODPROC + FN_SEPARATE + FN_FROMSUB, kind=i8)) /= 0) return
         if (index(fixed, '|'//nodes(u)%name//'|') > 0) return
         args = nodes(u)%a
         if (args <= 0) return
@@ -375,8 +375,8 @@ contains
                 ! (An INTENT(OUT) dummy that is ALLOCATABLE, polymorphic or
                 ! of derived type does something on entry: it is
                 ! deallocated, or default-initialized.)
-                if (iand(nodes(st)%ival, int(DECL_INTENT_OUT, i8)) /= 0 .and. &
-                    (iand(nodes(st)%ival, int(DECL_ALLOCATABLE + DECL_CLASS, i8)) /= 0 .or. &
+                if (iand(nodes(st)%ival, int(DECL_INTENT_OUT, kind=i8)) /= 0 .and. &
+                    (iand(nodes(st)%ival, int(DECL_ALLOCATABLE + DECL_CLASS, kind=i8)) /= 0 .or. &
                      nodes(st)%op == BASE_DERIVED)) then
                     do j = 1, nkids(st)
                         call drop(nodes(kid(st, j))%name)
@@ -506,19 +506,19 @@ contains
             select case (nodes(x)%kind)
             case (N_DECL)
                 if (nodes(x)%op == BASE_PROCEDURE) cycle
-                if (iand(nodes(x)%ival, int(DECL_BIND, i8)) /= 0) cycle
+                if (iand(nodes(x)%ival, int(DECL_BIND, kind=i8)) /= 0) cycle
                 do j = 1, nkids(x)
                     e = kid(x, j)
-                    if (iand(nodes(x)%ival, int(DECL_PUBLIC, i8)) /= 0) cycle
-                    if (iand(nodes(x)%ival, int(DECL_PRIVATE, i8)) == 0 .and. .not. is_priv(nodes(e)%name)) cycle
-                    if (iand(nodes(x)%ival, int(DECL_PARAMETER, i8)) /= 0) then
+                    if (iand(nodes(x)%ival, int(DECL_PUBLIC, kind=i8)) /= 0) cycle
+                    if (iand(nodes(x)%ival, int(DECL_PRIVATE, kind=i8)) == 0 .and. .not. is_priv(nodes(e)%name)) cycle
+                    if (iand(nodes(x)%ival, int(DECL_PARAMETER, kind=i8)) /= 0) then
                         call put(e, 'named constant')
                     else
                         call put(e, 'variable')
                     end if
                 end do
             case (N_FUNCTION)
-                if (iand(nodes(x)%ival, int(FN_MODULE + FN_MODPROC, i8)) /= 0) cycle
+                if (iand(nodes(x)%ival, int(FN_MODULE + FN_MODPROC, kind=i8)) /= 0) cycle
                 if (is_priv(nodes(x)%name)) call put(x, 'procedure')
             case (N_TYPEDEF)
                 if (nodes(x)%ival == 2) cycle

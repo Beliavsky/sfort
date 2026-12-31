@@ -399,11 +399,11 @@ contains
         character(*), intent(in) :: s
         integer(i8) :: x
         integer :: i
-        x = int(sc, i8)
+        x = int(sc, kind=i8)
         do i = 1, len(s)
-            x = iand(x*31_i8 + ichar(s(i:i)), int(z'3FFFFFFF', i8))
+            x = iand(x*31_i8 + ichar(s(i:i)), int(z'3FFFFFFF', kind=i8))
         end do
-        h = int(iand(x, int(n - 1, i8))) + 1
+        h = int(iand(x, int(n - 1, kind=i8))) + 1
     end function symbol_hash
 
     module integer function add_symbol(name, ty, slot, is_param) result(id)
@@ -789,7 +789,7 @@ contains
         integer, value :: pid
         character(:), allocatable :: alias
         integer :: id, aid, sc
-        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
+        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, kind=i8))
         if (find_in_scope(cur_scope, alias) > 0) return
         id = find_in_scope(procs(pid)%scope, procs(pid)%name)
         aid = add_symbol(alias, procs(pid)%rty, 0, .false.)
@@ -1072,7 +1072,7 @@ contains
             id = find_in_scope(ext_scope, nodes(f)%name)
             pid = 0
             if (id > 0) pid = syms(id)%proc
-            if (pid == 0 .and. iand(nodes(f)%ival, int(FN_MODULE, i8)) /= 0) &
+            if (pid == 0 .and. iand(nodes(f)%ival, int(FN_MODULE, kind=i8)) /= 0) &
                 call error('separate module procedure "'//nodes(f)%name//'" is not defined: no submodule (or '// &
                            'the module itself) has MODULE PROCEDURE '//nodes(f)%name)
             if (pid == 0) then
@@ -1089,8 +1089,8 @@ contains
             call declare_external_here(id, .true.)
             if (.not. procs(pid)%fwd_iface) call check_pure_interface(f, pid)
             if (nkids(nodes(f)%a) /= procs(pid)%ono) &
-                call error('the interface of "'//nodes(f)%name//'" has '//int_str(int(nkids(nodes(f)%a), i8))// &
-                           ' arguments, but the '//kind_word(pid)//' has '//int_str(int(procs(pid)%ono, i8)))
+                call error('the interface of "'//nodes(f)%name//'" has '//int_str(int(nkids(nodes(f)%a), kind=i8))// &
+                           ' arguments, but the '//kind_word(pid)//' has '//int_str(int(procs(pid)%ono, kind=i8)))
         end do
     end subroutine check_interface
 
@@ -1218,7 +1218,7 @@ contains
                 return
             end if
             if (nkids(o) /= syms(id)%rank) call error('"'//syms(id)%name//'" needs '// &
-                                                     int_str(int(syms(id)%rank, i8))//' subscripts')
+                                                     int_str(int(syms(id)%rank, kind=i8))//' subscripts')
             ! An element, or a section (subscript triplets of constant bounds):
             ! its elements in array element order, the first subscript fastest.
             ! first, last, step: each subscript's triplet; at: the current one.

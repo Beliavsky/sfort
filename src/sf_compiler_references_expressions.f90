@@ -260,7 +260,7 @@ contains
             end select
             if (e == 0) return
             if (nodes(e)%kind == N_INT) return
-            hname = '$forall_limit_'//int_str(int(sp, i8))//'_'//int_str(int(which, i8))
+            hname = '$forall_limit_'//int_str(int(sp, kind=i8))//'_'//int_str(int(which, kind=i8))
             hid = add_symbol(hname, TY_I8, new_slot(BANK_INT, hname, .false.), .false.)
             v = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
             nodes(v)%name = hname
@@ -1139,11 +1139,11 @@ contains
                 if (nodes(kid(n, i))%kind == N_MULTI) then
                     if (sizes(i) >= 0 .and. sizes(i) /= rank - nother) then
                         if (bounds_context) call error_at(kid(n, i), 'the array bounds give '// &
-                                                          int_str(int(sizes(i), i8))//' dimensions where "'// &
-                                                          nodes(n)%name//'" has '//int_str(int(rank - nother, i8)))
-                        call error_at(kid(n, i), 'the multiple subscript gives '//int_str(int(sizes(i), i8))// &
+                                                          int_str(int(sizes(i), kind=i8))//' dimensions where "'// &
+                                                          nodes(n)%name//'" has '//int_str(int(rank - nother, kind=i8)))
+                        call error_at(kid(n, i), 'the multiple subscript gives '//int_str(int(sizes(i), kind=i8))// &
                                       ' subscripts where "'//nodes(n)%name//'" needs '// &
-                                      int_str(int(rank - nother, i8)))
+                                      int_str(int(rank - nother, kind=i8)))
                     end if
                     sizes(i) = rank - nother
                 end if
@@ -1156,8 +1156,8 @@ contains
             end do
         end if
         total = nother + sum(max(sizes, 0))
-        if (total /= rank) call error_at(n, '"'//nodes(n)%name//'" has rank '//int_str(int(rank, i8))// &
-                                         ', but its subscripts give '//int_str(int(total, i8)))
+        if (total /= rank) call error_at(n, '"'//nodes(n)%name//'" has rank '//int_str(int(rank, kind=i8))// &
+                                         ', but its subscripts give '//int_str(int(total, kind=i8)))
         allocate (newkids(total))
         m = 0
         do i = 1, nkids(n)
@@ -1260,7 +1260,7 @@ contains
         integer function int_node(v) result(r)
             integer, value :: v
             r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-            nodes(r)%name = int_str(int(v, i8))
+            nodes(r)%name = int_str(int(v, kind=i8))
         end function int_node
     end subroutine expand_multi
 
@@ -1329,7 +1329,7 @@ contains
         nodes(c)%name = trim(nodes(c)%name)
         call add_kid(c, n)
         kn = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-        nodes(kn)%name = int_str(int(kind_of(ty), i8))
+        nodes(kn)%name = int_str(int(kind_of(ty), kind=i8))
         kw = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
         nodes(kw)%name = 'kind'
         nodes(kw)%a = kn
@@ -1853,7 +1853,7 @@ contains
         integer, save :: count = 0
         character(:), allocatable :: hname
         count = count + 1
-        hname = '$read'//int_str(int(count, i8))
+        hname = '$read'//int_str(int(count, kind=i8))
         ! Its length: hi - lo + 1, hi the base's length when absent.
         if (nodes(r)%a /= 0) then
             lo = nodes(r)%a
@@ -2065,7 +2065,7 @@ contains
             if (len(nodes(n)%name) > 0) then
                 k = literal_kind(nodes(n)%name)
                 if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
-                    call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, '// &
+                    call error('LOGICAL kind '//int_str(int(k, kind=i8))//' is not supported; sfort has LOGICAL kinds 1, '// &
                                '2, 4 and 8')
                 v%ty = logical_type(k)
             end if
@@ -2074,7 +2074,7 @@ contains
             ! (Its kind, b of kind_'text', must be 1: sfort has no other.)
             if (nodes(n)%b /= 0) then
                 k = literal_kind(nodes(nodes(n)%b)%name)
-                if (k /= 1) call error_at(n, 'CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+                if (k /= 1) call error_at(n, 'CHARACTER kind '//int_str(int(k, kind=i8))//' is not supported (use 1)')
             end if
             v%ty = TY_STR
             v%slot = new_slot(BANK_CHAR, '', .true., sval=nodes(n)%name)
@@ -2264,8 +2264,8 @@ contains
         end do
         if (k == 4 .and. value > 2147483647_i8) &
             call error('INTEGER literal '//digits//' is too large for INTEGER(4); use an _8 kind suffix')
-        if (k < 4 .and. value > maskr(8*k - 1, i8)) &
-            call error('INTEGER literal '//digits//' is too large for INTEGER('//int_str(int(k, i8))//')')
+        if (k < 4 .and. value > maskr(8*k - 1, kind=i8)) &
+            call error('INTEGER literal '//digits//' is too large for INTEGER('//int_str(int(k, kind=i8))//')')
         v = constant_int(value, int_type(k))
     end function int_literal
 
@@ -2310,7 +2310,7 @@ contains
         if (k == 4) then
             read (text, *, iostat=ios) x4
             if (ios /= 0) call error('invalid REAL literal')
-            v = constant_real(real(x4, dp), TY_R4)
+            v = constant_real(real(x4, kind=dp), TY_R4)
         else if (k == 8) then
             read (text, *, iostat=ios) x8
             if (ios /= 0) call error('invalid REAL literal')
@@ -2605,16 +2605,16 @@ contains
                 ! (the power in REAL(16), rounded), where at run time
                 ! gfortran multiplies (and so does sfort).
                 if (const_slot(BANK_REAL, x%slot) .and. const_slot(BANK_INT, y%slot)) then
-                    q = real(prog%rinit(x%slot), qp)**prog%iinit(y%slot)
+                    q = real(prog%rinit(x%slot), kind=qp)**prog%iinit(y%slot)
                     ! (Not an overflow, left to the run time.)
                     if (abs(q) <= huge(1.0_dp)) then
                         if (x%ty == TY_R4) then
                             if (abs(q) <= huge(1.0_sp)) then
-                                v = constant_real(real(real(q, sp), dp), TY_R4)
+                                v = constant_real(real(real(q, kind=sp), kind=dp), TY_R4)
                                 return
                             end if
                         else
-                            v = constant_real(real(q, dp), TY_R8)
+                            v = constant_real(real(q, kind=dp), TY_R8)
                             return
                         end if
                     end if

@@ -136,8 +136,8 @@ contains
             if (sr%lev_node(lev) /= 0) then
                 explicit = .true.
                 if (nkids(sr%lev_node(lev)) /= sr%lev_rank(lev)) &
-                    call error_at(sr%lev_node(lev), 'this has rank '//int_str(int(sr%lev_rank(lev), i8))// &
-                                  ', but '//int_str(int(nkids(sr%lev_node(lev)), i8))//' subscripts are given')
+                    call error_at(sr%lev_node(lev), 'this has rank '//int_str(int(sr%lev_rank(lev), kind=i8))// &
+                                  ', but '//int_str(int(nkids(sr%lev_node(lev)), kind=i8))//' subscripts are given')
             end if
         end do
         if (.not. explicit) then
@@ -365,7 +365,7 @@ contains
             xname = nodes(n)%name
             r = kid(n, 1)
             nhidden = nhidden + 1
-            v = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+            v = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
             lo = nodes(r)%a
             if (lo == 0) lo = bound_of('lbound', xname, n)
             hi = nodes(r)%b
@@ -428,7 +428,7 @@ contains
                     ! (The loop's variable, hidden.)
                     var = nodes(nodes(x)%a)%name
                     nhidden = nhidden + 1
-                    v = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+                    v = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
                     do m = 1, nkids(x)
                         call rename(kid(x, m), var, syms(v)%name)
                     end do
@@ -590,7 +590,7 @@ contains
                 if (ty == TY_NONE .or. ty == TY_DT) &
                     call error_at(item, 'this item of an array constructor is not supported in an implied DO yet')
                 nhidden = nhidden + 1
-                h = '$lc'//int_str(int(nhidden, i8))
+                h = '$lc'//int_str(int(nhidden, kind=i8))
                 e = new_node(N_ENTITY, at_line, at_col)
                 nodes(e)%name = h
                 shp = new_node(N_SHAPE, at_line, at_col)
@@ -761,7 +761,7 @@ contains
             integer :: arr
             character(:), allocatable :: wname
             nwindows = nwindows + 1
-            wname = '$win'//int_str(int(nwindows, i8))//'('//base//')'
+            wname = '$win'//int_str(int(nwindows, kind=i8))//'('//base//')'
             ! (Messages name the component, not the window.)
             arr = new_array(base, rank)
             call set_array_type(arr, ty)
@@ -802,7 +802,7 @@ contains
             call add_kid(idx, kid(e1, j))
         end do
         nwindows = nwindows + 1
-        wname = '$wo'//int_str(int(nwindows, i8))
+        wname = '$wo'//int_str(int(nwindows, kind=i8))
         wo = add_symbol(wname, TY_DT, 0, .false.)
         syms(wo)%dt = dt
         syms(wo)%rank = cr
@@ -1072,7 +1072,7 @@ contains
             end if
             kw = new_node(N_KWARG, nodes(t)%line, nodes(t)%col)
             nodes(kw)%name = 'kind'
-            k = int_node(int(kind_of(ty), i8))
+            k = int_node(int(kind_of(ty), kind=i8))
             nodes(kw)%a = k
             call add_kid(part, kw)
             nodes(n)%a = z
@@ -1950,7 +1950,7 @@ contains
         call gen_allocate(al)
         ! DO k = 1, size(h): h(k) = f(...)
         nhidden = nhidden + 1
-        kname = '$e'//int_str(int(nhidden, i8))
+        kname = '$e'//int_str(int(nhidden, kind=i8))
         a = add_symbol(kname, TY_I8, new_slot(BANK_INT, '', .false.), .false.)
         loop = new_node(N_DO, nodes(n)%line, nodes(n)%col)
         call set_a(loop, name_ref(kname))
@@ -2013,7 +2013,7 @@ contains
             else
                 av = gen_array(x, TY_NONE)
                 nhidden = nhidden + 1
-                hid = add_symbol('$a'//int_str(int(nhidden, i8)), av%ty, 0, .false.)
+                hid = add_symbol('$a'//int_str(int(nhidden, kind=i8)), av%ty, 0, .false.)
                 syms(hid)%rank = prog%arrays(av%slot)%rank
                 syms(hid)%arr = av%slot
                 nodes(nm)%name = syms(hid)%name
@@ -2050,7 +2050,7 @@ contains
         integer function int_ref(v) result(r)
             integer, value :: v
             r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-            nodes(r)%name = int_str(int(v, i8))
+            nodes(r)%name = int_str(int(v, kind=i8))
             nodes(r)%ival = v
         end function int_ref
     end function elemental_results
@@ -2062,7 +2062,7 @@ contains
         character(:), allocatable :: name
         integer :: shp, i, rng
         nhidden = nhidden + 1
-        name = '$s'//int_str(int(nhidden, i8))
+        name = '$s'//int_str(int(nhidden, kind=i8))
         static_decl = cur_proc == 0
         if (present(rank)) then
             shp = new_node(N_SHAPE, at_line, at_col)
@@ -2266,7 +2266,7 @@ contains
         ! The number of elements: the plain items plus each implied DO's trips
         ! and the size of each array item.
         cnt = hidden_int()
-        call emit_assignment(name_of(cnt), int_node(int(nplain, i8)))
+        call emit_assignment(name_of(cnt), int_node(int(nplain, kind=i8)))
         do i = 1, nkids(cons)
             item = kid(cons, i)
             if (nodes(item)%kind /= N_IMPLIED_DO .and. rank_of(item) > 0) then
@@ -2278,7 +2278,7 @@ contains
             end if
             if (nodes(item)%kind /= N_IMPLIED_DO) cycle
             call emit_assignment(name_of(cnt), add_node(name_of(cnt), mul_node(trips_node(item), &
-                                                                               int_node(int(nkids(item), i8)))))
+                                                                               int_node(int(nkids(item), kind=i8)))))
         end do
         if (syms(id)%is_alloc) then
             ! Deallocate if allocated, then allocate with the count.
@@ -2298,7 +2298,7 @@ contains
             k = syms(j)%arr
             n = prog%arrays(k)%ext(syms(j)%rank)
             if (prog%arrays(k)%is_static .and. n /= nplain) &
-                call error('the array constructor has '//int_str(int(nplain, i8))//' elements, but "'// &
+                call error('the array constructor has '//int_str(int(nplain, kind=i8))//' elements, but "'// &
                            syms(id)%name//'" has '//int_str(n))
         end if
         ! The elements, from the lower bound up.
@@ -2365,7 +2365,7 @@ contains
             logical :: saved_static
             character(:), allocatable :: tname
             nhidden = nhidden + 1
-            tname = '$s'//int_str(int(nhidden, i8))
+            tname = '$s'//int_str(int(nhidden, kind=i8))
             shp = new_node(N_SHAPE, nodes(t)%line, nodes(t)%col)
             rng = new_node(N_RANGE, nodes(t)%line, nodes(t)%col)
             call add_kid(shp, rng)
@@ -2418,7 +2418,7 @@ contains
 
         integer function hidden_int() result(hid)
             nhidden = nhidden + 1
-            hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+            hid = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
         end function hidden_int
 
         integer function name_of(hid) result(e)
@@ -2691,7 +2691,7 @@ contains
         call add_kid(pk, actual3(2))
         av = gen_array(pk, TY_NONE)
         nhidden = nhidden + 1
-        idx = add_symbol('$a'//int_str(int(nhidden, i8)), av%ty, 0, .false.)
+        idx = add_symbol('$a'//int_str(int(nhidden, kind=i8)), av%ty, 0, .false.)
         syms(idx)%rank = 1
         syms(idx)%arr = av%slot
         iname = syms(idx)%name
@@ -2755,7 +2755,7 @@ contains
 
         integer function hidden_int() result(hid)
             nhidden = nhidden + 1
-            hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+            hid = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
         end function hidden_int
 
         integer function name_nd(nm) result(e)
@@ -2767,7 +2767,7 @@ contains
         integer function int_nd(v) result(e)
             integer, value :: v
             e = new_node(N_INT, nodes(src)%line, nodes(src)%col)
-            nodes(e)%name = int_str(int(v, i8))
+            nodes(e)%name = int_str(int(v, kind=i8))
             nodes(e)%ival = v
         end function int_nd
 
@@ -3190,7 +3190,7 @@ contains
             call add_kid(sp, v)
             x = new_node(N_INT, nodes(v)%line, nodes(v)%col)
             rv = rank_of(v)
-            nodes(x)%name = int_str(int(rv + 1, i8))
+            nodes(x)%name = int_str(int(rv + 1, kind=i8))
             call add_kid(sp, x)
             q = new_node(N_BINARY, nodes(v)%line, nodes(v)%col)
             nodes(q)%op = OP_DIV
@@ -3258,10 +3258,10 @@ contains
             integer :: arr, r
             r = rank_of(x)
             nhidden = nhidden + 1
-            arr = new_array('$k'//int_str(int(nhidden, i8)), r)
+            arr = new_array('$k'//int_str(int(nhidden, kind=i8)), r)
             call set_array_type(arr, TY_I8)
             prog%arrays(arr)%is_allocatable = .true.
-            id = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, 0, .false.)
+            id = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, 0, .false.)
             syms(id)%rank = r
             syms(id)%arr = arr
             syms(id)%is_alloc = .true.
@@ -3323,7 +3323,7 @@ contains
         type(leaf_t), intent(in) :: lf
         integer :: e, id
         nhidden = nhidden + 1
-        id = add_symbol('$c'//int_str(int(nhidden, i8)), lf%ty, lf%init_slot, .true.)
+        id = add_symbol('$c'//int_str(int(nhidden, kind=i8)), lf%ty, lf%init_slot, .true.)
         if (lf%init_arr /= 0) then
             ! (An array default: a named constant array.)
             syms(id)%rank = prog%arrays(lf%init_arr)%rank
@@ -3360,22 +3360,22 @@ contains
         prog%arrays(arr)%has_init = .true.
         if (lf%init_slot /= 0) then
             select case (bank_of(lf%ty))
-            case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), 1, int(n))
-            case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), 1, int(n))
-            case (BANK_COMPLEX); prog%arrays(arr)%zv = spread(prog%zinit(lf%init_slot), 1, int(n))
-            case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), 1, int(n))
-            case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), 1, int(n))
+            case (BANK_INT); prog%arrays(arr)%iv = spread(prog%iinit(lf%init_slot), dim=1, ncopies=int(n))
+            case (BANK_REAL); prog%arrays(arr)%rv = spread(prog%rinit(lf%init_slot), dim=1, ncopies=int(n))
+            case (BANK_COMPLEX); prog%arrays(arr)%zv = spread(prog%zinit(lf%init_slot), dim=1, ncopies=int(n))
+            case (BANK_CHAR); prog%arrays(arr)%sv = spread(prog%cinit(lf%init_slot), dim=1, ncopies=int(n))
+            case default; prog%arrays(arr)%lv = spread(prog%linit(lf%init_slot), dim=1, ncopies=int(n))
             end select
             return
         end if
         p = lf%init_arr
         np = max(1_i8, product(prog%arrays(p)%ext(1:prog%arrays(p)%rank)))
         select case (bank_of(lf%ty))
-        case (BANK_INT); prog%arrays(arr)%iv = reshape(spread(prog%arrays(p)%iv, 2, int(n/np)), [n])
-        case (BANK_REAL); prog%arrays(arr)%rv = reshape(spread(prog%arrays(p)%rv, 2, int(n/np)), [n])
-        case (BANK_COMPLEX); prog%arrays(arr)%zv = reshape(spread(prog%arrays(p)%zv, 2, int(n/np)), [n])
-        case (BANK_CHAR); prog%arrays(arr)%sv = reshape(spread(prog%arrays(p)%sv, 2, int(n/np)), [n])
-        case default; prog%arrays(arr)%lv = reshape(spread(prog%arrays(p)%lv, 2, int(n/np)), [n])
+        case (BANK_INT); prog%arrays(arr)%iv = reshape(spread(prog%arrays(p)%iv, dim=2, ncopies=int(n/np)), [n])
+        case (BANK_REAL); prog%arrays(arr)%rv = reshape(spread(prog%arrays(p)%rv, dim=2, ncopies=int(n/np)), [n])
+        case (BANK_COMPLEX); prog%arrays(arr)%zv = reshape(spread(prog%arrays(p)%zv, dim=2, ncopies=int(n/np)), [n])
+        case (BANK_CHAR); prog%arrays(arr)%sv = reshape(spread(prog%arrays(p)%sv, dim=2, ncopies=int(n/np)), [n])
+        case default; prog%arrays(arr)%lv = reshape(spread(prog%arrays(p)%lv, dim=2, ncopies=int(n/np)), [n])
         end select
     end subroutine fill_default
 
@@ -3415,7 +3415,7 @@ contains
         nodes(el)%name = nodes(n)%name
         do dm = 1, r
             nhidden = nhidden + 1
-            idx(dm) = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+            idx(dm) = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
             v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
             nodes(v)%name = syms(idx(dm))%name
             call add_kid(el, v)
@@ -3443,7 +3443,7 @@ contains
             nodes(b)%name = nodes(n)%name
             call add_kid(c, b)
             b = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-            nodes(b)%name = int_str(int(d, i8))
+            nodes(b)%name = int_str(int(d, kind=i8))
             nodes(b)%ival = d
             call add_kid(c, b)
         end function bound_call
@@ -3463,7 +3463,7 @@ contains
             k = kid(n, d)
             if (nodes(k)%kind == N_RANGE) then
                 nhidden = nhidden + 1
-                id = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+                id = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
                 vars(d) = id
                 v = new_node(N_NAME, nodes(n)%line, nodes(n)%col)
                 nodes(v)%name = syms(id)%name
@@ -3503,7 +3503,7 @@ contains
             nodes(b)%name = nodes(n)%name
             call add_kid(c, b)
             b = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-            nodes(b)%name = int_str(int(dm, i8))
+            nodes(b)%name = int_str(int(dm, kind=i8))
             nodes(b)%ival = dm
             call add_kid(c, b)
         end function bound_of
@@ -4021,7 +4021,7 @@ contains
                                                                  'an assumed-rank dummy; use SELECT RANK')
                     if (rank_of(k) /= procs(pid)%drank(i)) &
                         call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
-                                   int_str(int(procs(pid)%drank(i), i8)))
+                                   int_str(int(procs(pid)%drank(i), kind=i8)))
                     vals(i) = gen_array(k, TY_NONE)
                 end if
             else if (procs(pid)%dassumed_rank(i) .and. rank_of(k) == 0) then
@@ -4072,7 +4072,7 @@ contains
                                                                  'an assumed-rank dummy; use SELECT RANK')
                     if (procs(pid)%drank(i) == 0) call error('argument "'//dname//'" of "'//sname//'" must be a scalar')
                     call error('argument "'//dname//'" of "'//sname//'" must be an array of rank '// &
-                               int_str(int(procs(pid)%drank(i), i8)))
+                               int_str(int(procs(pid)%drank(i), kind=i8)))
                 end if
                 if (.not. goto_check) vals(i)%ty = syms(id)%ty
                 if (goto_check) then
@@ -4879,7 +4879,7 @@ contains
         do i = 1, n
             arg = kid(s, i)
             if (nodes(arg)%kind == N_KWARG) then
-                j = findloc(dummies(1:ndummy), nodes(arg)%name, 1)
+                j = findloc(dummies(1:ndummy), nodes(arg)%name, dim=1)
                 if (j == 0) call error_at(arg, name//' has no argument named "'//nodes(arg)%name//'"')
                 pos = -1
                 if (actual(j) /= 0) call error_at(arg, 'argument '//upper(trim(dummies(j)))//' is given twice')
@@ -5059,7 +5059,7 @@ contains
             pc = emit(mov_op(p%ty), r%slot, p%slot, 0, 0, 0, at_line, at_col)
             pc = emit(OP_CFUNC, r%slot, v%slot, v2%slot, CF_SPLIT, j, at_line, at_col)
             nhidden = nhidden + 1
-            e = add_symbol('$g'//int_str(int(nhidden, i8)), p%ty, r%slot, .false.)
+            e = add_symbol('$g'//int_str(int(nhidden, kind=i8)), p%ty, r%slot, .false.)
             asg = new_node(N_NAME, nodes(s)%line, nodes(s)%col)
             nodes(asg)%name = syms(e)%name
             call emit_assignment(actual(3), asg)
@@ -5164,7 +5164,7 @@ contains
             call locate(act)
             ipc = emit(OP_CALL_INTRINSIC, r%slot, input, 0, which, 8, at_line, at_col)
             nhidden = nhidden + 1
-            hid = add_symbol('$g'//int_str(int(nhidden, i8)), ty, r%slot, .false.)
+            hid = add_symbol('$g'//int_str(int(nhidden, kind=i8)), ty, r%slot, .false.)
             nm = new_node(N_NAME, nodes(act)%line, nodes(act)%col)
             nodes(nm)%name = syms(hid)%name
             call emit_assignment(act, nm)
@@ -5266,7 +5266,7 @@ contains
             if (ty == TY_STR) prog%arrays(arr)%clen = -1
             prog%arrays(arr)%is_allocatable = .true.
             nhidden = nhidden + 1
-            hid = add_symbol('$tok'//int_str(int(nhidden, i8)), ty, 0, .false.)
+            hid = add_symbol('$tok'//int_str(int(nhidden, kind=i8)), ty, 0, .false.)
             syms(hid)%rank = 1
             syms(hid)%arr = arr
             syms(hid)%is_alloc = .true.

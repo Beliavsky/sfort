@@ -834,7 +834,7 @@ contains
         select case (bank)
         case (BANK_INT); prog%iinit(slot) = finit_ival; prog%idef(slot) = .true.
         case (BANK_REAL); prog%rinit(slot) = finit_rval; prog%rdef(slot) = .true.
-        case (BANK_COMPLEX); prog%zinit(slot) = cmplx(finit_rval, finit_rval, dp); prog%zdef(slot) = .true.
+        case (BANK_COMPLEX); prog%zinit(slot) = cmplx(finit_rval, finit_rval, kind=dp); prog%zdef(slot) = .true.
         case (BANK_LOGICAL); prog%linit(slot) = finit_lval; prog%ldef(slot) = .true.
         case (BANK_CHAR)
             prog%cinit(slot)%s = repeat(achar(finit_cval), len(prog%cinit(slot)%s))

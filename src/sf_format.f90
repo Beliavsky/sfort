@@ -1321,7 +1321,7 @@ contains
     function int_text(v) result(s)
         integer, intent(in) :: v
         character(:), allocatable :: s
-        s = int_str(int(v, i8))
+        s = int_str(int(v, kind=i8))
     end function int_text
 
     ! ------------------------------------------------------------ execution
@@ -1586,11 +1586,11 @@ contains
             return
         end if
         if (k == 1) then
-            write (buf, host_format(f%e(at)), iostat=ios) int(v, int8)
+            write (buf, host_format(f%e(at)), iostat=ios) int(v, kind=int8)
         else if (k == 2) then
-            write (buf, host_format(f%e(at)), iostat=ios) int(v, int16)
+            write (buf, host_format(f%e(at)), iostat=ios) int(v, kind=int16)
         else if (k == 4) then
-            write (buf, host_format(f%e(at)), iostat=ios) int(v, i4)
+            write (buf, host_format(f%e(at)), iostat=ios) int(v, kind=i4)
         else
             write (buf, host_format(f%e(at)), iostat=ios) v
         end if
@@ -1675,7 +1675,7 @@ contains
             if (.not. type_error(f%e(at), 'REAL('//int_text(k)//')')) return
         end select
         if (k == 4) then
-            write (buf, host_format(f%e(at)), iostat=ios) real(v, sp)
+            write (buf, host_format(f%e(at)), iostat=ios) real(v, kind=sp)
         else
             write (buf, host_format(f%e(at)), iostat=ios) v
         end if

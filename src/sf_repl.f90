@@ -283,7 +283,7 @@ contains
             write (output_unit, '(a)') notes(k)%s
         end do
         if (nnotes > 0 .and. ndone > 0 .and. sct == S_SPEC) &
-            write (output_unit, '(a)') 'warning: '//int_str(int(ndone, i8))//' executable line'// &
+            write (output_unit, '(a)') 'warning: '//int_str(int(ndone, kind=i8))//' executable line'// &
                 trim(merge('s ', '  ', ndone > 1))//' already ran with the earlier declaration (a value that '// &
                 'no longer fits is now undefined); "." runs the buffer again'
     end subroutine entry_done
@@ -390,7 +390,7 @@ contains
         if (kw == 'let') then
             if (ty == 'character') then
                 if (literal_length(rhs) >= 0) then
-                    ty = 'character(len='//int_str(int(literal_length(rhs), i8))//')'
+                    ty = 'character(len='//int_str(int(literal_length(rhs), kind=i8))//')'
                 else if (len(shape) > 0) then
                     write (error_unit, '(a)') 'error: cannot infer the length for let '//nm//shape// &
                         '; use an explicit declaration'
@@ -997,7 +997,7 @@ contains
             if (first > 0) then
                 pos = first
                 call add_note('note: '//name//' replaces the earlier definition (line '// &
-                              int_str(int(offset(sct) + first, i8))//')')
+                              int_str(int(offset(sct) + first, kind=i8))//')')
                 sec(sct)%l(first:sec(sct)%n - (last - first + 1)) = sec(sct)%l(last + 1:sec(sct)%n)
                 sec(sct)%n = sec(sct)%n - (last - first + 1)
             end if
@@ -1017,7 +1017,7 @@ contains
                 end do
                 if (gone) then
                     call add_note('note: '//entity_name(old(k)%s)//' was '//declared_as(sec(sct)%l(j)%s, &
-                                  old(k)%s)//' (line '//int_str(int(offset(sct) + j, i8))//'), now '// &
+                                  old(k)%s)//' (line '//int_str(int(offset(sct) + j, kind=i8))//'), now '// &
                                   declared_as(lines(1)%s, matching(new, entity_name(old(k)%s))))
                 else
                     keep = [keep, old(k)]
@@ -1940,7 +1940,7 @@ contains
                         if (ln <= 0 .or. (first_new > 0 .and. ln >= first_new .and. ln - first_new < nnew)) then
                             write (error_unit, '(a)') rest
                         else
-                            write (error_unit, '(a)') 'line '//int_str(int(ln, i8))//': '//rest
+                            write (error_unit, '(a)') 'line '//int_str(int(ln, kind=i8))//': '//rest
                         end if
                         cycle
                     end if
@@ -2117,7 +2117,7 @@ contains
             needs_run = .true.
             return
         end if
-        if (n > 1) write (output_unit, '(a)') 'run over '//int_str(int(n, i8))//' runs: mean '//secs(sum(t)/n)// &
+        if (n > 1) write (output_unit, '(a)') 'run over '//int_str(int(n, kind=i8))//' runs: mean '//secs(sum(t)/n)// &
             ', min '//secs(minval(t))//', max '//secs(maxval(t))//' (compile '//secs(tc/n)//')'
         ! The compiled program, with its output discarded: wall-clock times,
         ! process start included.
@@ -2128,7 +2128,7 @@ contains
             if (n == 1) then
                 write (output_unit, '(a)') 'compiled run '//secs(t(1))//' (wall clock, process start included)'
             else
-                write (output_unit, '(a)') 'compiled, over '//int_str(int(n, i8))//' runs: mean '//secs(sum(t)/n)// &
+                write (output_unit, '(a)') 'compiled, over '//int_str(int(n, kind=i8))//' runs: mean '//secs(sum(t)/n)// &
                     ', min '//secs(minval(t))//' (wall clock, process start included)'
             end if
         end if
@@ -2316,7 +2316,7 @@ contains
         call system_clock(c0, rate)
         call execute_command_line(cmd, exitstat=rc)
         call system_clock(c1)
-        if (present(t)) t = real(c1 - c0, dp)/real(rate, dp)
+        if (present(t)) t = real(c1 - c0, kind=dp)/real(rate, kind=dp)
     end subroutine run_compiled
 
     !> .compile on / off, or the state of the build of the buffer.
@@ -2500,7 +2500,7 @@ contains
         end if
         if (ios /= 0 .or. len_trim(arg) == 0 .or. a < 1 .or. b > n .or. a > b) then
             write (error_unit, '(a)') 'usage: .del n, .del n:m, .del :m or .del n: (lines 1 to '// &
-                int_str(int(n, i8))//')'
+                int_str(int(n, kind=i8))//')'
             return
         end if
         do k = b, a, -1
@@ -2529,7 +2529,7 @@ contains
         if (replace) then
             call locate_line(n, sct, j)
             if (sct == 0) then
-                write (error_unit, '(a)') 'there is no line '//int_str(int(n, i8))
+                write (error_unit, '(a)') 'there is no line '//int_str(int(n, kind=i8))
                 return
             end if
             sec(sct)%l(j)%s = text
@@ -2541,7 +2541,7 @@ contains
             end if
             call locate_line(n, sct, j)
             if (sct == 0) then
-                write (error_unit, '(a)') 'there is no line '//int_str(int(n, i8))
+                write (error_unit, '(a)') 'there is no line '//int_str(int(n, kind=i8))
                 return
             end if
             call append(sct, '')
@@ -2576,7 +2576,7 @@ contains
             k = 0
             do while (exists(name))
                 k = k + 1
-                name = 'main'//int_str(int(k, i8))//'.f90'
+                name = 'main'//int_str(int(k, kind=i8))//'.f90'
             end do
         end if
         text = program_text(huge(1), '', skip)
@@ -2693,7 +2693,7 @@ contains
         end if
         call date_and_time(values=vals)
         call system_clock(clock)
-        dir = dir//sep()//'sfort_repl_'//int_str(int(vals(5)*3600 + vals(6)*60 + vals(7), i8))//'_'// &
+        dir = dir//sep()//'sfort_repl_'//int_str(int(vals(5)*3600 + vals(6)*60 + vals(7), kind=i8))//'_'// &
               int_str(mod(clock, 1000000_i8))
         st_cur = dir//'_state.bin'
         st_new = dir//'_next.bin'

@@ -363,10 +363,10 @@ contains
         do i = 1, len(raw)
             inb(i) = raw(i:i)
         end do
-        n = c_gunzip_size(inb, int(len(raw), c_long))
+        n = c_gunzip_size(inb, int(len(raw), kind=c_long))
         if (n < 0) return
         allocate (outb(max(n, 1_c_long)))
-        got = c_gunzip(inb, int(len(raw), c_long), outb, n)
+        got = c_gunzip(inb, int(len(raw), kind=c_long), outb, n)
         if (got /= n) return
         allocate (character(n) :: out)
         do i = 1, int(n)

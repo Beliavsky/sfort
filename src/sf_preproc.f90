@@ -741,7 +741,7 @@ contains
             if (m == 0) then
                 select case (name)
                 case ('__LINE__')
-                    r = r//int_str(int(cur_local, i8))
+                    r = r//int_str(int(cur_local, kind=i8))
                 case ('__FILE__')
                     ! (Backslashes doubled, as cpp writes a C string.)
                     r = r//'"'//c_escaped(cur_file)//'"'
@@ -990,7 +990,7 @@ contains
         type(tok_t), intent(inout) :: tk
         select case (tk%text)
         case ('__LINE__')
-            tk%text = int_str(int(cur_local, i8))
+            tk%text = int_str(int(cur_local, kind=i8))
             tk%kind = TK_NUM
         case ('__FILE__')
             tk%text = fortran_string(cur_file)
@@ -1082,14 +1082,14 @@ contains
         end if
         if (m%variadic) then
             if (nargs < m%np - 1) call die(cur_line, 1, 'macro "'//m%name//'" requires at least '// &
-                                           int_str(int(m%np - 1, i8))//' arguments, but only '// &
-                                           int_str(int(nargs, i8))//' given', EXIT_SOURCE_ERROR)
+                                           int_str(int(m%np - 1, kind=i8))//' arguments, but only '// &
+                                           int_str(int(nargs, kind=i8))//' given', EXIT_SOURCE_ERROR)
         else if (nargs < m%np) then
-            call die(cur_line, 1, 'macro "'//m%name//'" requires '//int_str(int(m%np, i8))//' arguments, but only '// &
-                     int_str(int(nargs, i8))//' given', EXIT_SOURCE_ERROR)
+            call die(cur_line, 1, 'macro "'//m%name//'" requires '//int_str(int(m%np, kind=i8))//' arguments, but only '// &
+                     int_str(int(nargs, kind=i8))//' given', EXIT_SOURCE_ERROR)
         else if (nargs > m%np) then
-            call die(cur_line, 1, 'macro "'//m%name//'" passed '//int_str(int(nargs, i8))//' arguments, but takes '// &
-                     'just '//int_str(int(m%np, i8)), EXIT_SOURCE_ERROR)
+            call die(cur_line, 1, 'macro "'//m%name//'" passed '//int_str(int(nargs, kind=i8))//' arguments, but takes '// &
+                     'just '//int_str(int(m%np, kind=i8)), EXIT_SOURCE_ERROR)
         end if
     end subroutine count_args
 
@@ -1348,14 +1348,14 @@ contains
         end if
         if (m%variadic) then
             if (nargs < m%np - 1) call die(cur_line, 1, 'macro "'//m%name//'" requires at least '// &
-                                           int_str(int(m%np - 1, i8))//' arguments, but only '// &
-                                           int_str(int(nargs, i8))//' given', EXIT_SOURCE_ERROR)
+                                           int_str(int(m%np - 1, kind=i8))//' arguments, but only '// &
+                                           int_str(int(nargs, kind=i8))//' given', EXIT_SOURCE_ERROR)
         else if (nargs < m%np) then
-            call die(cur_line, 1, 'macro "'//m%name//'" requires '//int_str(int(m%np, i8))//' arguments, but only '// &
-                     int_str(int(nargs, i8))//' given', EXIT_SOURCE_ERROR)
+            call die(cur_line, 1, 'macro "'//m%name//'" requires '//int_str(int(m%np, kind=i8))//' arguments, but only '// &
+                     int_str(int(nargs, kind=i8))//' given', EXIT_SOURCE_ERROR)
         else if (nargs > m%np) then
-            call die(cur_line, 1, 'macro "'//m%name//'" passed '//int_str(int(nargs, i8))//' arguments, but takes '// &
-                     'just '//int_str(int(m%np, i8)), EXIT_SOURCE_ERROR)
+            call die(cur_line, 1, 'macro "'//m%name//'" passed '//int_str(int(nargs, kind=i8))//' arguments, but takes '// &
+                     'just '//int_str(int(m%np, kind=i8)), EXIT_SOURCE_ERROR)
         end if
         r = ''
         n = len(m%body)

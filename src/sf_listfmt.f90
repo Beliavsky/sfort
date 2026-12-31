@@ -66,7 +66,7 @@ contains
         complex(dp), intent(in) :: v
         integer, intent(in) :: kind
         character(:), allocatable :: s
-        s = '('//part(real(v, dp))//merge(';', ',', ld_comma)//part(aimag(v))//')'
+        s = '('//part(real(v, kind=dp))//merge(';', ',', ld_comma)//part(aimag(v))//')'
         s = repeat(' ', max(0, merge(53, 35, kind == 8) - len(s)))//s
     contains
         !> A part without blanks; an infinity as "Inf" (with its sign), as
@@ -180,7 +180,7 @@ contains
 
         ! Round to the required significant digits once, then lay out the digits.
         ! (One call of the run-time library: the rest is done here.)
-        write (buf, '('//rnd()//'es40.'//int_str(int(digits - 1, i8))//'e4)', iostat=ios) abs(v)
+        write (buf, '('//rnd()//'es40.'//int_str(int(digits - 1, kind=i8))//'e4)', iostat=ios) abs(v)
         buf = adjustl(buf)
         ! buf is d.ddddE+eeee
         mant = buf(1:1)//buf(3:digits + 1)
@@ -196,14 +196,14 @@ contains
         else
             if (present(complex_part)) then
                 if (complex_part) then
-                    write (buf, '('//rnd()//'es40.'//int_str(int(digits, i8))//'e4)', iostat=ios) abs(v)
+                    write (buf, '('//rnd()//'es40.'//int_str(int(digits, kind=i8))//'e4)', iostat=ios) abs(v)
                     buf = adjustl(buf)
                     mant = buf(1:1)//buf(3:digits + 2)
                     e = exponent_of(buf(digits + 4:))
                     digits = digits + 1
                 end if
             end if
-            etext = int_str(int(abs(e), i8))
+            etext = int_str(int(abs(e), kind=i8))
             body = mant(1:1)//'.'//mant(2:digits)//'E'
             if (e < 0) then
                 body = body//'-'

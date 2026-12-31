@@ -752,7 +752,7 @@ contains
         integer function int_lit(v) result(e)
             integer, value :: v
             e = new_node(N_INT, nodes(shp)%line, nodes(shp)%col)
-            nodes(e)%name = int_str(int(v, i8))
+            nodes(e)%name = int_str(int(v, kind=i8))
             nodes(e)%ival = v
         end function int_lit
     end subroutine check_dt_shape
@@ -777,7 +777,7 @@ contains
                 y = new_node(N_NAME, nodes(spec)%line, nodes(spec)%col)
                 nodes(y)%name = prog%arrays(arr)%name
                 call add_kid(x, y)
-                y = int_node(int(dm, i8))
+                y = int_node(int(dm, kind=i8))
                 call add_kid(x, y)
                 lo = constant_int(1_i8, TY_I8)
                 if (nodes(spec)%a /= 0) then
@@ -1378,7 +1378,7 @@ contains
                                                                  'an assumed-rank dummy; use SELECT RANK')
                     if (rank_of(k) /= procs(pid)%drank(i)) &
                         call error_at(k, 'argument "'//dname//'" of "'//fname//'" must be an array of rank '// &
-                                      int_str(int(procs(pid)%drank(i), i8)))
+                                      int_str(int(procs(pid)%drank(i), kind=i8)))
                     vals(i) = gen_array(k, TY_NONE)
                 end if
                 if (vals(i)%ty /= procs(pid)%dty(i) .and. .not. any_array_dummy(pid, i)) &
@@ -1559,13 +1559,13 @@ contains
             v = temp(ty)
             pc = emit(OP_CALL_INTRINSIC, v%slot, 0, i, S_GNU_PART, merge(4, 0, is_real(ty)), at_line, at_col)
             nhidden = nhidden + 1
-            hid = add_symbol('$g'//int_str(int(nhidden, i8)), ty, v%slot, .false.)
+            hid = add_symbol('$g'//int_str(int(nhidden, kind=i8)), ty, v%slot, .false.)
             nm = new_node(N_NAME, nodes(arr)%line, nodes(arr)%col)
             nodes(nm)%name = syms(hid)%name
             el = new_node(N_CALL, nodes(arr)%line, nodes(arr)%col)
             nodes(el)%name = nodes(arr)%name
             one = new_node(N_INT, nodes(arr)%line, nodes(arr)%col)
-            nodes(one)%name = int_str(int(i, i8))
+            nodes(one)%name = int_str(int(i, kind=i8))
             nodes(one)%ival = i
             call add_kid(el, one)
             call emit_assignment(el, nm)
@@ -1594,7 +1594,7 @@ contains
         integer, value :: t, ty
         integer :: hid, one
         nhidden = nhidden + 1
-        hid = add_symbol('$p'//int_str(int(nhidden, i8)), ty, 0, .false.)
+        hid = add_symbol('$p'//int_str(int(nhidden, kind=i8)), ty, 0, .false.)
         syms(hid)%rank = 1
         syms(hid)%arr = t
         syms(hid)%is_pointer = .true.
@@ -1744,7 +1744,7 @@ contains
                                     'must be a pointer')
             if (syms(id)%ptr_scalar .neqv. procs(pid)%dptr_scalar(i)) &
                 call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be a pointer of rank '// &
-                           int_str(int(merge(0, procs(pid)%drank(i), procs(pid)%dptr_scalar(i)), i8)))
+                           int_str(int(merge(0, procs(pid)%drank(i), procs(pid)%dptr_scalar(i)), kind=i8)))
         end if
         if (nodes(k)%kind == N_NAME .and. id == 0) id = lookup(nodes(k)%name)
         ! (An ALLOCATABLE scalar, its use already made a use of its element.)
@@ -1763,7 +1763,7 @@ contains
                        type_name(procs(pid)%dty(i))//', not '//type_name(syms(id)%ty))
         if (syms(id)%rank /= procs(pid)%drank(i)) &
             call error('argument "'//procs(pid)%dname(i)%s//'" of '//what//' must be an array of rank '// &
-                       int_str(int(procs(pid)%drank(i), i8)))
+                       int_str(int(procs(pid)%drank(i), kind=i8)))
         ! (Not for a dummy without INTENT: an INTENT(IN) argument may be passed
         ! to one that the procedure does not redefine, as M_list's locate
         ! is given self%key.)
@@ -1819,7 +1819,7 @@ contains
             ! A C function, BIND(C): an error only if the call is reached
             ! (sfort calls no C functions), so the rest of the program runs.
             if (procs(pid)%node /= 0) then
-                if (iand(nodes(procs(pid)%node)%ival, int(FN_BIND, i8)) /= 0) then
+                if (iand(nodes(procs(pid)%node)%ival, int(FN_BIND, kind=i8)) /= 0) then
                     call locate(n)
                     pc = emit(OP_FAIL_MSG, 0, new_slot(BANK_CHAR, '', .true., sval='"'//procs(pid)%name// &
                               '" is a C function (BIND(C)), which sfort cannot call'), 0, 0, 0, at_line, at_col)
@@ -2029,7 +2029,7 @@ contains
         end if
         pc = emit(OP_RET, 0, 0, 0, 0, 0, at_line, at_col)
         if (.not. allocated(stubs)) allocate (stubs(3, 16))
-        if (nstubs == size(stubs, 2)) then
+        if (nstubs == size(stubs, dim=2)) then
             allocate (tmp(3, 2*nstubs))
             tmp(:, 1:nstubs) = stubs(:, 1:nstubs)
             call move_alloc(tmp, stubs)
@@ -2151,7 +2151,7 @@ contains
         if (syms(id)%pres == 0) return
         if (syms(id)%rank /= procs(pid)%drank(i)) &
             call error_at(k, 'argument "'//procs(pid)%dname(i)%s//'" of "'//procs(pid)%name// &
-                          '" must have rank '//int_str(int(procs(pid)%drank(i), i8)))
+                          '" must have rank '//int_str(int(procs(pid)%drank(i), kind=i8)))
         yes = .true.
     end function passes_optional
 
@@ -2207,7 +2207,7 @@ contains
             syms(id)%is_any) return
         if (syms(id)%rank /= procs(pid)%drank(i)) &
             call error_at(k, 'argument "'//procs(pid)%dname(i)%s//'" of "'//procs(pid)%name// &
-                          '" must have rank '//int_str(int(procs(pid)%drank(i), i8)))
+                          '" must have rank '//int_str(int(procs(pid)%drank(i), kind=i8)))
         call locate(k)
         call check_not_intent_in(id)
         yes = .true.
@@ -2251,8 +2251,8 @@ contains
         integer, value :: from, to
         integer, allocatable :: tmp(:, :)
         if (from == 0) return
-        if (nedges == size(edges, 2)) then
-            allocate (tmp(4, 2*size(edges, 2)))
+        if (nedges == size(edges, dim=2)) then
+            allocate (tmp(4, 2*size(edges, dim=2)))
             tmp(:, 1:nedges) = edges(:, 1:nedges)
             call move_alloc(tmp, edges)
         end if
@@ -2362,7 +2362,7 @@ contains
                     ty = ev%ty
                 end if
                 nhidden = nhidden + 1
-                hid = add_symbol('$k'//int_str(int(nhidden, i8)), ty, new_slot(bank_of(ty), '', .false.), .false.)
+                hid = add_symbol('$k'//int_str(int(nhidden, kind=i8)), ty, new_slot(bank_of(ty), '', .false.), .false.)
                 call locate(k)
                 if (j <= procs(pid)%ono) then
                     if (procs(pid)%ointent(j) /= INTENT_IN) then

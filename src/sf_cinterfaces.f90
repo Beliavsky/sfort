@@ -716,10 +716,10 @@ contains
                         type(ctype_t) :: t
                         call parse_decl(first, k - 1, t, pname, why)
                         if (len(why) > 0) then
-                            call skip_note(sig//': parameter '//int_str(int(np, i8))//': '//why)
+                            call skip_note(sig//': parameter '//int_str(int(np, kind=i8))//': '//why)
                             return
                         end if
-                        if (len(pname) == 0) pname = 'arg'//int_str(int(np, i8))
+                        if (len(pname) == 0) pname = 'arg'//int_str(int(np, kind=i8))
                         pt = [pt, t]
                         pn = [pn, str_t(pname)]
                     end block

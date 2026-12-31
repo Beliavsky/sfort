@@ -32,7 +32,7 @@ submodule (sf_compiler) sf_compiler_ieee
         'ieee_support_flag', 'ieee_support_halting', &
         'operator(==)', 'operator(/=)']
     !> The first name that is not supported yet.
-    integer, parameter :: IEEE_FIRST_UNSUPPORTED = findloc(IEEE_NAMES, 'ieee_get_rounding_mode', 1)
+    integer, parameter :: IEEE_FIRST_UNSUPPORTED = findloc(IEEE_NAMES, 'ieee_get_rounding_mode', dim=1)
     !> Enumerators of IEEE_CLASS_TYPE (ordinals 1 to 11; the SUBNORMAL names
     !> of Fortran 2018 are the DENORMAL ones) and of IEEE_ROUND_TYPE (1 to 6).
     character(len=*), parameter :: CLASS_NAMES(*) = [character(len=24) :: &
@@ -78,7 +78,7 @@ contains
         integer function enumerator(name, eid, ordinal) result(id)
             character(*), intent(in) :: name
             integer, value :: eid, ordinal
-            id = add_symbol(name, TY_ENUM0 + eid, new_slot(BANK_INT, name, .true., ival=int(ordinal, i8)), .true.)
+            id = add_symbol(name, TY_ENUM0 + eid, new_slot(BANK_INT, name, .true., ival=int(ordinal, kind=i8)), .true.)
         end function enumerator
     end function intrinsic_ieee
 
@@ -175,7 +175,7 @@ contains
         end if
         if (syms(id)%ieee < 0) then
             ! ISO_C_BINDING: C_SIZEOF, C_LOC, C_F_POINTER, ...
-            if (-syms(id)%ieee == findloc(CBIND_NAMES, 'c_f_strpointer', 1)) &
+            if (-syms(id)%ieee == findloc(CBIND_NAMES, 'c_f_strpointer', dim=1)) &
                 call error_at(n, c_pointer_message(-syms(id)%ieee))
             nodes(n)%name = '$'//trim(CBIND_NAMES(-syms(id)%ieee))
             return
@@ -303,7 +303,7 @@ contains
                 e = temp(TY_I8)
                 z_index: block
                     type(val_t) :: q
-                    q = constant_int(int(dm - 1, i8), TY_I8)
+                    q = constant_int(int(dm - 1, kind=i8), TY_I8)
                     pc = emit(OP_ALOAD, e%slot, shv%slot, q%slot, 0, 0, at_line, at_col)
                     lo = one
                     if (lw /= 0) then
@@ -402,7 +402,7 @@ contains
             arg = kid(n, q)
             if (nodes(arg)%kind == N_KWARG) then
                 kw = .true.
-                j = findloc(names, nodes(arg)%name, 1)
+                j = findloc(names, nodes(arg)%name, dim=1)
                 if (j == 0) call error_at(arg, what//' has no argument '//upper(nodes(arg)%name)//'=')
                 if (got(j) /= 0) call error_at(arg, 'argument '//upper(trim(names(j)))//' is given twice')
                 got(j) = nodes(arg)%a
@@ -454,7 +454,7 @@ contains
         name = nodes(n)%name(2:)
         uname = upper(name)
         call locate(n)
-        if (findloc(IEEE_NAMES, name, 1) >= IEEE_FIRST_UNSUPPORTED) &
+        if (findloc(IEEE_NAMES, name, dim=1) >= IEEE_FIRST_UNSUPPORTED) &
             call error(uname//' is not supported yet')
         if (const_mode .and. name /= 'ieee_selected_real_kind') &
             call error(uname//' cannot be used in a constant expression')
@@ -606,7 +606,7 @@ contains
             call locate(n)
             if (x%ty /= TY_ENUM0 + round_eid) call error('the ROUND_VALUE argument of '//uname// &
                                                          ' must be TYPE(ieee_round_type), not '//type_name(x%ty))
-            y = constant_int(int(ROUND_AWAY, i8), TY_I4)
+            y = constant_int(int(ROUND_AWAY, kind=i8), TY_I4)
             v = temp(TY_L)
             pc = emit(compare_op(OP_NE, .true.), v%slot, x%slot, y%slot, 0, 0, at_line, at_col)
 
@@ -645,7 +645,7 @@ contains
             integer, value :: nreq
             integer :: i
             do i = 1, nreq
-                if (actual(i) == 0) call error_at(n, uname//' requires '//int_str(int(nreq, i8))// &
+                if (actual(i) == 0) call error_at(n, uname//' requires '//int_str(int(nreq, kind=i8))// &
                                                   trim(merge(' argument ', ' arguments', nreq == 1)))
             end do
         end subroutine require
@@ -681,7 +681,7 @@ contains
             if (sel(3) /= 0) radix = const_int(sel(3))
             call locate(n)
             if (all(sel == 0)) call error(uname//' requires at least one of P, R and RADIX')
-            r = constant_int(int(real_kind_for(prec, rng, radix), i8), TY_I4)
+            r = constant_int(int(real_kind_for(prec, rng, radix), kind=i8), TY_I4)
         end function selected_kind
     end function gen_ieee
 

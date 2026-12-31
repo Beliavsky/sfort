@@ -312,7 +312,7 @@ contains
         integer, value :: lbl, line, col
         integer, allocatable :: t(:, :)
         if (.not. allocated(unused_formats)) allocate (unused_formats(3, 16))
-        if (nunused_formats == size(unused_formats, 2)) then
+        if (nunused_formats == size(unused_formats, dim=2)) then
             allocate (t(3, 2*nunused_formats))
             t(:, 1:nunused_formats) = unused_formats
             call move_alloc(t, unused_formats)

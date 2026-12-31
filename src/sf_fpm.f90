@@ -114,7 +114,7 @@ contains
     contains
         subroutine bad(msg)
             character(*), intent(in) :: msg
-            write (error_unit_(), '(a)') path//':'//int_str(int(start_line, i8))//': error: '//msg
+            write (error_unit_(), '(a)') path//':'//int_str(int(start_line, kind=i8))//': error: '//msg
             call quit(EXIT_SOURCE_ERROR)
         end subroutine bad
 

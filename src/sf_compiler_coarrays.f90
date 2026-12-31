@@ -119,8 +119,8 @@ contains
             img = img + (const_int(k) - lo(nco))*mult
             if (nco < rk) mult = mult*(hi(nco) - lo(nco) + 1)
         end do
-        if (nco /= rk) call error_at(x, '"'//syms(id)%name//'" has corank '//int_str(int(rk, i8))//', but '// &
-                                     int_str(int(nco, i8))//' cosubscripts are given')
+        if (nco /= rk) call error_at(x, '"'//syms(id)%name//'" has corank '//int_str(int(rk, kind=i8))//', but '// &
+                                     int_str(int(nco, kind=i8))//' cosubscripts are given')
         if (img /= 1) call error_at(x, 'image '//int_str(img)//' does not exist: sfort runs one image')
     end subroutine caf_check_image
 
@@ -255,8 +255,8 @@ contains
             if (.not. is_const_scalar(d)) call error_at(d, 'DIM must be a constant here (sfort runs one image)')
             v = int(const_int(d))
             call locate(n)
-            if (v < 1 .or. v > rk) call error_at(d, 'DIM='//int_str(int(v, i8))//' is out of range for corank '// &
-                                                 int_str(int(rk, i8)))
+            if (v < 1 .or. v > rk) call error_at(d, 'DIM='//int_str(int(v, kind=i8))//' is out of range for corank '// &
+                                                 int_str(int(rk, kind=i8)))
         end function dim_value
 
         subroutine become_int(v)
@@ -365,7 +365,7 @@ contains
         integer function lit(v) result(x)
             integer, value :: v
             x = new_node(N_INT, nodes(s)%line, nodes(s)%col)
-            nodes(x)%name = int_str(int(v, i8))
+            nodes(x)%name = int_str(int(v, kind=i8))
         end function lit
 
         integer function logic(v) result(x)

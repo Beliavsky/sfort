@@ -266,7 +266,7 @@ contains
                 value = const_int(dnode)
                 call locate(arg)
                 if (value < 1 .or. value > r) &
-                    call error('DIM='//int_str(value)//' is out of range for an array of rank '//int_str(int(r, i8)))
+                    call error('DIM='//int_str(value)//' is out of range for an array of rank '//int_str(int(r, kind=i8)))
                 dm = int(value)
                 lo = prog%arrays(a)%lo(dm)
                 ext = prog%arrays(a)%ext(dm)
@@ -407,7 +407,7 @@ contains
         select case (ty)
         case (TY_I4); v = constant_int(merge(-2147483648_i8, 2147483647_i8, lowest), ty)
         case (TY_I8); v = constant_int(merge(-huge(1_i8) - 1_i8, huge(1_i8), lowest), ty)
-        case (TY_R4); v = constant_real(merge(-1.0_dp, 1.0_dp, lowest)*real(huge(1.0_sp), dp), ty)
+        case (TY_R4); v = constant_real(merge(-1.0_dp, 1.0_dp, lowest)*real(huge(1.0_sp), kind=dp), ty)
         case default; v = constant_real(merge(-1.0_dp, 1.0_dp, lowest)*huge(1.0_dp), ty)
         end select
     end function extreme
@@ -644,9 +644,9 @@ contains
         integer, value :: ty, v
         type(val_t) :: c
         if (is_int(ty)) then
-            c = constant_int(int(v, i8), ty)
+            c = constant_int(int(v, kind=i8), ty)
         else
-            c = constant_real(real(v, dp), ty)
+            c = constant_real(real(v, kind=dp), ty)
         end if
     end function identity
 
@@ -657,10 +657,10 @@ contains
         type(val_t) :: r
         integer :: e, na, nf, ida, idf
         nhidden = nhidden + 1
-        ida = add_symbol('$a'//int_str(int(nhidden, i8)), a%ty, 0, .false.)
+        ida = add_symbol('$a'//int_str(int(nhidden, kind=i8)), a%ty, 0, .false.)
         syms(ida)%rank = prog%arrays(a%slot)%rank
         syms(ida)%arr = a%slot
-        idf = add_symbol('$f'//int_str(int(nhidden, i8)), fill%ty, fill%slot, .true.)
+        idf = add_symbol('$f'//int_str(int(nhidden, kind=i8)), fill%ty, fill%slot, .true.)
         na = new_node(N_NAME, at_line, at_col)
         nodes(na)%name = syms(ida)%name
         nf = new_node(N_NAME, at_line, at_col)
@@ -1024,7 +1024,7 @@ contains
             if (rank_of(actual(2)) > 0) then
                 if (rank_of(actual(2)) /= rank_of(actual(1)) - 1) &
                     call error_at(actual(2), 'the SHIFT argument of '//upper(name)//' must be a scalar or have '// &
-                                  'rank '//int_str(int(rank_of(actual(1)) - 1, i8)))
+                                  'rank '//int_str(int(rank_of(actual(1)) - 1, kind=i8)))
                 y = gen_array(actual(2), TY_NONE)
                 call locate(n)
                 if (.not. is_int(y%ty)) call error('the SHIFT argument of '//upper(name)//' must be INTEGER')
@@ -1051,7 +1051,7 @@ contains
                 if (actual(3) /= 0 .and. rank_of(actual(3)) > 0) then
                     if (rank_of(actual(3)) /= rank_of(actual(1)) - 1) &
                         call error_at(actual(3), 'the BOUNDARY argument of EOSHIFT must be a scalar or have rank '// &
-                                      int_str(int(rank_of(actual(1)) - 1, i8)))
+                                      int_str(int(rank_of(actual(1)) - 1, kind=i8)))
                     x = gen_array(actual(3), TY_NONE)
                     call locate(n)
                     if (x%ty /= src%ty) &
@@ -1209,7 +1209,7 @@ contains
             do ty = 1, TY_LAST_INTRINSIC
                 if (ty == TY_DT .or. wrapper(ty) == 0) cycle
                 call locate(n)
-                w = constant_int(int(wrapper(ty), i8), TY_I8)
+                w = constant_int(int(wrapper(ty), kind=i8), TY_I8)
                 c = temp(TY_L)
                 pc = emit(OP_IEQ, c%slot, dyn%slot, w%slot, 0, 8, at_line, at_col)
                 jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -1378,7 +1378,7 @@ contains
                 v = temp(TY_I4)
                 pc = emit(OP_RANK, v%slot, syms(lookup(nodes(a)%name))%arr, 0, 0, 0, at_line, at_col)
             else
-                v = constant_int(int(rank_of(a), i8), TY_I4)
+                v = constant_int(int(rank_of(a), kind=i8), TY_I4)
             end if
             return
         end if
@@ -1448,7 +1448,7 @@ contains
         ! Arguments given by keyword, after those by position.
         do i = 1, nkw
             if (i <= nargs) then
-                if (kwargs(i) /= 0) call error('argument '//int_str(int(i, i8))//' of '//upper(name)// &
+                if (kwargs(i) /= 0) call error('argument '//int_str(int(i, kind=i8))//' of '//upper(name)// &
                                                ' is given both by position and by keyword')
             else
                 if (kwargs(i) == 0) call error('an argument of '//upper(name)//' before one given by keyword '// &
@@ -1482,7 +1482,7 @@ contains
                 k = int(const_int(kind_node))
                 call locate(n)
                 if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
-                    call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, '// &
+                    call error('LOGICAL kind '//int_str(int(k, kind=i8))//' is not supported; sfort has LOGICAL kinds 1, '// &
                                '2, 4 and 8')
             end if
             v = temp(logical_type(k))
@@ -1582,7 +1582,7 @@ contains
                         v = convert(val_t(x%slot, TY_I4), int_type(k))
                     else if (name == 'huge') then
                         v%ty = t
-                        v%slot = new_slot(BANK_INT, '', .true., ival=int(enums(t - TY_ENUM0)%n, i8))
+                        v%slot = new_slot(BANK_INT, '', .true., ival=int(enums(t - TY_ENUM0)%n, kind=i8))
                     else
                         call error(upper(name)//' is not defined for '//type_name(t))
                     end if
@@ -1782,7 +1782,7 @@ contains
 
         case ('selected_logical_kind')
             call want_args(1)
-            v = constant_int(int(logical_kind_for(int_arg_const(1)), i8), TY_I4)
+            v = constant_int(int(logical_kind_for(int_arg_const(1)), kind=i8), TY_I4)
 
         case ('mod', 'modulo', 'sign', 'dim')
             call want_args(2)
@@ -1893,7 +1893,7 @@ contains
 
         case ('selected_int_kind')
             call want_args(1)
-            v = constant_int(int(int_kind_for(int_arg_const(1)), i8), TY_I4)
+            v = constant_int(int(int_kind_for(int_arg_const(1)), kind=i8), TY_I4)
 
         case ('selected_real_kind')
             v = selected_real_kind_value()
@@ -1994,7 +1994,7 @@ contains
             if (nargs == 3) then
                 z = int_arg(3)
             else
-                z = constant_int(int(8*kind_of(x%ty), i8), TY_I4)
+                z = constant_int(int(8*kind_of(x%ty), kind=i8), TY_I4)
             end if
             v = temp(x%ty)
             pc = emit(OP_ISHFTC, v%slot, x%slot, y%slot, z%slot, kind_of(x%ty), at_line, at_col)
@@ -2061,7 +2061,7 @@ contains
             if (x%ty /= y%ty) call error('the I and J arguments of '//upper(name)//' must have the same kind')
             k = kind_of(x%ty)
             ln = temp(TY_I8)
-            tp = constant_int(int(8*k, i8), TY_I8)
+            tp = constant_int(int(8*k, kind=i8), TY_I8)
             z = convert(z, TY_I8)
             pc = emit(OP_ISUB, ln%slot, tp%slot, z%slot, 0, 8, at_line, at_col)
             v = temp(x%ty)
@@ -2228,7 +2228,7 @@ contains
 
         subroutine want_args(count)
             integer, value :: count
-            if (nargs /= count) call error(upper(name)//' requires '//int_str(int(count, i8))//' argument'// &
+            if (nargs /= count) call error(upper(name)//' requires '//int_str(int(count, kind=i8))//' argument'// &
                                            trim(merge('s', ' ', count /= 1)))
         end subroutine want_args
 
@@ -2419,7 +2419,7 @@ contains
                 end if
             end do
             call locate(n)
-            r = constant_int(int(real_kind_for(prec, rng, radix), i8), TY_I4)
+            r = constant_int(int(real_kind_for(prec, rng, radix), kind=i8), TY_I4)
         end function selected_real_kind_value
 
     end function gen_call
@@ -2492,7 +2492,7 @@ contains
                 kk = int(const_int(actual(i)))
                 call locate(n)
                 if (name == 'achar' .or. name == 'char') then
-                    if (kk /= 1) call error('CHARACTER kind '//int_str(int(kk, i8))//' is not supported (use 1)')
+                    if (kk /= 1) call error('CHARACTER kind '//int_str(int(kk, kind=i8))//' is not supported (use 1)')
                 else if (kk /= 1 .and. kk /= 2 .and. kk /= 4 .and. kk /= 8) then
                     call error(kind_message('INTEGER', kk))
                 end if
@@ -2732,7 +2732,7 @@ contains
             h = dt_handle(x, dt, poly)
             if (h /= 0 .and. poly) then
                 ! The handle's type, or the declared type when it is 0.
-                dv = constant_int(int(dt, i8), TY_I8)
+                dv = constant_int(int(dt, kind=i8), TY_I8)
                 pc = emit(OP_MOVI, t%slot, dv%slot, 0, 0, 0, at_line, at_col)
                 hv = gen_expr(h)
                 call locate(x)
@@ -2753,7 +2753,7 @@ contains
                 if (.not. is_struct(x, dt)) call error_at(x, 'the arguments of '//upper(nm)// &
                                                           ' must be of an extensible derived type or CLASS(*)')
             end if
-            dv = constant_int(int(dt, i8), TY_I8)
+            dv = constant_int(int(dt, kind=i8), TY_I8)
             pc = emit(OP_MOVI, t%slot, dv%slot, 0, 0, 0, at_line, at_col)
         end function dynamic_type
     end function gen_type_inquiry
@@ -2853,9 +2853,9 @@ contains
         do ty = TY_I4, TY_LAST_INTRINSIC
             if (ty == TY_DT) cycle
             if (arr) then
-                cv = constant_int(int(any_type_code(ty), i8), TY_I8)
+                cv = constant_int(int(any_type_code(ty), kind=i8), TY_I8)
             else
-                cv = constant_int(int(wrapper(ty), i8), TY_I8)
+                cv = constant_int(int(wrapper(ty), kind=i8), TY_I8)
             end if
             pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
             jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -2882,9 +2882,9 @@ contains
         do dt = 1, ndtypes
             if (any(wrapper == dt) .or. dtypes(dt)%heap == 0) cycle
             if (arr) then
-                cv = constant_int(int(ANY_ARR_DT + dt, i8), TY_I8)
+                cv = constant_int(int(ANY_ARR_DT + dt, kind=i8), TY_I8)
             else
-                cv = constant_int(int(dt, i8), TY_I8)
+                cv = constant_int(int(dt, kind=i8), TY_I8)
             end if
             pc = emit(OP_IEQ, c%slot, tid%slot, cv%slot, 0, 0, at_line, at_col)
             jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -3082,7 +3082,7 @@ contains
             if (t == TY_STR) then
                 v = constant_int(1_i8, TY_I4)
             else
-                v = constant_int(int(kind_of(t), i8), TY_I4)
+                v = constant_int(int(kind_of(t), kind=i8), TY_I4)
             end if
             return
         end if
@@ -3099,12 +3099,12 @@ contains
             case ('huge'); v = constant_quad(huge(1.0_qp))
             case ('tiny'); v = constant_quad(tiny(1.0_qp))
             case ('epsilon'); v = constant_quad(epsilon(1.0_qp))
-            case ('digits'); v = constant_int(int(digits(1.0_qp), i8), TY_I4)
-            case ('precision'); v = constant_int(int(precision(1.0_qp), i8), TY_I4)
-            case ('range'); v = constant_int(int(range(1.0_qp), i8), TY_I4)
+            case ('digits'); v = constant_int(int(digits(1.0_qp), kind=i8), TY_I4)
+            case ('precision'); v = constant_int(int(precision(1.0_qp), kind=i8), TY_I4)
+            case ('range'); v = constant_int(int(range(1.0_qp), kind=i8), TY_I4)
             case ('radix'); v = constant_int(2_i8, TY_I4)
-            case ('maxexponent'); v = constant_int(int(maxexponent(1.0_qp), i8), TY_I4)
-            case ('minexponent'); v = constant_int(int(minexponent(1.0_qp), i8), TY_I4)
+            case ('maxexponent'); v = constant_int(int(maxexponent(1.0_qp), kind=i8), TY_I4)
+            case ('minexponent'); v = constant_int(int(minexponent(1.0_qp), kind=i8), TY_I4)
             case default; call error('the argument of BIT_SIZE must be INTEGER')
             end select
             return
@@ -3112,51 +3112,51 @@ contains
         select case (name)
         case ('huge')
             select case (t)
-            case (TY_I4); v = constant_int(int(huge(1_i4), i8), TY_I4)
+            case (TY_I4); v = constant_int(int(huge(1_i4), kind=i8), TY_I4)
             case (TY_I8); v = constant_int(huge(1_i8), TY_I8)
-            case (TY_I1, TY_I2); v = constant_int(maskr(8*kind_of(t) - 1, i8), t)
-            case (TY_R4); v = constant_real(real(huge(1.0_sp), dp), TY_R4)
+            case (TY_I1, TY_I2); v = constant_int(maskr(8*kind_of(t) - 1, kind=i8), t)
+            case (TY_R4); v = constant_real(real(huge(1.0_sp), kind=dp), TY_R4)
             case default; v = constant_real(huge(1.0_dp), TY_R8)
             end select
         case ('tiny', 'epsilon')
             if (.not. is_real(t)) call error('the argument of '//upper(name)//' must be REAL')
             if (name == 'tiny') then
-                v = constant_real(merge(real(tiny(1.0_sp), dp), tiny(1.0_dp), t == TY_R4), t)
+                v = constant_real(merge(real(tiny(1.0_sp), kind=dp), tiny(1.0_dp), t == TY_R4), t)
             else
-                v = constant_real(merge(real(epsilon(1.0_sp), dp), epsilon(1.0_dp), t == TY_R4), t)
+                v = constant_real(merge(real(epsilon(1.0_sp), kind=dp), epsilon(1.0_dp), t == TY_R4), t)
             end if
         case ('digits')
             select case (t)
-            case (TY_I4); v = constant_int(int(digits(1_i4), i8), TY_I4)
-            case (TY_I8); v = constant_int(int(digits(1_i8), i8), TY_I4)
-            case (TY_I1, TY_I2); v = constant_int(int(8*kind_of(t) - 1, i8), TY_I4)
-            case (TY_R4); v = constant_int(int(digits(1.0_sp), i8), TY_I4)
-            case default; v = constant_int(int(digits(1.0_dp), i8), TY_I4)
+            case (TY_I4); v = constant_int(int(digits(1_i4), kind=i8), TY_I4)
+            case (TY_I8); v = constant_int(int(digits(1_i8), kind=i8), TY_I4)
+            case (TY_I1, TY_I2); v = constant_int(int(8*kind_of(t) - 1, kind=i8), TY_I4)
+            case (TY_R4); v = constant_int(int(digits(1.0_sp), kind=i8), TY_I4)
+            case default; v = constant_int(int(digits(1.0_dp), kind=i8), TY_I4)
             end select
         case ('precision')
             if (.not. is_real(t)) call error('the argument of PRECISION must be REAL')
-            v = constant_int(merge(int(precision(1.0_sp), i8), int(precision(1.0_dp), i8), t == TY_R4), TY_I4)
+            v = constant_int(merge(int(precision(1.0_sp), kind=i8), int(precision(1.0_dp), kind=i8), t == TY_R4), TY_I4)
         case ('range')
             select case (t)
-            case (TY_I4); v = constant_int(int(range(1_i4), i8), TY_I4)
-            case (TY_I8); v = constant_int(int(range(1_i8), i8), TY_I4)
+            case (TY_I4); v = constant_int(int(range(1_i4), kind=i8), TY_I4)
+            case (TY_I8); v = constant_int(int(range(1_i8), kind=i8), TY_I4)
             case (TY_I1); v = constant_int(2_i8, TY_I4)
             case (TY_I2); v = constant_int(4_i8, TY_I4)
-            case (TY_R4); v = constant_int(int(range(1.0_sp), i8), TY_I4)
-            case default; v = constant_int(int(range(1.0_dp), i8), TY_I4)
+            case (TY_R4); v = constant_int(int(range(1.0_sp), kind=i8), TY_I4)
+            case default; v = constant_int(int(range(1.0_dp), kind=i8), TY_I4)
             end select
         case ('radix')
             v = constant_int(2_i8, TY_I4)
         case ('maxexponent', 'minexponent')
             if (.not. is_real(t)) call error('the argument of '//upper(name)//' must be REAL')
             if (name == 'maxexponent') then
-                v = constant_int(merge(int(maxexponent(1.0_sp), i8), int(maxexponent(1.0_dp), i8), t == TY_R4), TY_I4)
+                v = constant_int(merge(int(maxexponent(1.0_sp), kind=i8), int(maxexponent(1.0_dp), kind=i8), t == TY_R4), TY_I4)
             else
-                v = constant_int(merge(int(minexponent(1.0_sp), i8), int(minexponent(1.0_dp), i8), t == TY_R4), TY_I4)
+                v = constant_int(merge(int(minexponent(1.0_sp), kind=i8), int(minexponent(1.0_dp), kind=i8), t == TY_R4), TY_I4)
             end if
         case default
             if (.not. is_int(t)) call error('the argument of BIT_SIZE must be INTEGER')
-            v = constant_int(int(8*kind_of(t), i8), int_type(kind_of(t)))
+            v = constant_int(int(8*kind_of(t), kind=i8), int_type(kind_of(t)))
         end select
     end function inquiry
 
@@ -3228,7 +3228,7 @@ contains
             if (.not. is_int(t)) call error_at(stat, 'the STAT argument of '//upper(nodes(n)%name)// &
                                                ' must be an INTEGER variable')
             nhidden = nhidden + 1
-            hid = add_symbol('$st'//int_str(int(nhidden, i8)), TY_I4, new_slot(BANK_INT, '', .false.), .false.)
+            hid = add_symbol('$st'//int_str(int(nhidden, kind=i8)), TY_I4, new_slot(BANK_INT, '', .false.), .false.)
             slot = syms(hid)%slot
         end if
         v = temp(x%ty)
@@ -3363,8 +3363,8 @@ contains
         integer, value :: n, k
         value = boz_bits(n)
         if (k == 4) then
-            value = iand(value, int(z'FFFFFFFF', i8))
-            if (btest(value, 31)) value = ior(value, not(int(z'FFFFFFFF', i8)))
+            value = iand(value, int(z'FFFFFFFF', kind=i8))
+            if (btest(value, 31)) value = ior(value, not(int(z'FFFFFFFF', kind=i8)))
         end if
     end function boz_int
 
@@ -3374,7 +3374,7 @@ contains
         integer(i8) :: bits
         bits = boz_bits(n)
         if (k == 4) then
-            value = real(transfer(int(boz_int(n, 4), i4), 1.0_sp), dp)
+            value = real(transfer(int(boz_int(n, 4), kind=i4), 1.0_sp), kind=dp)
         else
             value = transfer(bits, 1.0_dp)
         end if
@@ -3437,7 +3437,7 @@ contains
         end select
         value = 0
         do i = 2, len(text)
-            value = ior(shiftl(value, width), int(index('0123456789abcdef', text(i:i)) - 1, i8))
+            value = ior(shiftl(value, width), int(index('0123456789abcdef', text(i:i)) - 1, kind=i8))
         end do
     end function boz_bits
 

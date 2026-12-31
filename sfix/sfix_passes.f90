@@ -5,11 +5,12 @@
 module sfix_passes
     use sf_ast, only: nodes, nkids, kid
     use sf_ast, only: N_DO, N_DO_WHILE, N_DO_FOREVER, N_FUNCTION, N_GOTO, N_ARITH_IF, N_KWARG, N_INT, &
-                      N_ASSIGN, N_DECL, N_ACCESS, N_PROGRAM, N_MODULE
+                      N_ASSIGN, N_DECL, N_ACCESS, N_PROGRAM, N_MODULE, N_CALL
+    use sf_typing, only: ann, CALLEE_INTRINSIC, TT_NONE, intrinsic_keyword
     use sfix_edits
     implicit none
     private
-    public :: fix_enddo, fix_double_colon
+    public :: fix_enddo, fix_double_colon, fix_intrinsic_keywords
 
 contains
 
@@ -406,6 +407,143 @@ contains
         starts = .false.
         if (len(a) >= len(b)) starts = a(1:len(b)) == b
     end function starts
+
+    ! ------------------------------------------------------------ intrinsic keywords
+
+    !> Arguments of intrinsics given by position that name what they are
+    !> (DIM, KIND, MASK, BACK, NCOPIES, BOUNDARY), and those after them,
+    !> written with their keywords: SUM(A, 1) becomes SUM(A, DIM=1), INT(X, 8)
+    !> INT(X, KIND=8). The tree must be typed (sf_typing's type_file), which
+    !> tells an intrinsic from a function or array of that name, and a MASK
+    !> given second from a DIM; a call whose arguments' types are not known
+    !> is left as written. Only calls on lines 1 to last (the file's own,
+    !> not the context files after it).
+    subroutine fix_intrinsic_keywords(root, last)
+        integer, intent(in) :: root, last
+        !> Nodes seen (a node's fields a to d are not all node numbers).
+        logical, allocatable :: seen(:)
+        allocate (seen(size(nodes)))
+        seen = .false.
+        call walk(root)
+    contains
+        recursive subroutine walk(n)
+            integer, intent(in) :: n
+            integer :: k
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
+            if (nodes(n)%kind == N_CALL .and. n <= size(ann)) then
+                if (ann(n)%callee == CALLEE_INTRINSIC .and. nodes(n)%line >= 1 .and. nodes(n)%line <= last) &
+                    call keywords(n)
+            end if
+            call walk(nodes(n)%a)
+            call walk(nodes(n)%b)
+            call walk(nodes(n)%c)
+            call walk(nodes(n)%d)
+            do k = 1, nkids(n)
+                call walk(kid(n, k))
+            end do
+        end subroutine walk
+    end subroutine fix_intrinsic_keywords
+
+    !> The keywords for intrinsic reference e, as one group of edits.
+    subroutine keywords(e)
+        integer, intent(in) :: e
+        integer :: j, x, g, ln, c
+        logical :: mask_first, typed
+        character(:), allocatable :: kw, t, nm
+        g = 0
+        mask_first = .false.
+        nm = nodes(e)%name
+        t = line_text(nodes(e)%line)
+        ! (Where the parser saw the name: not a call it rewrote, as
+        ! gfortran's DBLE.)
+        c = nodes(e)%col
+        if (c < 1 .or. c + len(nm) - 1 > len(t)) return
+        if (lower(t(c:c + len(nm) - 1)) /= nm) return
+        do j = 1, nkids(e)
+            x = kid(e, j)
+            if (nodes(x)%kind == N_KWARG) exit
+            kw = intrinsic_keyword(nm, j, x, mask_first)
+            if (len(kw) == 0) cycle
+            if (g == 0) g = new_group('keywords   line '//itoa(nodes(e)%line)//': '//nm)
+            ! (A MASK given second is told from a DIM by its type.)
+            typed = .true.
+            if (x <= size(ann)) then
+                typed = ann(x)%ty /= TT_NONE
+            else
+                typed = .false.
+            end if
+            if (.not. typed .and. (kw == 'dim' .or. kw == 'mask')) then
+                call drop_group(g, 'the type of argument '//itoa(j)//' is not known')
+                return
+            end if
+            call arg_start(x, ln, c)
+            if (ln == 0) then
+                call drop_group(g, 'argument '//itoa(j)//' was not found')
+                return
+            end if
+            call add_edit(g, ln, c, 0, cased(kw, t(nodes(e)%col:nodes(e)%col + len(nm) - 1))//'=')
+        end do
+    end subroutine keywords
+
+    !> Where argument x starts in the text (line ln, column c), or ln = 0:
+    !> the first of its nodes, before any parentheses around it, just after
+    !> the comma before it (and the blanks after that) or at the start of a
+    !> continuation line.
+    subroutine arg_start(x, ln, c)
+        integer, intent(in) :: x
+        integer, intent(out) :: ln, c
+        integer :: k
+        character(:), allocatable :: t
+        ln = huge(1)
+        c = huge(1)
+        call first_of(x)
+        if (ln == huge(1)) then
+            ln = 0
+            return
+        end if
+        t = line_text(ln)
+        if (c > len(t) + 1) then
+            ln = 0
+            return
+        end if
+        k = c - 1
+        do while (k >= 1)
+            if (t(k:k) /= ' ' .and. t(k:k) /= '(') exit
+            k = k - 1
+        end do
+        if (k >= 1) then
+            if (t(k:k) /= ',' .and. .not. (t(k:k) == '&' .and. len_trim(t(1:k - 1)) == 0)) then
+                ln = 0
+                return
+            end if
+        end if
+        c = k + 1
+        do while (c <= len(t))
+            if (t(c:c) /= ' ') exit
+            c = c + 1
+        end do
+    contains
+        recursive subroutine first_of(n)
+            integer, intent(in) :: n
+            integer :: q
+            if (n <= 0) return
+            if (nodes(n)%line >= 1) then
+                if (nodes(n)%line < ln .or. (nodes(n)%line == ln .and. nodes(n)%col < c)) then
+                    ln = nodes(n)%line
+                    c = nodes(n)%col
+                end if
+            end if
+            call first_of(nodes(n)%a)
+            call first_of(nodes(n)%b)
+            call first_of(nodes(n)%c)
+            call first_of(nodes(n)%d)
+            do q = 1, nkids(n)
+                call first_of(kid(n, q))
+            end do
+        end subroutine first_of
+    end subroutine arg_start
 
     ! ------------------------------------------------------------ text
 

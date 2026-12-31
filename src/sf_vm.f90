@@ -471,10 +471,10 @@ contains
                 x = geti(a); y = geti(b)
                 if (k < 8) then
                     r = x + y
-                    if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, i16), k)
+                    if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, kind=i16), k)
                 else
                     if ((y > 0 .and. x > MAX8 - y) .or. (y < 0 .and. x < MIN8 - y)) then
-                        r = wrapped(int(x, i16) + y, 8)
+                        r = wrapped(int(x, kind=i16) + y, 8)
                     else
                         r = x + y
                     end if
@@ -484,10 +484,10 @@ contains
                 x = geti(a); y = geti(b)
                 if (k < 8) then
                     r = x - y
-                    if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, i16), k)
+                    if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, kind=i16), k)
                 else
                     if ((y < 0 .and. x > MAX8 + y) .or. (y > 0 .and. x < MIN8 + y)) then
-                        r = wrapped(int(x, i16) - y, 8)
+                        r = wrapped(int(x, kind=i16) - y, 8)
                     else
                         r = x - y
                     end if
@@ -556,7 +556,7 @@ contains
             case (OP_RPOW)
                 u = getr(a); w = getr(b)
                 if (k == 4) then
-                    call setr(d, real(real(u, sp)**real(w, sp), dp), 4)
+                    call setr(d, real(real(u, kind=sp)**real(w, kind=sp), kind=dp), 4)
                 else
                     call setr(d, u**w, 8)
                 end if
@@ -565,13 +565,13 @@ contains
                 u = getr(a); x = geti(b)
                 if (k == 4) then
                     if (c == 4) then
-                        call setr(d, real(real(u, sp)**int(x, i4), dp), 4)
+                        call setr(d, real(real(u, kind=sp)**int(x, kind=i4), kind=dp), 4)
                     else
-                        call setr(d, real(real(u, sp)**x, dp), 4)
+                        call setr(d, real(real(u, kind=sp)**x, kind=dp), 4)
                     end if
                 else
                     if (c == 4) then
-                        call setr(d, u**int(x, i4), 8)
+                        call setr(d, u**int(x, kind=i4), 8)
                     else
                         call setr(d, u**x, 8)
                     end if
@@ -590,7 +590,7 @@ contains
                 ! of real_binary4/8)
                 u = getr(a); w = getr(b)
                 if (k == 4) then
-                    call setr(d, real(real_binary4(op, real(u, sp), real(w, sp), c), dp), 4)
+                    call setr(d, real(real_binary4(op, real(u, kind=sp), real(w, kind=sp), c), kind=dp), 4)
                 else
                     call setr(d, real_binary8(op, u, w, c), 8)
                 end if
@@ -598,7 +598,7 @@ contains
                 ! d = f(a) of REAL kind k, f the F_ code c (SQRT, EXP, SIN, ...)
                 u = getr(a)
                 if (k == 4) then
-                    call setr(d, real(real_func4(c, real(u, sp)), dp), 4)
+                    call setr(d, real(real_func4(c, real(u, kind=sp)), kind=dp), 4)
                 else
                     call setr(d, real_func8(c, u), 8)
                 end if
@@ -645,7 +645,7 @@ contains
                 call box_clear(a)
             case (OP_RANK)
                 ! d = the rank of array a (an assumed-rank dummy's is its actual's)
-                call seti(d, int(arrs(a)%rank, i8))
+                call seti(d, int(arrs(a)%rank, kind=i8))
             case (OP_TRANSFER)
                 call transfer_op(d, a, b, c, k)
             case (OP_TOKENIZE)
@@ -680,17 +680,17 @@ contains
                 if (k < 8 .and. (x > int_max(k) .or. x < int_min(k))) then
                     ! (With -fwrapv, its low-order bits, as gfortran keeps.)
                     if (.not. wrap_ints) &
-                        call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER('//int_str(int(k, i8))//')')
-                    x = wrapped(int(x, i16), k)
+                        call fail('INTEGER value '//int_str(x)//' does not fit in INTEGER('//int_str(int(k, kind=i8))//')')
+                    x = wrapped(int(x, kind=i16), k)
                 end if
                 call seti(d, x)
             case (OP_CVT_I_R)
                 ! d = REAL(a, k) of INTEGER a
                 x = geti(a)
                 if (k == 4) then
-                    call setr(d, real(real(x, sp), dp), 4)
+                    call setr(d, real(real(x, kind=sp), kind=dp), 4)
                 else
-                    call setr(d, real(x, dp), 8)
+                    call setr(d, real(x, kind=dp), 8)
                 end if
             case (OP_CVT_R_R)
                 ! d = REAL(a, k) of REAL a (rounded to kind 4 when k = 4)
@@ -968,9 +968,9 @@ contains
                     else if (ex1(1) > 0) then
                         if (k/10 == 4) then
                             if (mod(k, 10) == 0) then
-                                arrs(d)%rv(1:ex1(1)) = real(bessel_jn(int(n1), int(n2), real(getr(c), sp)), dp)
+                                arrs(d)%rv(1:ex1(1)) = real(bessel_jn(int(n1), int(n2), real(getr(c), kind=sp)), kind=dp)
                             else
-                                arrs(d)%rv(1:ex1(1)) = real(bessel_yn(int(n1), int(n2), real(getr(c), sp)), dp)
+                                arrs(d)%rv(1:ex1(1)) = real(bessel_yn(int(n1), int(n2), real(getr(c), kind=sp)), kind=dp)
                             end if
                         else
                             if (mod(k, 10) == 0) then
@@ -1038,7 +1038,7 @@ contains
                 ! accessors into it.
                 call array_op(op, d, a, b, c, k)
             case default
-                call fail('internal error: unknown opcode '//int_str(int(op, i8)))
+                call fail('internal error: unknown opcode '//int_str(int(op, kind=i8)))
             end select
         end do
     end subroutine vm_run
@@ -1058,13 +1058,13 @@ contains
         select case (what)
         case (1, 2)
             call c_cpu_times(user, sys)
-            gnu_rparts = [real(real(user, sp), dp), real(real(sys, sp), dp)]
+            gnu_rparts = [real(real(user, kind=sp), kind=dp), real(real(sys, kind=sp), kind=dp)]
             if (what == 2 .and. user >= 0) then
                 gnu_rparts = gnu_rparts - gnu_dtime_last
-                gnu_dtime_last = [real(real(user, sp), dp), real(real(sys, sp), dp)]
+                gnu_dtime_last = [real(real(user, kind=sp), kind=dp), real(real(sys, kind=sp), kind=dp)]
             end if
         case (4, 5)
-            if (c_time_parts(int(geti(a), c_int64_t), merge(1_c_int, 0_c_int, what == 4), gnu_iparts) == 0) &
+            if (c_time_parts(int(geti(a), kind=c_int64_t), merge(1_c_int, 0_c_int, what == 4), gnu_iparts) == 0) &
                 gnu_iparts = 0
         case (6, 7)
             call date_and_time(values=v)
@@ -1093,7 +1093,7 @@ contains
                 else
                     call cpu_time(x4)
                 end if
-                x8 = real(x4, dp)
+                x8 = real(x4, kind=dp)
             else
                 if (which == S_RANDOM_NUMBER) then
                     call random_number(x8)
@@ -1151,19 +1151,19 @@ contains
         case (S_PROC_VALUE)
             ! A procedure value, a forward one replaced (see sf_bytecode).
             if (geti(a) < 0) then
-                call seti(s, int(prog%pfwd(-geti(a)), i8))
+                call seti(s, int(prog%pfwd(-geti(a)), kind=i8))
             else
                 call seti(s, geti(a))
             end if
         case (S_IRAND, S_RAND, S_SRAND)
             ! gfortran's IRAND, RAND and SRAND (see sf_bytecode).
             if (which == S_SRAND) then
-                n8 = int(geti(a), i4)
+                n8 = int(geti(a), kind=i4)
                 gnu_rand_seed = merge(n8, 123459876_i8, n8 /= 0)
                 return
             end if
             n8 = 0
-            if (b == 1) n8 = int(geti(a), i4)
+            if (b == 1) n8 = int(geti(a), kind=i4)
             if (n8 == 1) then
                 gnu_rand_seed = 123459876
             else if (n8 /= 0) then
@@ -1183,23 +1183,23 @@ contains
             else
                 ! (The number less one, its low 9 bits cleared, over 2**31:
                 ! exact in single precision.)
-                rb(s) = real(iand(gnu_rand_seed - 1, not(511_i8)), dp)/2147483648.0_dp
+                rb(s) = real(iand(gnu_rand_seed - 1, not(511_i8)), kind=dp)/2147483648.0_dp
                 rdf(s) = .true.
             end if
         case (S_GNU_CLOCK)
             call gnu_clock(b, a)
             if (b <= 2) then
-                rb(s) = real(real(gnu_rparts(1), sp) + real(gnu_rparts(2), sp), dp)
+                rb(s) = real(real(gnu_rparts(1), kind=sp) + real(gnu_rparts(2), kind=sp), kind=dp)
                 rdf(s) = .true.
             else if (b == 3) then
-                call seti(s, int(c_time_now(), i8))
+                call seti(s, int(c_time_now(), kind=i8))
             end if
         case (S_GNU_PART)
             if (k == 4) then
                 rb(s) = gnu_rparts(b)
                 rdf(s) = .true.
             else
-                call seti(s, int(gnu_iparts(b), i8))
+                call seti(s, int(gnu_iparts(b), kind=i8))
             end if
         case (S_GNU_CTIME)
             ! As C's asctime: "Wed Dec 16 08:04:38 2026", the day blank-padded.
@@ -1222,7 +1222,7 @@ contains
             end block
         case (S_GNU_SLEEP)
             flush (output_unit)
-            if (geti(a) > 0) call c_sleep_ms(int(min(geti(a), 2000000_i8)*1000, c_int))
+            if (geti(a) > 0) call c_sleep_ms(int(min(geti(a), 2000000_i8)*1000, kind=c_int))
         case (S_GNU_ABORT)
             ! As libgfortran: a message on standard error, then C's abort.
             flush (output_unit)
@@ -1237,20 +1237,20 @@ contains
                 integer :: f, at
                 flush (output_unit)
                 call place(prog%line(pc), where, at)
-                write (error_unit, '(a)') '#0  '//where//':'//int_str(int(at, i8))
+                write (error_unit, '(a)') '#0  '//where//':'//int_str(int(at, kind=i8))
                 do f = csp, 1, -1
                     call place(prog%line(call_stack(f)), where, at)
-                    write (error_unit, '(a)') '#'//int_str(int(csp - f + 1, i8))//'  '//where//':'// &
-                        int_str(int(at, i8))
+                    write (error_unit, '(a)') '#'//int_str(int(csp - f + 1, kind=i8))//'  '//where//':'// &
+                        int_str(int(at, kind=i8))
                 end do
             end block
         case (S_ARR_TYPE)
             ! The dynamic type of CLASS(*) array a: its bank*32 + its kind, or
             ! ANY_ARR_DT + the derived type of the objects of its handles.
             if (arrs(a)%dyn_dt > 0) then
-                call seti(s, int(ANY_ARR_DT + arrs(a)%dyn_dt, i8))
+                call seti(s, int(ANY_ARR_DT + arrs(a)%dyn_dt, kind=i8))
             else
-                call seti(s, int(arrs(a)%bank*32 + arrs(a)%kind, i8))
+                call seti(s, int(arrs(a)%bank*32 + arrs(a)%kind, kind=i8))
             end if
         case (S_ARR_SET_DT)
             ! Array a holds handles to objects of derived type k (for CLASS(*)).
@@ -1291,9 +1291,9 @@ contains
             n8 = geti(a)
             if (n8 < 1 .or. n8 > k) then
                 if (b == 1) call fail('the value '//int_str(n8)//' read for an enumeration type is not from 1 to '// &
-                                      int_str(int(k, i8)))
+                                      int_str(int(k, kind=i8)))
                 call fail('the ordinal '//int_str(n8)//' of an enumeration constructor is not from 1 to '// &
-                          int_str(int(k, i8)))
+                          int_str(int(k, kind=i8)))
             end if
             call seti(s, n8)
         case (S_ENUM_NEXT, S_ENUM_PREV)
@@ -1317,13 +1317,13 @@ contains
             ! A CONTIGUOUS dummy: a copy in gfortran, so contiguous.
             arrs(a)%strided = .false.
         case (S_EXEC_EXIT)
-            call seti(s, int(exec_exit, i8))
+            call seti(s, int(exec_exit, kind=i8))
         case (S_EXEC_WAIT)
             ! (SYSTEM's STATUS outside Windows: what the C library's system
             ! returns, a wait status, the exit status times 256.)
-            call seti(s, merge(256*int(exec_exit, i8), int(exec_exit, i8), exec_exit >= 0 .and. exec_exit <= 255))
+            call seti(s, merge(256*int(exec_exit, kind=i8), int(exec_exit, kind=i8), exec_exit >= 0 .and. exec_exit <= 255))
         case (S_EXEC_CMDSTAT)
-            call seti(s, int(exec_cmdstat, i8))
+            call seti(s, int(exec_cmdstat, kind=i8))
         case (S_EXEC_MSG)
             cb(s)%s = trim(exec_msg)
             cdf(s) = .true.
@@ -1440,7 +1440,7 @@ contains
             call reset_entry(s)
             ! (C_NULL_PTR: the pointer is disassociated.)
             if (addr == 0) return
-            h = int(modulo(addr/8, int(NCLOC, i8)))
+            h = int(modulo(addr/8, int(NCLOC, kind=i8)))
             if (cloc_addr(h) == addr) then
                 code = cloc_code(h)
                 if (code /= k) call fail('C_F_POINTER: the pointer''s type or kind differs from that of the object '// &
@@ -1479,7 +1479,7 @@ contains
             integer(i8), intent(in) :: ad
             integer, intent(in) :: cd
             integer :: hh
-            hh = int(modulo(ad/8, int(NCLOC, i8)))
+            hh = int(modulo(ad/8, int(NCLOC, kind=i8)))
             cloc_addr(hh) = ad
             cloc_code(hh) = cd
         end subroutine remember
@@ -1524,8 +1524,8 @@ contains
         x4 = 0
         y4 = 0
         if (k == 4) then
-            if (ieee_is_finite(x)) x4 = real(x, sp)
-            if (ieee_is_finite(y)) y4 = real(y, sp)
+            if (ieee_is_finite(x)) x4 = real(x, kind=sp)
+            if (ieee_is_finite(y)) y4 = real(y, kind=sp)
         end if
         select case (which)
         case (S_IEEE_IS_NAN); call setl(s, ieee_is_nan(x))
@@ -1545,11 +1545,11 @@ contains
             do j = 1, 11
                 if (c == class_of(j)) exit
             end do
-            call seti(s, int(min(j, 11), i8))
+            call seti(s, int(min(j, 11), kind=i8))
         case (S_IEEE_VALUE)
             j = int(geti(a))
             if (k == 4 .and. j /= 1) then
-                call setr(s, real(ieee_value(x4, class_of(j)), dp), 4)
+                call setr(s, real(ieee_value(x4, class_of(j)), kind=dp), 4)
             else
                 ! (A signaling NaN of kind 4 stays one as kind 8.)
                 rb(s) = ieee_value(x, class_of(j))
@@ -1561,20 +1561,20 @@ contains
         case (S_IEEE_NEXT_AFTER)
             ! Y is converted to the kind of X, as by gfortran.
             if (k == 4) then
-                call setr(s, real(ieee_next_after(real(x, sp), real(y, sp)), dp), 4)
+                call setr(s, real(ieee_next_after(real(x, kind=sp), real(y, kind=sp)), kind=dp), 4)
             else
                 call setr(s, ieee_next_after(x, y), 8)
             end if
         case (S_IEEE_LOGB)
             if (k == 4) then
-                call setr(s, real(ieee_logb(real(x, sp)), dp), 4)
+                call setr(s, real(ieee_logb(real(x, kind=sp)), kind=dp), 4)
             else
                 call setr(s, ieee_logb(x), 8)
             end if
         case (S_IEEE_SCALB)
             j = int(max(min(geti(b), 100000_i8), -100000_i8))
             if (k == 4) then
-                call setr(s, real(ieee_scalb(real(x, sp), j), dp), 4)
+                call setr(s, real(ieee_scalb(real(x, kind=sp), j), kind=dp), 4)
             else
                 call setr(s, ieee_scalb(x, j), 8)
             end if
@@ -1582,7 +1582,7 @@ contains
             fma_c = x
         case (S_IEEE_FMA)
             if (k == 4) then
-                call setr(s, real(ieee_fma(real(x, sp), real(y, sp), real(fma_c, sp)), dp), 4)
+                call setr(s, real(ieee_fma(real(x, kind=sp), real(y, kind=sp), real(fma_c, kind=sp)), kind=dp), 4)
             else
                 call setr(s, ieee_fma(x, y, fma_c), 8)
             end if
@@ -1615,7 +1615,7 @@ contains
                 do j = 1, 11
                     if (c == class_of(j)) exit
                 end do
-                call seti(s, int(min(j, 11), i8))
+                call seti(s, int(min(j, 11), kind=i8))
             case (S_IEEE_VALUE); call setq(s, ieee_value(p, class_of(int(geti(a)))))
             case (S_IEEE_COPY_SIGN); call setq(s, ieee_copy_sign(p, q))
             case (S_IEEE_REM); call setq(s, ieee_rem(p, q))
@@ -1738,10 +1738,10 @@ contains
                 cb(s)%s = trim(buf)
                 cdf(s) = .true.
             else
-                call seti(s, int(st, i8))
+                call seti(s, int(st, kind=i8))
             end if
         case (S_ARG_COUNT)
-            call seti(s, int(size(program_args), i8))
+            call seti(s, int(size(program_args), kind=i8))
         case (S_ARG_VALUE, S_ARG_LENGTH, S_ARG_STATUS)
             n = int(geti(a))
             st = 0
@@ -1756,8 +1756,8 @@ contains
             end if
             select case (which)
             case (S_ARG_VALUE); cb(s)%s = text; cdf(s) = .true.
-            case (S_ARG_LENGTH); call seti(s, int(len(text), i8))
-            case default; call seti(s, int(st, i8))
+            case (S_ARG_LENGTH); call seti(s, int(len(text), kind=i8))
+            case default; call seti(s, int(st, kind=i8))
             end select
         case (S_CMD_VALUE, S_CMD_LENGTH, S_CMD_STATUS)
             text = program_name
@@ -1766,7 +1766,7 @@ contains
             end do
             select case (which)
             case (S_CMD_VALUE); cb(s)%s = text; cdf(s) = .true.
-            case (S_CMD_LENGTH); call seti(s, int(len(text), i8))
+            case (S_CMD_LENGTH); call seti(s, int(len(text), kind=i8))
             case default; call seti(s, 0_i8)
             end select
         case default
@@ -1781,8 +1781,8 @@ contains
                 end if
                 cb(s)%s = text
                 cdf(s) = .true.
-            case (S_ENV_LENGTH); call seti(s, int(ln, i8))
-            case default; call seti(s, int(st, i8))
+            case (S_ENV_LENGTH); call seti(s, int(ln, kind=i8))
+            case default; call seti(s, int(st, kind=i8))
             end select
         end select
     end subroutine command_line_op
@@ -1797,7 +1797,7 @@ contains
         if (.not. arrs(a)%alloc) call not_allocated(a)
         call random_seed(size=n)
         if (arrs(a)%n < n) call fail('the '//merge('PUT', 'GET', which == S_SEED_PUT)//' argument of RANDOM_SEED has '// &
-                                     int_str(arrs(a)%n)//' elements; it needs at least '//int_str(int(n, i8)))
+                                     int_str(arrs(a)%n)//' elements; it needs at least '//int_str(int(n, kind=i8)))
         allocate (seed(n))
         if (which == S_SEED_PUT) then
             do i = 1, n
@@ -1839,7 +1839,7 @@ contains
                 return
             end if
             z = getz(a)
-            call add_real(real(z, dp), k)
+            call add_real(real(z, kind=dp), k)
             call add_real(aimag(z), k)
         case (OP_PRINT_STR); call ub_add(getc(a))
         case default
@@ -1850,17 +1850,17 @@ contains
             select case (arrs(a)%bank)
             case (BANK_INT)
                 if (arrs(a)%kind == 1) then
-                    call ub_add(transfer(int(arrs(a)%iv(1:n), int8), repeat(' ', int(n))))
+                    call ub_add(transfer(int(arrs(a)%iv(1:n), kind=int8), repeat(' ', int(n))))
                 else if (arrs(a)%kind == 2) then
-                    call ub_add(transfer(int(arrs(a)%iv(1:n), int16), repeat(' ', int(2*n))))
+                    call ub_add(transfer(int(arrs(a)%iv(1:n), kind=int16), repeat(' ', int(2*n))))
                 else if (arrs(a)%kind == 4) then
-                    call ub_add(transfer(int(arrs(a)%iv(1:n), i4), repeat(' ', int(4*n))))
+                    call ub_add(transfer(int(arrs(a)%iv(1:n), kind=i4), repeat(' ', int(4*n))))
                 else
                     call ub_add(transfer(arrs(a)%iv(1:n), repeat(' ', int(8*n))))
                 end if
             case (BANK_REAL)
                 if (arrs(a)%kind == 4) then
-                    call ub_add(transfer(real(arrs(a)%rv(1:n), sp), repeat(' ', int(4*n))))
+                    call ub_add(transfer(real(arrs(a)%rv(1:n), kind=sp), repeat(' ', int(4*n))))
                 else
                     call ub_add(transfer(arrs(a)%rv(1:n), repeat(' ', int(8*n))))
                 end if
@@ -1898,7 +1898,7 @@ contains
             select case (kk)
             case (1); call ub_add(achar(iand(x, 255_i8)))
             case (2); call ub_add(achar(iand(x, 255_i8))//achar(iand(shiftr(x, 8), 255_i8)))
-            case (4); call ub_add(transfer(int(x, i4), '1234'))
+            case (4); call ub_add(transfer(int(x, kind=i4), '1234'))
             case default; call ub_add(transfer(x, '12345678'))
             end select
         end subroutine add_int
@@ -1906,7 +1906,7 @@ contains
             real(dp), intent(in) :: x
             integer, intent(in) :: kk
             if (kk == 4) then
-                call ub_add(transfer(real(x, sp), '1234'))
+                call ub_add(transfer(real(x, kind=sp), '1234'))
             else
                 call ub_add(transfer(x, '12345678'))
             end if
@@ -1925,10 +1925,10 @@ contains
         character(*), intent(in) :: s
         character(:), allocatable :: big
         integer(i8) :: need
-        need = ulen + len(s, i8)
+        need = ulen + len(s, kind=i8)
         if (.not. allocated(ubuf)) allocate (character(max(need, 256_i8)) :: ubuf)
-        if (need > len(ubuf, i8)) then
-            allocate (character(max(need, 2*len(ubuf, i8))) :: big)
+        if (need > len(ubuf, kind=i8)) then
+            allocate (character(max(need, 2*len(ubuf, kind=i8))) :: big)
             big(1:ulen) = ubuf(1:ulen)
             call move_alloc(big, ubuf)
         end if
@@ -1947,7 +1947,7 @@ contains
         if (.not. allocated(ubuf)) allocate (character(256) :: ubuf)
         if (is_seq_unit(u)) then
             if (ulen > huge(m)) call fail('records longer than 2147483647 bytes are not supported')
-            m = int(ulen, i4)
+            m = int(ulen, kind=i4)
             write (u, iostat=out_ios, iomsg=msg) m, ubuf(1:ulen), m
             ! The record written is the last one of the file.
             if (out_ios == 0) then
@@ -1971,7 +1971,7 @@ contains
         character(512) :: msg
         q = pend_pos
         pend_pos = 0
-        if (.not. stream) call fail('POS= is not allowed in a '//what//' on unit '//int_str(int(u, i8))// &
+        if (.not. stream) call fail('POS= is not allowed in a '//what//' on unit '//int_str(int(u, kind=i8))// &
                                     ', which is not connected for stream access')
         msg = ''
         if (what == 'READ') then
@@ -2001,7 +2001,7 @@ contains
             read (rd_unit, iostat=ios, iomsg=msg) rd_rec, m2
         end if
         if (ios < 0) then
-            call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+            call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, kind=i8)), 'End of file')
         else if (ios > 0) then
             call read_error(ios, trim(msg))
         end if
@@ -2020,14 +2020,14 @@ contains
             msg = ''
             read (rd_unit, iostat=ios, iomsg=msg) b
             if (ios < 0) then
-                call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, kind=i8)), 'End of file')
                 return
             else if (ios > 0) then
                 call read_error(ios, trim(msg))
                 return
             end if
         else
-            if (rd_rpos + n > len(rd_rec, i8)) then
+            if (rd_rpos + n > len(rd_rec, kind=i8)) then
                 call read_error(5016, 'I/O past end of record on unformatted file')
                 return
             end if
@@ -2046,30 +2046,30 @@ contains
         logical :: short
         select case (op)
         case (OP_READ_INT)
-            if (.not. unf_bytes(int(k, i8), b)) return
+            if (.not. unf_bytes(int(k, kind=i8), b)) return
             if (k == 1) then
-                call seti(d, int(transfer(b, 0_int8), i8))
+                call seti(d, int(transfer(b, 0_int8), kind=i8))
             else if (k == 2) then
-                call seti(d, int(transfer(b, 0_int16), i8))
+                call seti(d, int(transfer(b, 0_int16), kind=i8))
             else if (k == 4) then
-                call seti(d, int(transfer(b, 0_i4), i8))
+                call seti(d, int(transfer(b, 0_i4), kind=i8))
             else
                 call seti(d, transfer(b, 0_i8))
             end if
         case (OP_READ_REAL)
-            if (.not. unf_bytes(int(k, i8), b)) return
+            if (.not. unf_bytes(int(k, kind=i8), b)) return
             if (k == 4) then
-                call setr(d, real(transfer(b, 0.0_sp), dp), 4)
+                call setr(d, real(transfer(b, 0.0_sp), kind=dp), 4)
             else if (k == 16) then
                 call setq(d, transfer(b, 0.0_qp))
             else
                 call setr(d, transfer(b, 0.0_dp), 8)
             end if
         case (OP_READ_LOG)
-            if (.not. unf_bytes(int(lkind(k), i8), b)) return
+            if (.not. unf_bytes(int(lkind(k), kind=i8), b)) return
             call setl(d, verify(b, achar(0)) /= 0)
         case (OP_READ_COMPLEX)
-            if (.not. unf_bytes(int(2*k, i8), b)) return
+            if (.not. unf_bytes(int(2*k, kind=i8), b)) return
             if (k == 16) then
                 call setcq(d, transfer(b, (0.0_qp, 0.0_qp)))
             else if (k == 4) then
@@ -2078,7 +2078,7 @@ contains
                 call setz(d, transfer(b, (0.0_dp, 0.0_dp)), 8)
             end if
         case (OP_READ_CHAR)
-            if (.not. unf_bytes(len(cb(d)%s, i8), b)) return
+            if (.not. unf_bytes(len(cb(d)%s, kind=i8), b)) return
             cb(d)%s = b
             cdf(d) = .true.
         case (OP_READ_ARRAY)
@@ -2094,13 +2094,13 @@ contains
                 short = .false.
                 if (rd_stream) then
                     inquire (unit=rd_unit, pos=p, size=sz)
-                    if (sz >= 0 .and. int(sz - p + 1, i8) < w*n) then
-                        n = max(int(sz - p + 1, i8), 0_i8)/w
+                    if (sz >= 0 .and. int(sz - p + 1, kind=i8) < w*n) then
+                        n = max(int(sz - p + 1, kind=i8), 0_i8)/w
                         short = .true.
                     end if
                 end if
                 if (n == 0) then
-                    if (short) call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                    if (short) call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, kind=i8)), 'End of file')
                     return
                 end if
                 if (.not. unf_bytes(w*n, b)) return
@@ -2131,7 +2131,7 @@ contains
                     do i = 1, n
                         call mark_defined(a, i)
                     end do
-                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, kind=i8)), 'End of file')
                     return
                 end if
             case (BANK_COMPLEX)
@@ -2143,14 +2143,14 @@ contains
                 end if
             case default
                 do i = 1, n
-                    if (.not. unf_bytes(len(arrs(a)%sv(i)%s, i8), b)) return
+                    if (.not. unf_bytes(len(arrs(a)%sv(i)%s, kind=i8), b)) return
                     arrs(a)%sv(i)%s = b
                 end do
             end select
             call mark_all_defined(a)
         case (OP_READ_END)
             ! The rest of a sequential record is skipped.
-            if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, i8))
+            if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, kind=i8))
             if (rd_iomsg /= 0 .and. rd_code /= 0) call set_message(rd_iomsg, rd_gmsg)
             rd_iomsg = 0
             rd_unf = .false.
@@ -2201,7 +2201,7 @@ contains
             unformatted = .false.
             call unf_write(out_unit)
             if (wr_iostat /= 0) then
-                call seti(wr_iostat, int(out_ios, i8))
+                call seti(wr_iostat, int(out_ios, kind=i8))
             else if (out_ios /= 0) then
                 call fail(out_msg)
             end if
@@ -2221,7 +2221,7 @@ contains
         end if
         if (.not. capture) then
             if (wr_iostat /= 0) then
-                call seti(wr_iostat, int(out_ios, i8))
+                call seti(wr_iostat, int(out_ios, kind=i8))
             else if (out_ios /= 0) then
                 call fail(out_msg)
             end if
@@ -2259,17 +2259,17 @@ contains
                 if (c == 0) then
                     why = 'an internal WRITE to a CHARACTER scalar can produce only one record'
                 else
-                    why = 'the internal WRITE produced '//int_str(int(size(lens), i8))//' records, more than the '// &
-                          int_str(int(cap, i8))//' elements of "'//aname(c)//'"'
+                    why = 'the internal WRITE produced '//int_str(int(size(lens), kind=i8))//' records, more than the '// &
+                          int_str(int(cap, kind=i8))//' elements of "'//aname(c)//'"'
                 end if
             else if (any(lens > l)) then
                 code = -2
-                why = 'the internal WRITE produced '//int_str(int(maxval(lens), i8))//' characters, more than the '// &
-                      'length '//int_str(int(l, i8))//' of '//what
+                why = 'the internal WRITE produced '//int_str(int(maxval(lens), kind=i8))//' characters, more than the '// &
+                      'length '//int_str(int(l, kind=i8))//' of '//what
             end if
             if (code /= 0) then
                 if (wr_iostat == 0) call fail(why)
-                call seti(wr_iostat, int(code, i8))
+                call seti(wr_iostat, int(code, kind=i8))
                 if (wr_iomsg /= 0) call set_message(wr_iomsg, trim(merge('End of file  ', 'End of record', code == -1)))
                 return
             end if
@@ -2284,7 +2284,7 @@ contains
             do i = 1, size(lens)
                 arrs(c)%sv(i)%s = fit(text(p + 1:p + lens(i)), l)
                 p = p + lens(i)
-                if (arrs(c)%tracked) call mark_defined(c, int(i, i8))
+                if (arrs(c)%tracked) call mark_defined(c, int(i, kind=i8))
             end do
         end subroutine internal_records
     end subroutine print_end
@@ -2331,7 +2331,7 @@ contains
         capture = .false.
     contains
         subroutine busy()
-            call fail('an I/O statement on unit '//int_str(int(unit, i8))//' was started while another one on '// &
+            call fail('an I/O statement on unit '//int_str(int(unit, kind=i8))//' was started while another one on '// &
                       'that unit was in progress (by a function called in its list)')
         end subroutine busy
     end subroutine push_print
@@ -2389,10 +2389,10 @@ contains
             case (OP_PRINT_STR); call fmt_string(getc(a))
             case (OP_PRINT_COMPLEX)
                 if (k == 16) then
-                    call fmt_real16(real(getcq(a), qp))
+                    call fmt_real16(real(getcq(a), kind=qp))
                     if (len(fmt_error) == 0) call fmt_real16(aimag(getcq(a)))
                 else
-                    call fmt_real(real(getz(a), dp), k)
+                    call fmt_real(real(getz(a), kind=dp), k)
                     if (len(fmt_error) == 0) call fmt_real(aimag(getz(a)), k)
                 end if
             case default
@@ -2407,13 +2407,13 @@ contains
                         if (arrs(a)%kind == 16) then
                             call fmt_real16(transfer(arrs(a)%zv(i), 0.0_qp))
                         else
-                            call fmt_real(real(arrs(a)%zv(i), dp), arrs(a)%kind)
+                            call fmt_real(real(arrs(a)%zv(i), kind=dp), arrs(a)%kind)
                             if (len(fmt_error) == 0) call fmt_real(aimag(arrs(a)%zv(i)), arrs(a)%kind)
                         end if
                     case (BANK_CHAR)
                         if (arrs(a)%kind == 16) then
                             ! (COMPLEX(16): its bytes.)
-                            call fmt_real16(real(transfer(arrs(a)%sv(i)%s, (0.0_qp, 0.0_qp)), qp))
+                            call fmt_real16(real(transfer(arrs(a)%sv(i)%s, (0.0_qp, 0.0_qp)), kind=qp))
                             if (len(fmt_error) == 0) &
                                 call fmt_real16(aimag(transfer(arrs(a)%sv(i)%s, (0.0_qp, 0.0_qp))))
                         else
@@ -2653,7 +2653,7 @@ contains
             ! d = temporary, a = array whose shape it takes (lower bounds 1);
             ! k = 1: d keeps which elements are defined
             if (.not. arrs(a)%alloc) call not_allocated(a)
-            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, k == 1)
+            call arr_allocate(d, spread(1_i8, dim=1, ncopies=MAX_RANK), arrs(a)%ext, k == 1)
         case (OP_REALLOC_LIKE)
             ! d = allocatable variable, a = value; k = 1 to take the value's lower bounds
             if (.not. arrs(a)%alloc) call not_allocated(a)
@@ -2677,7 +2677,7 @@ contains
             ! d = temporary, a = array
             if (.not. arrs(a)%alloc) call not_allocated(a)
             call require_defined(a)
-            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, .false.)
+            call arr_allocate(d, spread(1_i8, dim=1, ncopies=MAX_RANK), arrs(a)%ext, .false.)
             call copy_elements(a, d)
 
         ! ---------------------------------------------------- sections
@@ -2729,7 +2729,7 @@ contains
             if (a /= 0) then
                 call arr_allocate(d, arrs(a)%lo, sec_shape(), .false.)
             else
-                call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+                call arr_allocate(d, spread(1_i8, dim=1, ncopies=MAX_RANK), sec_shape(), .false.)
             end if
 
         ! ---------------------------------------------------- array intrinsics
@@ -2813,7 +2813,7 @@ contains
             ! defined
             call unbind(d, a)
         case default
-            call fail('internal error: unknown array opcode '//int_str(int(op, i8)))
+            call fail('internal error: unknown array opcode '//int_str(int(op, kind=i8)))
         end select
     end subroutine array_op
 
@@ -4167,7 +4167,7 @@ contains
         select case (bank)
         case (BANK_INT); ib(a) = finit_ival; idf(a) = .true.
         case (BANK_REAL); rb(a) = finit_rval; rdf(a) = .true.
-        case (BANK_COMPLEX); zb(a) = cmplx(finit_rval, finit_rval, dp); zdf(a) = .true.
+        case (BANK_COMPLEX); zb(a) = cmplx(finit_rval, finit_rval, kind=dp); zdf(a) = .true.
         case (BANK_CHAR)
             if (.not. allocated(cb(a)%s)) cb(a)%s = ''
             cb(a)%s = repeat(achar(finit_cval), len(cb(a)%s))
@@ -4184,7 +4184,7 @@ contains
         select case (arrs(a)%bank)
         case (BANK_INT); arrs(a)%iv(1:arrs(a)%n) = finit_ival
         case (BANK_REAL); arrs(a)%rv(1:arrs(a)%n) = finit_rval
-        case (BANK_COMPLEX); arrs(a)%zv(1:arrs(a)%n) = cmplx(finit_rval, finit_rval, dp)
+        case (BANK_COMPLEX); arrs(a)%zv(1:arrs(a)%n) = cmplx(finit_rval, finit_rval, kind=dp)
         case (BANK_CHAR)
             do i = 1, arrs(a)%n
                 if (.not. allocated(arrs(a)%sv(i)%s)) arrs(a)%sv(i)%s = repeat(' ', max(arrs(a)%clen, 0))
@@ -4267,7 +4267,7 @@ contains
         integer(i8) :: pos(MAX_RANK), t, n, off
         integer :: s
         s = sec_arr
-        call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .true.)
+        call arr_allocate(d, spread(1_i8, dim=1, ncopies=MAX_RANK), sec_shape(), .true.)
         call sec_strides(d)
         ! (A zero-size section of a CHARACTER array has its element length.)
         if (arrs(d)%bank == BANK_CHAR) arrs(d)%zlen = element_len(s)
@@ -4396,7 +4396,7 @@ contains
         if (keep_bounds) then
             call arr_allocate(d, arrs(a)%lo, arrs(a)%ext, .true.)
         else
-            call arr_allocate(d, spread(1_i8, 1, MAX_RANK), arrs(a)%ext, .true.)
+            call arr_allocate(d, spread(1_i8, dim=1, ncopies=MAX_RANK), arrs(a)%ext, .true.)
         end if
     end subroutine realloc_like
 
@@ -4555,7 +4555,7 @@ contains
         if (i >= VIEW_ROW) i = i - ANY_SHIFT
         v = int(-i)
         if (.not. heap_col(a)) call fail('internal error: index '//int_str(i - 1)//' of array "'//aname(a)//'"')
-        if (v < 1 .or. v > nviews) call fail('internal error: no view '//int_str(int(v, i8)))
+        if (v < 1 .or. v > nviews) call fail('internal error: no view '//int_str(int(v, kind=i8)))
         t = views(v)%dt
         s = prog%view_scratch
         if (a == prog%hier(prog%type_root(t))%v(1)) then
@@ -4622,12 +4622,12 @@ contains
             view_hash = 0
         end if
         sz = size(view_hash)
-        slot = int(modulo(ieor(key/8, int(t, c_intptr_t)*40503_c_intptr_t), int(sz, c_intptr_t))) + 1
+        slot = int(modulo(ieor(key/8, int(t, kind=c_intptr_t)*40503_c_intptr_t), int(sz, kind=c_intptr_t))) + 1
         do
             v = view_hash(slot)
             if (v == 0) exit
             if (same_view(v)) then
-                call seti(d, -int(v, i8))
+                call seti(d, -int(v, kind=i8))
                 return
             end if
             slot = modulo(slot, sz) + 1
@@ -4647,7 +4647,7 @@ contains
         end do
         view_hash(slot) = nviews
         if (2*nviews > sz) call rehash()
-        call seti(d, -int(nviews, i8))
+        call seti(d, -int(nviews, kind=i8))
     contains
         logical function same_view(v) result(yes)
             integer, intent(in) :: v
@@ -4671,7 +4671,7 @@ contains
             do j = 1, nviews
                 kk = 0
                 if (size(views(j)%d) > 0) kk = elem_addr(views(j)%d(1))
-                s2 = int(modulo(ieor(kk/8, int(views(j)%dt, c_intptr_t)*40503_c_intptr_t), int(nsz, c_intptr_t))) + 1
+                s2 = int(modulo(ieor(kk/8, int(views(j)%dt, kind=c_intptr_t)*40503_c_intptr_t), int(nsz, kind=c_intptr_t))) + 1
                 do while (view_hash(s2) /= 0)
                     s2 = modulo(s2, nsz) + 1
                 end do
@@ -4737,7 +4737,7 @@ contains
         if (arrs(id)%rank == 1) then
             where = 'of array "'//aname(id)//'"'
         else
-            where = 'of dimension '//int_str(int(dm, i8))//' of array "'//aname(id)//'"'
+            where = 'of dimension '//int_str(int(dm, kind=i8))//' of array "'//aname(id)//'"'
         end if
         call fail('index '//int_str(x)//' is outside the bounds '//int_str(arrs(id)%lo(dm))//':'// &
                   int_str(arrs(id)%lo(dm) + arrs(id)%ext(dm) - 1)//' '//where)
@@ -4762,7 +4762,7 @@ contains
         integer(i8) :: x
         x = geti(s)
         if (x < 1 .or. x > arrs(a)%rank) &
-            call fail('DIM='//int_str(x)//' is out of range for an array of rank '//int_str(int(arrs(a)%rank, i8)))
+            call fail('DIM='//int_str(x)//' is out of range for an array of rank '//int_str(int(arrs(a)%rank, kind=i8)))
         dm = int(x)
     end function dim_arg
 
@@ -4848,7 +4848,7 @@ contains
     subroutine past_last(id, dm, x)
         integer, intent(in) :: id, dm
         integer(i8), intent(in) :: x
-        call fail('an element of column '//int_str(x)//' of dimension '//int_str(int(dm, i8))//' of array "'// &
+        call fail('an element of column '//int_str(x)//' of dimension '//int_str(int(dm, kind=i8))//' of array "'// &
                   aname(id)//'" is past the last of the '//int_str(arrs(id)%n)//' elements of its actual argument')
     end subroutine past_last
 
@@ -4994,7 +4994,7 @@ contains
         integer(i8) :: pos(MAX_RANK), t, n, off
         integer :: s
         s = sec_arr
-        call arr_allocate(d, spread(1_i8, 1, MAX_RANK), sec_shape(), .false.)
+        call arr_allocate(d, spread(1_i8, dim=1, ncopies=MAX_RANK), sec_shape(), .false.)
         call sec_strides(d)
         ! (A zero-size section of a CHARACTER array has its element length.)
         if (arrs(d)%bank == BANK_CHAR) arrs(d)%zlen = element_len(s)
@@ -5292,7 +5292,7 @@ contains
     real(dp) function huge_real(k)
         integer, intent(in) :: k
         if (k == 4) then
-            huge_real = real(huge(1.0_sp), dp)
+            huge_real = real(huge(1.0_sp), kind=dp)
         else
             huge_real = huge(1.0_dp)
         end if
@@ -5319,10 +5319,10 @@ contains
             if (k == 4) then
                 allocate (t4(n, 1))
                 do i = 0, n - 1
-                    t4(i + 1, 1) = real(x(first + i*stride), sp)
+                    t4(i + 1, 1) = real(x(first + i*stride), kind=sp)
                 end do
                 associate (v => norm2(t4, dim=1))
-                    r = real(v(1), dp)
+                    r = real(v(1), kind=dp)
                 end associate
             else
                 allocate (t8(n, 1))
@@ -5360,7 +5360,7 @@ contains
         real(dp), intent(in) :: v
         integer, intent(in) :: k
         if (k == 4) then
-            round_kind = real(real(v, sp), dp)
+            round_kind = real(real(v, kind=sp), kind=dp)
         else
             round_kind = v
         end if
@@ -5479,17 +5479,17 @@ contains
                 end if
             else
                 if (arrs(a)%rank == 2 .and. arrs(b)%rank == 2) then
-                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
-                                           reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])))
-                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), kind=sp), [n, m]), &
+                                           reshape(real(arrs(b)%rv(1:m*p), kind=sp), [m, p])))
+                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), kind=dp)
                     end associate
                 else if (arrs(a)%rank == 2) then
-                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), real(arrs(b)%rv(1:m), sp)))
-                        arrs(d)%rv(1:n) = real(r, dp)
+                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), kind=sp), [n, m]), real(arrs(b)%rv(1:m), kind=sp)))
+                        arrs(d)%rv(1:n) = real(r, kind=dp)
                     end associate
                 else
-                    associate (r => matmul(real(arrs(a)%rv(1:m), sp), reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])))
-                        arrs(d)%rv(1:p) = real(r, dp)
+                    associate (r => matmul(real(arrs(a)%rv(1:m), kind=sp), reshape(real(arrs(b)%rv(1:m*p), kind=sp), [m, p])))
+                        arrs(d)%rv(1:p) = real(r, kind=dp)
                     end associate
                 end if
             end if
@@ -5559,32 +5559,32 @@ contains
             select case (tflags)
             case (1)
                 if (arrs(b)%rank == 2) then
-                    associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), sp), [m, n])), &
-                                           reshape(real(arrs(b)%rv(1:m*p), sp), [m, p])))
-                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                    associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), kind=sp), [m, n])), &
+                                           reshape(real(arrs(b)%rv(1:m*p), kind=sp), [m, p])))
+                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), kind=dp)
                     end associate
                 else
-                    associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), sp), [m, n])), &
-                                           real(arrs(b)%rv(1:m), sp)))
-                        arrs(d)%rv(1:n) = real(r, dp)
+                    associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), kind=sp), [m, n])), &
+                                           real(arrs(b)%rv(1:m), kind=sp)))
+                        arrs(d)%rv(1:n) = real(r, kind=dp)
                     end associate
                 end if
             case (2)
                 if (arrs(a)%rank == 2) then
-                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), sp), [n, m]), &
-                                           transpose(reshape(real(arrs(b)%rv(1:p*m), sp), [p, m]))))
-                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                    associate (r => matmul(reshape(real(arrs(a)%rv(1:n*m), kind=sp), [n, m]), &
+                                           transpose(reshape(real(arrs(b)%rv(1:p*m), kind=sp), [p, m]))))
+                        arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), kind=dp)
                     end associate
                 else
-                    associate (r => matmul(real(arrs(a)%rv(1:m), sp), &
-                                           transpose(reshape(real(arrs(b)%rv(1:p*m), sp), [p, m]))))
-                        arrs(d)%rv(1:p) = real(r, dp)
+                    associate (r => matmul(real(arrs(a)%rv(1:m), kind=sp), &
+                                           transpose(reshape(real(arrs(b)%rv(1:p*m), kind=sp), [p, m]))))
+                        arrs(d)%rv(1:p) = real(r, kind=dp)
                     end associate
                 end if
             case default
-                associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), sp), [m, n])), &
-                                       transpose(reshape(real(arrs(b)%rv(1:p*m), sp), [p, m]))))
-                    arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), dp)
+                associate (r => matmul(transpose(reshape(real(arrs(a)%rv(1:m*n), kind=sp), [m, n])), &
+                                       transpose(reshape(real(arrs(b)%rv(1:p*m), kind=sp), [p, m]))))
+                    arrs(d)%rv(1:n*p) = real(reshape(r, [n*p]), kind=dp)
                 end associate
             end select
         end subroutine matmul_t4
@@ -5598,7 +5598,7 @@ contains
         integer(i8), intent(in) :: x, y
         integer, intent(in) :: k
         if (add_overflows(x, y, k)) then
-            r = wrapped(int(x, i16) + y, k)
+            r = wrapped(int(x, kind=i16) + y, k)
         else
             r = x + y
         end if
@@ -5640,7 +5640,7 @@ contains
         call require_defined(s)
         if (arrs(s)%n /= arrs(d)%rank) &
             call fail('the SHAPE argument of RESHAPE has '//int_str(arrs(s)%n)//' elements, not '// &
-                      int_str(int(arrs(d)%rank, i8)))
+                      int_str(int(arrs(d)%rank, kind=i8)))
         one = 1
         ext = 0
         n = 1
@@ -5687,14 +5687,14 @@ contains
             end do
             if (order /= 0) then
                 if (arrs(order)%n /= r) call fail('the ORDER argument of RESHAPE must have '// &
-                                                  int_str(int(r, i8))//' elements')
+                                                  int_str(int(r, kind=i8))//' elements')
                 seen = .false.
                 do q = 1, r
                     w = int(arrs(order)%iv(q))
                     if (w < 1 .or. w > r) call fail('the ORDER argument of RESHAPE is not a permutation of 1 to '// &
-                                                    int_str(int(r, i8)))
+                                                    int_str(int(r, kind=i8)))
                     if (seen(w)) call fail('the ORDER argument of RESHAPE is not a permutation of 1 to '// &
-                                           int_str(int(r, i8)))
+                                           int_str(int(r, kind=i8)))
                     seen(w) = .true.
                     perm(q) = w
                 end do
@@ -5762,7 +5762,7 @@ contains
         r = arrs(a)%rank
         x = geti(sdim)
         if (x < 1 .or. x > r + 1) call fail('DIM='//int_str(x)//' is out of range for SPREAD of an array of rank '// &
-                                           int_str(int(r, i8)))
+                                           int_str(int(r, kind=i8)))
         dm = int(x)
         ncop = max(geti(scopies), 0_i8)
         one = 1
@@ -5819,7 +5819,7 @@ contains
                 call require_defined(x)
                 if (arrs(x)%n * arrs(a)%ext(dm) /= arrs(a)%n .and. arrs(a)%n > 0) &
                     call fail('the '//trim(merge('SHIFT   ', 'BOUNDARY', k == 1))//' argument does not have the '// &
-                              'shape of the array without dimension '//int_str(int(dm, i8)))
+                              'shape of the array without dimension '//int_str(int(dm, kind=i8)))
             end associate
         end do
         one = 1
@@ -6153,8 +6153,8 @@ contains
             if (mk < 100) then
                 if (mk < 8) oor = iv > int_max(mk) .or. iv < int_min(mk)
             else
-                hi = merge(real(huge(1.0_sp), qp), real(huge(1.0_dp), qp), mk == 104)
-                oor = abs(real(iv, qp)) > hi
+                hi = merge(real(huge(1.0_sp), kind=qp), real(huge(1.0_dp), kind=qp), mk == 104)
+                oor = abs(real(iv, kind=qp)) > hi
             end if
             return
         end if
@@ -6162,11 +6162,11 @@ contains
             oor = mk < 100
             return
         end if
-        v = real(getr(a), qp)
+        v = real(getr(a), kind=qp)
         if (mk >= 100) then
             ! (An infinity is a value of every REAL kind.)
-            if (abs(v) > real(huge(1.0_dp), qp)) return
-            if (mk == 104) oor = abs(v) > real(huge(1.0_sp), qp)
+            if (abs(v) > real(huge(1.0_dp), kind=qp)) return
+            if (mk == 104) oor = abs(v) > real(huge(1.0_sp), kind=qp)
             return
         end if
         rnd = .false.
@@ -6177,9 +6177,9 @@ contains
             v = aint(v)
         end if
         if (mk < 8) then
-            oor = v > real(int_max(mk), qp) .or. v < real(int_min(mk), qp)
+            oor = v > real(int_max(mk), kind=qp) .or. v < real(int_min(mk), kind=qp)
         else
-            oor = v > real(huge(1_i8), qp) .or. v < -real(huge(1_i8), qp) - 1
+            oor = v > real(huge(1_i8), kind=qp) .or. v < -real(huge(1_i8), kind=qp) - 1
         end if
     end function out_of_range_op
 
@@ -6208,29 +6208,29 @@ contains
             return
         end if
         if (kk/10 == 4) then
-            s2 = real(start(merge(n2, n1, jn)), sp)
-            call put(merge(m, 1, jn), real(s2, dp))
+            s2 = real(start(merge(n2, n1, jn)), kind=sp)
+            call put(merge(m, 1, jn), real(s2, kind=dp))
             if (m == 1) return
-            s1 = real(start(merge(n2 - 1, n1 + 1, jn)), sp)
-            call put(merge(m - 1, 2, jn), real(s1, dp))
-            sx2 = 2.0_sp/real(x, sp)
+            s1 = real(start(merge(n2 - 1, n1 + 1, jn)), kind=sp)
+            call put(merge(m - 1, 2, jn), real(s1, kind=dp))
+            sx2 = 2.0_sp/real(x, kind=sp)
             do i = 2, m - 1
-                st = sx2*real(merge(n2 - i + 1, n1 + i - 1, jn), sp)
+                st = sx2*real(merge(n2 - i + 1, n1 + i - 1, jn), kind=sp)
                 st = st*s1
                 st = st - s2
-                call put(merge(m - i, i + 1, jn), real(st, dp))
+                call put(merge(m - i, i + 1, jn), real(st, kind=dp))
                 s2 = s1
                 s1 = st
             end do
         else
-            d2 = real(start(merge(n2, n1, jn)), dp)
+            d2 = real(start(merge(n2, n1, jn)), kind=dp)
             call put(merge(m, 1, jn), d2)
             if (m == 1) return
-            d1 = real(start(merge(n2 - 1, n1 + 1, jn)), dp)
+            d1 = real(start(merge(n2 - 1, n1 + 1, jn)), kind=dp)
             call put(merge(m - 1, 2, jn), d1)
             dx2 = 2.0_dp/x
             do i = 2, m - 1
-                dt = dx2*real(merge(n2 - i + 1, n1 + i - 1, jn), dp)
+                dt = dx2*real(merge(n2 - i + 1, n1 + i - 1, jn), kind=dp)
                 dt = dt*d1
                 dt = dt - d2
                 call put(merge(m - i, i + 1, jn), dt)
@@ -6242,9 +6242,9 @@ contains
         real(qp) function start(n) result(r)
             integer, intent(in) :: n
             if (jn) then
-                r = bessel_jn(n, real(x, qp))
+                r = bessel_jn(n, real(x, kind=qp))
             else
-                r = bessel_yn(n, real(x, qp))
+                r = bessel_yn(n, real(x, kind=qp))
             end if
         end function start
 
@@ -6269,8 +6269,8 @@ contains
         if (.not. arrs(a)%alloc) call not_allocated(a)
         call require_defined(a)
         r = arrs(a)%rank
-        if (dm < 1 .or. dm > r) call fail('DIM='//int_str(int(dm, i8))//' is out of range for an array of rank '// &
-                                          int_str(int(r, i8)))
+        if (dm < 1 .or. dm > r) call fail('DIM='//int_str(int(dm, kind=i8))//' is out of range for an array of rank '// &
+                                          int_str(int(r, kind=i8)))
         if (loc_mask /= 0) then
             if (arrs(loc_mask)%n /= arrs(a)%n) call fail('the MASK argument does not conform to the array')
         end if
@@ -6510,7 +6510,7 @@ contains
             logical :: no_sep
             no_sep = nml_ents(e)%bank == BANK_CHAR .and. nml_ents(e)%kind /= 16 .and. nml_delim == 'NONE'
             if (count > 1) then
-                line = line//' '//int_str(int(count, i8))//'*'//adjustl(text)
+                line = line//' '//int_str(int(count, kind=i8))//'*'//adjustl(text)
             else
                 line = line//text
             end if
@@ -6721,7 +6721,7 @@ contains
                 end do
                 if (nd /= r) then
                     call read_error(IOSTAT_BAD_VALUE, 'the namelist object '//nml_ents(e)%name//' has rank '// &
-                                    int_str(int(r, i8)))
+                                    int_str(int(r, kind=i8)))
                     allocate (pos(0))
                     return
                 end if
@@ -7033,14 +7033,14 @@ contains
             select case (arrs(x)%bank)
             case (BANK_INT)
                 select case (arrs(x)%kind)
-                case (1); b = bytes_of(transfer(int(arrs(x)%iv(j), int8), m))
-                case (2); b = bytes_of(transfer(int(arrs(x)%iv(j), int16), m))
-                case (4); b = bytes_of(transfer(int(arrs(x)%iv(j), int32), m))
+                case (1); b = bytes_of(transfer(int(arrs(x)%iv(j), kind=int8), m))
+                case (2); b = bytes_of(transfer(int(arrs(x)%iv(j), kind=int16), m))
+                case (4); b = bytes_of(transfer(int(arrs(x)%iv(j), kind=int32), m))
                 case default; b = bytes_of(transfer(arrs(x)%iv(j), m))
                 end select
             case (BANK_REAL)
                 if (arrs(x)%kind == 4) then
-                    b = bytes_of(transfer(real(arrs(x)%rv(j), sp), m))
+                    b = bytes_of(transfer(real(arrs(x)%rv(j), kind=sp), m))
                 else
                     b = bytes_of(transfer(arrs(x)%rv(j), m))
                 end if
@@ -7095,7 +7095,7 @@ contains
                 end select
             case (BANK_REAL)
                 if (arrs(x)%kind == 4) then
-                    arrs(x)%rv(j) = real(transfer(c, r4), dp)
+                    arrs(x)%rv(j) = real(transfer(c, r4), kind=dp)
                 else
                     arrs(x)%rv(j) = transfer(c, r8)
                 end if
@@ -7211,7 +7211,7 @@ contains
                         open (newunit=u, file=file, status=status, action=action, position=position, form=form, &
                               access=host_access, recl=int(geti(io_slot(IO_RECL))), iostat=ios, iomsg=msg)
                         if (ios == 0) then
-                            call seti(io_slot(IO_NEWUNIT), int(u, i8))
+                            call seti(io_slot(IO_NEWUNIT), int(u, kind=i8))
                             call in_forget(u)
                         end if
                     else
@@ -7233,7 +7233,7 @@ contains
                               iostat=ios, iomsg=msg)
                     end if
                     if (ios == 0) then
-                        call seti(io_slot(IO_NEWUNIT), int(u, i8))
+                        call seti(io_slot(IO_NEWUNIT), int(u, kind=i8))
                         call in_forget(u)
                     end if
                 else
@@ -7289,7 +7289,7 @@ contains
             if (ios == 0) then
                 if (io_slot(IO_EXIST) /= 0) call setl(io_slot(IO_EXIST), ex)
                 if (io_slot(IO_OPENED) /= 0) call setl(io_slot(IO_OPENED), op)
-                if (io_slot(IO_NUMBER) /= 0) call seti(io_slot(IO_NUMBER), int(num, i8))
+                if (io_slot(IO_NUMBER) /= 0) call seti(io_slot(IO_NUMBER), int(num, kind=i8))
                 if (io_slot(IO_NAME) /= 0) call set_text(IO_NAME, trim(nm))
                 call inquire_more()
             end if
@@ -7307,7 +7307,7 @@ contains
             flush (u, iostat=ios, iomsg=msg)
         end select
         if (io_slot(IO_IOSTAT) /= 0) then
-            call seti(io_slot(IO_IOSTAT), int(ios, i8))
+            call seti(io_slot(IO_IOSTAT), int(ios, kind=i8))
         else if (ios /= 0) then
             call fail(trim(msg))
         end if
@@ -7341,7 +7341,7 @@ contains
             integer, intent(in) :: u
             character(*), intent(in) :: what
             if (u == 0 .or. u == 5 .or. u == 6) &
-                call fail('cannot '//what//' unit '//int_str(int(u, i8))//', which is preconnected')
+                call fail('cannot '//what//' unit '//int_str(int(u, kind=i8))//', which is preconnected')
         end subroutine check_preconnected
         !> The other INQUIRE specifiers, as the host's INQUIRE gives them (a
         !> sequential unformatted file, opened as a stream, is sequential).
@@ -7514,7 +7514,7 @@ contains
             if (c > 0) text = getc(c)
             rd_unit = 5
             if (d /= 0) rd_unit = int(geti(d))
-            if (rd_unit == 6 .or. rd_unit == 0) call fail('cannot read from unit '//int_str(int(rd_unit, i8))// &
+            if (rd_unit == 6 .or. rd_unit == 0) call fail('cannot read from unit '//int_str(int(rd_unit, kind=i8))// &
                                                        ', which is for output')
             rd_unf = a == -1
             if (pend_pos /= 0 .and. (.not. rd_unf .or. c /= 0)) then
@@ -7555,7 +7555,7 @@ contains
                 else if (rd_unit == 5) then
                     call read_error(-1, 'end of file on standard input', 'End of file')
                 else
-                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, i8)), 'End of file')
+                    call read_error(-1, 'end of file on unit '//int_str(int(rd_unit, kind=i8)), 'End of file')
                 end if
             end if
         case (OP_READ_OPTS)
@@ -7604,12 +7604,12 @@ contains
         case (OP_READ_END)
             if (rd_formatted .and. .not. rd_failed .and. .not. rd_noadv) call fmt_in_end()
             call check_eor()
-            if (rd_size /= 0) call seti(rd_size, int(in_size, i8))
+            if (rd_size /= 0) call seti(rd_size, int(in_size, kind=i8))
             if (rd_noadv .and. .not. rd_failed) call in_keep()
             rd_noadv = .false.
             rd_size = 0
             in_noadv = .false.
-            if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, i8))
+            if (rd_iostat /= 0) call seti(rd_iostat, int(rd_code, kind=i8))
             if (rd_iomsg /= 0 .and. rd_code /= 0) call set_message(rd_iomsg, rd_gmsg)
             rd_iomsg = 0
             call in_end()
@@ -7628,7 +7628,7 @@ contains
         r = trim(hm)
         if (.not. list) return
         at = index(r, 'item 1')
-        if (at > 0) r = r(1:at + 4)//int_str(int(rd_item, i8))//r(at + 6:)
+        if (at > 0) r = r(1:at + 4)//int_str(int(rd_item, kind=i8))//r(at + 6:)
     end function host_message
 
     !> A field of the previous item ran past the end of the record (of a
@@ -7641,7 +7641,7 @@ contains
         if (rd_unit == 5) then
             call read_error(-2, 'end of record on standard input', 'End of record')
         else
-            call read_error(-2, 'end of record on unit '//int_str(int(rd_unit, i8)), 'End of record')
+            call read_error(-2, 'end of record on unit '//int_str(int(rd_unit, kind=i8)), 'End of record')
         end if
     end subroutine check_eor
 
@@ -7682,7 +7682,7 @@ contains
             if (in_eor) rd_eor = .true.
             if (len(fmt_error) > 0) then
                 if (fmt_error == 'end of file') then
-                    call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)), 'End of file')
+                    call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, kind=i8)), 'End of file')
                 else
                     call read_error(IOSTAT_BAD_VALUE, fmt_error)
                 end if
@@ -7701,7 +7701,7 @@ contains
                 if (tok == ';') return
             end if
             text = tok
-        case (LD_EOF); call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, i8)), 'End of file')
+        case (LD_EOF); call read_error(-1, 'end of file reading input item '//int_str(int(rd_item, kind=i8)), 'End of file')
         end select
     end subroutine next_input
 
@@ -7839,7 +7839,7 @@ contains
             call next_input('R', 0, text, hfmt, quoted)
             if (rd_failed .or. .not. allocated(text)) return
             if (.not. convert_real(text, hfmt, quoted, 16, rv, im)) return
-            v = cmplx(re, im, qp)
+            v = cmplx(re, im, kind=qp)
             ok = .true.
             return
         end if
@@ -7852,7 +7852,7 @@ contains
         if (.not. ok) then
             if (quoted .or. len_trim(hm) == 0) hm = 'Bad complex value in item 1 of list input'
             call read_error(IOSTAT_BAD_VALUE, 'bad COMPLEX value "'//trim(text)//'" for input item '// &
-                            int_str(int(rd_item, i8)), host_message(hm, .true.))
+                            int_str(int(rd_item, kind=i8)), host_message(hm, .true.))
         end if
     end function read_complex16
 
@@ -7867,7 +7867,7 @@ contains
         integer :: ios
         ok = .false.
         if (rd_formatted) then
-            re = real(v, dp)
+            re = real(v, kind=dp)
             im = aimag(v)
             call next_input('R', 0, text, hfmt, quoted)
             if (rd_failed .or. .not. allocated(text)) return
@@ -7875,7 +7875,7 @@ contains
             call next_input('R', 0, text, hfmt, quoted)
             if (rd_failed .or. .not. allocated(text)) return
             if (.not. convert_real(text, hfmt, quoted, k, im)) return
-            v = cmplx(re, im, dp)
+            v = cmplx(re, im, kind=dp)
             ok = .true.
             return
         end if
@@ -7895,7 +7895,7 @@ contains
         if (.not. ok) then
             if (quoted .or. len_trim(hm) == 0) hm = 'Bad complex value in item 1 of list input'
             call read_error(IOSTAT_BAD_VALUE, 'bad COMPLEX value "'//trim(text)//'" for input item '// &
-                            int_str(int(rd_item, i8)), host_message(hm, .true.))
+                            int_str(int(rd_item, kind=i8)), host_message(hm, .true.))
         end if
     end function read_complex
 
@@ -7946,12 +7946,12 @@ contains
         ok = ios == 0
         if (.not. ok) then
             if (quoted) then
-                hm = 'Bad integer for item '//int_str(int(rd_item, i8))//' in list input'
+                hm = 'Bad integer for item '//int_str(int(rd_item, kind=i8))//' in list input'
             else
                 hm = host_message(hm, hfmt == '*')
             end if
             call read_error(IOSTAT_BAD_VALUE, 'bad INTEGER value "'//trim(text)//'" for input item '// &
-                                      int_str(int(rd_item, i8)), trim(hm))
+                                      int_str(int(rd_item, kind=i8)), trim(hm))
         end if
     end function convert_int
 
@@ -7982,7 +7982,7 @@ contains
                 else
                     read (text, hfmt, iostat=ios, iomsg=hm) v4
                 end if
-                v = real(v4, dp)
+                v = real(v4, kind=dp)
             else
                 if (hfmt == '*') then
                     read (text, *, iostat=ios, iomsg=hm) v
@@ -7994,12 +7994,12 @@ contains
         ok = ios == 0
         if (.not. ok) then
             if (quoted) then
-                hm = 'Bad real number in item '//int_str(int(rd_item, i8))//' of list input'
+                hm = 'Bad real number in item '//int_str(int(rd_item, kind=i8))//' of list input'
             else
                 hm = host_message(hm, hfmt == '*')
             end if
             call read_error(IOSTAT_BAD_VALUE, 'bad REAL value "'//trim(text)//'" for input item '// &
-                                      int_str(int(rd_item, i8)), trim(hm))
+                                      int_str(int(rd_item, kind=i8)), trim(hm))
         end if
     end function convert_real
 
@@ -8021,12 +8021,12 @@ contains
         ok = ios == 0
         if (.not. ok) then
             if (quoted) then
-                hm = 'Bad logical value while reading item '//int_str(int(rd_item, i8))
+                hm = 'Bad logical value while reading item '//int_str(int(rd_item, kind=i8))
             else
                 hm = host_message(hm, hfmt == '*')
             end if
             call read_error(IOSTAT_BAD_VALUE, 'bad LOGICAL value "'//trim(text)//'" for input item '// &
-                                      int_str(int(rd_item, i8)), trim(hm))
+                                      int_str(int(rd_item, kind=i8)), trim(hm))
         end if
     end function convert_logical
 
@@ -8088,8 +8088,8 @@ contains
             j = int(x)
         end if
         if (i <= j .and. (i < 1 .or. j > n)) &
-            call fail('substring ('//int_str(int(i, i8))//':'//int_str(int(j, i8))//') is outside "'// &
-                      cname_of(s)//'", which has length '//int_str(int(n, i8)))
+            call fail('substring ('//int_str(int(i, kind=i8))//':'//int_str(int(j, kind=i8))//') is outside "'// &
+                      cname_of(s)//'", which has length '//int_str(int(n, kind=i8)))
     end subroutine substring_bounds
 
     !> The CHARACTER operations (OP_CMOV to OP_ACLEN): moves, assignment with
@@ -8200,14 +8200,14 @@ contains
         end select
         if (f == CF_LEN) then
             ! An inquiry: the value need not be defined.
-            call seti(d, int(len(cb(a)%s), i8))
+            call seti(d, int(len(cb(a)%s), kind=i8))
             return
         end if
         s = getc(a)
         back = .false.
         if (e /= 0) back = getl(e)
         select case (f)
-        case (CF_LEN_TRIM); call seti(d, int(len_trim(s), i8))
+        case (CF_LEN_TRIM); call seti(d, int(len_trim(s), kind=i8))
         case (CF_TRIM)
             cb(d)%s = trim(s)
             cdf(d) = .true.
@@ -8219,7 +8219,7 @@ contains
             cdf(d) = .true.
         case (CF_INDEX)
             t = getc(b)
-            call seti(d, int(index(s, t, back), i8))
+            call seti(d, int(index(s, t, back=back), kind=i8))
         case (CF_SPLIT)
             ! (SPLIT: slot d holds POS, and gets the next delimiter's.)
             t = getc(b)
@@ -8228,7 +8228,7 @@ contains
                 if (x < 1 .or. x > len(s) + 1) &
                     call fail('the POS argument of SPLIT, '//int_str(x)//', is not from 1 to '// &
                               int_str(len(s) + 1_i8)//' with BACK true')
-                call seti(d, int(scan(s(1:x - 1), t, .true.), i8))
+                call seti(d, int(scan(s(1:x - 1), t, back=.true.), kind=i8))
             else
                 if (x < 0 .or. x > len(s)) &
                     call fail('the POS argument of SPLIT, '//int_str(x)//', is not from 0 to '//int_str(len(s) + 0_i8))
@@ -8240,10 +8240,10 @@ contains
             end if
         case (CF_SCAN)
             t = getc(b)
-            call seti(d, int(scan(s, t, back), i8))
+            call seti(d, int(scan(s, t, back=back), kind=i8))
         case (CF_VERIFY)
             t = getc(b)
-            call seti(d, int(verify(s, t, back), i8))
+            call seti(d, int(verify(s, t, back=back), kind=i8))
         case (CF_FIT)
             ! s padded or cut to the length in slot b (of a deferred-length
             ! array, an element of which is assigned).
@@ -8269,7 +8269,7 @@ contains
             end select
         case (CF_IACHAR)
             if (len(s) /= 1) call fail('the argument of IACHAR must have length 1')
-            call seti(d, int(iachar(s), i8))
+            call seti(d, int(iachar(s), kind=i8))
         case (CF_LGE, CF_LGT, CF_LLE, CF_LLT)
             t = getc(b)
             select case (f)
@@ -8319,7 +8319,7 @@ contains
         integer, intent(in) :: s, k
         real(dp), intent(in) :: v
         if (k == 4) then
-            rb(s) = real(real(v, sp), dp)
+            rb(s) = real(real(v, kind=sp), kind=dp)
         else
             rb(s) = v
         end if
@@ -8367,7 +8367,7 @@ contains
         case (OP_RPOW); call setq(d, getq(a)**getq(b))
         case (OP_RPOWI)
             if (c == 4) then
-                call setq(d, getq(a)**int(geti(b), i4))
+                call setq(d, getq(a)**int(geti(b), kind=i4))
             else
                 call setq(d, getq(a)**geti(b))
             end if
@@ -8386,22 +8386,22 @@ contains
         case (OP_RATAN2D); call setq(d, atan2d(getq(a), getq(b)))
         case (OP_RATAN2PI); call setq(d, fold_atan2(op, getq(a), getq(b)))
         case (OP_RFUNC); call setq(d, real_func16(c, getq(a)))
-        case (OP_CVT_I_R); call setq(d, real(geti(a), qp))
+        case (OP_CVT_I_R); call setq(d, real(geti(a), kind=qp))
         case (OP_CVT_R_R)
             if (c == 4) then
-                call setr(d, real(real(getq(a), sp), dp), 4)
+                call setr(d, real(real(getq(a), kind=sp), kind=dp), 4)
             else if (c == 8) then
-                call setr(d, real(getq(a), dp), 8)
+                call setr(d, real(getq(a), kind=dp), 8)
             else
-                call setq(d, real(getr(a), qp))
+                call setq(d, real(getr(a), kind=qp))
             end if
         case (OP_CVT_R_I); call seti(d, quad_to_int(aint(getq(a)), c))
         case (OP_NINT); call seti(d, quad_to_int(anint(getq(a)), c))
-        case (OP_FLOOR); call seti(d, quad_to_int(real(floor(getq(a), i8), qp), c))
-        case (OP_CEILING); call seti(d, quad_to_int(real(ceiling(getq(a), i8), qp), c))
+        case (OP_FLOOR); call seti(d, quad_to_int(real(floor(getq(a), kind=i8), kind=qp), c))
+        case (OP_CEILING); call seti(d, quad_to_int(real(ceiling(getq(a), kind=i8), kind=qp), c))
         case (OP_RMODEL)
             select case (c)
-            case (MD_EXPONENT); call seti(d, int(exponent(getq(a)), i8))
+            case (MD_EXPONENT); call seti(d, int(exponent(getq(a)), kind=i8))
             case (MD_FRACTION); call setq(d, fraction(getq(a)))
             case (MD_SCALE); call setq(d, scale(getq(a), int(geti(b))))
             case (MD_SET_EXPONENT); call setq(d, set_exponent(getq(a), int(geti(b))))
@@ -8423,7 +8423,7 @@ contains
                 end if
             end select
         case default
-            call fail('internal error: REAL(16) operation '//int_str(int(op, i8)))
+            call fail('internal error: REAL(16) operation '//int_str(int(op, kind=i8)))
         end select
     end subroutine quad_op
 
@@ -8490,7 +8490,7 @@ contains
         case (OP_ZPOWI)
             ! c = kind of the INTEGER exponent
             if (c == 4) then
-                call setcq(d, getcq(a)**int(geti(b), i4))
+                call setcq(d, getcq(a)**int(geti(b), kind=i4))
             else
                 call setcq(d, getcq(a)**geti(b))
             end if
@@ -8500,15 +8500,15 @@ contains
         case (OP_ZCMPLX)
             im = 0
             if (b /= 0) im = getq(b)
-            call setcq(d, cmplx(getq(a), im, qp))
-        case (OP_ZCVT_I); call setcq(d, cmplx(real(geti(a), qp), 0.0_qp, qp))
+            call setcq(d, cmplx(getq(a), im, kind=qp))
+        case (OP_ZCVT_I); call setcq(d, cmplx(real(geti(a), kind=qp), 0.0_qp, kind=qp))
         case (OP_ZCVT_Z)
             if (c == 0) then
                 call setcq(d, cmplx(getz(a), kind=qp))
             else
                 call setz(d, cmplx(getcq(a), kind=dp), c)
             end if
-        case (OP_ZREAL); call setq(d, real(getcq(a), qp))
+        case (OP_ZREAL); call setq(d, real(getcq(a), kind=qp))
         case (OP_ZIMAG); call setq(d, aimag(getcq(a)))
         case (OP_ZABS); call setq(d, abs(getcq(a)))
         case (OP_ZCONJG); call setcq(d, conjg(getcq(a)))
@@ -8533,7 +8533,7 @@ contains
             end select
             call setcq(d, x)
         case default
-            call fail('internal error: COMPLEX(16) operation '//int_str(int(op, i8)))
+            call fail('internal error: COMPLEX(16) operation '//int_str(int(op, kind=i8)))
         end select
     end subroutine cquad_op
 
@@ -8541,10 +8541,10 @@ contains
     integer(i8) function quad_to_int(x, k) result(r)
         real(qp), intent(in) :: x
         integer, intent(in) :: k
-        if (ieee_is_nan(x)) call fail('REAL value NaN cannot be converted to INTEGER('//int_str(int(k, i8))//')')
-        if (x < real(int_min(k), qp) .or. x > real(int_max(k), qp)) &
-            call fail('REAL value is out of the range of INTEGER('//int_str(int(k, i8))//')')
-        r = int(x, i8)
+        if (ieee_is_nan(x)) call fail('REAL value NaN cannot be converted to INTEGER('//int_str(int(k, kind=i8))//')')
+        if (x < real(int_min(k), kind=qp) .or. x > real(int_max(k), kind=qp)) &
+            call fail('REAL value is out of the range of INTEGER('//int_str(int(k, kind=i8))//')')
+        r = int(x, kind=i8)
     end function quad_to_int
 
     !> Elemental function f (an F_ code) of a REAL(16) value.
@@ -8656,14 +8656,14 @@ contains
             if (k == 4) then
                 xs = cmplx(x, kind=sp)
                 if (c == 4) then
-                    xs = xs**int(n, i4)
+                    xs = xs**int(n, kind=i4)
                 else
                     xs = xs**n
                 end if
                 call setz(d, cmplx(xs, kind=dp), 4)
             else
                 if (c == 4) then
-                    x = x**int(n, i4)
+                    x = x**int(n, kind=i4)
                 else
                     x = x**n
                 end if
@@ -8677,21 +8677,21 @@ contains
             re = getr(a)
             im = 0
             if (b /= 0) im = getr(b)
-            call setz(d, cmplx(re, im, dp), k)
+            call setz(d, cmplx(re, im, kind=dp), k)
         case (OP_ZCVT_I)
             ! d = CMPLX(a, kind=k) of INTEGER a
             if (k == 4) then
-                re = real(real(geti(a), sp), dp)
+                re = real(real(geti(a), kind=sp), kind=dp)
             else
-                re = real(geti(a), dp)
+                re = real(geti(a), kind=dp)
             end if
-            call setz(d, cmplx(re, 0.0_dp, dp), k)
+            call setz(d, cmplx(re, 0.0_dp, kind=dp), k)
         case (OP_ZCVT_Z); call setz(d, getz(a), k)
-        case (OP_ZREAL); call setr(d, real(getz(a), dp), k)
+        case (OP_ZREAL); call setr(d, real(getz(a), kind=dp), k)
         case (OP_ZIMAG); call setr(d, aimag(getz(a)), k)
         case (OP_ZABS)
             if (k == 4) then
-                call setr(d, real(abs(cmplx(getz(a), kind=sp)), dp), 4)
+                call setr(d, real(abs(cmplx(getz(a), kind=sp)), kind=dp), 4)
             else
                 call setr(d, abs(getz(a)), 8)
             end if
@@ -9038,7 +9038,7 @@ contains
                 s = '<undefined>'
             else
                 if (kd == 4) then
-                    write (buf, '(g0)') real(rb(sl), kind(1.0))
+                    write (buf, '(g0)') real(rb(sl), kind=kind(1.0))
                 else
                     write (buf, '(g0)') rb(sl)
                 end if
@@ -9048,7 +9048,7 @@ contains
             if (.not. zdf(sl)) then
                 s = '<undefined>'
             else if (kd == 4) then
-                write (buf, '("(",g0,",",g0,")")') real(zb(sl)%re, kind(1.0)), real(zb(sl)%im, kind(1.0))
+                write (buf, '("(",g0,",",g0,")")') real(zb(sl)%re, kind=kind(1.0)), real(zb(sl)%im, kind=kind(1.0))
                 s = trim(buf)
             else
                 write (buf, '("(",g0,",",g0,")")') zb(sl)%re, zb(sl)%im
@@ -9084,7 +9084,7 @@ contains
         case (BANK_INT); s = itoa(arrs(a)%iv(e))
         case (BANK_REAL)
             if (arrs(a)%kind == 4) then
-                write (buf, '(g0)') real(arrs(a)%rv(e), kind(1.0))
+                write (buf, '(g0)') real(arrs(a)%rv(e), kind=kind(1.0))
             else
                 write (buf, '(g0)') arrs(a)%rv(e)
             end if
@@ -9212,7 +9212,7 @@ contains
             call arr_allocate(d, [1_i8], [2*n], .false.)
             arrs(d)%tracked = .true.
             do j = 1, n
-                arrs(d)%rv(2*j - 1) = real(arrs(a)%zv(j), dp)
+                arrs(d)%rv(2*j - 1) = real(arrs(a)%zv(j), kind=dp)
                 arrs(d)%rv(2*j) = aimag(arrs(a)%zv(j))
             end do
             if (tracked) then
@@ -9230,7 +9230,7 @@ contains
             call arr_allocate(d, [1_i8], [n/2], .false.)
             arrs(d)%tracked = .true.
             do j = 1, n/2
-                arrs(d)%zv(j) = cmplx(arrs(a)%rv(2*j - 1), arrs(a)%rv(2*j), dp)
+                arrs(d)%zv(j) = cmplx(arrs(a)%rv(2*j - 1), arrs(a)%rv(2*j), kind=dp)
             end do
             if (tracked) then
                 do j = 1, n/2
@@ -9241,7 +9241,7 @@ contains
             ! REAL temporary a back into COMPLEX array d.
             n = min(arrs(d)%n, arrs(a)%n/2)
             do j = 1, n
-                arrs(d)%zv(j) = cmplx(arrs(a)%rv(2*j - 1), arrs(a)%rv(2*j), dp)
+                arrs(d)%zv(j) = cmplx(arrs(a)%rv(2*j - 1), arrs(a)%rv(2*j), kind=dp)
                 if (tracked) then
                     if (arrs(a)%def(2*j - 1) .and. arrs(a)%def(2*j)) then
                         if (associated(arrs(d)%def)) call mark_defined(d, j)
@@ -9256,7 +9256,7 @@ contains
             ! COMPLEX temporary a back into REAL array d.
             n = min(arrs(d)%n/2, arrs(a)%n)
             do j = 1, n
-                arrs(d)%rv(2*j - 1) = real(arrs(a)%zv(j), dp)
+                arrs(d)%rv(2*j - 1) = real(arrs(a)%zv(j), kind=dp)
                 arrs(d)%rv(2*j) = aimag(arrs(a)%zv(j))
                 if (tracked) then
                     if (.not. arrs(a)%def(j)) then
@@ -9284,13 +9284,13 @@ contains
         m = shiftl(1_i16, 8*k)
         v = modulo(r, m)
         if (v >= m/2) v = v - m
-        w = int(v, i8)
+        w = int(v, kind=i8)
     end function wrapped
 
     !> The largest value of INTEGER kind k (1, 2, 4 or 8).
     pure integer(i8) function int_max(k)
         integer, intent(in) :: k
-        int_max = maskr(8*k - 1, i8)
+        int_max = maskr(8*k - 1, kind=i8)
     end function int_max
 
     !> The smallest value of INTEGER kind k (1, 2, 4 or 8).
@@ -9307,7 +9307,7 @@ contains
             w = v
             return
         end if
-        w = iand(v, maskr(8*k, i8))
+        w = iand(v, maskr(8*k, kind=i8))
         if (btest(w, 8*k - 1)) w = w - shiftl(1_i8, 8*k)
     end function sign_extended
 
@@ -9326,7 +9326,7 @@ contains
         integer(i8), intent(in) :: x
         integer, intent(in) :: k
         if (x == int_min(k)) then
-            negate = wrapped(-int(x, i16), k)
+            negate = wrapped(-int(x, kind=i16), k)
             return
         end if
         negate = -x
@@ -9339,7 +9339,7 @@ contains
         logical :: over
         if (k < 8) then
             r = x*y      ! cannot overflow int64 for INTEGER(4) or smaller operands
-            if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, i16), k)
+            if (r > int_max(k) .or. r < int_min(k)) r = wrapped(int(r, kind=i16), k)
             return
         end if
         if (x == 0 .or. y == 0) then
@@ -9360,7 +9360,7 @@ contains
             end if
         end if
         if (over) then
-            r = wrapped(int(x, i16)*y, 8)
+            r = wrapped(int(x, kind=i16)*y, 8)
         else
             r = x*y
         end if
@@ -9419,8 +9419,8 @@ contains
         real(dp) :: lo, hi
         lo = -2.0_dp**(8*k - 1); hi = 2.0_dp**(8*k - 1)
         if (ieee_is_nan(v) .or. v < lo .or. v >= hi) &
-            call fail('REAL value is out of range for INTEGER('//int_str(int(k, i8))//')')
-        r = int(v, i8)
+            call fail('REAL value is out of range for INTEGER('//int_str(int(k, kind=i8))//')')
+        r = int(v, kind=i8)
     end function real_to_int
 
     ! ------------------------------------------------------------ REAL helpers
@@ -9428,7 +9428,7 @@ contains
         integer, intent(in) :: op, c
         real(sp), intent(in) :: x, y
         if (c == 1 .and. (op == OP_RATAN2D .or. op == OP_RATAN2PI)) then
-            r = real(fold_atan2(op, real(x, qp), real(y, qp)), sp)
+            r = real(fold_atan2(op, real(x, kind=qp), real(y, kind=qp)), kind=sp)
             return
         end if
         select case (op)
@@ -9444,7 +9444,7 @@ contains
         integer, intent(in) :: op, c
         real(dp), intent(in) :: x, y
         if (c == 1 .and. (op == OP_RATAN2D .or. op == OP_RATAN2PI)) then
-            r = real(fold_atan2(op, real(x, qp), real(y, qp)), dp)
+            r = real(fold_atan2(op, real(x, kind=qp), real(y, kind=qp)), kind=dp)
             return
         end if
         select case (op)
@@ -9571,7 +9571,7 @@ contains
         case (F_ERFC_SCALED); r = erfc_scaled(x)
         ! (GAMMA in double, rounded once: glibc before 2.39 is several ulps off,
         ! gamma(4.0) = 6.00000048, where gfortran folds a constant exactly.)
-        case (F_GAMMA); r = real(gamma(real(x, dp)), sp)
+        case (F_GAMMA); r = real(gamma(real(x, kind=dp)), kind=sp)
         case (F_LOG_GAMMA); r = log_gamma(x)
         case (F_BESSEL_J0); r = bessel_j0(x)
         case (F_BESSEL_J1); r = bessel_j1(x)
@@ -9592,7 +9592,7 @@ contains
         case (F_ASINPI); r = sf_asinpi(x)
         case (F_ACOSPI); r = sf_acospi(x)
         case (F_ATANPI); r = sf_atanpi(x)
-        case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, qp)), sp)
+        case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, kind=qp)), kind=sp)
         case default; r = anint(x)
         end select
     end function real_func4
@@ -9640,7 +9640,7 @@ contains
         case (F_ASINPI); r = sf_asinpi(x)
         case (F_ACOSPI); r = sf_acospi(x)
         case (F_ATANPI); r = sf_atanpi(x)
-        case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, qp)), dp)
+        case (F_FOLD + 1:); r = real(fold_trig(f - F_FOLD, real(x, kind=qp)), kind=dp)
         case default; r = anint(x)
         end select
     end function real_func8
@@ -9657,25 +9657,25 @@ contains
         select case (sel)
         case (BI_ISHFT)
             if (abs(y) > nb) call fail('the SHIFT argument of ISHFT is '//int_str(y)//', outside -'// &
-                                       int_str(int(nb, i8))//' to '//int_str(int(nb, i8)))
+                                       int_str(int(nb, kind=i8))//' to '//int_str(int(nb, kind=i8)))
         case (BI_SHIFTL, BI_SHIFTR, BI_SHIFTA)
             if (y < 0 .or. y > nb) call fail('the SHIFT argument of '//trim(shift_name(sel))//' is '// &
-                                              int_str(y)//', outside 0 to '//int_str(int(nb, i8)))
+                                              int_str(y)//', outside 0 to '//int_str(int(nb, kind=i8)))
         case (BI_IBSET, BI_IBCLR)
             if (y < 0 .or. y >= nb) call fail('the POS argument of '//merge('IBSET', 'IBCLR', sel == BI_IBSET)// &
-                                               ' is '//int_str(y)//', outside 0 to '//int_str(int(nb - 1, i8)))
+                                               ' is '//int_str(y)//', outside 0 to '//int_str(int(nb - 1, kind=i8)))
         case (BI_MASKL, BI_MASKR)
             if (x < 0 .or. x > nb) call fail('the I argument of '//merge('MASKL', 'MASKR', sel == BI_MASKL)// &
-                                              ' is '//int_str(x)//', outside 0 to '//int_str(int(nb, i8)))
+                                              ' is '//int_str(x)//', outside 0 to '//int_str(int(nb, kind=i8)))
         case (BI_IDIM)
             r = 0
             if (x > y) then
                 if (k < 8) then
                     r = x - y
-                    if (r > int_max(k)) r = wrapped(int(r, i16), k)
+                    if (r > int_max(k)) r = wrapped(int(r, kind=i16), k)
                 else
                     if (y < 0 .and. x > huge(x) + y) then
-                        r = wrapped(int(x, i16) - y, 8)
+                        r = wrapped(int(x, kind=i16) - y, 8)
                     else
                         r = x - y
                     end if
@@ -9687,9 +9687,9 @@ contains
         if (k < 4) then
             r = small_bit_op(sel, x, y, n, k)
         else if (k == 4) then
-            x4 = int(x, i4)
+            x4 = int(x, kind=i4)
             y4 = 0
-            if (sel <= BI_IEOR) y4 = int(y, i4)
+            if (sel <= BI_IEOR) y4 = int(y, kind=i4)
             select case (sel)
             case (BI_IAND); r = iand(x4, y4)
             case (BI_IOR); r = ior(x4, y4)
@@ -9705,8 +9705,8 @@ contains
             case (BI_SHIFTL); r = shiftl(x4, n)
             case (BI_SHIFTR); r = shiftr(x4, n)
             case (BI_SHIFTA); r = shifta(x4, n)
-            case (BI_MASKL); r = maskl(int(x), i4)
-            case default; r = maskr(int(x), i4)
+            case (BI_MASKL); r = maskl(int(x), kind=i4)
+            case default; r = maskr(int(x), kind=i4)
             end select
         else
             select case (sel)
@@ -9724,8 +9724,8 @@ contains
             case (BI_SHIFTL); r = shiftl(x, n)
             case (BI_SHIFTR); r = shiftr(x, n)
             case (BI_SHIFTA); r = shifta(x, n)
-            case (BI_MASKL); r = maskl(int(x), i8)
-            case default; r = maskr(int(x), i8)
+            case (BI_MASKL); r = maskl(int(x), kind=i8)
+            case default; r = maskr(int(x), kind=i8)
             end select
         end if
     contains
@@ -9737,7 +9737,7 @@ contains
             integer(i8) :: u
             integer :: nb
             nb = 8*k
-            u = iand(x, maskr(nb, i8))
+            u = iand(x, maskr(nb, kind=i8))
             select case (sel)
             case (BI_IAND); r = iand(x, y)
             case (BI_IOR); r = ior(x, y)
@@ -9753,8 +9753,8 @@ contains
             case (BI_SHIFTL); r = shiftl(u, n)
             case (BI_SHIFTR); r = shiftr(u, n)
             case (BI_SHIFTA); r = shifta(x, min(n, 63))
-            case (BI_MASKL); r = shiftl(maskr(int(x), i8), nb - int(x))
-            case default; r = maskr(int(x), i8)
+            case (BI_MASKL); r = shiftl(maskr(int(x), kind=i8), nb - int(x))
+            case default; r = maskr(int(x), kind=i8)
             end select
             if (sel /= BI_POPCNT .and. sel /= BI_POPPAR .and. sel /= BI_LEADZ .and. sel /= BI_TRAILZ) &
                 r = sign_extended(r, k)
@@ -9776,23 +9776,23 @@ contains
         integer(i8), intent(in) :: x, y
         if (sel == BI_BTEST) then
             if (y < 0 .or. y >= 8*k) call fail('the POS argument of BTEST is '//int_str(y)//', outside 0 to '// &
-                                               int_str(int(8*k - 1, i8)))
+                                               int_str(int(8*k - 1, kind=i8)))
             r = btest(x, int(y))
             return
         end if
         if (k < 4) then
             select case (sel)
-            case (BI_BGE); r = iand(x, maskr(8*k, i8)) >= iand(y, maskr(8*k, i8))
-            case (BI_BGT); r = iand(x, maskr(8*k, i8)) > iand(y, maskr(8*k, i8))
-            case (BI_BLE); r = iand(x, maskr(8*k, i8)) <= iand(y, maskr(8*k, i8))
-            case default; r = iand(x, maskr(8*k, i8)) < iand(y, maskr(8*k, i8))
+            case (BI_BGE); r = iand(x, maskr(8*k, kind=i8)) >= iand(y, maskr(8*k, kind=i8))
+            case (BI_BGT); r = iand(x, maskr(8*k, kind=i8)) > iand(y, maskr(8*k, kind=i8))
+            case (BI_BLE); r = iand(x, maskr(8*k, kind=i8)) <= iand(y, maskr(8*k, kind=i8))
+            case default; r = iand(x, maskr(8*k, kind=i8)) < iand(y, maskr(8*k, kind=i8))
             end select
         else if (k == 4) then
             select case (sel)
-            case (BI_BGE); r = bge(int(x, i4), int(y, i4))
-            case (BI_BGT); r = bgt(int(x, i4), int(y, i4))
-            case (BI_BLE); r = ble(int(x, i4), int(y, i4))
-            case default; r = blt(int(x, i4), int(y, i4))
+            case (BI_BGE); r = bge(int(x, kind=i4), int(y, kind=i4))
+            case (BI_BGT); r = bgt(int(x, kind=i4), int(y, kind=i4))
+            case (BI_BLE); r = ble(int(x, kind=i4), int(y, kind=i4))
+            case default; r = blt(int(x, kind=i4), int(y, kind=i4))
             end select
         else
             select case (sel)
@@ -9819,11 +9819,11 @@ contains
         end select
         if (pos < 0 .or. len < 0 .or. pos + len > 8*k) &
             call fail(what//' are '//int_str(pos)//' and '//int_str(len)// &
-                      '; they must be at least 0, with their sum at most '//int_str(int(8*k, i8)))
+                      '; they must be at least 0, with their sum at most '//int_str(int(8*k, kind=i8)))
         if (k < 4) then
             r = sign_extended(ibits(x, int(pos), int(len)), k)
         else if (k == 4) then
-            r = ibits(int(x, i4), int(pos), int(len))
+            r = ibits(int(x, kind=i4), int(pos), int(len))
         else
             r = ibits(x, int(pos), int(len))
         end if
@@ -9834,13 +9834,13 @@ contains
         integer(i8), intent(in) :: x, shift, size
         integer, intent(in) :: k
         if (size < 1 .or. size > 8*k) call fail('the SIZE argument of ISHFTC is '//int_str(size)// &
-                                                ', outside 1 to '//int_str(int(8*k, i8)))
+                                                ', outside 1 to '//int_str(int(8*k, kind=i8)))
         if (abs(shift) > size) call fail('the SHIFT argument of ISHFTC is '//int_str(shift)// &
                                          ', larger in magnitude than SIZE, '//int_str(size))
         if (k < 4) then
-            r = sign_extended(ishftc(iand(x, maskr(8*k, i8)), int(shift), int(size)), k)
+            r = sign_extended(ishftc(iand(x, maskr(8*k, kind=i8)), int(shift), int(size)), k)
         else if (k == 4) then
-            r = ishftc(int(x, i4), int(shift), int(size))
+            r = ishftc(int(x, kind=i4), int(shift), int(size))
         else
             r = ishftc(x, int(shift), int(size))
         end if
@@ -9851,7 +9851,7 @@ contains
         real(dp), intent(in) :: x
         integer, intent(in) :: k
         if (k == 4) then
-            r = exponent(real(x, sp))
+            r = exponent(real(x, kind=sp))
         else
             r = exponent(x)
         end if
@@ -9869,8 +9869,8 @@ contains
             call fail('the N argument of '//merge('BESSEL_JN', 'BESSEL_YN', sel == MD_BESSEL_JN)// &
                       ' is '//int_str(i)//'; it must be at least 0')
         if (k == 4) then
-            x4 = real(x, sp)
-            y4 = real(y, sp)
+            x4 = real(x, kind=sp)
+            y4 = real(y, kind=sp)
             select case (sel)
             case (MD_FRACTION); r = fraction(x4)
             case (MD_SCALE); r = scale(x4, int(i))
@@ -10033,7 +10033,7 @@ contains
                 if (.not. rdf(pl%accs(j))) return
             end do
             if (allocated(vwork)) then
-                if (size(vwork, 2) < ncol) deallocate (vwork)
+                if (size(vwork, dim=2) < ncol) deallocate (vwork)
             end if
             if (.not. allocated(vwork)) allocate (vwork(VCH, max(ncol, 8)))
             do j = 1, ncol
@@ -10041,7 +10041,7 @@ contains
             end do
             m = 0
             do base = 0, n - 1, VCH
-                m = min(int(VCH, i8), n - base)
+                m = min(int(VCH, kind=i8), n - base)
                 do j = 1, size(pl%ins)
                     what = pl%ins(j)%what
                     op = pl%ins(j)%op; k = pl%ins(j)%k
@@ -10077,7 +10077,7 @@ contains
                             do i = 1, m
                                 u = vwork(i, a); w = vwork(i, b)
                                 if (k == 4) then
-                                    vwork(i, d) = real(real(u, sp)**real(w, sp), dp)
+                                    vwork(i, d) = real(real(u, kind=sp)**real(w, kind=sp), kind=dp)
                                 else
                                     vwork(i, d) = u**w
                                 end if
@@ -10100,7 +10100,7 @@ contains
                             do i = 1, m
                                 u = vwork(i, a); w = vwork(i, b)
                                 if (k == 4) then
-                                    vwork(i, d) = real(real_binary4(op, real(u, sp), real(w, sp), pl%ins(j)%c), dp)
+                                    vwork(i, d) = real(real_binary4(op, real(u, kind=sp), real(w, kind=sp), pl%ins(j)%c), kind=dp)
                                 else
                                     vwork(i, d) = real_binary8(op, u, w, pl%ins(j)%c)
                                 end if
@@ -10113,13 +10113,13 @@ contains
                             u = vwork(i, a)
                             if (k == 4) then
                                 if (pl%ins(j)%c == 4) then
-                                    vwork(i, d) = real(real(u, sp)**int(x, i4), dp)
+                                    vwork(i, d) = real(real(u, kind=sp)**int(x, kind=i4), kind=dp)
                                 else
-                                    vwork(i, d) = real(real(u, sp)**x, dp)
+                                    vwork(i, d) = real(real(u, kind=sp)**x, kind=dp)
                                 end if
                             else
                                 if (pl%ins(j)%c == 4) then
-                                    vwork(i, d) = u**int(x, i4)
+                                    vwork(i, d) = u**int(x, kind=i4)
                                 else
                                     vwork(i, d) = u**x
                                 end if
@@ -10139,7 +10139,7 @@ contains
                         case (OP_RFUNC)
                             do i = 1, m
                                 if (k == 4) then
-                                    vwork(i, d) = real(real_func4(pl%ins(j)%c, real(vwork(i, a), sp)), dp)
+                                    vwork(i, d) = real(real_func4(pl%ins(j)%c, real(vwork(i, a), kind=sp)), kind=dp)
                                 else
                                     vwork(i, d) = real_func8(pl%ins(j)%c, vwork(i, a))
                                 end if
@@ -10153,14 +10153,14 @@ contains
                         if (k == 4) call round4(d, m)
                     case (V_CVTI)
                         if (k == 4) then
-                            vwork(1:m, d) = real(real(ib(a), sp), dp)
+                            vwork(1:m, d) = real(real(ib(a), kind=sp), kind=dp)
                         else
-                            vwork(1:m, d) = real(ib(a), dp)
+                            vwork(1:m, d) = real(ib(a), kind=dp)
                         end if
                     case (V_RAND)
                         if (k == 4) then
                             call random_number(s4(1:m))
-                            vwork(1:m, d) = real(s4(1:m), dp)
+                            vwork(1:m, d) = real(s4(1:m), kind=dp)
                         else
                             call random_number(vwork(1:m, d))
                         end if
@@ -10170,7 +10170,7 @@ contains
                         if (op == OP_RADD) then
                             if (k == 4) then
                                 do i = 1, m
-                                    r = real(real(r + vwork(i, a), sp), dp)
+                                    r = real(real(r + vwork(i, a), kind=sp), kind=dp)
                                 end do
                             else
                                 do i = 1, m
@@ -10180,7 +10180,7 @@ contains
                         else
                             if (k == 4) then
                                 do i = 1, m
-                                    r = real(real(r*vwork(i, a), sp), dp)
+                                    r = real(real(r*vwork(i, a), kind=sp), kind=dp)
                                 end do
                             else
                                 do i = 1, m
@@ -10233,7 +10233,7 @@ contains
         integer(i8), intent(in) :: m
         integer(i8) :: i
         do i = 1, m
-            vwork(i, col) = real(real(vwork(i, col), sp), dp)
+            vwork(i, col) = real(real(vwork(i, col), kind=sp), kind=dp)
         end do
     end subroutine round4
 
@@ -10424,7 +10424,7 @@ contains
         select case (how)
         case (1)
             code = int(geti(a))
-            write (error_unit, '(a)') word//' '//int_str(int(code, i8))
+            write (error_unit, '(a)') word//' '//int_str(int(code, kind=i8))
         case (2)
             write (error_unit, '(a)') word//' '//getc(a)
         case default

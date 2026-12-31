@@ -70,7 +70,7 @@ contains
         do i = 1, nkids(n)
             arg = kid(n, i)
             if (nodes(arg)%kind == N_KWARG) then
-                j = findloc(dummies, nodes(arg)%name, 1)
+                j = findloc(dummies, nodes(arg)%name, dim=1)
                 if (j == 0) then
                     if (present(constructor)) call error_at(arg, fname//' has no component "'//nodes(arg)%name//'"')
                     if (present(user)) call error_at(arg, fname//' has no argument named "'//nodes(arg)%name//'"')
@@ -249,8 +249,8 @@ contains
     module integer function conform_rank(r1, r2, n) result(r)
         integer, value :: r1, r2, n
         if (r1 > 0 .and. r2 > 0 .and. r1 /= r2) &
-            call error_at(n, 'the operands are arrays of rank '//int_str(int(r1, i8))//' and '// &
-                          int_str(int(r2, i8))//', which do not conform')
+            call error_at(n, 'the operands are arrays of rank '//int_str(int(r1, kind=i8))//' and '// &
+                          int_str(int(r2, kind=i8))//', which do not conform')
         r = max(r1, r2)
     end function conform_rank
 
@@ -744,8 +744,8 @@ contains
             pc = emit(OP_AFILL, 0, arr, v%slot, 0, 0, at_line, at_col)
             return
         end if
-        if (r /= rank) call error('cannot assign an array of rank '//int_str(int(r, i8))//' to "'//name// &
-                                  '", which has rank '//int_str(int(rank, i8)))
+        if (r /= rank) call error('cannot assign an array of rank '//int_str(int(r, kind=i8))//' to "'//name// &
+                                  '", which has rank '//int_str(int(rank, kind=i8)))
         saved_loop = cur_loop
         saved_idx = cur_idx
         cur_loop = 0
@@ -840,8 +840,8 @@ contains
             return
         end if
         call locate(t)
-        if (rr /= rt) call error('cannot assign an array of rank '//int_str(int(rr, i8))// &
-                                 ' to a section of rank '//int_str(int(rt, i8)))
+        if (rr /= rt) call error('cannot assign an array of rank '//int_str(int(rr, kind=i8))// &
+                                 ' to a section of rank '//int_str(int(rt, kind=i8)))
         c = copy_source(rhs, id)
         if (c /= 0 .and. c /= syms(id)%arr) then
             ss = eval_subscripts(t, id)
@@ -1002,8 +1002,8 @@ contains
     module subroutine check_subscript_count(n, id)
         integer, value :: n, id
         if (nkids(n) /= syms(id)%rank) &
-            call error_at(n, 'array "'//syms(id)%name//'" has rank '//int_str(int(syms(id)%rank, i8))// &
-                          ', but '//int_str(int(nkids(n), i8))//trim(merge(' subscript is given  ', &
+            call error_at(n, 'array "'//syms(id)%name//'" has rank '//int_str(int(syms(id)%rank, kind=i8))// &
+                          ', but '//int_str(int(nkids(n), kind=i8))//trim(merge(' subscript is given  ', &
                           ' subscripts are given', nkids(n) == 1)))
     end subroutine check_subscript_count
 
@@ -1078,7 +1078,7 @@ contains
         if (kexpr /= 0) k = int(const_int(kexpr))
         select case (base)
         case (BASE_CHARACTER)
-            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, i8))//' is not supported (use 1)')
+            if (k /= 1) call error('CHARACTER kind '//int_str(int(k, kind=i8))//' is not supported (use 1)')
             ty = TY_STR
         case (BASE_INTEGER)
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) call error(kind_message('INTEGER', k))
@@ -1091,7 +1091,7 @@ contains
             ty = complex_type(k)
         case default
             if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
-                call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL kinds 1, 2, '// &
+                call error('LOGICAL kind '//int_str(int(k, kind=i8))//' is not supported; sfort has LOGICAL kinds 1, 2, '// &
                            '4 and 8')
             ty = logical_type(k)
         end select
@@ -1767,7 +1767,7 @@ contains
                     dn = new_node(N_CALL, nodes(x)%line, nodes(x)%col)
                     nodes(dn)%name = which
                     call add_kid(dn, src)
-                    call add_kid(dn, int_node(int(d, i8)))
+                    call add_kid(dn, int_node(int(d, kind=i8)))
                     if (q == 1) then
                         call set_a(rg, dn)
                     else
@@ -1935,7 +1935,7 @@ contains
             do t = 1, ndtypes
                 if (.not. extends_type(t, hdt) .or. .not. extends_type(t, dm)) cycle
                 if (dtypes(t)%abstract) cycle
-                tc = constant_int(int(t, i8), TY_I8)
+                tc = constant_int(int(t, kind=i8), TY_I8)
                 c = temp(TY_L)
                 ipc = emit(OP_IEQ, c%slot, tv%slot, tc%slot, 0, 0, at_line, at_col)
                 jf = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -2073,7 +2073,7 @@ contains
             arr = new_array('', syms(aid)%rank)
             call set_array_type(arr, ty)
             if (ty == TY_STR) prog%arrays(arr)%clen = -1
-            vid = add_symbol('$av'//int_str(int(arr, i8)), ty, 0, .false.)
+            vid = add_symbol('$av'//int_str(int(arr, kind=i8)), ty, 0, .false.)
             syms(vid)%rank = syms(aid)%rank
             syms(vid)%arr = arr
             prog%arrays(arr)%keep_bounds = .true.
@@ -2101,7 +2101,7 @@ contains
             nodes(q)%name = fn
             call add_kid(q, m)
             dn = new_node(N_INT, nodes(m)%line, nodes(m)%col)
-            nodes(dn)%name = int_str(int(j, i8))
+            nodes(dn)%name = int_str(int(j, kind=i8))
             call add_kid(q, dn)
         end function inquiry_node
         !> For an ALLOCATABLE handle sh (of item ak): the check that it is not

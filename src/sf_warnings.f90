@@ -254,7 +254,7 @@ contains
         args = nodes(f)%a
         if (args <= 0) return
         if (index(nodes(f)%name, ' ') > 0) return
-        fixed = iand(nodes(f)%ival, int(FN_MODULE + FN_MODPROC + FN_SEPARATE + FN_FROMSUB, i8)) /= 0
+        fixed = iand(nodes(f)%ival, int(FN_MODULE + FN_MODPROC + FN_SEPARATE + FN_FROMSUB, kind=i8)) /= 0
         if (allocated(fixed_names)) fixed = fixed .or. index(fixed_names, '|'//nodes(f)%name//'|') > 0
         do k = 1, nkids(args)
             a = kid(args, k)
@@ -270,20 +270,20 @@ contains
                 if (nodes(st)%kind == N_INTERFACE) then
                     do e = 1, nkids(st)
                         if (nodes(kid(st, e))%kind == N_FUNCTION .and. nodes(kid(st, e))%name == nm) &
-                            b = ior(b, int(DECL_EXTERNAL, i8))
+                            b = ior(b, int(DECL_EXTERNAL, kind=i8))
                     end do
                 end if
                 if (nodes(st)%kind /= N_DECL) cycle
                 do e = 1, nkids(st)
                     if (nodes(kid(st, e))%name /= nm) cycle
                     b = ior(b, nodes(st)%ival)
-                    if (nodes(st)%op == BASE_PROCEDURE) b = ior(b, int(DECL_EXTERNAL, i8))
+                    if (nodes(st)%op == BASE_PROCEDURE) b = ior(b, int(DECL_EXTERNAL, kind=i8))
                     at = kid(st, e)
                 end do
             end do
-            if (iand(b, int(DECL_EXTERNAL + DECL_VALUE, i8)) /= 0) cycle
-            if (iand(b, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) == 0) then
-                if (iand(b, int(DECL_POINTER, i8)) /= 0) cycle
+            if (iand(b, int(DECL_EXTERNAL + DECL_VALUE, kind=i8)) /= 0) cycle
+            if (iand(b, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, kind=i8)) == 0) then
+                if (iand(b, int(DECL_POINTER, kind=i8)) /= 0) cycle
                 if (dummy_in(f, nm)) then
                     call warning(W_MISSING_INTENT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
                                  '" has no INTENT; nothing changes it, so it can be INTENT(IN)')
@@ -297,7 +297,7 @@ contains
                     call warning(W_MISSING_INTENT, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
                                  '" has no INTENT')
                 end if
-            else if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0 .and. .not. fixed) then
+            else if (iand(b, int(DECL_INTENT_INOUT, kind=i8)) /= 0 .and. .not. fixed) then
                 if (dummy_in(f, nm, inout=.true.)) then
                     call warning(W_COULD_BE_INTENT_IN, nodes(at)%line, nodes(at)%col, 'dummy argument "'//nm// &
                                  '" is INTENT(INOUT) but nothing changes it; it can be INTENT(IN)')
@@ -318,7 +318,7 @@ contains
         call unused_labels(u, stmts)
         do k = 1, size(stmts)
             call warning(W_UNUSED_LABEL, nodes(stmts(k))%line, nodes(stmts(k))%col, 'label '// &
-                         int_str(int(nodes(stmts(k))%label, i8))//' defined but not used')
+                         int_str(int(nodes(stmts(k))%label, kind=i8))//' defined but not used')
         end do
     end subroutine unused_unit_labels
 
@@ -328,7 +328,7 @@ contains
         integer :: k
         do k = 1, nunused_formats
             call warning(W_UNUSED_LABEL, unused_formats(2, k), unused_formats(3, k), 'label '// &
-                         int_str(int(unused_formats(1, k), i8))//' defined but not used')
+                         int_str(int(unused_formats(1, k), kind=i8))//' defined but not used')
         end do
     end subroutine unused_format_labels
 
@@ -442,7 +442,7 @@ contains
                     cycle
                 end if
                 if (nodes(s)%kind /= N_DECL) cycle
-                if (iand(nodes(s)%ival, int(DECL_PARAMETER + DECL_SAVE, i8)) /= 0) cycle
+                if (iand(nodes(s)%ival, int(DECL_PARAMETER + DECL_SAVE, kind=i8)) /= 0) cycle
                 do j = 1, nkids(s)
                     e = kid(s, j)
                     if (nodes(e)%kind /= N_ENTITY .or. nodes(e)%a == 0) cycle
@@ -2728,7 +2728,7 @@ contains
         integer :: j, e
         type(tinfo_t) :: t
         integer :: tl
-        if (iand(nodes(d)%ival, int(DECL_POINTER, i8)) /= 0) return
+        if (iand(nodes(d)%ival, int(DECL_POINTER, kind=i8)) /= 0) return
         do j = 1, nkids(d)
             e = kid(d, j)
             if (nodes(e)%kind /= N_ENTITY .or. nodes(e)%a == 0 .or. nodes(e)%ival == 1) cycle
@@ -2777,12 +2777,12 @@ contains
             if (vl > tl) then
                 if (init) then
                     call warning(W_CHARACTER_TRUNCATION, nodes(e)%line, nodes(e)%col, &
-                                 'CHARACTER expression is being truncated ('//int_str(int(vl, i8))//'/'// &
-                                 int_str(int(tl, i8))//')')
+                                 'CHARACTER expression is being truncated ('//int_str(int(vl, kind=i8))//'/'// &
+                                 int_str(int(tl, kind=i8))//')')
                 else
                     call warning(W_CHARACTER_TRUNCATION, nodes(e)%line, nodes(e)%col, &
-                                 'CHARACTER expression will be truncated in assignment ('//int_str(int(vl, i8))// &
-                                 '/'//int_str(int(tl, i8))//')')
+                                 'CHARACTER expression will be truncated in assignment ('//int_str(int(vl, kind=i8))// &
+                                 '/'//int_str(int(tl, kind=i8))//')')
                 end if
             end if
         end if
@@ -2835,8 +2835,8 @@ contains
             real(qp), intent(in) :: v
             integer, intent(in) :: k
             r = v
-            if (k == 4) r = real(real(v, sp), qp)
-            if (k == 8) r = real(real(v, dp), qp)
+            if (k == 4) r = real(real(v, kind=sp), kind=qp)
+            if (k == 8) r = real(real(v, kind=dp), kind=qp)
         end function in_kind
 
         !> Whether type t holds the value v exactly.
@@ -2850,13 +2850,13 @@ contains
                 select case (t%kind)
                 case (1); fits = v >= -128 .and. v <= 127
                 case (2); fits = v >= -32768 .and. v <= 32767
-                case (4); fits = v >= -real(huge(1), qp) - 1 .and. v <= real(huge(1), qp)
-                case default; fits = v >= -real(huge(1_i8), qp) - 1 .and. v <= real(huge(1_i8), qp)
+                case (4); fits = v >= -real(huge(1), kind=qp) - 1 .and. v <= real(huge(1), kind=qp)
+                case default; fits = v >= -real(huge(1_i8), kind=qp) - 1 .and. v <= real(huge(1_i8), kind=qp)
                 end select
             case (TT_REAL, TT_COMPLEX)
                 select case (t%kind)
-                case (4); fits = abs(v) <= real(huge(1.0_sp), qp) .and. in_kind(v, 4) == v
-                case (8); fits = abs(v) <= real(huge(1.0_dp), qp) .and. in_kind(v, 8) == v
+                case (4); fits = abs(v) <= real(huge(1.0_sp), kind=qp) .and. in_kind(v, 4) == v
+                case (8); fits = abs(v) <= real(huge(1.0_dp), kind=qp) .and. in_kind(v, 8) == v
                 case default; fits = .true.
                 end select
             end select
@@ -2919,7 +2919,7 @@ contains
         case (N_NAME)
             d = find_decl(nodes(x)%name)
             if (d == 0) return
-            if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) return
+            if (iand(nodes(d)%ival, int(DECL_PARAMETER, kind=i8)) == 0) return
             do j = 1, nkids(d)
                 if (nodes(kid(d, j))%name /= nodes(x)%name) cycle
                 call const_value(nodes(kid(d, j))%a, depth + 1, v, is_int, ok)
@@ -2935,9 +2935,9 @@ contains
         type(tinfo_t), intent(in) :: t
         character(:), allocatable :: s
         select case (t%ty)
-        case (TT_INT); s = 'INTEGER('//int_str(int(t%kind, i8))//')'
-        case (TT_COMPLEX); s = 'COMPLEX('//int_str(int(t%kind, i8))//')'
-        case default; s = 'REAL('//int_str(int(t%kind, i8))//')'
+        case (TT_INT); s = 'INTEGER('//int_str(int(t%kind, kind=i8))//')'
+        case (TT_COMPLEX); s = 'COMPLEX('//int_str(int(t%kind, kind=i8))//')'
+        case default; s = 'REAL('//int_str(int(t%kind, kind=i8))//')'
         end select
     end function type_text
 
@@ -2952,7 +2952,7 @@ contains
         u = const_int(nodes(n)%b)
         if (u < 0 .or. u == 0 .or. u == 5 .or. u == 6) return
         if (.not. allocated(io_units)) allocate (io_units(3, 16))
-        if (nio_units == size(io_units, 2)) then
+        if (nio_units == size(io_units, dim=2)) then
             allocate (t(3, 2*nio_units))
             t(:, 1:nio_units) = io_units(:, 1:nio_units)
             call move_alloc(t, io_units)
@@ -2996,8 +2996,8 @@ contains
             end do
             if (.not. first) cycle
             call warning(W_IMPLICIT_OPEN, io_units(2, k), io_units(3, k), 'unit '// &
-                         int_str(int(io_units(1, k), i8))//' is used but no OPEN statement opens it: it is '// &
-                         'connected to a file the compiler names (fort.'//int_str(int(io_units(1, k), i8))//' with gfortran)')
+                         int_str(int(io_units(1, k), kind=i8))//' is used but no OPEN statement opens it: it is '// &
+                         'connected to a file the compiler names (fort.'//int_str(int(io_units(1, k), kind=i8))//' with gfortran)')
         end do
     end subroutine implicit_opens
 
@@ -3190,15 +3190,15 @@ contains
         if (.not. has_real(x)) return
         call evaluate(x, v4, vq, ok)
         if (.not. ok) return
-        if (real(v4, qp) == vq) return
+        if (real(v4, kind=qp) == vq) return
         txt = literal_text(x)
         if (len(txt) > 0) then
-            msg = 'default REAL constant '//txt//' is '//g15(real(v4, dp))//' as '//tname(t)// &
+            msg = 'default REAL constant '//txt//' is '//g15(real(v4, kind=dp))//' as '//tname(t)// &
                   ': write it with the kind'
             if (t%kind == 8) msg = msg//', as '//double_text(txt)
         else
-            msg = 'default REAL constant expression is '//g15(real(v4, dp))//' as '//tname(t)//', not '// &
-                  g15(real(vq, dp))//': write its constants with the kind'
+            msg = 'default REAL constant expression is '//g15(real(v4, kind=dp))//' as '//tname(t)//', not '// &
+                  g15(real(vq, kind=dp))//': write its constants with the kind'
         end if
         call warning(W_PRECISION_LOSS, nodes(x)%line, nodes(x)%col, msg)
     end subroutine widened
@@ -3265,8 +3265,8 @@ contains
             ok = ios == 0
         case (N_INT)
             call int_value(e, iv, ok)
-            v4 = real(iv, sp)
-            vq = real(iv, qp)
+            v4 = real(iv, kind=sp)
+            vq = real(iv, kind=qp)
         case (N_UNARY)
             if (nodes(e)%op /= OP_NEG .and. nodes(e)%op /= OP_PLUS) return
             call evaluate(nodes(e)%a, v4, vq, ok)
@@ -3320,9 +3320,9 @@ contains
         type(tinfo_t), intent(in) :: t
         character(:), allocatable :: s
         if (t%ty == TT_COMPLEX) then
-            s = 'COMPLEX('//int_str(int(t%kind, i8))//')'
+            s = 'COMPLEX('//int_str(int(t%kind, kind=i8))//')'
         else
-            s = 'REAL('//int_str(int(t%kind, i8))//')'
+            s = 'REAL('//int_str(int(t%kind, kind=i8))//')'
         end if
     end function tname
 
@@ -3352,7 +3352,7 @@ contains
         l = -1
         if (d <= 0) return
         if (nodes(d)%op /= BASE_CHARACTER) return
-        if (iand(nodes(d)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, i8)) /= 0) return
+        if (iand(nodes(d)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, kind=i8)) /= 0) return
         if (cfield(d) == 0) then
             l = 1
         else
@@ -3378,7 +3378,7 @@ contains
         else if (nodes(x)%kind == N_NAME) then
             d = find_decl(nodes(x)%name)
             if (d == 0) return
-            if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) return
+            if (iand(nodes(d)%ival, int(DECL_PARAMETER, kind=i8)) == 0) return
             do j = 1, nkids(d)
                 if (nodes(kid(d, j))%name /= nodes(x)%name) cycle
                 if (nodes(kid(d, j))%a == 0) return
@@ -3687,7 +3687,7 @@ contains
         character(:), allocatable, intent(inout) :: names
         integer :: e
         if (nodes(st)%op == BASE_PROCEDURE) return
-        if (iand(nodes(st)%ival, int(DECL_EXTERNAL, i8)) /= 0) return
+        if (iand(nodes(st)%ival, int(DECL_EXTERNAL, kind=i8)) /= 0) return
         do e = 1, nkids(st)
             names = names//nodes(kid(st, e))%name//' '
         end do
@@ -3714,7 +3714,7 @@ contains
             st = kid(f, i)
             if (nodes(st)%kind == N_CONTAINS) exit
             if (nodes(st)%kind /= N_DECL) cycle
-            if (nodes(st)%op == BASE_PROCEDURE .or. iand(nodes(st)%ival, int(DECL_EXTERNAL, i8)) /= 0) cycle
+            if (nodes(st)%op == BASE_PROCEDURE .or. iand(nodes(st)%ival, int(DECL_EXTERNAL, kind=i8)) /= 0) cycle
             do e = 1, nkids(st)
                 nm = nodes(kid(st, e))%name
                 if (index(mine, ' '//nm//' ') > 0 .or. nm == res .or. nm == nodes(f)%name) cycle
@@ -3760,7 +3760,7 @@ contains
         do i = 1, nkids(m)
             st = kid(m, i)
             if (nodes(st)%kind /= N_DECL) cycle
-            if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+            if (iand(nodes(st)%ival, int(DECL_PARAMETER, kind=i8)) == 0) cycle
             do e = 1, nkids(st)
                 if (nodes(kid(st, e))%name == name) yes = .true.
             end do
@@ -3792,7 +3792,7 @@ contains
         do k = 1, nkids(args)
             nm = nodes(kid(args, k))%name
             if (nm == '*') cycle
-            if (iand(decl_bits(f, nm), int(DECL_OPTIONAL, i8)) /= 0) opt_names = opt_names//nm//' '
+            if (iand(decl_bits(f, nm), int(DECL_OPTIONAL, kind=i8)) /= 0) opt_names = opt_names//nm//' '
         end do
         if (len_trim(opt_names) == 0) return
         opt_unit = f
@@ -4005,7 +4005,7 @@ contains
             if (len(dn) == 0) return
             do k = 1, nkids(args)
                 if (nodes(kid(args, k))%name == dn) then
-                    yes = iand(decl_bits(f, dn), int(DECL_OPTIONAL, i8)) /= 0
+                    yes = iand(decl_bits(f, dn), int(DECL_OPTIONAL, kind=i8)) /= 0
                     return
                 end if
             end do

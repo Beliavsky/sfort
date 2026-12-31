@@ -107,7 +107,7 @@ contains
             ! no copy, which an array of structures cannot have yet.)
             if (allocated(probe_name)) then
                 if (an == probe_name .and. is_struct(sel, dt)) then
-                    probe_decl = 'type('//dtypes(dt)%name//')|'//int_str(int(rank_of(sel), i8))
+                    probe_decl = 'type('//dtypes(dt)%name//')|'//int_str(int(rank_of(sel), kind=i8))
                     cycle
                 end if
             end if
@@ -209,7 +209,7 @@ contains
             end if
         end select
         ! (An alias of an element, a(1, 2), is a pointer of rank 1 to it.)
-        probe_decl = t//'|'//int_str(int(merge(0, syms(id)%rank, syms(id)%ptr_scalar), i8))
+        probe_decl = t//'|'//int_str(int(merge(0, syms(id)%rank, syms(id)%ptr_scalar), kind=i8))
     end subroutine probe_type
 
     !> An associate name for whole variable id (and, for a structure, its leaves).
@@ -358,7 +358,7 @@ contains
         call locate(e)
         if (.not. is_int(v%ty)) call error_at(e, 'subscripts must be INTEGER, not '//type_name(v%ty))
         nhidden = nhidden + 1
-        id = add_symbol('$k'//int_str(int(nhidden, i8)), v%ty, new_slot(BANK_INT, '', .false.), .false.)
+        id = add_symbol('$k'//int_str(int(nhidden, kind=i8)), v%ty, new_slot(BANK_INT, '', .false.), .false.)
         pc = emit(OP_MOVI, syms(id)%slot, v%slot, 0, 0, 0, at_line, at_col)
         h = new_node(N_NAME, nodes(e)%line, nodes(e)%col)
         nodes(h)%name = syms(id)%name
@@ -425,7 +425,7 @@ contains
         type(label_t), allocatable :: tmp(:)
         do i = 1, nlabels
             if (labels(i)%num == nodes(s)%label) &
-                call error_at(s, 'label '//int_str(int(nodes(s)%label, i8))//' is defined twice')
+                call error_at(s, 'label '//int_str(int(nodes(s)%label, kind=i8))//' is defined twice')
         end do
         if (nlabels == size(labels)) then
             allocate (tmp(2*nlabels))
@@ -468,7 +468,7 @@ contains
                 if (labels(i)%num == branches(b)%num) j = i
             end do
             if (j == 0) call die(branches(b)%line, branches(b)%col, 'no statement has the label '// &
-                                 int_str(int(branches(b)%num, i8)), EXIT_SOURCE_ERROR)
+                                 int_str(int(branches(b)%num, kind=i8)), EXIT_SOURCE_ERROR)
             if (labels(j)%depth > branches(b)%depth) call into_block()
             if (any(labels(j)%path(1:labels(j)%depth) /= branches(b)%path(1:labels(j)%depth))) call into_block()
             call patch_target(branches(b)%pc, labels(j)%pc)
@@ -477,7 +477,7 @@ contains
         nbranches = 0
     contains
         subroutine into_block()
-            call die(branches(b)%line, branches(b)%col, 'the branch to label '//int_str(int(branches(b)%num, i8))// &
+            call die(branches(b)%line, branches(b)%col, 'the branch to label '//int_str(int(branches(b)%num, kind=i8))// &
                      ' goes into a block (DO, IF, SELECT CASE, BLOCK or ASSOCIATE) from outside it', EXIT_SOURCE_ERROR)
         end subroutine into_block
     end subroutine resolve_labels
@@ -520,7 +520,7 @@ contains
         call locate(s)
         c = temp(TY_L)
         do i = 1, nkids(s)
-            z = convert(constant_int(int(i, i8), TY_I8), v%ty)
+            z = convert(constant_int(int(i, kind=i8), TY_I8), v%ty)
             pc = emit(OP_IEQ, c%slot, v%slot, z%slot, 0, 0, at_line, at_col)
             pc = emit(OP_JMPT, 0, c%slot, 0, 0, 0, at_line, at_col)
             call branch_to(int(nodes(kid(s, i))%ival), pc, s)
@@ -810,7 +810,7 @@ contains
             type(val_t) :: av
             fp = syms(id)%proc
             nhidden = nhidden + 1
-            rp = add_symbol('$pfr'//int_str(int(nhidden, i8)), procs(fp)%rty, 0, .false.)
+            rp = add_symbol('$pfr'//int_str(int(nhidden, kind=i8)), procs(fp)%rty, 0, .false.)
             syms(rp)%rank = procs(fp)%rrank
             syms(rp)%arr = new_array(syms(rp)%name, procs(fp)%rrank)
             call set_array_type(syms(rp)%arr, procs(fp)%rty)
@@ -1184,7 +1184,7 @@ contains
                 nodes(r)%ival = dtypes(dt)%tpvals(k)
                 nodes(r)%name = int_str(dtypes(dt)%tpvals(k))
                 if (kind_of(dtypes(dt)%tptys(k)) /= 4) &
-                    nodes(r)%name = nodes(r)%name//'_'//int_str(int(kind_of(dtypes(dt)%tptys(k)), i8))
+                    nodes(r)%name = nodes(r)%name//'_'//int_str(int(kind_of(dtypes(dt)%tptys(k)), kind=i8))
                 return
             end if
         end do
@@ -1386,7 +1386,7 @@ contains
             call locate(e)
             if (find_in_scope(cur_scope, nodes(e)%name) > 0) call error('"'//nodes(e)%name//'" is already declared')
             sid = add_symbol(nodes(e)%name, TY_ENUM0 + eid, &
-                             new_slot(BANK_INT, nodes(e)%name, .true., ival=int(k, i8)), .true.)
+                             new_slot(BANK_INT, nodes(e)%name, .true., ival=int(k, kind=i8)), .true.)
         end do
     end subroutine compile_enum_type
 
@@ -1872,7 +1872,7 @@ contains
         integer :: decl, ent, sid, lf
         character(:), allocatable :: hname
         nhidden = nhidden + 1
-        hname = '$pinit_c'//int_str(int(nhidden, i8))
+        hname = '$pinit_c'//int_str(int(nhidden, kind=i8))
         lf = dtypes(dt)%nleaf
         decl = new_node(N_DECL, nodes(d)%line, nodes(d)%col)
         ent = new_node(N_ENTITY, nodes(e)%line, nodes(e)%col)
@@ -1909,17 +1909,17 @@ contains
         end if
         saved_static = static_decl
         static_decl = .true.
-        call declare_dt_var('$heap#'//int_str(int(dt, i8)), dt, sh, .true.)
+        call declare_dt_var('$heap#'//int_str(int(dt, kind=i8)), dt, sh, .true.)
         static_decl = saved_static
-        dtypes(dt)%heap = lookup('$heap#'//int_str(int(dt, i8)))
+        dtypes(dt)%heap = lookup('$heap#'//int_str(int(dt, kind=i8)))
         root = dtypes(dt)%root
         if (dt == root) then
             dtypes(dt)%heap_count = new_slot(BANK_INT, '', .true., ival=0_i8)
             ! The dynamic type of each object.
-            arr = new_array('$tid#'//int_str(int(dt, i8)), 1)
+            arr = new_array('$tid#'//int_str(int(dt, kind=i8)), 1)
             call set_array_type(arr, TY_I8)
             prog%arrays(arr)%is_allocatable = .true.
-            id = add_symbol('$tid#'//int_str(int(dt, i8)), TY_I8, 0, .false.)
+            id = add_symbol('$tid#'//int_str(int(dt, kind=i8)), TY_I8, 0, .false.)
             syms(id)%rank = 1
             syms(id)%arr = arr
             dtypes(dt)%tid_arr = id
@@ -1933,7 +1933,7 @@ contains
         pname = ''
         if (dtypes(dt)%parent /= 0) pname = dtypes(dt)%comps(1)%name//'%'
         do m = 1, dtypes(dt)%nleaf
-            lid = find_in_scope(cur_scope, '$heap#'//int_str(int(dt, i8))//'%'//dtypes(dt)%leaves(m)%path)
+            lid = find_in_scope(cur_scope, '$heap#'//int_str(int(dt, kind=i8))//'%'//dtypes(dt)%leaves(m)%path)
             if (len(pname) > 0) then
                 if (index(dtypes(dt)%leaves(m)%path, pname) == 1) then
                     pid = dtypes(dtypes(dt)%parent)%heap
@@ -2142,12 +2142,12 @@ contains
         ! Handles to objects of a derived type (rank 1): the object copied.
         do dt = 1, ndtypes
             if (any(wrapper == dt) .or. dtypes(dt)%heap == 0 .or. syms(id)%rank /= 1) cycle
-            cv = constant_int(int(ANY_ARR_DT + dt, i8), TY_I8)
+            cv = constant_int(int(ANY_ARR_DT + dt, kind=i8), TY_I8)
             pc = emit(OP_IEQ, c%slot, code%slot, cv%slot, 0, 0, at_line, at_col)
             jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             arr = new_array('', syms(id)%rank)
             call set_array_type(arr, TY_I8)
-            vid = add_symbol('$av'//int_str(int(arr, i8)), TY_I8, 0, .false.)
+            vid = add_symbol('$av'//int_str(int(arr, kind=i8)), TY_I8, 0, .false.)
             syms(vid)%rank = syms(id)%rank
             syms(vid)%arr = arr
             prog%arrays(arr)%keep_bounds = .true.
@@ -2162,7 +2162,7 @@ contains
             else
                 call new_object(row, dt)
                 call emit_assignment(heap_element(dt, name_node_of(row)), heap_element(dt, el))
-                tv = constant_int(int(dt, i8), TY_I8)
+                tv = constant_int(int(dt, kind=i8), TY_I8)
                 call any_combine(hid, tv, row)
             end if
             call locate(e)
@@ -2172,12 +2172,12 @@ contains
         end do
         do ty = TY_I4, TY_LAST_INTRINSIC
             if (ty == TY_DT) cycle
-            cv = constant_int(int(any_type_code(ty), i8), TY_I8)
+            cv = constant_int(int(any_type_code(ty), kind=i8), TY_I8)
             pc = emit(OP_IEQ, c%slot, code%slot, cv%slot, 0, 0, at_line, at_col)
             jskip = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
             arr = new_array('', syms(id)%rank)
             call set_array_type(arr, ty)
-            vid = add_symbol('$av'//int_str(int(arr, i8)), ty, 0, .false.)
+            vid = add_symbol('$av'//int_str(int(arr, kind=i8)), ty, 0, .false.)
             syms(vid)%rank = syms(id)%rank
             syms(vid)%arr = arr
             prog%arrays(arr)%keep_bounds = .true.
@@ -2201,7 +2201,7 @@ contains
                 else
                     call emit_assignment(wrapper_value(w, name_node_of(row)), el)
                 end if
-                tv = constant_int(int(w, i8), TY_I8)
+                tv = constant_int(int(w, kind=i8), TY_I8)
                 call any_combine(hid, tv, row)
             end if
             call locate(e)
@@ -2273,7 +2273,7 @@ contains
                 call add_kid(t, name_node_of(row))
                 tv = gen_expr(t)
             else
-                tv = constant_int(int(edt, i8), TY_I8)
+                tv = constant_int(int(edt, kind=i8), TY_I8)
                 w = edt
             end if
         else if (is_struct(e, edt)) then
@@ -2283,7 +2283,7 @@ contains
             if (rank_of(e) > 0 .and. cur_loop /= 0) e = loop_element(e)
             call new_object(row, edt)
             call emit_assignment(heap_element(edt, name_node_of(row)), e)
-            tv = constant_int(int(edt, i8), TY_I8)
+            tv = constant_int(int(edt, kind=i8), TY_I8)
             w = edt
         else
             if (rank_of(e) > 0 .and. cur_loop == 0) call error_at(e, 'arrays in CLASS(*) are not supported yet')
@@ -2302,7 +2302,7 @@ contains
             else
                 call emit_assignment(wrapper_value(w, name_node_of(row)), e)
             end if
-            tv = constant_int(int(w, i8), TY_I8)
+            tv = constant_int(int(w, kind=i8), TY_I8)
         end if
         call any_combine(hid, tv, row)
     contains
@@ -2317,7 +2317,7 @@ contains
             call locate(x)
             ty = ev%ty
             nhidden = nhidden + 1
-            sid = add_symbol('$el'//int_str(int(nhidden, i8)), ty, ev%slot, .false.)
+            sid = add_symbol('$el'//int_str(int(nhidden, kind=i8)), ty, ev%slot, .false.)
             nm = new_node(N_NAME, nodes(x)%line, nodes(x)%col)
             nodes(nm)%name = syms(sid)%name
         end function element_name
@@ -2353,7 +2353,7 @@ contains
         one = hidden_handle()
         call emit_view(w, [k], one)
         hid = hidden_handle()
-        tv = constant_int(int(w, i8) + 1, TY_I8)
+        tv = constant_int(int(w, kind=i8) + 1, TY_I8)
         call any_combine(hid, tv, one)
         syms(hid)%pres = 0
         h = name_node_of(hid)
@@ -2502,7 +2502,7 @@ contains
         nodes(z)%name = syms(hsym)%name
         call add_kid(t, z)
         z = new_node(N_INT, at_line, at_col)
-        nodes(z)%name = int_str(int(dt, i8))
+        nodes(z)%name = int_str(int(dt, kind=i8))
         nodes(z)%ival = dt
         call emit_assignment(t, z)
         ! Deferred-length CHARACTER components start unallocated (undefined),
@@ -2578,7 +2578,7 @@ contains
     !> A hidden INTEGER(8) variable, for a handle.
     module integer function hidden_handle() result(hid)
         nhidden = nhidden + 1
-        hid = add_symbol('$k'//int_str(int(nhidden, i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
+        hid = add_symbol('$k'//int_str(int(nhidden, kind=i8)), TY_I8, new_slot(BANK_INT, '', .false.), .false.)
     end function hidden_handle
 
     module function name_node_of(hid) result(e)
@@ -2594,7 +2594,7 @@ contains
         character(:), allocatable :: nm
         if (dtypes(dt)%heap == 0) call error('pointers to '//dt_name(dt)//' are not supported yet, since it has '// &
                                              'ALLOCATABLE or POINTER components')
-        nm = '$heap#'//int_str(int(dt, i8))
+        nm = '$heap#'//int_str(int(dt, kind=i8))
         if (lookup(nm) == 0) call alias_heap(dt)
     end function heap_name
 
@@ -2730,8 +2730,8 @@ contains
                                                 'use SELECT TYPE')
         call check_not_intent_in(id)
         if (rank_of(rhs) /= syms(id)%rank) call error('cannot assign a value of rank '// &
-                                                      int_str(int(rank_of(rhs), i8))//' to "'//syms(id)%name// &
-                                                      '", which has rank '//int_str(int(syms(id)%rank, i8)))
+                                                      int_str(int(rank_of(rhs), kind=i8))//' to "'//syms(id)%name// &
+                                                      '", which has rank '//int_str(int(syms(id)%rank, kind=i8)))
         if (is_struct(rhs, dt)) then
             ! As DEALLOCATE (if allocated) and ALLOCATE (x, SOURCE=rhs).
             if (nodes(rhs)%kind /= N_NAME) call error('a CLASS(*) array can be given only a whole array variable of '// &
@@ -2760,7 +2760,7 @@ contains
         if (rid == 0) return
         ! Handles to objects of a derived type: each object copied.
         code = any_array_type(id)
-        base = constant_int(int(ANY_ARR_DT, i8), TY_I8)
+        base = constant_int(int(ANY_ARR_DT, kind=i8), TY_I8)
         c = temp(TY_L)
         pc = emit(OP_IGT, c%slot, code%slot, base%slot, 0, 0, at_line, at_col)
         jexit = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -2770,7 +2770,7 @@ contains
         arr = new_array('', syms(id)%rank)
         call set_array_type(arr, TY_I8)
         prog%arrays(arr)%keep_bounds = .true.
-        vid = add_symbol('$av'//int_str(int(arr, i8)), TY_I8, 0, .false.)
+        vid = add_symbol('$av'//int_str(int(arr, kind=i8)), TY_I8, 0, .false.)
         syms(vid)%rank = syms(id)%rank
         syms(vid)%arr = arr
         pc = emit(OP_BIND, arr, syms(id)%arr, 0, 0, 0, at_line, at_col)
@@ -2817,8 +2817,8 @@ contains
         call check_not_intent_in(id)
         rr = rank_of(rhs)
         if (rr > 0) then
-            if (rr /= rank_of(base)) call error('cannot assign an array of rank '//int_str(int(rr, i8))// &
-                                                ' to a section of rank '//int_str(int(rank_of(base), i8)))
+            if (rr /= rank_of(base)) call error('cannot assign an array of rank '//int_str(int(rr, kind=i8))// &
+                                                ' to a section of rank '//int_str(int(rank_of(base), kind=i8)))
             r = gen_array(rhs, TY_NONE)
         else
             r = gen_expr(rhs)

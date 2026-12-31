@@ -400,8 +400,8 @@ contains
         a = 2166136261_i8
         b = 3735928559_i8
         do i = 1, len(s)
-            a = iand(ieor(a, int(iachar(s(i:i)), i8))*PRIME, MASK)
-            b = iand(ieor(b, int(iachar(s(i:i)), i8) + 7_i8)*PRIME, MASK)
+            a = iand(ieor(a, int(iachar(s(i:i)), kind=i8))*PRIME, MASK)
+            b = iand(ieor(b, int(iachar(s(i:i)), kind=i8) + 7_i8)*PRIME, MASK)
         end do
         write (buf, '(z8.8,z8.8)') a, b
         h = lower(buf)

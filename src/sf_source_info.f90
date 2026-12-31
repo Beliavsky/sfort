@@ -251,7 +251,7 @@ contains
         integer, intent(in) :: line
         if (which == ENV_SOURCE_LINE) then
             nodes(n)%kind = N_INT
-            nodes(n)%name = int_str(int(line, i8))
+            nodes(n)%name = int_str(int(line, kind=i8))
         else
             nodes(n)%kind = N_STR
             nodes(n)%name = text

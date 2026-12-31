@@ -684,7 +684,7 @@ contains
             end if
             call check_saved_target(pinit_e(k))
             nhidden = nhidden + 1
-            flag = add_symbol('$pinit'//int_str(int(nhidden, i8)), TY_L, &
+            flag = add_symbol('$pinit'//int_str(int(nhidden, kind=i8)), TY_L, &
                               new_slot(BANK_LOGICAL, '', .true., lval=.false.), .false.)
             ifn = new_node(N_IF, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
             arm = new_node(N_ARM, nodes(pinit_e(k))%line, nodes(pinit_e(k))%col)
@@ -766,7 +766,7 @@ contains
             if (nodes(d)%kind /= N_DECL) cycle
             do q = 1, nkids(d)
                 if (nodes(kid(d, q))%name /= nodes(x)%name) cycle
-                if (iand(nodes(d)%ival, int(DECL_SAVE + DECL_PARAMETER, i8)) /= 0) return
+                if (iand(nodes(d)%ival, int(DECL_SAVE + DECL_PARAMETER, kind=i8)) /= 0) return
                 if (nodes(kid(d, q))%a /= 0) return
                 call bad()
             end do
@@ -1318,7 +1318,7 @@ contains
         function istr(k) result(t)
             integer, value :: k
             character(:), allocatable :: t
-            t = int_str(int(k, i8))
+            t = int_str(int(k, kind=i8))
         end function istr
     end function native_wrapper
 
@@ -1350,10 +1350,10 @@ contains
         character(*), intent(in) :: x
         character(:), allocatable :: t
         select case (ty)
-        case (TY_I4); t = 'int('//x//', 4)'
-        case (TY_I1); t = 'int('//x//', 1)'
-        case (TY_I2); t = 'int('//x//', 2)'
-        case (TY_R4); t = 'real('//x//', 4)'
+        case (TY_I4); t = 'int('//x//', kind=4)'
+        case (TY_I1); t = 'int('//x//', kind=1)'
+        case (TY_I2); t = 'int('//x//', kind=2)'
+        case (TY_R4); t = 'real('//x//', kind=4)'
         case default; t = 'cmplx('//x//', kind=4)'
         end select
     end function convert_to
@@ -1716,7 +1716,7 @@ contains
             character(*), intent(in) :: name
             integer, value :: value
             integer :: cid
-            cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
+            cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, kind=i8)), .true.)
         end subroutine constant
 
         !> A named constant INTEGER array of rank 1: integer, parameter ::
@@ -1732,13 +1732,13 @@ contains
             nodes(en)%name = name
             sh = new_node(N_SHAPE, 1, 1)
             v = new_node(N_INT, 1, 1)
-            nodes(v)%name = int_str(int(size(values), i8))
+            nodes(v)%name = int_str(int(size(values), kind=i8))
             call add_kid(sh, v)
             call set_b(en, sh)
             ac = new_node(N_ARRAY_CONS, 1, 1)
             do q = 1, size(values)
                 v = new_node(N_INT, 1, 1)
-                nodes(v)%name = int_str(int(values(q), i8))
+                nodes(v)%name = int_str(int(values(q), kind=i8))
                 call add_kid(ac, v)
             end do
             call set_a(en, ac)
@@ -1805,7 +1805,7 @@ contains
             character(*), intent(in) :: name
             integer, value :: value
             integer :: cid
-            cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, i8)), .true.)
+            cid = add_symbol(name, TY_I4, new_slot(BANK_INT, name, .true., ival=int(value, kind=i8)), .true.)
         end subroutine constant
 
         subroutine character_constant(name, code)
@@ -1931,7 +1931,7 @@ contains
         end if
         call locate(n)
         if (nkids(n) /= size(stmt_fns(k)%dty)) call error('statement function "'//nodes(n)%name//'" takes '// &
-            int_str(int(size(stmt_fns(k)%dty), i8))//' arguments, not '//int_str(int(nkids(n), i8)))
+            int_str(int(size(stmt_fns(k)%dty), kind=i8))//' arguments, not '//int_str(int(nkids(n), kind=i8)))
         do j = 1, nkids(n)
             a = kid(n, j)
             if (nodes(a)%kind == N_KWARG) call error_at(a, 'a statement function takes no keyword arguments')
@@ -1941,7 +1941,7 @@ contains
             ! EQUIVALENCE, is its element, also in a subscript.)
             at = arg_type(canon_expr(a))
             call locate(n)
-            if (at /= stmt_fns(k)%dty(j)) call error_at(a, 'argument '//int_str(int(j, i8))//' of statement '// &
+            if (at /= stmt_fns(k)%dty(j)) call error_at(a, 'argument '//int_str(int(j, kind=i8))//' of statement '// &
                 'function "'//nodes(n)%name//'" must be '//type_name(stmt_fns(k)%dty(j))//', not '//type_name(at))
         end do
         e = copy_subst(nodes(stmt_fns(k)%def)%b)
@@ -1956,7 +1956,7 @@ contains
         nodes(r)%name = conv
         call add_kid(r, e)
         kn = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-        nodes(kn)%name = int_str(int(kind_of(stmt_fns(k)%ty), i8))
+        nodes(kn)%name = int_str(int(kind_of(stmt_fns(k)%ty), kind=i8))
         kw = new_node(N_KWARG, nodes(n)%line, nodes(n)%col)
         nodes(kw)%name = 'kind'
         nodes(kw)%a = kn
@@ -2353,7 +2353,7 @@ contains
         do i = 1, len(nm)
             x = modulo(x*33 + iachar(nm(i:i)), 2147483647_8)
         end do
-        h = int(modulo(x, int(m, 8))) + 1
+        h = int(modulo(x, int(m, kind=8))) + 1
     end function name_hash
 
     !> Whether procedure node f has executable statements (a body), not
@@ -3213,7 +3213,7 @@ contains
                 if (procs(pid)%dname(q)%s /= nodes(x)%name .or. procs(pid)%dty(q) == TY_NONE) cycle
                 if (procs(pid)%dty(q) == TY_DT) return
                 r = new_node(N_INT, nodes(n)%line, nodes(n)%col)
-                nodes(r)%name = int_str(int(kind_of(procs(pid)%dty(q)), i8))
+                nodes(r)%name = int_str(int(kind_of(procs(pid)%dty(q)), kind=i8))
                 return
             end do
         end function dummy_kind
@@ -3354,9 +3354,9 @@ contains
         nodes(f)%a = args
         do k = 1, size(ty)
             nm = new_node(N_NAME, at_line, at_col)
-            nodes(nm)%name = 'x'//int_str(int(k, i8))
+            nodes(nm)%name = 'x'//int_str(int(k, kind=i8))
             call add_kid(args, nm)
-            call add_kid(f, made_decl('x'//int_str(int(k, i8)), ty(k), dt(k), r(k)))
+            call add_kid(f, made_decl('x'//int_str(int(k, kind=i8)), ty(k), dt(k), r(k)))
         end do
         if (.not. is_sub) call add_kid(f, made_decl(name, rty, 0, 0))
         saved = cur_scope
@@ -3403,7 +3403,7 @@ contains
                 kn = kind_of(ety)
             case (TY_STR)
                 nodes(d)%op = BASE_CHARACTER
-                nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_STAR, kind(nodes(d)%ival)))
+                nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_STAR, kind=kind(nodes(d)%ival)))
             case (TY_DT)
                 nodes(d)%op = BASE_DERIVED
                 nodes(d)%name = dtypes(edt)%name
@@ -3412,7 +3412,7 @@ contains
             end select
             if (kn /= 0) then
                 call set_a(d, new_node(N_INT, at_line, at_col))
-                nodes(nodes(d)%a)%name = int_str(int(kn, i8))
+                nodes(nodes(d)%a)%name = int_str(int(kn, kind=i8))
                 nodes(nodes(d)%a)%ival = kn
             end if
             e = new_node(N_ENTITY, at_line, at_col)
@@ -3570,7 +3570,7 @@ contains
             call error('"'//syms(id)%name//'" is declared as a function; use it in an expression, not with CALL')
         allocate (ty(nkids(n)), dt(nkids(n)), r(nkids(n)), seq(nkids(n)))
         seq = .false.
-        key = merge('S', 'F', is_sub)//int_str(int(syms(id)%ty, i8))//':'//syms(id)%name
+        key = merge('S', 'F', is_sub)//int_str(int(syms(id)%ty, kind=i8))//':'//syms(id)%name
         do k = 1, nkids(n)
             a = kid(n, k)
             if (nodes(a)%kind == N_KWARG) call error_at(a, 'keyword arguments need an explicit interface')
@@ -3586,7 +3586,7 @@ contains
                             if (procs(syms(i)%proc)%is_sub) ty(k) = TY_NONE
                         end if
                         r(k) = -1
-                        key = key//',P'//int_str(int(ty(k), i8))
+                        key = key//',P'//int_str(int(ty(k), kind=i8))
                         cycle
                     end if
                 end if
@@ -3611,7 +3611,7 @@ contains
                     end if
                 end if
             end if
-            key = key//','//int_str(int(ty(k), i8))//'/'//int_str(int(dt(k), i8))//'/'//int_str(int(r(k), i8))
+            key = key//','//int_str(int(ty(k), kind=i8))//'/'//int_str(int(dt(k), kind=i8))//'/'//int_str(int(r(k), kind=i8))
             if (seq(k)) key = key//'e'
         end do
         ipid = 0
@@ -3624,7 +3624,7 @@ contains
         end if
         if (ipid == 0) then
             ! (An element's dummy is assumed-size, r = 101.)
-            ipid = made_proc('$ifc'//int_str(int(size(made_keys) + 1, i8)), is_sub, ty, dt, &
+            ipid = made_proc('$ifc'//int_str(int(size(made_keys) + 1, kind=i8)), is_sub, ty, dt, &
                              merge(101, r, seq), syms(id)%ty)
             procs(ipid)%made_iface = .true.
             procs(ipid)%dseq = seq
@@ -3818,7 +3818,7 @@ contains
             integer :: hid, pc
             type(val_t) :: c
             hid = hidden_handle()
-            c = constant_int(int(nv, i8), TY_I8)
+            c = constant_int(int(nv, kind=i8), TY_I8)
             pc = emit(OP_MOVI, syms(hid)%slot, c%slot, 0, 0, 0, at_line, at_col)
             r = name_node_of(hid)
         end function i8_value
@@ -3879,7 +3879,7 @@ contains
                             call error('PROCEDURE(...) for the external function "'//nodes(e)%name//'" of '// &
                                        type_name(procs(ipid)%rty)//' is not supported yet; use an interface block')
                         end if
-                        call set_a(d, int_node(int(kind_of(procs(ipid)%rty), i8)))
+                        call set_a(d, int_node(int(kind_of(procs(ipid)%rty), kind=i8)))
                     end if
                 end if
                 nodes(d)%ival = ior(attrs, DECL_EXTERNAL)
@@ -4471,7 +4471,7 @@ contains
             end if
             if (struct_rank(sr) /= procs(pid)%orank(j)) &
                 call error('argument "'//procs(pid)%oname(j)%s//'" of "'//procs(pid)%name//'" must have rank '// &
-                           int_str(int(procs(pid)%orank(j), i8)))
+                           int_str(int(procs(pid)%orank(j), kind=i8)))
             do m = 1, dtypes(dt)%nleaf
                 actual(procs(pid)%ofirst(j) + m - 1) = leaf_node(sr, m)
             end do
@@ -4648,7 +4648,7 @@ contains
                 add = loop_element(a)
             else
                 nhidden = nhidden + 1
-                i = add_symbol('$ix'//int_str(int(nhidden, i8)), TY_I8, cur_idx, .false.)
+                i = add_symbol('$ix'//int_str(int(nhidden, kind=i8)), TY_I8, cur_idx, .false.)
                 ix = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
                 nodes(ix)%name = syms(i)%name
                 if (nodes(a)%a /= 0) then
@@ -4660,7 +4660,7 @@ contains
                     nodes(kw)%name = nodes(k)%name
                     call add_kid(lb, kw)
                     one = new_node(N_INT, nodes(k)%line, nodes(k)%col)
-                    nodes(one)%name = int_str(int(dim, i8))
+                    nodes(one)%name = int_str(int(dim, kind=i8))
                     nodes(one)%ival = dim
                     call add_kid(lb, one)
                 end if
@@ -4693,7 +4693,7 @@ contains
         if (syms(id)%rank /= 1) call error('an array of structures passed to an elemental procedure must have '// &
                                            'rank 1 yet')
         nhidden = nhidden + 1
-        id = add_symbol('$ix'//int_str(int(nhidden, i8)), TY_I8, cur_idx, .false.)
+        id = add_symbol('$ix'//int_str(int(nhidden, kind=i8)), TY_I8, cur_idx, .false.)
         ix = new_node(N_NAME, nodes(k)%line, nodes(k)%col)
         nodes(ix)%name = syms(id)%name
         lb = new_node(N_CALL, nodes(k)%line, nodes(k)%col)
@@ -4771,7 +4771,7 @@ contains
                 case (BASE_LOGICAL)
                     if (k == 0) k = 4
                     if (k /= 1 .and. k /= 2 .and. k /= 4 .and. k /= 8) &
-                        call error('LOGICAL kind '//int_str(int(k, i8))//' is not supported; sfort has LOGICAL '// &
+                        call error('LOGICAL kind '//int_str(int(k, kind=i8))//' is not supported; sfort has LOGICAL '// &
                                    'kinds 1, 2, 4 and 8')
                     ty = logical_type(k)
                 case default
@@ -5088,7 +5088,7 @@ contains
                 if (csize(comp(v)) < 2) cycle
                 f = pnode(v)
                 if (iand(int(nodes(f)%ival), FN_ELEMENTAL) /= 0) cycle
-                nodes(f)%ival = ior(nodes(f)%ival, int(FN_RECURSIVE, kind(nodes(f)%ival)))
+                nodes(f)%ival = ior(nodes(f)%ival, int(FN_RECURSIVE, kind=kind(nodes(f)%ival)))
             end do
         end subroutine mark
     end subroutine mark_recursive_cycles

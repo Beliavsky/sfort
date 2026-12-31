@@ -190,55 +190,55 @@ contains
     !> Kind 4: computed in kind 8, then rounded.
     elemental real(sp) function sinpi4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(sinpi8(real(x, dp)), sp)
+        r = real(sinpi8(real(x, kind=dp)), kind=sp)
     end function sinpi4
     elemental real(sp) function cospi4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(cospi8(real(x, dp)), sp)
+        r = real(cospi8(real(x, kind=dp)), kind=sp)
     end function cospi4
     elemental real(sp) function tanpi4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(tanpi8(real(x, dp)), sp)
+        r = real(tanpi8(real(x, kind=dp)), kind=sp)
     end function tanpi4
     elemental real(sp) function asinpi4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(asinpi8(real(x, dp)), sp)
+        r = real(asinpi8(real(x, kind=dp)), kind=sp)
     end function asinpi4
     elemental real(sp) function acospi4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(acospi8(real(x, dp)), sp)
+        r = real(acospi8(real(x, kind=dp)), kind=sp)
     end function acospi4
     elemental real(sp) function atanpi4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(atanpi8(real(x, dp)), sp)
+        r = real(atanpi8(real(x, kind=dp)), kind=sp)
     end function atanpi4
     elemental real(sp) function atan2pi4(y, x) result(r)
         real(sp), intent(in) :: y, x
-        r = real(atan2pi8(real(y, dp), real(x, dp)), sp)
+        r = real(atan2pi8(real(y, kind=dp), real(x, kind=dp)), kind=sp)
     end function atan2pi4
     elemental real(sp) function sind4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(sind8(real(x, dp)), sp)
+        r = real(sind8(real(x, kind=dp)), kind=sp)
     end function sind4
     elemental real(sp) function cosd4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(cosd8(real(x, dp)), sp)
+        r = real(cosd8(real(x, kind=dp)), kind=sp)
     end function cosd4
     elemental real(sp) function tand4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(tand8(real(x, dp)), sp)
+        r = real(tand8(real(x, kind=dp)), kind=sp)
     end function tand4
     elemental real(sp) function asind4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(asind8(real(x, dp)), sp)
+        r = real(asind8(real(x, kind=dp)), kind=sp)
     end function asind4
     elemental real(sp) function acosd4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(acosd8(real(x, dp)), sp)
+        r = real(acosd8(real(x, kind=dp)), kind=sp)
     end function acosd4
     elemental real(sp) function atand4(x) result(r)
         real(sp), intent(in) :: x
-        r = real(atand8(real(x, dp)), sp)
+        r = real(atand8(real(x, kind=dp)), kind=sp)
     end function atand4
 
     !> x = n/2 + f, with t = x reduced to [-1, 1] (exactly: x - 2*anint(x/2))
@@ -267,14 +267,14 @@ contains
         real(qp) :: u
         u = merge(piq/180, piq, op > OP_DEG)
         select case (modulo(op, OP_DEG))
-        case (OP_SIN); v = sin(u*real(a, qp))
-        case (OP_COS); v = cos(u*real(a, qp))
-        case (OP_TAN); v = tan(u*real(a, qp))
-        case (OP_COT); v = 1/tan(u*real(a, qp))
-        case (OP_ASIN); v = asin(real(a, qp))/u
-        case (OP_ACOS); v = acos(real(a, qp))/u
-        case (OP_ATAN); v = atan(real(a, qp))/u
-        case default; v = atan2(real(a, qp), real(b, qp))/u
+        case (OP_SIN); v = sin(u*real(a, kind=qp))
+        case (OP_COS); v = cos(u*real(a, kind=qp))
+        case (OP_TAN); v = tan(u*real(a, kind=qp))
+        case (OP_COT); v = 1/tan(u*real(a, kind=qp))
+        case (OP_ASIN); v = asin(real(a, kind=qp))/u
+        case (OP_ACOS); v = acos(real(a, kind=qp))/u
+        case (OP_ATAN); v = atan(real(a, kind=qp))/u
+        case default; v = atan2(real(a, kind=qp), real(b, kind=qp))/u
         end select
     end function evq
 
@@ -285,16 +285,16 @@ contains
         real(xp) :: u
         u = merge(pix/180, pix, op > OP_DEG)
         select case (modulo(op, OP_DEG))
-        case (OP_SIN); v = sin(u*real(a, xp))
-        case (OP_COS); v = cos(u*real(a, xp))
-        case (OP_TAN); v = tan(u*real(a, xp))
-        case (OP_COT); v = 1/tan(u*real(a, xp))
+        case (OP_SIN); v = sin(u*real(a, kind=xp))
+        case (OP_COS); v = cos(u*real(a, kind=xp))
+        case (OP_TAN); v = tan(u*real(a, kind=xp))
+        case (OP_COT); v = 1/tan(u*real(a, kind=xp))
         ! (From (1 - a)(1 + a), exact: asin and acos of extended precision
         ! lose accuracy near 1, from 1 - a**2.)
-        case (OP_ASIN); v = atan2(real(a, xp), sqrt((1 - real(a, xp))*(1 + real(a, xp))))/u
-        case (OP_ACOS); v = atan2(sqrt((1 - real(a, xp))*(1 + real(a, xp))), real(a, xp))/u
-        case (OP_ATAN); v = atan(real(a, xp))/u
-        case default; v = atan2(real(a, xp), real(b, xp))/u
+        case (OP_ASIN); v = atan2(real(a, kind=xp), sqrt((1 - real(a, kind=xp))*(1 + real(a, kind=xp))))/u
+        case (OP_ACOS); v = atan2(sqrt((1 - real(a, kind=xp))*(1 + real(a, kind=xp))), real(a, kind=xp))/u
+        case (OP_ATAN); v = atan(real(a, kind=xp))/u
+        case default; v = atan2(real(a, kind=xp), real(b, kind=xp))/u
         end select
     end function evx
 
@@ -316,16 +316,16 @@ contains
         integer(int64) :: bits
         integer :: e
         y = evx(op, a, b)
-        r = real(y, dp)
+        r = real(y, kind=dp)
         if (xp == qp .or. r == 0 .or. .not. abs(r) <= huge(r)) return
         bits = transfer(r, 0_int64)
         e = int(iand(ishft(bits, -52), 2047_int64))
         if (iand(bits, fraction_bits) == 0 .or. e <= 54) then
-            r = real(evq(op, a, b), dp)
+            r = real(evq(op, a, b), kind=dp)
             return
         end if
-        half = real(transfer(ishft(int(e - 53, int64), 52), 0.0_dp), xp)
-        if (abs(abs(y - real(r, xp)) - half) <= abs(y)*tol) r = real(evq(op, a, b), dp)
+        half = real(transfer(ishft(int(e - 53, kind=int64), 52), 0.0_dp), kind=xp)
+        if (abs(abs(y - real(r, kind=xp)) - half) <= abs(y)*tol) r = real(evq(op, a, b), kind=dp)
     end function fin
 
     elemental real(dp) function sinpi8(x) result(r)

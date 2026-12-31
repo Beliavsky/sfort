@@ -254,7 +254,7 @@ contains
                                                'not '//type_name(t))
             if (rank_of(e) > 0) call error_at(e, 'the bounds and stride of a DO CONCURRENT index must be scalars')
             nhidden = nhidden + 1
-            id = add_symbol('$dc'//int_str(int(nhidden, i8)), ty, new_slot(BANK_INT, '', .false.), .false.)
+            id = add_symbol('$dc'//int_str(int(nhidden, kind=i8)), ty, new_slot(BANK_INT, '', .false.), .false.)
             asg = new_node(N_ASSIGN, nodes(e)%line, nodes(e)%col)
             call set_a(asg, new_node(N_NAME, nodes(e)%line, nodes(e)%col))
             nodes(nodes(asg)%a)%name = syms(id)%name
@@ -324,7 +324,7 @@ contains
             else
                 if (clen < 0) call error('a LOCAL or LOCAL_INIT CHARACTER variable such as "'// &
                                          nodes(it)%name//'" must have a constant length, for now')
-                call set_c(dn, dc_const(int(clen, i8), l, c))
+                call set_c(dn, dc_const(int(clen, kind=i8), l, c))
             end if
         else if (is_enum(ty)) then
             nodes(dn)%op = BASE_DERIVED
@@ -335,8 +335,8 @@ contains
         else
             call error('a LOCAL variable of '//type_name(ty)//' is not supported yet')
         end if
-        if (syms(id)%is_pointer) nodes(dn)%ival = ior(nodes(dn)%ival, int(DECL_POINTER, i8))
-        if (syms(id)%is_target) nodes(dn)%ival = ior(nodes(dn)%ival, int(DECL_TARGET, i8))
+        if (syms(id)%is_pointer) nodes(dn)%ival = ior(nodes(dn)%ival, int(DECL_POINTER, kind=i8))
+        if (syms(id)%is_target) nodes(dn)%ival = ior(nodes(dn)%ival, int(DECL_TARGET, kind=i8))
         e = new_node(N_ENTITY, l, c)
         nodes(e)%name = nodes(it)%name
         if (syms(id)%rank > 0 .and. .not. (syms(id)%is_pointer .and. syms(id)%ptr_scalar)) then
@@ -371,7 +371,7 @@ contains
     integer function dc_int(k, l, c) result(n)
         integer, value :: k, l, c
         n = new_node(N_INT, l, c)
-        nodes(n)%name = int_str(int(k, i8))
+        nodes(n)%name = int_str(int(k, kind=i8))
         nodes(n)%ival = k
     end function dc_int
 
@@ -389,7 +389,7 @@ contains
         n = new_node(N_CALL, l, c)
         nodes(n)%name = fn
         call add_kid(n, dc_name(alias, l, c))
-        call add_kid(n, dc_const(int(dim, i8), l, c))
+        call add_kid(n, dc_const(int(dim, kind=i8), l, c))
     end function dc_bound
 
     !> An INTEGER constant, which may be negative.
@@ -511,7 +511,7 @@ contains
         integer, value :: lbl
         if (.not. any(dc_labels(1:nl) == lbl)) &
             call error('GO TO cannot branch out of a DO CONCURRENT construct (to label '// &
-                       int_str(int(lbl, i8))//')')
+                       int_str(int(lbl, kind=i8))//')')
     end subroutine check_label
 
     !> DEFAULT (NONE): every variable used in the statements has a locality,

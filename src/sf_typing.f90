@@ -23,7 +23,7 @@ module sf_typing
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, typing_undefined, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
-    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc, optional_keywords
+    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc, optional_keywords, intrinsic_keyword
     !> What the calls of the file pass for dummy procedures of its external
     !> procedures, one entry per call and position: the procedure called
     !> (pe_p, a node) and the dummy's position (pe_j); what is passed
@@ -241,6 +241,71 @@ module sf_typing
 
 contains
 
+    !> The keyword for argument pos, x, of a reference to intrinsic nm given
+    !> by position, where it is an optional argument that names what it is
+    !> (DIM, KIND, MASK, BACK, NCOPIES, BOUNDARY), or one after such an
+    !> argument (all after a keyword need keywords): sum(a, dim=1),
+    !> int(x, kind=8), index(s, t, back=.true.). Else ''. mask_first: a
+    !> MASK given second (sum(a, m), maxloc(a, m)), by which the later
+    !> positions are those of that form; set here.
+    function intrinsic_keyword(nm, pos, x, mask_first) result(kw)
+        character(*), intent(in) :: nm
+        integer, value :: pos, x
+        logical, intent(inout) :: mask_first
+        character(:), allocatable :: kw
+        logical :: lg
+        kw = ''
+        lg = .false.
+        if (x <= size(ann)) lg = ann(x)%ty == TT_LOGICAL
+        select case (nm)
+        case ('sum', 'product', 'maxval', 'minval', 'iall', 'iany', 'iparity')
+            if (pos == 2) then
+                kw = trim(merge('mask', 'dim ', lg))
+            else if (pos == 3) then
+                kw = 'mask'
+            end if
+        case ('maxloc', 'minloc')
+            if (pos == 2) mask_first = lg
+            if (mask_first) then
+                kw = pick(['    ', 'mask', 'kind', 'back'])
+            else
+                kw = pick(['    ', 'dim ', 'mask', 'kind', 'back'])
+            end if
+        case ('findloc')
+            if (pos == 3) mask_first = lg
+            if (mask_first) then
+                kw = pick(['    ', '    ', 'mask', 'kind', 'back'])
+            else
+                kw = pick(['    ', '    ', 'dim ', 'mask', 'kind', 'back'])
+            end if
+        case ('all', 'any', 'parity', 'norm2')
+            kw = pick(['    ', 'dim '])
+        case ('count', 'size', 'lbound', 'ubound', 'lcobound', 'ucobound')
+            kw = pick(['    ', 'dim ', 'kind'])
+        case ('shape', 'int', 'real', 'nint', 'aint', 'anint', 'ceiling', 'floor', 'logical', 'achar', 'char', &
+              'iachar', 'ichar', 'len', 'len_trim', 'maskl', 'maskr')
+            kw = pick(['    ', 'kind'])
+        case ('cmplx')
+            kw = pick(['    ', '    ', 'kind'])
+        case ('index', 'scan', 'verify')
+            kw = pick(['    ', '    ', 'back', 'kind'])
+        case ('cshift')
+            kw = pick(['    ', '    ', 'dim '])
+        case ('eoshift')
+            kw = pick(['        ', '        ', 'boundary', 'dim     '])
+        case ('spread')
+            kw = pick(['       ', 'dim    ', 'ncopies'])
+        end select
+    contains
+        !> Of the keywords ks, by position, that of pos ('' past them).
+        function pick(ks) result(k)
+            character(*), intent(in) :: ks(:)
+            character(:), allocatable :: k
+            k = ''
+            if (pos <= size(ks)) k = trim(ks(pos))
+        end function pick
+    end function intrinsic_keyword
+
     ! ------------------------------------------------------------------ driver
     !> The Fortran backend: type the whole program root, first the modules and
     !> the signatures of the external procedures (so that any unit can refer to
@@ -314,7 +379,7 @@ contains
                 ! merged, it would make a cycle, so both are copied as written.
                 do j = 1, nkids(u)
                     if (nodes(kid(u, j))%kind /= N_FUNCTION) cycle
-                    if (iand(nodes(kid(u, j))%ival, int(FN_FROMSUB, i8)) == 0) cycle
+                    if (iand(nodes(kid(u, j))%ival, int(FN_FROMSUB, kind=i8)) == 0) cycle
                     do k = 1, nkids(kid(u, j))
                         c = kid(kid(u, j), k)
                         if (nodes(c)%kind /= N_USE .or. nodes(c)%c /= 1) cycle
@@ -330,7 +395,7 @@ contains
                 ! MODULE PROCEDURE f, is only valid in its submodule).
                 do j = 1, nkids(u)
                     if (nodes(kid(u, j))%kind /= N_FUNCTION) cycle
-                    if (iand(nodes(kid(u, j))%ival, int(FN_FROMSUB, i8)) == 0) cycle
+                    if (iand(nodes(kid(u, j))%ival, int(FN_FROMSUB, kind=i8)) == 0) cycle
                     if (unit_ok(kid(u, j)) .or. .not. unit_ok(u)) cycle
                     unit_ok(u) = .false.
                     whys(u)%s = 'procedure "'//nodes(kid(u, j))%name//'" of a submodule: '//whys(kid(u, j))%s
@@ -432,7 +497,7 @@ contains
         s = ''
         if (k == 4 .and. ty /= TT_CHAR) return
         if (ty == TT_CHAR .and. k == 1) return
-        s = int_str(int(k, i8))
+        s = int_str(int(k, kind=i8))
         sc0 = 0
         if (u > 0 .and. u <= size(uscope)) sc0 = uscope(u)
         if (sc0 == 0) return
@@ -533,15 +598,15 @@ contains
         type(tinfo_t), intent(in) :: t
         character(:), allocatable :: s
         select case (t%ty)
-        case (TT_INT); s = 'integer('//int_str(int(t%kind, i8))//')'
-        case (TT_REAL); s = 'real('//int_str(int(t%kind, i8))//')'
-        case (TT_COMPLEX); s = 'complex('//int_str(int(t%kind, i8))//')'
-        case (TT_LOGICAL); s = 'logical('//int_str(int(t%kind, i8))//')'
+        case (TT_INT); s = 'integer('//int_str(int(t%kind, kind=i8))//')'
+        case (TT_REAL); s = 'real('//int_str(int(t%kind, kind=i8))//')'
+        case (TT_COMPLEX); s = 'complex('//int_str(int(t%kind, kind=i8))//')'
+        case (TT_LOGICAL); s = 'logical('//int_str(int(t%kind, kind=i8))//')'
         case (TT_CHAR); s = 'character'
         case (TT_DERIVED); s = 'type('//t%dt//')'
         case default; s = '?'
         end select
-        if (t%rank > 0) s = s//', rank '//int_str(int(t%rank, i8))
+        if (t%rank > 0) s = s//', rank '//int_str(int(t%rank, kind=i8))
     end function type_name_of
 
     ! ------------------------------------------------------------------ status
@@ -1019,7 +1084,7 @@ contains
                 a = kid(e, j)
                 if (nodes(a)%kind /= N_NAME) cycle
                 if (index(active_do, '|'//nodes(a)%name//'|') > 0) &
-                    pcall_busy(npcall)%s = pcall_busy(npcall)%s//int_str(int(j, i8))//'|'
+                    pcall_busy(npcall)%s = pcall_busy(npcall)%s//int_str(int(j, kind=i8))//'|'
             end do
         end if
     end subroutine note_call
@@ -1062,14 +1127,14 @@ contains
             if (.not. allocated(fixed_args(p)%s)) fixed_args(p)%s = '|'
             do j = 1, nkids(e)
                 if (definable(kid(e, j), pcall_scope(i)) .and. &
-                    index(pcall_busy(i)%s, '|'//int_str(int(j, i8))//'|') == 0) cycle
-                if (index(fixed_args(p)%s, '|'//int_str(int(j, i8))//'|') == 0) &
-                    fixed_args(p)%s = fixed_args(p)%s//int_str(int(j, i8))//'|'
+                    index(pcall_busy(i)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) cycle
+                if (index(fixed_args(p)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) &
+                    fixed_args(p)%s = fixed_args(p)%s//int_str(int(j, kind=i8))//'|'
             end do
             if (allocated(ext_why(p)%s)) cycle
             why = call_mismatch(e, p, pcall_scope(i), bad)
             if (len(why) == 0) cycle
-            ext_why(p)%s = why//' (line '//int_str(int(local_line(nodes(e)%line), i8))//')'
+            ext_why(p)%s = why//' (line '//int_str(int(local_line(nodes(e)%line), kind=i8))//')'
             ! (A procedure passed for a variable that is the caller's own
             ! EXTERNAL dummy of unknown kind: gfortran then takes that dummy
             ! for a subroutine, and rejects a function passed to the caller.)
@@ -1082,7 +1147,7 @@ contains
             if (x <= 0 .or. x > size(ext_why)) cycle
             if (allocated(ext_why(x)%s)) cycle
             ext_why(x)%s = 'passes its dummy procedure '//nodes(bad)%name//' on for a variable (line '// &
-                           int_str(int(local_line(nodes(e)%line), i8))//')'
+                           int_str(int(local_line(nodes(e)%line), kind=i8))//')'
         end do
     end subroutine check_file_calls
 
@@ -1162,7 +1227,7 @@ contains
         f = 0
         if (p <= 0 .or. p > size(nodes)) return
         if (nodes(p)%kind /= N_FUNCTION) return
-        if (iand(nodes(p)%ival, int(FN_MODPROC, i8)) /= 0) return
+        if (iand(nodes(p)%ival, int(FN_MODPROC, kind=i8)) /= 0) return
         f = p
     end function interface_node
 
@@ -1206,7 +1271,7 @@ contains
             do q = 1, nkids(f)
                 d = kid(f, q)
                 if (nodes(d)%kind /= N_DECL) cycle
-                if (iand(nodes(d)%ival, int(DECL_OPTIONAL, i8)) == 0) cycle
+                if (iand(nodes(d)%ival, int(DECL_OPTIONAL, kind=i8)) == 0) cycle
                 do x = 1, nkids(d)
                     if (nodes(kid(d, x))%name == dn) yes = .true.
                 end do
@@ -1228,9 +1293,9 @@ contains
             do e = 1, nkids(d)
                 if (nodes(kid(d, e))%name /= dn) cycle
                 b = nodes(d)%ival
-                if (iand(b, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) k = 1
-                if (iand(b, int(DECL_INTENT_OUT, i8)) /= 0) k = 2
-                if (iand(b, int(DECL_INTENT_INOUT, i8)) /= 0) k = 3
+                if (iand(b, int(DECL_INTENT_IN + DECL_VALUE, kind=i8)) /= 0) k = 1
+                if (iand(b, int(DECL_INTENT_OUT, kind=i8)) /= 0) k = 2
+                if (iand(b, int(DECL_INTENT_INOUT, kind=i8)) /= 0) k = 3
             end do
         end do
     end function dummy_intent_declared
@@ -1252,7 +1317,7 @@ contains
                 if (nodes(u)%kind == N_FUNCTION .or. nodes(u)%kind == N_PROGRAM) then
                     do q = 1, nkids(u)
                         if (nodes(kid(u, q))%kind /= N_DECL) cycle
-                        if (iand(nodes(kid(u, q))%ival, int(DECL_INTENT_IN, i8)) == 0) cycle
+                        if (iand(nodes(kid(u, q))%ival, int(DECL_INTENT_IN, kind=i8)) == 0) cycle
                         do e = 1, nkids(kid(u, q))
                             if (nodes(kid(kid(u, q), e))%name == nodes(a)%name) return
                         end do
@@ -1280,7 +1345,7 @@ contains
         character(*), intent(in) :: dn
         integer :: q, e, d, id, args, pos
         integer(i8), parameter :: bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + &
-                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)
+                                            DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, kind=i8)
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
         if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
@@ -1317,7 +1382,7 @@ contains
         if (.not. allocated(fixed_args)) return
         if (f > size(fixed_args)) return
         if (.not. allocated(fixed_args(f)%s)) return
-        yes = index(fixed_args(f)%s, '|'//int_str(int(pos, i8))//'|') == 0
+        yes = index(fixed_args(f)%s, '|'//int_str(int(pos, kind=i8))//'|') == 0
     end function dummy_maybe_inout
 
     !> What in call e (in scope sc) of external procedure p does not match
@@ -1337,7 +1402,7 @@ contains
         nd = 0
         if (args > 0) nd = nkids(args)
         if (nkids(e) /= nd) then
-            why = 'called with '//int_str(int(nkids(e), i8))//' arguments, not '//int_str(int(nd, i8))
+            why = 'called with '//int_str(int(nkids(e), kind=i8))//' arguments, not '//int_str(int(nd, kind=i8))
             return
         end if
         if (nodes(e)%kind == N_CALL .and. nodes(p)%op /= 1) then
@@ -1415,11 +1480,11 @@ contains
         logical, intent(in), optional :: inout
         integer :: q, e, d, id
         integer(i8) :: bad
-        bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + DECL_INTENT_IN + DECL_INTENT_OUT, i8)
+        bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + DECL_INTENT_IN + DECL_INTENT_OUT, kind=i8)
         if (.not. present(inout)) then
-            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+            bad = ior(bad, int(DECL_INTENT_INOUT, kind=i8))
         else if (.not. inout) then
-            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+            bad = ior(bad, int(DECL_INTENT_INOUT, kind=i8))
         end if
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
@@ -1462,11 +1527,11 @@ contains
         integer(i8) :: bad
         logical :: started
         bad = int(DECL_POINTER + DECL_TARGET + DECL_VALUE + DECL_EXTERNAL + DECL_ALLOCATABLE + DECL_OPTIONAL + &
-                  DECL_INTENT_IN + DECL_INTENT_OUT + DECL_CLASS, i8)
+                  DECL_INTENT_IN + DECL_INTENT_OUT + DECL_CLASS, kind=i8)
         if (.not. present(inout)) then
-            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+            bad = ior(bad, int(DECL_INTENT_INOUT, kind=i8))
         else if (.not. inout) then
-            bad = ior(bad, int(DECL_INTENT_INOUT, i8))
+            bad = ior(bad, int(DECL_INTENT_INOUT, kind=i8))
         end if
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
@@ -1599,7 +1664,7 @@ contains
             do q = 1, nkids(f)
                 d = kid(f, q)
                 if (nodes(d)%kind /= N_DECL) cycle
-                if (iand(nodes(d)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                if (iand(nodes(d)%ival, int(DECL_PARAMETER, kind=i8)) == 0) cycle
                 do e = 1, nkids(d)
                     if (nodes(kid(d, e))%name == nodes(x)%name) ok = .true.
                 end do
@@ -1866,7 +1931,7 @@ contains
         character(*), intent(in) :: dn
         integer :: q, e, d, id, st
         integer(i8), parameter :: bad = int(DECL_POINTER + DECL_VALUE + DECL_EXTERNAL + DECL_INTENT_IN + &
-                                            DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)
+                                            DECL_INTENT_OUT + DECL_INTENT_INOUT, kind=i8)
         logical :: started
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
@@ -2079,11 +2144,11 @@ contains
                 if (nodes(d)%kind /= N_DECL) cycle
                 do e = 1, nkids(d)
                     if (nodes(kid(d, e))%name /= dummy) cycle
-                    if (iand(nodes(d)%ival, int(DECL_INTENT_IN + DECL_VALUE, i8)) /= 0) then
+                    if (iand(nodes(d)%ival, int(DECL_INTENT_IN + DECL_VALUE, kind=i8)) /= 0) then
                         keeps = .true.
                         return
                     end if
-                    if (iand(nodes(d)%ival, int(DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) return
+                    if (iand(nodes(d)%ival, int(DECL_INTENT_OUT + DECL_INTENT_INOUT, kind=i8)) /= 0) return
                 end do
             end do
             if (.not. body_of(g)) return
@@ -2266,11 +2331,11 @@ contains
         character(*), intent(in) :: s
         integer(i8) :: x
         integer :: i
-        x = int(sc, i8)
+        x = int(sc, kind=i8)
         do i = 1, len(s)
-            x = iand(x*31_i8 + ichar(s(i:i)), int(z'3FFFFFFF', i8))
+            x = iand(x*31_i8 + ichar(s(i:i)), int(z'3FFFFFFF', kind=i8))
         end do
-        h = int(iand(x, int(n - 1, i8))) + 1
+        h = int(iand(x, int(n - 1, kind=i8))) + 1
     end function sym_hash
 
     !> Name in scope s or its hosts.
@@ -2325,9 +2390,9 @@ contains
         else
             id = add_sym(nodes(f)%name, host, W_FUNC)
         end if
-        syms(id)%elemental = iand(nodes(f)%ival, int(FN_ELEMENTAL, i8)) /= 0
+        syms(id)%elemental = iand(nodes(f)%ival, int(FN_ELEMENTAL, kind=i8)) /= 0
         ! (BIND(C) units are copied as written, keeping it.)
-        if (iand(nodes(f)%ival, int(FN_BIND, i8)) /= 0) call fail(f, 'BIND(C) is not translated yet')
+        if (iand(nodes(f)%ival, int(FN_BIND, kind=i8)) /= 0) call fail(f, 'BIND(C) is not translated yet')
         syms(id)%pnode = f
         syms(id)%inner = s
         if (nodes(f)%op /= 1) then
@@ -2653,9 +2718,9 @@ contains
                     call add_kinds(local)
                     cycle
                 end if
-                if (findloc(ENV_NAMES, want, 1) > 0) then
+                if (findloc(ENV_NAMES, want, dim=1) > 0) then
                     id = add_sym(local, s, W_FUNC)
-                    syms(id)%env_fn = findloc(ENV_NAMES, want, 1)
+                    syms(id)%env_fn = findloc(ENV_NAMES, want, dim=1)
                     cycle
                 end if
                 if (i > size(names)) then
@@ -2713,7 +2778,7 @@ contains
         type(tinfo_t) :: t
         integer(i8) :: v
         logical :: ok
-        if (iand(nodes(st)%ival, int(DECL_BIND, i8)) /= 0) then
+        if (iand(nodes(st)%ival, int(DECL_BIND, kind=i8)) /= 0) then
             call fail(st, 'BIND(C) is not translated yet')
             return
         end if
@@ -2733,11 +2798,11 @@ contains
             call typeof_used(st, s)
             if (nodes(st)%op == BASE_TYPEOF) return
         end if
-        if (iand(nodes(st)%ival, int(DECL_CLASS, i8)) /= 0 .and. nodes(st)%name == '*') then
+        if (iand(nodes(st)%ival, int(DECL_CLASS, kind=i8)) /= 0 .and. nodes(st)%name == '*') then
             call fail(st, 'CLASS(*) is not translated yet')
             return
         end if
-        if (iand(nodes(st)%ival, int(DECL_EXTERNAL, i8)) /= 0) then
+        if (iand(nodes(st)%ival, int(DECL_EXTERNAL, kind=i8)) /= 0) then
             call declare_external(st, s)
             return
         end if
@@ -2788,7 +2853,7 @@ contains
             if (t%ty == TT_NONE) return
         end if
         what = W_VAR
-        if (iand(nodes(st)%ival, int(DECL_PARAMETER, i8)) /= 0) what = W_PARAM
+        if (iand(nodes(st)%ival, int(DECL_PARAMETER, kind=i8)) /= 0) what = W_PARAM
         do j = 1, nkids(st)
             e = kid(st, j)
             r = 0
@@ -2811,7 +2876,7 @@ contains
             syms(id)%t = t
             syms(id)%t%rank = r
             syms(id)%dnode = st
-            syms(id)%alloc = iand(nodes(st)%ival, int(DECL_ALLOCATABLE, i8)) /= 0
+            syms(id)%alloc = iand(nodes(st)%ival, int(DECL_ALLOCATABLE, kind=i8)) /= 0
             if (what == W_PARAM .and. t%ty == TT_INT .and. r == 0 .and. nodes(e)%a /= 0) then
                 call const_int(nodes(e)%a, s, v, ok)
                 if (ok) then
@@ -2865,10 +2930,10 @@ contains
             ok = .false.
             if (d0 > 0) then
                 if (nodes(d0)%op == BASE_CHARACTER .and. nodes(d0)%a == 0) then
-                    if (iand(nodes(d0)%ival, int(DECL_LEN_COLON, i8)) /= 0) then
-                        nodes(st)%ival = ior(nodes(st)%ival, int(DECL_LEN_COLON, i8))
+                    if (iand(nodes(d0)%ival, int(DECL_LEN_COLON, kind=i8)) /= 0) then
+                        nodes(st)%ival = ior(nodes(st)%ival, int(DECL_LEN_COLON, kind=i8))
                         ok = .true.
-                    else if (iand(nodes(d0)%ival, int(DECL_LEN_STAR, i8)) == 0) then
+                    else if (iand(nodes(d0)%ival, int(DECL_LEN_STAR, kind=i8)) == 0) then
                         if (nodes(d0)%c == 0) then
                             v = 1
                             ok = .true.
@@ -2895,7 +2960,7 @@ contains
             return
         end select
         k = new_node(N_INT, nodes(st)%line, nodes(st)%col)
-        nodes(k)%name = int_str(int(syms(id)%t%kind, i8))
+        nodes(k)%name = int_str(int(syms(id)%t%kind, kind=i8))
         nodes(k)%ival = syms(id)%t%kind
         nodes(st)%a = k
     end subroutine typeof_used
@@ -3037,7 +3102,7 @@ contains
         do j = 1, nkids(n)
             c = kid(n, j)
             if (nodes(c)%kind /= N_DECL) cycle
-            if (iand(nodes(c)%ival, int(DECL_KIND + DECL_LEN, i8)) /= 0) cycle
+            if (iand(nodes(c)%ival, int(DECL_KIND + DECL_LEN, kind=i8)) /= 0) cycle
             call declare(c, cs)
         end do
         if (ninst == size(insts)) call grow_insts()
@@ -3063,7 +3128,7 @@ contains
         do j = 1, nkids(n)
             d = kid(n, j)
             if (nodes(d)%kind /= N_DECL) cycle
-            if (iand(nodes(d)%ival, int(DECL_KIND + DECL_LEN, i8)) == 0) cycle
+            if (iand(nodes(d)%ival, int(DECL_KIND + DECL_LEN, kind=i8)) == 0) cycle
             do k = 1, nkids(d)
                 if (nodes(kid(d, k))%name == name) return
             end do
@@ -3290,8 +3355,8 @@ contains
                     cycle
                 end if
                 ! (The type parameters of an instance are not components.)
-                if (iand(nodes(c)%ival, int(DECL_KIND + DECL_LEN, i8)) /= 0) cycle
-                if (iand(nodes(c)%ival, int(DECL_PARAMETER, i8)) /= 0) then
+                if (iand(nodes(c)%ival, int(DECL_KIND + DECL_LEN, kind=i8)) /= 0) cycle
+                if (iand(nodes(c)%ival, int(DECL_PARAMETER, kind=i8)) /= 0) then
                     call fail(c, 'type parameters are not translated yet')
                     cycle
                 end if
@@ -4857,7 +4922,7 @@ contains
             ds = find_in(nodes(kid(args, k))%name, syms(q)%inner)
             if (ds == 0) cycle
             if (syms(ds)%dnode == 0) cycle
-            if (iand(nodes(syms(ds)%dnode)%ival, int(DECL_OPTIONAL, i8)) == 0) return
+            if (iand(nodes(syms(ds)%dnode)%ival, int(DECL_OPTIONAL, kind=i8)) == 0) return
         end do
         yes = .true.
     end function matches

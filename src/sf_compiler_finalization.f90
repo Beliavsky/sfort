@@ -246,7 +246,7 @@ contains
         logical :: keep
         type(val_t) :: one
         nhidden = nhidden + 1
-        sname = '$fs'//int_str(int(nhidden, i8))
+        sname = '$fs'//int_str(int(nhidden, kind=i8))
         e = new_node(N_ENTITY, at_line, at_col)
         nodes(e)%name = sname
         shape = new_node(N_SHAPE, at_line, at_col)
@@ -366,7 +366,7 @@ contains
         nend = 0
         do t = 1, ndtypes
             if (.not. fin_static(t)) cycle
-            tc = constant_int(int(t, i8), TY_I8)
+            tc = constant_int(int(t, kind=i8), TY_I8)
             c = temp(TY_L)
             pc = emit(OP_IEQ, c%slot, tv%slot, tc%slot, 0, 0, at_line, at_col)
             jt = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -423,7 +423,7 @@ contains
             do t = 1, ndtypes
                 if (.not. extends_type(t, dt)) cycle
                 if (.not. fin_static(t)) cycle
-                tc = constant_int(int(t, i8), TY_I8)
+                tc = constant_int(int(t, kind=i8), TY_I8)
                 c = temp(TY_L)
                 pc = emit(OP_IEQ, c%slot, tv%slot, tc%slot, 0, 0, at_line, at_col)
                 jt = emit(OP_JMPF, 0, c%slot, 0, 0, 0, at_line, at_col)
@@ -667,7 +667,7 @@ contains
                 rk = rank_of(k)
             else if (rank_of(k) /= rk) then
                 call error_at(k, 'the array arguments of an ELEMENTAL subroutine must have the same rank, '// &
-                              int_str(int(rk, i8))//', not '//int_str(int(rank_of(k), i8)))
+                              int_str(int(rk, kind=i8))//', not '//int_str(int(rank_of(k), kind=i8)))
             end if
             if (nodes(k)%kind /= N_NAME) then
                 ! An expression (or section): its value, in a hidden array.
@@ -777,7 +777,7 @@ contains
             integer, value :: d
             c = bound_call(name, arr)
             nodes(kid(c, 2))%ival = d
-            nodes(kid(c, 2))%name = int_str(int(d, i8))
+            nodes(kid(c, 2))%name = int_str(int(d, kind=i8))
         end function bound_dim
 
         !> The start of a loop over dimension d of array arr (see loop_begin).
@@ -891,7 +891,7 @@ contains
         decl_clen = -1
         decl_len_node = 0
         nhidden = nhidden + 1
-        tname = '$ea'//int_str(int(nhidden, i8))
+        tname = '$ea'//int_str(int(nhidden, kind=i8))
         e = new_node(N_ENTITY, at_line, at_col)
         nodes(e)%name = tname
         shape = new_node(N_SHAPE, at_line, at_col)
@@ -1049,7 +1049,7 @@ contains
         character(:), allocatable :: tname
         logical :: keep
         nhidden = nhidden + 1
-        tname = '$ka'//int_str(int(nhidden, i8))
+        tname = '$ka'//int_str(int(nhidden, kind=i8))
         e = new_node(N_ENTITY, at_line, at_col)
         nodes(e)%name = tname
         shape = new_node(N_SHAPE, at_line, at_col)
@@ -1472,7 +1472,7 @@ contains
         end if
         n = dtypes(vdt)%nleaf
         nviews = nviews + 1
-        base = '$view#'//int_str(int(nviews, i8))
+        base = '$view#'//int_str(int(nviews, kind=i8))
         allocate (cols(n))
         first = 0
         do m = 1, n
@@ -1767,7 +1767,7 @@ contains
         if (struct_rank(parent) > 0 .and. .not. (procs(pid)%elemental .and. .not. dtypes(dt)%binds(b)%nopass)) &
             call error('type-bound procedures of arrays of objects are not supported yet, unless ELEMENTAL; '// &
                        'call it for each element')
-        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, i8))
+        alias = '$'//procs(pid)%name//'#'//int_str(int(pid, kind=i8))
         if (find_in_scope(cur_scope, alias) == 0) then
             aid = add_symbol(alias, syms(id)%ty, 0, .false.)
             sc = syms(aid)%scope
@@ -2375,7 +2375,7 @@ contains
             if (nimp /= nkids(sh)) call error_at(e, 'every bound of implied-shape array "'//name//'" must be "*"')
             if (rank_of(nodes(e)%a) /= nkids(sh)) &
                 call error_at(e, 'the value of implied-shape array "'//name//'" must have rank '// &
-                              int_str(int(nkids(sh), i8)))
+                              int_str(int(nkids(sh), kind=i8)))
             ns = new_node(N_SHAPE, nodes(sh)%line, nodes(sh)%col)
             q = nodes(e)%a
             if (nkids(sh) > 1) call error_at(e, 'implied-shape arrays of derived type of rank above 1 are not '// &
@@ -2430,7 +2430,7 @@ contains
             integer, value :: v
             integer :: m
             k = new_node(N_INT, nodes(e)%line, nodes(e)%col)
-            nodes(k)%name = int_str(int(abs(v), i8))
+            nodes(k)%name = int_str(int(abs(v), kind=i8))
             nodes(k)%ival = abs(v)
             if (v < 0) then
                 m = new_node(N_UNARY, nodes(e)%line, nodes(e)%col)
@@ -2844,7 +2844,7 @@ contains
                 prog%arrays(arr)%lo(1:nr) = lo(1:nr)
                 prog%arrays(arr)%ext(1:nr) = ext(1:nr)
                 prog%arrays(arr)%has_init = .true.
-                prog%arrays(arr)%iv = spread(0_i8, 1, int(product(ext(1:nr))))
+                prog%arrays(arr)%iv = spread(0_i8, dim=1, ncopies=int(product(ext(1:nr))))
             else
                 call allocate_constant(arr, lo, ext, nr)
                 pc = emit(OP_AFILL, 0, arr, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, at_line, at_col)
@@ -2880,7 +2880,7 @@ contains
                 prog%arrays(arr)%lo(1:r) = olo(1:r)
                 prog%arrays(arr)%ext(1:r) = oext(1:r)
                 prog%arrays(arr)%has_init = .true.
-                prog%arrays(arr)%iv = spread(0_i8, 1, int(product(oext(1:r))))
+                prog%arrays(arr)%iv = spread(0_i8, dim=1, ncopies=int(product(oext(1:r))))
             else
                 call allocate_constant(arr, olo, oext, r)
                 pc = emit(OP_AFILL, 0, arr, new_slot(BANK_INT, '', .true., ival=0_i8), 0, 0, at_line, at_col)

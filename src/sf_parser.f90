@@ -193,7 +193,7 @@ contains
                 do q = 1, nkids(s)
                     src = kid(s, q)
                     if (nodes(src)%kind /= N_DECL) cycle
-                    if (iand(nodes(src)%ival, int(DECL_PARAMETER, i8)) == 0) cycle
+                    if (iand(nodes(src)%ival, int(DECL_PARAMETER, kind=i8)) == 0) cycle
                     do rng = 1, nkids(src)
                         if (nodes(kid(src, rng))%name /= nodes(e)%name) cycle
                         if (nodes(kid(src, rng))%a == 0) cycle
@@ -473,7 +473,7 @@ contains
         character(:), allocatable :: x
         logical :: classof
         x = nodes(d)%name
-        classof = iand(nodes(d)%ival, int(DECL_CLASS, i8)) /= 0
+        classof = iand(nodes(d)%ival, int(DECL_CLASS, kind=i8)) /= 0
         if (depth > 20) return
         do i = size(chain), 1, -1
             s = chain(i)
@@ -497,7 +497,7 @@ contains
                     nodes(d)%c = nodes(src)%c
                     nodes(d)%d = nodes(src)%d
                     nodes(d)%name = nodes(src)%name
-                    nodes(d)%ival = ior(nodes(d)%ival, iand(nodes(src)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, i8)))
+                    nodes(d)%ival = ior(nodes(d)%ival, iand(nodes(src)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, kind=i8)))
                     return
                 end do
             end do
@@ -813,7 +813,7 @@ contains
                 if (has_decls) call insert_spec(m, x, .true.)
             case (N_FUNCTION, N_IMPLICIT_NONE, N_ACCESS)
             case (N_DECL)
-                nodes(x)%ival = ior(nodes(x)%ival, int(DECL_PRIVATE, i8))
+                nodes(x)%ival = ior(nodes(x)%ival, int(DECL_PRIVATE, kind=i8))
                 call insert_spec(m, x, .false.)
             case (N_TYPEDEF)
                 nodes(x)%ival = 1
@@ -835,9 +835,9 @@ contains
         do j = 1, nkids(s)
             x = kid(s, j)
             if (nodes(x)%kind /= N_FUNCTION) cycle
-            nodes(x)%ival = ior(nodes(x)%ival, int(FN_FROMSUB, i8))
+            nodes(x)%ival = ior(nodes(x)%ival, int(FN_FROMSUB, kind=i8))
             call prepend_uses(x, uses)
-            if (iand(nodes(x)%ival, int(FN_MODULE + FN_MODPROC, i8)) == 0) &
+            if (iand(nodes(x)%ival, int(FN_MODULE + FN_MODPROC, kind=i8)) == 0) &
                 call add_name(acc, nodes(x)%name, x)
             call add_kid(m, x)
         end do
@@ -920,16 +920,16 @@ contains
         end do
         do j = 1, size(procs)
             f = procs(j)
-            if (iand(nodes(f)%ival, int(FN_MODULE + FN_MODPROC, i8)) == 0) cycle
+            if (iand(nodes(f)%ival, int(FN_MODULE + FN_MODPROC, kind=i8)) == 0) cycle
             call find_body(m, nodes(f)%name, blk, ib)
             if (ib == 0) then
-                if (s /= m .and. iand(nodes(f)%ival, int(FN_FROMSUB, i8)) == 0) cycle
+                if (s /= m .and. iand(nodes(f)%ival, int(FN_FROMSUB, kind=i8)) == 0) cycle
                 call die(nodes(f)%line, nodes(f)%col, 'separate module procedure "'//nodes(f)%name// &
                          '" has no interface body (MODULE FUNCTION or MODULE SUBROUTINE) in module "'// &
                          nodes(m)%name//'"', EXIT_SOURCE_ERROR)
             end if
-            if (iand(nodes(f)%ival, int(FN_MODPROC, i8)) /= 0) call take_interface(f, ib)
-            nodes(f)%ival = ior(iand(nodes(f)%ival, int(not(FN_MODULE + FN_MODPROC), i8)), int(FN_SEPARATE, i8))
+            if (iand(nodes(f)%ival, int(FN_MODPROC, kind=i8)) /= 0) call take_interface(f, ib)
+            nodes(f)%ival = ior(iand(nodes(f)%ival, int(not(FN_MODULE + FN_MODPROC), kind=i8)), int(FN_SEPARATE, kind=i8))
             call remove_body(blk, ib, m)
         end do
     end subroutine complete_separate
@@ -949,7 +949,7 @@ contains
             do k = 1, nkids(x)
                 if (nodes(kid(x, k))%kind /= N_FUNCTION) cycle
                 if (nodes(kid(x, k))%name /= name) cycle
-                if (iand(nodes(kid(x, k))%ival, int(FN_MODULE, i8)) == 0) cycle
+                if (iand(nodes(kid(x, k))%ival, int(FN_MODULE, kind=i8)) == 0) cycle
                 blk = x
                 ib = kid(x, k)
                 return
@@ -971,8 +971,8 @@ contains
         nodes(f)%c = nodes(ib)%c
         c = clone(nodes(ib)%d)
         nodes(f)%d = c
-        nodes(f)%ival = ior(iand(nodes(f)%ival, int(FN_FROMSUB, i8)), &
-                            iand(nodes(ib)%ival, int(FN_PURE + FN_ELEMENTAL + FN_RECURSIVE + FN_IMPURE, i8)))
+        nodes(f)%ival = ior(iand(nodes(f)%ival, int(FN_FROMSUB, kind=i8)), &
+                            iand(nodes(ib)%ival, int(FN_PURE + FN_ELEMENTAL + FN_RECURSIVE + FN_IMPURE, kind=i8)))
         ! USE statements first: f's (from its submodule, say), then the body's.
         n = nkids(f) + nkids(ib)
         allocate (k(n))
@@ -2147,9 +2147,9 @@ contains
                     nodes(s)%ival = 0
                     do
                         if (is_word(0, 'type')) then
-                            nodes(s)%ival = ior(nodes(s)%ival, int(IMPLICIT_NONE_TYPE, i8))
+                            nodes(s)%ival = ior(nodes(s)%ival, int(IMPLICIT_NONE_TYPE, kind=i8))
                         else if (is_word(0, 'external')) then
-                            nodes(s)%ival = ior(nodes(s)%ival, int(IMPLICIT_NONE_EXTERNAL, i8))
+                            nodes(s)%ival = ior(nodes(s)%ival, int(IMPLICIT_NONE_EXTERNAL, kind=i8))
                         else
                             call error_here('expected TYPE or EXTERNAL in IMPLICIT NONE (...)'//found())
                         end if
@@ -3192,10 +3192,10 @@ contains
         integer :: x
         x = nodes(e)%d
         nodes(e)%d = 0
-        nodes(d)%ival = iand(nodes(d)%ival, not(int(DECL_LEN_STAR + DECL_LEN_COLON, i8)))
+        nodes(d)%ival = iand(nodes(d)%ival, not(int(DECL_LEN_STAR + DECL_LEN_COLON, kind=i8)))
         if (nodes(x)%kind == N_NAME .and. nodes(x)%name == '*') then
             nodes(d)%c = 0
-            nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_STAR, i8))
+            nodes(d)%ival = ior(nodes(d)%ival, int(DECL_LEN_STAR, kind=i8))
         else
             nodes(d)%c = x
         end if
@@ -3281,7 +3281,7 @@ contains
                         call add_kid(k, m)
                         call push(out, no, k)
                     end if
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_EXTERNAL, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_EXTERNAL, kind=i8))
                 end do
                 cycle
             end if
@@ -3301,7 +3301,7 @@ contains
                     call push(out, no, k)
                     ! (Made after data_saves: SAVEd here if DATA gives it values.)
                     if (saved_by_data(nodes(e)%name) .and. .not. is_arg(nodes(e)%name)) &
-                        nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
+                        nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, kind=i8))
                 end if
                 d = kid(k, 1)
                 select case (nodes(s)%name)
@@ -3309,35 +3309,35 @@ contains
                     if (nodes(d)%a /= 0) call die(nodes(e)%line, nodes(e)%col, '"'//nodes(e)%name// &
                                                   '" already has a value', EXIT_SOURCE_ERROR)
                     nodes(d)%a = nodes(e)%a
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_PARAMETER, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_PARAMETER, kind=i8))
                 case ('dimension')
                     if (nodes(d)%b /= 0 .or. nodes(k)%b /= 0) call die(nodes(e)%line, nodes(e)%col, &
                                                                        'the shape of "'//nodes(e)%name//'" is given twice', &
                                                                        EXIT_SOURCE_ERROR)
                     nodes(d)%b = nodes(e)%b
                 case ('allocatable')
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_ALLOCATABLE, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_ALLOCATABLE, kind=i8))
                     if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
                 case ('target')
                     if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_TARGET, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_TARGET, kind=i8))
                 case ('pointer')
                     if (nodes(e)%b /= 0) nodes(d)%b = nodes(e)%b
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_POINTER, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_POINTER, kind=i8))
                 case ('save')
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_SAVE, kind=i8))
                 case ('optional')
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_OPTIONAL, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_OPTIONAL, kind=i8))
                 case ('value')
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VALUE, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VALUE, kind=i8))
                 case ('volatile')
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VOLATILE, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_VOLATILE, kind=i8))
                 case ('contiguous')
-                    if (iand(nodes(k)%ival, int(DECL_CONTIGUOUS, i8)) /= 0) call die(nodes(e)%line, nodes(e)%col, &
+                    if (iand(nodes(k)%ival, int(DECL_CONTIGUOUS, kind=i8)) /= 0) call die(nodes(e)%line, nodes(e)%col, &
                         'CONTIGUOUS is given twice for "'//nodes(e)%name//'"', EXIT_SOURCE_ERROR)
-                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_CONTIGUOUS, i8))
+                    nodes(k)%ival = ior(nodes(k)%ival, int(DECL_CONTIGUOUS, kind=i8))
                 case ('intent')
-                    if (iand(nodes(k)%ival, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, i8)) /= 0) &
+                    if (iand(nodes(k)%ival, int(DECL_INTENT_IN + DECL_INTENT_OUT + DECL_INTENT_INOUT, kind=i8)) /= 0) &
                         call die(nodes(e)%line, nodes(e)%col, 'the INTENT of "'//nodes(e)%name//'" is given twice', &
                                  EXIT_SOURCE_ERROR)
                     nodes(k)%ival = ior(nodes(k)%ival, nodes(s)%ival)
@@ -3351,16 +3351,16 @@ contains
             end do
         end do
         if (save_all) then
-            if (nodes(unit)%kind == N_FUNCTION) nodes(unit)%ival = ior(nodes(unit)%ival, int(FN_SAVE_ALL, i8))
+            if (nodes(unit)%kind == N_FUNCTION) nodes(unit)%ival = ior(nodes(unit)%ival, int(FN_SAVE_ALL, kind=i8))
             do i = 1, no
                 s = out(i)
                 if (nodes(s)%kind /= N_DECL) cycle
-                if (iand(nodes(s)%ival, int(DECL_PARAMETER, i8)) /= 0) cycle
+                if (iand(nodes(s)%ival, int(DECL_PARAMETER, kind=i8)) /= 0) cycle
                 if (is_arg(nodes(kid(s, 1))%name)) cycle
                 ! (Not an object of a COMMON block, which may not have the
                 ! SAVE attribute: the block is saved, F2018 8.5.16.)
                 if (in_common_stmt(nodes(kid(s, 1))%name)) cycle
-                nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
+                nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, kind=i8))
             end do
         end if
         ! DATA objects declared with dummies: SAVEd now, alone.
@@ -3370,7 +3370,7 @@ contains
                 if (nodes(s)%kind /= N_DECL) cycle
                 if (nkids(s) /= 1) cycle
                 if (is_arg(nodes(kid(s, 1))%name)) cycle
-                if (saved_by_data(nodes(kid(s, 1))%name)) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, i8))
+                if (saved_by_data(nodes(kid(s, 1))%name)) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_SAVE, kind=i8))
             end do
         end if
         do i = spec_end, n
@@ -3441,7 +3441,7 @@ contains
                     if (nkids(t) > 1) then
                         data_split = .true.
                     else
-                        nodes(t)%ival = ior(nodes(t)%ival, int(DECL_SAVE, i8))
+                        nodes(t)%ival = ior(nodes(t)%ival, int(DECL_SAVE, kind=i8))
                     end if
                 end do
             end do
@@ -3461,7 +3461,7 @@ contains
             end do
             t = new_node(N_DECL, nodes(o)%line, nodes(o)%col)
             nodes(t)%op = BASE_IMPLICIT
-            nodes(t)%ival = int(DECL_SAVE, i8)
+            nodes(t)%ival = int(DECL_SAVE, kind=i8)
             y = new_node(N_ENTITY, nodes(o)%line, nodes(o)%col)
             nodes(y)%name = nodes(o)%name
             call add_kid(t, y)
@@ -4046,7 +4046,7 @@ contains
                 if (nodes(s)%c == 0 .and. iand(int(nodes(s)%ival), DECL_LEN_STAR + DECL_LEN_COLON) == 0 .and. &
                     .not. seen_plain) then
                     nodes(s)%c = ent_len
-                    if (ent_star) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_LEN_STAR, i8))
+                    if (ent_star) nodes(s)%ival = ior(nodes(s)%ival, int(DECL_LEN_STAR, kind=i8))
                     len_from_entity = .true.
                 else if (.not. (len_from_entity .and. same_length(nodes(s)%c, ent_len) .and. &
                                 (ent_star .eqv. iand(int(nodes(s)%ival), DECL_LEN_STAR) /= 0))) then

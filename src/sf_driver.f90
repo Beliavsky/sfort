@@ -743,7 +743,7 @@ contains
         if (.not. allocated(cc_name)) call get_env('SFORT_CC', 'gcc', cc_name)
         call get_env('SFORT_CC_FLAGS', '-O2', cflags)
         do k = 1, size(c_files)
-            obj = 'c'//int_str(int(k, i8))//'.o'
+            obj = 'c'//int_str(int(k, kind=i8))//'.o'
             if (windows()) then
                 cmd = 'cd /d "'//dir//'" && '
             else
@@ -1634,8 +1634,8 @@ contains
         call system_clock(clock_end)
         if (len(step_time_file) > 0) then
             open (newunit=u, file=step_time_file, status='replace', action='write')
-            write (u, '(es24.16, 1x, es24.16)') real(clock_compiled - clock_start, dp)/real(clock_rate, dp), &
-                real(clock_end - clock_compiled, dp)/real(clock_rate, dp)
+            write (u, '(es24.16, 1x, es24.16)') real(clock_compiled - clock_start, kind=dp)/real(clock_rate, kind=dp), &
+                real(clock_end - clock_compiled, kind=dp)/real(clock_rate, kind=dp)
             close (u)
         end if
         if (step_state_out /= '-') call repl_save(step_state_out)
@@ -2069,7 +2069,7 @@ contains
             end if
         end do
         if (nfail > 0) then
-            write (error_unit, '(a)') 'sfort: '//int_str(int(nfail, i8))//' of '//int_str(int(size(names), i8))// &
+            write (error_unit, '(a)') 'sfort: '//int_str(int(nfail, kind=i8))//' of '//int_str(int(size(names), kind=i8))// &
                 ' '//trim(fpm_kind)//' programs failed: '//failed
             call quit(1)
         end if
@@ -2470,7 +2470,7 @@ contains
         integer :: limit
         if (long_line == 0) return
         limit = merge(10000, 132, std_level >= 2023)
-        call die(long_line, limit + 1, 'a line longer than '//int_str(int(limit, i8))//' characters is not '// &
+        call die(long_line, limit + 1, 'a line longer than '//int_str(int(limit, kind=i8))//' characters is not '// &
                  'allowed by '//std_name(std_level), EXIT_SOURCE_ERROR)
     end subroutine report_long_line
 
@@ -2855,7 +2855,7 @@ contains
             do j = 1, size(ustart)
                 if (.not. skip(j)) cycle
                 if (len(list) > 0) list = list//','
-                list = list//int_str(int(ustart(j), i8))//'-'//int_str(int(uend(j), i8))
+                list = list//int_str(int(ustart(j), kind=i8))//'-'//int_str(int(uend(j), kind=i8))
             end do
             open (newunit=u, file=probe, status='replace', action='write')
             close (u, status='delete')

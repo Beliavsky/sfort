@@ -262,7 +262,7 @@ contains
         end if
         flush (output_unit)
         flush (error_unit)
-        call c_exit(int(code, c_int))
+        call c_exit(int(code, kind=c_int))
     end subroutine quit
 
     !> A warning at line, col of the source (as die writes an error).
@@ -273,8 +273,8 @@ contains
         integer :: at
         call place(line, where, at)
         flush (output_unit)
-        write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
-            int_str(int(col, i8))//': warning: '//msg
+        write (error_unit, '(a)') where//':'//int_str(int(at, kind=i8))//':'// &
+            int_str(int(col, kind=i8))//': warning: '//msg
     end subroutine warn
 
     !> Warning w at line, col, if it is on: "file:line:col: warning: message
@@ -284,7 +284,7 @@ contains
         character(*), intent(in) :: msg
         character(:), allocatable :: key
         if (.not. warning_on(w)) return
-        key = ' '//int_str(int(w, i8))//':'//int_str(int(line, i8))//':'//int_str(int(col, i8))//' '
+        key = ' '//int_str(int(w, kind=i8))//':'//int_str(int(line, kind=i8))//':'//int_str(int(col, kind=i8))//' '
         if (.not. allocated(warned)) warned = ' '
         if (index(warned, key) > 0) return
         warned = warned//key(2:)
@@ -328,8 +328,8 @@ contains
             if (pending(i)%error) then
                 err = .true.
                 call place(pending(i)%line, where, at)
-                write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
-                    int_str(int(pending(i)%col, i8))//': error: '//pending(i)%msg
+                write (error_unit, '(a)') where//':'//int_str(int(at, kind=i8))//':'// &
+                    int_str(int(pending(i)%col, kind=i8))//': error: '//pending(i)%msg
             else
                 call warn(pending(i)%line, pending(i)%col, pending(i)%msg)
             end if
@@ -470,14 +470,14 @@ contains
         failing = .true.
         call flush_warnings(.true.)
         flush (output_unit)
-        write (error_unit, '(a)') where//':'//int_str(int(at, i8))//':'// &
-            int_str(int(col, i8))//': error: '//msg
+        write (error_unit, '(a)') where//':'//int_str(int(at, kind=i8))//':'// &
+            int_str(int(col, kind=i8))//': error: '//msg
         if (allocated(partial_probe)) then
             block
                 integer :: u
                 open (newunit=u, file=partial_probe, status='replace', action='write')
                 write (u, '(i0)') line
-                write (u, '(a)') where//':'//int_str(int(at, i8))//': '//msg
+                write (u, '(a)') where//':'//int_str(int(at, kind=i8))//': '//msg
                 close (u)
             end block
         end if

@@ -21,6 +21,7 @@ is rewritten at a time; the files its INCLUDE lines name are not.
 |---|---|
 | `--enddo` | DO loops ended by a labeled statement written with END DO |
 | `--double-colon` | `::` in type declarations without it |
+| `--intrinsic-keywords` | arguments of intrinsics such as DIM and KIND given by position written with their keywords |
 | `--all` | all of them |
 
 **`--enddo`.** `DO 10 I = 1, N ... 10 CONTINUE` becomes `DO I = 1, N ...
@@ -35,6 +36,21 @@ or where loops sharing a label are branched to.
 
 **`--double-colon`.** `REAL X, Y(10)` becomes `REAL :: X, Y(10)`, also in
 derived types and interface bodies; `REAL*8 X` becomes `REAL*8 :: X`.
+
+**`--intrinsic-keywords`.** `SUM(A, 1)` becomes `SUM(A, DIM=1)`,
+`INT(X, 8)` becomes `INT(X, KIND=8)`, `INDEX(S, T, .TRUE.)` becomes
+`INDEX(S, T, BACK=.TRUE.)`: the optional arguments that name what they are
+(DIM, KIND, MASK, BACK, NCOPIES, BOUNDARY) and every argument after them,
+in the keywords' case of the intrinsic's name. sfix types the file as
+sfort's Fortran backend does, which tells an intrinsic from a function or
+array of the same name, and a MASK given second (`SUM(X, M)`) from a DIM.
+A file that uses modules of other files gets them with `--context FILE`
+(free form, in the order of compilation; read, not changed): without them
+the units using those modules cannot be typed, and their calls stay as
+written. `--verbose` lists the units typing could not follow and why (as
+ASSOCIATE). sfort's own sources were rewritten this way, with the other
+sources as context: 961 calls; the 83 in units typing could not follow,
+all of `REAL(X, DP)` and `INT(X, I8)` form, were done by hand.
 
 ## How it works
 
