@@ -242,7 +242,8 @@ module sf_emit_fortran
     !> none, 1 those it is sure of (IN, OUT, and INOUT where every call
     !> changes the dummy), 2 (the default) also INOUT for one changed only
     !> sometimes, unless a call of the file passes it a value that cannot be
-    !> changed (dummy_maybe_inout).
+    !> changed (dummy_maybe_inout), 3 also that INOUT in a library, whose
+    !> users' calls are not seen.
     integer :: intent_level = 2
     !> Whether the file has a main program, so that its calls are all the
     !> calls there are; a library's (no main program) are not, and the INTENT
@@ -3016,8 +3017,11 @@ contains
         ! (Its text, the name put in by the caller, "@@".)
         text = '        pure '
         if (proc_iface_level == 3) text = '        '
+        ! (A function's type on its result, declared after the USE that
+        ! may name its kind, not in the prefix before it.)
         if (as_fn == 1) then
-            text = text//spec_of(ty)//' function @@('
+            text = text//'function @@('
+            decls = '            '//spec_of(ty)//' :: r'//achar(10)//decls
         else
             text = text//'subroutine @@('
         end if
@@ -3025,7 +3029,9 @@ contains
             if (a > 1) text = text//', '
             text = text//'a'//int_str(int(a, kind=i8))
         end do
-        text = text//')'//achar(10)
+        text = text//')'
+        if (as_fn == 1) text = text//' result(r)'
+        text = text//achar(10)
         if (kuse) then
             text = text//'            use sfort_kinds, only: dp'//achar(10)
             kinds_used = .true.
@@ -6197,7 +6203,8 @@ contains
             end if
             ! (A RETURN just before END, which nothing branches to: END
             ! returns.)
-            if (j == last .and. nodes(c)%kind == N_RETURN .and. nodes(u)%kind == N_FUNCTION) then
+            if (j == last .and. nodes(c)%kind == N_RETURN .and. &
+                (nodes(u)%kind == N_FUNCTION .or. nodes(u)%kind == N_PROGRAM)) then
                 if (.not. labelled(c)) then
                     call comments_before(nodes(c)%line)
                     cycle
@@ -10659,6 +10666,14 @@ contains
             if (nodes(st)%label /= 0 .and. len(lb) == 0) return
             call put(lb//'continue')
         case (N_RETURN)
+            ! (In the main program, where the standard has no RETURN, which
+            ! gfortran takes as ending the program: STOP.)
+            if (cur_u > 0) then
+                if (nodes(cur_u)%kind == N_PROGRAM) then
+                    call put(lb//'stop')
+                    return
+                end if
+            end if
             call put(lb//'return')
         case (N_STOP)
             if (nodes(st)%ival == 2) then
@@ -14711,8 +14726,8 @@ contains
             k = 2
         else if (dummy_inout(u, nm)) then
             k = 3
-        else if (intent_level == 2 .and. whole_program) then
-            ! (Not in a library: its users' calls, unseen, may pass a
+        else if ((intent_level == 2 .and. whole_program) .or. intent_level == 3) then
+            ! (At 2 not in a library: its users' calls, unseen, may pass a
             ! constant.)
             if (dummy_maybe_inout(u, nm)) k = 3
         end if

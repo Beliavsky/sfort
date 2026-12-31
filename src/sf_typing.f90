@@ -1711,15 +1711,32 @@ contains
     !> gives each element a value (covers_loop); an IF construct with ELSE
     !> each of whose blocks does (covers_block), the conditions not
     !> mentioning dn. dn's shape is fixed on entry (full_shape) where an
-    !> element or section counts. one: a name known to be 1 there (an arm
-    !> of IF (n == 1)), so that x(1) is all of x(n); 0 if none.
+    !> element or section counts; a formatted WRITE to dn, a CHARACTER
+    !> scalar, as an internal file (which it fills, the rest with blanks),
+    !> without IOSTAT=, IOMSG= or ERR=, after an error of which it would
+    !> not have been given a value, nor dn among its items or format. one:
+    !> a name known to be 1 there (an arm of IF (n == 1)), so that x(1) is
+    !> all of x(n); 0 if none.
     recursive logical function covers(f, st, dn, one) result(yes)
         integer, value :: f, st, one
         character(*), intent(in) :: dn
-        integer :: x, sh, j, rg, arm, c, nm
+        integer :: x, sh, j, rg, arm, c, nm, id
         yes = .false.
         if (st <= 0) return
         select case (nodes(st)%kind)
+        case (N_PRINT)
+            x = nodes(st)%b
+            if (x <= 0) return
+            if (nodes(x)%kind /= N_NAME .or. nodes(x)%name /= dn) return
+            if (nodes(st)%name /= 'parens' .or. nodes(st)%a <= 0) return
+            if (nodes(st)%c /= 0 .or. nodes(st)%op /= 0 .or. nodes(st)%branches /= 0) return
+            if (mentions_name(nodes(st)%a, dn) .or. mentions_name(nodes(st)%modes, dn)) return
+            do j = 1, nkids(st)
+                if (mentions_name(kid(st, j), dn)) return
+            end do
+            id = find_in(dn, uscope(f))
+            if (id == 0) return
+            yes = syms(id)%t%ty == TT_CHAR .and. syms(id)%t%rank == 0
         case (N_ASSIGN)
             x = nodes(st)%a
             if (x <= 0) return

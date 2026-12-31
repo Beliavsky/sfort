@@ -83,8 +83,10 @@ HELPER = re.compile(r"^module (sfort_\w+)\s*$.*?^end module \1\s*$\n?", re.M | r
 USES = re.compile(r"^\s*use\s+(\w+)_mod\b", re.I | re.M)
 SFORT_OPTS = ["--implicit-typing", "--procedure-interfaces=functions", "--newunit", "--error-stop", "--emit-fortran"]
 # A library alone: calls of subroutines its test supplies (asa113's CRSWAP)
-# stay calls of external procedures.
-LIB_OPTS = ["--allow-undefined"]
+# stay calls of external procedures; a dummy it changes only sometimes is
+# INTENT(INOUT) though its users' calls are not seen (compilers such as enfor
+# require an INTENT on every dummy).
+LIB_OPTS = ["--allow-undefined", "--intents=every"]
 GF_OPT = ["-O2", "-ffp-contract=off"]
 GF_CHECK = ["-g", "-fcheck=bounds,array-temps"]
 TIMEOUT = 300

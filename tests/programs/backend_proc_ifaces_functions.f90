@@ -41,7 +41,8 @@ program proc_ifaces_functions
     implicit none
     print *, 'library only'
 end program proc_ifaces_functions
-! EMIT-CONTAINS: real(kind=dp) function dp_fn_dp_int(a1, a2)
+! EMIT-CONTAINS: function dp_fn_dp_int(a1, a2) result(r)
+! EMIT-CONTAINS: real(kind=dp) :: r
 ! EMIT-CONTAINS: real(kind=dp), intent(in) :: a1
 ! EMIT-CONTAINS: integer, intent(in) :: a2
 ! EMIT-CONTAINS: procedure(dp_fn_dp_int) :: f

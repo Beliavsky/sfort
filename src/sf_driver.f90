@@ -290,6 +290,8 @@ contains
                 intent_level = 1
             case ('--intents=all')
                 intent_level = 2
+            case ('--intents=every')
+                intent_level = 3
             case ('--procedure-interfaces=none')
                 proc_iface_level = 0
             case ('--procedure-interfaces=passed')
@@ -1451,7 +1453,8 @@ contains
         write (output_unit, '(a)') '                     none; sure (IN, OUT, and INOUT where every call changes one); all'
         write (output_unit, '(a)') '                     (the default: also INOUT for one changed only sometimes, unless a'
         write (output_unit, '(a)') '                     call passes it a constant or expression; sure where there is no'
-        write (output_unit, '(a)') '                     main program)'
+        write (output_unit, '(a)') '                     main program); every (also INOUT for one a library changes only'
+        write (output_unit, '(a)') '                     sometimes, which its users must not pass a constant)'
         write (output_unit, '(a)') '  --procedure-interfaces=passed'
         write (output_unit, '(a)') '                     with --emit-fortran or --compile, the dummy procedures given an'
         write (output_unit, '(a)') '                     abstract interface, PROCEDURE(name): none; passed (the default:'

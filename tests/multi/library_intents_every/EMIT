@@ -1,0 +1,2 @@
+LIBRARY CONTAINS: real, intent(inout) :: x, y
+LIBRARY CONTAINS: character(len=*), intent(out) :: string
