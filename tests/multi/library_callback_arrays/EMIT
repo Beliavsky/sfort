@@ -1,0 +1,5 @@
+LIBRARY CONTAINS: subroutine sub_int_dpv_dpv(a1, a2, a3)
+LIBRARY CONTAINS: real(kind=dp), intent(inout) :: a2(a1)
+LIBRARY CONTAINS: procedure(sub_int_dpv_dpv) :: fcn
+PROGRAM CONTAINS: integer, intent(in) :: n
+PROGRAM CONTAINS: real(kind=dp), intent(inout) :: x(n), f(n)

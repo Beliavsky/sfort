@@ -4,10 +4,12 @@
 ! assumed from how it is called, not PURE, each argument INTENT(IN), so
 ! that a library's users may pass any function so declared (INTENT is a
 ! characteristic the procedure passed must match, purity is not); the
-! procedure calling it is then not PURE. A dummy subroutine stays EXTERNAL,
-! and so does a function passed an array (vsum's g): the dummy of the
-! function passed may be explicit-shape, x(2), and an interface's must have
-! its shape.
+! procedure calling it is then not PURE. A dummy subroutine gets one too, an
+! argument IN where what is passed cannot be changed, else INOUT (apply's
+! s), and so does one passed a whole explicit-shape array whose bounds are
+! constants or arguments of the call (vsum's g, x(2)): the procedures
+! passed must declare their dummies with those bounds, as an interface's
+! dummy must have the shape of the actual procedure's.
 function midpoint(f, a, b, n)
     implicit none
     integer, parameter :: rk = kind(1.0d+00)
@@ -47,8 +49,9 @@ end program proc_ifaces_functions
 ! EMIT-CONTAINS: integer, intent(in) :: a2
 ! EMIT-CONTAINS: procedure(dp_fn_dp_int) :: f
 ! EMIT-CONTAINS: function midpoint(f, a, b, n) result(midpoint_res)
-! EMIT-CONTAINS: external :: s
+! EMIT-CONTAINS: procedure(sub_dp_dp) :: s
+! EMIT-CONTAINS: real(kind=dp), intent(inout) :: a2
 ! EMIT-LACKS: pure real(kind=dp) function dp_fn_dp_int
 ! EMIT-LACKS: pure function midpoint
-! EMIT-CONTAINS: real(rk), external :: g
-! EMIT-LACKS: dp_fn_dpv
+! EMIT-CONTAINS: procedure(dp_fn_dpv) :: g
+! EMIT-CONTAINS: real(kind=dp), intent(in) :: a1(2)

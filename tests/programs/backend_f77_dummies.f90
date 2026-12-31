@@ -73,4 +73,5 @@ C     whose GAMMA(4.0) is not 6 (RATIO prints 1.00000012, not 1).
 ! EMIT-CONTAINS: integer, intent(in) :: ka
 ! EMIT-CONTAINS: real, external :: g
 ! EMIT-LACKS: external :: gamma
-! EMIT-CONTAINS: real :: x, f
+! EMIT-CONTAINS: real :: f
+! EMIT-CONTAINS: call pass(sq, sfort_copy2, y)

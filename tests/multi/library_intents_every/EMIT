@@ -1,2 +1,4 @@
 LIBRARY CONTAINS: real, intent(inout) :: x, y
 LIBRARY CONTAINS: character(len=*), intent(out) :: string
+PROGRAM CONTAINS: sfort_copy1 = 3.0
+PROGRAM CONTAINS: call copy_one('x', a, sfort_copy1)

@@ -2,9 +2,9 @@
 C     A dummy changed only sometimes (FILL's V, in a loop that leaves
 C     V(1); SETERR's IERR, set only on an error) is declared INTENT(INOUT)
 C     when no call of the file passes it a value that cannot be changed;
-C     BUMP's N gets none, as a call passes it a constant, and so does
-C     STEP's K, passed the variable of a DO loop running there. FILL is
-C     then PURE.
+C     so are BUMP's N, though a call passes it a constant, and STEP's K,
+C     passed the variable of a DO loop running there: those calls pass
+C     copies in temporaries. FILL is then PURE.
       PROGRAM INTS
       REAL V(3)
       INTEGER IERR
@@ -36,5 +36,9 @@ C     then PURE.
 ! EMIT-CONTAINS: pure subroutine fill(v, n)
 ! EMIT-CONTAINS: real, intent(inout) :: v(n)
 ! EMIT-CONTAINS: integer, intent(inout) :: ierr
-! EMIT-LACKS: intent(inout) :: n
-! EMIT-LACKS: intent(inout) :: k
+! EMIT-CONTAINS: integer, intent(inout) :: n
+! EMIT-CONTAINS: integer, intent(inout) :: k
+! EMIT-CONTAINS: sfort_copy1 = 0
+! EMIT-CONTAINS: call bump(sfort_copy1)
+! EMIT-CONTAINS: sfort_copy2 = i
+! EMIT-CONTAINS: call step(sfort_copy2)

@@ -23,14 +23,14 @@ module sf_typing
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, typing_undefined, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
-    public :: dummy_maybe_inout, dummy_intent_declared, name_tinfo, implicit_proc, optional_keywords, intrinsic_keyword
+    public :: dummy_maybe_inout, copyable_dummy, arg_fixed, arg_definable, dummy_intent_declared, name_tinfo, implicit_proc, optional_keywords, intrinsic_keyword
     !> What the calls of the file pass for dummy procedures of its external
     !> procedures, one entry per call and position: the procedure called
     !> (pe_p, a node) and the dummy's position (pe_j); what is passed
     !> (pe_kind): 1 an external procedure of the file (pe_q, its node), 2 a
     !> dummy procedure of the calling procedure (pe_q, that procedure, and
-    !> pe_qj the dummy's position), 3 something else.
-    integer, allocatable, public :: pe_p(:), pe_j(:), pe_kind(:), pe_q(:), pe_qj(:)
+    !> pe_qj the dummy's position), 3 something else; pe_e, the call.
+    integer, allocatable, public :: pe_p(:), pe_j(:), pe_kind(:), pe_q(:), pe_qj(:), pe_e(:)
     integer, public :: npe = 0
 
     integer, parameter, public :: TT_NONE = 0, TT_INT = 1, TT_REAL = 2, TT_COMPLEX = 3, TT_LOGICAL = 4, &
@@ -162,6 +162,9 @@ module sf_typing
     !> dummy_maybe_inout.
     character(:), allocatable :: active_do
     type(why_t), allocatable :: pcall_busy(:), fixed_args(:)
+    !> By CALL statement: the positions of its actual arguments that cannot
+    !> be changed (as fixed_args), '|1|3|' (arg_fixed).
+    type(why_t), allocatable :: call_fixed(:)
     integer, allocatable :: unit_why_node(:)
     !> A structure constructor assigned to a variable, with an unallocated
     !> ALLOCATABLE variable possible for an ALLOCATABLE component (which
@@ -353,6 +356,7 @@ contains
         active_do = '|'
         if (allocated(ext_why)) deallocate (ext_why)
         if (allocated(fixed_args)) deallocate (fixed_args)
+        if (allocated(call_fixed)) deallocate (call_fixed)
         allocate (labels(64))
         nlabels = 0
         i = new_scope(0)     ! the file's scope
@@ -1111,9 +1115,9 @@ contains
     subroutine check_file_calls()
         integer :: i, e, p, bad, d, x, j
         character(:), allocatable :: why
-        allocate (ext_why(size(nodes)), fixed_args(size(nodes)))
-        if (allocated(pe_p)) deallocate (pe_p, pe_j, pe_kind, pe_q, pe_qj)
-        allocate (pe_p(64), pe_j(64), pe_kind(64), pe_q(64), pe_qj(64))
+        allocate (ext_why(size(nodes)), fixed_args(size(nodes)), call_fixed(size(nodes)))
+        if (allocated(pe_p)) deallocate (pe_p, pe_j, pe_kind, pe_q, pe_qj, pe_e)
+        allocate (pe_p(64), pe_j(64), pe_kind(64), pe_q(64), pe_qj(64), pe_e(64))
         npe = 0
         do i = 1, npcall
             e = pcall_node(i)
@@ -1130,6 +1134,10 @@ contains
                     index(pcall_busy(i)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) cycle
                 if (index(fixed_args(p)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) &
                     fixed_args(p)%s = fixed_args(p)%s//int_str(int(j, kind=i8))//'|'
+                if (nodes(e)%kind == N_CALL_STMT) then
+                    if (.not. allocated(call_fixed(e)%s)) call_fixed(e)%s = '|'
+                    call_fixed(e)%s = call_fixed(e)%s//int_str(int(j, kind=i8))//'|'
+                end if
             end do
             if (allocated(ext_why(p)%s)) cycle
             why = call_mismatch(e, p, pcall_scope(i), bad)
@@ -1192,6 +1200,7 @@ contains
                 pe_kind = [pe_kind, pe_kind]
                 pe_q = [pe_q, pe_q]
                 pe_qj = [pe_qj, pe_qj]
+                pe_e = [pe_e, pe_e]
             end if
             npe = npe + 1
             pe_p(npe) = p
@@ -1199,6 +1208,7 @@ contains
             pe_kind(npe) = kind
             pe_q(npe) = q
             pe_qj(npe) = qj
+            pe_e(npe) = e
         end do
     end subroutine note_proc_args
 
@@ -1300,6 +1310,16 @@ contains
         end do
     end function dummy_intent_declared
 
+    !> Whether actual argument a, of a call in unit u, may be changed
+    !> (definable).
+    logical function arg_definable(u, a) result(yes)
+        integer, value :: u, a
+        yes = .true.
+        if (u <= 0 .or. u > size(uscope)) return
+        if (uscope(u) == 0) return
+        yes = definable(a, uscope(u))
+    end function arg_definable
+
     !> Whether actual argument a (in scope sc) is a variable that may be
     !> changed: a variable (not a named constant, nor a dummy declared
     !> INTENT(IN)), an element, section, substring or component of one.
@@ -1336,10 +1356,43 @@ contains
         end select
     end function definable
 
+    !> Whether dummy dn of subroutine f is a scalar of numeric or LOGICAL
+    !> type, to which a call that passes a value that cannot be changed (a
+    !> constant, an expression, an active DO variable) can pass a copy in a
+    !> temporary (the backend's sfort_copy<k>), so that its calls do not
+    !> stop it being INTENT(INOUT).
+    logical function copyable_dummy(f, dn) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: id
+        yes = .false.
+        if (f <= 0 .or. f > size(uscope)) return
+        if (nodes(f)%kind /= N_FUNCTION .or. nodes(f)%op /= 1 .or. uscope(f) == 0) return
+        id = find_in(dn, uscope(f))
+        if (id == 0) return
+        if (syms(id)%what /= W_VAR .or. syms(id)%t%rank /= 0) return
+        select case (syms(id)%t%ty)
+        case (TT_INT, TT_REAL, TT_COMPLEX, TT_LOGICAL)
+            yes = .true.
+        end select
+    end function copyable_dummy
+
+    !> Whether actual argument j (by position among the arguments written)
+    !> of CALL statement e cannot be changed: a constant, an expression, an
+    !> active DO variable.
+    logical function arg_fixed(e, j) result(yes)
+        integer, value :: e, j
+        yes = .false.
+        if (.not. allocated(call_fixed)) return
+        if (e <= 0 .or. e > size(call_fixed)) return
+        if (.not. allocated(call_fixed(e)%s)) return
+        yes = index(call_fixed(e)%s, '|'//int_str(int(j, kind=i8))//'|') > 0
+    end function arg_fixed
+
     !> Whether dummy dn of procedure f (not given an INTENT, nor found to
     !> have one) can be declared INTENT(INOUT): a data object of the kinds
     !> dummy_in takes, to which no call in the file passes a value that
-    !> cannot be changed (by position).
+    !> cannot be changed (by position), unless it is a copyable_dummy.
     logical function dummy_maybe_inout(f, dn) result(yes)
         integer, value :: f
         character(*), intent(in) :: dn
@@ -1379,6 +1432,9 @@ contains
         end if
         if (pos == 0) return
         yes = .true.
+        ! (A call passing what cannot be changed passes a copy instead:
+        ! arg_fixed.)
+        if (copyable_dummy(f, dn)) return
         if (.not. allocated(fixed_args)) return
         if (f > size(fixed_args)) return
         if (.not. allocated(fixed_args(f)%s)) return

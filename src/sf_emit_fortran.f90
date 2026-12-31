@@ -212,6 +212,11 @@ module sf_emit_fortran
     end type aiface_t
     type(pdum_t), allocatable :: pdums(:)
     type(aiface_t), allocatable :: aifaces(:)
+    !> By procedure of the file (node): the INTENTs its dummies take from
+    !> the interface a library (--library-module) assumed for the dummy
+    !> procedure it is passed to (plan_lib_callbacks), a digit per dummy (1
+    !> IN, 3 INOUT, 0 its own), or unallocated.
+    type(str_t), allocatable :: cb_intents(:)
     !> The text written for each procedure of the module (by node), the
     !> model of the abstract interfaces; where those go in the output.
     type(str_t), allocatable :: member_text(:)
@@ -484,6 +489,11 @@ module sf_emit_fortran
     !>   call for each alternative, as sfort compiles it.
     integer, allocatable :: hoist_no(:)
     integer :: nhoist = 0
+    !> An actual argument of a CALL that cannot be changed (a constant, an
+    !> expression, an active DO variable) given to a dummy the backend makes
+    !> INTENT(INOUT) (copyable_dummy): its temporary, sfort_copy<k>, by node,
+    !> declared with the hoists and assigned just before the CALL.
+    integer, allocatable :: copy_no(:)
     !> An array item of a PRINT or WRITE with AT edits (ann%at_lower): its
     !> temporary, sfort_items<k> (packed to rank 1), indexed by sfort_k; -1
     !> for a variable of rank 1, indexed itself.
@@ -525,6 +535,9 @@ contains
         allocate (hoist_no(size(nodes)))
         hoist_no = 0
         nhoist = 0
+        if (allocated(copy_no)) deallocate (copy_no)
+        allocate (copy_no(size(nodes)))
+        copy_no = 0
         if (allocated(at_no)) deallocate (at_no)
         allocate (at_no(size(nodes)))
         at_no = 0
@@ -565,6 +578,7 @@ contains
         call emit_common_modules()
         call plan_proc_module(root, srcname)
         call plan_proc_ifaces(root)
+        call plan_lib_callbacks()
         call plan_error_stop(root)
         call plan_pure(root)
         call plan_elemental(root)
@@ -1219,8 +1233,10 @@ contains
                 if (len(key) > 0) then
                     if (.not. calls_fit(dp(d), dj(d), src(d)%v(1))) key = ''
                 end if
-            else if (proc_iface_level >= 2 .and. .not. hasent(d)) then
-                call assumed_iface(dp(d), dj(d), key, text)
+            else if (proc_iface_level >= 2 .and. (.not. hasent(d) .or. only_links(d))) then
+                ! (Also one reached only by dummies passed on, if theirs are
+                ! the same: below.)
+                call chain_assumed(dp(d), dj(d), key, text, 0)
             end if
             keys(d)%s = key
             texts(d)%s = text
@@ -1229,7 +1245,9 @@ contains
         do while (grew)
             grew = .false.
             do m = 1, size(lk_to)
-                if (len(keys(lk_from(m))%s) == 0 .and. len(keys(lk_to(m))%s) > 0) then
+                if (len(keys(lk_to(m))%s) == 0) cycle
+                if (keys(lk_from(m))%s /= keys(lk_to(m))%s .and. &
+                    (len(texts(lk_to(m))%s) > 0 .or. len(keys(lk_from(m))%s) == 0)) then
                     keys(lk_to(m))%s = ''
                     grew = .true.
                 end if
@@ -1270,6 +1288,20 @@ contains
             end do
             r = 0
         end function dum_at
+
+        !> Whether every call reaching dummy d passes a dummy procedure of
+        !> the caller (pe_kind 2) of the module's procedures.
+        logical function only_links(d) result(yes)
+            integer, value :: d
+            integer :: e
+            yes = .false.
+            do e = 1, npe
+                if (dum_at(pe_p(e), pe_j(e)) /= d) cycle
+                if (pe_kind(e) /= 2) return
+                if (dum_at(pe_q(e), pe_qj(e)) == 0) return
+            end do
+            yes = .true.
+        end function only_links
 
         !> A name for the interface of key, unique: from the types, as
         !> dp_fn_dp_int for a DOUBLE PRECISION function of a DOUBLE PRECISION
@@ -2925,11 +2957,19 @@ contains
     !> '') where p's calls disagree, pass it on, or pass what is not of an
     !> intrinsic type; at --procedure-interfaces=functions also where they
     !> pass an array: the actual function's dummy may be explicit-shape,
-    !> x(2), and an interface's dummy must have its shape.
+    !> x(2), and an interface's dummy must have its shape. At that level a
+    !> subroutine's is assumed too, for a library whose users pass their own
+    !> (their procedures then take its INTENTs, plan_lib_callbacks): IN for
+    !> what p passes that cannot be changed, else INOUT (not OUT, which
+    !> would claim more of the users' procedures); an array only where
+    !> every call passes a whole explicit-shape array of p, alike, whose
+    !> bounds are constants or names every call passes alike, so that the
+    !> interface's dummy has those bounds, a2(a1) for x(n) with n passed
+    !> first (the users' procedures declaring theirs so).
     subroutine assumed_iface(p, j, key, text)
         integer, value :: p, j
         character(:), allocatable, intent(out) :: key, text
-        character(:), allocatable :: f, nm, w, decls, uses, ty
+        character(:), allocatable :: f, nm, w, decls, uses, ty, adecls, bnd
         integer, allocatable :: calls(:)
         integer :: c, n, a, k, how, rk, cl
         integer :: as_fn
@@ -2939,13 +2979,14 @@ contains
         key = ''
         text = ''
         f = nodes(kid(nodes(p)%a, j))%name
-        if (.not. dummy_calls(p, f, calls, as_fn)) return
+        ! (At level 3 one passed on to procedures of the file too, whose
+        ! dummies must then have the same interface: plan_proc_ifaces.)
+        if (.not. dummy_calls(p, f, calls, as_fn, proc_iface_level == 3)) return
         if (size(calls) == 0) return
         n = nkids(calls(1))
         do c = 2, size(calls)
             if (nkids(calls(c)) /= n) return
         end do
-        if (as_fn /= 1 .and. proc_iface_level == 3) return
         if (as_fn == 1) then
             t = name_tinfo(p, f)
             ty = type_word(t)
@@ -2957,8 +2998,10 @@ contains
             nm = 'sub'
         end if
         decls = ''
+        adecls = ''
         uses = ''
         do a = 1, n
+            bnd = ''
             t = arg_type(calls(1), a)
             w = type_word(t)
             if (len(w) == 0 .or. w == 'char') then
@@ -2981,8 +3024,11 @@ contains
                 if (t%rank > 0) rk = 1
             end do
             if (rk > 0 .and. proc_iface_level == 3) then
-                key = ''
-                return
+                bnd = whole_bounds(a)
+                if (len(bnd) == 0) then
+                    key = ''
+                    return
+                end if
             end if
             how = 0
             do c = 1, size(calls)
@@ -3001,16 +3047,26 @@ contains
                 end if
             end do
             if (as_fn == 1) how = 1
+            if (proc_iface_level == 3 .and. how == 2) how = 3
             cl = merge(1, 0, rk > 0)
-            key = key//'|'//w//achar(iachar('0') + cl)//merge('s', ' ', rk > 0)//achar(iachar('0') + how)
+            key = key//'|'//w//achar(iachar('0') + cl)//merge('s', ' ', rk > 0)//bnd//achar(iachar('0') + how)
             nm = nm//'_'//w
             if (rk > 0) nm = nm//'v'
-            decls = decls//'            '//spec_of(w)//', intent('//trim(merge('in   ', 'out  ', how == 1))
-            if (how == 3) decls = decls(1:len(decls) - 3)//'inout'
-            decls = decls//') :: a'//int_str(int(a, kind=i8))
-            if (rk > 0) decls = decls//'(*)'
-            decls = decls//achar(10)
+            block
+                character(:), allocatable :: dl
+                dl = '            '//spec_of(w)//', intent('//trim(merge('in   ', 'out  ', how == 1))
+                if (how == 3) dl = dl(1:len(dl) - 3)//'inout'
+                dl = dl//') :: a'//int_str(int(a, kind=i8))
+                if (rk > 0 .and. len(bnd) > 0) then
+                    ! (After the scalars its bounds may name.)
+                    adecls = adecls//dl//bnd//achar(10)
+                else
+                    if (rk > 0) dl = dl//'(*)'
+                    decls = decls//dl//achar(10)
+                end if
+            end block
         end do
+        decls = decls//adecls
         ! (Its own: PURE, which one made from procedures may not be; at
         ! level 3 not PURE.)
         key = trim(merge('A', 'I', proc_iface_level /= 3))//key//'='//nm
@@ -3099,6 +3155,8 @@ contains
             b = designator_base(v)
             h = 1
             if (len(b) == 0) return
+            ! (A named constant, a dummy declared INTENT(IN).)
+            if (.not. arg_definable(p, v)) return
             h = 3
             if (nodes(v)%kind /= N_NAME) return
             do q = 1, nkids(nodes(p)%a)
@@ -3117,6 +3175,92 @@ contains
                 if (mentions(kid(p, q), b)) return
             end do
         end function arg_how
+
+        !> The bounds of the interface's dummy a, an array, as (a1, 3): '' if
+        !> the calls do not each pass the same whole explicit-shape array
+        !> of p (but for its name), whose bounds are integer constants or
+        !> names each call passes as the same argument.
+        function whole_bounds(a) result(s)
+            integer, value :: a
+            character(:), allocatable :: s, s1
+            integer :: c
+            s = ''
+            do c = 1, size(calls)
+                s1 = bounds_in(calls(c), a)
+                if (len(s1) == 0) then
+                    s = ''
+                    return
+                end if
+                if (c > 1 .and. s1 /= s) then
+                    s = ''
+                    return
+                end if
+                s = s1
+            end do
+        end function whole_bounds
+
+        !> whole_bounds for call n alone.
+        function bounds_in(n, a) result(s)
+            integer, value :: n, a
+            character(:), allocatable :: s, b
+            integer :: v, q, d, e, sh, k
+            s = ''
+            v = kid(n, a)
+            if (nodes(v)%kind /= N_NAME) return
+            sh = 0
+            do q = 1, nkids(p)
+                d = kid(p, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do e = 1, nkids(d)
+                    if (nodes(kid(d, e))%name /= nodes(v)%name) cycle
+                    sh = nodes(kid(d, e))%b
+                    if (sh == 0) sh = nodes(d)%b
+                    if (iand(nodes(d)%ival, int(DECL_ALLOCATABLE + DECL_POINTER, kind=i8)) /= 0) return
+                end do
+            end do
+            if (sh == 0) return
+            if (nkids(sh) == 0) return
+            b = '('
+            do k = 1, nkids(sh)
+                e = kid(sh, k)
+                if (k > 1) b = b//', '
+                if (nodes(e)%kind == N_RANGE) then
+                    if (nodes(e)%ival == 1 .or. nodes(e)%a == 0 .or. nodes(e)%b == 0 .or. nodes(e)%c /= 0) return
+                    if (len(bound_arg(n, nodes(e)%a)) == 0 .or. len(bound_arg(n, nodes(e)%b)) == 0) return
+                    b = b//bound_arg(n, nodes(e)%a)//':'//bound_arg(n, nodes(e)%b)
+                else
+                    if (len(bound_arg(n, e)) == 0) return
+                    b = b//bound_arg(n, e)
+                end if
+            end do
+            s = b//')'
+        end function bounds_in
+
+        !> Bound x of an array call n passes, in the interface: an integer
+        !> literal as written, a name as the dummy (a1) to which n passes
+        !> that name; '' otherwise.
+        function bound_arg(n, x) result(s)
+            integer, value :: n, x
+            character(:), allocatable :: s
+            integer :: q, v
+            type(tinfo_t) :: bt
+            s = ''
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_INT)
+                s = nodes(x)%name
+            case (N_NAME)
+                do q = 1, nkids(n)
+                    v = kid(n, q)
+                    if (nodes(v)%kind /= N_NAME) cycle
+                    if (nodes(v)%name /= nodes(x)%name) cycle
+                    bt = arg_type(n, q)
+                    if (type_word(bt) /= 'int' .or. bt%rank /= 0) cycle
+                    s = 'a'//int_str(int(q, kind=i8))
+                    return
+                end do
+            end select
+        end function bound_arg
     end subroutine assumed_iface
 
     !> The external procedures declared PURE that are not so in the source
@@ -9134,6 +9278,36 @@ contains
         end select
     end function transfers
 
+    !> Whether actual argument q of CALL statement st (of the unit being
+    !> written) is passed in a copy, sfort_copy<k>: it cannot be changed
+    !> (arg_fixed), and the backend makes the dummy it is given, of an
+    !> external procedure of the file, INTENT(INOUT) (copyable_dummy); t,
+    !> the dummy's type, of the temporary.
+    logical function copy_arg(st, q, t) result(yes)
+        integer, value :: st, q
+        type(tinfo_t), intent(out) :: t
+        integer :: p, a, args
+        character(:), allocatable :: dn
+        yes = .false.
+        if (.not. arg_fixed(st, q)) return
+        p = file_procedure(cur_u, nodes(st)%name)
+        if (p <= 0) return
+        a = kid(st, q)
+        if (nodes(a)%kind == N_KWARG) then
+            dn = nodes(a)%name
+        else
+            args = nodes(p)%a
+            if (args <= 0) return
+            if (q > nkids(args)) return
+            dn = nodes(kid(args, q))%name
+        end if
+        if (.not. copyable_dummy(p, dn)) return
+        if (dummy_intent_declared(p, dn) /= 0) return
+        if (intent_for(p, dn) /= 3) return
+        t = name_tinfo(p, dn)
+        yes = .true.
+    end function copy_arg
+
     !> Whether node n is a statement that has hoisted parts (written before
     !> it), which the restructuring leaves as they are.
     logical function hoisted(n)
@@ -10725,14 +10899,27 @@ contains
             block
                 integer, allocatable :: vals(:)
                 type(str_t), allocatable :: kws(:)
-                integer :: q
+                integer :: q, cn_node
+                character(:), allocatable :: clb
                 allocate (vals(nkids(st)), kws(nkids(st)))
+                clb = lb
                 do q = 1, nkids(st)
                     kws(q)%s = ''
                     vals(q) = kid(st, q)
                     if (nodes(vals(q))%kind == N_KWARG) then
                         kws(q)%s = nodes(vals(q))%name
                         vals(q) = nodes(vals(q))%a
+                    end if
+                    ! (Passed in a copy, assigned first: copy_no.)
+                    if (vals(q) > 0 .and. vals(q) <= size(copy_no)) then
+                        if (copy_no(vals(q)) > 0) then
+                            call put(clb//'sfort_copy'//int_str(int(copy_no(vals(q)), kind=i8))//' = '// &
+                                     expr_text(vals(q)))
+                            clb = ''
+                            cn_node = new_node(N_NAME, nodes(st)%line, nodes(st)%col)
+                            nodes(cn_node)%name = 'sfort_copy'//int_str(int(copy_no(vals(q)), kind=i8))
+                            vals(q) = cn_node
+                        end if
                     end if
                 end do
                 ! (Arguments given by position to OPTIONAL dummies, and those
@@ -10748,11 +10935,11 @@ contains
                     end if
                 end block
                 if (ann(st)%helper) then
-                    call emit_call('sfort_tokenize', kws, vals, lb)
+                    call emit_call('sfort_tokenize', kws, vals, clb)
                 else if (any_zarg(vals)) then
-                    call emit_zarg_call(called_name(st), kws, vals, lb)
+                    call emit_zarg_call(called_name(st), kws, vals, clb)
                 else
-                    call emit_call(called_name(st), kws, vals, lb)
+                    call emit_call(called_name(st), kws, vals, clb)
                 end if
             end block
         case (N_SELECT)
@@ -13238,6 +13425,20 @@ contains
                     end if
                     call scan_expr(a)
                 end do
+                ! (Arguments passed in a copy: copy_no.)
+                do q = 1, nkids(st)
+                    a = kid(st, q)
+                    if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+                    if (a <= 0 .or. a > size(copy_no)) cycle
+                    if (copy_no(a) /= 0) cycle
+                    block
+                        type(tinfo_t) :: ct
+                        if (.not. copy_arg(st, q, ct)) cycle
+                        nhoist = nhoist + 1
+                        copy_no(a) = nhoist
+                        call put(type_text(ct)//' :: sfort_copy'//int_str(int(nhoist, kind=i8)))
+                    end block
+                end do
             case (N_IF, N_WHERE, N_SELECT, N_DO, N_DO_WHILE, N_DO_FOREVER, N_BLOCK, N_DO_CONCURRENT, N_FORALL, &
                   N_ARM, N_CASE)
                 do q = 1, nkids(st)
@@ -14717,6 +14918,8 @@ contains
         character(*), intent(in) :: nm
         k = 0
         if (intent_level == 0) return
+        k = callback_intent(u, nm)
+        if (k > 0) return
         if (dummy_in(u, nm)) then
             k = 1
         else if (has_pdums(u) .and. .not. dummy_procedure(u, nm) .and. .not. stmts_define(u, nm)) then
@@ -14732,6 +14935,99 @@ contains
             if (dummy_maybe_inout(u, nm)) k = 3
         end if
     end function intent_for
+
+    !> The interface assumed for dummy procedure number j of p
+    !> (assumed_iface); for one p only passes on, never calls (at
+    !> --procedure-interfaces=functions), that of the dummies it is passed
+    !> to, where they agree.
+    recursive subroutine chain_assumed(p, j, key, text, depth)
+        integer, value :: p, j, depth
+        character(:), allocatable, intent(out) :: key, text
+        character(:), allocatable :: k1, t1, k2, t2
+        integer, allocatable :: calls(:)
+        integer :: e, as_fn
+        call assumed_iface(p, j, key, text)
+        if (len(key) > 0 .or. depth > 8 .or. proc_iface_level /= 3) return
+        if (.not. dummy_calls(p, nodes(kid(nodes(p)%a, j))%name, calls, as_fn, .true.)) return
+        if (size(calls) > 0) return
+        k1 = ''
+        t1 = ''
+        do e = 1, npe
+            if (pe_kind(e) /= 2 .or. pe_q(e) /= p .or. pe_qj(e) /= j) cycle
+            call chain_assumed(pe_p(e), pe_j(e), k2, t2, depth + 1)
+            if (len(k2) == 0 .or. (len(k1) > 0 .and. k2 /= k1)) return
+            k1 = k2
+            t1 = t2
+        end do
+        key = k1
+        text = t1
+    end subroutine chain_assumed
+
+    !> The INTENT dummy nm of procedure u takes from a library's interface
+    !> (cb_intents), or 0.
+    integer function callback_intent(u, nm) result(k)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: q
+        k = 0
+        if (.not. allocated(cb_intents) .or. u <= 0) return
+        if (u > size(cb_intents)) return
+        if (.not. allocated(cb_intents(u)%s)) return
+        if (nodes(u)%a <= 0) return
+        do q = 1, min(nkids(nodes(u)%a), len(cb_intents(u)%s))
+            if (nodes(kid(nodes(u)%a, q))%name == nm) k = iachar(cb_intents(u)%s(q:q)) - iachar('0')
+        end do
+    end function callback_intent
+
+    !> The procedures of the program passed to a dummy procedure of a
+    !> library's procedure (--library-module) for which the library,
+    !> written alone at --procedure-interfaces=functions, assumed an
+    !> interface from how it calls the dummy (no call of the library itself
+    !> passing it anything): they take that interface's INTENTs
+    !> (cb_intents), which must match. One passed to dummies with different
+    !> ones keeps the first.
+    subroutine plan_lib_callbacks()
+        integer :: e, f, q, p, j, i, c
+        character(:), allocatable :: key, text, its
+        logical :: inside, saved_kinds
+        allocate (cb_intents(size(nodes)))
+        if (proc_iface_level /= 3 .or. .not. allocated(lib_modules)) return
+        if (size(lib_modules) == 0) return
+        do e = 1, npe
+            if (pe_kind(e) /= 1) cycle
+            p = pe_p(e)
+            j = pe_j(e)
+            q = pe_q(e)
+            if (lib_unit(p) == 0 .or. lib_unit(q) > 0) cycle
+            if (allocated(cb_intents(q)%s)) cycle
+            ! (Not one the library itself passes something.)
+            inside = .false.
+            do f = 1, npe
+                if (pe_p(f) == p .and. pe_j(f) == j .and. library_lines(pe_e(f))) inside = .true.
+            end do
+            if (inside) cycle
+            saved_kinds = kinds_used
+            call chain_assumed(p, j, key, text, 0)
+            kinds_used = saved_kinds
+            if (len(key) == 0) cycle
+            ! (The digit ending each argument's part of the key.)
+            its = ''
+            i = index(key, '|')
+            if (i == 0) cycle
+            do
+                c = index(key(i + 1:), '|')
+                if (c == 0) then
+                    c = index(key(i + 1:), '=')
+                    its = its//key(i + c - 1:i + c - 1)
+                    exit
+                end if
+                its = its//key(i + c - 1:i + c - 1)
+                i = i + c
+            end do
+            if (index(key(1:3), 'F') > 0) its = repeat('1', len(its))
+            cb_intents(q)%s = its
+        end do
+    end subroutine plan_lib_callbacks
 
     !> Whether nm is a dummy argument of the unit being written.
     logical function dummy_of(nm) result(yes)
