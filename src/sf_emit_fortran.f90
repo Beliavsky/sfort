@@ -2835,7 +2835,12 @@ contains
         integer, intent(out) :: as_fn
         !> Whether f may be passed on to procedures of the file.
         logical, intent(in), optional :: pass_ok
+        !> (Nodes walked: a field may refer to a node met before, as one
+        !> GO TO's target, and the walk must not go round.)
+        logical, allocatable :: seen(:)
         allocate (calls(0))
+        allocate (seen(size(nodes)))
+        seen = .false.
         as_fn = -1
         ok = walk(p)
     contains
@@ -2843,7 +2848,9 @@ contains
             integer, value :: n
             integer :: q
             ok = .true.
-            if (n <= 0 .or. n > size(nodes)) return
+            if (n <= 0 .or. n > size(seen)) return
+            if (seen(n)) return
+            seen(n) = .true.
             select case (nodes(n)%kind)
             case (N_DECL, N_ATTR, N_INTERFACE, N_DATA, N_USE)
                 return
