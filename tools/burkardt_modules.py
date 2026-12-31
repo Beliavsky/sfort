@@ -1552,28 +1552,38 @@ def main():
     work = tempfile.mkdtemp(prefix="bfm_", dir=args.work)
     libs = {}
 
+    # (Each library's and test's directory deleted once done with: their
+    # executables and outputs, kept to the end, filled the disk.)
     def do_lib(n):
         w = os.path.join(work, "lib_" + n)
         os.makedirs(w)
-        return n, convert_library(n, ctx[n], corpus, w)
+        try:
+            return n, convert_library(n, ctx[n], corpus, w)
+        finally:
+            shutil.rmtree(w, ignore_errors=True)
 
     def do_test(code):
         w = os.path.join(work, "test_" + code)
         os.makedirs(w)
-        return code, check_test(code, corpus, libs, w)
+        try:
+            return code, check_test(code, corpus, libs, w)
+        finally:
+            shutil.rmtree(w, ignore_errors=True)
 
     t0 = time.time()
-    with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
-        for n, r in ex.map(do_lib, sorted(ctx)):
-            libs[n] = r
-        print("{} libraries converted ({:.0f} s)".format(sum(isinstance(v, dict) for v in libs.values()),
-                                                       time.time() - t0), flush=True)
-        tests = {}
-        for i, (code, r) in enumerate(ex.map(do_test, codes)):
-            tests[code] = r
-            if (i + 1) % 25 == 0:
-                print("{} of {} tests ({:.0f} s)".format(i + 1, len(codes), time.time() - t0), flush=True)
-    shutil.rmtree(work, ignore_errors=True)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
+            for n, r in ex.map(do_lib, sorted(ctx)):
+                libs[n] = r
+            print("{} libraries converted ({:.0f} s)".format(sum(isinstance(v, dict) for v in libs.values()),
+                                                           time.time() - t0), flush=True)
+            tests = {}
+            for i, (code, r) in enumerate(ex.map(do_test, codes)):
+                tests[code] = r
+                if (i + 1) % 25 == 0:
+                    print("{} of {} tests ({:.0f} s)".format(i + 1, len(codes), time.time() - t0), flush=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
     # Write what passed: the tests, and the libraries a kept test uses, a
     # procedure copied from another library private.
