@@ -994,6 +994,9 @@ def argument_docs(block, head, lines, j):
     changed = set()     # (declarations no longer as written)
 
     def ent_names(d):
+        # (None for a declaration emptied by moving its names to another.)
+        if not decls[d]:
+            return []
         return [re.match(r"\w+", en).group(0).lower() for en in split_top(DECL.match(decls[d]).group(3))]
 
     def spec_of(d):
@@ -1518,6 +1521,9 @@ def main():
     ap.add_argument("--timeout", type=int, default=TIMEOUT,
                     help="seconds a program may run (default {}); more on a busy machine".format(TIMEOUT))
     args = ap.parse_args()
+    # (A path, not a name on PATH: absolute, as the runs are elsewhere.)
+    if os.sep in args.sfort or "/" in args.sfort:
+        args.sfort = os.path.abspath(args.sfort)
     globals()["TIMEOUT"] = args.timeout
     corpus = Corpus(args)
     codes = sorted(corpus.tests)
