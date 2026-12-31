@@ -26,7 +26,7 @@ end program gnu_typed_functions
 ! EMIT-CONTAINS: bessel_j0(1.0), bessel_jn(2, 1.5_dp), bessel_y1(2.0_dp)
 ! EMIT-CONTAINS: print *, command_argument_count()
 ! EMIT-CONTAINS: print '(3f8.3)', aimag(z), aimag(z), real(z)
-! EMIT-CONTAINS: zz = cmplx(1.5_dp, 2.5, kind(1.5_dp + 2.5))
+! EMIT-CONTAINS: zz = cmplx(1.5_dp, 2.5, kind=kind(1.5_dp + 2.5))
 ! EMIT-CONTAINS: print '(f12.6)', gamma(x)
 ! EMIT-LACKS: iargc
 ! EMIT-LACKS: :: lgamma

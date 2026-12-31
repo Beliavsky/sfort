@@ -33,4 +33,4 @@ end program backend_named_optional
 ! EMIT-CONTAINS: call show(1, b=2)
 ! EMIT-CONTAINS: call show(1, c=3)
 ! EMIT-CONTAINS: scale(2.0, by=3.0)
-! EMIT-CONTAINS: sum([1, 2], 1)
+! EMIT-CONTAINS: sum([1, 2], dim=1)

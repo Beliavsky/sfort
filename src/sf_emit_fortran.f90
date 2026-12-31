@@ -20,7 +20,7 @@ module sf_emit_fortran
     implicit none
     private
     public :: emit_fortran, expr_text, dump_types, external_modules, keep_unused, use_specifics, keep_goto, keep_common, keep_if_chains, &
-              keep_sections, keep_allocates, keep_blank_writes, &
+              keep_sections, keep_allocates, keep_blank_writes, keep_intrinsic_args, &
               partial_head, partial_tail
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
@@ -135,6 +135,10 @@ module sf_emit_fortran
     !> `--keep-sections`: a section of a whole array, x(1:n) of x(n), as
     !> written, not as the array (whole_section).
     logical :: keep_sections = .false.
+    !> `--keep-intrinsic-args`: arguments of intrinsic procedures as written,
+    !> not with the keywords dim=, kind=, mask=, back=, ncopies= and the like
+    !> after the first ones (intrinsic_keyword).
+    logical :: keep_intrinsic_args = .false.
     !> `--keep-allocates`: successive ALLOCATE (DEALLOCATE) statements as
     !> written, not as one (stmt_run).
     logical :: keep_allocates = .false.
@@ -12396,6 +12400,23 @@ contains
         character(:), allocatable :: s
         type(why_t), allocatable :: kws(:)
         integer :: j, at
+        character(:), allocatable :: kw
+        logical :: mask_first
+        if (.not. keep_intrinsic_args .and. e <= size(ann)) then
+            if (ann(e)%callee == CALLEE_INTRINSIC) then
+                s = ''
+                mask_first = .false.
+                do j = 1, nkids(e)
+                    if (j > 1) s = s//', '
+                    if (nodes(kid(e, j))%kind /= N_KWARG) then
+                        kw = intrinsic_keyword(nodes(e)%name, j, kid(e, j), mask_first)
+                        if (len(kw) > 0) s = s//kw//'='
+                    end if
+                    s = s//expr_text(kid(e, j))
+                end do
+                return
+            end if
+        end if
         call optional_keywords(e, kws, at)
         if (at == 0) then
             s = list_text(e)
@@ -12408,6 +12429,71 @@ contains
             s = s//expr_text(kid(e, j))
         end do
     end function call_args_text
+
+    !> The keyword for argument pos, x, of a reference to intrinsic nm given
+    !> by position, where it is an optional argument that names what it is
+    !> (DIM, KIND, MASK, BACK, NCOPIES, BOUNDARY), or one after such an
+    !> argument (all after a keyword need keywords): sum(a, dim=1),
+    !> int(x, kind=8), index(s, t, back=.true.). Else ''. mask_first: a
+    !> MASK given second (sum(a, m), maxloc(a, m)), by which the later
+    !> positions are those of that form; set here.
+    function intrinsic_keyword(nm, pos, x, mask_first) result(kw)
+        character(*), intent(in) :: nm
+        integer, value :: pos, x
+        logical, intent(inout) :: mask_first
+        character(:), allocatable :: kw
+        logical :: lg
+        kw = ''
+        lg = .false.
+        if (x <= size(ann)) lg = ann(x)%ty == TT_LOGICAL
+        select case (nm)
+        case ('sum', 'product', 'maxval', 'minval', 'iall', 'iany', 'iparity')
+            if (pos == 2) then
+                kw = trim(merge('mask', 'dim ', lg))
+            else if (pos == 3) then
+                kw = 'mask'
+            end if
+        case ('maxloc', 'minloc')
+            if (pos == 2) mask_first = lg
+            if (mask_first) then
+                kw = pick(['    ', 'mask', 'kind', 'back'])
+            else
+                kw = pick(['    ', 'dim ', 'mask', 'kind', 'back'])
+            end if
+        case ('findloc')
+            if (pos == 3) mask_first = lg
+            if (mask_first) then
+                kw = pick(['    ', '    ', 'mask', 'kind', 'back'])
+            else
+                kw = pick(['    ', '    ', 'dim ', 'mask', 'kind', 'back'])
+            end if
+        case ('all', 'any', 'parity', 'norm2')
+            kw = pick(['    ', 'dim '])
+        case ('count', 'size', 'lbound', 'ubound', 'lcobound', 'ucobound')
+            kw = pick(['    ', 'dim ', 'kind'])
+        case ('shape', 'int', 'real', 'nint', 'aint', 'anint', 'ceiling', 'floor', 'logical', 'achar', 'char', &
+              'iachar', 'ichar', 'len', 'len_trim', 'maskl', 'maskr')
+            kw = pick(['    ', 'kind'])
+        case ('cmplx')
+            kw = pick(['    ', '    ', 'kind'])
+        case ('index', 'scan', 'verify')
+            kw = pick(['    ', '    ', 'back', 'kind'])
+        case ('cshift')
+            kw = pick(['    ', '    ', 'dim '])
+        case ('eoshift')
+            kw = pick(['        ', '        ', 'boundary', 'dim     '])
+        case ('spread')
+            kw = pick(['       ', 'dim    ', 'ncopies'])
+        end select
+    contains
+        !> Of the keywords ks, by position, that of pos ('' past them).
+        function pick(ks) result(k)
+            character(*), intent(in) :: ks(:)
+            character(:), allocatable :: k
+            k = ''
+            if (pos <= size(ks)) k = trim(ks(pos))
+        end function pick
+    end function intrinsic_keyword
 
     !> Whether format node f is NML=group.
     logical function nml_format(f)
