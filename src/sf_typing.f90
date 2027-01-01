@@ -498,6 +498,28 @@ contains
         if (len(k) > 0) s = s//'(kind='//k//')'
     end function decl_type_text
 
+    !> Whether named constant id is defined as the kind of a complex literal,
+    !> kind((1d0, 1d0)).
+    logical function complex_kind_def(id) result(yes)
+        integer, value :: id
+        integer :: u, q, d, e, x
+        yes = .false.
+        u = scope_node(syms(id)%scope)
+        if (u <= 0) return
+        do q = 1, nkids(u)
+            d = kid(u, q)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do e = 1, nkids(d)
+                if (nodes(kid(d, e))%name /= syms(id)%name) cycle
+                x = nodes(kid(d, e))%a
+                if (x <= 0) return
+                if (nodes(x)%kind /= N_CALL .or. nodes(x)%name /= 'kind' .or. nkids(x) /= 1) return
+                yes = nodes(kid(x, 1))%kind == N_CPLX
+                return
+            end do
+        end do
+    end function complex_kind_def
+
     !> Kind k of intrinsic type ty (TT_INT, ...) as the backend writes it in
     !> unit u, so that no kind is a bare number: '' for the default kind
     !> (the type alone says it); else a named constant of that value the
@@ -510,7 +532,7 @@ contains
         integer, value :: ty, k, u
         character(:), allocatable, intent(out) :: iso
         character(:), allocatable :: s, nm
-        integer :: sc, sc0, id
+        integer :: sc, sc0, id, pass
         iso = ''
         s = ''
         if (k == 4 .and. ty /= TT_CHAR) return
@@ -519,15 +541,22 @@ contains
         sc0 = 0
         if (u > 0 .and. u <= size(uscope)) sc0 = uscope(u)
         if (sc0 == 0) return
+        ! (A REAL kind by a name not defined from a complex literal, ck =
+        ! kind((1d0, 1d0)), where the scope has one, and the reverse.)
         sc = sc0
         do while (sc > 0)
-            do id = 1, nsym
-                if (syms(id)%scope /= sc .or. .not. syms(id)%known) cycle
-                if (iand(syms(id)%as_kind, kind_for(ty)) == 0) cycle
-                if (syms(id)%value /= k) cycle
-                if (lookup(syms(id)%name, sc0) /= id) cycle
-                s = syms(id)%name
-                return
+            do pass = 1, 2
+                do id = 1, nsym
+                    if (syms(id)%scope /= sc .or. .not. syms(id)%known) cycle
+                    if (iand(syms(id)%as_kind, kind_for(ty)) == 0) cycle
+                    if (syms(id)%value /= k) cycle
+                    if (lookup(syms(id)%name, sc0) /= id) cycle
+                    if (pass == 1 .and. (ty == TT_REAL .or. ty == TT_COMPLEX)) then
+                        if (complex_kind_def(id) .neqv. ty == TT_COMPLEX) cycle
+                    end if
+                    s = syms(id)%name
+                    return
+                end do
             end do
             sc = parent_of(sc)
         end do

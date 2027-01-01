@@ -265,6 +265,21 @@ Proposed 2026-12-21.
 
 ## Backend: assumed-shape wrappers of explicit-shape procedures
 
+Done in part (2027-01-01) as `--assumed-shape-wrappers`: the wrappers go
+in a module of their own, `<module>_as`, after the module of procedures (a
+library's too), which uses it and makes its public entities its own, with
+a generic interface of the original name and its wrapper (`total_as`), so
+the original module is unchanged; bounds that are dummies, constants or
+named constants, constant lower bounds, `a(lda, n)` with `lda =
+size(a, 1)`, arrays sharing a bound checked (ERROR STOP naming the
+wrapper), functions with scalar non-CHARACTER results; those not wrapped
+listed in the module's header with the reason (test
+backend_shape_wrappers; r8lib 348 wrapped, 34 not). Left, from the plan
+below: messages giving the sizes, bounds that are expressions (`w(2*n)`)
+solved and checked, `a(n,n)` checked square, `m <= size(a,1)` for a kept
+`m`, PURE wrappers of PURE procedures, array results `r(size(x))`, and
+workspace arrays.
+
 For a library (`--library-module`, or the module of a file's procedures):
 beside a procedure whose dummies include array extents, a wrapper taking
 the arrays assumed-shape and passing the extents from SIZE, so that
@@ -488,6 +503,46 @@ each of those libraries now exports its own `get_unit`, so a program using
 two of them has an ambiguous name.
 
 Proposed 2026-12-21.
+
+## Backend: precision-generic code (single-precision check, --real-kind, several kinds)
+
+Decided 2027-01-01, in this order:
+
+1. Single-precision check of the Burkardt modules regenerated with the
+   `_rk` literals (`1.0d+00` as `1.0_rk` where `rk = kind(1.0d+00)` is
+   visible): each `kind(<d literal>)` made single, each test built, run
+   and its numbers compared with the double-precision output to about
+   1e-3; sorted into same, agrees, differs, times out, and fails to build
+   (with the line): `tools/burkardt_single_precision.py MODULES WORK`. The
+   regeneration it needs was stopped for low memory and is to be run from
+   cmd. Report in `docs/burkardt-single-precision.md`, with code bugs in
+   `docs/code-bugs.md`.
+2. Backend fixes for the hard-coded double precision the check finds
+   commonest, such as `dble(x)` as `real(x, kind=rk)` where `rk` is the
+   kind of double precision.
+3. `--real-kind=NAME=KIND` (wp=real64): a kinds module defining the name;
+   default REAL and COMPLEX, implicitly typed ones too, declared with it;
+   REAL literals without a kind given it (`0.1_wp`); `real(i)`,
+   `float(i)`, `cmplx(x, y)` given `kind=wp`; DOUBLE PRECISION made `wp`
+   too unless asked to keep it (gfortran's `-fdefault-real-8` alone makes
+   it 16 bytes). Reported, not converted: EQUIVALENCE and COMMON mixing
+   REAL with INTEGER or LOGICAL; calls of procedures the files do not
+   define (BLAS `sgemm`; a mapping to `dgemm` later); generic interfaces
+   whose single and double specifics would coincide; TRANSFER and C
+   interoperability on REAL values; a warning for unformatted I/O. A
+   -Wextra warning for code that only works with `-fdefault-real-8` (a
+   REAL actual for a DOUBLE PRECISION dummy).
+4. Several precisions sharing an interface, as stdlib does with fypp
+   (`--kinds=sp,dp`, `qp` opt-in): for a library the check shows
+   precision-generic, one module per kind from the same text, differing
+   only in the kind name's definition (`rk8 = real32`, `real64`,
+   `real128`), so that calls between its procedures stay in their kind,
+   and a module of generic interfaces renaming the specifics
+   (`r8vec_sum_sp`, `r8vec_sum_dp`). Procedures with no REAL in a shared
+   module, not copied; those whose kinds cannot be told apart by their
+   arguments (`r8_pi()`) given only the suffixed names, listed in the
+   header. Procedures only at first; derived types with REAL components,
+   one type per kind, later.
 
 ## Burkardt modules: before publication
 

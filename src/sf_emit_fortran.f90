@@ -25,7 +25,7 @@ module sf_emit_fortran
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
-              keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, newunit_level
+              keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, shape_wrappers, newunit_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -345,10 +345,22 @@ module sf_emit_fortran
     !> `--keep-relations`: a relation with a constant on the left, 0.0 < m,
     !> written as in the source rather than as m > 0.0.
     logical :: keep_relations = .false.
+    !> While the initializer of a kind, kind(1d0) or kind((1d0, 1d0)), is
+    !> written: its double-precision literals stay as written.
+    logical :: in_kind_def = .false.
     !> `--assumed-shape`: explicit-shape dummies of the procedures of the
     !> module that every call passes a whole array (assumable_dummy)
     !> declared assumed shape, x(:) for x(n).
     logical :: assumed_shape = .false.
+    !> `--assumed-shape-wrappers`: after the module of procedures, a module
+    !> <module>_as with a wrapper of each procedure with explicit-shape
+    !> dummies taking them assumed shape (wrapper_module).
+    logical :: shape_wrappers = .false.
+    !> While a wrapper's declarations are written: the dummies declared
+    !> assumed shape, '|x|y|'.
+    character(:), allocatable :: wrap_arrays
+    !> While wrapper_module writes the wrappers.
+    logical :: in_wrapper = .false.
     !> The relations of the .AND. or .OR. being written that form a range,
     !> 0.0 < t .and. t < 1.0, kept as written.
     integer :: keep_rel(2) = 0
@@ -684,6 +696,7 @@ contains
         text = with_access(with_constants(with_module_constants(with_kinds(with_omitted(text)))))
         if (allocated(partial_head)) text = with_partial(text)
         text = with_copy_note(text)
+        if (shape_wrappers .and. len(pmod) > 0) text = text//wrapper_module(root, text)
         summary = report
     contains
         !> Modules that come after the main program in the file: moved before
@@ -4925,6 +4938,17 @@ contains
         run_keys = [run_keys, str_t(key)]
         run_names = [run_names, str_t('|'//decl_names(ents))]
     end function joined
+
+    !> Whether the kind of DOUBLE PRECISION has a name in the unit being
+    !> written: a named constant of its value that the source uses as a kind
+    !> (rk = kind(1d0), wp = real64), or the dp of sfort_kinds; a literal
+    !> 1.5d-3 is then written 1.5e-3_rk, the same value, whose kind follows
+    !> the name (dp_literal).
+    logical function named_dp()
+        character(:), allocatable :: t, iso
+        t = kind_text(TT_REAL, 8, cur_u, iso)
+        named_dp = verify(t, '0123456789') /= 0
+    end function named_dp
 
     !> Whether the kind of DOUBLE PRECISION is written as the dp of
     !> sfort_kinds in the unit being written, not a constant of its own
@@ -11928,7 +11952,11 @@ contains
                 if (nodes(e)%ival == 1) then
                     s = s//' => '//expr_text(nodes(e)%a)
                 else
+                    ! (The definition of a kind, rk = kind(1d0), with its
+                    ! literals as written: not kind(1.0_rk).)
+                    in_kind_def = is_kind_call(nodes(e)%a)
                     s = s//' = '//expr_text(nodes(e)%a)
+                    in_kind_def = .false.
                 end if
             end if
         end do
@@ -12758,6 +12786,10 @@ contains
     logical function assumed_dummy(name) result(yes)
         character(*), intent(in) :: name
         yes = .false.
+        if (allocated(wrap_arrays)) then
+            yes = index(wrap_arrays, '|'//name//'|') > 0
+            return
+        end if
         if (.not. assumed_shape .or. cur_u <= 0) return
         if (.not. allocated(in_pmod)) return
         if (cur_u > size(in_pmod)) return
@@ -12765,6 +12797,421 @@ contains
         if (.not. dummy_of(name)) return
         yes = assumable_dummy(cur_u, name)
     end function assumed_dummy
+
+    !> The module written after the module of procedures with
+    !> --assumed-shape-wrappers, pmod_as: it uses pmod, making its public
+    !> entities its own, and for each public procedure with explicit-shape
+    !> dummies whose bounds are other dummies, total(n, x, s) with x(n), a
+    !> wrapper total_as(x, s) taking them assumed shape, x(:), which calls
+    !> the procedure with n = size(x) (a section copied in and out as the
+    !> standard says), checking that arrays sharing a bound agree in size;
+    !> and a generic interface total of both. Not a procedure with a bound
+    !> that is not a dummy alone or a constant (x(2*n)), a lower bound that
+    !> is not a constant, a bound dummy that may change, is OPTIONAL, or
+    !> appears in a declaration otherwise, an assumed-size, OPTIONAL or
+    !> procedure dummy, a dummy declared by two statements, nor a function
+    !> with an array or CHARACTER result; those are listed in its header.
+    !> text is the Fortran written, whose module pmod says which procedures
+    !> are public.
+    function wrapper_module(root, text) result(s)
+        integer, value :: root
+        character(*), intent(in) :: text
+        character(:), allocatable :: s, body, skipped, pub, why, w, gens
+        integer :: i, u, save_u
+        s = ''
+        pub = module_publics(text, pmod)
+        body = ''
+        skipped = ''
+        gens = ''
+        save_u = cur_u
+        do i = 1, nkids(root)
+            u = kid(root, i)
+            if (.not. in_pmod(u)) cycle
+            if (pub /= '*' .and. index(pub, '|'//nodes(u)%name//'|') == 0) cycle
+            cur_u = u
+            why = ''
+            in_wrapper = .true.
+            w = wrapper_of(u, why)
+            in_wrapper = .false.
+            if (len(why) > 0) then
+                skipped = skipped//'!   '//nodes(u)%name//': '//why//achar(10)
+            else if (len(w) > 0) then
+                body = body//achar(10)//w
+                gens = gens//'    interface '//nodes(u)%name//achar(10)//'        module procedure '// &
+                       nodes(u)%name//', '//nodes(u)%name//'_as'//achar(10)//'    end interface '// &
+                       nodes(u)%name//achar(10)
+            end if
+        end do
+        cur_u = save_u
+        if (len(body) == 0) return
+        s = achar(10)//'module '//pmod//'_as'//achar(10)// &
+            '    ! Wrappers of the procedures of module'//achar(10)// &
+            '    ! '//pmod//achar(10)// &
+            '    ! taking their explicit-shape arrays assumed shape, x(:) for x(n), the'//achar(10)// &
+            '    ! bounds given by the arrays'' sizes, and generic interfaces of the two'//achar(10)// &
+            '    ! forms. USE this module instead of that one: it makes that module''s'//achar(10)// &
+            '    ! public entities its own.'//achar(10)
+        if (len(skipped) > 0) s = s//'    ! Not wrapped:'//achar(10)//replace_all(skipped, '!   ', '    !   ')
+        s = s//'    use '//pmod//achar(10)//module_uses(text, pmod)//'    implicit none (type, external)'//achar(10)//gens// &
+            'contains'//body//'end module '//pmod//'_as'//achar(10)
+        report = report//'module     '//pmod//'_as: assumed-shape wrappers'//achar(10)
+    end function wrapper_module
+
+    !> The USE statements of the specification part of module m in text,
+    !> whose kinds the wrappers' declarations may name (dp of sfort_kinds).
+    function module_uses(text, m) result(r)
+        character(*), intent(in) :: text, m
+        character(:), allocatable :: r, ln
+        integer :: p, q, ms
+        r = ''
+        ms = index(text, achar(10)//'module '//m//achar(10))
+        if (ms == 0) return
+        p = ms + 1
+        do
+            q = index(text(p:), achar(10))
+            if (q == 0) exit
+            ln = text(p:p + q - 2)
+            p = p + q
+            if (trim(adjustl(ln)) == 'contains' .or. index(adjustl(ln), 'end module') == 1) exit
+            if (index(adjustl(ln), 'use ') == 1 .or. index(adjustl(ln), 'use,') == 1) r = r//ln//achar(10)
+        end do
+    end function module_uses
+
+    !> The public procedures of module m in text, '|a|b|', or '*' if it is
+    !> not PRIVATE by default.
+    function module_publics(text, m) result(r)
+        character(*), intent(in) :: text, m
+        character(:), allocatable :: r, ln, acc
+        integer :: p, q, ms
+        logical :: priv
+        r = '*'
+        ms = index(text, achar(10)//'module '//m//achar(10))
+        if (ms == 0) return
+        p = ms + 1
+        priv = .false.
+        acc = '|'
+        do
+            q = index(text(p:), achar(10))
+            if (q == 0) exit
+            ln = trim(adjustl(text(p:p + q - 2)))
+            p = p + q
+            if (ln == 'contains' .or. index(ln, 'end module') == 1) exit
+            if (ln == 'private') priv = .true.
+            if (index(ln, 'public :: ') == 1) then
+                ln = ln(11:)
+                do
+                    if (len(ln) > 0) then
+                        if (ln(len(ln):len(ln)) == '&') then
+                            acc = acc//replace_all(replace_all(ln(1:len(ln) - 1), ' ', ''), ',', '|')
+                            q = index(text(p:), achar(10))
+                            if (q == 0) exit
+                            ln = trim(adjustl(text(p:p + q - 2)))
+                            if (len(ln) > 0) then
+                                if (ln(1:1) == '&') ln = ln(2:)
+                            end if
+                            p = p + q
+                            cycle
+                        end if
+                    end if
+                    acc = acc//replace_all(replace_all(ln, ' ', ''), ',', '|')//'|'
+                    exit
+                end do
+            end if
+        end do
+        if (priv) r = acc
+    end function module_publics
+
+    !> The wrapper of procedure u (cur_u) for wrapper_module, or '' with
+    !> why saying why there is none ('' too for a procedure with no bound to
+    !> take from an array).
+    function wrapper_of(u, why) result(s)
+        integer, value :: u
+        character(:), allocatable, intent(inout) :: why
+        character(:), allocatable :: s, args, keep, decls, sets, checks, nm, bn, ext, callargs, rt
+        integer :: args_n, j, d, st, e, q, sh, r, lo, nd, k, nuse
+        character(:), allocatable :: bounds, arrays
+        type(tinfo_t) :: ft
+        logical :: isfn
+        s = ''
+        args_n = nodes(u)%a
+        if (args_n <= 0) return
+        isfn = nodes(u)%op /= 1
+        bounds = '|'
+        arrays = '|'
+        sets = ''
+        checks = ''
+        ! (Each dummy: its declaration, one; the arrays' bounds.)
+        do j = 1, nkids(args_n)
+            nm = nodes(kid(args_n, j))%name
+            if (nm == '*') then
+                why = 'an alternate return'
+                return
+            end if
+            if (dummy_procedure(u, nm)) then
+                why = 'a dummy procedure, '//nm
+                return
+            end if
+            nd = 0
+            st = 0
+            e = 0
+            do q = 1, nkids(u)
+                d = kid(u, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do k = 1, nkids(d)
+                    if (nodes(kid(d, k))%name == nm) then
+                        nd = nd + 1
+                        st = d
+                        e = kid(d, k)
+                    end if
+                end do
+            end do
+            if (nd > 1) then
+                why = nm//' is declared by two statements'
+                return
+            end if
+            if (st == 0) cycle
+            if (iand(nodes(st)%ival, int(DECL_OPTIONAL, kind=i8)) /= 0) then
+                why = nm//' is OPTIONAL'
+                return
+            end if
+            sh = nodes(e)%b
+            if (sh == 0) sh = nodes(st)%b
+            if (sh == 0) cycle
+            if (iand(nodes(st)%ival, int(DECL_ALLOCATABLE + DECL_POINTER, kind=i8)) /= 0) cycle
+            ! (Assumed shape already: as it is.)
+            r = kid(sh, 1)
+            if (nodes(r)%kind == N_RANGE) then
+                if (nodes(r)%ival /= 1 .and. nodes(r)%b == 0) cycle
+            end if
+            do k = 1, nkids(sh)
+                r = kid(sh, k)
+                lo = 1
+                ext = ''
+                if (nodes(r)%kind == N_RANGE) then
+                    if (nodes(r)%ival == 1) then
+                        why = nm//' is assumed size'
+                        return
+                    end if
+                    if (nodes(r)%a /= 0) then
+                        if (nodes(nodes(r)%a)%kind /= N_INT) then
+                            why = 'a lower bound of '//nm//' is not a constant'
+                            return
+                        end if
+                        read (nodes(nodes(r)%a)%name, *) lo
+                    end if
+                    r = nodes(r)%b
+                end if
+                select case (nodes(r)%kind)
+                case (N_INT)
+                    cycle
+                case (N_NAME)
+                    bn = nodes(r)%name
+                    ! (A named constant of u, as a literal: nothing to take
+                    ! from the array.)
+                    if (local_param(bn)) cycle
+                    if (.not. dummy_of(bn)) then
+                        why = 'a bound of '//nm//' is not a dummy argument'
+                        return
+                    end if
+                case default
+                    why = 'a bound of '//nm//' is an expression'
+                    return
+                end select
+                ! (size(x, k) elements from lo: the bound lo + size - 1.)
+                ext = 'size('//nm//', '//int_str(int(k, kind=i8))//')'
+                if (lo > 1) ext = ext//' + '//int_str(int(lo - 1, kind=i8))
+                if (lo < 1) ext = ext//' - '//int_str(int(1 - lo, kind=i8))
+                if (index(bounds, '|'//bn//'|') == 0) then
+                    bounds = bounds//bn//'|'
+                    sets = sets//'        '//bn//' = '//ext//achar(10)
+                else
+                    checks = checks//'        if ('//ext//' /= '//bn//') error stop "'//nodes(u)%name// &
+                             '_as: the sizes of the arrays do not agree"'//achar(10)
+                end if
+            end do
+            arrays = arrays//nm//'|'
+        end do
+        if (bounds == '|') return
+        ! (The bounds: INTEGER dummies nothing changes, not OPTIONAL, named in
+        ! the declarations only as bounds.)
+        q = 1
+        do while (q < len(bounds))
+            j = index(bounds(q + 1:), '|')
+            bn = bounds(q + 1:q + j - 1)
+            q = q + j
+            if (.not. dummy_fixed(u, bn)) then
+                why = 'its bound '//bn//' may change'
+                return
+            end if
+            ft = name_tinfo(u, bn)
+            if (ft%ty /= TT_INT .or. ft%rank /= 0) then
+                why = 'its bound '//bn//' is not an INTEGER scalar'
+                return
+            end if
+            ! (In the declarations of the dummies; locals such as w(n) are
+            ! as they were, n having the value the caller would pass.)
+            nuse = 0
+            do k = 1, nkids(u)
+                d = kid(u, k)
+                if (nodes(d)%kind /= N_DECL) cycle
+                if (.not. any([(dummy_of(nodes(kid(d, e))%name), e=1, nkids(d))])) cycle
+                nuse = nuse + name_count(nodes(d)%a, bn) + name_count(nodes(d)%c, bn) + name_count(nodes(d)%b, bn)
+                do e = 1, nkids(d)
+                    if (dummy_of(nodes(kid(d, e))%name)) nuse = nuse + name_count(kid(d, e), bn)
+                end do
+            end do
+            if (nuse /= bound_count(bn)) then
+                why = 'its bound '//bn//' is used otherwise in the declarations of the dummies'
+                return
+            end if
+        end do
+        if (isfn) then
+            ft = name_tinfo(u, nodes(u)%name)
+            if (ft%rank /= 0 .or. ft%ty == TT_CHAR .or. ft%ty == TT_NONE) then
+                why = 'a function with an array, CHARACTER or unknown result'
+                return
+            end if
+        end if
+        ! (The wrapper's dummies, declarations, and call.)
+        keep = ''
+        callargs = ''
+        decls = ''
+        do j = 1, nkids(args_n)
+            nm = nodes(kid(args_n, j))%name
+            if (j > 1) callargs = callargs//', '
+            callargs = callargs//nm
+            if (index(bounds, '|'//nm//'|') > 0) then
+                decls = decls//'        '//type_text(name_tinfo(u, nm))//' :: '//nm//achar(10)
+                cycle
+            end if
+            if (len(keep) > 0) keep = keep//', '
+            keep = keep//nm
+            decls = decls//dummy_decl(nm)
+        end do
+        ! (The USE statements and named constants of u its declarations may
+        ! need, first.)
+        rt = ''
+        do k = 1, nkids(u)
+            d = kid(u, k)
+            if (nodes(d)%kind == N_USE) rt = rt//'        '//use_text(d)//achar(10)
+        end do
+        do k = 1, nkids(u)
+            d = kid(u, k)
+            if (nodes(d)%kind /= N_DECL) cycle
+            if (iand(nodes(d)%ival, int(DECL_PARAMETER, kind=i8)) == 0) cycle
+            rt = rt//'        '//decl_text(d)//achar(10)
+        end do
+        if (isfn) then
+            s = '    function '//nodes(u)%name//'_as('//keep//') result('//nodes(u)%name//'_as_res)'//achar(10)
+        else
+            s = '    subroutine '//nodes(u)%name//'_as('//keep//')'//achar(10)
+        end if
+        s = s//rt//decls
+        if (isfn) s = s//'        '//type_text(ft)//' :: '//nodes(u)%name//'_as_res'//achar(10)
+        s = s//sets//checks
+        if (isfn) then
+            s = s//'        '//nodes(u)%name//'_as_res = '//nodes(u)%name//'('//callargs//')'//achar(10)// &
+                '    end function '//nodes(u)%name//'_as'//achar(10)
+        else
+            s = s//'        call '//nodes(u)%name//'('//callargs//')'//achar(10)// &
+                '    end subroutine '//nodes(u)%name//'_as'//achar(10)
+        end if
+    contains
+        !> The declaration of dummy nm as the wrapper writes it: as u's, an
+        !> explicit-shape array assumed shape (wrap_arrays), with the INTENT
+        !> the backend gives it.
+        function dummy_decl(nm) result(r)
+            character(*), intent(in) :: nm
+            character(:), allocatable :: r, it
+            integer :: q2, k2, d2
+            r = ''
+            do q2 = 1, nkids(u)
+                d2 = kid(u, q2)
+                if (nodes(d2)%kind /= N_DECL) cycle
+                do k2 = 1, nkids(d2)
+                    if (nodes(kid(d2, k2))%name /= nm) cycle
+                    it = ''
+                    select case (in_dummy(d2, k2))
+                    case (1); it = ', intent(in)'
+                    case (2); it = ', intent(out)'
+                    case (3); it = ', intent(inout)'
+                    end select
+                    if (index(arrays, '|'//nm//'|') > 0) wrap_arrays = '|'//nm//'|'
+                    if (len(it) > 0) then
+                        r = '        '//decl_text(d2, k2, add_intent=it)//achar(10)
+                    else
+                        r = '        '//decl_text(d2, k2)//achar(10)
+                    end if
+                    if (allocated(wrap_arrays)) deallocate (wrap_arrays)
+                    return
+                end do
+            end do
+            ! (Typed implicitly.)
+            it = ''
+            select case (inferred_intent(nm))
+            case (1); it = ', intent(in)'
+            case (2); it = ', intent(out)'
+            case (3); it = ', intent(inout)'
+            end select
+            r = '        '//type_text(name_tinfo(u, nm))//it//' :: '//nm//achar(10)
+        end function dummy_decl
+
+        !> Whether bn is a named constant u declares.
+        logical function local_param(bn) result(yes)
+            character(*), intent(in) :: bn
+            integer :: q2, k2, d2
+            yes = .false.
+            do q2 = 1, nkids(u)
+                d2 = kid(u, q2)
+                if (nodes(d2)%kind /= N_DECL) cycle
+                if (iand(nodes(d2)%ival, int(DECL_PARAMETER, kind=i8)) == 0) cycle
+                do k2 = 1, nkids(d2)
+                    if (nodes(kid(d2, k2))%name == bn) yes = .true.
+                end do
+            end do
+        end function local_param
+
+        !> The number of times name bn appears in node x.
+        recursive integer function name_count(x, bn) result(c)
+            integer, value :: x
+            character(*), intent(in) :: bn
+            integer :: q2
+            c = 0
+            if (x <= 0) return
+            if (nodes(x)%kind == N_NAME) then
+                if (nodes(x)%name == bn) c = 1
+                return
+            end if
+            c = name_count(nodes(x)%a, bn) + name_count(nodes(x)%b, bn) + name_count(nodes(x)%c, bn)
+            do q2 = 1, nkids(x)
+                c = c + name_count(kid(x, q2), bn)
+            end do
+        end function name_count
+
+        !> The number of times bn is a whole bound of a dummy array.
+        integer function bound_count(bn) result(c)
+            character(*), intent(in) :: bn
+            integer :: q2, k2, d2, s2, r2, m2
+            c = 0
+            do q2 = 1, nkids(u)
+                d2 = kid(u, q2)
+                if (nodes(d2)%kind /= N_DECL) cycle
+                do k2 = 1, nkids(d2)
+                    if (index(arrays, '|'//nodes(kid(d2, k2))%name//'|') == 0) cycle
+                    s2 = nodes(kid(d2, k2))%b
+                    if (s2 == 0) s2 = nodes(d2)%b
+                    if (s2 == 0) cycle
+                    do m2 = 1, nkids(s2)
+                        r2 = kid(s2, m2)
+                        if (nodes(r2)%kind == N_RANGE) r2 = nodes(r2)%b
+                        if (r2 <= 0) cycle
+                        if (nodes(r2)%kind /= N_NAME) cycle
+                        if (nodes(r2)%name == bn) c = c + 1
+                    end do
+                end do
+            end do
+        end function bound_count
+    end function wrapper_of
 
     !> Explicit shape sh written as the assumed shape of the same lower
     !> bounds: (:) for (n), (0:) for (0:n).
@@ -13371,6 +13818,15 @@ contains
         end select
     end function op_text
 
+    !> Whether e is a reference to KIND.
+    logical function is_kind_call(e) result(yes)
+        integer, value :: e
+        yes = .false.
+        if (e <= 0) return
+        if (nodes(e)%kind /= N_CALL) return
+        yes = nodes(e)%name == 'kind'
+    end function is_kind_call
+
     !> Whether e is a relation: ==, /=, <, <=, > or >=.
     logical function is_relation(e) result(yes)
         integer, value :: e
@@ -13566,8 +14022,8 @@ contains
             ! (.123 as 0.123; 1.5d-3 as 1.5e-3_dp.)
             if (nodes(e)%kind == N_REAL .and. len(s) > 0) then
                 if (s(1:1) == '.') s = '0'//s
-                if (dp_kinds .and. scan(s, 'dD') > 0 .and. index(s, '_') == 0) then
-                    if (sfort_dp()) s = dp_literal(s)
+                if (dp_kinds .and. scan(s, 'dD') > 0 .and. index(s, '_') == 0 .and. .not. in_kind_def) then
+                    if (named_dp()) s = dp_literal(s)
                 end if
             end if
         case (N_LOGIC)
@@ -13715,8 +14171,9 @@ contains
                     return
                 end if
             end if
-            if (dp_kinds .and. nodes(e)%name == 'kind' .and. nkids(e) == 1) then
-                ! (KIND(1d0) as dp.)
+            if (dp_kinds .and. nodes(e)%name == 'kind' .and. nkids(e) == 1 .and. .not. in_wrapper) then
+                ! (KIND(1d0) as dp; not in a wrapper, which has no USE of
+                ! sfort_kinds.)
                 if (nodes(kid(e, 1))%kind == N_REAL) then
                     if (scan(nodes(kid(e, 1))%name, 'dD') > 0 .and. index(nodes(kid(e, 1))%name, '_') == 0 .and. &
                         sfort_dp()) then

@@ -554,7 +554,9 @@ standard Fortran for each.
   - a REAL constant starting with its decimal point gets a 0: `.123` as
     `0.123`; a DOUBLE PRECISION one has the kind `dp`: `1.5d-3` as
     `1.5e-3_dp`, and `kind(1d0)` is `dp` (not in a unit with a `dp` of its
-    own);
+    own); where the source names the kind itself, such as
+    `rk = kind(1.0d+00)` or `wp = real64`, that name: `1.0d+00` as
+    `1.0_rk` (the definition `kind(1.0d+00)` as written);
   - specific names of intrinsics, obsolescent, are written as their
     generics: `float(i)` as `real(i)`, `dsqrt` as `sqrt`, `amax1` as `max`,
     `amax0(i, j)` as `real(max(i, j))`; `--keep-specific-names` keeps them;
@@ -585,6 +587,13 @@ standard Fortran for each.
     becomes `x(:)` where every call in the program passes an array of rank 1
     (not an element) and the procedure uses only its elements and bounded
     sections (`-Wcould-be-assumed-shape` reports them in the source);
+  - with `--assumed-shape-wrappers`, a module `<module>_as` follows the
+    module of procedures (a library's too), changing nothing in it: for
+    `total(n, x, s)` with `x(n)`, a wrapper `total_as(x, s)` taking `x(:)`
+    and calling `total(size(x), x, s)`, and a generic interface `total` of
+    both forms, so that new code can `use <module>_as` and write
+    `call total(x, s)`; arrays of rank 2 with a leading dimension too, and
+    arrays sharing a bound are checked to agree in size;
   - a constant format in a WRITE, PRINT or READ has adjacent alike data edit
     descriptors joined under one repeat count, `'(i6,f8.3,f8.3)'` as
     `'(i6,2f8.3)'`; for output whose items each take one descriptor, the
