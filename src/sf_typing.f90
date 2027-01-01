@@ -153,6 +153,13 @@ module sf_typing
     !> put it in a module (check_file_calls), unallocated if it can.
     integer, allocatable :: pcall_node(:), pcall_scope(:)
     integer :: npcall = 0
+    !> By call: whether a copy of an argument can be assigned just before
+    !> its statement (a CALL statement; a function reference in an
+    !> assignment, a PRINT item or a CALL's argument, hoist_ok, not in an
+    !> implied DO, which may call it again).
+    logical, allocatable :: pcall_copyok(:)
+    !> The implied DOs being typed.
+    integer :: implied_depth = 0
     type(why_t), allocatable :: ext_why(:)
     !> The DO variables of the loops being typed (|i|j|), and by call the
     !> positions of its actual arguments that are among them (|2|), which
@@ -162,9 +169,11 @@ module sf_typing
     !> dummy_maybe_inout.
     character(:), allocatable :: active_do
     type(why_t), allocatable :: pcall_busy(:), fixed_args(:)
-    !> By CALL statement: the positions of its actual arguments that cannot
-    !> be changed (as fixed_args), '|1|3|' (arg_fixed).
-    type(why_t), allocatable :: call_fixed(:)
+    !> By call whose arguments can be copied (pcall_copyok): the positions
+    !> of its actual arguments that cannot be changed (as fixed_args),
+    !> '|1|3|' (arg_fixed). By external procedure: the positions of its
+    !> dummies some call passes such a value where no copy can be made.
+    type(why_t), allocatable :: call_fixed(:), nocopy_args(:)
     integer, allocatable :: unit_why_node(:)
     !> A structure constructor assigned to a variable, with an unallocated
     !> ALLOCATABLE variable possible for an ALLOCATABLE component (which
@@ -354,13 +363,14 @@ contains
         nimplicit = 0
         if (allocated(ext_ref_scope)) deallocate (ext_ref_scope, ext_ref_id)
         allocate (ext_ref_scope(0), ext_ref_id(0))
-        if (allocated(pcall_node)) deallocate (pcall_node, pcall_scope, pcall_busy)
-        allocate (pcall_node(64), pcall_scope(64), pcall_busy(64))
+        if (allocated(pcall_node)) deallocate (pcall_node, pcall_scope, pcall_busy, pcall_copyok)
+        allocate (pcall_node(64), pcall_scope(64), pcall_busy(64), pcall_copyok(64))
         npcall = 0
         active_do = '|'
         if (allocated(ext_why)) deallocate (ext_why)
         if (allocated(fixed_args)) deallocate (fixed_args)
         if (allocated(call_fixed)) deallocate (call_fixed)
+        if (allocated(nocopy_args)) deallocate (nocopy_args)
         allocate (labels(64))
         nlabels = 0
         i = new_scope(0)     ! the file's scope
@@ -1073,19 +1083,23 @@ contains
         integer, value :: e
         integer, allocatable :: t1(:), t2(:)
         type(why_t), allocatable :: t3(:)
+        logical, allocatable :: t4(:)
         integer :: j, a
         if (npcall == size(pcall_node)) then
-            allocate (t1(2*npcall), t2(2*npcall), t3(2*npcall))
+            allocate (t1(2*npcall), t2(2*npcall), t3(2*npcall), t4(2*npcall))
             t1(1:npcall) = pcall_node(1:npcall)
             t2(1:npcall) = pcall_scope(1:npcall)
             t3(1:npcall) = pcall_busy(1:npcall)
+            t4(1:npcall) = pcall_copyok(1:npcall)
             call move_alloc(t1, pcall_node)
             call move_alloc(t2, pcall_scope)
             call move_alloc(t3, pcall_busy)
+            call move_alloc(t4, pcall_copyok)
         end if
         npcall = npcall + 1
         pcall_node(npcall) = e
         pcall_scope(npcall) = cur_scope
+        pcall_copyok(npcall) = nodes(e)%kind == N_CALL_STMT .or. (hoist_ok .and. implied_depth == 0)
         pcall_busy(npcall)%s = '|'
         if (len(active_do) > 1) then
             do j = 1, nkids(e)
@@ -1132,7 +1146,7 @@ contains
     subroutine check_file_calls()
         integer :: i, e, p, bad, d, x, j
         character(:), allocatable :: why
-        allocate (ext_why(size(nodes)), fixed_args(size(nodes)), call_fixed(size(nodes)))
+        allocate (ext_why(size(nodes)), fixed_args(size(nodes)), call_fixed(size(nodes)), nocopy_args(size(nodes)))
         if (allocated(pe_p)) deallocate (pe_p, pe_j, pe_kind, pe_q, pe_qj, pe_e)
         allocate (pe_p(64), pe_j(64), pe_kind(64), pe_q(64), pe_qj(64), pe_e(64))
         npe = 0
@@ -1151,9 +1165,13 @@ contains
                     index(pcall_busy(i)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) cycle
                 if (index(fixed_args(p)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) &
                     fixed_args(p)%s = fixed_args(p)%s//int_str(int(j, kind=i8))//'|'
-                if (nodes(e)%kind == N_CALL_STMT) then
+                if (pcall_copyok(i)) then
                     if (.not. allocated(call_fixed(e)%s)) call_fixed(e)%s = '|'
                     call_fixed(e)%s = call_fixed(e)%s//int_str(int(j, kind=i8))//'|'
+                else
+                    if (.not. allocated(nocopy_args(p)%s)) nocopy_args(p)%s = '|'
+                    if (index(nocopy_args(p)%s, '|'//int_str(int(j, kind=i8))//'|') == 0) &
+                        nocopy_args(p)%s = nocopy_args(p)%s//int_str(int(j, kind=i8))//'|'
                 end if
             end do
             if (allocated(ext_why(p)%s)) cycle
@@ -1373,18 +1391,19 @@ contains
         end select
     end function definable
 
-    !> Whether dummy dn of subroutine f is a scalar of numeric or LOGICAL
+    !> Whether dummy dn of procedure f is a scalar of numeric or LOGICAL
     !> type, to which a call that passes a value that cannot be changed (a
     !> constant, an expression, an active DO variable) can pass a copy in a
     !> temporary (the backend's sfort_copy<k>), so that its calls do not
-    !> stop it being INTENT(INOUT).
+    !> stop it being INTENT(INOUT): a CALL statement, and a function
+    !> reference where its statement allows (pcall_copyok).
     logical function copyable_dummy(f, dn) result(yes)
         integer, value :: f
         character(*), intent(in) :: dn
         integer :: id
         yes = .false.
         if (f <= 0 .or. f > size(uscope)) return
-        if (nodes(f)%kind /= N_FUNCTION .or. nodes(f)%op /= 1 .or. uscope(f) == 0) return
+        if (nodes(f)%kind /= N_FUNCTION .or. uscope(f) == 0) return
         id = find_in(dn, uscope(f))
         if (id == 0) return
         if (syms(id)%what /= W_VAR .or. syms(id)%t%rank /= 0) return
@@ -1406,8 +1425,9 @@ contains
     end subroutine set_library_units
 
     !> Whether actual argument j (by position among the arguments written)
-    !> of CALL statement e cannot be changed: a constant, an expression, an
-    !> active DO variable.
+    !> of call e (a CALL statement, or a function reference where a copy
+    !> can be made) cannot be changed: a constant, an expression, an active
+    !> DO variable.
     logical function arg_fixed(e, j) result(yes)
         integer, value :: e, j
         yes = .false.
@@ -1461,8 +1481,13 @@ contains
         if (pos == 0) return
         yes = .true.
         ! (A call passing what cannot be changed passes a copy instead:
-        ! arg_fixed.)
-        if (copyable_dummy(f, dn)) return
+        ! arg_fixed; not a function reference where no copy can be made.)
+        if (copyable_dummy(f, dn)) then
+            if (.not. allocated(nocopy_args)) return
+            if (f > size(nocopy_args)) return
+            if (.not. allocated(nocopy_args(f)%s)) return
+            if (index(nocopy_args(f)%s, '|'//int_str(int(pos, kind=i8))//'|') == 0) return
+        end if
         if (.not. allocated(fixed_args)) return
         if (f > size(fixed_args)) return
         if (.not. allocated(fixed_args(f)%s)) return
@@ -4419,6 +4444,7 @@ contains
             if (nkids(e) == 0 .and. nodes(e)%op == 0) call fail(e, 'an empty array constructor needs a type')
             t%rank = 1
         case (N_IMPLIED_DO)
+            implied_depth = implied_depth + 1
             ta = type_expr(nodes(e)%a)
             ta = type_expr(nodes(e)%b)
             ta = type_expr(nodes(e)%c)
@@ -4427,6 +4453,7 @@ contains
                 ta = type_expr(kid(e, j))
                 if (j == 1) t = ta
             end do
+            implied_depth = implied_depth - 1
             ! (Its items' type; as an I/O item or a constructor item, rank 0.)
             t%rank = 0
         case (N_COMPONENT)

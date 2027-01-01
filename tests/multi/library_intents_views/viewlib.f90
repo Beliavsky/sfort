@@ -5,8 +5,8 @@
 !   and the program's call passing a constant passes a copy;
 ! - save_value's name, only the FILE= of an OPEN, is INTENT(IN);
 ! - each passes its active DO variable to act, whose interface says IN;
-! - clip changes n only sometimes, but is a function: no INOUT, as a
-!   reference in an expression has no place for a copy;
+! - clip, a function, changes n only sometimes: INOUT, the program's
+!   reference passing a copy of a constant, assigned before the PRINT;
 ! - run's dummy f fits fill_all (v OUT) and fill_some (v INOUT): the
 !   interface says INOUT, and fill_all takes it, so either may be passed.
 subroutine apply(n, x)

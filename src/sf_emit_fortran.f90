@@ -9391,8 +9391,9 @@ contains
         end select
     end function transfers
 
-    !> Whether actual argument q of CALL statement st (of the unit being
-    !> written) is passed in a copy, sfort_copy<k>: it cannot be changed
+    !> Whether actual argument q of CALL statement or function reference st
+    !> (of the unit being written) is passed in a copy, sfort_copy<k>, assigned
+    !> just before the statement: it cannot be changed
     !> (arg_fixed), and the backend makes the dummy it is given, of an
     !> external procedure of the file, INTENT(INOUT) (copyable_dummy); t,
     !> the dummy's type, of the temporary.
@@ -10890,6 +10891,7 @@ contains
             if (allocated(dsets)) then
                 if (any(dsets == st)) return
             end if
+            call emit_copies(st, lb)
             call emit_hoists(st, lb)
             if (cond_assigned(st)) then
                 ! (Assigned in each branch, by emit_hoists.)
@@ -10996,6 +10998,7 @@ contains
             if (nodes(st)%b /= 0) s = s//', quiet='//expr_text(nodes(st)%b)
             call put(lb//s)
         case (N_PRINT)
+            call emit_copies(st, lb)
             call emit_hoists(st, lb)
             if (ann(st)%at_lower) then
                 do j = 1, nkids(st)
@@ -11008,6 +11011,7 @@ contains
         case (N_READ)
             call put(lb//read_text(st))
         case (N_CALL_STMT)
+            call emit_copies(st, lb)
             call emit_hoists(st, lb)
             block
                 integer, allocatable :: vals(:)
@@ -11027,7 +11031,7 @@ contains
                     if (vals(q) > 0 .and. vals(q) <= size(copy_no)) then
                         if (copy_no(vals(q)) > 0) then
                             call put(clb//'sfort_copy'//int_str(int(copy_no(vals(q)), kind=i8))//' = '// &
-                                     expr_text(vals(q)))
+                                     copy_value(vals(q)))
                             clb = ''
                             cn_node = new_node(N_NAME, nodes(st)%line, nodes(st)%col)
                             nodes(cn_node)%name = 'sfort_copy'//int_str(int(copy_no(vals(q)), kind=i8))
@@ -12978,6 +12982,16 @@ contains
         logical :: save_op, save_ch
         s = ''
         if (e == 0) return
+        ! (An argument passed in a copy, assigned before the statement:
+        ! copy_no.)
+        if (allocated(copy_no)) then
+            if (e > 0 .and. e <= size(copy_no)) then
+                if (copy_no(e) > 0) then
+                    s = 'sfort_copy'//int_str(int(copy_no(e), kind=i8))
+                    return
+                end if
+            end if
+        end if
         ! (The arguments and subscripts of a reference are not at the top: a
         ! product there stays tight, exp(b*log(z)).)
         if (nodes(e)%kind /= N_BINARY .and. nodes(e)%kind /= N_UNARY) then
@@ -13491,6 +13505,8 @@ contains
             integer :: q, a
             select case (nodes(st)%kind)
             case (N_ASSIGN)
+                call scan_copies(nodes(st)%a)
+                call scan_copies(nodes(st)%b)
                 call scan_expr(nodes(st)%a)
                 if (cond_assigned(st)) then
                     ! (x = (c ? a : b): an IF construct assigning x in each
@@ -13505,6 +13521,7 @@ contains
                 end if
             case (N_PRINT)
                 do q = 1, nkids(st)
+                    call scan_copies(kid(st, q))
                     call scan_expr(kid(st, q))
                 end do
                 if (ann(st)%at_lower) then
@@ -13538,7 +13555,11 @@ contains
                     end if
                     call scan_expr(a)
                 end do
-                ! (Arguments passed in a copy: copy_no.)
+                ! (Arguments passed in a copy: copy_no; of the function
+                ! references among them too.)
+                do q = 1, nkids(st)
+                    call scan_copies(kid(st, q))
+                end do
                 do q = 1, nkids(st)
                     a = kid(st, q)
                     if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
@@ -13567,6 +13588,38 @@ contains
                 call scan_expr(kid(x, q))
             end do
         end subroutine scan_kids
+
+        !> For declare_hoists: the arguments of the function references in
+        !> expression x passed in a copy (copy_arg), each given one, not in
+        !> an implied DO (which may call the function again).
+        recursive subroutine scan_copies(x)
+            integer, value :: x
+            integer :: q, v
+            type(tinfo_t) :: ct
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_STR, N_LOGIC, N_BOZ, N_NAME, N_IMPLIED_DO)
+                return
+            end select
+            if (nodes(x)%kind == N_CALL) then
+                do q = 1, nkids(x)
+                    v = kid(x, q)
+                    if (nodes(v)%kind == N_KWARG) v = nodes(v)%a
+                    if (v <= 0 .or. v > size(copy_no)) cycle
+                    if (copy_no(v) /= 0) cycle
+                    if (.not. copy_arg(x, q, ct)) cycle
+                    nhoist = nhoist + 1
+                    copy_no(v) = nhoist
+                    call put(type_text(ct)//' :: sfort_copy'//int_str(int(nhoist, kind=i8)))
+                end do
+            end if
+            call scan_copies(nodes(x)%a)
+            call scan_copies(nodes(x)%b)
+            if (nodes(x)%kind == N_RANGE) call scan_copies(nodes(x)%c)
+            do q = 1, nkids(x)
+                call scan_copies(kid(x, q))
+            end do
+        end subroutine scan_copies
 
         !> For declare_hoists: the conditional expressions of arrays in expression
         !> x, each given a temporary.
@@ -13741,6 +13794,69 @@ contains
     !> The Fortran backend: before statement st (label lb on the first line),
     !> each conditional expression of arrays in it (see declare_hoists) computed
     !> into its temporary sfort_cN by an IF construct.
+    !> The copies statement st's function references pass (copy_no,
+    !> scan_copies), assigned before it, the first with its label lb,
+    !> which it then no longer has.
+    subroutine emit_copies(st, lb)
+        integer, value :: st
+        character(:), allocatable, intent(inout) :: lb
+        select case (nodes(st)%kind)
+        case (N_ASSIGN)
+            call walk(nodes(st)%a)
+            call walk(nodes(st)%b)
+        case (N_PRINT, N_CALL_STMT)
+            call walk_kids(st)
+        end select
+    contains
+        recursive subroutine walk_kids(x)
+            integer, value :: x
+            integer :: q
+            do q = 1, nkids(x)
+                call walk(kid(x, q))
+            end do
+        end subroutine walk_kids
+
+        recursive subroutine walk(x)
+            integer, value :: x
+            integer :: q, v
+            if (x <= 0) return
+            if (nodes(x)%kind == N_KWARG) then
+                call walk(nodes(x)%a)
+                return
+            end if
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_STR, N_LOGIC, N_BOZ, N_NAME, N_IMPLIED_DO)
+                return
+            end select
+            if (nodes(x)%kind == N_CALL) then
+                do q = 1, nkids(x)
+                    v = kid(x, q)
+                    if (nodes(v)%kind == N_KWARG) v = nodes(v)%a
+                    if (v <= 0 .or. v > size(copy_no)) cycle
+                    if (copy_no(v) <= 0) cycle
+                    call put(lb//'sfort_copy'//int_str(int(copy_no(v), kind=i8))//' = '//copy_value(v))
+                    lb = ''
+                end do
+            end if
+            call walk(nodes(x)%a)
+            call walk(nodes(x)%b)
+            if (nodes(x)%kind == N_RANGE) call walk(nodes(x)%c)
+            call walk_kids(x)
+        end subroutine walk
+    end subroutine emit_copies
+
+    !> The text of argument v that is passed in a copy (copy_no), the value
+    !> the copy is given.
+    function copy_value(v) result(s)
+        integer, value :: v
+        character(:), allocatable :: s
+        integer :: k
+        k = copy_no(v)
+        copy_no(v) = 0
+        s = expr_text(v)
+        copy_no(v) = k
+    end function copy_value
+
     recursive subroutine emit_hoists(st, lb)
         integer, value :: st
         character(*), intent(in) :: lb
@@ -15042,11 +15158,10 @@ contains
             k = 2
         else if (dummy_inout(u, nm)) then
             k = 3
-        else if ((intent_level >= 2 .and. whole_program) .or. (intent_level == 3 .and. nodes(u)%op == 1)) then
+        else if ((intent_level == 2 .and. whole_program) .or. intent_level == 3) then
             ! (At 2 not in a library: its users' calls, unseen, may pass a
-            ! constant. At 3 a library's subroutines too, whose calls pass
-            ! a copy of a constant (copy_arg), but not its functions: a
-            ! reference in an expression has no place for the copy.)
+            ! constant. At 3 in a library too, whose users' calls pass a
+            ! copy of a constant: copy_arg.)
             if (dummy_maybe_inout(u, nm)) k = 3
         end if
     end function intent_for
