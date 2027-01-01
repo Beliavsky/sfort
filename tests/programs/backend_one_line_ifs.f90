@@ -1,5 +1,4 @@
-! SFORT-OPTIONS: --one-line-ifs
-! With --one-line-ifs an IF construct with no ELSE and one statement in its
+! By default an IF construct with no ELSE and one statement in its
 ! body is written as an IF statement; not one with a comment inside, an
 ! ELSE, a name, two statements, an IF statement in its body (which an IF
 ! statement cannot hold), or a statement continued on another line.

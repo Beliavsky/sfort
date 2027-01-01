@@ -15,7 +15,7 @@ module sf_driver
                                keep_if_chains, keep_sections, keep_allocates, keep_blank_writes, keep_intrinsic_args, &
                                keep_external, partial_head, partial_tail, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, newunit_level
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, newunit_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show, repl_value_text
     use sf_bytecode, only: string_t, prog, finit_int, finit_real, finit_log, finit_char, finit_ival, finit_rval, &
@@ -318,6 +318,12 @@ contains
                 no_comments = .true.
             case ('--one-line-ifs')
                 one_line_ifs = .true.
+            case ('--keep-if-constructs')
+                one_line_ifs = .false.
+            case ('--keep-relations')
+                keep_relations = .true.
+            case ('--assumed-shape')
+                assumed_shape = .true.
             case ('--newunit')
                 newunit_level = 1
             case ('--tight-products')
@@ -1385,6 +1391,11 @@ contains
         write (output_unit, '(a)') '                          variable or constant of its module, which it hides'
         write (output_unit, '(a)') '    unguarded-optional    an OPTIONAL dummy argument used where no IF has tested'
         write (output_unit, '(a)') '                          PRESENT (in -Wextra, not -Wall)'
+        write (output_unit, '(a)') '    could-be-assumed-shape  an explicit-shape dummy of rank 1 that every call passes an'
+        write (output_unit, '(a)') '                          array, used only by elements and bounded sections: x(:)'
+        write (output_unit, '(a)') '                          would do (in -Wextra, not -Wall)'
+        write (output_unit, '(a)') '    repeated-if           successive IF constructs testing the same condition, which'
+        write (output_unit, '(a)') '                          nothing changes: one would do (in -Wextra, not -Wall)'
         write (output_unit, '(a)') '    unnamed-optional      an argument of an OPTIONAL dummy of a procedure of the program'
         write (output_unit, '(a)') '                          given by position, not with its keyword'
         write (output_unit, '(a)') '    attribute-statement   an attribute given by a statement of its own (OPTIONAL :: x)'
@@ -1492,9 +1503,16 @@ contains
         write (output_unit, '(a)') '                     a free-unit search (a subroutine setting its argument from an'
         write (output_unit, '(a)') '                     INQUIRE (UNIT=, OPENED=) loop) is called just before, and leave'
         write (output_unit, '(a)') '                     the call out'
-        write (output_unit, '(a)') '  --one-line-ifs     with --emit-fortran or --compile, write an IF construct with no'
-        write (output_unit, '(a)') '                     ELSE and one statement in its body as an IF statement, if (c) x = 1,'
-        write (output_unit, '(a)') '                     where that fits on a line'
+        write (output_unit, '(a)') '  --assumed-shape    with --emit-fortran or --compile, declare an explicit-shape dummy'
+        write (output_unit, '(a)') '                     of rank 1 assumed shape, x(:) for x(n), where every call in the'
+        write (output_unit, '(a)') '                     program passes an array of rank 1 (not an element) and the'
+        write (output_unit, '(a)') '                     procedure uses only its elements and bounded sections'
+        write (output_unit, '(a)') '  --keep-relations   with --emit-fortran or --compile, keep a relation with a constant'
+        write (output_unit, '(a)') '                     on the left as written (by default 0.0 < m is written m > 0.0,'
+        write (output_unit, '(a)') '                     but not in a range, 0.0 < t .and. t < 1.0)'
+        write (output_unit, '(a)') '  --keep-if-constructs  with --emit-fortran or --compile, keep an IF construct with no'
+        write (output_unit, '(a)') '                     ELSE and one statement in its body (by default written as an IF'
+        write (output_unit, '(a)') '                     statement, if (c) x = 1, where that fits on a line)'
         write (output_unit, '(a)') '  --tight-products   with --emit-fortran or --compile, write a * b * f(x) at the top of'
         write (output_unit, '(a)') '                     an expression without blanks, as a*b*f(x)'
         write (output_unit, '(a)') '  --sentence-case-comments  with --emit-fortran or --compile, write comments in'

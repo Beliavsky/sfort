@@ -25,7 +25,7 @@ module sf_emit_fortran
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
-              keep_stmt_fns, error_stop, one_line_ifs, newunit_level
+              keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, newunit_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -338,10 +338,20 @@ module sf_emit_fortran
     !> a factor of a product being spaced.
     logical :: spaced_products = .true.
     !> Whether an IF construct with no ELSE whose body is one statement is
-    !> written as an IF statement (`--one-line-ifs`), as IF (c) statement,
+    !> written as an IF statement (unless `--keep-if-constructs`), as IF (c) statement,
     !> where that is one line and the statement may be the action of an
     !> IF statement (not another IF statement, nor a construct).
-    logical :: one_line_ifs = .false.
+    logical :: one_line_ifs = .true.
+    !> `--keep-relations`: a relation with a constant on the left, 0.0 < m,
+    !> written as in the source rather than as m > 0.0.
+    logical :: keep_relations = .false.
+    !> `--assumed-shape`: explicit-shape dummies of the procedures of the
+    !> module that every call passes a whole array (assumable_dummy)
+    !> declared assumed shape, x(:) for x(n).
+    logical :: assumed_shape = .false.
+    !> The relations of the .AND. or .OR. being written that form a range,
+    !> 0.0 < t .and. t < 1.0, kept as written.
+    integer :: keep_rel(2) = 0
     !> `--newunit`: 1 to open files with NEWUNIT= in place of a free-unit
     !> search (plan_newunits); 0 not to.
     integer :: newunit_level = 0
@@ -9865,8 +9875,13 @@ contains
     !> revert (no parenthesized group; scalar items, no more than its data
     !> edit descriptors, and as many where a / goes at the end, so that the
     !> format reaches it). Not across a label something branches to or a
-    !> comment, and on one line. The index of the last statement written,
-    !> or 0 (none).
+    !> comment, and on one line. Or successive IF constructs of one block
+    !> and no ELSE that test the same condition, which none of their blocks
+    !> can change (its names dummies nothing in the procedure changes,
+    !> dummy_in; no reference but to intrinsics), as one IF construct of
+    !> their blocks in order, with the comments between them (not where
+    !> one has a name, a label something branches to, or a comment on its
+    !> line). The index of the last statement written, or 0 (none).
     recursive integer function stmt_run(p, k, to) result(e)
         integer, value :: p, k, to
         integer :: j, st, kd, width, f, nb, na, w, ndata
@@ -9879,6 +9894,33 @@ contains
         if (len(comment_on(nodes(st)%line)) > 0) return
         if (st <= size(shared)) then
             if (shared(st)) return
+        end if
+        if (kd == N_IF) then
+            if (.not. plain_if(st)) return
+            if (.not. fixed_cond(nodes(kid(st, 1))%a)) return
+            text = cond_text(nodes(kid(st, 1))%a)
+            e = 0
+            do j = k + 1, to
+                w = kid(p, j)
+                if (nodes(w)%kind /= N_IF) exit
+                if (labelled(w)) exit
+                if (len(comment_on(nodes(w)%line)) > 0) exit
+                if (w <= size(shared)) then
+                    if (shared(w)) exit
+                end if
+                if (.not. plain_if(w)) exit
+                if (cond_text(nodes(kid(w, 1))%a) /= text) exit
+                e = j
+            end do
+            if (e == 0) return
+            call put_from(st, label_of(st)//'if ('//text//') then')
+            do j = k, e
+                w = kid(p, j)
+                call emit_range_in(kid(w, 1), 1, nkids(kid(w, 1)))
+            end do
+            call put('end if')
+            cmt_last = max(cmt_last, nodes(kid(p, e))%line)
+            return
         end if
         if ((kd == N_ALLOCATE .or. kd == N_DEALLOCATE) .and. .not. keep_allocates) then
             if (.not. plain_alloc(st)) return
@@ -9956,6 +9998,49 @@ contains
             cmt_last = max(cmt_last, nodes(kid(p, e))%line)
         end if
     contains
+        !> Whether x is an IF construct (not an IF statement) of one block,
+        !> without a name.
+        logical function plain_if(x) result(ok)
+            integer, value :: x
+            ok = .false.
+            if (nodes(x)%ival == 1 .or. nkids(x) /= 1) return
+            if (nodes(kid(x, 1))%a == 0) return
+            if (allocated(nodes(x)%name)) then
+                if (len(nodes(x)%name) > 0) return
+            end if
+            ok = .true.
+        end function plain_if
+
+        !> Whether expression x has a value nothing in the procedure being
+        !> written can change: constants, dummies nothing changes
+        !> (dummy_in), operations on them and references to intrinsics.
+        recursive logical function fixed_cond(x) result(ok)
+            integer, value :: x
+            integer :: q
+            ok = .false.
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_LOGIC, N_STR)
+                ok = .true.
+            case (N_NAME)
+                if (.not. dummy_of(nodes(x)%name)) return
+                ok = dummy_fixed(cur_u, nodes(x)%name)
+            case (N_BINARY)
+                if (nodes(x)%op == OP_DEFINED) return
+                ok = fixed_cond(nodes(x)%a) .and. fixed_cond(nodes(x)%b)
+            case (N_UNARY)
+                if (nodes(x)%op == OP_DEFINED) return
+                ok = fixed_cond(nodes(x)%a)
+            case (N_CALL)
+                if (x > size(ann)) return
+                if (ann(x)%callee /= CALLEE_INTRINSIC) return
+                do q = 1, nkids(x)
+                    if (.not. fixed_cond(kid(x, q))) return
+                end do
+                ok = .true.
+            end select
+        end function fixed_cond
+
         !> Whether statement j of p may join those before it: no label
         !> something branches to, no comment on it or before it.
         logical function joins(j2) result(ok)
@@ -11301,7 +11386,7 @@ contains
     !> its statement is written as one line, else (temporaries before it, or
     !> continuation lines) an IF construct.
     !> Whether IF construct st may be written as an IF statement
-    !> (`--one-line-ifs`): unnamed, with no ELSE IF or ELSE (emit_logical_if
+    !> (unless `--keep-if-constructs`): unnamed, with no ELSE IF or ELSE (emit_logical_if
     !> keeps the construct unless its body is written as one statement that
     !> an IF statement may hold, one_line_body).
     logical function one_line_if(st) result(yes)
@@ -11355,7 +11440,7 @@ contains
         end function starts_word
     end function one_line_body
 
-    !> With `--one-line-ifs`, the IF construct written so far from position
+    !> Unless `--keep-if-constructs`, the IF construct written so far from position
     !> at of out (its IF line and a body, without END IF) made an IF
     !> statement, if (c) statement, where its body is one line that an IF
     !> statement may hold and the result fits on a line; whether it was.
@@ -11827,7 +11912,14 @@ contains
             end if
             first = .false.
             s = s//nodes(e)%name
-            if (nodes(e)%b /= 0) then
+            if (assumed_dummy(nodes(e)%name)) then
+                ! (x(:) for x(n), x(0:) for x(0:n): --assumed-shape.)
+                if (nodes(e)%b /= 0) then
+                    s = s//'('//assumed_text(nodes(e)%b)//')'
+                else
+                    s = s//'('//assumed_text(nodes(st)%b)//')'
+                end if
+            else if (nodes(e)%b /= 0) then
                 s = s//'('//shape_text(nodes(e)%b)//')'
             else if (nodes(st)%b /= 0 .and. .not. dim_attr) then
                 s = s//'('//shape_text(nodes(st)%b)//')'
@@ -12660,6 +12752,37 @@ contains
         end function is_int_lit
     end function type_spec
 
+    !> Whether name, declared in the unit being written, is a dummy that
+    !> `--assumed-shape` declares assumed shape: of a procedure of the
+    !> module, whose callers have its explicit interface (assumable_dummy).
+    logical function assumed_dummy(name) result(yes)
+        character(*), intent(in) :: name
+        yes = .false.
+        if (.not. assumed_shape .or. cur_u <= 0) return
+        if (.not. allocated(in_pmod)) return
+        if (cur_u > size(in_pmod)) return
+        if (.not. in_pmod(cur_u)) return
+        if (.not. dummy_of(name)) return
+        yes = assumable_dummy(cur_u, name)
+    end function assumed_dummy
+
+    !> Explicit shape sh written as the assumed shape of the same lower
+    !> bounds: (:) for (n), (0:) for (0:n).
+    function assumed_text(sh) result(s)
+        integer, value :: sh
+        character(:), allocatable :: s
+        integer :: j, k
+        s = ''
+        do j = 1, nkids(sh)
+            k = kid(sh, j)
+            if (j > 1) s = s//', '
+            if (nodes(k)%kind == N_RANGE) then
+                if (nodes(k)%a /= 0) s = s//expr_text(nodes(k)%a)
+            end if
+            s = s//':'
+        end do
+    end function assumed_text
+
     recursive function shape_text(sh) result(s)
         integer, value :: sh
         character(:), allocatable :: s
@@ -12769,6 +12892,279 @@ contains
         end if
     end function format_text
 
+    !> The format of data transfer statement st as written, a constant one
+    !> compacted (compact_format): for output (out), the number of items
+    !> given where each is a scalar of one data edit descriptor (not
+    !> COMPLEX or derived type, no implied DO), which shows the descriptors
+    !> output stops before.
+    recursive function io_format_text(st, out) result(s)
+        integer, value :: st
+        logical, intent(in) :: out
+        character(:), allocatable :: s, c
+        integer :: f, q, it, n
+        s = format_text(nodes(st)%a)
+        f = nodes(st)%a
+        if (f <= 0) return
+        if (nodes(f)%kind /= N_STR) return
+        if (nodes(f)%b /= 0) return
+        n = -1
+        if (out) then
+            n = nkids(st)
+            do q = 1, nkids(st)
+                it = kid(st, q)
+                if (nodes(it)%kind == N_IMPLIED_DO .or. it > size(ann)) then
+                    n = -1
+                    exit
+                end if
+                if (ann(it)%rank /= 0 .or. .not. any(ann(it)%ty == [TT_INT, TT_REAL, TT_LOGICAL, TT_CHAR])) then
+                    n = -1
+                    exit
+                end if
+            end do
+        end if
+        c = spaced_commas(compact_format(nodes(f)%name, n))
+        if (c /= nodes(f)%name) s = quoted(c)
+    end function io_format_text
+
+    !> Format fmt with one blank after each comma outside its strings, and
+    !> none before: (2x, a30, g15.6, i8). Not one with a Hollerith edit
+    !> descriptor (5Hab,cd), whose text a blank would change.
+    function spaced_commas(fmt) result(r)
+        character(*), intent(in) :: fmt
+        character(:), allocatable :: r
+        integer :: q
+        character :: qt
+        r = fmt
+        qt = ' '
+        do q = 2, len(fmt)
+            if (qt /= ' ') then
+                if (fmt(q:q) == qt) qt = ' '
+            else if (fmt(q:q) == "'" .or. fmt(q:q) == '"') then
+                qt = fmt(q:q)
+            else if ((fmt(q:q) == 'h' .or. fmt(q:q) == 'H') .and. index('0123456789', fmt(q - 1:q - 1)) > 0) then
+                return
+            end if
+        end do
+        r = ''
+        qt = ' '
+        q = 1
+        do while (q <= len(fmt))
+            if (qt /= ' ') then
+                r = r//fmt(q:q)
+                if (fmt(q:q) == qt) qt = ' '
+            else if (fmt(q:q) == "'" .or. fmt(q:q) == '"') then
+                qt = fmt(q:q)
+                r = r//fmt(q:q)
+            else if (fmt(q:q) == ',') then
+                r = trim(r)//', '
+                do while (q < len(fmt))
+                    if (fmt(q + 1:q + 1) /= ' ') exit
+                    q = q + 1
+                end do
+            else
+                r = r//fmt(q:q)
+            end if
+            q = q + 1
+        end do
+    end function spaced_commas
+
+    !> Format fmt with adjacent data edit descriptors that are alike joined
+    !> under one repeat count, f8.3,2f8.3 as 3f8.3; with nitems >= 1 output
+    !> items (each taking one descriptor), also without the descriptors
+    !> after the last one an item reaches, since output stops at the first
+    !> data edit descriptor left without an item (F2023 13.4), and what
+    !> follows it is never reached. A format with a parenthesized group, a
+    !> colon, a scale factor or an item not understood is left as written;
+    !> so is one nothing changes.
+    function compact_format(fmt, nitems) result(r)
+        character(*), intent(in) :: fmt
+        integer, intent(in) :: nitems
+        character(:), allocatable :: r, s, tok, d
+        type(str_t), allocatable :: descs(:)
+        integer, allocatable :: reps(:)
+        logical, allocatable :: commas(:)
+        integer :: q, q0, n, rep, i, used, total
+        logical :: changed, comma
+        character :: qt
+        r = fmt
+        ! (Squeezed: blanks outside strings gone, in lower case.)
+        s = ''
+        qt = ' '
+        do q = 1, len(fmt)
+            if (qt /= ' ') then
+                s = s//fmt(q:q)
+                if (fmt(q:q) == qt) qt = ' '
+            else if (fmt(q:q) == "'" .or. fmt(q:q) == '"') then
+                qt = fmt(q:q)
+                s = s//fmt(q:q)
+            else if (fmt(q:q) /= ' ') then
+                s = s//lower(fmt(q:q))
+            end if
+        end do
+        if (len(s) < 2) return
+        if (s(1:1) /= '(' .or. s(len(s):len(s)) /= ')') return
+        s = s(2:len(s) - 1)
+        ! (The items: descs(i) the descriptor, reps(i) its repeat count, 0
+        ! for one that is not a data edit descriptor, kept as written;
+        ! commas(i) whether a comma is before it, which stays so next to a
+        ! slash.)
+        allocate (descs(0), reps(0), commas(0))
+        q = 1
+        comma = .false.
+        do while (q <= len(s))
+            if (s(q:q) == '/') then
+                descs = [descs, str_t('/')]
+                reps = [reps, 0]
+                commas = [commas, comma]
+                comma = .false.
+                q = q + 1
+                if (q <= len(s)) then
+                    if (s(q:q) == ',') then
+                        comma = .true.
+                        q = q + 1
+                    end if
+                end if
+                cycle
+            end if
+            q0 = q
+            qt = ' '
+            do while (q <= len(s))
+                if (qt /= ' ') then
+                    if (s(q:q) == qt) qt = ' '
+                else if (s(q:q) == "'" .or. s(q:q) == '"') then
+                    qt = s(q:q)
+                else if (s(q:q) == ',' .or. s(q:q) == '/') then
+                    exit
+                else if (index('():', s(q:q)) > 0) then
+                    return
+                end if
+                q = q + 1
+            end do
+            if (qt /= ' ') return
+            tok = s(q0:q - 1)
+            if (len(tok) == 0) return
+            commas = [commas, comma]
+            comma = .false.
+            if (q <= len(s)) then
+                if (s(q:q) == ',') then
+                    comma = .true.
+                    q = q + 1
+                end if
+            end if
+            if (tok(1:1) == "'" .or. tok(1:1) == '"') then
+                descs = [descs, str_t(tok)]
+                reps = [reps, 0]
+                cycle
+            end if
+            rep = 0
+            i = 1
+            do while (i <= len(tok))
+                if (index('0123456789', tok(i:i)) == 0) exit
+                rep = 10*rep + index('0123456789', tok(i:i)) - 1
+                i = i + 1
+            end do
+            d = tok(i:)
+            if (len(d) == 0) return
+            if (i > 1 .and. rep == 0) return
+            if (rep == 0) rep = 1
+            if (data_desc(d)) then
+                descs = [descs, str_t(d)]
+                reps = [reps, rep]
+            else if (control_desc(d)) then
+                descs = [descs, str_t(tok)]
+                reps = [reps, 0]
+            else
+                return
+            end if
+        end do
+        n = size(reps)
+        changed = .false.
+        ! (Descriptors output never reaches: from the (nitems+1)th on.)
+        total = sum(reps)
+        if (nitems >= 1 .and. total > nitems) then
+            used = 0
+            do i = 1, n
+                if (reps(i) == 0) cycle
+                if (used + reps(i) > nitems) then
+                    if (used < nitems) then
+                        reps(i) = nitems - used
+                        n = i
+                    else
+                        n = i - 1
+                    end if
+                    exit
+                end if
+                used = used + reps(i)
+            end do
+            changed = .true.
+        end if
+        ! (Alike neighbours joined.)
+        i = 1
+        do while (i < n)
+            if (reps(i) > 0 .and. reps(i + 1) > 0) then
+                if (descs(i)%s == descs(i + 1)%s) then
+                    reps(i) = reps(i) + reps(i + 1)
+                    descs(i + 1:n - 1) = descs(i + 2:n)
+                    reps(i + 1:n - 1) = reps(i + 2:n)
+                    commas(i + 1:n - 1) = commas(i + 2:n)
+                    n = n - 1
+                    changed = .true.
+                    cycle
+                end if
+            end if
+            i = i + 1
+        end do
+        if (.not. changed) return
+        r = '('
+        do i = 1, n
+            if (i > 1) then
+                if ((descs(i)%s /= '/' .and. descs(i - 1)%s /= '/') .or. commas(i)) r = r//','
+            end if
+            if (reps(i) > 1) r = r//int_str(int(reps(i), kind=i8))
+            r = r//descs(i)%s
+        end do
+        r = r//')'
+    contains
+        !> Whether d (without a repeat count) is a data edit descriptor:
+        !> A, or I, B, O, Z, F, E, EN, ES, EX, D, G, L with a width.
+        logical function data_desc(d) result(yes)
+            character(*), intent(in) :: d
+            integer :: nl
+            yes = .false.
+            if (d == 'a') then
+                yes = .true.
+                return
+            end if
+            nl = 1
+            if (len(d) >= 2) then
+                if (d(1:2) == 'en' .or. d(1:2) == 'es' .or. d(1:2) == 'ex') nl = 2
+            end if
+            if (nl == 1 .and. index('abozfedgli', d(1:1)) == 0) return
+            if (len(d) == nl) return
+            if (index('0123456789', d(nl + 1:nl + 1)) == 0) return
+            yes = verify(d(nl + 1:), '0123456789.e') == 0
+        end function data_desc
+
+        !> Whether d is a control edit descriptor that takes no item: nX,
+        !> Tn, TLn, TRn, S, SP, SS, BN, BZ, DC, DP and the rounding modes.
+        logical function control_desc(d) result(yes)
+            character(*), intent(in) :: d
+            yes = .false.
+            select case (d)
+            case ('x', 's', 'sp', 'ss', 'bn', 'bz', 'dc', 'dp', 'ru', 'rd', 'rz', 'rn', 'rc', 'rp')
+                yes = .true.
+            case default
+                if (len(d) >= 2) then
+                    if (d(1:2) == 'tl' .or. d(1:2) == 'tr') then
+                        yes = verify(d(3:), '0123456789') == 0 .and. len(d) > 2
+                    else if (d(1:1) == 't') then
+                        yes = verify(d(2:), '0123456789') == 0
+                    end if
+                end if
+            end select
+        end function control_desc
+    end function compact_format
+
     !> PRINT, or WRITE when there is more than a format.
     recursive function write_text(st) result(s)
         integer, value :: st
@@ -12781,7 +13177,7 @@ contains
             ft = quoted(at_as_a(nodes(nodes(st)%a)%name))
             items = at_items(st)
         else
-            if (.not. unformatted) ft = format_text(nodes(st)%a)
+            if (.not. unformatted) ft = io_format_text(st, .true.)
             items = list_text(st)
         end if
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
@@ -12880,7 +13276,7 @@ contains
         if (nodes(st)%b == 0 .and. nodes(st)%c == 0 .and. nodes(st)%d == 0 .and. nodes(st)%op == 0 .and. &
             nodes(st)%ival == 0 .and. .not. unformatted .and. nodes(st)%branches == 0 .and. nodes(st)%modes == 0 .and. &
             .not. nml_format(nodes(st)%a) .and. nodes(st)%name /= 'parens') then
-            s = 'read '//format_text(nodes(st)%a)
+            s = 'read '//io_format_text(st, .false.)
             if (nkids(st) > 0) s = s//', '//list_text(st)
             return
         end if
@@ -12890,7 +13286,7 @@ contains
         else
             s = s//'*'
         end if
-        if (.not. unformatted) s = s//', '//format_text(nodes(st)%a)
+        if (.not. unformatted) s = s//', '//io_format_text(st, .false.)
         if (nodes(st)%ival /= 0) s = s//', size='//expr_text(int(nodes(st)%ival))
         s = s//control_specs(st)//')'
         if (nkids(st) > 0) s = s//' '//list_text(st)
@@ -12974,6 +13370,49 @@ contains
         case default; s = ' '//name//' '
         end select
     end function op_text
+
+    !> Whether e is a relation: ==, /=, <, <=, > or >=.
+    logical function is_relation(e) result(yes)
+        integer, value :: e
+        yes = .false.
+        if (e <= 0) return
+        if (nodes(e)%kind /= N_BINARY) return
+        yes = any(nodes(e)%op == [OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE])
+    end function is_relation
+
+    !> The side of relation e that flippable does not take as a literal:
+    !> its right if its left is one, else its left.
+    integer function variable_side(e) result(x)
+        integer, value :: e
+        if (flippable(e)) then
+            x = nodes(e)%b
+        else
+            x = nodes(e)%a
+        end if
+    end function variable_side
+
+    !> Whether relation e has a literal constant on its left (signed or
+    !> not) and something else on its right, which m > 0.0 writes more
+    !> plainly than 0.0 < m; the same test with the sides and the operator
+    !> turned round (also for a NaN).
+    logical function flippable(e) result(yes)
+        integer, value :: e
+        yes = .false.
+        if (.not. is_relation(e)) return
+        yes = literal(nodes(e)%a) .and. .not. literal(nodes(e)%b)
+    contains
+        recursive logical function literal(x) result(lit)
+            integer, value :: x
+            lit = .false.
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_LOGIC, N_STR, N_BOZ, N_CPLX)
+                lit = .true.
+            case (N_UNARY)
+                if (nodes(x)%op == OP_NEG .or. nodes(x)%op == OP_PLUS) lit = literal(nodes(x)%a)
+            end select
+        end function literal
+    end function flippable
 
     !> The Fortran backend: expression e written as Fortran source.
     recursive function expr_text(e) result(s)
@@ -13117,7 +13556,8 @@ contains
         integer, value :: e
         character(:), allocatable :: s
         character(:), allocatable :: nm, args
-        integer :: p, x, z
+        integer :: p, x, z, la, rb, opx
+        integer :: saved_keep(2)
         logical :: sp, save_op, save_ch
         s = ''
         select case (nodes(e)%kind)
@@ -13194,10 +13634,37 @@ contains
                 s = ann(e)%specific//'('//args//')'
                 return
             end if
+            la = nodes(e)%a
+            rb = nodes(e)%b
+            opx = nodes(e)%op
+            ! (A relation with a constant on the left and a variable on the
+            ! right, 0.0 < m, written m > 0.0, the same test; not one of a
+            ! range, 0.0 < t .and. t < 1.0, two relations of the same
+            ! expression: keep_rel.)
+            if (.not. keep_relations .and. e /= keep_rel(1) .and. e /= keep_rel(2)) then
+                if (flippable(e)) then
+                    la = nodes(e)%b
+                    rb = nodes(e)%a
+                    select case (opx)
+                    case (OP_LT); opx = OP_GT
+                    case (OP_LE); opx = OP_GE
+                    case (OP_GT); opx = OP_LT
+                    case (OP_GE); opx = OP_LE
+                    end select
+                end if
+            end if
+            saved_keep = keep_rel
+            if (opx == OP_AND .or. opx == OP_OR) then
+                if (is_relation(la) .and. is_relation(rb)) then
+                    if (flippable(la) .or. flippable(rb)) then
+                        if (expr_text(variable_side(la)) == expr_text(variable_side(rb))) keep_rel = [la, rb]
+                    end if
+                end if
+            end if
             p = prec(e)
             ! (A product at the top spaced, its factors to the left too.)
             sp = .false.
-            if (spaced_products .and. (nodes(e)%op == OP_MUL .or. nodes(e)%op == OP_DIV)) then
+            if (spaced_products .and. (opx == OP_MUL .or. opx == OP_DIV)) then
                 if (in_chain) then
                     sp = .true.
                 else if (.not. in_operand) then
@@ -13208,29 +13675,30 @@ contains
             save_ch = in_chain
             in_operand = .true.
             in_chain = .false.
-            if (prec(nodes(e)%a) < p .or. (prec(nodes(e)%a) == p .and. (nodes(e)%op == OP_POW .or. p == P_REL))) then
-                s = '('//expr_text(nodes(e)%a)//')'
+            if (prec(la) < p .or. (prec(la) == p .and. (opx == OP_POW .or. p == P_REL))) then
+                s = '('//expr_text(la)//')'
             else
                 in_chain = sp
-                s = expr_text(nodes(e)%a)
+                s = expr_text(la)
                 in_chain = .false.
             end if
             if (sp) then
-                s = s//' '//op_text(nodes(e)%op, nodes(e)%name)//' '
+                s = s//' '//op_text(opx, nodes(e)%name)//' '
             else
-                s = s//op_text(nodes(e)%op, nodes(e)%name)
+                s = s//op_text(opx, nodes(e)%name)
             end if
             ! (A signed right operand in parentheses, a*(-b), but after a
             ! relational or logical operator, x < -1.0, which allow a sign.)
-            if (prec(nodes(e)%b) < p .or. (prec(nodes(e)%b) == p .and. nodes(e)%op /= OP_POW) .or. &
-                (nodes(nodes(e)%b)%kind == N_UNARY .and. nodes(nodes(e)%b)%ival /= 1 .and. &
-                 nodes(nodes(e)%b)%op /= OP_NOT .and. p > P_REL)) then
-                s = s//'('//expr_text(nodes(e)%b)//')'
+            if (prec(rb) < p .or. (prec(rb) == p .and. opx /= OP_POW) .or. &
+                (nodes(rb)%kind == N_UNARY .and. nodes(rb)%ival /= 1 .and. &
+                 nodes(rb)%op /= OP_NOT .and. p > P_REL)) then
+                s = s//'('//expr_text(rb)//')'
             else
-                s = s//expr_text(nodes(e)%b)
+                s = s//expr_text(rb)
             end if
             in_operand = save_op
             in_chain = save_ch
+            keep_rel = saved_keep
         case (N_CALL)
             ! (x(1:n) of an array x(n): x.)
             if (whole_section(e)) then

@@ -23,7 +23,7 @@ module sf_typing
     public :: inst_t, insts, ninst, decl_inst, pdt_ref
     public :: typing_implicit, typing_undefined, implicit_none_for, implicit_none_unstated, implicit_declarations, why_t, unit_const_int, dummy_in, dummy_out, dummy_inout
     public :: names_procedure, external_why, local_variable, dummy_procedure, file_procedure, outer_variable
-    public :: dummy_maybe_inout, copyable_dummy, arg_fixed, arg_definable, dummy_intent_declared, name_tinfo, implicit_proc, optional_keywords, intrinsic_keyword
+    public :: dummy_maybe_inout, copyable_dummy, arg_fixed, arg_definable, dummy_intent_declared, dummy_fixed, assumable_dummy, name_tinfo, implicit_proc, optional_keywords, intrinsic_keyword
     !> What the calls of the file pass for dummy procedures of its external
     !> procedures, one entry per call and position: the procedure called
     !> (pe_p, a node) and the dummy's position (pe_j); what is passed
@@ -1323,6 +1323,210 @@ contains
             end do
         end function dummy_optional
     end subroutine optional_keywords
+
+    !> Whether explicit-shape dummy dn of external procedure p may be
+    !> declared assumed shape, x(:) for x(n), x(0:) for x(0:n), and mean
+    !> the same (the Fortran backend's --assumed-shape, -Wcould-be-assumed-
+    !> shape): a file with a main program, whose calls are all seen, p not
+    !> a library's nor passed as an argument; dn of rank 1, not ALLOCATABLE,
+    !> POINTER or VALUE, nor assumed size; every call passing an array of
+    !> rank 1 (not an array element, which passes the elements from it on,
+    !> nor an assumed-size array); and p using only elements of dn and
+    !> sections with both bounds (not dn whole, nor its bounds or size,
+    !> which would become those of the actual argument), none passed to a
+    !> procedure that is not intrinsic.
+    logical function assumable_dummy(p, dn) result(yes)
+        integer, value :: p
+        character(*), intent(in) :: dn
+        integer :: i, j, e, a, args, pos, sh, r, id, c
+        integer(i8) :: bits
+        logical :: main
+        yes = .false.
+        if (p <= 0 .or. file_root <= 0) return
+        if (nodes(p)%kind /= N_FUNCTION) return
+        if (scan(nodes(p)%name, ' $') > 0) return
+        if (allocated(lib_part)) then
+            if (p <= size(lib_part)) then
+                if (lib_part(p)) return
+            end if
+        end if
+        main = .false.
+        j = 0
+        do i = 1, nkids(file_root)
+            if (nodes(kid(file_root, i))%kind == N_PROGRAM) main = .true.
+            if (kid(file_root, i) == p) j = i
+        end do
+        if (.not. main .or. j == 0) return
+        args = nodes(p)%a
+        if (args <= 0) return
+        pos = 0
+        do i = 1, nkids(args)
+            if (nodes(kid(args, i))%name == dn) pos = i
+        end do
+        if (pos == 0) return
+        call shape_of(p, dn, sh, bits)
+        if (sh <= 0) return
+        if (iand(bits, int(DECL_ALLOCATABLE + DECL_POINTER + DECL_VALUE, kind=i8)) /= 0) return
+        if (nkids(sh) /= 1) return
+        r = kid(sh, 1)
+        if (nodes(r)%kind == N_RANGE) then
+            if (nodes(r)%ival == 1 .or. nodes(r)%b == 0) return
+        end if
+        ! (p passed as an argument, or the target of a procedure pointer,
+        ! where calls of it are not seen.)
+        do i = 1, size(nodes)
+            select case (nodes(i)%kind)
+            case (N_CALL, N_CALL_STMT)
+                do j = 1, nkids(i)
+                    a = kid(i, j)
+                    if (nodes(a)%kind == N_KWARG) a = nodes(a)%a
+                    if (a <= 0) cycle
+                    if (nodes(a)%kind /= N_NAME) cycle
+                    if (nodes(a)%name == nodes(p)%name) return
+                end do
+            case (N_PTR_ASSIGN)
+                a = nodes(i)%b
+                if (a <= 0) cycle
+                if (nodes(a)%kind /= N_NAME) cycle
+                if (nodes(a)%name == nodes(p)%name) return
+            end select
+        end do
+        ! (Its calls.)
+        do i = 1, npcall
+            e = pcall_node(i)
+            if (file_proc(nodes(e)%name, pcall_scope(i), .false.) /= p) cycle
+            a = 0
+            do j = 1, nkids(e)
+                if (nodes(kid(e, j))%kind == N_KWARG) then
+                    if (nodes(kid(e, j))%name == dn) a = nodes(kid(e, j))%a
+                else if (j == pos) then
+                    a = kid(e, j)
+                end if
+            end do
+            if (a <= 0) cycle
+            if (a > size(ann)) return
+            if (ann(a)%rank /= 1) return
+            if (nodes(a)%kind == N_NAME) then
+                ! (Not an assumed-size array of the caller.)
+                id = lookup(nodes(a)%name, pcall_scope(i))
+                if (id <= 0) return
+                c = scope_node(syms(id)%scope)
+                if (c <= 0) return
+                call shape_of(c, nodes(a)%name, sh, bits)
+                if (sh <= 0) return
+                r = kid(sh, nkids(sh))
+                if (nodes(r)%kind == N_RANGE) then
+                    if (nodes(r)%ival == 1) return
+                end if
+            end if
+        end do
+        ! (Its uses in p.)
+        do i = 1, nkids(p)
+            if (nodes(kid(p, i))%kind == N_DECL) cycle
+            if (.not. uses_ok(kid(p, i), .false.)) return
+        end do
+        yes = .true.
+    contains
+        !> The shape of name declared in unit u (its entity's or its
+        !> declaration's), and the declaration's attributes.
+        subroutine shape_of(u, name, s, b)
+            integer, intent(in) :: u
+            character(*), intent(in) :: name
+            integer, intent(out) :: s
+            integer(i8), intent(out) :: b
+            integer :: q, k, d
+            s = 0
+            b = 0
+            do q = 1, nkids(u)
+                d = kid(u, q)
+                if (nodes(d)%kind /= N_DECL) cycle
+                do k = 1, nkids(d)
+                    if (nodes(kid(d, k))%name /= name) cycle
+                    b = ior(b, nodes(d)%ival)
+                    if (nodes(kid(d, k))%b /= 0) then
+                        s = nodes(kid(d, k))%b
+                    else if (nodes(d)%b /= 0) then
+                        s = nodes(d)%b
+                    end if
+                end do
+            end do
+        end subroutine shape_of
+
+        !> Whether node x uses dn only as elements and bounded sections;
+        !> passed, whether x is an actual argument of a procedure that is
+        !> not intrinsic.
+        recursive logical function uses_ok(x, passed) result(ok)
+            integer, intent(in) :: x
+            logical, intent(in) :: passed
+            integer :: q, y
+            logical :: args_passed
+            ok = .true.
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_NAME)
+                ok = nodes(x)%name /= dn
+                return
+            case (N_DECL)
+                return
+            end select
+            if (nodes(x)%kind == N_CALL .and. nodes(x)%name == dn) then
+                if (passed) then
+                    ok = .false.
+                    return
+                end if
+                do q = 1, nkids(x)
+                    y = kid(x, q)
+                    if (nodes(y)%kind == N_RANGE) then
+                        if (nodes(y)%a == 0 .or. nodes(y)%b == 0) then
+                            ok = .false.
+                            return
+                        end if
+                    end if
+                    if (.not. uses_ok(y, .false.)) then
+                        ok = .false.
+                        return
+                    end if
+                end do
+                return
+            end if
+            args_passed = .false.
+            if (nodes(x)%kind == N_CALL_STMT) then
+                args_passed = .true.
+            else if (nodes(x)%kind == N_CALL .and. x <= size(ann)) then
+                args_passed = ann(x)%callee == CALLEE_PROC
+            end if
+            if (nodes(x)%kind == N_KWARG) args_passed = passed
+            ok = uses_ok(nodes(x)%a, nodes(x)%kind == N_KWARG .and. passed) .and. uses_ok(nodes(x)%b, .false.) &
+                 .and. uses_ok(nodes(x)%c, .false.) .and. uses_ok(nodes(x)%d, .false.)
+            if (.not. ok) return
+            do q = 1, nkids(x)
+                if (.not. uses_ok(kid(x, q), args_passed)) then
+                    ok = .false.
+                    return
+                end if
+            end do
+        end function uses_ok
+    end function assumable_dummy
+
+    !> Whether dummy dn of procedure f keeps its value throughout: declared
+    !> INTENT(IN) (not VALUE, which the procedure may change), or without
+    !> an INTENT and nothing changing it (dummy_in).
+    logical function dummy_fixed(f, dn) result(yes)
+        integer, value :: f
+        character(*), intent(in) :: dn
+        integer :: q, e, d
+        yes = .false.
+        do q = 1, nkids(f)
+            d = kid(f, q)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do e = 1, nkids(d)
+                if (nodes(kid(d, e))%name /= dn) cycle
+                if (iand(nodes(d)%ival, int(DECL_VALUE, kind=i8)) /= 0) return
+                if (iand(nodes(d)%ival, int(DECL_INTENT_IN, kind=i8)) /= 0) yes = .true.
+            end do
+        end do
+        if (.not. yes) yes = dummy_in(f, dn)
+    end function dummy_fixed
 
     !> The INTENT declared for dummy dn of procedure f: 1 IN (or VALUE),
     !> 2 OUT, 3 INOUT, 0 none.

@@ -570,10 +570,27 @@ standard Fortran for each.
     `get_unit`) called just to open a file is left out, and the OPEN given
     `newunit=`: `open (newunit=iunit, file=name)`; not where the unit's
     value is used before the OPEN. A search no longer called is left out;
-  - with `--one-line-ifs`, an IF construct with no ELSE whose body is one
-    statement, written or made from `IF (c) GO TO`, becomes an IF statement,
-    `if (n == 0) return`, where it fits on a line; not when the body has a
-    comment line, another IF statement or a construct;
+  - an IF construct with no ELSE whose body is one statement, written or
+    made from `IF (c) GO TO`, becomes an IF statement, `if (n == 0) return`,
+    where it fits on a line (`--keep-if-constructs` to not); not when the
+    body has a comment line, another IF statement or a construct;
+  - successive IF constructs with no ELSE that test the same condition,
+    which nothing in the procedure changes (dummies that are INTENT(IN) or
+    that nothing changes, constants and intrinsics), become one IF
+    construct of their blocks (`-Wrepeated-if` reports them in the source);
+  - a relation with a literal on the left, `0.0d0 < m`, is turned round,
+    `m > 0.0_dp`, except in a range, `0.0 < t .and. t < 1.0`
+    (`--keep-relations` to not);
+  - with `--assumed-shape`, an explicit-shape dummy of rank 1, `x(n)`,
+    becomes `x(:)` where every call in the program passes an array of rank 1
+    (not an element) and the procedure uses only its elements and bounded
+    sections (`-Wcould-be-assumed-shape` reports them in the source);
+  - a constant format in a WRITE, PRINT or READ has adjacent alike data edit
+    descriptors joined under one repeat count, `'(i6,f8.3,f8.3)'` as
+    `'(i6,2f8.3)'`; for output whose items each take one descriptor, the
+    descriptors output stops before are left out, so three reals written
+    with `'(i6,4f20.10)'` get `'(i6, 3f20.10)'`; each comma is followed by
+    a blank, `'(2x, a30, g15.6, i8)'`;
   - a statement function (obsolescent) becomes an internal function of
     its unit, PURE unless it calls a procedure in a unit that is not, its
     dummies INTENT(IN); its declarations in the unit go, and so do its

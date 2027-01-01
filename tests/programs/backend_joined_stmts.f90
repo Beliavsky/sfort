@@ -54,12 +54,12 @@ end program p
 ! EMIT-CONTAINS: allocate (x(n), w(n))
 ! EMIT-CONTAINS: allocate (y(size(x)))
 ! EMIT-CONTAINS: allocate (z(n), stat=ios)
-! EMIT-CONTAINS: write (*, '(/,a, f6.2,//)') 'Sum:', sum(x + w)
-! EMIT-CONTAINS: write (*, '(a,//)') '  Rule  Order   J'
-! EMIT-CONTAINS: write (*, '(51x,a,g14.6)') 'Exact:', t
+! EMIT-CONTAINS: write (*, '(/, a, f6.2, //)') 'Sum:', sum(x + w)
+! EMIT-CONTAINS: write (*, '(a, //)') '  Rule  Order   J'
+! EMIT-CONTAINS: write (*, '(51x, a, g14.6)') 'Exact:', t
 ! EMIT-CONTAINS: write (*, '(i5)') v
-! EMIT-CONTAINS: write (*, '(a,/)') 'after a space'
-! EMIT-CONTAINS: write (*, '(/,a,i3,a)') 'n =', n
+! EMIT-CONTAINS: write (*, '(a, /)') 'after a space'
+! EMIT-CONTAINS: write (*, '(/, a, i3)') 'n =', n
 ! EMIT-CONTAINS: write (*, '(a)') ' '
-! EMIT-CONTAINS: write (*, '(/,i3)') i
+! EMIT-CONTAINS: write (*, '(/, i3)') i
 ! EMIT-CONTAINS: deallocate (x, w, y, z, v)

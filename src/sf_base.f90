@@ -14,7 +14,7 @@ module sf_base
               W_FORMAT_UNUSED, W_MAYBE_UNINITIALIZED, W_INTENT_OUT_UNSET, W_UNNAMED_OPTIONAL, W_ATTRIBUTE_STATEMENT, &
               W_UNUSED, W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
               W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
-              W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, W_UNGUARDED_OPTIONAL, W_SHADOW, NWARN, &
+              W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, W_UNGUARDED_OPTIONAL, W_SHADOW, W_REPEATED_IF, W_COULD_BE_ASSUMED_SHAPE, NWARN, &
               WARNING_NAMES
 
     integer, parameter :: i4 = int32, i8 = int64, sp = real32, dp = real64
@@ -67,13 +67,14 @@ module sf_base
                           W_UNUSED_DUMMY = 16, W_UNUSED_PRIVATE = 17, W_UNUSED_LABEL = 18, W_UNUSED_ONLY = 19, &
                           W_MISSING_INTENT = 20, W_COULD_BE_INTENT_IN = 21, W_COULD_BE_INTENT_OUT = 22, &
                           W_CONVERSION = 23, W_IMPLICIT_OPEN = 24, W_UNREACHABLE = 25, W_ZEROTRIP = 26, &
-                          W_UNGUARDED_OPTIONAL = 27, W_SHADOW = 28, NWARN = 28
+                          W_UNGUARDED_OPTIONAL = 27, W_SHADOW = 28, W_REPEATED_IF = 29, &
+                          W_COULD_BE_ASSUMED_SHAPE = 30, NWARN = 30
     character(*), parameter :: WARNING_NAMES(NWARN) = [character(23) :: 'implicit-save', 'integer-division', &
         'precision-loss', 'character-truncation', 'short-circuit', 'merge-guard', 'format-reversion', &
         'format-unused', 'maybe-uninitialized', 'intent-out-unset', 'unnamed-optional', 'attribute-statement', &
         'unused', 'unused-parameter', 'unused-but-set-variable', 'unused-dummy-argument', 'unused-private', &
         'unused-label', 'unused-only', 'missing-intent', 'could-be-intent-in', 'could-be-intent-out', &
-        'conversion', 'implicit-open', 'unreachable', 'zerotrip', 'unguarded-optional', 'shadow']
+        'conversion', 'implicit-open', 'unreachable', 'zerotrip', 'unguarded-optional', 'shadow', 'repeated-if', 'could-be-assumed-shape']
     !> Whether each warning is on, and whether it is an error (-Werror=<name>,
     !> or -Werror for all).
     logical :: warning_on(NWARN) = .false., warning_is_error(NWARN) = .false.
@@ -366,6 +367,8 @@ contains
             warning_on(W_UNUSED_PARAMETER) = .false.
             warning_on(W_MISSING_INTENT) = .false.
             warning_on(W_UNGUARDED_OPTIONAL) = .false.
+            warning_on(W_REPEATED_IF) = .false.
+            warning_on(W_COULD_BE_ASSUMED_SHAPE) = .false.
             return
         case ('-Wextra')
             warning_on = .true.

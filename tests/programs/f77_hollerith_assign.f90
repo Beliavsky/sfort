@@ -46,5 +46,5 @@ C     GO TO's list of labels.
       END
 ! EMIT-CONTAINS: select case (next)
 ! EMIT-CONTAINS: next = 10
-! EMIT-CONTAINS: "(' X.Y =',i3)"
+! EMIT-CONTAINS: "(' X.Y =', i3)"
 ! EMIT-LACKS: 6H

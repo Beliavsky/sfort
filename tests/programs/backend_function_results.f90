@@ -55,7 +55,7 @@ end program backend_function_results
 ! EMIT-CONTAINS: avg_res = avg_res/n
 ! EMIT-CONTAINS: real :: twice_res(size(x))
 ! EMIT-CONTAINS: twice_res(1) = twice_res(1) + 1
-! EMIT-CONTAINS: write (tag_res, '(a,i3)') 'k=', k
+! EMIT-CONTAINS: write (tag_res, '(a, i3)') 'k=', k
 ! EMIT-CONTAINS: function g(y) result(r)
 ! EMIT-CONTAINS: count3_res = count3_res + 1
 ! EMIT-LACKS: double precision function

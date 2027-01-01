@@ -23,13 +23,14 @@ module sf_warnings
                        W_UNUSED_PARAMETER, W_UNUSED_BUT_SET, W_UNUSED_DUMMY, W_UNUSED_PRIVATE, W_UNUSED_LABEL, &
                        W_UNUSED_ONLY, W_MISSING_INTENT, W_COULD_BE_INTENT_IN, W_COULD_BE_INTENT_OUT, &
                        W_CONVERSION, W_IMPLICIT_OPEN, W_UNREACHABLE, W_ZEROTRIP, W_UNGUARDED_OPTIONAL, W_SHADOW, &
-                       i8, sp, dp, qp, int_str
+                       W_REPEATED_IF, W_COULD_BE_ASSUMED_SHAPE, local_line, i8, sp, dp, qp, int_str
     use sf_ast
     use sf_std, only: STANDARD_FUNCTIONS
     use sf_unused, only: unused_locals, set_only_locals, block_scopes, unused_dummies, fixed_interfaces, &
                          unused_private, unused_labels, unused_only
     use sf_typing, only: ann, tinfo_t, name_tinfo, TT_INT, TT_REAL, TT_COMPLEX, TT_CHAR, TT_DERIVED, TT_NONE, &
-                         optional_keywords, why_t, dummy_in, dummy_out, dummy_inout, dummy_procedure
+                         optional_keywords, why_t, dummy_in, dummy_out, dummy_inout, dummy_procedure, &
+                         CALLEE_INTRINSIC, dummy_fixed, assumable_dummy
     use sf_format, only: format_t, parse_format, ED_DATA, ED_GSTART, ED_GEND
     implicit none
     private
@@ -228,6 +229,8 @@ contains
                 warning_on(W_COULD_BE_INTENT_IN) .or. warning_on(W_COULD_BE_INTENT_OUT))) call intents(n)
             if (warning_on(W_UNUSED_ONLY)) call unused_imports(n)
             if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_IMPLICIT_SAVE)) call implicit_save(n)
+            if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_REPEATED_IF)) call repeated_ifs(n, n)
+            if (nodes(n)%kind == N_FUNCTION .and. warning_on(W_COULD_BE_ASSUMED_SHAPE)) call assumable_dummies(n)
             if (warning_on(W_MAYBE_UNINITIALIZED) .or. warning_on(W_INTENT_OUT_UNSET)) call flow_unit(n)
             if (warning_on(W_UNUSED) .or. warning_on(W_UNUSED_PARAMETER) .or. warning_on(W_UNUSED_BUT_SET)) &
                 call unused_unit(n)
@@ -236,6 +239,142 @@ contains
             end do
         end select
     end subroutine units
+
+    !> `-Wcould-be-assumed-shape`: the explicit-shape dummies of procedure f
+    !> that could be assumed shape, x(:) for x(n), meaning the same
+    !> (assumable_dummy; the Fortran backend's --assumed-shape).
+    subroutine assumable_dummies(f)
+        integer, intent(in) :: f
+        integer :: q, d, e
+        do q = 1, nkids(f)
+            d = kid(f, q)
+            if (nodes(d)%kind /= N_DECL) cycle
+            do e = 1, nkids(d)
+                if (nodes(kid(d, e))%b == 0 .and. nodes(d)%b == 0) cycle
+                if (.not. assumable_dummy(f, nodes(kid(d, e))%name)) cycle
+                call warning(W_COULD_BE_ASSUMED_SHAPE, nodes(kid(d, e))%line, nodes(kid(d, e))%col, &
+                             'dummy argument "'//nodes(kid(d, e))%name//'" could be assumed shape: every call '// &
+                             'passes an array, and only its elements and bounded sections are used')
+            end do
+        end do
+    end subroutine assumable_dummies
+
+    !> `-Wrepeated-if`: in the blocks under n, of procedure f, successive IF
+    !> constructs of one block, without a name, the later without a label,
+    !> that test the same condition, which nothing in f can change (its
+    !> names dummies nothing changes, dummy_in; no reference but to
+    !> intrinsics, no defined operator): one IF construct of their blocks
+    !> does the same, as the Fortran backend writes it. Reported at the
+    !> first of each run.
+    recursive subroutine repeated_ifs(f, n)
+        integer, intent(in) :: f, n
+        integer :: i, j, a, b, last
+        if (n <= 0) return
+        i = 1
+        do while (i <= nkids(n))
+            a = kid(n, i)
+            last = i
+            if (plain_if(a)) then
+                if (fixed_cond(nodes(kid(a, 1))%a)) then
+                    do j = i + 1, nkids(n)
+                        b = kid(n, j)
+                        if (.not. plain_if(b)) exit
+                        if (nodes(b)%label /= 0) exit
+                        if (.not. same_expr(nodes(kid(a, 1))%a, nodes(kid(b, 1))%a)) exit
+                        last = j
+                    end do
+                end if
+            end if
+            if (last > i) then
+                if (last == i + 1) then
+                    call warning(W_REPEATED_IF, nodes(a)%line, nodes(a)%col, 'the IF construct at line '// &
+                                 int_str(int(local_line(nodes(kid(n, last))%line), kind=i8))// &
+                                 ' tests the same condition, which nothing changes: they can be one IF construct')
+                else
+                    call warning(W_REPEATED_IF, nodes(a)%line, nodes(a)%col, 'the '// &
+                                 int_str(int(last - i, kind=i8))//' IF constructs after this one, to line '// &
+                                 int_str(int(local_line(nodes(kid(n, last))%line), kind=i8))// &
+                                 ', test the same condition, which nothing changes: they can be one IF construct')
+                end if
+            end if
+            ! (The blocks inside, not internal procedures or interface bodies.)
+            do j = i, last
+                select case (nodes(kid(n, j))%kind)
+                case (N_CONTAINS, N_FUNCTION, N_INTERFACE, N_DECL)
+                case default
+                    call repeated_ifs(f, kid(n, j))
+                end select
+            end do
+            i = last + 1
+        end do
+    contains
+        !> Whether x is an IF construct of one block, without a name.
+        logical function plain_if(x) result(ok)
+            integer, intent(in) :: x
+            ok = .false.
+            if (nodes(x)%kind /= N_IF) return
+            if (nodes(x)%ival == 1 .or. nkids(x) /= 1) return
+            if (nodes(kid(x, 1))%a == 0) return
+            if (allocated(nodes(x)%name)) then
+                if (len(nodes(x)%name) > 0) return
+            end if
+            ok = .true.
+        end function plain_if
+
+        !> Whether expression x has a value nothing in f can change.
+        recursive logical function fixed_cond(x) result(ok)
+            integer, intent(in) :: x
+            integer :: q, args
+            ok = .false.
+            if (x <= 0) return
+            select case (nodes(x)%kind)
+            case (N_INT, N_REAL, N_LOGIC, N_STR)
+                ok = .true.
+            case (N_NAME)
+                args = nodes(f)%a
+                if (args <= 0) return
+                do q = 1, nkids(args)
+                    if (nodes(kid(args, q))%name == nodes(x)%name) then
+                        ok = dummy_fixed(f, nodes(x)%name)
+                        return
+                    end if
+                end do
+            case (N_BINARY, N_UNARY)
+                if (nodes(x)%op == OP_DEFINED) return
+                ok = fixed_cond(nodes(x)%a)
+                if (ok .and. nodes(x)%kind == N_BINARY) ok = fixed_cond(nodes(x)%b)
+            case (N_CALL)
+                if (x > size(ann)) return
+                if (ann(x)%callee /= CALLEE_INTRINSIC) return
+                do q = 1, nkids(x)
+                    if (.not. fixed_cond(kid(x, q))) return
+                end do
+                ok = .true.
+            end select
+        end function fixed_cond
+
+        !> Whether expressions x and y are written alike.
+        recursive logical function same_expr(x, y) result(ok)
+            integer, intent(in) :: x, y
+            integer :: q
+            ok = x == y
+            if (x <= 0 .or. y <= 0) return
+            ok = .false.
+            if (nodes(x)%kind /= nodes(y)%kind .or. nodes(x)%op /= nodes(y)%op) return
+            if (nodes(x)%ival /= nodes(y)%ival) return
+            if (allocated(nodes(x)%name) .neqv. allocated(nodes(y)%name)) return
+            if (allocated(nodes(x)%name)) then
+                if (nodes(x)%name /= nodes(y)%name .or. len(nodes(x)%name) /= len(nodes(y)%name)) return
+            end if
+            if (nkids(x) /= nkids(y)) return
+            if (.not. same_expr(nodes(x)%a, nodes(y)%a)) return
+            if (.not. same_expr(nodes(x)%b, nodes(y)%b)) return
+            do q = 1, nkids(x)
+                if (.not. same_expr(kid(x, q), kid(y, q))) return
+            end do
+            ok = .true.
+        end function same_expr
+    end subroutine repeated_ifs
 
     !> The INTENTs of the dummy arguments of procedure f: `-Wmissing-intent`,
     !> a data object (not a procedure, POINTER or VALUE) with none, and the
@@ -3445,14 +3584,15 @@ contains
     !> known: more items than the data edit descriptors of the format (which
     !> starts new records, format reversion), where all are scalars and the
     !> last record is left part filled (not '(a)' for several lines); or fewer,
-    !> ending at a data edit descriptor (or group) of the format's top level
-    !> that leaves a later one unreached.
+    !> ending at a data edit descriptor (or group) of the format's top level,
+    !> or inside a repeated one, that leaves a later one unreached (or the
+    !> rest of the repeat count, which *(...) would not fix at a number).
     subroutine format_items(n)
         integer, intent(in) :: n
         character(:), allocatable :: msg
         integer :: at, i, j, depth, last
         integer(i8) :: total, nd, c, got
-        logical :: scalars
+        logical :: scalars, tail
         if (nodes(n)%a <= 0) return
         if (nodes(nodes(n)%a)%kind /= N_STR) return
         if (nodes(n)%name == 'unformatted') return
@@ -3487,15 +3627,32 @@ contains
                 end do
             end if
             c = data_count(j, last)
+            if (c < 0 .and. got < total) return
+            ! (Also the items running out inside a repeat count or group,
+            ! 2f8.3 with one left: the rest of it is not reached; at the end
+            ! of the format, (10f8.3) for two items, an unlimited repeat,
+            ! *(f8.3), says what is meant.)
+            tail = .false.
+            if (c > 0 .and. got < total .and. got + c > total) then
+                tail = data_count(last + 1, current_fmt%ne) == 0
+                got = total
+            end if
             if (got >= total .and. c /= 0) then
-                call warning(W_FORMAT_UNUSED, nodes(nodes(n)%a)%line, nodes(nodes(n)%a)%col, &
-                             int_str(total)//' output items, but the format has more data edit descriptors: the '// &
-                             'rest of the format is not used')
+                msg = ' output items'
+                if (total == 1) msg = ' output item'
+                if (tail) then
+                    call warning(W_FORMAT_UNUSED, nodes(nodes(n)%a)%line, nodes(nodes(n)%a)%col, &
+                                 int_str(total)//msg//', but the format''s last repeat count is larger: '// &
+                                 'an unlimited repeat, *(...), writes as many as are given')
+                else
+                    call warning(W_FORMAT_UNUSED, nodes(nodes(n)%a)%line, nodes(nodes(n)%a)%col, &
+                                 int_str(total)//msg//', but the format has more data edit descriptors: the '// &
+                                 'rest of the format is not used')
+                end if
                 return
             end if
             if (c < 0) return
             got = got + c
-            if (got > total) return
             j = last + 1
         end do
     end subroutine format_items
