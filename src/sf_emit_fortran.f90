@@ -4959,12 +4959,48 @@ contains
         sfort_dp = len(iso) > 0
     end function sfort_dp
 
+    !> A REAL literal t of kind k (4 or 8) whose value is exactly the
+    !> largest, the smallest normal or the spacing at 1 of its kind, as
+    !> huge(one), tiny(one) or epsilon(one): the quantity, not its value in
+    !> one precision, so it stays right when the kind is changed; '' for
+    !> any other value.
+    function model_literal(t, k, one) result(s)
+        character(*), intent(in) :: t, one
+        integer, intent(in) :: k
+        character(:), allocatable :: s
+        integer :: ios
+        real(4) :: v4
+        real(8) :: v8
+        s = ''
+        if (k == 8) then
+            read (t, *, iostat=ios) v8
+            if (ios /= 0) return
+            if (v8 == huge(v8)) s = 'huge('//one//')'
+            if (v8 == tiny(v8)) s = 'tiny('//one//')'
+            if (v8 == epsilon(v8)) s = 'epsilon('//one//')'
+        else
+            ! (Read as double first: a value beyond single is not one.)
+            read (t, *, iostat=ios) v8
+            if (ios /= 0) return
+            if (v8 > 2*real(huge(v4), 8)) return
+            read (t, *, iostat=ios) v4
+            if (ios /= 0) return
+            if (v4 == huge(v4)) s = 'huge('//one//')'
+            if (v4 == tiny(v4)) s = 'tiny('//one//')'
+            if (v4 == epsilon(v4)) s = 'epsilon('//one//')'
+        end if
+    end function model_literal
+
     !> DOUBLE PRECISION literal t (1.5d-3) written with the kind dp:
-    !> 1.5e-3_dp, 2d0 as 2.0_dp; the same value, and it follows dp.
+    !> 1.5e-3_dp, 2d0 as 2.0_dp; the same value, and it follows dp. The
+    !> largest double, its smallest normal and its epsilon as huge(1.0_dp),
+    !> tiny(1.0_dp), epsilon(1.0_dp) (model_literal).
     function dp_literal(t) result(s)
         character(*), intent(in) :: t
         character(:), allocatable :: s, m, ex
         integer :: c, i
+        s = model_literal(t, 8, '1.0_'//kind_used(TT_REAL, 8))
+        if (len(s) > 0) return
         c = scan(t, 'dD')
         m = t(1:c - 1)
         ex = t(c + 1:)
@@ -12816,9 +12852,13 @@ contains
     function wrapper_module(root, text) result(s)
         integer, value :: root
         character(*), intent(in) :: text
-        character(:), allocatable :: s, body, skipped, pub, why, w, gens
-        integer :: i, u, save_u
+        character(:), allocatable :: s, body, skipped, pub, why, w, gens, renames, hidden
+        integer :: i, u, save_u, q
+        character(:), allocatable :: done, others
         s = ''
+        done = '|'
+        renames = ''
+        hidden = ''
         pub = module_publics(text, pmod)
         body = ''
         skipped = ''
@@ -12838,8 +12878,12 @@ contains
             else if (len(w) > 0) then
                 body = body//achar(10)//w
                 gens = gens//'    interface '//nodes(u)%name//achar(10)//'        module procedure '// &
-                       nodes(u)%name//', '//nodes(u)%name//'_as'//achar(10)//'    end interface '// &
+                       nodes(u)%name//'_es, '//nodes(u)%name//'_as'//achar(10)//'    end interface '// &
                        nodes(u)%name//achar(10)
+                renames = renames//nodes(u)%name//'_es => '//nodes(u)%name//'|'
+                done = done//nodes(u)%name//'|'
+                if (len(hidden) > 0) hidden = hidden//', '
+                hidden = hidden//nodes(u)%name//'_es'
             end if
         end do
         cur_u = save_u
@@ -12852,10 +12896,75 @@ contains
             '    ! forms. USE this module instead of that one: it makes that module''s'//achar(10)// &
             '    ! public entities its own.'//achar(10)
         if (len(skipped) > 0) s = s//'    ! Not wrapped:'//achar(10)//replace_all(skipped, '!   ', '    !   ')
-        s = s//'    use '//pmod//achar(10)//module_uses(text, pmod)//'    implicit none (type, external)'//achar(10)//gens// &
+        ! (Each original renamed name_es, private, so that the generic of its
+        ! name is not also the name of one of its specifics.)
+        ! (Only lists: the public entities not wrapped under their names, the
+        ! wrapped procedures as name_es; each list 100 names at most, as some
+        ! compilers limit a statement's.)
+        if (pub == '*') then
+            w = '    use '//pmod//achar(10)//only_uses(pmod, renames)
+        else
+            others = '|'
+            q = 1
+            do while (q < len(pub))
+                i = index(pub(q + 1:), '|')
+                if (index(done, '|'//pub(q + 1:q + i - 1)//'|') == 0) others = others//pub(q + 1:q + i - 1)//'|'
+                q = q + i
+            end do
+            w = only_uses(pmod, others(2:))//only_uses(pmod, renames)
+        end if
+        s = s//w//module_uses(text, pmod)// &
+            '    implicit none (type, external)'//achar(10)//wrapped_line('    private :: '//hidden)//gens// &
             'contains'//body//'end module '//pmod//'_as'//achar(10)
         report = report//'module     '//pmod//'_as: assumed-shape wrappers'//achar(10)
     end function wrapper_module
+
+    !> USE statements of module m with ONLY lists of the names in list
+    !> ('a|b => c|'), 100 names to a statement.
+    function only_uses(m, list) result(r)
+        character(*), intent(in) :: m, list
+        character(:), allocatable :: r, st
+        integer :: p, k, n
+        r = ''
+        st = ''
+        n = 0
+        p = 1
+        do while (p <= len(list))
+            k = index(list(p:), '|')
+            if (k == 0) exit
+            if (k > 1) then
+                if (n == 0) then
+                    st = '    use '//m//', only: '//list(p:p + k - 2)
+                else
+                    st = st//', '//list(p:p + k - 2)
+                end if
+                n = n + 1
+                if (n == 100) then
+                    r = r//wrapped_line(st)
+                    n = 0
+                end if
+            end if
+            p = p + k
+        end do
+        if (n > 0) r = r//wrapped_line(st)
+    end function only_uses
+
+    !> Statement s (with its newline) continued over lines of at most 100
+    !> characters, broken after a comma.
+    function wrapped_line(s) result(r)
+        character(*), intent(in) :: s
+        character(:), allocatable :: r, rest
+        integer :: k
+        r = ''
+        rest = s
+        do while (len(rest) > 100)
+            k = index(rest(1:98), ',', back=.true.)
+            if (k == 0) exit
+            r = r//rest(1:k)//' &'//achar(10)
+            rest = '        '//adjustl(rest(k + 1:))
+        end do
+        r = r//rest//achar(10)
+    end function wrapped_line
 
     !> The USE statements of the specification part of module m in text,
     !> whose kinds the wrappers' declarations may name (dp of sfort_kinds).
@@ -13018,7 +13127,7 @@ contains
                     return
                 end select
                 ! (size(x, k) elements from lo: the bound lo + size - 1.)
-                ext = 'size('//nm//', '//int_str(int(k, kind=i8))//')'
+                ext = 'size('//nm//', dim='//int_str(int(k, kind=i8))//')'
                 if (lo > 1) ext = ext//' + '//int_str(int(lo - 1, kind=i8))
                 if (lo < 1) ext = ext//' - '//int_str(int(1 - lo, kind=i8))
                 if (index(bounds, '|'//bn//'|') == 0) then
@@ -13110,10 +13219,10 @@ contains
         if (isfn) s = s//'        '//type_text(ft)//' :: '//nodes(u)%name//'_as_res'//achar(10)
         s = s//sets//checks
         if (isfn) then
-            s = s//'        '//nodes(u)%name//'_as_res = '//nodes(u)%name//'('//callargs//')'//achar(10)// &
+            s = s//'        '//nodes(u)%name//'_as_res = '//nodes(u)%name//'_es('//callargs//')'//achar(10)// &
                 '    end function '//nodes(u)%name//'_as'//achar(10)
         else
-            s = s//'        call '//nodes(u)%name//'('//callargs//')'//achar(10)// &
+            s = s//'        call '//nodes(u)%name//'_es('//callargs//')'//achar(10)// &
                 '    end subroutine '//nodes(u)%name//'_as'//achar(10)
         end if
     contains
@@ -14024,6 +14133,10 @@ contains
                 if (s(1:1) == '.') s = '0'//s
                 if (dp_kinds .and. scan(s, 'dD') > 0 .and. index(s, '_') == 0 .and. .not. in_kind_def) then
                     if (named_dp()) s = dp_literal(s)
+                else if (scan(s, 'dD_') == 0 .and. .not. in_kind_def) then
+                    ! (A default REAL's huge, tiny, epsilon by name.)
+                    nm = model_literal(s, 4, '1.0')
+                    if (len(nm) > 0) s = nm
                 end if
             end if
         case (N_LOGIC)

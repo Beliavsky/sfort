@@ -32,7 +32,14 @@ def files_for(test):
             q=src_of(u)
             if q and q!=p: visit(q)
         order.append(p)
-    visit(test); return order
+    visit(test)
+    # (A test copied as written calls its library's procedures as external
+    # ones, with no USE: link the library of its name.)
+    if len(order)==1:
+        lib=os.path.basename(test)[:-len('_test.f90')]
+        q=os.path.join(M,lib,lib+'.f90')
+        if os.path.exists(q): order.insert(0,q)
+    return order
 def single(text):
     n=[0]
     def rep(m):

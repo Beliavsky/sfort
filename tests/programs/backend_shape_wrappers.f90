@@ -74,14 +74,17 @@ program shape_wrappers
     print *, s, y, c, p, x
 end program shape_wrappers
 ! EMIT-CONTAINS: module backend_shape_wrappers_procs_as
-! EMIT-CONTAINS: module procedure total, total_as
+! EMIT-CONTAINS: module procedure total_es, total_as
+! EMIT-CONTAINS: use backend_shape_wrappers_procs, only: twice, starred
+! EMIT-CONTAINS: use backend_shape_wrappers_procs, only: total_es => total, axpy_es => axpy
+! EMIT-CONTAINS: call total_es(n, x, s)
 ! EMIT-CONTAINS: subroutine total_as(x, s)
 ! EMIT-CONTAINS: real, intent(in) :: x(:)
-! EMIT-CONTAINS: n = size(x, 1)
-! EMIT-CONTAINS: if (size(y, 1) /= n) error stop
+! EMIT-CONTAINS: n = size(x, dim=1)
+! EMIT-CONTAINS: if (size(y, dim=1) /= n) error stop
 ! EMIT-CONTAINS: subroutine colsum_as(m, a, c)
-! EMIT-CONTAINS: lda = size(a, 1)
+! EMIT-CONTAINS: lda = size(a, dim=1)
 ! EMIT-CONTAINS: function poly_as(c, x) result(poly_as_res)
-! EMIT-CONTAINS: n = size(c, 1) - 1
+! EMIT-CONTAINS: n = size(c, dim=1) - 1
 ! EMIT-CONTAINS: twice: a bound of x is an expression
 ! EMIT-CONTAINS: starred: x is assumed size
