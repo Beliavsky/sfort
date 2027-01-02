@@ -1519,11 +1519,14 @@ def main():
     ap.add_argument("--fixes", default=DEFAULT_FIXES)
     ap.add_argument("--manifests", default=DEFAULT_MANIFESTS)
     ap.add_argument("--sfort", default="sfort")
+    ap.add_argument("--sfort-option", action="append", default=[],
+                    help="an option added to every sfort command, as --callback-shape=assumed (repeatable)")
     ap.add_argument("--gfortran", default="gfortran")
     ap.add_argument("--work", help="directory for temporary files (default the system's)")
     ap.add_argument("--timeout", type=int, default=TIMEOUT,
                     help="seconds a program may run (default {}); more on a busy machine".format(TIMEOUT))
     args = ap.parse_args()
+    SFORT_OPTS.extend(args.sfort_option)
     # (A path, not a name on PATH: absolute, as the runs are elsewhere.)
     if os.sep in args.sfort or "/" in args.sfort:
         args.sfort = os.path.abspath(args.sfort)

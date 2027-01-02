@@ -25,7 +25,7 @@ module sf_emit_fortran
     public :: keep_external, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, intent_level, proc_iface_level, inone_external, elemental_level, join_elements, &
               default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, &
               sentence_comments, no_comments, spaced_products, simple_notes, &
-              keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, shape_wrappers, newunit_level
+              keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, shape_wrappers, callback_assumed, newunit_level
 
     !> Modules of gfortran module files: their stubs are not written, since
     !> gfortran uses the real modules.
@@ -197,6 +197,18 @@ module sf_emit_fortran
     !> characteristic the procedure passed must match, purity is not, F2018
     !> 15.5.2.9).
     integer :: proc_iface_level = 1
+    !> `--callback-shape=assumed`: at --procedure-interfaces=functions, an
+    !> array a library passes a dummy procedure whose bounds are not among
+    !> the call's arguments (call f(t, y, dy) with y(n)) is an assumed-shape
+    !> dummy of its interface, y(:), and the program's procedures passed to
+    !> it declare theirs so (cb_shapes), instead of the dummy procedure
+    !> staying EXTERNAL.
+    logical :: callback_assumed = .false.
+    !> How deep onward_agree is in the dummies passed on.
+    integer :: iface_depth = 0
+    !> The program's procedures whose array dummies take assumed shape from
+    !> a library's interface (plan_lib_callbacks): 'a' per such dummy.
+    type(str_t), allocatable :: cb_shapes(:)
     !> The file's root (its units), for assumed_iface's search of a
     !> library procedure that fits an interface.
     integer :: iface_root = 0
@@ -537,6 +549,7 @@ contains
         src_text = src
         iface_root = root
         if (allocated(cb_intents)) deallocate (cb_intents)
+        if (allocated(cb_shapes)) deallocate (cb_shapes)
         call index_lines()
         out = ''
         written = repeat(' ', 4096)
@@ -3003,7 +3016,49 @@ contains
     !> bounds are constants or names every call passes alike, so that the
     !> interface's dummy has those bounds, a2(a1) for x(n) with n passed
     !> first (the users' procedures declaring theirs so).
-    subroutine assumed_iface(p, j, key, text)
+    !> The length of CHARACTER actual argument e of a call in procedure p,
+    !> as text, where it is a constant: a literal's, or that of a variable
+    !> or an element of an array declared with no length (1) or a literal
+    !> one; '' otherwise.
+    function char_arg_len(p, e) result(r)
+        integer, value :: p, e
+        character(:), allocatable :: r, nm
+        integer :: k, st, q
+        r = ''
+        if (e <= 0) return
+        select case (nodes(e)%kind)
+        case (N_STR)
+            r = int_str(int(str_length(quoted(nodes(e)%name)), kind=i8))
+            return
+        case (N_NAME, N_CALL)
+            nm = nodes(e)%name
+        case default
+            return
+        end select
+        ! (Not a substring, a(i)(1:2): an element's arguments are subscripts.)
+        if (nodes(e)%kind == N_CALL) then
+            do q = 1, nkids(e)
+                if (nodes(kid(e, q))%kind == N_RANGE) return
+            end do
+        end if
+        do k = 1, nkids(p)
+            st = kid(p, k)
+            if (nodes(st)%kind /= N_DECL) cycle
+            if (nodes(st)%op /= BASE_CHARACTER) cycle
+            do q = 1, nkids(st)
+                if (nodes(kid(st, q))%name /= nm) cycle
+                if (iand(nodes(st)%ival, int(DECL_LEN_STAR + DECL_LEN_COLON, kind=i8)) /= 0) return
+                if (nodes(st)%c == 0) then
+                    r = '1'
+                else if (nodes(nodes(st)%c)%kind == N_INT) then
+                    r = nodes(nodes(st)%c)%name
+                end if
+                return
+            end do
+        end do
+    end function char_arg_len
+
+    recursive subroutine assumed_iface(p, j, key, text)
         integer, value :: p, j
         character(:), allocatable, intent(out) :: key, text
         character(:), allocatable :: f, nm, w, decls, uses, ty, adecls, bnd
@@ -3043,9 +3098,25 @@ contains
             bnd = ''
             t = arg_type(calls(1), a)
             w = type_word(t)
-            if (len(w) == 0 .or. w == 'char') then
+            if (len(w) == 0) then
                 key = ''
                 return
+            end if
+            ! (CHARACTER: of the constant length every call passes, char1
+            ! for character(len=1).)
+            if (w == 'char') then
+                w = ''
+                do c = 1, size(calls)
+                    if (c == 1) then
+                        w = 'char'//char_arg_len(p, kid(calls(c), a))
+                    else if ('char'//char_arg_len(p, kid(calls(c), a)) /= w) then
+                        w = 'char'
+                    end if
+                end do
+                if (w == 'char') then
+                    key = ''
+                    return
+                end if
             end if
             ! (An array where any call passes one, assumed size: an element
             ! others pass is sequence associated with it, a scalar is not.)
@@ -3056,7 +3127,7 @@ contains
                     return
                 end if
                 t = arg_type(calls(c), a)
-                if (type_word(t) /= w) then
+                if (type_word(t) /= w .and. .not. (type_word(t) == 'char' .and. index(w, 'char') == 1)) then
                     key = ''
                     return
                 end if
@@ -3064,6 +3135,20 @@ contains
             end do
             if (rk > 0 .and. proc_iface_level == 3) then
                 bnd = whole_bounds(a)
+                if (len(bnd) == 0 .and. callback_assumed) then
+                    ! (Assumed shape: every call passing an array of one
+                    ! rank, not an element.)
+                    t = arg_type(calls(1), a)
+                    k = t%rank
+                    do c = 2, size(calls)
+                        t = arg_type(calls(c), a)
+                        if (t%rank /= k) then
+                            key = ''
+                            return
+                        end if
+                    end do
+                    if (k > 0) bnd = '('//repeat(':, ', k - 1)//':)'
+                end if
                 if (len(bnd) == 0) then
                     key = ''
                     return
@@ -3122,6 +3207,16 @@ contains
         ! (Its own: PURE, which one made from procedures may not be; at
         ! level 3 not PURE.)
         key = trim(merge('A', 'I', proc_iface_level /= 3))//key//'='//nm
+        ! (With assumed-shape dummies, only if every dummy of the file's
+        ! procedures it is passed on to has the same interface: called
+        ! through an implicit one, a procedure taking assumed-shape arrays
+        ! would be given none.)
+        if (index(key, '(:') > 0) then
+            if (.not. onward_agree()) then
+                key = ''
+                return
+            end if
+        end if
         ! (Its text, the name put in by the caller, "@@".)
         text = '        pure '
         if (proc_iface_level == 3) text = '        '
@@ -3150,9 +3245,34 @@ contains
     contains
         !> The type spec of word w, the kinds named from ISO_FORTRAN_ENV
         !> (added to uses).
+        !> Whether each dummy procedure f is passed on to has the interface
+        !> key (chain_assumed), as far as 8 deep.
+        recursive logical function onward_agree() result(yes)
+            character(:), allocatable :: k2, t2
+            integer :: e2
+            yes = .false.
+            if (iface_depth > 8) return
+            iface_depth = iface_depth + 1
+            do e2 = 1, npe
+                if (pe_kind(e2) /= 2 .or. pe_q(e2) /= p .or. pe_qj(e2) /= j) cycle
+                if (pe_p(e2) == p .and. pe_j(e2) == j) cycle
+                call chain_assumed(pe_p(e2), pe_j(e2), k2, t2, iface_depth)
+                if (k2 /= key) then
+                    iface_depth = iface_depth - 1
+                    return
+                end if
+            end do
+            iface_depth = iface_depth - 1
+            yes = .true.
+        end function onward_agree
+
         function spec_of(w) result(r)
             character(*), intent(in) :: w
             character(:), allocatable :: r
+            if (index(w, 'char') == 1) then
+                r = 'character(len='//w(5:)//')'
+                return
+            end if
             select case (w)
             case ('int'); r = 'integer'
             case ('real'); r = 'real'
@@ -12826,6 +12946,10 @@ contains
             yes = index(wrap_arrays, '|'//name//'|') > 0
             return
         end if
+        if (callback_shape(cur_u, name)) then
+            yes = .true.
+            return
+        end if
         if (.not. assumed_shape .or. cur_u <= 0) return
         if (.not. allocated(in_pmod)) return
         if (cur_u > size(in_pmod)) return
@@ -12833,6 +12957,22 @@ contains
         if (.not. dummy_of(name)) return
         yes = assumable_dummy(cur_u, name)
     end function assumed_dummy
+
+    !> Whether dummy nm of procedure u takes assumed shape from a library's
+    !> interface (cb_shapes, --callback-shape=assumed).
+    logical function callback_shape(u, nm) result(yes)
+        integer, value :: u
+        character(*), intent(in) :: nm
+        integer :: q
+        yes = .false.
+        if (.not. allocated(cb_shapes) .or. u <= 0) return
+        if (u > size(cb_shapes)) return
+        if (.not. allocated(cb_shapes(u)%s)) return
+        if (nodes(u)%a <= 0) return
+        do q = 1, min(nkids(nodes(u)%a), len(cb_shapes(u)%s))
+            if (nodes(kid(nodes(u)%a, q))%name == nm) yes = cb_shapes(u)%s(q:q) == 'a'
+        end do
+    end function callback_shape
 
     !> The module written after the module of procedures with
     !> --assumed-shape-wrappers, pmod_as: it uses pmod, making its public
@@ -16294,6 +16434,21 @@ contains
             end do
             if (index(key(1:3), 'F') > 0) its = repeat('1', len(its))
             cb_intents(q)%s = its
+            ! (Assumed-shape dummies of the interface, '(:' in their part of
+            ! the key: --callback-shape=assumed.)
+            if (index(key, '(:') > 0) then
+                if (.not. allocated(cb_shapes)) allocate (cb_shapes(size(nodes)))
+                cb_shapes(q)%s = ''
+                i = index(key, '|')
+                do
+                    c = index(key(i + 1:), '|')
+                    if (c == 0) c = index(key(i + 1:), '=')
+                    if (c == 0) exit
+                    cb_shapes(q)%s = cb_shapes(q)%s//merge('a', ' ', index(key(i + 1:i + c - 1), '(:') > 0)
+                    if (key(i + c:i + c) == '=') exit
+                    i = i + c
+                end do
+            end if
         end do
     end subroutine plan_lib_callbacks
 

@@ -15,7 +15,7 @@ module sf_driver
                                keep_if_chains, keep_sections, keep_allocates, keep_blank_writes, keep_intrinsic_args, &
                                keep_external, partial_head, partial_tail, module_name_opt, lib_module_t, lib_modules, use_interfaces, no_pure, &
                                intent_level, proc_iface_level, inone_external, &
-                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, shape_wrappers, newunit_level
+                               elemental_level, join_elements, default_private, keep_rules, keep_specific, keep_results, share_constants, named_constants, rename_intrinsics, sentence_comments, no_comments, spaced_products, simple_notes, keep_stmt_fns, error_stop, one_line_ifs, keep_relations, assumed_shape, shape_wrappers, callback_assumed, newunit_level
     use sf_vm, only: vm_run, wrap_ints, program_name, program_args, repl_names, repl_isarr, repl_bank, repl_id, repl_kind, repl_restore_file, repl_save, &
                      repl_show, repl_value_text
     use sf_bytecode, only: string_t, prog, finit_int, finit_real, finit_log, finit_char, finit_ival, finit_rval, &
@@ -326,6 +326,10 @@ contains
                 assumed_shape = .true.
             case ('--assumed-shape-wrappers')
                 shape_wrappers = .true.
+            case ('--callback-shape=assumed')
+                callback_assumed = .true.
+            case ('--callback-shape=explicit')
+                callback_assumed = .false.
             case ('--newunit')
                 newunit_level = 1
             case ('--tight-products')
@@ -1509,6 +1513,11 @@ contains
         write (output_unit, '(a)') '                     of rank 1 assumed shape, x(:) for x(n), where every call in the'
         write (output_unit, '(a)') '                     program passes an array of rank 1 (not an element) and the'
         write (output_unit, '(a)') '                     procedure uses only its elements and bounded sections'
+        write (output_unit, '(a)') '  --callback-shape=assumed  with --procedure-interfaces=functions, an array a'
+        write (output_unit, '(a)') '                     library passes a dummy procedure without its bounds, call f(t, y, dy),'
+        write (output_unit, '(a)') '                     is assumed shape in the interface, y(:), and the program''s procedures'
+        write (output_unit, '(a)') '                     passed declare theirs so (the library''s users must too); default explicit,'
+        write (output_unit, '(a)') '                     which leaves the dummy procedure EXTERNAL'
         write (output_unit, '(a)') '  --assumed-shape-wrappers  with --emit-fortran or --compile, add a module <module>_as'
         write (output_unit, '(a)') '                     of wrappers taking explicit-shape arrays assumed shape, total(x, s)'
         write (output_unit, '(a)') '                     for total(n, x, s) with x(n), n = size(x), and a generic of both'

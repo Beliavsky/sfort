@@ -489,11 +489,20 @@ standard Fortran for each.
   translation reaches (a library's entry point), PURE and assumed from how
   it is called: the procedures its users pass must then be PURE, have an
   explicit interface, and match it, INTENTs included. `functions` (for a
-  library) gives one only to such a dummy called as a function, not PURE,
-  its arguments INTENT(IN), so that users may pass any function whose
-  arguments are INTENT(IN); dummy subroutines keep EXTERNAL, and so do
-  functions passed an array (the function a user passes may declare it
-  x(2), and an interface must give its shape). `none` keeps EXTERNAL.
+  library) gives one to such a dummy that is not PURE: a function's
+  arguments INTENT(IN), a subroutine's IN where what the library passes
+  cannot change, else INOUT; CHARACTER arguments of the constant length
+  the calls pass (`character(len=1)`); arrays only where every call passes
+  a whole explicit-shape array whose bounds are passed too (`a2(a1)` for
+  `x(n)`), since the procedure a user passes may declare it `x(2)` and an
+  interface must give its shape. Others keep EXTERNAL. With
+  `--callback-shape=assumed`, an array passed without its bounds
+  (`call f(t, y, dy)` with `y(n)`) is assumed shape in the interface,
+  `y(:)`, and the program's procedures passed to it declare theirs so: the
+  library's users must then write theirs that way too. It is not done
+  where the library passes the dummy on to another without the same
+  interface, since a procedure taking assumed-shape arrays must not be
+  called through an implicit one. `none` keeps EXTERNAL.
 - Each translated program, module and external procedure has `implicit
   none (type, external)` (F2018), including a unit that relied on sfort's
   default of no implicit typing in free form, and declares EXTERNAL each
